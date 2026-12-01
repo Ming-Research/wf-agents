@@ -990,9 +990,17 @@ describe('the version of the flow the engine runs', () => {
 });
 
 describe('the page round the view', () => {
-  afterEach(() => localStorage.clear());
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    localStorage.clear();
+  });
 
   it('shows the views in the bar, the one shown marked, and switches light and dark, drawn dark until it is picked', () => {
+    // The bar reads the items and the engine; this test has none to give it, and what the bar says of them is not its.
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('', { status: 404 })),
+    );
     const container = document.createElement('div');
     document.body.append(container);
     const root = createRoot(container);

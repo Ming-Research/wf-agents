@@ -11,21 +11,23 @@
 //! going on. So are the works paused together, by the owner's Pause all or by the engine as it started with works going
 //! on, one line about no work, however many works they are. A wait for a slot is going on. Another line is about no work either: the main
 //! branch of a project is red on a test ([`crate::red_main`]), since the red began; a red that comes back after main
-//! moved on, with no test having passed on it between, is the same red, since the same time.
+//! moved on, with no test having passed on it between, is the same red, since the same time. An observation the engine
+//! added is a line of its own kind too, for a work that had ended and could not take what happened to it: the engine
+//! could not pause it, and the observation stands until an item whose work is not cancelled takes it in, or it is deleted.
 //!
-//! Everything here is read from the records (principle state-from-records). How a work stands is what the deciding
-//! code decides on its records; since when it stands so is the first of the moments after which it has stood so
-//! without a break, each moment's standing decided again on the records as they were before the next moment. What of
-//! the lines is given when, and what else needs the planner, is the interface's to say (crate `web`, module
-//! `attention`): it gives what came to stand since it last gave, by these times, and what stands again from time to
-//! time.
+//! Everything here is read from the records (principle state-from-records), but the observations the engine added,
+//! which are kept in no work's records. How a work stands is what the deciding code decides on its records; since when
+//! it stands so is the first of the moments after which it has stood so without a break, each moment's standing
+//! decided again on the records as they were before the next moment. What of the lines is given when, and what else
+//! needs the planner, is the interface's to say (crate `web`, module `attention`): it gives what came to stand since
+//! it last gave, by these times, and what stands again from time to time.
 //!
 //! A read works out of each work only what changed since the read before it ([`Stood`]). How a work stands is read from
 //! its records, its flow and the version it is on alone, so it is worked out again only where the driver holds the
 //! work otherwise than it did ([`Driver::revision`]). Records are only added to, so how the work stood at a moment is
 //! decided once, and stays while the work is on one version. Whatever a line says of more than one work is read again
 //! each time: the works paused together, the waits every work shares, a red main, the items a work or its pause waits
-//! for.
+//! for, and the observations the engine added.
 
 use std::collections::BTreeMap;
 
@@ -62,6 +64,13 @@ pub enum Heed {
         project: String,
         tests: Vec<RedTest>,
         works: Vec<WorkNumber>,
+    },
+    /// The engine added this observation, for a work that had ended and could not take what happened to it, and no item
+    /// has taken it in: it stands until one does or it is deleted. It is the work's, though the work is no one's to move.
+    Observed {
+        observation: u64,
+        title: Option<String>,
+        work: WorkNumber,
     },
     /// The work's records cannot be those of a work: nothing is decided on them.
     Fault { work: WorkNumber },
@@ -172,9 +181,24 @@ impl Driver {
                 },
             )
         });
+        let observed = (self.store.engine_observations().map_err(Fault::Store)?.into_iter())
+            .filter(|observation| !observation.handled)
+            .filter_map(|observation| {
+                let work = observation.engine_work?;
+                let line = Line {
+                    heed: Heed::Observed {
+                        observation: observation.number,
+                        title: observation.title,
+                        work,
+                    },
+                    since: observation.kept,
+                };
+                Some((2, line))
+            });
         let mut lines: Vec<(u8, Line)> = (together.into_iter())
             .chain(reds)
             .chain(reader.shared(self.outage()))
+            .chain(observed)
             .collect();
         for number in &numbers {
             if let Some(line) = reader.line(*number) {
@@ -356,7 +380,8 @@ fn work_of(heed: &Heed) -> Option<WorkNumber> {
     match heed {
         Heed::Together { .. } | Heed::MainRed { .. } => None,
         Heed::Agents { outage } => Some(outage.work),
-        Heed::Fault { work }
+        Heed::Observed { work, .. }
+        | Heed::Fault { work }
         | Heed::ForAPerson { work }
         | Heed::Stalled { work }
         | Heed::Idle { work, .. }

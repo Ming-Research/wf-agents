@@ -3,11 +3,8 @@
 
 use std::fmt;
 
-use decide::{End, Outsider, RecordFault};
+use decide::{End, RecordFault};
 use driver::{Crowded, Failed, NotMade, Unchangeable};
-use engine::Refused;
-use engine::remark::NoRemark;
-use engine::spoken::NoOne;
 use store::{Continues, ItemNumber};
 
 use crate::{Fault, Missing, Refusal};
@@ -158,7 +155,12 @@ fn failed_words(failed: &Failed) -> String {
         Failed::NoStart(flow) => no_start(flow),
         Failed::NoSuchWork(work) => format!("there is no work {work}"),
         Failed::NoSuchFlow(flow) => format!("there is no flow named {flow}"),
-        Failed::Refused(refused) => refused_words(refused),
+        // Said in the words beside the flow, which the driver filled as it refused ([`driver::refused_clause`]).
+        Failed::Refused { said, .. } => said.clone(),
+        Failed::Unsaved(fault) => format!(
+            "the store did not take it: {}. What was asked was not kept",
+            store_fault_words(fault)
+        ),
         Failed::Stopped { fault, .. } => format!("the engine stopped: {}", driver_fault(fault)),
         Failed::AccountName(why) => why.clone(),
         Failed::NameInUse(name) => format!("an account named {name} is added already: give the new one another name"),
@@ -304,138 +306,6 @@ fn unchangeable_words(item: ItemNumber, why: &Unchangeable) -> String {
     }
 }
 
-/// Why what happened cannot have happened to the work, as a clause.
-pub fn refused_words(refused: &Refused) -> String {
-    match refused {
-        Refused::NoSuchBlock(block) => format!("the flow has no block {block}"),
-        Refused::NotTheirs {
-            block,
-            by: Outsider::Person,
-        } => format!("people do not write the block {block}"),
-        Refused::NotTheirs {
-            block,
-            by: Outsider::Outside,
-        } => format!("nothing outside the work writes the block {block}"),
-        Refused::NoValue { block } => format!("the block {block} is a choice, and is written with no value"),
-        Refused::NotAValue { block, value } => format!("{value} is not one of the values of the block {block}"),
-        Refused::NotAChoice { block } => format!("the block {block} is no choice, and is written with a value"),
-        Refused::NoSuchCell(cell) => format!("the flow has no cell {cell}"),
-        Refused::NotAtItsLimit(cell) => format!(
-            "the cell {cell} is not at its limit: a cell is let go on only where the work waits at it for the owner \
-             past its limit"
-        ),
-        Refused::NoRoundUnderWay(run) => format!("no round of run {} is under way", run.0),
-        Refused::NoSuchRound { run, round } => format!("run {} has no round {round} that began", run.0),
-        Refused::NoSuchCall(call) => format!("the work has no call {}", call.0),
-        Refused::AlreadyDone(call) => format!("call {} has its result already", call.0),
-        Refused::NoSuchLine(line) => format!("the flow has no cell on the line {line}"),
-        Refused::NotToRelease => {
-            "the work has not ended, or something of it is under way: it has nothing to let go".to_string()
-        }
-        Refused::NotPaused => "the work is not paused, so letting it on changes nothing".to_string(),
-        Refused::HasEnded(End::Cancelled) => {
-            "the work is cancelled, so a pause or a letting on of it changes nothing: reopening it pauses it again"
-                .to_string()
-        }
-        Refused::HasEnded(End::Merged | End::MergedOutside) => {
-            "the work has merged, so what is asked of it changes nothing: no pause holds it back, and no cell reads \
-             a block written to it"
-                .to_string()
-        }
-        Refused::NoSuchQuestion(question) => format!("the work has no question {question}"),
-        Refused::NotTheLatest {
-            question,
-            version,
-            latest: Some(latest),
-        } => format!(
-            "version {version} of the question {question} is not its latest, which is version {latest}: answer that"
-        ),
-        Refused::NotTheLatest {
-            question,
-            version,
-            latest: None,
-        } => format!("version {version} of the question {question} is not its latest: it was withdrawn since"),
-        Refused::AlreadyAnswered { question, option } => {
-            format!("the question {question} is answered with option {option} already, which changes nothing")
-        }
-        Refused::NoSuchVersion { question, version } => {
-            format!("the question {question} has no version {version} that asks it")
-        }
-        Refused::NotAnOption { question, option } => {
-            format!("the version of the question {question} answered has no option {option}")
-        }
-        Refused::WithoutEnd(decision) => {
-            format!("what is decided on the work's records leads to deciding again without end, last {decision:?}")
-        }
-        Refused::NoSuchPlace { upto } => {
-            format!("the work has not reached place {upto}, so nothing can be cleared up to it")
-        }
-        Refused::SaysNothing => "a message of the talk says something: give it words".to_string(),
-        Refused::ReadTooFar { after, latest } => {
-            format!("the message says it read the talk up to message {after}, and the talk holds {latest}")
-        }
-        Refused::NotCancelled => "the work's item is not cancelled: there is no cancel to reopen".to_string(),
-        Refused::AlreadyStopped => {
-            "the work is stopped already, by a cancel or by a merge outside the engine, or has ended".to_string()
-        }
-        Refused::NoOneSpokenTo(why) => no_one_words(why),
-        Refused::NoRemark(why) => no_remark_words(why),
-        Refused::RunLacks { run, what } => {
-            format!(
-                "the work's records of run {} lack {what}, so the run cannot be carried on",
-                run.0
-            )
-        }
-        Refused::NotInstalled => {
-            "the work ended on a version of its flow that is not installed, which decides nothing more of it"
-                .to_string()
-        }
-    }
-}
-
-/// Why the architect's remark on a question is not taken, as a clause.
-fn no_remark_words(why: &NoRemark) -> String {
-    match why {
-        NoRemark::Ended => "the work has ended: no question of it waits for the owner".to_string(),
-        NoRemark::Empty => "a remark says something: give it words".to_string(),
-        NoRemark::NoSuchQuestion(question) => format!("the work has no question {question}"),
-        NoRemark::Withdrawn(question) => format!("the question {question} was withdrawn: it takes no remark"),
-        NoRemark::NotTheLatest {
-            question,
-            version,
-            latest: Some(latest),
-        } => format!(
-            "version {version} of the question {question} is not its latest, which is version {latest}: remark on that"
-        ),
-        NoRemark::NotTheLatest {
-            question,
-            version,
-            latest: None,
-        } => format!(
-            "version {version} of the question {question} is not its latest, which is no version of its cell's \
-             questions and takes no remark"
-        ),
-        NoRemark::Answered { question, option } => {
-            format!("the question {question} is answered already, with option {option}: it takes no remark")
-        }
-    }
-}
-
-/// Why no cell can take the owner's words, in words: the words go to no other cell.
-pub fn no_one_words(why: &NoOne) -> String {
-    match why {
-        NoOne::Ended => "the work has ended: no cell of it takes words now".to_string(),
-        NoOne::NoSuchLine(line) => format!("the flow has no cell on the line {line}"),
-        NoOne::NoSuchCell(cell) => format!("the flow has no cell {cell}"),
-        NoOne::NoneOfTheLine(line) => format!("no cell of the line {line} has words of its own"),
-        NoOne::NotReached(line) => {
-            format!("no cell of the line {line} that has words of its own has run, and the work stands at none of them")
-        }
-        NoOne::NotSpokenTo(cell) => format!("the words would reach {cell}, which has no words of its own"),
-        NoOne::Skipped(cell) => format!("the words would reach {cell}, which does not apply now"),
-    }
-}
-
 /// What is wrong with records that cannot be those of a work, as a clause.
 pub fn record_fault_words(fault: &RecordFault) -> String {
     match fault {
@@ -500,10 +370,6 @@ fn driver_fault(fault: &driver::Fault) -> String {
         ),
         F::NoSuchFlow { work, flow } => format!("{work} runs on the flow {flow}, which was not given"),
         F::NotOneWork(item) => format!("the store holds {item} without exactly one work"),
-        F::Refused { work, refused } => format!(
-            "what the driver itself gave the engine's loop for {work} was refused: {}",
-            refused_words(refused)
-        ),
         F::Outline { version, why } => format!("the outline kept of version {version} of a flow does not read: {why}"),
         F::NoSuchVersion { work, version } => {
             format!("{work} is on version {version} of its flow, which the store does not keep")
@@ -539,36 +405,7 @@ fn driver_fault(fault: &driver::Fault) -> String {
 
 /// Why the store failed, as a clause.
 pub fn store_fault_words(fault: &store::Fault) -> String {
-    use store::Fault as F;
-    match fault {
-        F::Database(words) => format!("the database failed: {words}"),
-        F::Schema {
-            found: Some(found),
-            expected,
-        } => format!(
-            "the database was made with version {found} of the schema, and this program keeps version {expected}"
-        ),
-        F::Schema { found: None, expected } => {
-            format!("the database has tables but no version of the schema, and this program keeps version {expected}")
-        }
-        F::NoSuchWork(work) => format!("it has no work {work}"),
-        F::NoSuchDependency(item) => format!("an item was to depend on {item}, which it does not have"),
-        F::NoSuchItem(item) => format!("it has no item {item}"),
-        F::Diverged { table, entry, how } => {
-            let how = match how {
-                store::Divergence::Changed => "holds something else",
-                store::Divergence::Missing => "lacks",
-            };
-            let entry = match entry {
-                store::Entry::At(at) => format!("place {}", at.0),
-                store::Entry::Version { block, at } => format!("the version of {block} at place {}", at.0),
-                store::Entry::Round { run, round } => format!("round {round} of run {}", run.0),
-                store::Entry::Call(call) => format!("call {}", call.0),
-            };
-            format!("the work given to be saved {how} {entry} in the table {table}, and nothing was saved")
-        }
-        F::Value { table, message } => format!("a value of the table {table} could not be read or written: {message}"),
-    }
+    fault.to_string()
 }
 
 /// A clause as a sentence: its first letter upper case, and a full stop at its end.
@@ -596,160 +433,6 @@ mod tests {
         for part in parts {
             assert!(words.contains(part), "{words:?} does not say {part:?}");
         }
-    }
-
-    #[test]
-    fn each_reason_no_cell_takes_the_owner_s_words_is_said_with_what_it_is_about() {
-        let cell = || CellId::from("R1");
-        let line = || "planner".to_string();
-        let cases: [(NoOne, &[&str]); 7] = [
-            (NoOne::Ended, &["ended"]),
-            (NoOne::NoSuchLine(line()), &["no cell on the line planner"]),
-            (NoOne::NoSuchCell(cell()), &["no cell R1"]),
-            (NoOne::NoneOfTheLine(line()), &["planner", "words of its own"]),
-            (NoOne::NotReached(line()), &["planner", "has run"]),
-            (NoOne::NotSpokenTo(cell()), &["R1", "no words of its own"]),
-            (NoOne::Skipped(cell()), &["R1", "does not apply"]),
-        ];
-        let mut all = BTreeSet::new();
-        for (why, parts) in cases {
-            let words = no_one_words(&why);
-            says(&words, parts);
-            // The refusal of the loop says it as its own reason says it.
-            assert_eq!(refused_words(&Refused::NoOneSpokenTo(why)), words);
-            all.insert(words);
-        }
-        assert_eq!(all.len(), 7, "two reasons are said alike: {all:?}");
-    }
-
-    // Each reason a remark is not taken is said with what it is about, the question and the version to remark on among
-    // it, and the loop's refusal says it as its own reason says it. Fails where one is said in other words.
-    #[test]
-    fn each_reason_a_remark_is_not_taken_is_said_with_what_it_is_about() {
-        let question = || "scope".to_string();
-        let not_the_latest = |latest| NoRemark::NotTheLatest {
-            question: question(),
-            version: 2,
-            latest,
-        };
-        let answered = NoRemark::Answered {
-            question: question(),
-            option: 3,
-        };
-        let cases: [(NoRemark, &str); 7] = [
-            (
-                NoRemark::Ended,
-                "the work has ended: no question of it waits for the owner",
-            ),
-            (NoRemark::Empty, "a remark says something: give it words"),
-            (NoRemark::NoSuchQuestion(question()), "the work has no question scope"),
-            (
-                NoRemark::Withdrawn(question()),
-                "the question scope was withdrawn: it takes no remark",
-            ),
-            (
-                not_the_latest(Some(5)),
-                "version 2 of the question scope is not its latest, which is version 5: remark on that",
-            ),
-            (
-                not_the_latest(None),
-                "version 2 of the question scope is not its latest, which is no version of its cell's questions and \
-                 takes no remark",
-            ),
-            (
-                answered,
-                "the question scope is answered already, with option 3: it takes no remark",
-            ),
-        ];
-        for (why, words) in cases {
-            assert_eq!(no_remark_words(&why), words);
-            assert_eq!(refused_words(&Refused::NoRemark(why)), words);
-        }
-    }
-
-    #[test]
-    fn a_question_a_version_or_an_option_the_work_has_not_is_refused_naming_which_and_where_the_reopen_and_the_install_say_why()
-     {
-        let question = || "check".to_string();
-        let cases: [(Refused, &[&str]); 20] = [
-            (Refused::NoSuchQuestion(question()), &["no question check"]),
-            (
-                Refused::NoSuchVersion {
-                    question: question(),
-                    version: 3,
-                },
-                &["question check", "no version 3"],
-            ),
-            (
-                Refused::NotAnOption {
-                    question: question(),
-                    option: 4,
-                },
-                &["question check", "no option 4"],
-            ),
-            (Refused::NoSuchLine("planner".to_string()), &["line planner"]),
-            (Refused::NoSuchCell(CellId::from("R9")), &["no cell R9"]),
-            (
-                Refused::NotAtItsLimit(CellId::from("R9")),
-                &["cell R9 is not at its limit", "waits at it for the owner"],
-            ),
-            (Refused::NotCancelled, &["not cancelled", "no cancel to reopen"]),
-            (
-                Refused::AlreadyStopped,
-                &["stopped already", "merge outside the engine"],
-            ),
-            (Refused::NotInstalled, &["not installed"]),
-            (
-                Refused::RunLacks {
-                    run: decide::RunId(2),
-                    what: "its start",
-                },
-                &["lack its start", "cannot be carried on"],
-            ),
-            (Refused::NotToRelease, &["has not ended"]),
-            (Refused::NoSuchPlace { upto: 9 }, &["place 9", "cleared up to it"]),
-            (Refused::SaysNothing, &["says something", "give it words"]),
-            (
-                Refused::ReadTooFar { after: 4, latest: 2 },
-                &["up to message 4", "holds 2"],
-            ),
-            (Refused::NotPaused, &["not paused", "changes nothing"]),
-            (
-                Refused::HasEnded(End::Cancelled),
-                &["cancelled", "reopening it pauses it again"],
-            ),
-            (Refused::HasEnded(End::Merged), &["has merged", "no cell reads"]),
-            (
-                Refused::NotTheLatest {
-                    question: question(),
-                    version: 1,
-                    latest: Some(2),
-                },
-                &["version 1 of the question check", "latest, which is version 2"],
-            ),
-            (
-                Refused::NotTheLatest {
-                    question: question(),
-                    version: 1,
-                    latest: None,
-                },
-                &["version 1 of the question check", "withdrawn"],
-            ),
-            (
-                Refused::AlreadyAnswered {
-                    question: question(),
-                    option: 2,
-                },
-                &["question check", "option 2 already"],
-            ),
-        ];
-        let mut all = BTreeSet::new();
-        for (refused, parts) in cases {
-            let words = refused_words(&refused);
-            says(&words, parts);
-            all.insert(words);
-        }
-        assert_eq!(all.len(), 20, "two refusals are said alike: {all:?}");
     }
 
     #[test]

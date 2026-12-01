@@ -2,7 +2,10 @@
 //! run as a runner runs it, on a machine of the test's own: a job is a process named `Runner.Worker` that the test starts,
 //! the runners' home is a directory of the test's, and a stand-in for `pgrep` lists the test's workers alone, since the
 //! machine that runs the tests runs real ones. Each job holds until the test lets it end. Linux alone: the gate reads
-//! `/proc`, as the machines it is installed on have it.
+//! `/proc`, as the machines it is installed on have it. The gate and the stand-in both walk `/proc` every second while a
+//! measurement waits, on a machine that runs other work and has thousands of processes: so the stand-in starts no process
+//! for an entry that is not a worker, and what a test waits for it waits for up to a minute, which costs nothing once it
+//! holds.
 #![cfg(target_os = "linux")]
 
 use std::io::{BufRead, BufReader, Write};
@@ -20,10 +23,12 @@ fn gate() -> PathBuf {
 /// A worker runs its job and ends with it, as a runner's does; its job is given the fifo it holds on as its fd 3.
 const WORKER: &str = "#!/bin/bash\nexec 3<> \"$1\"\nshift\n\"$@\"\n";
 
-/// The test's own workers, as `pgrep -x Runner.Worker` lists a machine's: by their name, and by the file they run.
+/// The test's own workers, as `pgrep -x Runner.Worker` lists a machine's: by their name, and by the file they run. A
+/// name is read with the shell's own `read`, which starts no process: only a worker costs one.
 const PGREP: &str = "#!/bin/bash
 for d in /proc/[0-9]*; do
-  [ \"$(cat \"$d/comm\" 2> /dev/null)\" = Runner.Worker ] || continue
+  { read -r name < \"$d/comm\"; } 2> /dev/null || continue
+  [ \"$name\" = Runner.Worker ] || continue
   tr '\\0' '\\n' < \"$d/cmdline\" 2> /dev/null | grep -qxF \"$WORKER\" && echo \"${d#/proc/}\"
 done
 exit 0
@@ -149,7 +154,9 @@ impl Drop for Machine {
     }
 }
 
-const SOON: Duration = Duration::from_secs(10);
+/// How long a test waits for what must happen: a minute, which a slow machine does not reach and which costs nothing
+/// once what is waited for has happened.
+const SOON: Duration = Duration::from_secs(60);
 const A_WHILE: Duration = Duration::from_millis(2500);
 
 // With no measurement a job passes the hook at once; while a measurement holds the gate, a job that starts waits in the

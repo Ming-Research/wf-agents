@@ -60,10 +60,10 @@ describe("the made-up items' talks with the architect", () => {
     ]);
     // What says nothing, and what says it read more than the talk holds, are refused, as the engine refuses them.
     await expect(source.sayInTalk(item.number, { from: 'owner', after: 0, text: '  ' })).rejects.toThrow(
-      'A message says something: give it words.',
+      "A message of the item's talk says nothing.",
     );
     await expect(source.sayInTalk(item.number, { from: 'owner', after: 5, text: 'More' })).rejects.toThrow(
-      `The message says it read up to message 5, and the talk of item #${item.number} holds 1.`,
+      'The message says the talk was read up to message 5, and the talk holds 1.',
     );
   });
 });

@@ -119,6 +119,8 @@ pub mod prices;
 
 pub mod red_main;
 
+mod refused;
+
 pub mod sessions;
 
 pub mod time;
@@ -150,9 +152,10 @@ use engine::{Effect, Event, Gate, Hold, Refused, handle_held, handle_then, held,
 use flow::Compiled;
 use flow::agents::{Tool, fill};
 pub use outage::{Candidate, Checked, Found, Limit, Move, Outage, OutsideSpan, Service, Until};
+pub use refused::{Lacks, Source, clause as refused_clause, no_one_clause};
 use store::{
-    AccountAct, AccountRecord, AccountTaker, Change, Continues, First, Item, ItemChange, ItemNumber, Mains, StopAct,
-    StopRecord, Storage, WorkHead, WorkNumber,
+    AccountAct, AccountRecord, AccountTaker, Change, Continues, First, Item, ItemChange, ItemNumber, Mains,
+    NewObservation, StopAct, StopRecord, Storage, WorkHead, WorkNumber,
 };
 use turn::Turned;
 use versions::Installed;
@@ -233,11 +236,22 @@ pub fn cell_texts() -> BTreeMap<String, Vec<String>> {
 }
 
 /// What is wrong with the flow for the words the engine says to the owner, each in words with the file that says them:
-/// the words beside the flows ([`flow::waits_file`]) give every reason the engine says to the owner, and every reason
-/// it pauses a work with. The texts it writes into the blocks of a flow are checked as the flow is compiled
-/// ([`texts`], [`cell_texts`]). A flow with any of these is not run.
+/// the words beside the flows ([`flow::waits_file`]) give every reason the engine says to the owner, every reason it
+/// pauses a work with, every cause it gives for a work that refuses what happens to it, and every text of the
+/// observation it adds for a work that had ended; and a block of [`START`] is no choice, what begins a work being
+/// written with no value. The texts it writes into the blocks of a flow are checked as the flow is compiled ([`texts`],
+/// [`cell_texts`]). A flow with any of these is not run.
 pub fn faults(flow: &Compiled) -> Vec<String> {
     let mut faults = Vec::new();
+    // What begins a work is written with no value, so that a block of it that is a choice would refuse every start.
+    for (name, block) in &flow.blocks {
+        if block.writers.outside.as_deref() == Some(START) && block.values.is_some() {
+            faults.push(format!(
+                "the flow {}, {}: the block {name} (from {START}) is a choice: what begins a work is written with no value",
+                flow.name, block.file
+            ));
+        }
+    }
     // What the engine says to the owner of why a work waits on them, and why it paused one, is beside the flows: a flow
     // run without it would show every such reason empty (principle nothing-passes-for-normal).
     let waits = &flow.waits;
@@ -249,6 +263,104 @@ pub fn faults(flow: &Compiled) -> Vec<String> {
         ("paused.let_go", &waits.paused.let_go),
         ("paused.failed", &waits.paused.failed),
         ("paused.no_model", &waits.paused.no_model),
+        ("paused.refused", &waits.paused.refused),
+        ("paused.unsaved", &waits.paused.unsaved),
+        ("paused.stray", &waits.paused.stray),
+        ("refused_from.look", &waits.refused_from.look),
+        ("refused_from.dependencies", &waits.refused_from.dependencies),
+        ("refused_from.slot", &waits.refused_from.slot),
+        ("refused_from.together", &waits.refused_from.together),
+        ("refused_from.start", &waits.refused_from.start),
+        ("refused_from.outside_write", &waits.refused_from.outside_write),
+        ("refused_from.round", &waits.refused_from.round),
+        ("refused_from.call", &waits.refused_from.call),
+        ("refused_from.fork", &waits.refused_from.fork),
+        ("refused_from.ping", &waits.refused_from.ping),
+        ("refused_from.host", &waits.refused_from.host),
+        ("refused_from.carrier", &waits.refused_from.carrier),
+        ("refused_why.no_such_block", &waits.refused_why.no_such_block),
+        ("refused_why.not_theirs_person", &waits.refused_why.not_theirs_person),
+        ("refused_why.not_theirs_outside", &waits.refused_why.not_theirs_outside),
+        ("refused_why.no_value", &waits.refused_why.no_value),
+        ("refused_why.not_a_value", &waits.refused_why.not_a_value),
+        ("refused_why.not_a_choice", &waits.refused_why.not_a_choice),
+        ("refused_why.no_such_cell", &waits.refused_why.no_such_cell),
+        ("refused_why.not_at_its_limit", &waits.refused_why.not_at_its_limit),
+        ("refused_why.no_round_under_way", &waits.refused_why.no_round_under_way),
+        ("refused_why.no_such_round", &waits.refused_why.no_such_round),
+        ("refused_why.no_such_call", &waits.refused_why.no_such_call),
+        ("refused_why.already_done", &waits.refused_why.already_done),
+        ("refused_why.no_such_line", &waits.refused_why.no_such_line),
+        ("refused_why.not_to_release", &waits.refused_why.not_to_release),
+        ("refused_why.not_paused", &waits.refused_why.not_paused),
+        (
+            "refused_why.has_ended_cancelled",
+            &waits.refused_why.has_ended_cancelled,
+        ),
+        ("refused_why.has_ended_merged", &waits.refused_why.has_ended_merged),
+        ("refused_why.no_such_question", &waits.refused_why.no_such_question),
+        ("refused_why.not_the_latest", &waits.refused_why.not_the_latest),
+        (
+            "refused_why.not_the_latest_withdrawn",
+            &waits.refused_why.not_the_latest_withdrawn,
+        ),
+        ("refused_why.already_answered", &waits.refused_why.already_answered),
+        ("refused_why.no_remark_ended", &waits.refused_why.no_remark_ended),
+        ("refused_why.no_remark_empty", &waits.refused_why.no_remark_empty),
+        (
+            "refused_why.no_remark_withdrawn",
+            &waits.refused_why.no_remark_withdrawn,
+        ),
+        (
+            "refused_why.no_remark_not_the_latest",
+            &waits.refused_why.no_remark_not_the_latest,
+        ),
+        (
+            "refused_why.no_remark_no_latest",
+            &waits.refused_why.no_remark_no_latest,
+        ),
+        ("refused_why.no_remark_answered", &waits.refused_why.no_remark_answered),
+        ("refused_why.run_lacks", &waits.refused_why.run_lacks),
+        ("refused_why.no_such_version", &waits.refused_why.no_such_version),
+        ("refused_why.not_an_option", &waits.refused_why.not_an_option),
+        ("refused_why.no_such_place", &waits.refused_why.no_such_place),
+        ("refused_why.says_nothing", &waits.refused_why.says_nothing),
+        ("refused_why.read_too_far", &waits.refused_why.read_too_far),
+        ("refused_why.not_cancelled", &waits.refused_why.not_cancelled),
+        ("refused_why.already_stopped", &waits.refused_why.already_stopped),
+        ("refused_why.no_one_ended", &waits.refused_why.no_one_ended),
+        (
+            "refused_why.no_one_none_of_the_line",
+            &waits.refused_why.no_one_none_of_the_line,
+        ),
+        ("refused_why.no_one_not_reached", &waits.refused_why.no_one_not_reached),
+        (
+            "refused_why.no_one_not_spoken_to",
+            &waits.refused_why.no_one_not_spoken_to,
+        ),
+        ("refused_why.no_one_skipped", &waits.refused_why.no_one_skipped),
+        ("refused_why.not_installed", &waits.refused_why.not_installed),
+        ("refused_why.without_end", &waits.refused_why.without_end),
+        ("stray_todo.a_round", &waits.stray_todo.a_round),
+        ("stray_todo.a_call", &waits.stray_todo.a_call),
+        ("stray_todo.a_withdrawing", &waits.stray_todo.a_withdrawing),
+        ("stray_todo.a_telling", &waits.stray_todo.a_telling),
+        ("stray_todo.a_stopping", &waits.stray_todo.a_stopping),
+        ("stray_todo.a_letting_go", &waits.stray_todo.a_letting_go),
+        ("stray_todo.a_ping", &waits.stray_todo.a_ping),
+        ("stray_why.no_flow", &waits.stray_why.no_flow),
+        ("stray_why.no_cell", &waits.stray_why.no_cell),
+        ("stray_why.no_run", &waits.stray_why.no_run),
+        ("stray_why.no_given", &waits.stray_why.no_given),
+        ("stray_why.no_call", &waits.stray_why.no_call),
+        ("observed.title", &waits.observed.title),
+        ("observed.text", &waits.observed.text),
+        ("observed.stray_title", &waits.observed.stray_title),
+        ("observed.stray_text", &waits.observed.stray_text),
+        ("observed.unsaved_title", &waits.observed.unsaved_title),
+        ("observed.unsaved_text", &waits.observed.unsaved_text),
+        ("observed.held_title", &waits.observed.held_title),
+        ("observed.held_text", &waits.observed.held_text),
         ("paused.cache_miss_fault", &waits.paused.cache_miss_fault),
         ("paused.cache_miss_unknown", &waits.paused.cache_miss_unknown),
         ("paused.batch_owner", &waits.paused.batch_owner),
@@ -374,6 +486,9 @@ pub struct Driver {
     /// How many open children an act may leave an item with, as it was given ([`Driver::hold_children`]); none where
     /// it was given none, when no act is held to a number of them.
     children: Option<Children>,
+    /// The works whose records the engine refused as it started, which it holds at fault, with what it refused: the
+    /// observations that say it are added once the engine's own project is known ([`Driver::note_unreadable`]).
+    unreadable: Vec<(WorkNumber, Refused)>,
 }
 
 /// A project whose main's head could not be read: since when, and why ([`Driver::main_unread`]).
@@ -620,11 +735,36 @@ enum Standing {
 }
 
 /// Why a step of a work did not go through.
-enum Halt<R = Refused> {
-    /// The engine's loop refused what happened, and nothing was changed.
-    Refused(R),
+enum Halt {
+    /// The engine's loop refused what happened. The work in memory is the work as the store keeps it, nothing that was
+    /// done to it for this being left.
+    Refused(Refused),
+    /// The store did not take the work as the engine held it, because it differs from the rows the store keeps or has
+    /// a value that cannot be written, for this reason: nothing of it was saved, and the store is sound. The work in
+    /// memory is the work as the store keeps it.
+    Unsaved(store::Fault),
     /// The store failed, and the work is ahead of it in memory.
     Store(store::Fault),
+}
+
+/// What the engine did of a work that refused what happened to it, lacks what the engine handed out for it, or was not
+/// taken by the store as the engine held it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Paused {
+    /// What is to be done now.
+    pub todos: Vec<Todo>,
+    /// Whether the engine added an observation, which says it, the work having ended: the observations changed.
+    pub observed: bool,
+}
+
+/// Why the engine pauses a work, or adds an observation for one that ended.
+enum Cause<'a> {
+    /// What happened to it was refused, from where it came.
+    Refused(&'a Source, &'a Refused),
+    /// It lacks what the engine handed out for it.
+    Stray(&'a Effect, &'a Lacks),
+    /// The store did not take it as the engine held it, for this reason.
+    Unsaved(&'a store::Fault),
 }
 
 /// Something to be done outside the engine, for this work.
@@ -743,8 +883,6 @@ pub enum Fault {
     NoSuchFlow { work: WorkNumber, flow: String },
     /// The store holds an item that has not exactly one work, or a work whose item it does not hold.
     NotOneWork(ItemNumber),
-    /// The engine's loop refused what the driver itself gave it for a work: a look, or the write of its own block.
-    Refused { work: WorkNumber, refused: Refused },
     /// The store holds the outline of this version of a flow as what does not read as one, for this reason.
     Outline { version: String, why: String },
     /// A work was put on a version of its flow the store does not keep.
@@ -793,9 +931,13 @@ pub enum Failed {
     NoSuchWork(WorkNumber),
     /// The driver was given no flow of this name. Nothing was changed.
     NoSuchFlow(String),
-    /// What happened cannot have happened to the work, or what was to be written for a new item cannot be written.
-    /// Nothing was changed.
-    Refused(Refused),
+    /// What happened cannot have happened to the work, or what was to be written for a new item cannot be written,
+    /// for this reason, which `said` tells as the words beside the flow do ([`refused_clause`]): the same words as the
+    /// pause of a work that refused what a carrier gave. Nothing was changed.
+    Refused { refused: Refused, said: String },
+    /// The store did not take the work as the engine held it, for this reason, and nothing of what was asked was kept:
+    /// the work is as the store keeps it.
+    Unsaved(store::Fault),
     /// The driver is stopped, by this fault. `kept` says whether what it was asked was kept before the fault: where
     /// it was, it has happened and is not to be given again once the driver is opened again, and what follows from
     /// it is given then; where it was not, it has not happened.
@@ -808,6 +950,14 @@ pub enum Failed {
     NoSuchAccount(String),
     /// The account in use was to be removed: another is taken first. Nothing was changed.
     RemovingInUse(String),
+}
+
+impl Failed {
+    /// What happened cannot have happened to a work of this flow, for this reason, said in the flow's words.
+    fn refused(flow: &Compiled, refused: Refused) -> Failed {
+        let said = refused::clause(&flow.waits, &refused);
+        Failed::Refused { refused, said }
+    }
 }
 
 impl Driver {
@@ -919,6 +1069,7 @@ impl Driver {
             checks: RefCell::default(),
             stood: RefCell::default(),
             children: None,
+            unreadable: Vec::new(),
         };
         let items = driver.store.items().map_err(Fault::Store)?;
         driver.mains = driver.store.mains().map_err(Fault::Store)?;
@@ -1014,7 +1165,8 @@ impl Driver {
             }
             let passed = versions::passed(&work, &outlines);
             let number = head.number;
-            let held = Held::new(
+            // A work whose records the engine cannot hold is held at fault, and the others go on.
+            let (held, refused) = Held::opened(
                 head,
                 item,
                 installed.flow.clone(),
@@ -1022,8 +1174,8 @@ impl Driver {
                 passed,
                 work,
                 driver.policy.as_ref(),
-            )
-            .map_err(|refused| Fault::Refused { work: number, refused })?;
+            );
+            driver.unreadable.extend(refused.map(|refused| (number, refused)));
             driver.works.insert(held.head.number, held);
         }
         driver.keep_times(now)?;
@@ -1051,7 +1203,9 @@ impl Driver {
             .map(|(number, held)| (*number, driver.wanted(held)))
             .collect();
         for (number, write) in wanted {
-            for event in write.into_iter().chain([Event::Look]) {
+            let events =
+                (write.into_iter().map(|event| (Source::Dependencies, event))).chain([(Source::Look, Event::Look)]);
+            for (from, event) in events {
                 let (room, gate) = (driver.room(Some(number), false, now), driver.gate_of(number));
                 let Driver {
                     store, works, policy, ..
@@ -1059,18 +1213,25 @@ impl Driver {
                 let Some(held) = works.get_mut(&number).filter(|held| held.standing == Standing::Going) else {
                     continue;
                 };
-                match step(store.as_mut(), held, policy.as_ref(), now, event, room, gate) {
-                    Ok((effects, _)) => todos.extend(effects.into_iter().map(|effect| held.todo(effect))),
+                let leave = (room, gate.clone());
+                let paused = match step(store.as_mut(), held, policy.as_ref(), now, event, room, gate) {
+                    Ok((effects, _)) => {
+                        todos.extend(effects.into_iter().map(|effect| held.todo(effect)));
+                        continue;
+                    }
                     Err(Halt::Store(fault)) => return Err(Fault::Store(fault)),
-                    Err(Halt::Refused(refused)) => return Err(Fault::Refused { work: number, refused }),
-                }
+                    // What the work refuses pauses it, and nothing else: the others are looked at as they were.
+                    Err(Halt::Refused(refused)) => {
+                        pause_refused_in(store.as_mut(), held, policy.as_ref(), now, &from, &refused, leave)
+                    }
+                    Err(Halt::Unsaved(fault)) => {
+                        pause_unsaved_in(store.as_mut(), held, policy.as_ref(), now, &fault, leave)
+                    }
+                };
+                todos.extend(paused.map_err(Fault::Store)?);
             }
         }
-        match driver.give_away(now) {
-            Ok(given) => todos.extend(given),
-            Err(Halt::Store(fault)) => return Err(Fault::Store(fault)),
-            Err(Halt::Refused(refused)) => return Err(refused),
-        }
+        todos.extend(driver.give_away(now)?);
         Ok((driver, todos))
     }
 
@@ -1150,10 +1311,16 @@ impl Driver {
         };
         let gate = self.holding();
         for event in first {
-            effects.extend(handle_held(&flow, &mut work, now, event, taking, gate).map_err(Failed::Refused)?);
+            effects.extend(
+                handle_held(&flow, &mut work, now, event, taking, gate)
+                    .map_err(|refused| Failed::refused(&flow, refused))?,
+            );
         }
         let room = self.room(None, true, now);
-        effects.extend(handle_held(&flow, &mut work, now, Event::Look, room, gate).map_err(Failed::Refused)?);
+        effects.extend(
+            handle_held(&flow, &mut work, now, Event::Look, room, gate)
+                .map_err(|refused| Failed::refused(&flow, refused))?,
+        );
         let first = First {
             title: new.title,
             level: Some(new.level),
@@ -1197,7 +1364,7 @@ impl Driver {
             work,
             self.policy.as_ref(),
         )
-        .map_err(Failed::Refused)?;
+        .map_err(|refused| Failed::refused(&installed.flow, refused))?;
         let todos = effects.into_iter().map(|effect| held.todo(effect)).collect();
         self.works.insert(number, held);
         self.of_item.insert(item, number);
@@ -1393,9 +1560,10 @@ impl Driver {
                 events.extend(start(flow, work));
                 events
             };
-            let done =
-                handle_then(&held.flow, &mut held.work, now, event, room, gate, &then).map_err(Failed::Refused)?;
-            held.update(policy).map_err(Failed::Refused)?;
+            let done = handle_then(&held.flow, &mut held.work, now, event, room, gate, &then)
+                .map_err(|refused| Failed::refused(&held.flow, refused))?;
+            held.update(policy)
+                .map_err(|refused| Failed::refused(&held.flow, refused))?;
             effects.extend(done.into_iter().map(|effect| held.todo(effect)));
         }
         if items.is_empty() && works.is_empty() {
@@ -1452,7 +1620,7 @@ impl Driver {
             let Some(event) = self.works.get(&number).and_then(|held| self.wanted(held)) else {
                 continue;
             };
-            if let Err(fault) = self.step_one(now, number, event, false, &mut todos) {
+            if let Err(fault) = self.step_one(now, number, (Source::Dependencies, event), false, &mut todos) {
                 return Err(self.stop(fault, true));
             }
         }
@@ -1560,6 +1728,7 @@ impl Driver {
         if current.and_then(|version| held.work.contents.get(&(block.clone(), version.at))) == Some(&content) {
             return Ok(());
         }
+        let from = Source::OutsideWrite { block: block.clone() };
         let event = Event::Wrote {
             block,
             by: Outsider::Outside,
@@ -1567,7 +1736,7 @@ impl Driver {
             matters: true,
             value: None,
         };
-        self.step_one(now, number, event, false, todos)
+        self.step_one(now, number, (from, event), false, todos)
     }
 
     /// Writes the work's datum of [`timed::TEST_RUNS`]: a version for each call of `run_tests` that ended and has none yet,
@@ -1589,6 +1758,7 @@ impl Driver {
             .skip(had)
             .collect();
         for content in missing {
+            let from = Source::OutsideWrite { block: block.clone() };
             let event = Event::Wrote {
                 block: block.clone(),
                 by: Outsider::Outside,
@@ -1596,7 +1766,7 @@ impl Driver {
                 matters: true,
                 value: None,
             };
-            self.step_one(now, number, event, false, todos)?;
+            self.step_one(now, number, (from, event), false, todos)?;
         }
         Ok(())
     }
@@ -1703,7 +1873,11 @@ impl Driver {
         let mut todos = Vec::new();
         match step(self.store.as_mut(), held, self.policy.as_ref(), now, event, room, gate) {
             Ok((effects, _)) => todos.extend(effects.into_iter().map(|effect| held.todo(effect))),
-            Err(Halt::Refused(refused)) => return Err(Failed::Refused(refused)),
+            Err(Halt::Refused(refused)) => return Err(Failed::refused(&held.flow, refused)),
+            // The store did not take the work as the engine held it, and nothing of what happened was kept: the work
+            // is as the store keeps it, and what was asked is refused. Whoever asked pauses the work
+            // ([`Driver::pause_unsaved`]), as it does for a refusal.
+            Err(Halt::Unsaved(fault)) => return Err(Failed::Unsaved(fault)),
             Err(Halt::Store(fault)) => return Err(self.stop(Fault::Store(fault), false)),
         }
         if moves_mains {
@@ -1728,7 +1902,7 @@ impl Driver {
         } else if begins_a_wait.is_some() {
             // The wait it would have begun did not begin, or stood already as it was: the work is looked at again as
             // things stand, so that nothing of it is left held for nothing.
-            if let Err(fault) = self.step_one(now, work, Event::Look, true, &mut todos) {
+            if let Err(fault) = self.step_one(now, work, (Source::Look, Event::Look), true, &mut todos) {
                 return Err(self.stop(fault, true));
             }
         }
@@ -1759,7 +1933,7 @@ impl Driver {
                     waits_for: Vec::new(),
                     batch: None,
                 };
-                if let Err(fault) = self.step_one(now, number, paused, false, &mut todos) {
+                if let Err(fault) = self.step_one(now, number, (Source::Carrier, paused), false, &mut todos) {
                     return Err(self.stop(fault, true));
                 }
             }
@@ -1782,7 +1956,7 @@ impl Driver {
             let Some(event) = wanted.remove(&number) else {
                 continue;
             };
-            if let Err(fault) = self.step_one(now, number, event, false, &mut todos) {
+            if let Err(fault) = self.step_one(now, number, (Source::Dependencies, event), false, &mut todos) {
                 return Err(self.stop(fault, true));
             }
         }
@@ -1821,7 +1995,7 @@ impl Driver {
         }
         let mut todos = Vec::new();
         for (done, number) in numbers.into_iter().enumerate() {
-            if let Err(fault) = self.step_one(now, number, Event::Resumed, false, &mut todos) {
+            if let Err(fault) = self.step_one(now, number, (Source::Together, Event::Resumed), false, &mut todos) {
                 return Err(self.stop(fault, done > 0));
             }
         }
@@ -1865,7 +2039,7 @@ impl Driver {
                 waits_for: Vec::new(),
                 batch: Some(batch),
             };
-            self.step_one(now, number, paused, false, todos)?;
+            self.step_one(now, number, (Source::Together, paused), false, todos)?;
         }
         Ok(())
     }
@@ -2690,7 +2864,7 @@ impl Driver {
         numbers.sort_by_key(|number| (!first.contains(number), *number));
         let mut holding = self.holding();
         for number in numbers {
-            if self.step_with(now, number, Event::Look, false, holding, &mut todos)? {
+            if self.step_with(now, number, (Source::Look, Event::Look), false, holding, &mut todos)? {
                 holding = self.holding();
             }
         }
@@ -2703,12 +2877,13 @@ impl Driver {
         &mut self,
         now: Time,
         number: WorkNumber,
-        event: Event,
+        (from, event): (Source, Event),
         slot: bool,
         todos: &mut Vec<Todo>,
     ) -> Result<(), Fault> {
         let holding = self.holding();
-        self.step_with(now, number, event, slot, holding, todos).map(|_| ())
+        self.step_with(now, number, (from, event), slot, holding, todos)
+            .map(|_| ())
     }
 
     /// Gives one thing that happened to a work that has not ended to the engine's loop, as [`Driver::step_one`] does,
@@ -2718,7 +2893,7 @@ impl Driver {
         &mut self,
         now: Time,
         number: WorkNumber,
-        event: Event,
+        (from, event): (Source, Event),
         slot: bool,
         holding: Gate,
         todos: &mut Vec<Todo>,
@@ -2731,14 +2906,29 @@ impl Driver {
         else {
             return Ok(false);
         };
-        match step(self.store.as_mut(), held, self.policy.as_ref(), now, event, room, gate) {
+        let leave = (room, gate.clone());
+        let paused = match step(self.store.as_mut(), held, self.policy.as_ref(), now, event, room, gate) {
             Ok((effects, changed)) => {
                 todos.extend(effects.into_iter().map(|effect| held.todo(effect)));
-                Ok(changed)
+                return Ok(changed);
             }
-            Err(Halt::Store(fault)) => Err(Fault::Store(fault)),
-            Err(Halt::Refused(refused)) => Err(Fault::Refused { work: number, refused }),
-        }
+            Err(Halt::Store(fault)) => return Err(Fault::Store(fault)),
+            // What the work refuses pauses it, and nothing else: every other work goes on.
+            Err(Halt::Refused(refused)) => pause_refused_in(
+                self.store.as_mut(),
+                held,
+                self.policy.as_ref(),
+                now,
+                &from,
+                &refused,
+                leave,
+            ),
+            Err(Halt::Unsaved(fault)) => {
+                pause_unsaved_in(self.store.as_mut(), held, self.policy.as_ref(), now, &fault, leave)
+            }
+        };
+        todos.extend(paused.map_err(Fault::Store)?);
+        Ok(true)
     }
 
     /// Takes that the watch of the main branch of the project of this name could not read its head, for this reason,
@@ -2809,6 +2999,7 @@ impl Driver {
             if says.map(String::as_str) == Some(content) {
                 continue;
             }
+            let from = Source::OutsideWrite { block: block.clone() };
             let event = Event::Wrote {
                 block,
                 by: Outsider::Outside,
@@ -2816,16 +3007,37 @@ impl Driver {
                 matters: true,
                 value: None,
             };
-            match step(self.store.as_mut(), held, self.policy.as_ref(), now, event, room, gate) {
+            let leave = (room, gate.clone());
+            // What the work refuses pauses it, and nothing else: the works after it are written as they were.
+            let paused = match step(self.store.as_mut(), held, self.policy.as_ref(), now, event, room, gate) {
                 Ok((effects, _)) => {
                     written = true;
                     todos.extend(effects.into_iter().map(|effect| held.todo(effect)));
+                    continue;
                 }
-                Err(Halt::Store(fault)) => failed = Some(Fault::Store(fault)),
-                Err(Halt::Refused(refused)) => failed = Some(Fault::Refused { work: *number, refused }),
-            }
-            if failed.is_some() {
-                break;
+                Err(Halt::Store(fault)) => Err(fault),
+                Err(Halt::Refused(refused)) => pause_refused_in(
+                    self.store.as_mut(),
+                    held,
+                    self.policy.as_ref(),
+                    now,
+                    &from,
+                    &refused,
+                    leave,
+                ),
+                Err(Halt::Unsaved(fault)) => {
+                    pause_unsaved_in(self.store.as_mut(), held, self.policy.as_ref(), now, &fault, leave)
+                }
+            };
+            match paused {
+                Ok(more) => {
+                    written = true;
+                    todos.extend(more);
+                }
+                Err(fault) => {
+                    failed = Some(Fault::Store(fault));
+                    break;
+                }
             }
         }
         match failed {
@@ -2836,6 +3048,153 @@ impl Driver {
             }
             None => self.filled(now, todos),
         }
+    }
+
+    /// Pauses the work that refused what a carrier gave of what it carried out, as the engine, saying from where it
+    /// came and why it was refused, in the words beside the flow, and gives what is to be done. Where the work has ended
+    /// there is no pause to say it, and the engine adds an observation of its own project instead, which says it: of the
+    /// project `engine_project` names, reported by the work's project. A work already paused, or held at fault, is left
+    /// as it is. Fails only where the driver is stopped, or stops on it, as the store fails.
+    pub fn pause_refused(
+        &mut self,
+        now: Time,
+        work: WorkNumber,
+        from: &Source,
+        refused: &Refused,
+        engine_project: &str,
+    ) -> Result<Paused, Fault> {
+        self.pausing(now, work, engine_project, Cause::Refused(from, refused))
+    }
+
+    /// Pauses the work that lacks what the engine handed out for it, as [`Driver::pause_refused`] does, saying what and
+    /// why.
+    pub fn pause_stray(
+        &mut self,
+        now: Time,
+        work: WorkNumber,
+        todo: &Effect,
+        lacks: &Lacks,
+        engine_project: &str,
+    ) -> Result<Paused, Fault> {
+        self.pausing(now, work, engine_project, Cause::Stray(todo, lacks))
+    }
+
+    /// Pauses the work whose save the store did not take as the engine held it, with the reason the store gave, as
+    /// [`Driver::pause_refused`] does: where the work has ended, the engine adds an observation instead, which says it.
+    /// What was asked of the work was not kept, and the work is as the store keeps it.
+    pub fn pause_unsaved(
+        &mut self,
+        now: Time,
+        work: WorkNumber,
+        fault: &store::Fault,
+        engine_project: &str,
+    ) -> Result<Paused, Fault> {
+        self.pausing(now, work, engine_project, Cause::Unsaved(fault))
+    }
+
+    fn pausing(
+        &mut self,
+        now: Time,
+        work: WorkNumber,
+        engine_project: &str,
+        cause: Cause<'_>,
+    ) -> Result<Paused, Fault> {
+        if let Some(fault) = &self.fault {
+            return Err(fault.clone());
+        }
+        let (room, gate) = (self.room(Some(work), false, now), self.gate_of(work));
+        let Some(held) = self.works.get_mut(&work) else {
+            return Ok(Paused::default());
+        };
+        let waits = &held.flow.waits;
+        match held.standing {
+            Standing::Going => {
+                let why = match cause {
+                    Cause::Refused(from, refused) => refused::refused_reason(waits, from, refused),
+                    Cause::Stray(todo, lacks) => Some(refused::stray_reason(waits, todo, lacks)),
+                    Cause::Unsaved(fault) => Some(refused::unsaved_reason(waits, &fault.to_string())),
+                };
+                let Some(why) = why else {
+                    return Ok(Paused::default());
+                };
+                let todos = match pause_in(self.store.as_mut(), held, self.policy.as_ref(), now, why, (room, gate)) {
+                    Ok(todos) => todos,
+                    Err(fault) => {
+                        let fault = Fault::Store(fault);
+                        self.stop(fault.clone(), true);
+                        return Err(fault);
+                    }
+                };
+                let todos = self.filled(now, todos)?;
+                Ok(Paused { todos, observed: false })
+            }
+            Standing::Ended(_) => {
+                let said = match cause {
+                    Cause::Refused(from, refused) => refused::observed(waits, work, from, refused),
+                    Cause::Stray(todo, lacks) => Some(refused::stray_observed(waits, work, todo, lacks)),
+                    Cause::Unsaved(fault) => Some(refused::unsaved_observed(waits, work, &fault.to_string())),
+                };
+                let Some((title, text)) = said else {
+                    return Ok(Paused::default());
+                };
+                let project = held.item.project.clone();
+                self.add_observed(now, work, project, (title, text), engine_project)?;
+                Ok(Paused {
+                    todos: Vec::new(),
+                    observed: true,
+                })
+            }
+            Standing::AtFault => Ok(Paused::default()),
+        }
+    }
+
+    /// Adds the observation of the engine's own project for this work, with this title and text, reported by the
+    /// project of the work's item. Where the store fails, the driver stops.
+    fn add_observed(
+        &mut self,
+        now: Time,
+        work: WorkNumber,
+        item_project: Option<String>,
+        (title, text): (String, String),
+        engine_project: &str,
+    ) -> Result<(), Fault> {
+        // An item kept before items had projects names none.
+        // default: no other project is known to have reported it, and the engine's own, which it is of, says no more
+        // than is known.
+        let reported_by = item_project.unwrap_or_else(|| engine_project.to_string());
+        let new = NewObservation {
+            text,
+            title: Some(title),
+            tags: Vec::new(),
+            project: engine_project.to_string(),
+            reported_by,
+            engine_work: Some(work),
+        };
+        match self.store.add_observation(&new, now) {
+            Ok(_) => Ok(()),
+            Err(fault) => {
+                let fault = Fault::Store(fault);
+                self.stop(fault.clone(), true);
+                Err(fault)
+            }
+        }
+    }
+
+    /// Adds, for each work whose records the engine refused as it started and holds at fault, the observation of the
+    /// engine's own project that says what was refused, which the owner's page cannot say of a work that was not
+    /// paused. Gives whether it added any. Each is added once: the engine reads the records again only as it starts.
+    pub fn note_unreadable(&mut self, now: Time, engine_project: &str) -> Result<bool, Fault> {
+        let unreadable = std::mem::take(&mut self.unreadable);
+        let noted = !unreadable.is_empty();
+        for (work, refused) in unreadable {
+            let Some(held) = self.works.get(&work) else {
+                continue;
+            };
+            let said = refused::held_observed(&held.flow.waits, work, &Source::Start, &refused);
+            let project = held.item.project.clone();
+            self.add_observed(now, work, project, said, engine_project)?;
+        }
+        Ok(noted)
     }
 
     /// What was to be done for the works and is not yet known as done, in the order of the works.
@@ -3158,16 +3517,16 @@ impl Driver {
     /// Gives the turn and the free slots away ([`Driver::give_away`]) after something that was kept, adding what is to be
     /// done to these todos; where that fails, the driver stops, what was asked having been kept, and the fault is given.
     fn filled(&mut self, now: Time, mut todos: Vec<Todo>) -> Result<Vec<Todo>, Fault> {
-        let fault = match self.give_away(now) {
+        match self.give_away(now) {
             Ok(given) => {
                 todos.extend(given);
-                return Ok(todos);
+                Ok(todos)
             }
-            Err(Halt::Store(fault)) => Fault::Store(fault),
-            Err(Halt::Refused(fault)) => fault,
-        };
-        self.stop(fault.clone(), true);
-        Err(fault)
+            Err(fault) => {
+                self.stop(fault.clone(), true);
+                Err(fault)
+            }
+        }
     }
 
     /// The free slots given away after what happened was kept ([`Driver::filled`]), as the driver's calls that take
@@ -3180,7 +3539,7 @@ impl Driver {
     /// Gives each project's turn to check and merge to the work whose turn it is, where it wants it and does not hold it
     /// yet, and then the free slots ([`Driver::fill`]), and gives what is to be done. The turn is given first, for a work
     /// that is given it may begin a round that takes a slot.
-    fn give_away(&mut self, now: Time) -> Result<Vec<Todo>, Halt<Fault>> {
+    fn give_away(&mut self, now: Time) -> Result<Vec<Todo>, Fault> {
         let mut todos = self.give_turns(now)?;
         todos.extend(self.fill(now)?);
         Ok(todos)
@@ -3190,7 +3549,7 @@ impl Driver {
     /// the engine leaves it, which begins its round if nothing else holds it back: one that wants the turn, and one that
     /// holds it where another that held it too began first. Each is looked at once, so that one that begins no round
     /// does not keep another from being looked at.
-    fn give_turns(&mut self, now: Time) -> Result<Vec<Todo>, Halt<Fault>> {
+    fn give_turns(&mut self, now: Time) -> Result<Vec<Todo>, Fault> {
         let mut todos = Vec::new();
         let mut looked = BTreeSet::new();
         loop {
@@ -3208,7 +3567,8 @@ impl Driver {
             let Some(held) = self.works.get_mut(&number) else {
                 break;
             };
-            match step(
+            let leave = (room, gate.clone());
+            let paused = match step(
                 self.store.as_mut(),
                 held,
                 self.policy.as_ref(),
@@ -3217,10 +3577,26 @@ impl Driver {
                 room,
                 gate,
             ) {
-                Ok((effects, _)) => todos.extend(effects.into_iter().map(|effect| held.todo(effect))),
-                Err(Halt::Store(fault)) => return Err(Halt::Store(fault)),
-                Err(Halt::Refused(refused)) => return Err(Halt::Refused(Fault::Refused { work: number, refused })),
-            }
+                Ok((effects, _)) => {
+                    todos.extend(effects.into_iter().map(|effect| held.todo(effect)));
+                    continue;
+                }
+                Err(Halt::Store(fault)) => return Err(Fault::Store(fault)),
+                // What the work refuses pauses it, and nothing else: the others are given their turn and slots.
+                Err(Halt::Refused(refused)) => pause_refused_in(
+                    self.store.as_mut(),
+                    held,
+                    self.policy.as_ref(),
+                    now,
+                    &Source::Slot,
+                    &refused,
+                    leave,
+                ),
+                Err(Halt::Unsaved(fault)) => {
+                    pause_unsaved_in(self.store.as_mut(), held, self.policy.as_ref(), now, &fault, leave)
+                }
+            };
+            todos.extend(paused.map_err(Fault::Store)?);
         }
         Ok(todos)
     }
@@ -3230,7 +3606,7 @@ impl Driver {
     /// them all the work whose round met the agents' wait first, where the wait lets one round go first. A work given
     /// a slot is looked at; each is looked at once, so that one that turns out to begin no round does not take the
     /// turn of the others.
-    fn fill(&mut self, now: Time) -> Result<Vec<Todo>, Halt<Fault>> {
+    fn fill(&mut self, now: Time) -> Result<Vec<Todo>, Fault> {
         let mut todos = Vec::new();
         let mut looked = BTreeSet::new();
         let first = first_turns(self.agents_wait().as_ref(), None);
@@ -3256,7 +3632,8 @@ impl Driver {
             let Some(held) = self.works.get_mut(&number) else {
                 break;
             };
-            match step(
+            let leave = (room, gate.clone());
+            let paused = match step(
                 self.store.as_mut(),
                 held,
                 self.policy.as_ref(),
@@ -3265,10 +3642,26 @@ impl Driver {
                 room,
                 gate,
             ) {
-                Ok((effects, _)) => todos.extend(effects.into_iter().map(|effect| held.todo(effect))),
-                Err(Halt::Store(fault)) => return Err(Halt::Store(fault)),
-                Err(Halt::Refused(refused)) => return Err(Halt::Refused(Fault::Refused { work: number, refused })),
-            }
+                Ok((effects, _)) => {
+                    todos.extend(effects.into_iter().map(|effect| held.todo(effect)));
+                    continue;
+                }
+                Err(Halt::Store(fault)) => return Err(Fault::Store(fault)),
+                // What the work refuses pauses it, and nothing else: the others are given their turn and slots.
+                Err(Halt::Refused(refused)) => pause_refused_in(
+                    self.store.as_mut(),
+                    held,
+                    self.policy.as_ref(),
+                    now,
+                    &Source::Slot,
+                    &refused,
+                    leave,
+                ),
+                Err(Halt::Unsaved(fault)) => {
+                    pause_unsaved_in(self.store.as_mut(), held, self.policy.as_ref(), now, &fault, leave)
+                }
+            };
+            todos.extend(paused.map_err(Fault::Store)?);
         }
         Ok(todos)
     }
@@ -3334,7 +3727,43 @@ impl Held {
         work: Work,
         policy: Option<&Policy>,
     ) -> Result<Held, Refused> {
-        let mut held = Held {
+        let mut held = Held::bare(head, item, flow, on, passed, work);
+        held.update(policy)?;
+        Ok(held)
+    }
+
+    /// The work held as the engine starts: where its records are refused as it is held, it is held at fault, none of its
+    /// rounds being given, and what was refused is given beside it.
+    fn opened(
+        head: WorkHead,
+        item: Item,
+        flow: Arc<Compiled>,
+        on: On,
+        passed: Vec<Arc<flow::Outline>>,
+        work: Work,
+        policy: Option<&Policy>,
+    ) -> (Held, Option<Refused>) {
+        let mut held = Held::bare(head, item, flow, on, passed, work);
+        match held.update(policy) {
+            Ok(()) => (held, None),
+            Err(refused) => {
+                let kept = held.work.clone();
+                held.hold_at_fault(kept, policy);
+                (held, Some(refused))
+            }
+        }
+    }
+
+    /// The work as it is kept, with nothing worked out of it yet.
+    fn bare(
+        head: WorkHead,
+        item: Item,
+        flow: Arc<Compiled>,
+        on: On,
+        passed: Vec<Arc<flow::Outline>>,
+        work: Work,
+    ) -> Held {
+        Held {
             head,
             item,
             flow,
@@ -3348,23 +3777,23 @@ impl Held {
             warm: Vec::new(),
             part: judged::Part::default(),
             revision: 0,
-        };
-        held.update(policy)?;
-        Ok(held)
+        }
     }
 
     /// The work as the store keeps it, held at fault by the driver: nothing more is decided of it, so it no longer holds
     /// the turn of its project and wants none, and the works that wait for the turn go on. Its rounds are read as the
-    /// store keeps them.
-    fn hold_at_fault(&mut self, kept: Work, policy: Option<&Policy>) -> Result<(), Refused> {
+    /// store keeps them, and none where its records do not give them: what cannot be decided of the work is why it is
+    /// held, and holding it fails never.
+    fn hold_at_fault(&mut self, kept: Work, policy: Option<&Policy>) {
         self.work = kept;
         self.standing = Standing::AtFault;
         self.turned.clear();
-        self.rounds = outage::Rounds::of(self.head.number, self.on.outline(), &self.work)?;
+        // default: what holds the work at fault is that its records cannot be decided; where they give no rounds either,
+        // it has none to wait on, and holding the work must not fail.
+        self.rounds = outage::Rounds::of(self.head.number, self.on.outline(), &self.work).unwrap_or_default();
         self.warm.clear();
         self.part = self.part_of(model_of(policy));
         self.revision = next_revision();
-        Ok(())
     }
 
     /// What the work adds to the judgments of its flow, as it is held now ([`judged::Part::of`]).
@@ -3491,6 +3920,10 @@ impl Held {
 /// of the wait every work shares, with what follows from it for the sessions of its lines, and keeps what the loop
 /// added before giving back what is to be done, with whether the work changed as the driver holds it: it grew, or is
 /// held at fault.
+///
+/// Where the loop refuses what happened, or the store does not take the work as it is held, the work in memory is the
+/// work as the store keeps it: whatever was done to it for this, a first event taken before a later one that was
+/// refused among them, is let go. A refusal that left the work as it was reads nothing of the store.
 fn step(
     store: &mut dyn Storage,
     held: &mut Held,
@@ -3504,11 +3937,18 @@ fn step(
     // A work that ended on a version not installed, or on none kept, takes what no flow decides, by its end alone.
     if let Some(end) = held.on.end() {
         let let_go = &held.flow.waits.paused.let_go;
-        let effects = engine::handle_ended(end, let_go, &mut held.work, now, event).map_err(Halt::Refused)?;
+        let effects = match engine::handle_ended(end, let_go, &mut held.work, now, event) {
+            Ok(effects) => effects,
+            Err(refused) => {
+                if held.work.tick() != before {
+                    reload(store, held, policy)?;
+                }
+                return Err(Halt::Refused(refused));
+            }
+        };
         let grew = held.work.tick() != before;
         if grew {
-            store.save(held.head.number, &held.work).map_err(Halt::Store)?;
-            held.update(policy).map_err(Halt::Refused)?;
+            keep(store, held, policy)?;
         }
         return Ok((effects, grew));
     }
@@ -3531,17 +3971,109 @@ fn step(
         Err(engine::Refused::WithoutEnd(_)) => {
             let mut kept = store.load(held.head.number).map_err(Halt::Store)?;
             kept.read_through(&held.work.readings);
-            held.hold_at_fault(kept, policy).map_err(Halt::Refused)?;
+            held.hold_at_fault(kept, policy);
             return Ok((Vec::new(), true));
         }
-        Err(refused) => return Err(Halt::Refused(refused)),
+        Err(refused) => {
+            if held.work.tick() != before {
+                reload(store, held, policy)?;
+            }
+            return Err(Halt::Refused(refused));
+        }
     };
     let grew = held.work.tick() != before;
     if grew {
-        store.save(held.head.number, &held.work).map_err(Halt::Store)?;
-        held.update(policy).map_err(Halt::Refused)?;
+        keep(store, held, policy)?;
     }
     Ok((effects, grew))
+}
+
+/// Brings the work in memory to the work as the store keeps it, what was done to it since being let go.
+fn reload(store: &mut dyn Storage, held: &mut Held, policy: Option<&Policy>) -> Result<(), Halt> {
+    let mut kept = store.load(held.head.number).map_err(Halt::Store)?;
+    kept.read_through(&held.work.readings);
+    held.work = kept;
+    held.update(policy).map_err(Halt::Refused)?;
+    Ok(())
+}
+
+/// Keeps the work as the driver holds it, which has grown. Where the store does not take it, because it differs from the
+/// rows the store keeps or has a value that cannot be written, nothing of it was saved and the store is sound: the work
+/// in memory is brought to the work as the store keeps it. Any other failure of the store leaves the work ahead of it.
+fn keep(store: &mut dyn Storage, held: &mut Held, policy: Option<&Policy>) -> Result<(), Halt> {
+    match store.save(held.head.number, &held.work) {
+        Ok(()) => {
+            held.update(policy).map_err(Halt::Refused)?;
+            Ok(())
+        }
+        Err(fault @ (store::Fault::Diverged { .. } | store::Fault::Value { .. })) => {
+            reload(store, held, policy)?;
+            Err(Halt::Unsaved(fault))
+        }
+        Err(fault) => Err(Halt::Store(fault)),
+    }
+}
+
+/// Pauses the work as the engine, for this reason, where it is going and no pause holds it: the pause is kept as any
+/// event is, and gives what is to be done. Where the pause itself is refused or not taken, the work is held at fault as
+/// the store keeps it, so that nothing more is decided of it and the others go on. Fails only where the store fails.
+fn pause_in(
+    store: &mut dyn Storage,
+    held: &mut Held,
+    policy: Option<&Policy>,
+    now: Time,
+    why: String,
+    (room, gate): (Room, Hold),
+) -> Result<Vec<Todo>, store::Fault> {
+    if held.standing != Standing::Going || decide::paused(&held.work.records) {
+        return Ok(Vec::new());
+    }
+    let paused = Event::Paused {
+        by: Pauser::Engine,
+        why: Some(why),
+        waits_for: Vec::new(),
+        batch: None,
+    };
+    match step(store, held, policy, now, paused, room, gate) {
+        Ok((effects, _)) => Ok(effects.into_iter().map(|effect| held.todo(effect)).collect()),
+        Err(Halt::Refused(_) | Halt::Unsaved(_)) => {
+            let mut kept = store.load(held.head.number)?;
+            kept.read_through(&held.work.readings);
+            held.hold_at_fault(kept, policy);
+            Ok(Vec::new())
+        }
+        Err(Halt::Store(fault)) => Err(fault),
+    }
+}
+
+/// Pauses the work that refused what happened to it, from where it came ([`Source`]) and why it was refused, as
+/// [`pause_in`] does. A refusal that is none, a decision that goes round without end, was held at fault by the step.
+fn pause_refused_in(
+    store: &mut dyn Storage,
+    held: &mut Held,
+    policy: Option<&Policy>,
+    now: Time,
+    from: &Source,
+    refused: &Refused,
+    leave: (Room, Hold),
+) -> Result<Vec<Todo>, store::Fault> {
+    match refused::refused_reason(&held.flow.waits, from, refused) {
+        Some(why) => pause_in(store, held, policy, now, why, leave),
+        None => Ok(Vec::new()),
+    }
+}
+
+/// Pauses the work whose save the store did not take, with the reason the store gave, as [`pause_in`] does.
+fn pause_unsaved_in(
+    store: &mut dyn Storage,
+    held: &mut Held,
+    policy: Option<&Policy>,
+    now: Time,
+    fault: &store::Fault,
+    leave: (Room, Hold),
+) -> Result<Vec<Todo>, store::Fault> {
+    let why = refused::unsaved_reason(&held.flow.waits, &fault.to_string());
+    pause_in(store, held, policy, now, why, leave)
 }
 
 /// The engine's pause of the work as the round of this run that has just ended is found to have missed its session's
