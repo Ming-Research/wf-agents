@@ -13,5 +13,5 @@ The check before a merge runs again by name, twice, each test new to the project
 - rejected: an agent proposed failing a new test on its first reading over the limit; the owner rejected it, because one reading swings to 4 to 7 times the test's median, so that 5.6 of 52 merges would be sent back on the swing alone, against 1.2 with three readings.
 
 ### decision a-nightly-test-is-not-judged-by-the-limit-of-the-merge-check
-The full workflow lists the tests of the nightly groups it ran in files of its results ending `nightly-tests.txt`, and the check before a merge does not judge those tests' time.
+This repository's full workflow lists the tests of the nightly groups in `rust-nightly-tests.txt` and `page-nightly-tests.txt`, and the check before a merge does not judge their time.
 - rejected: an agent proposed judging every new test by the limit, a test of a nightly group too; the owner rejected it, because a slow new test could then not be put straight into the group: it would first have to be made faster, and the group could take only tests the merged checks have.
