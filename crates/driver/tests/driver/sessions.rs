@@ -2661,7 +2661,15 @@ fn the_wait_every_work_shares_stops_every_ping_until_a_check_finds_the_outside_w
     assert!(pings(&s, &todos).is_empty(), "a ping while the agents' rounds wait");
     // A check finds the outside well: the wait is over, and the ping is given.
     let todos = (s.driver)
-        .tick(Time(at + 1), Some((Some(ACCOUNT.to_string()), Found::Well)), None)
+        .tick(
+            Time(at + 1),
+            Some(driver::Check {
+                under: Some(ACCOUNT.to_string()),
+                began: Time(at + 1),
+                found: Found::Well,
+            }),
+            None,
+        )
         .unwrap();
     assert_eq!(pings(&s, &todos), [("engineer".to_string(), 0)]);
 }

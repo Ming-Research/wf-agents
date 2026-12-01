@@ -687,6 +687,7 @@ export function stateItems(start = Date.now()): {
       until: { kind: 'checked', at: start + 2 * HOUR },
       holds: true,
       mayMove: false,
+      unchecked: false,
     },
   };
   /// How a work stands, and the question it waits for the owner to answer, where it waits for one.
