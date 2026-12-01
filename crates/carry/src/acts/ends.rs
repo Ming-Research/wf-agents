@@ -10,7 +10,7 @@ use work::Time;
 use super::*;
 use crate::git::tests::{Repo, TAG, commit, run};
 use crate::host::Verdict;
-use crate::host::fake::{Asked, Fake};
+use crate::host::fake::{Asked, Fake, Told};
 
 const WORK: WorkNumber = WorkNumber(1);
 
@@ -459,6 +459,80 @@ async fn a_held_check_writes_its_choice_alone_and_hands_in_what_the_host_observe
     assert_eq!(came.said.observations, ["The test `a` may be flaky."]);
     // What it wrote waits for main to move, so that the work waits for main and not for the owner.
     assert_eq!(came.waits_for, Some(BlockId::from("main")));
+}
+
+// What the records knew of the heads of main when the check's round began (`Round.lines.on_main`) reaches the host's
+// verdict, in what the host is told of the head of main the check judges on and of no other head: the route from the
+// round to the host's stop, which the host reads to find a test or a check that main's head has run before. Fails where
+// the stop is built without it, or keeps it for another head. Well under a second alone: a repository on disk and the
+// fake host; no other test holds the round to the stop.
+#[tokio::test]
+async fn the_checks_host_is_told_what_the_records_know_of_the_head_of_main_it_judges_on_and_of_no_other() {
+    use driver::red_main::Known;
+    let repo = Repo::new("true");
+    started(&repo).await;
+    let main = run(&repo.project.repo, &["rev-parse", "main"]);
+    let head = run(&repo.project.repo, &["rev-parse", &repo.place(WORK).reference()]);
+    let known = |head: &str, passed: bool| Known {
+        head: head.to_string(),
+        tests: [("a".to_string(), passed)].into(),
+        checks: [("lint".to_string(), passed)].into(),
+    };
+    let acts = acts(&repo, Fake::new(&main).judges(Ok(Some(Verdict::default()))));
+    let code = format!("Greets the user, in commit {head}.");
+    let mut round = checking(item("Greet the user"), written(&[("code", code.as_str())]));
+    round.lines.on_main = vec![known("an-earlier-head", true), known(&main, false)];
+    let (to, mut told) = tokio::sync::mpsc::unbounded_channel();
+    acts.give(round, RoundReply::new(WORK, RunId(4), to));
+    loop {
+        if let service::Message::Happened {
+            event: engine::Event::Returned { .. },
+            ..
+        } = told.recv().await.expect("the round ends")
+        {
+            break;
+        }
+    }
+    let host = &acts.inner.host;
+    assert_eq!(
+        host.told(),
+        [Told {
+            known: Some(known(&main, false)),
+            red_tests: Vec::new(),
+            red_checks: Vec::new(),
+        }]
+    );
+}
+
+// A merge of a flow that has no check keeps no commit and says nothing of trees: no check judged a commit, so main's new
+// head has no result of a check to be given, and the two trees are not compared. Fails where the merge keeps the work's
+// head as a commit a check judged, or says the trees are not the same. Well under a second alone, a repository on disk
+// and the fake host; no other test holds a merge of a flow with no check.
+#[tokio::test]
+async fn a_merge_of_a_flow_with_no_check_keeps_no_commit_and_says_nothing_of_trees() {
+    let repo = Repo::new("true");
+    started(&repo).await;
+    let head = run(&repo.project.repo, &["rev-parse", &repo.place(WORK).reference()]);
+    let main = run(&repo.project.repo, &["rev-parse", "main"]);
+    let acts = acts(&repo, Fake::new(&main));
+    let mut round = merging(&head);
+    let mut flow = (*round.flow).clone();
+    flow.cells.retain(|cell| cell.act.as_deref() != Some("check"));
+    round.flow = Arc::new(flow);
+    let (to, mut told) = tokio::sync::mpsc::unbounded_channel();
+    let reply = RoundReply::new(WORK, RunId(5), to);
+    let teller = reply.teller();
+    let mut stop = Stop::never().hosting(reply.hosting());
+    let Ok(Done::HandsIn(came)) = acts.inner.act(&round, &teller, &mut stop).await else {
+        panic!("the merge did not hand in");
+    };
+    assert!(
+        acts.inner.host.asked().contains(&Asked::Merge(None)),
+        "it merged what the branch holds: {:?}",
+        acts.inner.host.asked()
+    );
+    assert_eq!(merges_said(&mut told), []);
+    assert!(came.said.observations.is_empty(), "{:?}", came.said.observations);
 }
 
 // The host's first answer to an act tells the act's round, while it is under way, that the host answered it: the check

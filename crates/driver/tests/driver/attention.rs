@@ -1441,6 +1441,53 @@ fn a_named_check_red_on_the_head_of_main_is_a_red_of_main_which_a_merge_of_a_pas
     assert_eq!(h.d().known_on_main(w), [on_m2]);
 }
 
+/// The policy where every agent's round runs on one model, as the lines of a round are worked out only for a cell that
+/// has one.
+fn a_model() -> driver::Policy {
+    driver::Policy {
+        samples: 2,
+        program: "claude".to_string(),
+        model_of: Box::new(|_, model| model.to_string()),
+        model: Box::new(|_, _| Some("opus".to_string())),
+        changed: None,
+        warm: None,
+    }
+}
+
+// What the records know of the head of main goes to the rounds of the engine's cells, whose merge reads it, and to no
+// agent's: the lines of a round of the merge hold what `known_on_main` says of the work, and those of the writer's and
+// the check's hold none. Fails where the lines of an engine cell hold none, or those of an agent's hold it. Well under a
+// second alone, a store on disk; no other test holds the lines a round is given to the cell kind.
+#[test]
+fn the_lines_of_an_engine_cells_round_hold_what_the_records_know_of_the_head_of_main_and_an_agents_hold_none() {
+    use driver::red_main::Known;
+    let mut h = H::with_policy(vec![checked()], SLOTS, Some(a_model));
+    let (_, w) = h.add(new_item("a", &[], "checked"));
+    h.outside("main", "Main is at m1.");
+    comes_to_its_check(&mut h, w);
+    read_lint(&mut h, w, "run/1/round/1", work::Source::Full, "own1", true);
+    read_lint(&mut h, w, "run/1/round/1", work::Source::Fast, "own1", true);
+    read_lint(&mut h, w, "run/1/round/1", work::Source::Fast, "m1", false);
+    let known = [Known {
+        head: "m1".to_string(),
+        tests: Default::default(),
+        checks: [("lint".to_string(), false)].into(),
+    }];
+    assert_eq!(h.d().known_on_main(w), known, "what the records know, the premise");
+    let flow = checked();
+    let on_main = |h: &H, id: &str| {
+        let cell = flow
+            .cells
+            .iter()
+            .find(|c| c.id.as_str() == id)
+            .expect("the flow has the cell");
+        h.d().lines(w, cell).on_main
+    };
+    assert_eq!(on_main(&h, "merge"), known);
+    assert_eq!(on_main(&h, "check"), vec![]);
+    assert_eq!(on_main(&h, "write"), vec![]);
+}
+
 // The red of a project's main stands when the work that waits for it is paused by the owner and then cancelled, while
 // another work of the project has not ended: what is red on main does not depend on any work waiting for it. Reference:
 // acceptance 4 (the engineer's driver test of it has no real pause or cancel). Under a second alone, a store on disk.
