@@ -278,3 +278,58 @@ fn what_is_kept_of_what_an_item_continues_is_what_it_is_read_from() {
     assert_eq!(Continues::Branch("old".to_string()).said(), "the branch old");
     assert_eq!(Continues::Pull(226).said(), "pull request 226");
 }
+
+// An item added under others comes with their dependency on it: the item, its work and what each of those items depends
+// on are kept together, as of the time it was added; the main dependency of each is the one the store gives a new item.
+// Fails where an item under another is added and the other does not depend on it, or only one of two does, or what
+// they depend on is kept at another time than the item's.
+#[test]
+fn an_item_added_under_items_is_depended_on_by_them_as_it_is_added() {
+    let mut store = Store::in_memory().expect("the store opens");
+    let nothing = Work::default();
+    store
+        .add(&first("one", "2", &[]), "judged", Time(10), &nothing, &[])
+        .expect("the first is added");
+    store
+        .add(&first("two", "2", &[]), "judged", Time(20), &nothing, &[])
+        .expect("the second is added");
+    let added = store
+        .add(
+            &first("under", "2", &[]),
+            "judged",
+            Time(30),
+            &nothing,
+            &[ItemNumber(1), ItemNumber(2)],
+        )
+        .expect("the third is added under both");
+    assert_eq!(added, (ItemNumber(3), WorkNumber(3)));
+    let items = store.items().expect("the items are read");
+    let depends: Vec<(ItemNumber, Vec<ItemNumber>)> = items.iter().map(|i| (i.number, i.depends_on.clone())).collect();
+    assert_eq!(
+        depends,
+        [
+            (ItemNumber(1), vec![ItemNumber(3)]),
+            (ItemNumber(2), vec![ItemNumber(3)]),
+            (ItemNumber(3), vec![])
+        ]
+    );
+    // Each came to depend on it at the time it was added, and the item added has no change of its own.
+    for number in [1, 2] {
+        let changes: Vec<(Time, ItemChange)> = (items[number - 1].changes.iter())
+            .map(|c| (c.at, c.what.clone()))
+            .collect();
+        assert_eq!(changes, [(Time(30), ItemChange::DependsOn(ItemNumber(3)))]);
+    }
+    assert_eq!(items[2].changes, vec![]);
+    // The main dependency of the new item is the first item that depends on it, as for any dependency made.
+    let mains = store.mains().expect("the mains are read");
+    assert_eq!(mains.get(&ItemNumber(3)), Some(&ItemNumber(1)));
+    // An item added under one the store has none of is refused, and nothing is kept of it.
+    assert!(
+        store
+            .add(&first("lost", "2", &[]), "judged", Time(40), &nothing, &[ItemNumber(9)])
+            .is_err()
+    );
+    assert_eq!(store.items().expect("the items are read").len(), 3);
+    assert_eq!(store.works().expect("the works are read").len(), 3);
+}

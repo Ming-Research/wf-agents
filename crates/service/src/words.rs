@@ -694,4 +694,59 @@ mod tests {
              item."
         );
     }
+
+    #[test]
+    fn an_act_that_leaves_an_item_at_a_root_names_it_and_what_to_do_in_the_same_change() {
+        let orphan = |item: Option<u64>, unfinished: bool| driver::Orphan {
+            item: item.map(ItemNumber),
+            unfinished,
+        };
+        assert_eq!(
+            failed_words(&Failed::Orphaned(vec![orphan(Some(623), true)])),
+            "#623 would stand at a root of the tree, with no item that has not ended depending on it: in the same \
+             change, make an item depend on it (PARENT:depends-on=623); so nothing was changed"
+        );
+        // One that has ended needs a parent too, which may have ended itself.
+        let ended = failed_words(&Failed::Orphaned(vec![orphan(Some(620), false)]));
+        assert!(
+            ended.contains("#620 would stand at a root of the tree, with no item depending on it"),
+            "{ended}"
+        );
+        // The item an act adds has no number yet, and is told where it was to be added.
+        let added = failed_words(&Failed::Orphaned(vec![orphan(None, true)]));
+        assert!(
+            added.contains("the new item would stand at a root") && added.contains("--under"),
+            "{added}"
+        );
+    }
+
+    #[test]
+    fn an_act_refused_for_several_things_says_each_once_and_that_nothing_was_changed_once() {
+        let detour = driver::Detour {
+            of: ItemNumber(7),
+            main: ItemNumber(9),
+            through: ItemNumber(8),
+        };
+        let orphan = driver::Orphan {
+            item: Some(ItemNumber(5)),
+            unfinished: true,
+        };
+        let said = failed_words(&Failed::Several(vec![
+            Failed::Detour(vec![detour]),
+            Failed::Orphaned(vec![orphan]),
+        ]));
+        assert!(said.starts_with("#7 would stand under #9"), "{said}");
+        assert!(said.contains("; #5 would stand at a root of the tree"), "{said}");
+        assert_eq!(said.matches("so nothing was changed").count(), 1, "{said}");
+    }
+
+    #[test]
+    fn an_item_added_with_no_place_or_a_wrong_one_is_told_how_to_say_where_it_stands() {
+        let nowhere = failed_words(&Failed::NoPlace(Placing::Nowhere));
+        assert!(nowhere.contains("--under") && nowhere.contains("--root"), "{nowhere}");
+        let both = failed_words(&Failed::NoPlace(Placing::UnderAndRoot));
+        assert!(both.contains("say only one"), "{both}");
+        let works = failed_words(&Failed::NoPlace(Placing::NotARoot("engineer".to_string())));
+        assert!(works.contains("flow engineer has a cell of an agent's"), "{works}");
+    }
 }

@@ -103,7 +103,7 @@ enum Command {
     },
     /// Adds an item with its work, which is added paused: it begins nothing until it is let on with `wf-agents
     /// resume`. Given --why and --waits-for, the pause says why it is kept, and the items it waits for to merge or be
-    /// cancelled, as `wf-agents pause` does.
+    /// cancelled, as `wf-agents pause` does. It says where it stands: --under the item that waits for it, or --root.
     Add {
         #[arg(long)]
         title: String,
@@ -159,7 +159,9 @@ enum Command {
     /// level=LEVEL, depends-on=ITEM, no-longer-depends-on=ITEM, main=ITEM, tag=TAG, untag=TAG, continue-branch=BRANCH,
     /// continue-pull=PULL, no-longer-continues, cancel, merged-outside=PULL (the item's work was done and merged
     /// outside the engine by that pull request) and reopen. Every refusal is said at once, by the change's place
-    /// among them.
+    /// among them. The changes together are judged by what they leave: they are refused where an item is left with no
+    /// item depending on it, or, where it has not ended, none that has not ended (give it another parent in the same
+    /// call).
     Change {
         #[command(flatten)]
         why: Why,
