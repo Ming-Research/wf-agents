@@ -1,0 +1,32 @@
+name: nightly
+
+# The project's nightly workflow (`ci.nightly` of wf-agents.toml): every night, the full workflow (ci.yml) on main, with
+# no group of the nightly tests left out (`.config/nightly.toml`). A test of such a group runs before a merge only where
+# the change touches what the group reads, so that the run here is where a fault in one that the change did not touch is
+# found. The engine does not run it: it reads this workflow's latest runs on main, and a run that failed makes main red,
+# said as a red main is, until a later run passes (decision the-engine-reads-the-nightly-workflows-of-a-project). The
+# runs it reads are this workflow's alone, so the jobs of the full workflow are called from a job of this one, whose runs
+# the engine's requests for a merge's check (ci.yml, run by hand) are not among.
+#
+# It runs on a schedule, on main's latest commit, which GitHub runs from the default branch's file, and by hand, which
+# runs the same on the branch it is asked on. The called workflow reports every test as JUnit XML in the artifact
+# `test-results` of this run, as it does for a merge's check.
+#
+# The schedule is at 02:17 UTC, off the top of the hour, when GitHub's scheduled runs are most likely to be delayed.
+
+on:
+  schedule:
+    - cron: '17 2 * * *'
+  workflow_dispatch:
+
+# What the called workflow's jobs ask for: `check` reads the logs of the run's other jobs.
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  # A job of the called workflow may be listed by GitHub as `ci / <its name>`, which ci.yml's `check` reads as the name.
+  ci:
+    uses: ./.github/workflows/ci.yml
+    with:
+      nightly: true

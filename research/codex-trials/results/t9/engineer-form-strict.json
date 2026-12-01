@@ -1,0 +1,684 @@
+{
+ "additionalProperties": false,
+ "properties": {
+  "outcome": {
+   "anyOf": [
+    {
+     "additionalProperties": false,
+     "properties": {
+      "dealt_with": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "meaning_unchanged": {
+       "anyOf": [
+        {
+         "items": {
+          "type": "string"
+         },
+         "type": "array"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "observations": {
+       "anyOf": [
+        {
+         "items": {
+          "type": "string"
+         },
+         "type": "array"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "outputs": {
+       "anyOf": [
+        {
+         "additionalProperties": false,
+         "properties": {
+          "acceptance": {
+           "anyOf": [
+            {
+             "type": "string"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "better_found": {
+           "anyOf": [
+            {
+             "type": "string"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "code": {
+           "anyOf": [
+            {
+             "type": "string"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "decisions": {
+           "anyOf": [
+            {
+             "type": "string"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "deep_needed": {
+           "anyOf": [
+            {
+             "additionalProperties": false,
+             "properties": {
+              "value": {
+               "enum": [
+                "yes",
+                "no"
+               ],
+               "type": "string"
+              },
+              "why": {
+               "type": "string"
+              }
+             },
+             "required": [
+              "value",
+              "why"
+             ],
+             "type": "object"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "design_review": {
+           "anyOf": [
+            {
+             "type": "string"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "evidence": {
+           "anyOf": [
+            {
+             "type": "string"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "found": {
+           "anyOf": [
+            {
+             "type": "string"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "i1_questions": {
+           "anyOf": [
+            {
+             "items": {
+              "anyOf": [
+               {
+                "additionalProperties": false,
+                "properties": {
+                 "ask": {
+                  "type": "string"
+                 },
+                 "name": {
+                  "type": "string"
+                 },
+                 "options": {
+                  "items": {
+                   "additionalProperties": false,
+                   "properties": {
+                    "does": {
+                     "type": "string"
+                    },
+                    "follows": {
+                     "type": "string"
+                    }
+                   },
+                   "required": [
+                    "does",
+                    "follows"
+                   ],
+                   "type": "object"
+                  },
+                  "type": "array"
+                 },
+                 "recommends": {
+                  "type": "integer"
+                 },
+                 "tree": {
+                  "type": "boolean"
+                 },
+                 "waits": {
+                  "type": "boolean"
+                 }
+                },
+                "required": [
+                 "ask",
+                 "name",
+                 "options",
+                 "recommends",
+                 "tree",
+                 "waits"
+                ],
+                "type": "object"
+               },
+               {
+                "additionalProperties": false,
+                "properties": {
+                 "name": {
+                  "type": "string"
+                 },
+                 "withdrawn": {
+                  "type": "string"
+                 }
+                },
+                "required": [
+                 "name",
+                 "withdrawn"
+                ],
+                "type": "object"
+               }
+              ]
+             },
+             "type": "array"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "i1_words": {
+           "anyOf": [
+            {
+             "type": "string"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "plan_agent": {
+           "anyOf": [
+            {
+             "type": "string"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "plan_doubts": {
+           "anyOf": [
+            {
+             "type": "string"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "plan_owner": {
+           "anyOf": [
+            {
+             "type": "string"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "plan_review": {
+           "anyOf": [
+            {
+             "type": "string"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "r1_questions": {
+           "anyOf": [
+            {
+             "items": {
+              "anyOf": [
+               {
+                "additionalProperties": false,
+                "properties": {
+                 "ask": {
+                  "type": "string"
+                 },
+                 "name": {
+                  "type": "string"
+                 },
+                 "options": {
+                  "items": {
+                   "additionalProperties": false,
+                   "properties": {
+                    "does": {
+                     "type": "string"
+                    },
+                    "follows": {
+                     "type": "string"
+                    }
+                   },
+                   "required": [
+                    "does",
+                    "follows"
+                   ],
+                   "type": "object"
+                  },
+                  "type": "array"
+                 },
+                 "recommends": {
+                  "type": "integer"
+                 },
+                 "tree": {
+                  "type": "boolean"
+                 },
+                 "waits": {
+                  "type": "boolean"
+                 }
+                },
+                "required": [
+                 "ask",
+                 "name",
+                 "options",
+                 "recommends",
+                 "tree",
+                 "waits"
+                ],
+                "type": "object"
+               },
+               {
+                "additionalProperties": false,
+                "properties": {
+                 "name": {
+                  "type": "string"
+                 },
+                 "withdrawn": {
+                  "type": "string"
+                 }
+                },
+                "required": [
+                 "name",
+                 "withdrawn"
+                ],
+                "type": "object"
+               }
+              ]
+             },
+             "type": "array"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "r1_words": {
+           "anyOf": [
+            {
+             "type": "string"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "review": {
+           "anyOf": [
+            {
+             "type": "string"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "test_review": {
+           "anyOf": [
+            {
+             "type": "string"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "testing": {
+           "anyOf": [
+            {
+             "type": "string"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "title": {
+           "anyOf": [
+            {
+             "type": "string"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "tree_entries": {
+           "anyOf": [
+            {
+             "type": "string"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "tree_review": {
+           "anyOf": [
+            {
+             "type": "string"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          }
+         },
+         "required": [
+          "acceptance",
+          "better_found",
+          "code",
+          "decisions",
+          "deep_needed",
+          "design_review",
+          "evidence",
+          "found",
+          "i1_questions",
+          "i1_words",
+          "plan_agent",
+          "plan_doubts",
+          "plan_owner",
+          "plan_review",
+          "r1_questions",
+          "r1_words",
+          "review",
+          "test_review",
+          "testing",
+          "title",
+          "tree_entries",
+          "tree_review"
+         ],
+         "type": "object"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "protected_changes": {
+       "anyOf": [
+        {
+         "additionalProperties": false,
+         "properties": {
+          "entries": {
+           "items": {
+            "additionalProperties": false,
+            "properties": {
+             "key": {
+              "type": "string"
+             },
+             "value": {
+              "type": "string"
+             }
+            },
+            "required": [
+             "key",
+             "value"
+            ],
+            "type": "object"
+           },
+           "type": "array"
+          }
+         },
+         "required": [
+          "entries"
+         ],
+         "type": "object"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      }
+     },
+     "required": [
+      "dealt_with",
+      "meaning_unchanged",
+      "observations",
+      "outputs",
+      "protected_changes"
+     ],
+     "type": "object"
+    },
+    {
+     "type": "null"
+    }
+   ]
+  },
+  "tools": {
+   "anyOf": [
+    {
+     "additionalProperties": false,
+     "properties": {
+      "query": {
+       "anyOf": [
+        {
+         "items": {
+          "additionalProperties": false,
+          "properties": {
+           "sql": {
+            "type": "string"
+           }
+          },
+          "required": [
+           "sql"
+          ],
+          "type": "object"
+         },
+         "type": "array"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "run_tests": {
+       "anyOf": [
+        {
+         "items": {
+          "additionalProperties": false,
+          "properties": {
+           "checks": {
+            "anyOf": [
+             {
+              "items": {
+               "type": "string"
+              },
+              "type": "array"
+             },
+             {
+              "type": "null"
+             }
+            ]
+           },
+           "commit": {
+            "anyOf": [
+             {
+              "type": "string"
+             },
+             {
+              "type": "null"
+             }
+            ]
+           },
+           "lock": {
+            "anyOf": [
+             {
+              "type": "boolean"
+             },
+             {
+              "type": "null"
+             }
+            ]
+           },
+           "measure": {
+            "anyOf": [
+             {
+              "items": {
+               "additionalProperties": false,
+               "properties": {
+                "inputs": {
+                 "anyOf": [
+                  {
+                   "additionalProperties": false,
+                   "properties": {
+                    "entries": {
+                     "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                       "key": {
+                        "type": "string"
+                       },
+                       "value": {
+                        "type": "string"
+                       }
+                      },
+                      "required": [
+                       "key",
+                       "value"
+                      ],
+                      "type": "object"
+                     },
+                     "type": "array"
+                    }
+                   },
+                   "required": [
+                    "entries"
+                   ],
+                   "type": "object"
+                  },
+                  {
+                   "type": "null"
+                  }
+                 ]
+                },
+                "name": {
+                 "type": "string"
+                }
+               },
+               "required": [
+                "inputs",
+                "name"
+               ],
+               "type": "object"
+              },
+              "type": "array"
+             },
+             {
+              "type": "null"
+             }
+            ]
+           },
+           "publish": {
+            "anyOf": [
+             {
+              "type": "boolean"
+             },
+             {
+              "type": "null"
+             }
+            ]
+           },
+           "tests": {
+            "anyOf": [
+             {
+              "items": {
+               "type": "string"
+              },
+              "type": "array"
+             },
+             {
+              "type": "null"
+             }
+            ]
+           }
+          },
+          "required": [
+           "checks",
+           "commit",
+           "lock",
+           "measure",
+           "publish",
+           "tests"
+          ],
+          "type": "object"
+         },
+         "type": "array"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      }
+     },
+     "required": [
+      "query",
+      "run_tests"
+     ],
+     "type": "object"
+    },
+    {
+     "type": "null"
+    }
+   ]
+  }
+ },
+ "required": [
+  "outcome",
+  "tools"
+ ],
+ "type": "object"
+}

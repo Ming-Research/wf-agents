@@ -41,20 +41,22 @@ impl Tokens {
     }
 }
 
-/// What the call cost, in millionths of a dollar, at its model's prices as the program's earlier reports of the work's
-/// calls on it tell them ([`driver::prices::learned`]): a token sent fresh and one read from the cache at what they
-/// tell, and a write to the cache and a token that comes back at what the service's prices for the program make of the
-/// first (`shape`).
-pub fn at(learned: &driver::prices::Prices, tokens: &Tokens, shape: PriceShape) -> u64 {
-    let input = learned.input;
+/// What the call cost, in millionths of a dollar, at its model's prices: as the program's earlier reports of the work's
+/// calls on it tell them ([`driver::prices::learned`]), or as the installation's settings give them for a program that
+/// reports no cost. A token sent fresh and one read from the cache cost what the prices say, a write to the cache what
+/// the service's prices for the program make of the first (`shape`), and a token that comes back what the prices say
+/// where they say it, else what the shape makes of the first; none where neither says it.
+pub fn at(prices: &driver::prices::Prices, tokens: &Tokens, shape: PriceShape) -> Option<u64> {
+    let input = prices.input;
+    let output = prices.output.or(shape.output.map(|times| input * times))?;
     let fresh = tokens.input - tokens.written_1h - tokens.written_5m;
     let usd = fresh as f64 * input
-        + tokens.read as f64 * learned.read
+        + tokens.read as f64 * prices.read
         + tokens.written_5m as f64 * input * shape.written_short
         + tokens.written_1h as f64 * input * shape.written_long
-        + tokens.output as f64 * input * shape.output;
+        + tokens.output as f64 * output;
     // A million tokens at a dollar a million is a dollar, a million millionths.
-    usd.round() as u64
+    Some(usd.round() as u64)
 }
 
 #[cfg(test)]
@@ -73,7 +75,7 @@ mod tests {
 
     /// What the call cost at Claude's prices.
     fn at(learned: &driver::prices::Prices, tokens: &Tokens) -> u64 {
-        super::at(learned, tokens, claude::Claude.price_shape())
+        super::at(learned, tokens, claude::Claude.price_shape()).expect("Claude's shape prices what comes back")
     }
 
     #[test]
@@ -86,7 +88,41 @@ mod tests {
         assert_eq!((tokens.written_1h, tokens.written_5m), (2000, 1000));
         // At a token sent fresh for four millionths of a dollar and one read for a fifth of one: 1000 × 4 + 10,000 ×
         // 0.2 + 1000 × 5 + 2000 × 8 + 500 × 20 millionths, whatever the model is named.
-        let learned = driver::prices::Prices { input: 4.0, read: 0.2 };
+        let learned = driver::prices::Prices {
+            input: 4.0,
+            read: 0.2,
+            output: None,
+        };
         assert_eq!(at(&learned, &tokens), 4000 + 2000 + 5000 + 16_000 + 10_000);
+    }
+
+    // A model whose prices give what a token that comes back costs is priced at that, not at the shape's share of a
+    // token sent fresh; and where neither gives it, the call has no price rather than one that leaves it out. Here
+    // prices as the settings give them for a program that reports no cost: output at six times input, in a shape that
+    // says nothing of it.
+    #[test]
+    fn a_token_that_comes_back_costs_what_the_prices_say_where_they_say_it() {
+        let shape = PriceShape {
+            written_short: 1.25,
+            written_long: 1.25,
+            output: None,
+            read_most: 0.1,
+        };
+        let tokens = Tokens {
+            input: 10_000 + 2_000,
+            read: 30_000,
+            written_1h: 0,
+            written_5m: 2_000,
+            output: 700,
+        };
+        let given = driver::prices::Prices {
+            input: 2.5,
+            read: 0.25,
+            output: Some(15.0),
+        };
+        // 10,000 × 2.5 + 30,000 × 0.25 + 2,000 × 2.5 × 1.25 + 700 × 15, by hand.
+        assert_eq!(super::at(&given, &tokens, shape), Some(25_000 + 7_500 + 6_250 + 10_500));
+        let learned = driver::prices::Prices { output: None, ..given };
+        assert_eq!(super::at(&learned, &tokens, shape), None);
     }
 }

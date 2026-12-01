@@ -57,6 +57,14 @@ paths = [
 ]
 expected = ["crates/carry/tests/fixtures/", "crates/flow/tests/project/"]
 
+# The longest one test run before every merge, by the fast and the full workflows, may take: a time of a millisecond or
+# more, such as `200ms`, `2s` or `1m`, which the engine reads from the declaration. A project that writes none has no
+# limit, and nothing is judged against one. This project writes none yet. It is written so, in the `[ci]` table itself,
+# before the tables of the fast and the full workflow:
+#
+# [ci]
+# test_too_long = "200ms"
+
 # The project's workflows, which the engine runs by hand on main's file with a commit given: the fast and the full, and
 # those of its measurements. The fast and the full report every test as JUnit XML, named as an agent asks for it, in
 # the artifact `test-results`.
@@ -80,13 +88,13 @@ too_long = "2h"
 # red, said as a red main is, until a later run of the workflow passes; a workflow that has not run as it usually does
 # (judged by the gaps between its own recent runs), or that GitHub cannot be asked about, is said, and never taken as
 # passed. Each reports its tests as JUnit XML in the artifact `results` names, as the fast and the full workflows do. They
-# are none of `ci.fast` or `ci.full`, and a project whose host is its own repository declares none. This project
-# declares none. They are declared so:
-#
-# [ci.nightly]
-# workflows = ["nightly.yml"]
-# # The artifact the runs upload their JUnit files in; `test-results` where left out.
-# results = "test-results"
+# are none of `ci.fast` or `ci.full`, and a project whose host is its own repository declares none. This project's runs
+# the full workflow with every group of the tests in `.config/nightly.toml`, which a merge's run leaves out where the
+# change does not touch what the group reads. They are declared so:
+[ci.nightly]
+workflows = ["nightly.yml"]
+# The artifact the runs upload their JUnit files in; `test-results` where left out.
+results = "test-results"
 
 # The measurements an agent may name to `run_tests`, each a table `[ci.measure.<name>]` named by the name the agent gives
 # it: a workflow the engine runs by hand on main's file, which uploads what it measured as a CSV file in an artifact. On

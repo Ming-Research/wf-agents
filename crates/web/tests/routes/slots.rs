@@ -54,6 +54,7 @@ fn serving() -> (Router, Handle, tempfile::TempDir) {
         running: read(FILE).unwrap(),
         declarations: Default::default(),
         git: &[],
+        priced: Vec::new(),
     };
     let flows = Flows::dirs(trial_dir().join("flow"), Box::new(trial_has));
     let router = web::with_works(

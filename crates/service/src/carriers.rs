@@ -627,7 +627,7 @@ impl std::fmt::Debug for Token {
 }
 
 /// What keeps the tokens of the accounts the agents' program may run under, outside the engine, each under its
-/// account's name; and what the program says of a token: the command that makes one, and how long one lasts. Each
+/// account's name; and what the program says of a token: how the owner gets one to add, and how long one lasts. Each
 /// method may wait on what keeps the tokens, and is called off the loop.
 pub trait Tokens: Send + Sync {
     /// Keeps the token under the name, in place of any kept under it before.
@@ -643,11 +643,12 @@ pub trait Tokens: Send + Sync {
     /// it says so, no account is added or taken, and no agent runs.
     fn closed(&self) -> Option<String>;
 
-    /// The command the owner runs, signed in to an account in the browser, to make a token of it.
-    fn making(&self) -> String;
+    /// The sentence the page shows under the form that adds an account: how the owner gets the token to paste, as the
+    /// program in use says it.
+    fn adding(&self) -> String;
 
-    /// How long a token lasts from when it is made, in milliseconds.
-    fn life_ms(&self) -> u64;
+    /// How long a token lasts from when it is added, in milliseconds; none where it has no end.
+    fn life_ms(&self) -> Option<u64>;
 }
 
 /// Tokens kept in this process's memory alone, for tests and the scripted carriers.
@@ -658,6 +659,8 @@ pub struct KeptTokens {
     refusing: Mutex<Option<String>>,
     /// Why no token can be let go of, where a test says so.
     holding: Mutex<Option<String>>,
+    /// Whether a token has no end, as an API key has none, where a test says so; else it lasts a year.
+    endless: bool,
 }
 
 /// A year, in milliseconds: how long a token lasts, as the agents' program says of the tokens it makes.
@@ -674,6 +677,14 @@ impl KeptTokens {
     /// Tokens kept in memory, none refused.
     pub fn new() -> KeptTokens {
         KeptTokens::default()
+    }
+
+    /// Tokens kept in memory, none refused, each with no end.
+    pub fn endless() -> KeptTokens {
+        KeptTokens {
+            endless: true,
+            ..KeptTokens::default()
+        }
     }
 
     /// Tokens kept in memory, none kept or given for this reason.
@@ -722,12 +733,13 @@ impl Tokens for KeptTokens {
         locked(&self.refusing).clone()
     }
 
-    fn making(&self) -> String {
-        "claude setup-token".to_string()
+    fn adding(&self) -> String {
+        "Run `claude setup-token` while the browser is signed in to that account, and paste the token it prints."
+            .to_string()
     }
 
-    fn life_ms(&self) -> u64 {
-        YEAR_MS
+    fn life_ms(&self) -> Option<u64> {
+        (!self.endless).then_some(YEAR_MS)
     }
 }
 

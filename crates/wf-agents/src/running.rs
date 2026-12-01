@@ -381,6 +381,10 @@ fn installed(file: PathBuf, settings: &carry::Settings) -> Result<web::settings:
         running,
         declarations: BTreeMap::new(),
         git: &carry::git::SAFE,
+        priced: (crate::programs().programs())
+            .filter(|program| !program.reports_cost())
+            .map(|program| program.name().to_string())
+            .collect(),
     })
 }
 
@@ -757,6 +761,7 @@ fn read_script(script: &Path, flows: &[Compiled], compiled_all: bool, wrong: &mu
 #[cfg(test)]
 mod tests {
     use super::*;
+    use test_support::without_tables;
 
     #[test]
     fn a_second_engine_leaves_the_flows_of_the_first_as_they_are() {
@@ -835,11 +840,13 @@ mod tests {
         );
     }
 
-    /// The repository's own declaration, `wf-agents.toml`, with the command that checks the sample's project appended,
-    /// which is hosted in its local repository.
+    /// The repository's own declaration, `wf-agents.toml`, less its table of nightly workflows, which a project hosted
+    /// in its local repository cannot have (it has no schedule to read), with the command that checks the sample's
+    /// project appended, which is hosted in its local repository.
     fn declaration() -> String {
         let text = std::fs::read_to_string(flows().join("../wf-agents.toml")).expect("the declaration is read");
-        format!("{text}\n[local]\ncheck = \"./test.sh\"\n")
+        let own = without_tables(&text, &["[ci.nightly]"]);
+        format!("{own}\n[local]\ncheck = \"./test.sh\"\n")
     }
 
     /// A repository whose main holds the files the declaration names, and the declaration where one is given.
@@ -900,21 +907,6 @@ mod tests {
             git(&project.repo, &["update-ref", &kept, "refs/heads/main"]);
         }
         settings.projects.insert(name.to_string(), project);
-    }
-
-    /// The declaration less the tables headed by these lines, each with its keys.
-    fn without(text: &str, headers: &[&str]) -> String {
-        let mut kept = Vec::new();
-        let mut dropping = false;
-        for line in text.lines() {
-            if line.starts_with('[') {
-                dropping = headers.contains(&line.trim_end());
-            }
-            if !dropping {
-                kept.push(line);
-            }
-        }
-        kept.join("\n") + "\n"
     }
 
     // A variable the flows give every agent's program that the installation's settings also keep of the engine's
@@ -1056,19 +1048,19 @@ mod tests {
             &mut settings,
             dir.path(),
             "nolocal",
-            Some(&without(&good, &["[local]"])),
+            Some(&without_tables(&good, &["[local]"])),
             false,
         );
         with_project(
             &mut settings,
             dir.path(),
             "nopull",
-            Some(&without(&good, &["[pull_request]"])),
+            Some(&without_tables(&good, &["[pull_request]"])),
             true,
         );
         with_project(&mut settings, dir.path(), "unprotected", Some(&unprotected), false);
         // A GitHub project that declares no workflows is carried.
-        let no_ci = without(&good, &["[ci.fast]", "[ci.full]"]);
+        let no_ci = without_tables(&good, &["[ci.fast]", "[ci.full]"]);
         assert!(!no_ci.contains("[ci."), "{no_ci}");
         with_project(&mut settings, dir.path(), "noci", Some(&no_ci), true);
         // A fast workflow given less time than the CI is given to start (the settings' `github.start_minutes`, 10 for a

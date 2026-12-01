@@ -167,11 +167,11 @@ fn carry_keeping(
     // default: no tokens given means use the login keychain, which the doc says, and an unset `HOME` means there is no
     // home directory to withhold from the agents' view.
     let tokens: Arc<dyn service::Tokens> = tokens.unwrap_or_else(|| {
-        let making = program.making_token(&settings.program().command);
+        let adding = program.adding(&settings.program().command);
         Arc::new(keychain::Keychain::new(
             Path::new(keychain::SECURITY),
             &installation,
-            making,
+            adding,
             program.token_life_ms(),
         ))
     });

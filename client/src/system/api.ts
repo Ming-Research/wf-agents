@@ -412,9 +412,9 @@ export interface Going {
   cost: Figure | null;
 }
 
-/// What kind of value the page may change a key to: a name on one line, a whole number, one of the levels, or one of
-/// the agents' programs the file gives a table of.
-export type Change = { kind: 'name' } | { kind: 'count' } | { kind: 'level' } | { kind: 'program' };
+/// What kind of value the page may change a key to: a name on one line, a whole number, one of the levels, one of the
+/// agents' programs the file gives a table of, or a number of dollars a million tokens, none below nothing.
+export type Change = { kind: 'name' } | { kind: 'count' } | { kind: 'level' } | { kind: 'program' } | { kind: 'price' };
 
 export interface SettingsKey {
   /// The key within its table.
@@ -444,6 +444,9 @@ export interface SettingsPage {
   levels: string[];
   /// The agents' programs the file gives a table of, for the program the rounds run with.
   programs: string[];
+  /// The agents' programs that report no cost of their rounds, whose levels' models the file gives the prices of: a
+  /// level of one is changed to a model together with its prices, where the file gives none of it.
+  priced: string[];
   /// How the directory the file is in keeps it in git; none where it does not.
   git: { committed: boolean } | null;
   /// The file each project declares what is its own in, at the root of its repository.
@@ -483,8 +486,8 @@ export interface Account {
   name: string;
   /// When it was added.
   added: number;
-  /// Until when its token lasts.
-  lasts: number;
+  /// Until when its token lasts; none where a token has no end.
+  lasts: number | null;
   /// The usage limit the engine holds the account's rounds at, as its records say, where it stands: since when, and
   /// the reset it waits for, where one was said.
   limit: { since: number; resets: number | null } | null;
@@ -532,8 +535,8 @@ export interface AccountsPage {
   movingOn: boolean;
   /// The latest moves the engine made at a usage limit, newest first.
   moves: AccountMove[];
-  /// The command that makes a token.
-  command: string;
+  /// How the owner gets a token to add, as the agents' program in use says it, each command in it between backticks.
+  adding: string;
   /// Why no account can be added now, as where what keeps the tokens is missing; none where one can.
   closed: string | null;
 }

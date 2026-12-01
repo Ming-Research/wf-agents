@@ -259,6 +259,8 @@ pub fn check(check: &CheckStart) -> Start {
     Start {
         args: args.iter().map(|a| a.to_string()).collect(),
         stdin: Vec::new(),
+        files: Vec::new(),
+        messages: 1,
     }
 }
 
@@ -274,6 +276,7 @@ mod tests {
         again: PathBuf,
         waiting: PathBuf,
         given: PathBuf,
+        calls: PathBuf,
     }
 
     impl Files {
@@ -283,6 +286,7 @@ mod tests {
                 again: PathBuf::from(again),
                 waiting: PathBuf::from("rounds/1/2-3.words.json"),
                 given: PathBuf::from("rounds/1/2-3.given"),
+                calls: PathBuf::from("rounds/1/2-3.calls"),
             }
         }
 
@@ -292,6 +296,7 @@ mod tests {
                 again: &self.again,
                 waiting: &self.waiting,
                 given: &self.given,
+                calls: &self.calls,
             }
         }
     }
@@ -313,6 +318,7 @@ mod tests {
             form: "SCHEMA",
             permissions,
             hooks,
+            dir: Path::new("rounds/1"),
             compact_at: 500_000,
             session: Some(session),
             begin,
