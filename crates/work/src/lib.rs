@@ -31,7 +31,7 @@ pub use observations::Observed;
 pub use remark::Remark;
 pub use sessions::{Left, LeftBehind, Ran, RanOn, SaidSession, Session, Why};
 pub use talk::Talked;
-pub use time::{KeptTime, Stretch, TurnSpan, Went};
+pub use time::{KeptTime, Stand, Stretch, TurnSpan, Went};
 pub use timed::{Reading, Short, ShortHow, ShortOfTime, Source, Timed};
 
 /// Everything kept of one work.
@@ -101,6 +101,70 @@ pub struct Work {
 }
 
 impl Work {
+    /// What is kept of this work, with these records in the place of its own: for reading the work as its records
+    /// stood at an earlier place. Each field is named, so that a field added to [`Work`] is a compile error here until
+    /// it is carried over; the work's own records are not copied, for they are not the ones asked for.
+    pub fn on_records(&self, records: Records) -> Work {
+        let Work {
+            records: _,
+            contents,
+            given,
+            filled,
+            back,
+            calls,
+            results,
+            spent,
+            moments,
+            sessions,
+            ran,
+            observed,
+            measured,
+            left_behind,
+            said_sessions,
+            pinged,
+            forked,
+            timed,
+            short_of_time,
+            pulls,
+            why_cancelled,
+            why_reopened,
+            flows,
+            readings,
+            kept_time,
+            talked,
+            remarks,
+        } = self;
+        Work {
+            records,
+            contents: contents.clone(),
+            given: given.clone(),
+            filled: filled.clone(),
+            back: back.clone(),
+            calls: calls.clone(),
+            results: results.clone(),
+            spent: spent.clone(),
+            moments: moments.clone(),
+            sessions: sessions.clone(),
+            ran: ran.clone(),
+            observed: observed.clone(),
+            measured: measured.clone(),
+            left_behind: left_behind.clone(),
+            said_sessions: said_sessions.clone(),
+            pinged: pinged.clone(),
+            forked: forked.clone(),
+            timed: timed.clone(),
+            short_of_time: short_of_time.clone(),
+            pulls: pulls.clone(),
+            why_cancelled: why_cancelled.clone(),
+            why_reopened: why_reopened.clone(),
+            flows: flows.clone(),
+            readings: readings.clone(),
+            kept_time: kept_time.clone(),
+            talked: talked.clone(),
+            remarks: remarks.clone(),
+        }
+    }
+
     /// The next place in the order of what happened to the work: one after the latest entry of its records. Whoever
     /// adds an entry to the records asks for it, and gives the entry this place.
     pub fn tick(&self) -> Seq {

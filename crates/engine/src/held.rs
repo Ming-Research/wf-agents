@@ -21,8 +21,11 @@ pub fn held(flow: &Compiled, work: &Work, room: Room) -> Option<Holder> {
     let records = &work.records;
     match decide_in(&flow.flow, records, room) {
         Decision::Paused { .. } => Some(Holder::Pause),
-        Decision::Wait { on, .. } if on == [decide::Waited::Turn] => Some(Holder::Turn),
-        Decision::Wait { on, .. } if on == [decide::Waited::Slot] => Some(Holder::Slot),
+        Decision::Wait { on, .. } => match on.as_slice() {
+            [decide::Waited::Turn(turn)] => Some(Holder::Turn(*turn)),
+            [decide::Waited::Slot] => Some(Holder::Slot),
+            _ => None,
+        },
         Decision::GoOn { run, .. } => with_run(flow, work, run, |log, requires| {
             let held = |hold: Hold| run::next(log, requires, hold) == Step::Held;
             // The pause alone, as if the turn were this work's and a slot were free; then the turn; then everything the
@@ -32,7 +35,7 @@ pub fn held(flow: &Compiled, work: &Work, room: Room) -> Option<Holder> {
             }
             let turn_only = Room { slot: true, ..room };
             if held(hold_in(&flow.flow, records, run, turn_only)) {
-                return Some(Holder::Turn);
+                return room.turn.map(Holder::Turn);
             }
             held(hold_in(&flow.flow, records, run, room)).then_some(Holder::Slot)
         })?,

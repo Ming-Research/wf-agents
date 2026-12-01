@@ -47,7 +47,7 @@ use crate::records::{
     CallId, Called, Cause, Finished, Outsider, Pause, Pauser, PutIn, RecordFault, Records, RunId, Seq, Started, Who,
     Write,
 };
-use crate::room::Room;
+use crate::room::{Room, TurnWait};
 use crate::run::{Asked, Hold, Standing, Told};
 
 /// What a work does next, with the reason as data (principle decide-purely).
@@ -184,8 +184,9 @@ pub enum Waited {
     /// engine gives it the first that comes free, in its order.
     Slot,
     /// The turn of the work's project: the cell takes it, and another work of the project holds it, or has wanted it
-    /// longer. The engine gives it to the work that has wanted it longest once the work that holds it lets go.
-    Turn,
+    /// longer: whose it is, and since when the work has wanted it, as the room says. The engine gives it to the work
+    /// that has wanted it longest once the work that holds it lets go.
+    Turn(TurnWait),
     /// The owner's answer to the latest version of this question, which the cell asked and waits for.
     Answer { question: String },
     /// A precondition does not hold, and only this run's cell can make it hold, which it does not before the source
@@ -373,8 +374,8 @@ pub fn decide_in(flow: &Flow, records: &Records, room: Room) -> Decision {
         if paused(records) && !walk.for_a_note(i, &because, None) {
             return Decision::Paused { cell: cell.id.clone() };
         }
-        if cell.turn && !room.turn {
-            return wait(vec![Waited::Turn]);
+        if let Some(turn) = room.turn.filter(|_| cell.turn) {
+            return wait(vec![Waited::Turn(turn)]);
         }
         if cell.slot && !room.slot {
             return wait(vec![Waited::Slot]);
@@ -722,7 +723,7 @@ pub fn hold_in(flow: &Flow, records: &Records, run: RunId, room: Room) -> Hold {
     let Some(r) = walk.runs.get(&run) else {
         return Hold::Rounds;
     };
-    if !room.turn && (flow.place(&r.started.cell)).is_some_and(|i| flow.cells()[i].turn) {
+    if room.turn.is_some() && (flow.place(&r.started.cell)).is_some_and(|i| flow.cells()[i].turn) {
         return Hold::Rounds;
     }
     if !room.slot && (flow.place(&r.started.cell)).is_none_or(|i| flow.cells()[i].slot) {
