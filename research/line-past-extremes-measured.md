@@ -35,9 +35,6 @@ cell's longest is 6 or less.
 | `2 × P95 − median` | 18 | 16 (1.4%) |
 | 99th percentile | 20 | 9 |
 
-The earlier note of this file counted every run that dealt with nothing, asked for calls or not, and gave 1,228 streaks
-and a line of 19; the walk's count above replaces it.
-
 ## Cost of a round (millionths of a dollar, rounds whose cost is known), by cell
 
 Query: `spent` joined to `started` by (work, run); per cell the median, the largest, the value after setting aside the
@@ -57,7 +54,7 @@ and flags 0, `2 × P95 − median` is 145,362 and flags 110 (2.1%).
 
 On this history the main line flags no round of any cell, in cost or in context added, because the largest value, one
 round of 80 million for a median of 0.19 million, puts the line past everything else. `2 × P95 − median` flags
-about 1% to 2.5% of a cell's rounds and 1.3% of `I1`'s streaks; neither criterion rejects it. The one-in-twenty bound
+about 1% to 2.5% of a cell's rounds and 1.4% of `I1`'s streaks; neither criterion rejects it. The one-in-twenty bound
 of a line at the 95th percentile alone is not reached by it, since the doubling past the median takes it past the
 95th percentile. This is a measurement of the line on the recorded history on one day, not of what a stop at it would
 cost the owner in waits.
@@ -73,7 +70,7 @@ The same formula is used by two things that stop work.
   those 19 checks: it fits a pool of different tests badly, since the tests that are long are not faults. Taking, as the
   value of each merged check, its slowest passed test gives 19 values (11,539 to 102,260 ms; median 71,833; largest
   after setting aside the top one 96,727) and a line of `2 × 96,727 − 71,833 = 121,621` ms, above every value of the 19
-  checks but the largest, which is 102,260.
+  checks.
 - The run guard stops a round whose context grew past the lines of `added` and `rate` at once. On cells with at least
   19 rounds, rounds past both lines: main's lines 0 of 11,800 rounds, `2 × P95 − median` lines 1 (cell `R1`). The guard's
   other signal, the jump of a first prompt against the session's last, is not measured here.
