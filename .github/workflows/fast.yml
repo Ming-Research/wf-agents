@@ -22,10 +22,11 @@ name: fast
 # tests that did not compile is in it too, as a testsuite with no testcase and an error, and the tests of the other
 # units still run.
 #
-# It runs on the owner's own machine, whose runners keep each what the last run built: the repository's checkout, the
-# compiled target and the page's dependencies stay between runs, and only what changed is built again. Each step a run
-# need not take is left out, because the agents wait for this workflow on every change. So a checkout leaves those in
-# place (`clean: false`), and the step after it clears the rest of what the last run left.
+# It runs on the owner's own machine, which keeps for each work of the engine (`work`) a checkout of the repository, the
+# compiled target and the page's dependencies, whichever runner takes a run, so that only what the work changed is built
+# again; a run with no work has those of its runner (.github/work-build.sh, work-builds.yml). Each job takes one of the
+# work's two: the two jobs of a run go on at once, and two runs of one work take turns. Each step a run need not take is
+# left out, because the agents wait for this workflow on every change.
 #
 # It runs only by hand, which only someone who may write to the repository can ask for: the repository is public, and
 # a trigger by a pull request would run anyone's code on the owner's machine.
@@ -63,6 +64,10 @@ on:
           tests says; the engine gives it only when that history is long enough. Empty for no stop but the job's limit
         required: false
         default: ''
+      work:
+        description: The number of the engine's work the run is for, whose build the machine keeps; empty for none
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -79,20 +84,26 @@ jobs:
     env:
       CARGO_TERM_COLOR: always
     steps:
+      # Only the script, at the commit of this file: the commit tested may be older than it.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.commit }}
-          clean: false
-          # No later step pushes, so the token is not left in the checkout, which the runner keeps.
+          path: workflow
+          sparse-checkout: .github
           persist-credentials: false
-      - run: git clean -ffdxq -e target -e client/node_modules -e client/dist
+      - name: Take the work's checkout
+        env:
+          NAME: ${{ inputs.work || runner.name }}
+          COMMIT: ${{ inputs.commit }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash workflow/.github/work-build.sh take "$NAME" lint "$COMMIT"
       - run: echo "$HOME/.cargo/bin:/opt/node/bin" >> "$GITHUB_PATH"
-      - run: |
+      - working-directory: ${{ env.CHECKOUT }}
+        run: |
           rustc --version
           [ "$(node --version)" = v24.21.0 ]
       # Before clippy, which compiles the crate the page is built into.
       - name: Build the page
-        working-directory: client
+        working-directory: ${{ env.CHECKOUT }}/client
         run: |
           lock=$(git rev-parse HEAD:client/package-lock.json)
           if [ "$(cat node_modules/.wf-lock 2>/dev/null)" != "$lock" ]; then
@@ -101,17 +112,23 @@ jobs:
           fi
           npm run build
       - name: Type-check the page
-        working-directory: client
+        working-directory: ${{ env.CHECKOUT }}/client
         run: npm run typecheck
       - name: Lint the page
-        working-directory: client
+        working-directory: ${{ env.CHECKOUT }}/client
         run: npm run lint
       - name: Format
+        working-directory: ${{ env.CHECKOUT }}
         run: cargo fmt --all --check
       - name: Citations of the documents
+        working-directory: ${{ env.CHECKOUT }}
         run: python3 docs/check_citations.py
       - name: Clippy
+        working-directory: ${{ env.CHECKOUT }}
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Give the work's checkout back
+        if: ${{ always() }}
+        run: bash workflow/.github/work-build.sh release lint
 
   # The tests named, in one job: they are few, so that the build of the page and the compiling are paid once.
   test:
@@ -121,13 +138,19 @@ jobs:
     env:
       CARGO_TERM_COLOR: always
     steps:
+      # Only the script, as the job `lint` says.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.commit }}
-          clean: false
-          # No later step pushes, so the token is not left in the checkout, which the runner keeps.
+          path: workflow
+          sparse-checkout: .github
           persist-credentials: false
-      - run: git clean -ffdxq -e target -e client/node_modules -e client/dist
+      - name: Take the work's checkout
+        id: checkout
+        env:
+          NAME: ${{ inputs.work || runner.name }}
+          COMMIT: ${{ inputs.commit }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash workflow/.github/work-build.sh take "$NAME" test "$COMMIT"
       # The names given: one a line when the input holds a line break, as the engine gives them; else split at white
       # space. Each is trimmed, as the engine trims a name, and listed in the log. Each is looked for in the list vitest
       # gives of the page's tests, below; one made only of letters, digits, `_` and `::` can be a Rust test's as well,
@@ -169,15 +192,17 @@ jobs:
       # and whoever changes a version here installs it there first (its runners share a home, and installing at once
       # they collide).
       - run: echo "$HOME/.cargo/bin:/opt/node/bin" >> "$GITHUB_PATH"
-      - run: |
+      - working-directory: ${{ env.CHECKOUT }}
+        run: |
           rustc --version
           cargo nextest --version | grep -q '0.9.146'
           [ "$(node --version)" = v24.21.0 ]
       - run: echo "CARGO_INCREMENTAL=1" >> "$GITHUB_ENV"
       # Before any cargo step that compiles the crate the page is built into; the build of the page's files as they are
-      # is kept for every runner of the machine, and its dependencies are installed only when their lock changed.
+      # is kept for every job of the machine, and its dependencies, which the page's tests are listed with, are installed
+      # only when their lock changed.
       - name: Build the page
-        working-directory: client
+        working-directory: ${{ env.CHECKOUT }}/client
         run: |
           tree=$(git rev-parse HEAD:client)
           lock=$(git rev-parse HEAD:client/package-lock.json)
@@ -186,8 +211,8 @@ jobs:
             echo "$lock" > node_modules/.wf-lock
           fi
           kept="$HOME/page-builds/$tree"
-          # The build on the runner is taken as it is where every file its stamp names is as the stamp says, the check
-          # crates/web/build.rs makes, whatever job of whatever branch built it last.
+          # The build in the checkout is taken as it is where every file its stamp names is as the stamp says, the check
+          # crates/web/build.rs makes.
           if [ -f dist/index.html ] && sha256sum --check --status --strict dist/source.sha256 2>/dev/null; then
             :
           elif [ -f "$kept/index.html" ]; then
@@ -217,6 +242,7 @@ jobs:
       # unit does not compile: whoever changes it makes one fail on a branch and reads the artifact.
       - name: Test
         if: ${{ steps.names.outputs.rust == 'true' }}
+        working-directory: ${{ env.CHECKOUT }}
         env:
           TEST_STOP: ${{ inputs.test_stop }}
         run: |
@@ -326,8 +352,8 @@ jobs:
       # the missing libraries named.
       - name: Find the page tests named
         id: pages
-        if: ${{ !cancelled() && steps.names.outputs.page_named == 'true' }}
-        working-directory: client
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.names.outputs.page_named == 'true' }}
+        working-directory: ${{ env.CHECKOUT }}/client
         env:
           RUST: ${{ steps.names.outputs.rust }}
         run: |
@@ -383,6 +409,7 @@ jobs:
           echo "browser=$browser" >> "$GITHUB_OUTPUT"
       - name: Test the page
         if: ${{ !cancelled() && steps.pages.outputs.page == 'true' }}
+        working-directory: ${{ env.CHECKOUT }}
         env:
           BROWSER: ${{ steps.pages.outputs.browser }}
         run: |
@@ -398,3 +425,6 @@ jobs:
         with:
           name: test-results
           path: ${{ runner.temp }}/test-results
+      - name: Give the work's checkout back
+        if: ${{ always() }}
+        run: bash workflow/.github/work-build.sh release test

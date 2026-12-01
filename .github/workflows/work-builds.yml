@@ -1,0 +1,109 @@
+name: work-builds
+
+# Keeps on the owner's machine what a new work's checkout and build start from, and removes those of no more use
+# (.github/work-build.sh says what they are; the jobs of fast.yml and ci.yml that compile the Rust use them).
+#
+# A new work starts from main's: its commits, the page's dependencies, and cargo's build of the crates of other projects.
+# cargo's build of this project's crates is not kept there: a compiled test holds the path it was built at and reads the
+# files there (`CARGO_MANIFEST_DIR`), and cargo takes it for fresh at any other, so a new work compiles them all once.
+# What rustc keeps to build a crate again is of no use at another path either (research/build-per-work-measured.md).
+#
+# It runs on each push to main, where it moves main's checkout to the commit pushed, makes main's build again if what the
+# crates of other projects are built from has changed, and removes the builds of the works that have merged, and those
+# no job has taken for a day; and once a day, where nothing is pushed. It never runs for a pull request: the repository is
+# public, and the machine is the owner's.
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '47 4 * * *'
+
+permissions:
+  contents: read
+
+# One at a time: a newer push makes the older run's build of main pointless, and removes what it would have.
+concurrency:
+  group: work-builds
+  cancel-in-progress: true
+
+jobs:
+  # Main's, with the commands of the jobs that use a work's.
+  main:
+    runs-on: [self-hosted, 14900k]
+    # Its first build, and one for a new toolchain, are from nothing.
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        role: [test, lint]
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: 1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: workflow
+          sparse-checkout: .github
+          persist-credentials: false
+      - name: Take main's checkout
+        env:
+          ROLE: ${{ matrix.role }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash workflow/.github/work-build.sh take main "$ROLE" "$GITHUB_SHA"
+      - run: echo "$HOME/.cargo/bin:/opt/node/bin" >> "$GITHUB_PATH"
+      # Where this is not all that the build depends on, a new work builds the rest itself.
+      - name: Say whether the build is to be made again
+        id: build
+        working-directory: ${{ env.CHECKOUT }}
+        run: |
+          built=$(cat "$CHECKOUT.built" 2>/dev/null || true)
+          again=true
+          if [ -n "$built" ] && git diff --quiet "$built" HEAD -- Cargo.lock Cargo.toml 'crates/*/Cargo.toml' \
+            rust-toolchain.toml .cargo client/package-lock.json; then again=false; fi
+          echo "again=$again" | tee -a "$GITHUB_OUTPUT"
+      # As fast.yml and ci.yml build it, with its dependencies installed in any case.
+      - name: Build the page
+        if: ${{ steps.build.outputs.again == 'true' }}
+        working-directory: ${{ env.CHECKOUT }}/client
+        run: |
+          lock=$(git rev-parse HEAD:client/package-lock.json)
+          if [ "$(cat node_modules/.wf-lock 2>/dev/null)" != "$lock" ]; then
+            npm ci
+            echo "$lock" > node_modules/.wf-lock
+          fi
+          npm run build
+      - name: Build
+        if: ${{ steps.build.outputs.again == 'true' }}
+        working-directory: ${{ env.CHECKOUT }}
+        env:
+          ROLE: ${{ matrix.role }}
+        run: |
+          if [ "$ROLE" = test ]; then
+            cargo nextest run --workspace --locked --cargo-profile ci --profile ci --no-run
+            cargo clean --workspace --profile ci
+          else
+            cargo clippy --workspace --all-targets --locked -- -D warnings
+            cargo clean --workspace
+          fi
+          git rev-parse HEAD > "$CHECKOUT.built"
+          du -sh target client/node_modules .git
+      - name: Give main's checkout back
+        if: ${{ always() }}
+        env:
+          ROLE: ${{ matrix.role }}
+        run: bash workflow/.github/work-build.sh release "$ROLE"
+
+  clean:
+    needs: main
+    if: ${{ !cancelled() }}
+    runs-on: [self-hosted, 14900k]
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: workflow
+          sparse-checkout: .github
+          persist-credentials: false
+      - name: Remove the builds of no more use
+        run: bash workflow/.github/work-build.sh clean
