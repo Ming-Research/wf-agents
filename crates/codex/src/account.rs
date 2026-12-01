@@ -1,0 +1,68 @@
+//! What `codex` reads of the account it makes its calls under: the variable that gives it the account's API key, the
+//! variable that names its directory of settings and sessions, the variables it reads itself, and what in its directory
+//! would run a round under something other than the owner's account or the flow's rules.
+
+use std::path::Path;
+
+/// The variable of its environment that names the program's directory to it.
+pub const VARIABLE: &str = "CODEX_HOME";
+
+/// The variable of its environment that gives the program the API key of the account it runs under: the program takes
+/// it before every other credential, its directory's sign-in among them (#447, section 2; #530, t6 `bad_api_key`).
+pub const TOKEN: &str = "CODEX_API_KEY";
+
+/// The starts of the names of the variables the program reads itself: its own, and those of OpenAI's service, its
+/// endpoint and its keys among them. Neither the settings nor a project's declaration may give one, and none reaches a
+/// command its model runs.
+pub const OWN: [&str; 2] = ["CODEX_", "OPENAI_"];
+
+/// The variables that give the program a credential that is no account's: neither the settings nor a project's
+/// declaration may give them.
+pub const CREDENTIALS: [&str; 2] = ["OPENAI_API_KEY", "CODEX_ACCESS_TOKEN"];
+
+/// The files in the program's directory that would change a round past the engine's arguments: a sign-in, which would
+/// be a credential of no account's where a round had no key, and the guides the program reads into every session
+/// itself, which the engine gives the session in its system prompt instead. Its settings file the engine has it ignore
+/// (`--ignore-user-config`), and its rules (`--ignore-rules`).
+pub const REFUSED: [&str; 3] = ["auth.json", "AGENTS.md", "AGENTS.override.md"];
+
+/// The sentence the page shows under the form that adds an account.
+pub const ADDING: &str = "Make an API key on OpenAI's API keys page (platform.openai.com/api-keys) for the account, and \
+     paste it: it has no end, and lasts until it is deleted there.";
+
+/// Every reason the program's directory is wrong, each a sentence: each file of [`REFUSED`] it holds.
+pub fn directory_faults(directory: &Path) -> Vec<String> {
+    (REFUSED.iter())
+        .map(|name| directory.join(name))
+        .filter(|at| at.exists())
+        .map(|at| {
+            format!(
+                "{} would give the agents' program what the engine does not: a sign-in of no account's, or a guide \
+                 every session reads past its system prompt. Move it out of the directory.",
+                at.display()
+            )
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // A directory holding a sign-in or a guide of the program's own is refused, each by its file; one that holds only
+    // the program's settings and its sessions is not. Fails where a sign-in left in the directory would run rounds
+    // under no account of the owner's, or a guide would reach every session unseen.
+    #[test]
+    fn a_directory_with_a_sign_in_or_a_guide_is_refused_and_one_with_settings_and_sessions_is_not() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("config.toml"), "model = \"x\"\n").unwrap();
+        std::fs::create_dir(dir.path().join("sessions")).unwrap();
+        assert_eq!(directory_faults(dir.path()), Vec::<String>::new());
+        for name in REFUSED {
+            std::fs::write(dir.path().join(name), "{}").unwrap();
+            let faults = directory_faults(dir.path());
+            assert!(faults.iter().any(|fault| fault.contains(name)), "{name}: {faults:?}");
+            std::fs::remove_file(dir.path().join(name)).unwrap();
+        }
+    }
+}

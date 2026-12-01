@@ -36,11 +36,19 @@ command = "claude"
 
 [agents.programs.other]
 command = "other"
-compact_at = 200000
 
 [agents.programs.other.models]
 1 = "small"
 2 = "large"
+
+[agents.programs.other.compact_at]
+1 = 200000
+2 = 200000
+
+[agents.programs.other.prices.small]
+input = 1.0
+cached = 0.1
+output = 4.0
 
 [items]
 default_level = "1"
@@ -110,7 +118,9 @@ fn read(text: &str) -> Result<JsonValue, String> {
         let program = program
             .as_object_mut()
             .ok_or(format!("agents.programs.{name}: no table"))?;
-        program.entry("compact_at").or_insert(serde_json::json!(500000));
+        program
+            .entry("compact_at")
+            .or_insert(serde_json::json!({ "1": 500000, "2": 500000 }));
     }
     let in_use = json["agents"]["program"].as_str().unwrap_or_default();
     if !json["agents"]["programs"]
@@ -139,6 +149,7 @@ fn install(dir: &Path, text: &str) -> Install {
         running: read(text).unwrap(),
         declarations: BTreeMap::new(),
         git: &["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgSign=false"],
+        priced: vec!["other".to_string()],
     }
 }
 
@@ -218,7 +229,10 @@ fn the_file_is_shown_as_it_writes_the_settings_in_its_order() {
             "agents.programs.claude.models",
             "agents.programs.other",
             "agents.programs.other.models",
+            "agents.programs.other.compact_at",
+            "agents.programs.other.prices.small",
             "items",
+            "agents.programs.claude.compact_at",
         ],
         "the file's tables in its order, then those it leaves out"
     );
@@ -254,14 +268,23 @@ fn the_file_is_shown_as_it_writes_the_settings_in_its_order() {
         (budget.written.as_deref(), budget.running.as_deref()),
         (None, Some("5.0"))
     );
-    let limit = key(&page, "agents.programs.claude", "compact_at");
+    let limit = key(&page, "agents.programs.claude.compact_at", "2");
     assert_eq!(
         (limit.written.as_deref(), limit.running.as_deref()),
         (None, Some("500000"))
     );
-    assert_eq!(limit.change, Some(Change::Count));
+    assert_eq!(limit.change, Some(Change::Count), "each level's is changed on the page");
+    assert_eq!(
+        key(&page, "agents.programs.other.compact_at", "1").change,
+        Some(Change::Count)
+    );
+    assert_eq!(
+        key(&page, "agents.programs.other.prices.small", "cached").change,
+        Some(Change::Price)
+    );
     assert_eq!(page.levels, ["1", "2"]);
     assert_eq!(page.programs, ["claude", "other"]);
+    assert_eq!(page.priced, ["other"], "the programs that report no cost");
     assert_eq!(page.unreadable, None);
     assert_eq!(page.git, None, "the directory is no work tree of git");
 }
@@ -280,7 +303,7 @@ fn a_change_is_written_with_the_files_comments_and_layout_kept() {
                 ("agents.slots", serde_json::json!(3)),
                 ("agents.programs.claude.models.2", serde_json::json!("claude-opus-5-5")),
                 ("items.highest_level", serde_json::json!("2")),
-                ("agents.programs.claude.compact_at", serde_json::json!(400000)),
+                ("agents.programs.claude.compact_at.1", serde_json::json!(400000)),
             ],
         ),
     )
@@ -290,7 +313,7 @@ fn a_change_is_written_with_the_files_comments_and_layout_kept() {
         saved.said,
         "owner.language = \"English\" instead of \"Chinese\"; agents.slots = 3 instead of 2; \
          agents.programs.claude.models.2 = \"claude-opus-5-5\" instead of \"claude-sonnet-5-5\"; \
-         items.highest_level = \"2\"; agents.programs.claude.compact_at = 400000"
+         items.highest_level = \"2\"; agents.programs.claude.compact_at.1 = 400000"
     );
     assert!(!saved.committed, "no git keeps it");
     let text = std::fs::read_to_string(&install.file).unwrap();
@@ -308,7 +331,7 @@ fn a_change_is_written_with_the_files_comments_and_layout_kept() {
         "{text}"
     );
     assert!(
-        text.contains("[agents.programs.claude]\ncommand = \"claude\"\ncompact_at = 400000\n"),
+        text.contains("[agents.programs.claude.compact_at]\n1 = 400000\n"),
         "{text}"
     );
     // The engine takes the slots at once, as the file gives them, and the rest as it starts again.
@@ -317,8 +340,50 @@ fn a_change_is_written_with_the_files_comments_and_layout_kept() {
     assert_eq!(key(&page, "agents", "slots").running, None);
     assert_eq!(key(&page, "owner", "language").running.as_deref(), Some("\"Chinese\""));
     assert_eq!(
-        key(&page, "agents.programs.claude", "compact_at").running.as_deref(),
+        key(&page, "agents.programs.claude.compact_at", "1").running.as_deref(),
         Some("500000")
+    );
+}
+
+// A level of a program that reports no cost is changed to a model the file gives no prices of together with its three
+// prices, in one change, which writes them in a table of their own; a price below nothing is refused, and the file is
+// left as it was. Fails where a model and its prices cannot be written in one change, as the engine would then refuse
+// the file written between them.
+#[test]
+fn a_level_is_changed_to_a_model_with_no_prices_together_with_its_prices() {
+    let dir = tempfile::tempdir().unwrap();
+    let install = install(dir.path(), FILE);
+    let base = shown(&install, RUNNING).map_err(|r| r.1).unwrap().base;
+    let priced = |input: JsonValue| {
+        set(
+            &base,
+            &[
+                ("agents.programs.other.models.2", serde_json::json!("huge")),
+                ("agents.programs.other.prices.huge.input", input),
+                ("agents.programs.other.prices.huge.cached", serde_json::json!(0.25)),
+                ("agents.programs.other.prices.huge.output", serde_json::json!(15)),
+            ],
+        )
+    };
+    let (status, why) = refusal(changed(&install, &priced(serde_json::json!(-2.5))));
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        why,
+        "agents.programs.other.prices.huge.input is a number of dollars a million tokens, none below nothing"
+    );
+    assert_eq!(std::fs::read_to_string(&install.file).unwrap(), FILE, "nothing written");
+    let (saved, _) = changed(&install, &priced(serde_json::json!(2.5)))
+        .map_err(|r| r.1)
+        .unwrap();
+    assert_eq!(
+        saved.said,
+        "agents.programs.other.models.2 = \"huge\" instead of \"large\"; agents.programs.other.prices.huge.input = \
+         2.5; agents.programs.other.prices.huge.cached = 0.25; agents.programs.other.prices.huge.output = 15.0"
+    );
+    let text = std::fs::read_to_string(&install.file).unwrap();
+    assert!(
+        text.contains("[agents.programs.other.prices.huge]\ninput = 2.5\ncached = 0.25\noutput = 15.0\n"),
+        "{text}"
     );
 }
 

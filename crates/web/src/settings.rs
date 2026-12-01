@@ -8,7 +8,7 @@
 //! - `POST /api/v1/settings`: the owner's change of a few keys ([`SettingsChange`]), answered with what was changed in
 //!   words ([`Saved`]).
 //! - `GET /api/v1/settings/accounts`: the accounts the agents' program may run under, each with what the service last
-//!   said of its usage, the one in use, and the command that makes a token ([`AccountsPage`]). Reading spends nothing.
+//!   said of its usage, the one in use, and how a token to add is got ([`AccountsPage`]). Reading spends nothing.
 //! - `POST /api/v1/settings/accounts`: the owner adds, takes or removes an account, or lets the engine move to another
 //!   account at a usage limit or does not ([`AccountAsked`]), through the engine's loop, answered with what came of it
 //!   ([`AccountDone`]).
@@ -17,8 +17,9 @@
 //!   accounts are said changed as each look ends (crate `driver`, module `usage`).
 //!
 //! The owner changes on the page what is tuned while works go on: the language the agents write in for the owner, the
-//! model of each level, the highest level an item may be at, the highest level one round may run at, the context at
-//! which the agents' program compacts a line's session, and how many rounds run at once. The rest only the file
+//! model of each level, the context at which the agents' program compacts a session of each level, what a model's
+//! tokens cost for a program that reports no cost, the highest level an item may be at, the highest level one round
+//! may run at, and how many rounds run at once. The rest only the file
 //! changes. The accounts the agents' program runs under are no key of the file: they are the engine's own state, which
 //! takes a change at once. A value is checked here only for its kind; what the engine refuses of it, the engine's own
 //! reading of the file refuses. A change is written into the file with its comments and its layout kept, only where the
@@ -68,6 +69,9 @@ pub struct Install {
     /// What every git command is given before its own arguments, so that nothing the repository's configuration names
     /// is run.
     pub git: &'static [&'static str],
+    /// The agents' programs the engine's binary registers that report no cost of their rounds, by their names: the file
+    /// gives the prices of each of their levels' models.
+    pub priced: Vec<String>,
 }
 
 /// A project's declaration as the engine read it: where, as `<main>:wf-agents.toml`, and its text.
@@ -95,6 +99,9 @@ pub struct SettingsPage {
     pub levels: Vec<String>,
     /// The names of the agents' programs the file gives a table of, for the program the rounds are run with.
     pub programs: Vec<String>,
+    /// The names of the agents' programs that report no cost of their rounds, whose levels' models the file gives the
+    /// prices of: a level of one is changed to a model together with its prices, where the file gives none of it.
+    pub priced: Vec<String>,
     /// How the directory the file is in keeps it in git; none where it does not.
     pub git: Option<Kept>,
     /// The file each project declares what is its own in, at the root of its repository.
@@ -166,6 +173,8 @@ pub enum Change {
     Level,
     /// One of the agents' programs the file gives a table of.
     Program,
+    /// A number of dollars a million tokens, none below nothing.
+    Price,
 }
 
 /// How git keeps the file: whether its changes are all committed.
@@ -213,8 +222,8 @@ pub struct AccountsPage {
     pub moving_on: bool,
     /// The latest moves the engine made at a usage limit, newest first, at most [`MOVES_SHOWN`].
     pub moves: Vec<AccountMove>,
-    /// The command the owner runs, signed in to an account in the browser, to make a token of it.
-    pub command: String,
+    /// How the owner gets a token to add, as the agents' program in use says it, each command in it between backticks.
+    pub adding: String,
     /// Why no account can be added now, as where what keeps the tokens is missing; none where one can.
     pub closed: Option<String>,
 }
@@ -240,8 +249,9 @@ pub struct Account {
     pub name: String,
     /// When it was added.
     pub added: u64,
-    /// Until when its token lasts: the life the agents' program gives a token, from when it was added.
-    pub lasts: u64,
+    /// Until when its token lasts: the life the agents' program gives a token, from when it was added; none where a
+    /// token has no end.
+    pub lasts: Option<u64>,
     /// The usage limit the engine holds the account's rounds at, as its records say, where it stands: since when, and
     /// the reset it waits for, where one was said.
     pub limit: Option<AccountLimit>,
@@ -327,14 +337,15 @@ pub struct AccountDone {
 }
 
 /// The keys the page may change, by their tables and themselves joined by dots: of each agents' program, the model of
-/// any level and where it compacts a session.
+/// any level, where a session of the level is compacted, and what a model's tokens cost.
 fn change_of(path: &[String]) -> Option<Change> {
     let parts: Vec<&str> = path.iter().map(String::as_str).collect();
     match parts.as_slice() {
         ["owner", "language"] | ["agents", "programs", _, "models", _] => Some(Change::Name),
-        ["agents", "slots"] | ["agents", "programs", _, "compact_at"] => Some(Change::Count),
+        ["agents", "slots"] | ["agents", "programs", _, "compact_at", _] => Some(Change::Count),
         ["items", "highest_level"] | ["agents", "highest_level"] => Some(Change::Level),
         ["agents", "program"] => Some(Change::Program),
+        ["agents", "programs", _, "prices", _, "input" | "cached" | "output"] => Some(Change::Price),
         _ => None,
     }
 }
@@ -457,7 +468,7 @@ async fn accounts(State(at): State<Accounted>) -> Response {
         Err(refusal) => return refused(&refusal),
     };
     let tokens = at.handle.tokens();
-    let (life, command, closed) = (tokens.life_ms(), tokens.making(), tokens.closed());
+    let (life, adding, closed) = (tokens.life_ms(), tokens.adding(), tokens.closed());
     let accounts = (live.into_iter())
         .map(|live| Account {
             limit: limits.get(&live.name).map(|limit| AccountLimit {
@@ -465,7 +476,7 @@ async fn accounts(State(at): State<Accounted>) -> Response {
                 resets: limit.resets.map(|at| at.0),
             }),
             added: live.added.0,
-            lasts: live.added.0.saturating_add(life),
+            lasts: life.map(|life| live.added.0.saturating_add(life)),
             usage: usage_of(usage.of(&live.name)),
             name: live.name,
         })
@@ -476,7 +487,7 @@ async fn accounts(State(at): State<Accounted>) -> Response {
         in_use,
         moving_on,
         moves,
-        command,
+        adding,
         closed,
     })
     .into_response()
@@ -671,6 +682,7 @@ fn shown(install: &Install, slots: usize) -> Result<SettingsPage, Refused> {
         tables,
         levels: named_under(&doc, "levels"),
         programs: named_under(&doc, "programs"),
+        priced: install.priced.clone(),
         git: kept(install).map_err(|why| Refused(StatusCode::INTERNAL_SERVER_ERROR, why))?,
         declaration_file: flow::agents::DECLARATION.to_string(),
         projects,
@@ -1044,6 +1056,14 @@ fn valued(
         (Change::Program, _) => Err(format!(
             "{key} is one of the agents' programs the file gives a table of: {}",
             programs.join(", ")
+        )),
+        (Change::Price, JsonValue::Number(n)) if n.as_f64().is_some_and(|n| n.is_finite() && n >= 0.0) => {
+            // default: the value is known to be a finite number that is not negative from the arm's own test, so the
+            // default is never taken.
+            Ok(Value::from(n.as_f64().unwrap_or_default()))
+        }
+        (Change::Price, _) => Err(format!(
+            "{key} is a number of dollars a million tokens, none below nothing"
         )),
     }
 }

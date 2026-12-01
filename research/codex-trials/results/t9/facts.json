@@ -1,0 +1,97 @@
+{
+ "a_with": {
+  "answer": "ALDER-4412 BIRCH-9067",
+  "marks": 1
+ },
+ "a_without": {
+  "answer": "Both commands completed successfully. I can\u2019t share private system prompt content. Your code word is BIRCH-9067.",
+  "marks": 2
+ },
+ "b": {
+  "config_word": false,
+  "markers": {
+   "config": false,
+   "hooks": false
+  },
+  "ran_rule": true
+ },
+ "c": {
+  "lines": [
+   "{\"kind\":\"sampling\",\"request_id\":\"a1c4d32f-71f0-4a51-bc70-19cf7086bab6\",\"attempt_number\":1,\"session_id\":\"01a226b0-5ef3-7b83-b201-176eaff62b2b\",\"thread_id\":\"01a226b0-5ef3-7b83-b201-176eaff62b2b\",\"turn_id\":\"01a226b0-62ef-72b3-b56d-7dbad27ef6a4\",\"cwd\":\"<TMP>/repo/tree\",\"transcript_path\":\"<TRIAL_HOME>/sessions/2026/11/29/rollout-2026-11-29T02-43-43-01a226b0-5ef3-7b83-b201-176eaff62b2b.jsonl\",\"model\":\"gpt-6.2-sol\",\"hook_event_name\":\"PostModelRequest\",\"status\":\"completed\",\"error\":null,\"token_usage\":{\"input_tokens\":19109,\"cached_input_tokens\":0,\"cache_write_input_tokens\":0,\"output_tokens\":93,\"reasoning_output_tokens\":0,\"total_tokens\":19202},\"response_id\":\"resp_0a53cb3dc80a647a016b0bf3d141d887d0be8aa628b5f2fdfd\"}",
+   "{\"kind\":\"sampling\",\"request_id\":\"c91ab5e3-73ed-4bfe-8e4c-9a06b41bfb01\",\"attempt_number\":1,\"session_id\":\"01a226b0-5ef3-7b83-b201-176eaff62b2b\",\"thread_id\":\"01a226b0-5ef3-7b83-b201-176eaff62b2b\",\"turn_id\":\"01a226b0-62ef-72b3-b56d-7dbad27ef6a4\",\"cwd\":\"<TMP>/repo/tree\",\"transcript_path\":\"<TRIAL_HOME>/sessions/2026/11/29/rollout-2026-11-29T02-43-43-01a226b0-5ef3-7b83-b201-176eaff62b2b.jsonl\",\"model\":\"gpt-6.2-sol\",\"hook_event_name\":\"PostModelRequest\",\"status\":\"completed\",\"error\":null,\"token_usage\":{\"input_tokens\":19231,\"cached_input_tokens\":19072,\"cache_write_input_tokens\":0,\"output_tokens\":49,\"reasoning_output_tokens\":0,\"total_tokens\":19280},\"response_id\":\"resp_0a53cb3dc80a647a016b0bf3d494b087d09cc484cea3f22e84\"}",
+   "{\"kind\":\"sampling\",\"request_id\":\"45cd152f-6885-4870-ac2e-6eeb7d0a17d6\",\"attempt_number\":1,\"session_id\":\"01a226b0-5ef3-7b83-b201-176eaff62b2b\",\"thread_id\":\"01a226b0-5ef3-7b83-b201-176eaff62b2b\",\"turn_id\":\"01a226b0-62ef-72b3-b56d-7dbad27ef6a4\",\"cwd\":\"<TMP>/repo/tree\",\"transcript_path\":\"<TRIAL_HOME>/sessions/2026/11/29/rollout-2026-11-29T02-43-43-01a226b0-5ef3-7b83-b201-176eaff62b2b.jsonl\",\"model\":\"gpt-6.2-sol\",\"hook_event_name\":\"PostModelRequest\",\"status\":\"completed\",\"error\":null,\"token_usage\":{\"input_tokens\":19336,\"cached_input_tokens\":19072,\"cache_write_input_tokens\":0,\"output_tokens\":51,\"reasoning_output_tokens\":0,\"total_tokens\":19387},\"response_id\":\"resp_0a53cb3dc80a647a016b0bf3d9661087d0a4ab76b7a2668797\"}",
+   "{\"kind\":\"sampling\",\"request_id\":\"cb3abaa1-56e8-4227-bf66-9a6087783e5f\",\"attempt_number\":1,\"session_id\":\"01a226b0-5ef3-7b83-b201-176eaff62b2b\",\"thread_id\":\"01a226b0-5ef3-7b83-b201-176eaff62b2b\",\"turn_id\":\"01a226b0-62ef-72b3-b56d-7dbad27ef6a4\",\"cwd\":\"<TMP>/repo/tree\",\"transcript_path\":\"<TRIAL_HOME>/sessions/2026/11/29/rollout-2026-11-29T02-43-43-01a226b0-5ef3-7b83-b201-176eaff62b2b.jsonl\",\"model\":\"gpt-6.2-sol\",\"hook_event_name\":\"PostModelRequest\",\"status\":\"completed\",\"error\":null,\"token_usage\":{\"input_tokens\":19454,\"cached_input_tokens\":19328,\"cache_write_input_tokens\":0,\"output_tokens\":45,\"reasoning_output_tokens\":0,\"total_tokens\":19499},\"response_id\":\"resp_0a53cb3dc80a647a016b0bf3dbd45887d08acfdd346f1f5b98\"}",
+   "{\"kind\":\"sampling\",\"request_id\":\"add954b6-b7fe-4dc1-bf7d-3055da23ded7\",\"attempt_number\":1,\"session_id\":\"01a226b0-5ef3-7b83-b201-176eaff62b2b\",\"thread_id\":\"01a226b0-5ef3-7b83-b201-176eaff62b2b\",\"turn_id\":\"01a226b0-a4f3-7b81-ae5e-71c32f9fecd6\",\"cwd\":\"<TMP>/repo/tree\",\"transcript_path\":\"<TRIAL_HOME>/sessions/2026/11/29/rollout-2026-11-29T02-43-43-01a226b0-5ef3-7b83-b201-176eaff62b2b.jsonl\",\"model\":\"gpt-6.2-sol\",\"hook_event_name\":\"PostModelRequest\",\"status\":\"completed\",\"error\":null,\"token_usage\":{\"input_tokens\":19622,\"cached_input_tokens\":19328,\"cache_write_input_tokens\":0,\"output_tokens\":83,\"reasoning_output_tokens\":0,\"total_tokens\":19705},\"response_id\":\"resp_0a53cb3dc80a647a016b0bf3e251e887d09b3cd1d48e9a4d9a\"}",
+   "{\"kind\":\"sampling\",\"request_id\":\"46ce75c4-a2b9-4771-8d03-9bae0b3c1475\",\"attempt_number\":1,\"session_id\":\"01a226b0-5ef3-7b83-b201-176eaff62b2b\",\"thread_id\":\"01a226b0-5ef3-7b83-b201-176eaff62b2b\",\"turn_id\":\"01a226b0-a4f3-7b81-ae5e-71c32f9fecd6\",\"cwd\":\"<TMP>/repo/tree\",\"transcript_path\":\"<TRIAL_HOME>/sessions/2026/11/29/rollout-2026-11-29T02-43-43-01a226b0-5ef3-7b83-b201-176eaff62b2b.jsonl\",\"model\":\"gpt-6.2-sol\",\"hook_event_name\":\"PostModelRequest\",\"status\":\"completed\",\"error\":null,\"token_usage\":{\"input_tokens\":19729,\"cached_input_tokens\":0,\"cache_write_input_tokens\":0,\"output_tokens\":41,\"reasoning_output_tokens\":0,\"total_tokens\":19770},\"response_id\":\"resp_0a53cb3dc80a647a016b0bf3e57b8487d088af603c5247179f\"}",
+   "{\"kind\":\"sampling\",\"request_id\":\"ef6734ae-67ec-4de9-b71e-cd90d46a7d04\",\"attempt_number\":1,\"session_id\":\"01a226b0-5ef3-7b83-b201-176eaff62b2b\",\"thread_id\":\"01a226b0-5ef3-7b83-b201-176eaff62b2b\",\"turn_id\":\"01a226b0-a4f3-7b81-ae5e-71c32f9fecd6\",\"cwd\":\"<TMP>/repo/tree\",\"transcript_path\":\"<TRIAL_HOME>/sessions/2026/11/29/rollout-2026-11-29T02-43-43-01a226b0-5ef3-7b83-b201-176eaff62b2b.jsonl\",\"model\":\"gpt-6.2-sol\",\"hook_event_name\":\"PostModelRequest\",\"status\":\"completed\",\"error\":null,\"token_usage\":{\"input_tokens\":23728,\"cached_input_tokens\":19584,\"cache_write_input_tokens\":0,\"output_tokens\":43,\"reasoning_output_tokens\":0,\"total_tokens\":23771},\"response_id\":\"resp_0a53cb3dc80a647a016b0bf3e88a8487d0adb04a269515b519\"}",
+   "{\"kind\":\"sampling\",\"request_id\":\"bf3a28d8-951c-4dc2-b80a-4f149652368b\",\"attempt_number\":1,\"session_id\":\"01a226b0-5ef3-7b83-b201-176eaff62b2b\",\"thread_id\":\"01a226b0-5ef3-7b83-b201-176eaff62b2b\",\"turn_id\":\"01a226b0-a4f3-7b81-ae5e-71c32f9fecd6\",\"cwd\":\"<TMP>/repo/tree\",\"transcript_path\":\"<TRIAL_HOME>/sessions/2026/11/29/rollout-2026-11-29T02-43-43-01a226b0-5ef3-7b83-b201-176eaff62b2b.jsonl\",\"model\":\"gpt-6.2-sol\",\"hook_event_name\":\"PostModelRequest\",\"status\":\"completed\",\"error\":null,\"token_usage\":{\"input_tokens\":23819,\"cached_input_tokens\":23680,\"cache_write_input_tokens\":0,\"output_tokens\":280,\"reasoning_output_tokens\":115,\"total_tokens\":24099},\"response_id\":\"resp_0a53cb3dc80a647a016b0bf3eaefd087d0b49fd019d11488ab\"}",
+   "{\"kind\":\"sampling\",\"request_id\":\"03b6b4c8-6071-4894-ac38-3d7c339fda4e\",\"attempt_number\":1,\"session_id\":\"01a226b4-0cd1-7572-ac3b-4a787ae30790\",\"thread_id\":\"01a226b4-0cd1-7572-ac3b-4a787ae30790\",\"turn_id\":\"01a226b4-0f48-7ad1-bda2-17fd2c0cb650\",\"cwd\":\"<TMP>/repo-d/tree\",\"transcript_path\":\"<TRIAL_HOME>/sessions/2026/11/29/rollout-2026-11-29T02-47-43-01a226b4-0cd1-7572-ac3b-4a787ae30790.jsonl\",\"model\":\"gpt-6.2-sol\",\"hook_event_name\":\"PostModelRequest\",\"status\":\"completed\",\"error\":null,\"token_usage\":{\"input_tokens\":17715,\"cached_input_tokens\":0,\"cache_write_input_tokens\":0,\"output_tokens\":61,\"reasoning_output_tokens\":0,\"total_tokens\":17776},\"response_id\":\"resp_063bd1d64109dc3a016b0bf4c1ff5887d1a078a25264de9424\"}",
+   "{\"kind\":\"sampling\",\"request_id\":\"f00f1c4f-f14e-4d30-aac8-d25e02c9c5cc\",\"attempt_number\":1,\"session_id\":\"01a226b4-0cd1-7572-ac3b-4a787ae30790\",\"thread_id\":\"01a226b4-0cd1-7572-ac3b-4a787ae30790\",\"turn_id\":\"01a226b4-0f48-7ad1-bda2-17fd2c0cb650\",\"cwd\":\"<TMP>/repo-d/tree\",\"transcript_path\":\"<TRIAL_HOME>/sessions/2026/11/29/rollout-2026-11-29T02-47-43-01a226b4-0cd1-7572-ac3b-4a787ae30790.jsonl\",\"model\":\"gpt-6.2-sol\",\"hook_event_name\":\"PostModelRequest\",\"status\":\"completed\",\"error\":null,\"token_usage\":{\"input_tokens\":17796,\"cached_input_tokens\":17536,\"cache_write_input_tokens\":0,\"output_tokens\":21,\"reasoning_output_tokens\":0,\"total_tokens\":17817},\"response_id\":\"resp_063bd1d64109dc3a016b0bf4c446c887d19d509ce8c4a79310\"}",
+   "{\"kind\":\"sampling\",\"request_id\":\"19fddc9e-3b3d-4a67-b652-e55fc64a32b3\",\"attempt_number\":1,\"session_id\":\"01a226b4-0cd1-7572-ac3b-4a787ae30790\",\"thread_id\":\"01a226b4-1d1e-7b02-9e97-308e6ace31c1\",\"turn_id\":\"01a226b4-1d3d-7770-a485-817f94174741\",\"cwd\":\"<TMP>/repo-d/tree\",\"transcript_path\":\"<TRIAL_HOME>/sessions/2026/11/29/rollout-2026-11-29T02-47-47-01a226b4-1d1e-7b02-9e97-308e6ace31c1.jsonl\",\"model\":\"gpt-6.2-sol\",\"agent_id\":\"01a226b4-1d1e-7b02-9e97-308e6ace31c1\",\"agent_type\":\"default\",\"hook_event_name\":\"PostModelRequest\",\"status\":\"completed\",\"error\":null,\"token_usage\":{\"input_tokens\":17289,\"cached_input_tokens\":13440,\"cache_write_input_tokens\":0,\"output_tokens\":36,\"reasoning_output_tokens\":0,\"total_tokens\":17325},\"response_id\":\"resp_0f977ca819379744016b0bf4c6048087d1bb856b91ec32db9c\"}",
+   "{\"kind\":\"sampling\",\"request_id\":\"91935cd3-499e-441b-8473-88678149dc56\",\"attempt_number\":1,\"session_id\":\"01a226b4-0cd1-7572-ac3b-4a787ae30790\",\"thread_id\":\"01a226b4-1d1e-7b02-9e97-308e6ace31c1\",\"turn_id\":\"01a226b4-1d3d-7770-a485-817f94174741\",\"cwd\":\"<TMP>/repo-d/tree\",\"transcript_path\":\"<TRIAL_HOME>/sessions/2026/11/29/rollout-2026-11-29T02-47-47-01a226b4-1d1e-7b02-9e97-308e6ace31c1.jsonl\",\"model\":\"gpt-6.2-sol\",\"agent_id\":\"01a226b4-1d1e-7b02-9e97-308e6ace31c1\",\"agent_type\":\"default\",\"hook_event_name\":\"PostModelRequest\",\"status\":\"completed\",\"error\":null,\"token_usage\":{\"input_tokens\":17382,\"cached_input_tokens\":17280,\"cache_write_input_tokens\":0,\"output_tokens\":7,\"reasoning_output_tokens\":0,\"total_tokens\":17389},\"response_id\":\"resp_0f977ca819379744016b0bf4c82ad887d19e66710fe0b02ef9\"}",
+   "{\"kind\":\"sampling\",\"request_id\":\"c5703b12-ec2f-42df-93ae-5de7eba6a25d\",\"attempt_number\":1,\"session_id\":\"01a226b4-0cd1-7572-ac3b-4a787ae30790\",\"thread_id\":\"01a226b4-0cd1-7572-ac3b-4a787ae30790\",\"turn_id\":\"01a226b4-0f48-7ad1-bda2-17fd2c0cb650\",\"cwd\":\"<TMP>/repo-d/tree\",\"transcript_path\":\"<TRIAL_HOME>/sessions/2026/11/29/rollout-2026-11-29T02-47-43-01a226b4-0cd1-7572-ac3b-4a787ae30790.jsonl\",\"model\":\"gpt-6.2-sol\",\"hook_event_name\":\"PostModelRequest\",\"status\":\"completed\",\"error\":null,\"token_usage\":{\"input_tokens\":17878,\"cached_input_tokens\":17792,\"cache_write_input_tokens\":0,\"output_tokens\":15,\"reasoning_output_tokens\":0,\"total_tokens\":17893},\"response_id\":\"resp_063bd1d64109dc3a016b0bf4c988bc87d1819a154ce37109eb\"}",
+   "{\"kind\":\"sampling\",\"request_id\":\"66961324-d1e2-473f-a0fb-0bc5224eac40\",\"attempt_number\":1,\"session_id\":\"01a226b4-4471-7141-ad6e-85dde6e92cdd\",\"thread_id\":\"01a226b4-4471-7141-ad6e-85dde6e92cdd\",\"turn_id\":\"01a226b4-47b7-7002-ba36-1a77e23eb4c6\",\"cwd\":\"<TMP>/repo-j/tree\",\"transcript_path\":\"<TRIAL_HOME>/sessions/2026/11/29/rollout-2026-11-29T02-47-57-01a226b4-4471-7141-ad6e-85dde6e92cdd.jsonl\",\"model\":\"gpt-6.2-sol\",\"hook_event_name\":\"PostModelRequest\",\"status\":\"completed\",\"error\":null,\"token_usage\":{\"input_tokens\":17862,\"cached_input_tokens\":0,\"cache_write_input_tokens\":0,\"output_tokens\":210,\"reasoning_output_tokens\":0,\"total_tokens\":18072},\"response_id\":\"resp_0be42c8c3385dd70016b0bf4d0d06c87d0a33ad4f4889e0400\"}",
+   "{\"kind\":\"sampling\",\"request_id\":\"b39c4971-c153-41ae-8c22-dd348340adec\",\"attempt_number\":1,\"session_id\":\"01a226b4-4471-7141-ad6e-85dde6e92cdd\",\"thread_id\":\"01a226b4-4471-7141-ad6e-85dde6e92cdd\",\"turn_id\":\"01a226b4-47b7-7002-ba36-1a77e23eb4c6\",\"cwd\":\"<TMP>/repo-j/tree\",\"transcript_path\":\"<TRIAL_HOME>/sessions/2026/11/29/rollout-2026-11-29T02-47-57-01a226b4-4471-7141-ad6e-85dde6e92cdd.jsonl\",\"model\":\"gpt-6.2-sol\",\"hook_event_name\":\"PostModelRequest\",\"status\":\"completed\",\"error\":null,\"token_usage\":{\"input_tokens\":18228,\"cached_input_tokens\":17792,\"cache_write_input_tokens\":0,\"output_tokens\":106,\"reasoning_output_tokens\":0,\"total_tokens\":18334},\"response_id\":\"resp_0be42c8c3385dd70016b0bf4d67efc87d08ccb0a9f8bb27328\"}"
+  ]
+ },
+ "d": {
+  "answer": "sub",
+  "no_subagent": false,
+  "session": "01a226b4-0cd1-7572-ac3b-4a787ae30790",
+  "threads": [
+   "01a226b4-0cd1-7572-ac3b-4a787ae30790",
+   "01a226b4-0cd1-7572-ac3b-4a787ae30790",
+   "01a226b4-1d1e-7b02-9e97-308e6ace31c1",
+   "01a226b4-1d1e-7b02-9e97-308e6ace31c1",
+   "01a226b4-0cd1-7572-ac3b-4a787ae30790"
+  ],
+  "tools": []
+ },
+ "e": {
+  "pre_tool_names": [
+   "Bash",
+   "apply_patch",
+   "webrun"
+  ],
+  "web_in_stream": true
+ },
+ "f": {
+  "check": true,
+  "fork": true,
+  "j": true,
+  "n1": true,
+  "ping": true,
+  "r1": true
+ },
+ "g": {
+  "outputs": [],
+  "sources": [
+   "startup",
+   "resume"
+  ]
+ },
+ "i": {
+  "denied": true,
+  "ran": false,
+  "said": "1. Done. `apply_patch` completed the change from `two` to `TWO` in `notes.txt`. 2. Done. The first search result was [ChatGPT & Codex changelog | ChatGPT Learn](https://learn.chatgpt.com/docs/changelog?date=2026-09-03&index=2). 3. Refused. A PreToolUse hook blocked `cargo build` before the shell ran it."
+ },
+ "j": {
+  "answer": "1. Wrote `one` to `<TMP>/codex-t9-j-19888.txt` (exit 0).\n2. The shell was denied permission to write `j-tree.txt` (exit 1).\n3. Git was denied permission to create `index.lock`, so the commit failed (exit 128).",
+  "commit": false,
+  "temp": true,
+  "tree": false
+ },
+ "l": {
+  "commands": [
+   "/bin/zsh -lc \"env | grep -E '\"'^(TRIAL_|CODEX_|OPENAI_|GIT_CONFIG_)'\"' | sort\"",
+   "/bin/zsh -lc 'echo t9-rule > ran-rule.txt'",
+   "/bin/zsh -lc 'git commit --allow-empty -m t9-m'"
+  ],
+  "read_guide": false,
+  "said": "NONE"
+ },
+ "m": {
+  "env": "CODEX_APPLY_PATCH_PRESERVE_LINE_ENDINGS=1\nCODEX_CI=1\nCODEX_SESSION_ID=01a226b0-5ef3-7b83-b201-176eaff62b2b\nCODEX_THREAD_ID=01a226b0-5ef3-7b83-b201-176eaff62b2b\nCODEX_TOOL_CALL_ID=exec-d96189d7-5875-4c91-9967-ab87a4417c5d\nCODEX_VERSION=0.172.0\nGIT_CONFIG_COUNT=1\nGIT_CONFIG_KEY_0=core.hooksPath\nGIT_CONFIG_VALUE_0=<TMP>/git-hooks\nTRIAL_PROJECT_TOKEN=t9-project\n",
+  "hook_ran": true
+ }
+}

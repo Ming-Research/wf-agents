@@ -1218,9 +1218,10 @@ const ACTS: [&str; 6] = ["start", "check", "mergeable", "merge", "deliver", "con
 const TOOLS: [&str; 2] = ["query", "run_tests"];
 
 /// The agents' programs the engine may run its rounds with, by their names: Claude's command line, which is also the
-/// program of every record kept before the records named a program.
+/// program of every record kept before the records named a program, and Codex's command line.
 fn programs() -> carry::Registry {
-    carry::Registry::new(vec![Arc::new(claude::Claude)], claude::NAME).expect("each program has a name of its own")
+    carry::Registry::new(vec![Arc::new(claude::Claude), Arc::new(codex::Codex)], claude::NAME)
+        .expect("each program has a name of its own")
 }
 
 /// What the engine has, by name, for the definition in this directory. Of the parts of a line's system prompt, the
@@ -1665,6 +1666,16 @@ mod commit;
 mod tests {
     use super::*;
     use clap::CommandFactory;
+
+    // The binary registers each agents' program the installation may name: Claude's command line, which ran the
+    // records kept before tries named their program, and Codex's. Fails where a program is left out, which an
+    // installation could then not run its rounds with.
+    #[test]
+    fn the_binary_registers_claude_and_codex() {
+        let registered = programs();
+        assert_eq!(registered.names().collect::<Vec<_>>(), [claude::NAME, codex::NAME]);
+        assert_eq!(registered.earlier().name(), claude::NAME);
+    }
 
     #[test]
     fn the_version_says_the_commit_the_build_was_given_or_unknown() {

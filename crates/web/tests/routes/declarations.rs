@@ -106,6 +106,7 @@ fn serving() -> (Router, tempfile::TempDir) {
         running,
         declarations,
         git: &[],
+        priced: Vec::new(),
     };
     (web::settings::router(install, handle), dir)
 }

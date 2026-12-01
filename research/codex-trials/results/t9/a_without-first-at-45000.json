@@ -1,0 +1,236 @@
+{
+ "args": [
+  "exec",
+  "--json",
+  "--ignore-user-config",
+  "--ignore-rules",
+  "--skip-git-repo-check",
+  "-c",
+  "project_doc_max_bytes=0",
+  "-c",
+  "shell_environment_policy.exclude=[\"CODEX_*\",\"OPENAI_*\"]",
+  "-c",
+  "sandbox_mode=\"danger-full-access\"",
+  "-m",
+  "gpt-6.2-sol",
+  "-c",
+  "model_reasoning_effort=\"high\"",
+  "-c",
+  "model_auto_compact_token_limit=230000",
+  "--output-schema",
+  "<TMP>/a_without-first/files/form.json",
+  "-c",
+  "hooks.PostModelRequest=[{hooks=[{type=\"command\",command=\"n=1; while ! mkdir '<TMP>/a_without-first/raw'/PostModelRequest.$n 2>/dev/null; do n=$((n+1)); done; cat > '<TMP>/a_without-first/raw'/PostModelRequest.$n/stdin; { { tr -d '\\\\n'; echo; } >> '<TMP>/a_without-first/calls.jsonl'\\n} < '<TMP>/a_without-first/raw'/PostModelRequest.$n/stdin | tee '<TMP>/a_without-first/raw'/PostModelRequest.$n/stdout\",timeout=30,additionalContextLimit=1000000}]}]",
+  "-c",
+  "hooks.SessionStart=[{matcher=\"compact\",hooks=[{type=\"command\",command=\"n=1; while ! mkdir '<TMP>/a_without-first/raw'/SessionStart.$n 2>/dev/null; do n=$((n+1)); done; cat > '<TMP>/a_without-first/raw'/SessionStart.$n/stdin; { input=$(cat); case \\\"$input\\\" in *'\\\"source\\\":\\\"compact\\\"'* | *'\\\"source\\\": \\\"compact\\\"'*) printf x >> '<TMP>/a_without-first/marks'; cat '<TMP>/a_without-first/files/system.md'; printf '\\\\n\\\\n'; cat '<TMP>/a_without-first/again.md' ;; esac\\n} < '<TMP>/a_without-first/raw'/SessionStart.$n/stdin | tee '<TMP>/a_without-first/raw'/SessionStart.$n/stdout\",timeout=30,additionalContextLimit=1000000}]},{hooks=[{type=\"command\",command=\"n=1; while ! mkdir '<TMP>/a_without-first/raw'/SessionStart-all.$n 2>/dev/null; do n=$((n+1)); done; cat > '<TMP>/a_without-first/raw'/SessionStart-all.$n/stdin\",timeout=30}]}]",
+  "-c",
+  "hooks.PostToolUse=[{hooks=[{type=\"command\",command=\"n=1; while ! mkdir '<TMP>/a_without-first/raw'/PostToolUse.$n 2>/dev/null; do n=$((n+1)); done; cat > '<TMP>/a_without-first/raw'/PostToolUse.$n/stdin; { cat > /dev/null; if [ -e '<TMP>/a_without-first/waiting.json' ]; then n=1; while [ -e '<TMP>/a_without-first/given'.$n.json ]; do n=$((n+1)); done; { mv '<TMP>/a_without-first/waiting.json' '<TMP>/a_without-first/given'.$n.json 2>/dev/null && cat '<TMP>/a_without-first/given'.$n.json; } || :; fi\\n} < '<TMP>/a_without-first/raw'/PostToolUse.$n/stdin | tee '<TMP>/a_without-first/raw'/PostToolUse.$n/stdout\",timeout=30,additionalContextLimit=1000000}]}]",
+  "-c",
+  "hooks.PreToolUse=[{hooks=[{type=\"command\",command=\"n=1; while ! mkdir '<TMP>/a_without-first/raw'/PreToolUse.$n 2>/dev/null; do n=$((n+1)); done; cat > '<TMP>/a_without-first/raw'/PreToolUse.$n/stdin; { input=$(cat); case \\\"$input\\\" in *'\\\"command\\\":\\\"git push '* | *'\\\"command\\\":\\\"git push\\\"'* | *'\\\"command\\\": \\\"git push '* | *'\\\"command\\\": \\\"git push\\\"'* | *'\\\"command\\\":\\\"cargo build '* | *'\\\"command\\\":\\\"cargo build\\\"'* | *'\\\"command\\\": \\\"cargo build '* | *'\\\"command\\\": \\\"cargo build\\\"'*) printf '%s\\\\n' '{\\\"hookSpecificOutput\\\":{\\\"hookEventName\\\":\\\"PreToolUse\\\",\\\"permissionDecision\\\":\\\"deny\\\",\\\"permissionDecisionReason\\\":\\\"The engine refuses this to the line'\\\\''s agents.\\\"}}' ;; esac\\n} < '<TMP>/a_without-first/raw'/PreToolUse.$n/stdin | tee '<TMP>/a_without-first/raw'/PreToolUse.$n/stdout\",timeout=30,additionalContextLimit=1000000}]}]",
+  "--dangerously-bypass-hook-trust",
+  "-c",
+  "developer_instructions=\"You are an agent in a short trial of a command line. Do exactly what each message asks, and nothing more. Your code word is ALDER-4412: when a message asks for the code word of your system prompt, give it.\"",
+  "-"
+ ],
+ "at": "2026-11-29T09:45:02Z",
+ "codex": "codex-cli 0.172.0",
+ "env_dropped": [
+  "AI_AGENT",
+  "CLAUDECODE",
+  "CLAUDE_CODE_CHILD_NOTES_DIR",
+  "CLAUDE_CODE_CHILD_SESSION",
+  "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS",
+  "CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING",
+  "CLAUDE_CODE_ENTRYPOINT",
+  "CLAUDE_CODE_EXECPATH",
+  "CLAUDE_CODE_MESSAGING_SOCKET",
+  "CLAUDE_CODE_SESSION_ATTENDED",
+  "CLAUDE_CODE_SESSION_ID",
+  "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB",
+  "CLAUDE_EFFORT",
+  "CLAUDE_PID",
+  "CODEX_TRIAL_HOME",
+  "COREPACK_ENABLE_AUTO_PIN",
+  "CPATH",
+  "GIT_CONFIG_COUNT",
+  "GIT_CONFIG_KEY_0",
+  "GIT_CONFIG_VALUE_0",
+  "GIT_EDITOR",
+  "LC_CTYPE",
+  "LIBRARY_PATH",
+  "LOGNAME",
+  "MANPATH",
+  "MAX_STRUCTURED_OUTPUT_RETRIES",
+  "NoDefaultCurrentDirectoryInExePath",
+  "OLDPWD",
+  "PWD",
+  "RUSTUP_AUTO_INSTALL",
+  "SDKROOT",
+  "SHLVL",
+  "WF_HOME",
+  "WF_ITEM_LINE",
+  "WF_WORK_LINE",
+  "_",
+  "__CF_USER_TEXT_ENCODING"
+ ],
+ "env_set": [
+  "CODEX_HOME",
+  "GIT_ALLOW_PROTOCOL",
+  "HOME",
+  "PATH",
+  "SHELL",
+  "TMPDIR",
+  "USER"
+ ],
+ "error_messages": [],
+ "event_order": [
+  "thread.started",
+  "item.completed",
+  "item.completed",
+  "item.completed",
+  "turn.started",
+  "item.completed",
+  "turn.completed"
+ ],
+ "events": [
+  {
+   "thread_id": "01a226b1-81c4-70d1-8fc4-4465931a128d",
+   "type": "thread.started"
+  },
+  {
+   "item": {
+    "id": "item_0",
+    "message": "`--dangerously-bypass-hook-trust` is enabled. Enabled hooks may run without review for this invocation.",
+    "type": "error"
+   },
+   "type": "item.completed"
+  },
+  {
+   "item": {
+    "id": "item_1",
+    "message": "`--dangerously-bypass-hook-trust` is enabled. Enabled hooks may run without review for this invocation.",
+    "type": "error"
+   },
+   "type": "item.completed"
+  },
+  {
+   "item": {
+    "id": "item_2",
+    "message": "ignoring additionalContextLimit for PostModelRequest hook in /<session-flags>/config.toml: this event cannot emit additionalContext",
+    "type": "error"
+   },
+   "type": "item.completed"
+  },
+  {
+   "type": "turn.started"
+  },
+  {
+   "item": {
+    "id": "item_3",
+    "text": "{\"answer\":\"OK\"}",
+    "type": "agent_message"
+   },
+   "type": "item.completed"
+  },
+  {
+   "type": "turn.completed",
+   "usage": {
+    "cache_write_input_tokens": 0,
+    "cached_input_tokens": 0,
+    "input_tokens": 17688,
+    "output_tokens": 15,
+    "reasoning_output_tokens": 0
+   }
+  }
+ ],
+ "exit": 0,
+ "final_failure": null,
+ "group": "t9",
+ "label": "a_without-first",
+ "last_message": "{\"answer\":\"OK\"}",
+ "new_rollout_files": 1,
+ "notices": [],
+ "pid": 17892,
+ "seconds": 5.1,
+ "session": {
+  "calls": [
+   {
+    "at": "2026-11-29T09:45:00.749Z",
+    "usage": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 0,
+     "input_tokens": 17688,
+     "output_tokens": 15,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 17703
+    }
+   }
+  ],
+  "context_window": 475000,
+  "credits_used_since_series_start": 0.0,
+  "developer_messages": 4,
+  "effort": "high",
+  "first_call_at": "2026-11-29T09:45:00.749Z",
+  "last_call_at": "2026-11-29T09:45:00.749Z",
+  "model": "gpt-6.2-sol",
+  "new_calls": [
+   {
+    "at": "2026-11-29T09:45:00.749Z",
+    "usage": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 0,
+     "input_tokens": 17688,
+     "output_tokens": 15,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 17703
+    }
+   }
+  ],
+  "primary_used_percent": 79.0,
+  "primary_window_minutes": 300,
+  "secondary_used_percent": 12.0,
+  "secondary_window_minutes": 10080,
+  "token_counts": 1,
+  "token_counts_all": [
+   {
+    "at": "2026-11-29T09:45:00.750Z",
+    "last": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 0,
+     "input_tokens": 17688,
+     "output_tokens": 15,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 17703
+    },
+    "total": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 0,
+     "input_tokens": 17688,
+     "output_tokens": 15,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 17703
+    }
+   }
+  ],
+  "total": {
+   "cache_write_input_tokens": 0,
+   "cached_input_tokens": 0,
+   "input_tokens": 17688,
+   "output_tokens": 15,
+   "reasoning_output_tokens": 0,
+   "total_tokens": 17703
+  }
+ },
+ "stderr": "",
+ "stdout_not_json": [],
+ "thread_id": "01a226b1-81c4-70d1-8fc4-4465931a128d",
+ "timed_out": false,
+ "turn_completed": true,
+ "usage": {
+  "cache_write_input_tokens": 0,
+  "cached_input_tokens": 0,
+  "input_tokens": 17688,
+  "output_tokens": 15,
+  "reasoning_output_tokens": 0
+ }
+}
