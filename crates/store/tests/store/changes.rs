@@ -4,9 +4,9 @@
 //! end of an item as merged outside the engine, with its pull request and its reason.
 
 use rusqlite::params;
-use store::{Change, Continues, Fault, ItemChange, ItemNumber, SCHEMA_VERSION};
+use store::{Change, Continues, Fault, ItemChange, ItemNumber};
 
-use super::opening::{SCHEMA_1, versions};
+use super::opening::{SCHEMA_1, all_migrations, done, done_before, migrate_before};
 use super::*;
 
 #[test]
@@ -196,15 +196,15 @@ fn a_cancel_and_a_reopen_keep_their_reasons_and_a_work_is_cancelled_and_reopened
 }
 
 #[test]
-fn a_file_of_version_6_keeps_each_level_change_as_a_change_and_its_cancels_with_no_reason() {
+fn a_file_before_each_change_of_an_item_was_kept_keeps_each_level_change_as_a_change_and_its_cancels_with_no_reason() {
     let db = Db::new();
     {
         let file = Connection::open(&db.path).expect("the database opens");
         file.execute_batch(SCHEMA_1).expect("the first schema is made");
         file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
             .expect("its version is written");
-        store::migrate(&file, 1, 6).expect("the migrations run");
-        assert_eq!(versions(&db.path), [6]);
+        migrate_before(&file, "202611111830");
+        assert_eq!(done(&db.path), done_before("202611111830"));
         file.execute("INSERT INTO items (title, added, level) VALUES ('kept', 5, '1')", [])
             .expect("an item is kept");
         for (n, level, at) in [(1, "2", 6), (2, "3", 7)] {
@@ -222,7 +222,7 @@ fn a_file_of_version_6_keeps_each_level_change_as_a_change_and_its_cancels_with_
             .expect("the moment of its cancel is kept");
     }
     let store = db.open();
-    assert_eq!(versions(&db.path), [SCHEMA_VERSION]);
+    assert_eq!(done(&db.path), all_migrations());
     let items = store.items().expect("the items are read");
     assert_eq!(items[0].level.as_deref(), Some("3"));
     assert_eq!(items[0].tags, Vec::<String>::new());
@@ -247,15 +247,16 @@ fn a_file_of_version_6_keeps_each_level_change_as_a_change_and_its_cancels_with_
 }
 
 #[test]
-fn a_file_of_version_10_keeps_its_cancel_its_release_and_its_changes_with_no_reason() {
+fn a_file_before_the_observations_of_the_returns_were_kept_keeps_its_cancel_its_release_and_its_changes_with_no_reason()
+{
     let db = Db::new();
     {
         let file = Connection::open(&db.path).expect("the database opens");
         file.execute_batch(SCHEMA_1).expect("the first schema is made");
         file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
             .expect("its version is written");
-        store::migrate(&file, 1, 10).expect("the migrations run");
-        assert_eq!(versions(&db.path), [10]);
+        migrate_before(&file, "202611141600");
+        assert_eq!(done(&db.path), done_before("202611141600"));
         file.execute("INSERT INTO items (title, added, level) VALUES ('kept', 5, '1')", [])
             .expect("an item is kept");
         file.execute(
@@ -273,7 +274,7 @@ fn a_file_of_version_10_keeps_its_cancel_its_release_and_its_changes_with_no_rea
             .expect("the moment is kept");
     }
     let store = db.open();
-    assert_eq!(versions(&db.path), [SCHEMA_VERSION]);
+    assert_eq!(done(&db.path), all_migrations());
     let items = store.items().expect("the items are read");
     assert_eq!(items[0].title, "renamed");
     assert_eq!(items[0].changes[0].why, None);

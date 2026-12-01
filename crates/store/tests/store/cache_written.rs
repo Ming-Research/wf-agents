@@ -4,12 +4,10 @@
 //! own has the tokens that try wrote to the cache; no other row says how many it wrote. How a work's rounds, pings and forks
 //! are kept and read back is held by the random histories and the tests of the forks.
 
-use store::SCHEMA_VERSION;
-
-use super::opening::{SCHEMA_1, columns};
+use super::opening::{SCHEMA_1, all_migrations, done, migrate_before, shape};
 use super::*;
 
-/// A try of a round as `measured` of version 30 holds it: the tokens sent fresh and those written to the cache, the
+/// A try of a round as `measured` held it before the tokens written to the cache were kept apart: the tokens sent fresh and those written to the cache, the
 /// others being nothing.
 fn tried(file: &Connection, at: u64, run: u64, round: u64, attempt: u64, fresh: u64, written: u64) {
     file.execute(
@@ -21,7 +19,7 @@ fn tried(file: &Connection, at: u64, run: u64, round: u64, attempt: u64, fresh: 
     .expect("a try is kept");
 }
 
-/// A round of a file of version 30: the run, the round and the tokens it sent and did not read from the cache.
+/// A round of a file made before that: the run, the round and the tokens it sent and did not read from the cache.
 fn took(file: &Connection, run: u64, round: u64, uncached: u64) {
     file.execute(
         "INSERT INTO spent (work, run, round, usd_micros, input_tokens, cached_tokens, output_tokens, context_tokens, \
@@ -73,7 +71,7 @@ fn a_file_made_before_the_tokens_written_to_the_cache_were_kept_apart_is_brought
         file.execute_batch(SCHEMA_1).expect("the first schema is made");
         file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
             .expect("its version is written");
-        store::migrate(&file, 1, 30).expect("the migrations run");
+        migrate_before(&file, "202611231513");
         // The work and its two runs, which every round, ping and fork below belongs to.
         file.execute("INSERT INTO items (number, title, added) VALUES (1, 'kept', 1)", [])
             .expect("an item is kept");
@@ -120,8 +118,7 @@ fn a_file_made_before_the_tokens_written_to_the_cache_were_kept_apart_is_brought
     assert_eq!(before.len(), 5);
     db.open();
     let file = Connection::open(&db.path).expect("the database opens");
-    let version: u32 = (file.query_row("SELECT version FROM schema_version", [], |row| row.get(0))).expect("a version");
-    assert_eq!(version, SCHEMA_VERSION);
+    assert_eq!(done(&db.path), all_migrations());
     // Every value is as it was.
     assert_eq!(rounds(&db.path, "uncached_tokens"), before);
     // The tokens written to the cache are those of a last try that adds up to the round's own, and no others.
@@ -156,13 +153,13 @@ fn a_file_made_before_the_tokens_written_to_the_cache_were_kept_apart_is_brought
     let new = Db::new();
     new.open();
     assert_eq!(
-        columns(&db.path),
-        columns(&new.path),
+        shape(&db.path),
+        shape(&new.path),
         "the migrated file has other tables than a new one"
     );
 }
 
-/// A round of a file of version 30 of the work, with its tokens sent and not read from the cache, and one try of it in
+/// A round of a file made before that, of the work, with its tokens sent and not read from the cache, and one try of it in
 /// `measured` whose tokens sent fresh and written to the cache are these.
 fn round_of(file: &Connection, work: u64, run: u64, round: u64, uncached: u64, tries: &[(u64, u64, u64)]) {
     file.execute(
@@ -204,7 +201,7 @@ fn a_round_has_the_tokens_written_to_the_cache_of_its_own_tries_only() {
         file.execute_batch(SCHEMA_1).expect("the first schema is made");
         file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
             .expect("its version is written");
-        store::migrate(&file, 1, 30).expect("the migrations run");
+        migrate_before(&file, "202611231513");
         for work in [1, 2] {
             file.execute(
                 "INSERT INTO items (number, title, added) VALUES (?1, 'kept', 1)",
