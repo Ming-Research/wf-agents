@@ -3764,7 +3764,8 @@ mod tests {
             Arc::new(service::TokioClock::new(work::Time(0))),
         );
         let given = (agents.inner.given_prices(&crate::settings::tests::Uncached)).expect("it reports no cost");
-        assert_eq!(given.get("claude-sonnet-5-5"), Some(&prices.prices()));
+        let priced = ("uncached".to_string(), "claude-sonnet-5-5".to_string());
+        assert_eq!(given.get(&priced), Some(&prices.prices()));
         assert_eq!(
             agents.inner.given_prices(&claude::Claude),
             None,

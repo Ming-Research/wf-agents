@@ -299,7 +299,7 @@ async fn an_account_of_a_login_is_added_once_its_directory_is_checked_and_listed
     assert_eq!(
         said["error"],
         "No account was added: the login was refused: the login of the account cannot be run in: no sign-in \
-         (auth.json)"
+         (auth.json)."
     );
     assert_eq!(
         names(&get_json(&router, PATH).await),
