@@ -426,7 +426,7 @@ fn the_blocks_entries_are_added_to_are_each_cell_s_own_questions_and_words() {
             "tree",
             "words",
         ]),
-        acts: names(&["start", "check", "merge"]),
+        acts: names(&["start", "check", "mergeable", "merge"]),
         tools: names(&["query", "run_tests"]),
         ..Default::default()
     };
@@ -473,7 +473,7 @@ fn a_datum_of_a_cell_s_own_named_only_in_a_condition_is_made_for_that_cell() {
             "tree",
             "words",
         ]),
-        acts: names(&["start", "check", "merge"]),
+        acts: names(&["start", "check", "mergeable", "merge"]),
         tools: names(&["query", "run_tests"]),
         ..Default::default()
     };
@@ -512,7 +512,7 @@ fn the_engineers_flow_is_refused_where_a_cell_that_asks_cannot_be_spoken_to() {
             "tree",
             "words",
         ]),
-        acts: names(&["start", "check", "merge"]),
+        acts: names(&["start", "check", "mergeable", "merge"]),
         tools: names(&["query", "run_tests"]),
         ..Default::default()
     };

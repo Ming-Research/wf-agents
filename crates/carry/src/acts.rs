@@ -892,7 +892,10 @@ pub(crate) async fn mergeable(
 /// nothing. An empty text over a version that has content is a clearing, which is new to the cell that mended what that
 /// version said, and would run it again for nothing (decision meaning-told-by-the-writer).
 fn found_in(outputs: &[(BlockId, Option<Vec<String>>)], found: Option<String>) -> Vec<Handed> {
-    found.map_or_else(Vec::new, |found| prose(outputs, &found))
+    match found {
+        Some(found) => prose(outputs, &found),
+        None => Vec::new(),
+    }
 }
 
 /// The block of the flow the watch of main writes ([`MAIN`]); none where the flow has none.
