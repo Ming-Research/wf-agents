@@ -24,7 +24,7 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use work::{Back, Time};
 
-use crate::{Fault, ItemNumber, SCHEMA_VERSION, WorkNumber, tag_is_bad};
+use crate::{Fault, ItemNumber, WorkNumber, tag_is_bad};
 
 /// How long a write waits for a lock another connection holds.
 const WAIT: Duration = Duration::from_secs(10);
@@ -202,22 +202,14 @@ struct Row {
 }
 
 impl Observations {
-    /// Opens the store's file for the observations. The file is the store's: one that is not at this version of the
-    /// schema is refused.
+    /// Opens the store's file for the observations. The file is the store's: one whose migrations done are not the
+    /// program's is refused.
     pub fn open(path: impl AsRef<Path>) -> Result<Observations, Fault> {
         let observations = Observations {
             path: path.as_ref().to_path_buf(),
         };
         let db = observations.connect()?;
-        let found: Option<u32> = db
-            .query_row("SELECT version FROM schema_version", [], |row| row.get(0))
-            .optional()?;
-        if found != Some(SCHEMA_VERSION) {
-            return Err(Fault::Schema {
-                found,
-                expected: SCHEMA_VERSION,
-            });
-        }
+        crate::migrate::check_current(&db)?;
         Ok(observations)
     }
 

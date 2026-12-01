@@ -11,7 +11,8 @@ wf-agents runs coding agents through a defined flow.
 - `runner/`: what is installed on a machine of self-hosted runners that measurements run on: the gate that keeps its
   other jobs off while a measurement times, which [docs/installing.md](docs/installing.md) says how to install.
 - `db/`: the engine's database schema (`schema.sql`) and its migrations; a change of the schema adds a migration to
-  `migrations/`, named by the minute it was written and what it does.
+  `migrations/`, named by the minute it was written and what it does. The build lists the directory by name, and the
+  store runs the ones a database has not done in that order, so no list or number is edited.
 - `crates/`: the engine's Rust crates. `crates/wf-agents` is the `wf-agents` command; `wf-agents flow page <dir>...`
   serves the owner's flow page for the definitions in these directories, and `wf-agents run` runs the engine with the
   owner's pages, on the flows in the directories `--flow` gives, or, given `--program-flow <name>` for each, on the flows

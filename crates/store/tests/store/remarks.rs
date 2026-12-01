@@ -6,7 +6,7 @@ use engine::{Question, Way};
 use store::{Divergence, Entry, Fault};
 use work::Remark;
 
-use super::opening::{columns, kept_in, versions};
+use super::opening::{all_migrations, done, done_before, kept_in, shape};
 use super::*;
 
 /// A question that the work goes on by its recommended option without.
@@ -168,19 +168,19 @@ fn a_remark_on_a_version_the_work_has_no_question_of_is_refused_and_nothing_is_k
 }
 
 // Reference: the migration's own words
-// (db/migrations/202611301130-keep-the-architects-remarks-on-the-questions-put-to-the-owner.sql): a file of version 47
+// (db/migrations/202611301130-keep-the-architects-remarks-on-the-questions-put-to-the-owner.sql): a file made before it
 // has no remark; opened, it holds what it held, has the table a new file has, and its questions take a remark. Fails
 // where the migration loses an entry, leaves the table out or makes it otherwise.
 #[test]
-fn a_file_of_version_47_is_migrated_with_no_remark_and_takes_one() {
+fn a_file_before_the_remarks_were_kept_is_migrated_with_no_remark_and_takes_one() {
     let mut d = Driver::new();
     d.wrote("request", Outsider::Person, None);
     asks(&mut d, &["which"]);
-    let (old, new) = kept_in(47, &d.work);
-    assert_eq!(versions(&old.path), [47]);
+    let (old, new) = kept_in("202611301130", &d.work);
+    assert_eq!(done(&old.path), done_before("202611301130"));
     let mut store = old.open();
-    assert_eq!(versions(&old.path), [store::SCHEMA_VERSION]);
-    assert_eq!(columns(&old.path), columns(&new.path));
+    assert_eq!(done(&old.path), all_migrations());
+    assert_eq!(shape(&old.path), shape(&new.path));
     assert_eq!(store.load(WorkNumber(1)), Ok(d.work.clone()));
     d.on(remark("which", 1, "Take 1."));
     store.save(WorkNumber(1), &d.work).expect("the work is saved");

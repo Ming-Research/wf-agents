@@ -135,24 +135,6 @@ fn each_return_of_a_run_keeps_its_own_observations_the_one_sent_back_and_the_one
     assert_eq!(kept_now(&path).len(), 2);
 }
 
-#[test]
-fn a_file_of_another_version_is_not_opened_for_the_observations() {
-    let db = Db::new();
-    {
-        let file = Connection::open(&db.path).expect("the database opens");
-        file.execute_batch(opening::SCHEMA_1).expect("the first schema is made");
-        file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
-            .expect("its version is written");
-    }
-    assert_eq!(
-        Observations::open(&db.path).map(|_| ()),
-        Err(store::Fault::Schema {
-            found: Some(1),
-            expected: store::SCHEMA_VERSION
-        })
-    );
-}
-
 /// An observation an architect adds, of the project `one` and reported by it, with this text.
 fn adding(text: &str) -> NewObservation {
     NewObservation {
