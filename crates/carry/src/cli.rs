@@ -2232,8 +2232,11 @@ mod tests {
         };
         assert_eq!(faults("RUSTUP_AUTO_INSTALL", &[]), Vec::<String>::new());
         assert_eq!(faults("RUSTUP_AUTO_INSTALL", &["LANGUAGE"]), Vec::<String>::new());
+        // `HOME` is the engine's own empty home, put before what a declaration names: a declared one would give the
+        // owner's path back.
         for own in [
             "PATH",
+            "HOME",
             "LC_ALL",
             "MAX_STRUCTURED_OUTPUT_RETRIES",
             "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB",

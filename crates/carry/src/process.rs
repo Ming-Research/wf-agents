@@ -1789,6 +1789,16 @@ mod tests {
         assert!(program.is_absolute(), "{}", program.display());
         assert_eq!(program.file_name(), Some(std::ffi::OsStr::new("sh")));
         assert_eq!(crate::programs::named(program.as_os_str()), "sh");
+        // It is given the engine's own home, where the toolchain's cache is, and not the agents' empty one: it runs the
+        // commands a project's declaration names (decision agents-have-a-home-of-their-own).
+        let given = (shell.as_std().get_envs())
+            .find(|(name, _)| *name == "HOME")
+            .and_then(|(_, value)| value)
+            .map(|value| value.to_string_lossy().into_owned());
+        let engine = (crate::programs::engine().iter())
+            .find(|(name, _)| name == "HOME")
+            .map(|(_, value)| value.clone());
+        assert_eq!(given, engine);
     }
 
     #[test]
