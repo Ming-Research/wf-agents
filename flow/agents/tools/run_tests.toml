@@ -6,9 +6,7 @@ words = '''
   that names neither runs nothing.
   `commit` is the commit to run on, as git names one in your worktree; with none, it is
   the last commit of the work's branch. It gives each test you named, passed or failed.{measure}
-  Add `"lock": true` to have the engine run the project's lock commands on your last commit and commit what they change, before anything else you name runs.
-  Add `"publish": true` to leave `commit` on GitHub, on a branch of this work's own until the work ends, where a
-  workflow you start yourself can run it; the result names the branch. It runs nothing by itself.'''
+  Add `"lock": true` to have the engine run the project's lock commands on your last commit and commit what they change, before anything else you name runs.'''
 
 # What it says in place of `words` where the host is the local repository.
 words_local = '''
@@ -19,14 +17,14 @@ words_local = '''
   Add `"lock": true` to have the engine update the lock files on your last commit first.'''
 
 # What a request that cannot be read as that shape is told, nothing having been run: `{error}` what the reading said.
-unread = "Nothing was run: the request is not `{\"tests\": [...], \"checks\": [...], \"commit\": \"...\"}`, with `\"measure\": [{\"name\": \"...\", \"inputs\": {...}}]` where the project declares measurements and `\"publish\": true` to leave the commit on GitHub and `\"lock\": true` for the project's lock files; `tests` and `checks` hold names, the commit is one name, and each may be left out: {error}."
+unread = "Nothing was run: the request is not `{\"tests\": [...], \"checks\": [...], \"commit\": \"...\"}`, with `\"measure\": [{\"name\": \"...\", \"inputs\": {...}}]` where the project declares measurements and `\"lock\": true` for the project's lock files; `tests` and `checks` hold names, the commit is one name, and each may be left out: {error}."
 
 # What it is told where the check could not be run at all, whatever the host: `{why}` what stopped it.
 could_not_check = "The check could not be run: {why}"
 
 [request]
 type = "object"
-properties = { tests = { type = "array", items = { type = "string" } }, checks = { type = "array", items = { type = "string" } }, measure = { type = "array", items = { type = "object", properties = { name = { type = "string" }, inputs = { type = "object", additionalProperties = { type = "string" } } }, required = ["name"], additionalProperties = false } }, commit = { type = "string" }, publish = { type = "boolean" }, lock = { type = "boolean" } }
+properties = { tests = { type = "array", items = { type = "string" } }, checks = { type = "array", items = { type = "string" } }, measure = { type = "array", items = { type = "object", properties = { name = { type = "string" }, inputs = { type = "object", additionalProperties = { type = "string" } } }, required = ["name"], additionalProperties = false } }, commit = { type = "string" }, lock = { type = "boolean" } }
 additionalProperties = false
 
 # How much of a result is given, after what each test said is cut as `[result]` says. The engine keeps it whole in its
@@ -135,8 +133,6 @@ no_measure = "Nothing was run: the project declares no measurement, so none can 
 unknown_measure = "Nothing was run: the project declares no measurement {name}; it declares {declared}. Nothing was pushed."
 not_open = "Nothing was run: the measurement {name} does not let you set {inputs}; it lets you set {open}. Nothing was pushed."
 none_open = "no input"
-# Said before what a request that publishes the commit found, or alone: `{commit}` the commit, `{branch}` the branch on GitHub.
-published = "The commit {commit} is on GitHub as the branch {branch} until the work ends; start a workflow on it with that branch as its ref."
 # Said where the tests named are known by the medians of their times in the project's earlier fast runs to take longer
 # than the budget, so that nothing is run: `{budget}` in seconds, `{tests}` each as `test` of [result] says it, its
 # `{became}` one of the three below, `{median}` and `{sum}` in whole seconds.
@@ -159,7 +155,6 @@ failed = "failed ({status})"
 could_not = "The check `{command}` could not be run: {why}"
 not_apart = "The tests and checks you named are not run separately: the whole command runs."
 no_measure = "Nothing was run: the check runs the project's tests alone, so no measurement can be named."
-no_publish = "Nothing was run: this repository has no host to leave a commit on, so none can be published."
 
 # What fills `{measure}` in the words: `declared`, where the project declares measurements (`[ci.measure.<name>]` of
 # wf-agents.toml), `{measurements}` each as `each` says it, joined by `; `; and `none` where it declares none or its host

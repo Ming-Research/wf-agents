@@ -30,7 +30,7 @@
 //! nothing handed in; what it spent is not known, and is recorded as nothing.
 //!
 //! The program is given an environment of its own, not the engine's (`cli::environment`), and in it the program's
-//! directory, the engine's (`account::profile`), and the token of the account the round was handed out with, as what
+//! directory, the engine's (`account::profile`), its home, the engine's and empty (`account::home`), and the token of the account the round was handed out with, as what
 //! keeps the tokens gives it as the round begins; a token it cannot give, or none where the round was handed out with
 //! no account, fails the round as a command line that cannot run, in its words, nothing being run (decision
 //! no-default-credential). A keep-warm ping runs under the account it is handed out with, which its session's last call
@@ -1293,14 +1293,13 @@ impl Inner {
         lines: &[(String, String)],
     ) -> Command {
         let mut command = crate::programs::command(&self.settings.program().command);
-        let profile = account::profile(&self.data);
         command
             .args(&start.args)
             .env_clear()
             .envs(cli::environment(
                 &self.settings.agents,
                 self.programs.in_use().as_ref(),
-                &profile,
+                &self.data,
                 crate::programs::engine().iter().cloned(),
                 &of.declaration.environment,
                 &of.beside.refused.environment,
@@ -3698,6 +3697,7 @@ mod tests {
             "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{0}/args'\npwd > '{0}/cwd'\nls > '{0}/listed'\n\
              printf '%s' \"${{CLAUDE_CODE_OAUTH_TOKEN:-none}}\" > '{0}/token'\n\
              printf '%s' \"$CLAUDE_CONFIG_DIR\" > '{0}/directory'\n\
+             printf '%s' \"${{HOME-unset}}\" > '{0}/home'\n\
              printf '%s' \"${{GIT_ALLOW_PROTOCOL-unset}}\" > '{0}/protocol'\ncat > '{0}/input'\n\
              if [ -f '{0}/leave' ]; then sleep 30 >/dev/null 2>&1 & echo $! > '{0}/left'; fi\n{printed}",
             data.display()
@@ -3861,6 +3861,11 @@ mod tests {
         );
         let profile = std::fs::read_to_string(data.join("directory")).expect("its directory");
         assert_eq!(profile, data.join("profile").display().to_string());
+        // Under the engine's own home, never the owner's: where the owner's login of `gh` is not.
+        assert_eq!(
+            std::fs::read_to_string(data.join("home")).expect("its home"),
+            data.join("home").display().to_string()
+        );
         // It is given the variable the flows give every agent's program, which has git refuse every transport.
         assert_eq!(
             std::fs::read_to_string(data.join("protocol")).expect("what it was given"),
@@ -4664,6 +4669,11 @@ mod tests {
         assert_eq!(given().as_deref(), Some("sk-ant-oat01-work"));
         let profile = std::fs::read_to_string(data.join("directory")).expect("its directory");
         assert_eq!(profile, data.join("profile").display().to_string());
+        // Under the engine's own home, never the owner's: where the owner's login of `gh` is not.
+        assert_eq!(
+            std::fs::read_to_string(data.join("home")).expect("its home"),
+            data.join("home").display().to_string()
+        );
         // The ping is given the variable the flows give every agent's program, as a round is.
         assert_eq!(
             std::fs::read_to_string(data.join("protocol")).expect("what it was given"),

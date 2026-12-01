@@ -3,7 +3,6 @@
 //! (`research/transient-github-failures.md`), with the commits and the branches made fit.
 
 use super::*;
-use crate::host::Named;
 use decide::Obstacle;
 use decide::run::Failure;
 
@@ -64,15 +63,12 @@ impl Hub {
     }
 }
 
-// A commit a call of `run_tests` publishes, and the commit a check pushes, that GitHub's server fails to take is held:
+// The commit a call of `run_tests` pushes to run it, and the commit a check pushes, that GitHub's server fails to take is held:
 // the call is not given the failure as a result of the check, and the check's round is waited out and counts toward
 // no pause. A push the server rejects with its hook, which says nothing of a fault, is a refusal no wait mends.
 #[tokio::test]
 async fn a_push_githubs_server_fails_to_take_is_held_and_one_it_rejects_for_a_reason_is_not() {
-    let publish = Named {
-        publish: true,
-        ..Named::default()
-    };
+    let run = super::fast::named(&["tools::tests::a"], &[]);
     for (said, held) in [
         (
             "echo 'error: unable to write file /data/x.git/objects/pack/pack-1.pack' >&2\n",
@@ -84,7 +80,7 @@ async fn a_push_githubs_server_fails_to_take_is_held_and_one_it_rejects_for_a_re
         let hub = Hub::new();
         let head = hub.committed().await;
         hub.rejecting_pushes_saying(said);
-        let failed = hub.named_failed(&publish).await.expect_err(said);
+        let failed = hub.named_failed(&run).await.expect_err(said);
         assert!(failed.why.contains("was refused"), "{said}: {failed:?}");
         let expected = held.then_some(Obstacle::Fault);
         assert_eq!(failed.hindrance.map(|h| h.obstacle), expected, "{said}: {failed:?}");
