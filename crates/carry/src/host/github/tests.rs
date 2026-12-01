@@ -312,6 +312,7 @@ fn check(name: &str, outcome: Outcome) -> Check {
         url: Some(format!("https://github.example/checks/{name}")),
         took,
         queued,
+        labels: Vec::new(),
     }
 }
 

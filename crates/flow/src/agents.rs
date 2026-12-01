@@ -2564,6 +2564,20 @@ pub struct Check {
     pub on_main_too: String,
     pub test_named: String,
     pub tests_between: String,
+    /// What the check before a merge says of how long the tests that passed took, against the history of the machine
+    /// each ran on. Where the tests of a machine took longer together than its own history says, the check fails with
+    /// `slower`: `{machine}`, `{tests}` how many tests the commit shares with each of the machine's last `{checks}`
+    /// merged checks, `{sum}` what they took in the commit and `{median}` what they took in those checks at the
+    /// median, `{line}` the line the sum is judged by, all in milliseconds, and `{slowest}` the tests furthest above
+    /// their own median, each as `slower_test` says it, `{test}`, `{unit}`, `{millis}` and `{median}` of the test,
+    /// joined by `slower_between`. Among its notes, a machine with too few merged checks to judge is said with
+    /// `not_judged` (`{machine}`, `{checks}` it has, `{needed}`), and the tests that said no machine with `unnamed`
+    /// (`{count}`).
+    pub slower: String,
+    pub slower_test: String,
+    pub slower_between: String,
+    pub not_judged: String,
+    pub unnamed: String,
     pub values: CheckValues,
     pub found: Found,
     pub refused: CheckRefused,

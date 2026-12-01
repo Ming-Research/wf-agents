@@ -35,6 +35,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use driver::red_main::RedTest;
+use driver::timed::{Judged, Merge, slower};
 use flow::agents::{Ci, CiFast, CiFull, Measurement, MeasurementWords, ResultWords, Tool, fill};
 use store::WorkNumber;
 use uuid::Uuid;
@@ -333,10 +334,74 @@ fn judged<'a>(ran: &'a [Ran], tests: &'a [String]) -> Option<Vec<results::Row<'a
     concluded.then(|| results::rows(tests, run))
 }
 
+/// The machine the job that reported a test ran on: where it ran on a self-hosted runner, the project's declared runner
+/// name among the labels it asked for; none where it asked for none of that name; where it ran on a machine of the
+/// host's, what its results file says of it, which is none where the file says none.
+fn machine_of(job: Option<&Check>, declared: &str, said: Option<&String>) -> Option<String> {
+    match job {
+        Some(job) if job.labels.iter().any(|label| label == "self-hosted") => {
+            job.labels.iter().find(|label| *label == declared).cloned()
+        }
+        _ => said.cloned(),
+    }
+}
+
+/// What the check before a merge says of how long the tests that passed took, against the history of the machine each
+/// ran on: the failure, where a machine's tests took longer together than its own history says, one for each such
+/// machine; and a note for each machine too young in merged checks to judge, and for the tests that said no machine.
+/// `needed` is how many merged checks a machine needs to be judged.
+fn by_time(words: &flow::agents::Check, needed: usize, judged: &Judged) -> (Option<String>, Vec<String>) {
+    let said: Vec<String> = (judged.slower.iter())
+        .map(|slower| {
+            let slowest: Vec<String> = (slower.slowest.iter())
+                .map(|test| {
+                    fill(
+                        &words.slower_test,
+                        &[
+                            ("test", &test.name),
+                            ("unit", &test.unit),
+                            ("millis", &test.millis.to_string()),
+                            ("median", &test.median.to_string()),
+                        ],
+                    )
+                })
+                .collect();
+            fill(
+                &words.slower,
+                &[
+                    ("machine", &slower.machine),
+                    ("tests", &slower.tests.to_string()),
+                    ("checks", &slower.checks.to_string()),
+                    ("sum", &slower.sum.to_string()),
+                    ("median", &slower.median.to_string()),
+                    ("line", &slower.line.to_string()),
+                    ("slowest", &slowest.join(&words.slower_between)),
+                ],
+            )
+        })
+        .collect();
+    let mut notes: Vec<String> = (judged.unjudged.iter())
+        .map(|young| {
+            fill(
+                &words.not_judged,
+                &[
+                    ("machine", &young.machine),
+                    ("checks", &young.checks.to_string()),
+                    ("needed", &needed.to_string()),
+                ],
+            )
+        })
+        .collect();
+    if judged.unnamed > 0 {
+        notes.push(fill(&words.unnamed, &[("count", &judged.unnamed.to_string())]));
+    }
+    ((!said.is_empty()).then(|| said.join("\n\n")), notes)
+}
+
 /// How long the jobs and the tests of a run of the workflow took, as the work's records keep it: each job that ran to a
-/// conclusion GitHub gave a time for, and each test the run ran and gave a time for. A run whose results could not be
-/// read has its jobs only.
-fn reading(ran: &Ran, source: Source, workflow: &str, request: Request<'_>) -> Reading {
+/// conclusion GitHub gave a time for, and each test the run ran and gave a time for, with the machine it ran on, by the
+/// runner the project's declaration names for the workflow. A run whose results could not be read has its jobs only.
+fn reading(ran: &Ran, source: Source, workflow: &str, declared: &str, request: Request<'_>) -> Reading {
     let jobs = (ran.jobs.iter())
         .filter_map(|job| {
             job.took.map(|seconds| Job {
@@ -355,6 +420,11 @@ fn reading(ran: &Ran, source: Source, workflow: &str, request: Request<'_>) -> R
                     name: case.test.name.clone(),
                     passed: case.outcome == results::Outcome::Passed,
                     millis,
+                    machine: machine_of(
+                        ran.jobs.iter().find(|job| job.name == case.job),
+                        declared,
+                        case.machine.as_ref(),
+                    ),
                 })
             })
             .collect(),
@@ -879,7 +949,7 @@ impl<A: Api> GitHub<A> {
                 };
                 match self.execute(&plan, commit, stop, &Junit).await? {
                     Some(one) => {
-                        stop.timed(reading(&one, Source::Fast, &fast.workflow, request));
+                        stop.timed(reading(&one, Source::Fast, &fast.workflow, &fast.runner, request));
                         // default: a run whose results could not be read has no tests to count as short of time; the
                         // failure to read them is told in the result the agent gets.
                         if let (Some(budget), Ok(run)) = (budget, &one.results) {
@@ -922,7 +992,7 @@ impl<A: Api> GitHub<A> {
                 for (workflow, one) in full.workflows.iter().zip(waited) {
                     match one {
                         Ok(Some(one)) => {
-                            stop.timed(reading(&one, Source::Full, workflow, request));
+                            stop.timed(reading(&one, Source::Full, workflow, &full.runner, request));
                             ran.push(one);
                         }
                         Ok(None) => {}
@@ -987,6 +1057,22 @@ impl<A: Api> GitHub<A> {
             ..Verdict::default()
         };
         if !red {
+            // The tests passed: how long they took is judged by the history of the machine each ran on.
+            let readings: Vec<Reading> = match &role {
+                Role::Full(full) => (full.workflows.iter().zip(&ran))
+                    .map(|(workflow, one)| reading(one, Source::Full, workflow, &full.runner, request))
+                    .collect(),
+                Role::Fast(_) => Vec::new(),
+            };
+            let check = Merge::of_runs(request.work, None, readings.iter());
+            let judged = slower(stop.merged_suites(), &check);
+            if judged != Judged::default() {
+                let check_words = (self.config.check.as_ref())
+                    .ok_or("the words of the check before a merge (agents/acts/check.toml) are not given")?;
+                let (failed, notes) = by_time(check_words, stop.merged_suites().samples, &judged);
+                verdict.notes.extend(notes);
+                verdict.failed = failed;
+            }
             return Ok(Some(verdict));
         }
         let first = said(words, &role, commit, &ran, &named, None);
@@ -1849,4 +1935,94 @@ fn test_lines(
         }
     }
     lines
+}
+
+#[cfg(test)]
+mod machines {
+    use decide::RunId;
+
+    use super::*;
+
+    fn job(name: &str, labels: &[&str]) -> Check {
+        Check {
+            id: 1,
+            name: name.to_string(),
+            outcome: Outcome::Passed,
+            url: None,
+            took: Some(60),
+            queued: Some(2),
+            labels: labels.iter().map(|label| label.to_string()).collect(),
+        }
+    }
+
+    fn case(job: &str, name: &str, machine: Option<&str>) -> Case {
+        Case {
+            test: results::Reported {
+                unit: "carry".to_string(),
+                name: name.to_string(),
+            },
+            job: job.to_string(),
+            outcome: results::Outcome::Passed,
+            ended: None,
+            said: None,
+            time: Some("0.1".to_string()),
+            millis: Some(100),
+            machine: machine.map(str::to_string),
+        }
+    }
+
+    // Reference: the file's convention (results.rs, header): a test is of the machine its job ran on: the declared runner
+    // name where the job ran on a self-hosted runner that has the label, none where it ran on a self-hosted runner that
+    // does not, and what its file says where it ran on a machine of the host's. Fails where a hosted job is given the
+    // declared name, or a self-hosted job takes what its file says, or a self-hosted job without the label is given one.
+    #[test]
+    fn a_test_is_of_the_machine_its_job_ran_on_by_the_runners_label_or_by_what_its_file_says() {
+        let run = Run {
+            id: 1,
+            title: "run".to_string(),
+            started: true,
+            completed: true,
+            cancelled: false,
+            url: "https://github.example/actions/runs/1".to_string(),
+            took: Some(90),
+        };
+        let ran = Ran {
+            run,
+            jobs: vec![
+                job("test 1 of 3", &["self-hosted", "14900k"]),
+                job("elsewhere", &["self-hosted", "other"]),
+                job("tree", &["ubuntu-24.04"]),
+            ],
+            results: Ok(results::Run {
+                cases: vec![
+                    case("test 1 of 3", "a", Some("said by its own file")),
+                    case("elsewhere", "b", Some("said by its own file")),
+                    case("tree", "c", Some("AMD EPYC 7763, ubuntu-24.04 20261101.1")),
+                    case("tree", "d", None),
+                    case("not a job of the run", "e", Some("a file of no job")),
+                ],
+                ..results::Run::default()
+            }),
+            ends: Vec::new(),
+        };
+        let request = Request {
+            work: WorkNumber(1),
+            commit: "0123abc",
+            asking: Asking::Round(RunId(1), 1),
+        };
+        let read = reading(&ran, Source::Full, "ci.yml", "14900k", request);
+        let machines: Vec<(&str, Option<&str>)> = (read.tests.iter())
+            .map(|t| (t.name.as_str(), t.machine.as_deref()))
+            .collect();
+        assert_eq!(
+            machines,
+            [
+                ("a", Some("14900k")),
+                ("b", None),
+                ("c", Some("AMD EPYC 7763, ubuntu-24.04 20261101.1")),
+                ("d", None),
+                ("e", Some("a file of no job")),
+            ]
+        );
+    }
 }

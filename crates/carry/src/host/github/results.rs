@@ -16,6 +16,10 @@
 //!   it, so that what each job reported is told apart; a job that runs tests writes its file whatever became of them,
 //!   and says a step of its own that failed beside its tests as a testsuite of the job's name with an error naming the
 //!   step, as a unit not built is said.
+//! - A job on a machine of the host's, not a self-hosted runner the project's declaration names, says what machine it
+//!   ran on in its file: the root element holds `<properties><property name="machine" value="..."/></properties>`, the
+//!   value naming the machine's model and its image, so that a change of either is a machine of another name. Every
+//!   test of the file is of that machine; a file with none says none.
 //! - A fast run given a budget for its tests (`ci.fast.budget_input`) says a test it stopped as the budget ran out
 //!   as an error whose message begins [`STOPPED`], and a test it did not start, the budget used up, as skipped with a
 //!   message that begins [`NOT_STARTED`]; a failure with the same message is read as an error. Neither passed or
@@ -84,6 +88,8 @@ pub struct Case {
     pub time: Option<String>,
     /// How long it took, in milliseconds: none where the results give no time.
     pub millis: Option<u64>,
+    /// The machine its file says it ran on; none where the file says none.
+    pub machine: Option<String>,
 }
 
 /// A unit a run did not build, so that none of its tests ran: its name, and the first line of why.
@@ -131,6 +137,14 @@ pub fn read(files: &[(String, Vec<u8>)]) -> Result<Run, String> {
                 root.tag_name().name()
             ));
         }
+        let machine = (root.children().find(|c| c.has_tag_name("properties")))
+            .and_then(|properties| {
+                (properties.children()).find(|c| c.has_tag_name("property") && c.attribute("name") == Some("machine"))
+            })
+            .and_then(|property| property.attribute("value"))
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string);
         for case in root.descendants().filter(|n| n.has_tag_name("testcase")) {
             // A testcase that names no test may be a failed one: no test is read as passed for it.
             let Some(name) = case.attribute("name") else {
@@ -186,6 +200,7 @@ pub fn read(files: &[(String, Vec<u8>)]) -> Result<Run, String> {
                 said,
                 time: case.attribute("time").map(str::to_string),
                 millis,
+                machine: machine.clone(),
             });
         }
         // A unit not built is a testsuite with no testcase in it, and an error of its own.
@@ -763,6 +778,7 @@ AssertionError: expected 1 to be 2 // Object.is equality
             said: None,
             time: None,
             millis: None,
+            machine: None,
         };
         let run = Run {
             cases: vec![
@@ -788,6 +804,40 @@ AssertionError: expected 1 to be 2 // Object.is equality
                 Became::Failed,
                 Became::Stopped,
                 Became::NotStarted
+            ]
+        );
+    }
+
+    // Reference: the convention in this file's header: the machine a file says it ran on is the value of its root's
+    // property `machine`, and each test of that file is of it; a file with no such property, or an empty one, says none.
+    // Fails where the machine is read from another place, or given to the tests of another file, or an empty one is
+    // kept as a machine.
+    #[test]
+    fn the_machine_a_file_says_it_ran_on_is_the_machine_of_each_test_of_that_file_and_none_where_it_says_none() {
+        let hosted = r#"<testsuites><properties><property name="machine" value=" AMD EPYC 7763, ubuntu-24.04 20261101.1 "/></properties>
+<testsuite name="u"><testcase name="a" time="0.5"/></testsuite></testsuites>"#;
+        let silent = r#"<testsuites><testsuite name="u"><testcase name="b" time="0.5"/></testsuite></testsuites>"#;
+        let empty = r#"<testsuites><properties><property name="machine" value=" "/><property name="other" value="x"/></properties>
+<testsuite name="u"><testcase name="c" time="0.5"/></testsuite></testsuites>"#;
+        let other = r#"<testsuites><properties><property name="other" value="x"/></properties>
+<testsuite name="u"><testcase name="d" time="0.5"/></testsuite></testsuites>"#;
+        let run = read(&[
+            file("hosted.xml", hosted),
+            file("silent.xml", silent),
+            file("empty.xml", empty),
+            file("other.xml", other),
+        ])
+        .unwrap();
+        let got: Vec<(&str, &str, Option<&str>)> = (run.cases.iter())
+            .map(|c| (c.test.name.as_str(), c.job.as_str(), c.machine.as_deref()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("a", "hosted", Some("AMD EPYC 7763, ubuntu-24.04 20261101.1")),
+                ("b", "silent", None),
+                ("c", "empty", None),
+                ("d", "other", None),
             ]
         );
     }

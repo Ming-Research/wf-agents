@@ -12,6 +12,7 @@ mod everything;
 mod histories;
 mod incremental;
 mod items;
+mod machines;
 mod mains;
 mod nightly;
 mod observations;
@@ -634,12 +635,14 @@ fn history(d: &mut Driver) {
                 name: "tools::tests::b".to_string(),
                 passed: false,
                 millis: 2_500,
+                machine: None,
             },
             work::timed::Test {
                 unit: "carry".to_string(),
                 name: "tools::tests::a".to_string(),
                 passed: true,
                 millis: 120,
+                machine: None,
             },
         ],
     };

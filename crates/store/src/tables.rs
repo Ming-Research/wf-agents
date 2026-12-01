@@ -658,7 +658,8 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     let mut tests: BTreeMap<Seq, Vec<Test>> = BTreeMap::new();
     for (at, test) in rows(
         db,
-        "SELECT t.at, n.unit, n.name, t.passed, t.millis FROM timed_tests t JOIN test_names n ON n.test = t.test \
+        "SELECT t.at, n.unit, n.name, t.passed, t.millis, m.name FROM timed_tests t \
+         JOIN test_names n ON n.test = t.test LEFT JOIN machines m ON m.machine = t.machine \
          WHERE t.work = ?1 ORDER BY t.at, n.unit, n.name",
         w,
         |row| {
@@ -669,6 +670,7 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
                     name: row.get(2)?,
                     passed: row.get(3)?,
                     millis: row.get(4)?,
+                    machine: row.get(5)?,
                 },
             ))
         },
@@ -1316,11 +1318,15 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
                 "INSERT OR IGNORE INTO test_names (unit, name) VALUES (?1, ?2)",
                 params![test.unit, test.name],
             )?;
+            if let Some(machine) = &test.machine {
+                db.execute("INSERT OR IGNORE INTO machines (name) VALUES (?1)", params![machine])?;
+            }
             // A test that a run reports twice (as a run that ran it again) keeps its first reading.
             db.execute(
-                "INSERT OR IGNORE INTO timed_tests (work, at, test, passed, millis) \
-                 VALUES (?1, ?2, (SELECT test FROM test_names WHERE unit = ?3 AND name = ?4), ?5, ?6)",
-                params![w, t.at.0, test.unit, test.name, test.passed, test.millis],
+                "INSERT OR IGNORE INTO timed_tests (work, at, test, passed, millis, machine) \
+                 VALUES (?1, ?2, (SELECT test FROM test_names WHERE unit = ?3 AND name = ?4), ?5, ?6, \
+                         (SELECT machine FROM machines WHERE name = ?7))",
+                params![w, t.at.0, test.unit, test.name, test.passed, test.millis, test.machine],
             )?;
         }
     }

@@ -2454,6 +2454,7 @@ impl Driver {
         // The engine's own rounds run the project's tests, which a test past its own history's line is stopped in.
         if cell.kind == flow::Kind::Engine {
             lines.test_time = self.test_time(work);
+            lines.suites = self.suites(work);
         }
         lines
     }
@@ -2464,6 +2465,15 @@ impl Driver {
     pub fn test_time(&self, work: WorkNumber) -> Option<f64> {
         let held = self.works.get(&work)?;
         timed::test_time(&self.merged_checks(held.item.project.as_deref()), self.samples())
+    }
+
+    /// The merged checks of the work's project by machine, which the check before a merge judges what the tests took by
+    /// ([`timed::suites`]); none where the installation says no number of values to judge by, or the work is not held.
+    pub fn suites(&self, work: WorkNumber) -> timed::Suites {
+        let Some(held) = self.works.get(&work) else {
+            return timed::Suites::default();
+        };
+        timed::suites(&self.merged_checks(held.item.project.as_deref()), self.samples())
     }
 
     /// The median of each test's times in the earlier fast runs of the work's project, every work of it counted, by the
@@ -4434,6 +4444,7 @@ mod tests {
                 name: "a".to_string(),
                 passed: true,
                 millis: 100 + work.0,
+                machine: Some("m".to_string()),
             }],
         };
         Event::Timed { reading }
@@ -4723,5 +4734,46 @@ mod tests {
             "the work has ended as merged outside the engine"
         );
         assert_eq!(driver.tested(), Vec::new(), "no merged check of the project");
+    }
+
+    // The driver gives the check before a merge the merged checks of the work's project by machine: each machine's
+    // latest samples + 1 checks with each test's times in them. Fails where a machine is left out, or a test's times
+    // are not those of those checks, the earliest first.
+    #[test]
+    fn the_merged_checks_of_a_project_are_given_by_machine_with_each_tests_times_in_them() {
+        let dir = tempfile::tempdir().expect("a directory for the store");
+        let store = Store::open(dir.path().join("store.db")).expect("the store opens");
+        let mut now = Time(1_800_000_000_000);
+        let policy = Policy {
+            samples: 2,
+            program: "claude".to_string(),
+            model_of: Box::new(|_, model| model.to_string()),
+            model: Box::new(|_, _| Some("opus".to_string())),
+            changed: None,
+            warm: None,
+        };
+        let (mut driver, _) =
+            Driver::open(Box::new(store), vec![flow()], 10, Some(policy), None, now).expect("the driver opens");
+        let works: Vec<WorkNumber> = (0..4).map(|_| written(&mut driver, &mut now)).collect();
+        for work in &works {
+            hands_in(&mut driver, &mut now, *work, "merged");
+        }
+        let going = written(&mut driver, &mut now);
+        let given = driver.suites(going);
+        assert_eq!(given.samples, 2);
+        assert_eq!(given.of.len(), 1, "the one machine the readings name: {given:?}");
+        let suite = &given.of[0];
+        assert_eq!(
+            (suite.machine.as_str(), suite.checks),
+            ("m", 3),
+            "the latest samples + 1 = 3 checks"
+        );
+        let key = ("unit".to_string(), "a".to_string());
+        let wanted: Vec<u64> = works.iter().skip(1).map(|work| 100 + work.0).collect();
+        assert_eq!(
+            suite.tests[&key], wanted,
+            "the times of its latest three checks, the earliest first"
+        );
+        assert_eq!(driver.suites(WorkNumber(999)), timed::Suites::default(), "no such work");
     }
 }

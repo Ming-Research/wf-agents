@@ -38,6 +38,20 @@ on_main_too = "Failed on the commit, again when it was run again, and on the hea
 test_named = "`{test}`"
 tests_between = ", "
 
+# What the check before a merge says of how long the tests that passed took, against the history of the machine each ran
+# on: the commit's tests that the machine's last merged checks all have, added up here and in each of those checks. Where
+# the sum is past the line of that machine's own history the check fails, saying `slower`; filled in a run: `{machine}`;
+# `{tests}` how many tests that is, `{checks}` how many merged checks the median is of; `{sum}` what they took in the
+# commit, `{median}` the median of what they took in those checks and `{line}` the line, in milliseconds; `{slowest}` the
+# tests furthest above their own median, each as `slower_test` says it (`{test}`, `{unit}`, `{millis}`, `{median}`),
+# joined by `slower_between`. Among the notes, `not_judged` says a machine whose merged checks are too few to judge
+# (`{machine}`, `{checks}` it has, `{needed}`), and `unnamed` says how many tests said no machine they ran on (`{count}`).
+slower = "The tests that ran on the machine {machine} took longer than that machine's own history says. The {tests} tests this commit shares with each of the machine's last {checks} merged checks took {sum} ms together here, and {median} ms at the median in those checks: past the line of {line} ms. The tests furthest above their own median: {slowest}."
+slower_test = "`{test}` ({unit}) took {millis} ms, against a median of {median} ms"
+slower_between = "; "
+not_judged = "The tests that ran on the machine {machine} are not judged by how long they took: it has {checks} merged checks of its own, and a judgement needs {needed}."
+unnamed = "{count} tests did not say what machine they ran on, and are not judged by how long they took."
+
 # The values the check writes in its choice, by name: a flow whose cell of `check` has a choice that does not offer
 # both is not run with the real carriers.
 [values]

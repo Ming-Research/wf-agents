@@ -49,13 +49,19 @@ pub struct Job {
 }
 
 /// How long a test took in a run, in the run's own results: the unit it is in (a test binary, a test file), its name,
-/// whether it passed, and its time in milliseconds. A test the run did not run has no reading and is not here.
+/// whether it passed, its time in milliseconds, and the machine it ran on. A test the run did not run has no reading
+/// and is not here.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Test {
     pub unit: String,
     pub name: String,
     pub passed: bool,
     pub millis: u64,
+    /// The machine the job that ran it ran on, as its name: the declared runner name of a self-hosted runner, or what
+    /// a job on a machine of the host's says of itself; none where the run did not say and for a test read before this
+    /// was kept.
+    #[serde(default)]
+    pub machine: Option<String>,
 }
 
 /// A call of `run_tests` that the budget of the project's fast workflow kept tests of from running to their end: the
@@ -184,6 +190,7 @@ mod tests {
             name: name.to_string(),
             passed: true,
             millis,
+            machine: None,
         };
         let reading = Reading {
             asking: "call/1".to_string(),

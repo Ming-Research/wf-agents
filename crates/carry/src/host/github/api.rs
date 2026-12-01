@@ -61,6 +61,9 @@ pub struct Check {
     /// How long it waited for a runner, in whole seconds, from when GitHub created it to when it started, as GitHub
     /// records them; only for a job that started, and none where GitHub gives no usable time of either.
     pub queued: Option<u64>,
+    /// The labels of the runner the job asked for (`runs-on`), as GitHub gives them: `self-hosted` and the labels of a
+    /// runner of the owner's own, or the name of a machine of GitHub's.
+    pub labels: Vec<String>,
 }
 
 /// What came of a check.

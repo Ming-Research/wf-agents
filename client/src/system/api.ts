@@ -313,10 +313,13 @@ export interface TestTimes {
   project: string | null;
   /// How many merged checks the project has.
   checks: number;
-  /// The tests that took longer than their own history says in the latest merged check and in the one before.
-  slowed: { work: number; unit: string; name: string; millis: number; median: number; line: number }[];
-  /// The series of the CI's times that grew: `tests` is the sum of the tests' times, any other is a job's name.
-  grown: { of: string; work: number; before: number; after: number; above: number; n: number; needed: number }[];
+  /// What each machine's merged checks say: how many there are, and where the latest stands against the ones before it.
+  machines: {
+    machine: string;
+    checks: number;
+    /// Absent where the machine has fewer merged checks before its latest than a judgement needs.
+    latest: { work: number; sum: number; median: number; line: number; tests: number; slower: boolean } | null;
+  }[];
   /// The latest merges, the earliest first.
   merges: {
     work: number;

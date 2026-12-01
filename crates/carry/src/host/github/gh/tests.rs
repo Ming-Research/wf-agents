@@ -1004,8 +1004,8 @@ async fn a_304_to_a_look_at_the_latest_runs_that_sent_no_tag_is_refused() {
 /// Each look's arguments are written to the file `asked`, one to a line, after a line `--`.
 fn gh_with_jobs(dir: &std::path::Path) -> Gh {
     let jobs = json!({ "total_count": 2, "jobs": [
-        { "id": 5, "name": "test", "status": "queued", "conclusion": null, "html_url": "https://github.com/o/r/runs/5" },
-        { "id": 6, "name": "lint", "status": "in_progress", "conclusion": null, "html_url": "https://github.com/o/r/runs/6" },
+        { "id": 5, "name": "test", "status": "queued", "conclusion": null, "html_url": "https://github.com/o/r/runs/5", "labels": ["self-hosted", "14900k"] },
+        { "id": 6, "name": "lint", "status": "in_progress", "conclusion": null, "html_url": "https://github.com/o/r/runs/6", "labels": ["ubuntu-24.04"] },
     ] });
     std::fs::write(dir.join("jobs.json"), jobs.to_string()).unwrap();
     let text = r#"#!/bin/sh
@@ -1042,18 +1042,22 @@ async fn a_look_at_the_jobs_sends_the_tag_it_is_given_and_reads_githubs_304_as_u
     let dir = tempfile::tempdir().unwrap();
     let gh = gh_with_jobs(dir.path());
     let listed = gh.jobs(9, None).await.expect("the jobs");
-    let job = |id: u64, name: &str, outcome: Outcome| Check {
+    let job = |id: u64, name: &str, outcome: Outcome, labels: &[&str]| Check {
         id,
         name: name.to_string(),
         outcome,
         url: Some(format!("https://github.com/o/r/runs/{id}")),
         took: None,
         queued: None,
+        labels: labels.iter().map(|label| label.to_string()).collect(),
     };
     assert_eq!(
         listed,
         Jobs::Listed {
-            jobs: vec![job(5, "test", Outcome::Queued), job(6, "lint", Outcome::Pending)],
+            jobs: vec![
+                job(5, "test", Outcome::Queued, &["self-hosted", "14900k"]),
+                job(6, "lint", Outcome::Pending, &["ubuntu-24.04"]),
+            ],
             tag: Some("W/\"3\"".to_string()),
         }
     );

@@ -13,8 +13,10 @@ of each part.
    judged otherwise: a cell's words on real works (10), the page by the owner (16 to 21), what rounds cost in trials
    (22 to 32). A look guards nothing until what it found is a test.
 
-   How long each test and job of a merged check took is kept with its work, and a test's time and the CI's growth are
-   judged by that history, not by a number set by hand.
+   How long each test and job of a merged check took is kept with its work, each test with the machine it ran on. A
+   test's longest time, and whether the tests main already has took longer together than the history of their own
+   machine says, which sends the work back at the check before a merge, are judged by that history, not by a number set
+   by hand (decision a-check-is-sent-back-where-the-tests-main-has-took-longer-on-their-machine).
 
    The suite is in two parts. The tests of the groups in `.config/nightly.toml` run every night on main (the workflow
    `nightly.yml`, which calls the full workflow with every group), and before a merge only where the change touches

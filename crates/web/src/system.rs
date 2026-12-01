@@ -443,43 +443,38 @@ pub fn rest_of_rounds(under_way: &[UnderWay]) -> Rest {
 #[serde(rename_all = "camelCase")]
 pub struct TestTimes {
     pub project: Option<String>,
-    /// How many merged checks the project has: a judgment needs [`driver::history::HISTORY_SAMPLES`] of them, and the
-    /// growth of the CI twice as many.
+    /// How many merged checks the project has: a judgment of a machine needs [`driver::history::HISTORY_SAMPLES`] of
+    /// its own, and one more for the figures of its latest.
     pub checks: usize,
-    /// The tests that took longer than their own history says in the latest merged check and in the one before.
-    pub slowed: Vec<SlowedTest>,
-    /// The series of the CI's times that grew.
-    pub grown: Vec<Grown>,
+    /// What each machine's merged checks say, by the machine's name.
+    pub machines: Vec<MachineTime>,
     /// The latest merges, the earliest first.
     pub merges: Vec<MergeTimes>,
 }
 
-/// A test that got slower.
+/// What the merged checks that ran tests on one machine say: how many there are, and where the latest stands against
+/// the ones before it, which a work's check is judged by the same way.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct SlowedTest {
-    pub work: u64,
-    pub unit: String,
-    pub name: String,
-    pub millis: u64,
-    /// The median of its earlier times and the line they give, in milliseconds.
-    pub median: u64,
-    pub line: u64,
+pub struct MachineTime {
+    pub machine: String,
+    pub checks: usize,
+    /// None where the machine has fewer merged checks before its latest than a judgement needs.
+    pub latest: Option<LatestTime>,
 }
 
-/// A series of the checks' times that grew: `of` is `tests`, the sum of the tests' times, or the name of a job.
+/// The tests the latest merged check of a machine shares with the ones before it: what they took in it and at the median
+/// in those, and the line it is judged by, in milliseconds.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Grown {
-    pub of: String,
-    /// The work whose merge the series stepped at.
+pub struct LatestTime {
     pub work: u64,
-    /// The median of the `n` values before the latest `n`, and of the latest `n`, in milliseconds.
-    pub before: u64,
-    pub after: u64,
-    pub above: usize,
-    pub n: usize,
-    pub needed: usize,
+    pub sum: u64,
+    pub median: u64,
+    pub line: u64,
+    pub tests: usize,
+    /// Whether the sum was past the line.
+    pub slower: bool,
 }
 
 /// What a merged check took: each job, the tests in all, and the tests it added to the check before it.
@@ -506,25 +501,18 @@ impl TestTimes {
         TestTimes {
             project: tested.project,
             checks: tested.checks,
-            slowed: (tested.slowed.into_iter())
-                .map(|s| SlowedTest {
-                    work: s.work.0,
-                    unit: s.unit,
-                    name: s.name,
-                    millis: s.millis,
-                    median: s.median.round() as u64,
-                    line: s.line.round() as u64,
-                })
-                .collect(),
-            grown: (tested.growth.into_iter())
-                .map(|g| Grown {
-                    of: g.of,
-                    work: g.work.0,
-                    before: g.before.round() as u64,
-                    after: g.after.round() as u64,
-                    above: g.above,
-                    n: g.n,
-                    needed: g.needed,
+            machines: (tested.machines.into_iter())
+                .map(|m| MachineTime {
+                    machine: m.machine,
+                    checks: m.checks,
+                    latest: m.latest.map(|l| LatestTime {
+                        work: l.work.0,
+                        sum: l.sum,
+                        median: l.median,
+                        line: l.line,
+                        tests: l.tests,
+                        slower: l.slower,
+                    }),
                 })
                 .collect(),
             merges: (tested.series.into_iter())
