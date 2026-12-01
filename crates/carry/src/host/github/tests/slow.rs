@@ -506,7 +506,8 @@ async fn a_commit_that_fails_before_the_slow_tests_are_run_again_lists_each_as_n
 }
 
 // A result of `run_tests` says the line after the time of a test that passed and took longer than it, and says the time of
-// every other test, and of every test where the project declares no line, as it always has.
+// every other test, and of every test where the project declares no line, as it always has: the time as the results
+// write it.
 #[tokio::test]
 async fn a_test_that_passed_over_the_line_is_said_with_it_in_a_result_of_run_tests_and_no_other_is() {
     let tests: &[Case] = &[
@@ -533,7 +534,7 @@ async fn a_test_that_passed_over_the_line_is_said_with_it_in_a_result_of_run_tes
             &[],
         );
         let said = hub.named_check(&named).await.unwrap().expect("nothing stopped it");
-        let over = "- tools::tests::over: passed in 0.3 s";
+        let over = "- tools::tests::over: passed in 0.300 s";
         let over_said = format!("{over}, over the 0.2 s one test may take");
         assert_eq!(said.contains(&over_said), limit, "{said}");
         assert_eq!(
@@ -542,18 +543,18 @@ async fn a_test_that_passed_over_the_line_is_said_with_it_in_a_result_of_run_tes
             "{said}"
         );
         for line in [
-            "- tools::tests::at: passed in 0.2 s\n",
-            "- tools::tests::under: passed in 0.12 s",
-            "- tools::tests::failed_over: failed in 0.9 s",
+            "- tools::tests::at: passed in 0.200 s",
+            "- tools::tests::under: passed in 0.120 s",
+            "- tools::tests::failed_over: failed in 0.900 s",
         ] {
             assert!(said.contains(line), "{line}\n{said}");
         }
         assert!(
-            !said.contains("0.2 s, over"),
+            !said.contains("0.200 s, over"),
             "a test of the line's time is not over it: {said}"
         );
         assert!(
-            !said.contains("0.9 s, over"),
+            !said.contains("0.900 s, over"),
             "a test that failed is not said over it: {said}"
         );
     }

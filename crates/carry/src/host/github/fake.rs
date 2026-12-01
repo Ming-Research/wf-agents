@@ -105,6 +105,9 @@ pub(crate) struct Looked {
 /// What a run by hand gives: its jobs, and the artifact it uploads, with its name, where it uploads one.
 type ByHand = (Vec<Check>, Option<(String, Vec<File>)>);
 
+/// What one run by hand gives, as a test says it: its jobs, and the artifact it uploads with its name, where it uploads one.
+pub(crate) type Turn<'a> = (Vec<Check>, Option<(&'a str, Vec<File>)>);
+
 impl Kept {
     /// What the run by hand gives: what its workflow on its commit is given, or else what its commit is.
     fn given(&self, run: &Dispatched) -> Option<&ByHand> {
@@ -216,12 +219,7 @@ impl Fake {
 
     /// Gives the runs by hand of the workflow on the commit, the first these jobs and this artifact, the second the second
     /// pair, and so on, the last pair to every run after them: for tests that read what a test took in each of its runs.
-    pub(crate) fn of_workflow_in_turn(
-        &self,
-        workflow: &str,
-        commit: &str,
-        turns: Vec<(Vec<Check>, Option<(&str, Vec<File>)>)>,
-    ) {
+    pub(crate) fn of_workflow_in_turn(&self, workflow: &str, commit: &str, turns: Vec<Turn<'_>>) {
         let turns = (turns.into_iter())
             .map(|(jobs, artifact)| (jobs, artifact.map(|(name, files)| (name.to_string(), files))))
             .collect();
