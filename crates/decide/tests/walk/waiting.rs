@@ -154,7 +154,7 @@ fn the_rows_of_runs_that_only_asked_for_calls_are_counted_as_the_limit_counts_th
     let call = w.asks("research", None);
     w.done(call);
     w.start("research");
-    let ended = w.finish("research", &[("plan", Says::Matters)]);
+    let ended = w.finish("research", &[("plan", Matters)]);
     assert_eq!(
         decide::streaks(&w.records),
         vec![decide::Streak {
