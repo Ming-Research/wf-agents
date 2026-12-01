@@ -31,7 +31,7 @@ fn has() -> Has {
             "tree",
             "words",
         ]),
-        acts: names(&["start", "check", "merge"]),
+        acts: names(&["start", "check", "mergeable", "merge"]),
         tools: names(&["query", "run_tests"]),
         ..Default::default()
     }
