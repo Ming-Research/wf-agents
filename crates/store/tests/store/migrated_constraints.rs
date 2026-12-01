@@ -101,10 +101,11 @@ fn the_check_constraints_of_a_new_file_are_those_the_schema_writes() {
     assert!(written >= 19, "the schema holds only {written} constraints");
     assert_eq!(in_a_new_file, written);
     assert_eq!(checks_of(SCHEMA).len(), written);
-    // A table of the schema with a condition between quotes that holds a bracket reads whole.
+    // A condition that holds a bracket between quotes that is not closed or not opened reads whole, and a `check` in a
+    // comment is not read.
     assert_eq!(
-        checks_of("CREATE TABLE t (a TEXT CHECK (a IN ('(', ')')), b CHECK (b > 0)) -- check (nothing)"),
-        ["(ain('(',')'))", "(b>0)"]
+        checks_of("CREATE TABLE t (a TEXT CHECK (a <> ')'), b TEXT CHECK (b <> '(')) -- check (nothing)"),
+        ["(a<>')')", "(b<>'(')"]
     );
 }
 

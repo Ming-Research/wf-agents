@@ -188,23 +188,20 @@ fn a_file_with_a_version_of_the_old_numbering_is_given_the_names_the_migrations_
 }
 
 // A file that lacks the name of a migration the program has is copied before it is brought to it, as one of the old
-// numbering is, and the copy says how many had been done.
+// numbering is, and the copy says how many had been done. The file is made as it was before the last migration by the
+// migrations before it, whatever the last one makes, so that a work that adds a migration changes nothing here.
 #[test]
 fn a_file_that_lacks_the_name_of_the_last_migration_is_copied_and_brought_current() {
     let new = Db::new();
-    let last = {
-        new.open();
-        store::migration_names().pop().expect("a migration").to_string()
-    };
+    new.open();
+    let last = store::migration_names().pop().expect("a migration");
     let old = Db::new();
     {
-        old.open();
         let file = Connection::open(&old.path).expect("the database opens");
-        // What the last migration makes, and the record of its name, are taken away.
-        file.execute_batch(&format!(
-            "DROP TABLE nightly_reads; DELETE FROM migrations WHERE name = '{last}';"
-        ))
-        .expect("the last migration is taken back");
+        file.execute_batch(SCHEMA_1).expect("the first schema is made");
+        file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
+            .expect("its version is written");
+        store::bring(&file, &store::known(), Some(last)).expect("the migrations before the last run");
     }
     let before = dump(&old.path);
     assert_eq!(done(&old.path).len() + 1, all_migrations().len());
