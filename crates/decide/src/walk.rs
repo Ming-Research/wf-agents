@@ -211,6 +211,17 @@ pub fn decide(flow: &Flow, records: &Records) -> Decision {
     decide_in(flow, records, Room::FREE)
 }
 
+/// How the work ended on these records and this flow, where [`decide`] says it has ([`Decision::Ended`]), and none where it
+/// says anything else: the records are no work's, or it has not ended. It is read from the records and the flow's last
+/// cell alone, with no walk made, for whoever asks only whether the work has ended.
+pub fn end_of(flow: &Flow, records: &Records) -> Option<End> {
+    if check(records).is_err() {
+        return None;
+    }
+    let cells = flow.cells();
+    ended(&cells[cells.len() - 1].id, records)
+}
+
 /// How a work on these records ended, as the walk reads an end, by the last cell of its flow alone: merged, where that
 /// cell has a run that finished; else cancelled or merged outside the engine, whichever stands, where no run of the
 /// work is open; none where it has not ended. So a work that ended is read as ended from its records and its flow's
@@ -251,7 +262,13 @@ pub fn decide_in(flow: &Flow, records: &Records, room: Room) -> Decision {
     if let Err(fault) = check(records) {
         return Decision::Fault(fault);
     }
-    let walk = Walk::new(flow, records);
+    decide_on(&Walk::new(flow, records), room)
+}
+
+/// What the work does next on a walk already made of its records, which the records are not at fault for: the same as
+/// [`decide_in`] on them, for whoever has the walk for another reason as well.
+pub(crate) fn decide_on(walk: &Walk<'_>, room: Room) -> Decision {
+    let (flow, records) = (walk.flow, walk.records);
     let cells = flow.cells();
     if let Some(end) = ended(&cells[cells.len() - 1].id, records) {
         return Decision::Ended(end);
@@ -797,7 +814,7 @@ pub fn lettings_on(records: &Records) -> Vec<&Pause> {
 }
 
 /// Whether the records can be those of a work.
-fn check(records: &Records) -> Result<(), RecordFault> {
+pub(crate) fn check(records: &Records) -> Result<(), RecordFault> {
     let mut runs = BTreeSet::new();
     for s in &records.started {
         if !runs.insert(s.run) {

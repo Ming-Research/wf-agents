@@ -746,6 +746,17 @@ impl History {
             })
             .count();
         assert!(under_way <= 1, "{under_way} runs have a round under way");
+        // Where the walk says the work has ended, `end_of` says how; where it says anything else, `end_of` says none.
+        let ended = if let Decision::Ended(end) = decision {
+            Some(*end)
+        } else {
+            None
+        };
+        assert_eq!(
+            decide::end_of(&self.w.flow, r),
+            ended,
+            "`end_of` and the walk differ on whether the work has ended"
+        );
         if under_way == 1 {
             assert!(
                 matches!(

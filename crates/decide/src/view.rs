@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use crate::flow::{BlockId, CellId, Flow};
 use crate::records::{Cause, Outsider, Records, RunId, Seq};
 use crate::room::Room;
-use crate::walk::{Decision, Version, Walk, decide_in, read_runs, read_versions, rule};
+use crate::walk::{Decision, Version, Walk, check, decide_on, read_runs, read_versions, rule};
 
 /// A work as it is now. On records that cannot be those of a work the decision says so, and the rest is what those
 /// records give: to be shown for the tracing of the fault, not relied on.
@@ -130,8 +130,13 @@ pub fn view_in(flow: &Flow, records: &Records, room: Room) -> View {
             }
         })
         .collect();
+    // The records that are no work's are shown all the same, and what they decide is their fault.
+    let decision = match check(records) {
+        Err(fault) => Decision::Fault(fault),
+        Ok(()) => decide_on(&walk, room),
+    };
     View {
-        decision: decide_in(flow, records, room),
+        decision,
         cells,
         blocks: shown(&walk.versions),
     }
