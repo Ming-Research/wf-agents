@@ -10,6 +10,7 @@
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
@@ -36,7 +37,12 @@ pub(crate) fn kept() -> &'static [(String, String)] {
 
 /// The program of this name as a child, started by its path ([`path`]) and given the name as its first argument.
 pub(crate) fn command(name: &str) -> Command {
-    let mut command = Command::new(path(name));
+    Command::from(command_std(name))
+}
+
+/// The program of this name as a child that the engine waits for in a thread, as [`command`] has it for a task.
+pub(crate) fn command_std(name: &str) -> std::process::Command {
+    let mut command = std::process::Command::new(path(name));
     command.arg0(name);
     command
 }

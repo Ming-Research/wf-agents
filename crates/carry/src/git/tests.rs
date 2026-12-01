@@ -218,21 +218,23 @@ fn a_works_branch_is_named_by_a_number_and_an_installations_tag_of_any_installat
     }
 }
 
-// Git is started by its path, so that the standard library starts it with `posix_spawn`, not `fork`, and is given of
-// the engine's environment only what is kept, with what the command is given beside. It builds a command and starts
-// nothing.
+// Every git command is made by `build`: started by its path, so that the standard library starts it with
+// `posix_spawn`, not `fork`, given the settings of `SAFE` before its own arguments, and given of the engine's
+// environment only what is kept, with what the command is given beside. It builds a command and starts nothing. That
+// the environment is cleared first is not seen here (`get_envs` does not tell of `env_clear`): the test `git_sites`
+// of the command crate holds that git is started nowhere else, and `build` has the one `env_clear`.
 #[test]
-fn git_is_started_by_its_path_given_only_what_is_kept_of_the_environment() {
+fn git_is_started_by_its_path_with_safe_given_only_what_is_kept_of_the_environment() {
     let with = With {
         settings: Vec::new(),
         env: vec![("GIT_SSH_COMMAND".to_string(), "ssh".to_string())],
     };
-    let git = command(Path::new("/"), &with, &["status"]);
-    let program = Path::new(git.as_std().get_program());
+    let git = build(Path::new("/"), &with, &["status"]);
+    let program = Path::new(git.get_program());
     assert!(program.is_absolute(), "{}", program.display());
     assert_eq!(program.file_name(), Some(std::ffi::OsStr::new("git")));
     assert_eq!(crate::programs::named(program.as_os_str()), "git");
-    let given: Vec<String> = (git.as_std().get_envs())
+    let given: Vec<String> = (git.get_envs())
         .filter(|(_, value)| value.is_some())
         .map(|(name, _)| name.to_string_lossy().into_owned())
         .collect();
@@ -243,9 +245,12 @@ fn git_is_started_by_its_path_given_only_what_is_kept_of_the_environment() {
         "{given:?}"
     );
     assert!(given.iter().any(|name| name == "PATH"), "{given:?}");
+    let args: Vec<String> = git.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+    assert_eq!(args.last().map(String::as_str), Some("status"));
+    assert_eq!(args[2..2 + SAFE.len()], SAFE, "SAFE follows `-C <dir>`: {args:?}");
     // The engine's own git is given the engine's home, where the owner's git configuration is, and not the agents' empty
     // one (decision agents-have-a-home-of-their-own).
-    let given_home = (git.as_std().get_envs())
+    let given_home = (git.get_envs())
         .find(|(name, _)| *name == "HOME")
         .and_then(|(_, value)| value)
         .map(|value| value.to_string_lossy().into_owned());
@@ -253,6 +258,46 @@ fn git_is_started_by_its_path_given_only_what_is_kept_of_the_environment() {
         .find(|(name, _)| name == "HOME")
         .map(|(_, value)| value.clone());
     assert_eq!(given_home, engine_home, "{given:?}");
+}
+
+// What the settings page does with the installation's file, in git as the engine runs it for the page: with only what is
+// kept of the environment and `SAFE`, a file is added and committed, then put back out of the index, and what is
+// committed is read. The identity of the commit is the repository's own.
+#[test]
+fn a_file_is_added_committed_and_put_back_through_the_git_the_engine_runs_for_the_page() {
+    let repo = Repo::new("true");
+    let dir = &repo.project.repo;
+    run(dir, &["config", "user.name", "Someone"]);
+    run(dir, &["config", "user.email", "someone@example.invalid"]);
+    std::fs::write(dir.join("install.toml"), "one\n").unwrap();
+    blocking_text(dir, &["add", "--", "install.toml"]).unwrap();
+    blocking_text(dir, &["commit", "-q", "-m", "The settings", "--", "install.toml"]).unwrap();
+    assert_eq!(run(dir, &["log", "-1", "--format=%s"]), "The settings");
+    assert_eq!(run(dir, &["status", "--porcelain", "--", "install.toml"]), "");
+    std::fs::write(dir.join("install.toml"), "two\n").unwrap();
+    blocking_text(dir, &["add", "--", "install.toml"]).unwrap();
+    assert_eq!(
+        run(dir, &["status", "--porcelain", "--", "install.toml"]),
+        "M  install.toml"
+    );
+    blocking_text(dir, &["reset", "-q", "--", "install.toml"]).unwrap();
+    assert_eq!(
+        run(dir, &["status", "--porcelain", "--", "install.toml"]),
+        " M install.toml"
+    );
+}
+
+// The reads the engine makes in a thread are given the settings of `SAFE`, which stand over what the repository's own
+// configuration says: a repository whose configuration names a file-system monitor is read as if it named none.
+#[test]
+fn a_git_read_in_a_thread_is_given_safe_over_the_repositorys_configuration() {
+    let repo = Repo::new("true");
+    run(&repo.project.repo, &["config", "core.fsmonitor", "true"]);
+    assert_eq!(run(&repo.project.repo, &["config", "--get", "core.fsmonitor"]), "true");
+    let read = blocking_text(&repo.project.repo, &["config", "--get", "core.fsmonitor"]).unwrap();
+    assert_eq!(read.trim(), "false");
+    let missing = blocking_text(&repo.project.repo, &["rev-parse", "--verify", "refs/heads/none"]);
+    assert!(missing.is_err_and(|why| why.starts_with("git rev-parse --verify refs/heads/none: ")));
 }
 
 // A command run in a worktree may leave directories that do not let their owner take a file out, at any depth: the
@@ -908,4 +953,67 @@ fn a_merge_that_could_not_be_taken_back_says_so_with_what_git_said_of_it() {
         said,
         "CONFLICT in greeting.txt\nThe merge could not be taken back, and is still under way: fatal: index file corrupt"
     );
+}
+
+/// The names of the variables of the engine's own environment (the process of the test) that the engine does not keep
+/// for a child, as it keeps `cli::KEPT` and every `LC_*`: the variables cargo and nextest give a test.
+fn variables_not_kept() -> Vec<String> {
+    let names: Vec<String> = (std::env::vars())
+        .map(|(name, _)| name)
+        .filter(|name| name.starts_with("CARGO") || name.starts_with("NEXTEST") || name.starts_with("RUST"))
+        .collect();
+    assert!(
+        !names.is_empty(),
+        "the test is run with no variable of cargo's or nextest's"
+    );
+    names
+}
+
+/// A git alias that runs `env`, whose output is the environment git gives a program it starts: the one observation of
+/// what a git command is given, since `Command::get_envs` does not tell of `env_clear`. Git's documentation of
+/// `alias.*`: an alias that begins with `!` is run as a shell command, in the environment of the git that ran it.
+const DUMP: [&str; 3] = ["-c", "alias.dump=!env", "dump"];
+
+fn assert_environment_is_only_what_is_kept(dump: &str) {
+    for name in variables_not_kept() {
+        assert!(
+            !dump.lines().any(|line| line.starts_with(&format!("{name}="))),
+            "{name} reached git:\n{dump}"
+        );
+    }
+    assert!(dump.lines().any(|line| line.starts_with("PATH=")), "{dump}");
+    assert!(dump.lines().any(|line| line == "GIT_TERMINAL_PROMPT=0"), "{dump}");
+}
+
+#[test]
+fn a_git_waited_for_in_a_thread_is_given_none_of_the_engines_environment_but_what_is_kept() {
+    let repo = Repo::new("true");
+    let dump = blocking_text(&repo.project.repo, &DUMP).unwrap();
+    assert_environment_is_only_what_is_kept(&dump);
+}
+
+#[tokio::test]
+async fn a_git_waited_for_in_a_task_is_given_none_of_the_engines_environment_but_what_is_kept() {
+    let repo = Repo::new("true");
+    let dump = git(&repo.project.repo, &DUMP).await.unwrap();
+    assert_environment_is_only_what_is_kept(&dump);
+}
+
+// githooks(5): `pre-commit` is run by `git commit` unless `--no-verify` is given, and `core.hooksPath` says where hooks
+// are looked for. A hook that an agent wrote into the repository must not run in a commit the page makes.
+#[test]
+fn a_commit_the_settings_page_makes_runs_no_hook_of_the_repository() {
+    let repo = Repo::new("true");
+    let dir = &repo.project.repo;
+    let hooks = dir.join(".git/hooks");
+    std::fs::create_dir_all(&hooks).unwrap();
+    let hook = hooks.join("pre-commit");
+    std::fs::write(&hook, "#!/bin/sh\ntouch hook-ran\nexit 1\n").unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(dir.join("install.toml"), "one\n").unwrap();
+    blocking_text(dir, &["add", "--", "install.toml"]).unwrap();
+    blocking_text(dir, &["commit", "-q", "-m", "The settings"]).expect("the hook is not run");
+    assert!(!dir.join("hook-ran").exists());
+    assert_eq!(run(dir, &["log", "-1", "--format=%s"]), "The settings");
 }

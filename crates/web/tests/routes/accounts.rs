@@ -141,7 +141,7 @@ fn serving_holding(tokens: Arc<KeptTokens>, records: &[AccountRecord]) -> (Route
         read: Box::new(|_| Ok(json!({}))),
         running: json!({ "agents": { "command": "claude" } }),
         declarations: Default::default(),
-        git: &[],
+        git: Box::new(|_, _| Err("git is not used here".to_string())),
         priced: Vec::new(),
     };
     (web::settings::router(install, handle), dir, by_token)
