@@ -153,28 +153,32 @@ async fn a_new_test_over_the_line_that_takes_the_line_or_less_when_run_again_pas
     );
 }
 
-// A test that took the line in the full workflows is not over it, and one that took one millisecond more is: the first
-// is not run again, the second is.
+/// Runs the check of a test new to the project that took this many milliseconds in the full workflows and 100 in the run
+/// again, which passes the commit, and gives the runs GitHub was asked for.
+async fn after_a_reading_of(millis: u64) -> usize {
+    let hub = Hub::limited();
+    let head = hub.committed().await;
+    full(&hub, &head, &[("carry", SLOW, true, millis)]);
+    fast_in_turn(&hub, &head, &[&[("carry", SLOW, true, 100)]]);
+    let (verdict, _) = hub.judged_with(&head, &[]).await;
+    assert_eq!(
+        (&verdict.failed, &verdict.held),
+        (&None, &None),
+        "{millis}: {verdict:?}"
+    );
+    asked(&hub).len()
+}
+
+// A test that took the line in the full workflows is not over it: it is not run again.
 #[tokio::test]
-async fn a_time_of_the_line_is_not_over_it_and_one_more_millisecond_is() {
-    for (millis, again) in [(200, false), (201, true)] {
-        let hub = Hub::limited();
-        let head = hub.committed().await;
-        full(&hub, &head, &[("carry", SLOW, true, millis)]);
-        fast_in_turn(&hub, &head, &[&[("carry", SLOW, true, 100)]]);
-        let (verdict, _) = hub.judged_with(&head, &[]).await;
-        assert_eq!(
-            (&verdict.failed, &verdict.held),
-            (&None, &None),
-            "{millis}: {verdict:?}"
-        );
-        assert_eq!(
-            asked(&hub).len(),
-            if again { 2 } else { 1 },
-            "{millis} ms: {:?}",
-            asked(&hub)
-        );
-    }
+async fn a_time_of_the_line_is_not_over_it() {
+    assert_eq!(after_a_reading_of(200).await, 1);
+}
+
+// A test that took one millisecond more than the line is over it: it is run again.
+#[tokio::test]
+async fn one_millisecond_more_than_the_line_is_over_it() {
+    assert_eq!(after_a_reading_of(201).await, 2);
 }
 
 // The test took longer than the line the first time it was run again and the line or less the second: the commit passes,
@@ -257,63 +261,78 @@ async fn a_new_test_over_the_line_in_all_three_readings_fails_the_commit_saying_
     assert_eq!(fast_on(&readings, &main).len(), 1, "{readings:?}");
 }
 
-// The test is on main's head and took longer than the line there too, as a test a pull request opened by hand added
-// does: the commit is held, not failed, since its change is not what makes the test slow, and the reading of main's run
-// keeps the test as it passed and marks it over the line, which the engine reads as red on main. Where it took the line
-// or less there, the commit fails.
-#[tokio::test]
-async fn a_new_test_over_the_line_on_mains_head_too_holds_the_commit_and_one_under_it_there_fails_it() {
-    for (on_main, held) in [(260, true), (200, false)] {
-        let hub = Hub::limited();
-        let head = hub.committed().await;
-        let main = hub.main_on_github();
-        full(&hub, &head, &[("carry", SLOW, true, 300)]);
-        fast_in_turn(
-            &hub,
-            &head,
-            &[&[("carry", SLOW, true, 280)], &[("carry", SLOW, true, 250)]],
-        );
-        fast_in_turn(&hub, &main, &[&[("carry", SLOW, true, on_main)]]);
-        let (verdict, readings) = hub.judged_with(&head, &[]).await;
-        let says = format!(
-            "These took longer than the limit on the commit, and on the head of main, {main}, as well: `{SLOW}`."
-        );
-        if held {
-            assert_eq!(verdict.failed, None, "{verdict:?}");
-            let held = verdict.held.expect("the commit is held");
-            assert!(held.starts_with(&says), "{held}");
-            assert!(held.contains("took 0.3, 0.28, 0.25 seconds"), "{held}");
-        } else {
-            assert_eq!(verdict.held, None, "{verdict:?}");
-            let failed = verdict.failed.expect("the commit fails");
-            assert!(
-                !failed.contains(&says) && failed.contains("and not on the head of main"),
-                "{failed}"
-            );
-        }
-        let on_main_reading = fast_on(&readings, &main);
-        assert_eq!(on_main_reading.len(), 1, "{readings:?}");
-        assert_eq!(
-            of_test(on_main_reading[0], "carry", SLOW),
-            Some((true, held)),
-            "it passed there, over the line where it took longer than it"
-        );
-    }
+/// The check of a test that took longer than the line in all three readings on the commit, which took `on_main`
+/// milliseconds on main's head and passed there: the verdict, the readings and main's head.
+async fn over_in_three_readings_and_on_main_in(on_main: u64) -> (Verdict, Vec<work::Reading>, String) {
+    let hub = Hub::limited();
+    let head = hub.committed().await;
+    let main = hub.main_on_github();
+    full(&hub, &head, &[("carry", SLOW, true, 300)]);
+    fast_in_turn(
+        &hub,
+        &head,
+        &[&[("carry", SLOW, true, 280)], &[("carry", SLOW, true, 250)]],
+    );
+    fast_in_turn(&hub, &main, &[&[("carry", SLOW, true, on_main)]]);
+    let (verdict, readings) = hub.judged_with(&head, &[]).await;
+    (verdict, readings, main)
 }
 
+// The test is on main's head and took longer than the line there too, as a test a pull request opened by hand added
+// does: the commit is held, not failed, since its change is not what makes the test slow, and the reading of main's run
+// keeps the test as it passed and marks it over the line, which the engine reads as red on main.
+#[tokio::test]
+async fn a_new_test_over_the_line_on_mains_head_too_holds_the_commit() {
+    let (verdict, readings, main) = over_in_three_readings_and_on_main_in(260).await;
+    let says =
+        format!("These took longer than the limit on the commit, and on the head of main, {main}, as well: `{SLOW}`.");
+    assert_eq!(verdict.failed, None, "{verdict:?}");
+    let held = verdict.held.expect("the commit is held");
+    assert!(held.starts_with(&says), "{held}");
+    assert!(held.contains("took 0.3, 0.28, 0.25 seconds"), "{held}");
+    let on_main = fast_on(&readings, &main);
+    assert_eq!(on_main.len(), 1, "{readings:?}");
+    assert_eq!(
+        of_test(on_main[0], "carry", SLOW),
+        Some((true, true)),
+        "it passed there, and is marked over the line"
+    );
+}
+
+// The test took the line or less on main's head: the change is what makes it slow, and the commit fails.
+#[tokio::test]
+async fn a_new_test_over_the_line_that_takes_the_line_or_less_on_mains_head_fails_the_commit() {
+    let (verdict, readings, main) = over_in_three_readings_and_on_main_in(200).await;
+    assert_eq!(verdict.held, None, "{verdict:?}");
+    let failed = verdict.failed.expect("the commit fails");
+    assert!(
+        !failed.contains("as well:") && failed.contains("and not on the head of main"),
+        "{failed}"
+    );
+    let on_main = fast_on(&readings, &main);
+    assert_eq!(on_main.len(), 1, "{readings:?}");
+    assert_eq!(
+        of_test(on_main[0], "carry", SLOW),
+        Some((true, false)),
+        "not over the line there"
+    );
+}
+
+/// Three tests of the full workflows that each took 900 ms: `known` in `carry`, the same name in another unit, and one of
+/// another name.
+const THREE: &[Case] = &[
+    ("carry", "tools::tests::known", true, 900),
+    ("carry", "tools::tests::renamed", true, 900),
+    ("other", "tools::tests::known", true, 900),
+];
+
 // A test the project's merged checks have, by its unit and its name, is not judged however long it took, and is not run
-// again; one with a name they have in another unit, and one with a name of its own, are new. With every one known, the
-// verdict needs nothing but the full workflows.
+// again; one with a name they have in another unit, and one with a name of its own, are new.
 #[tokio::test]
 async fn a_test_the_merged_checks_have_is_not_judged_and_a_renamed_one_and_one_in_another_unit_are_new() {
     let hub = Hub::limited();
     let head = hub.committed().await;
-    let tests: &[Case] = &[
-        ("carry", "tools::tests::known", true, 900),
-        ("carry", "tools::tests::renamed", true, 900),
-        ("other", "tools::tests::known", true, 900),
-    ];
-    full(&hub, &head, tests);
+    full(&hub, &head, THREE);
     fast_in_turn(
         &hub,
         &head,
@@ -332,17 +351,22 @@ async fn a_test_the_merged_checks_have_is_not_judged_and_a_renamed_one_and_one_i
         ],
         "the renamed test and the one that moved are run again, the one the checks have is not"
     );
-    let all_known = Hub::limited();
-    let head = all_known.committed().await;
-    full(&all_known, &head, tests);
+}
+
+// With every test of the full workflows known to the merged checks, the verdict needs nothing but the full workflows.
+#[tokio::test]
+async fn where_the_merged_checks_have_every_test_nothing_is_run_again() {
+    let hub = Hub::limited();
+    let head = hub.committed().await;
+    full(&hub, &head, THREE);
     let known = [
         ("carry", "tools::tests::known"),
         ("carry", "tools::tests::renamed"),
         ("other", "tools::tests::known"),
     ];
-    let (verdict, _) = all_known.judged_with(&head, &known).await;
+    let (verdict, _) = hub.judged_with(&head, &known).await;
     assert_eq!((&verdict.failed, &verdict.held), (&None, &None), "{verdict:?}");
-    assert_eq!(asked(&all_known), [run_of("ci.yml", &head, "")], "nothing is run again");
+    assert_eq!(asked(&hub), [run_of("ci.yml", &head, "")], "nothing is run again");
 }
 
 // A project that declares no limit has none judged: what the full workflows found is the verdict, whatever a new test took.
@@ -426,71 +450,85 @@ async fn a_failed_test_and_a_slow_new_one_are_run_again_together_and_only_the_fa
     );
 }
 
-// A new test that took longer than the line and then fails when it is run again is a test the check found failing: as one
-// the full workflows failed, it is run on main's head, and is not a maybe flaky one. Held where it fails there too,
-// failed where it passes.
-#[tokio::test]
-async fn a_slow_new_test_that_fails_when_run_again_is_judged_as_a_failed_test_is() {
-    for (passes_on_main, held) in [(false, true), (true, false)] {
-        let hub = Hub::limited();
-        let head = hub.committed().await;
-        let main = hub.main_on_github();
-        full(&hub, &head, &[("carry", SLOW, true, 300)]);
-        fast_in_turn(&hub, &head, &[&[("carry", SLOW, false, 50)]]);
-        fast_in_turn(&hub, &main, &[&[("carry", SLOW, passes_on_main, 50)]]);
-        let (verdict, _) = hub.judged_with(&head, &[]).await;
-        assert!(verdict.observations.is_empty(), "it is no flaky test: {verdict:?}");
-        if held {
-            assert_eq!(verdict.failed, None, "{verdict:?}");
-            let held = verdict.held.as_ref().expect("held");
-            assert!(
-                held.contains(&format!("also failed on the head of main, {main}: `{SLOW}`.")),
-                "{verdict:?}"
-            );
-        } else {
-            assert_eq!(verdict.held, None, "{verdict:?}");
-            let failed = verdict.failed.expect("failed");
-            assert!(
-                failed.ends_with(&format!(
-                    "These failed again on the commit, but not on the head of main: `{SLOW}`."
-                )),
-                "{failed}"
-            );
-        }
-        assert_eq!(
-            asked(&hub).len(),
-            3,
-            "the full workflows, the run again and the run on main"
-        );
-    }
+/// The check of a test new to the project that took 300 ms in the full workflows and fails when it is run again, and
+/// passes or fails on main's head: the verdict and main's head. It is no flaky test, and three runs were asked for: the
+/// full workflows, the run again and the run on main.
+async fn failing_when_run_again_and_on_main(passes_on_main: bool) -> (Verdict, String) {
+    let hub = Hub::limited();
+    let head = hub.committed().await;
+    let main = hub.main_on_github();
+    full(&hub, &head, &[("carry", SLOW, true, 300)]);
+    fast_in_turn(&hub, &head, &[&[("carry", SLOW, false, 50)]]);
+    fast_in_turn(&hub, &main, &[&[("carry", SLOW, passes_on_main, 50)]]);
+    let (verdict, _) = hub.judged_with(&head, &[]).await;
+    assert!(verdict.observations.is_empty(), "it is no flaky test: {verdict:?}");
+    assert_eq!(
+        asked(&hub).len(),
+        3,
+        "the full workflows, the run again and the run on main"
+    );
+    (verdict, main)
 }
 
-// Where the commit fails before the tests that took long are run again, because the full workflows found something else
-// red or the checks the fast workflow runs by name are red beside a failed test, each such test is listed with what it
-// took and the line, said to be read once and not judged. The first has no run again; the second, which the lint of the
-// run again fails, has one.
+// A new test that took longer than the line and then fails when it is run again is a test the check found failing: as one
+// the full workflows failed, it is run on main's head, and the commit is held where it fails there too.
 #[tokio::test]
-async fn a_commit_that_fails_before_the_slow_tests_are_run_again_lists_each_as_not_judged_yet() {
-    let said = format!(
+async fn a_slow_new_test_that_fails_when_run_again_and_on_mains_head_holds_the_commit() {
+    let (verdict, main) = failing_when_run_again_and_on_main(false).await;
+    assert_eq!(verdict.failed, None, "{verdict:?}");
+    let held = verdict.held.as_ref().expect("held");
+    assert!(
+        held.contains(&format!("also failed on the head of main, {main}: `{SLOW}`.")),
+        "{verdict:?}"
+    );
+}
+
+// The same test that passes on main's head fails the commit, as a test that failed again and passes there does.
+#[tokio::test]
+async fn a_slow_new_test_that_fails_when_run_again_and_passes_on_mains_head_fails_the_commit() {
+    let (verdict, _) = failing_when_run_again_and_on_main(true).await;
+    assert_eq!(verdict.held, None, "{verdict:?}");
+    let failed = verdict.failed.expect("failed");
+    assert!(
+        failed.ends_with(&format!(
+            "These failed again on the commit, but not on the head of main: `{SLOW}`."
+        )),
+        "{failed}"
+    );
+}
+
+/// What the check says of the test `SLOW` that took 300 ms in the full workflows where the commit fails before it is run
+/// again: it is new to the project, read once, and not judged.
+fn not_judged_yet() -> String {
+    format!(
         "The test `{SLOW}` is new to the project and took 0.3 seconds in the full workflows, over the 0.2 seconds one \
          test may take. That is one reading and is not judged: it is run again once nothing else fails the commit."
-    );
-    // The lint of the full workflows is red, and no test failed: the commit fails with it, nothing is run again.
+    )
+}
+
+// Where the lint of the full workflows is red and no test failed, the commit fails with it and nothing is run again: the
+// test that took long is listed with what it took and the line, said to be read once and not judged.
+#[tokio::test]
+async fn a_commit_the_full_workflows_failed_by_a_check_lists_each_slow_test_as_not_judged_yet() {
     let hub = Hub::limited();
     let head = hub.committed().await;
     let jobs = vec![check("lint", Outcome::Failed("failure".into())), passed("test")];
-    let tests: &[Case] = &[("carry", SLOW, true, 300)];
     hub.github().of_workflow(
         "ci.yml",
         &head,
         jobs,
-        Some(("test-results", junit_of("test.xml", tests))),
+        Some(("test-results", junit_of("test.xml", &[("carry", SLOW, true, 300)]))),
     );
     let (verdict, _) = hub.judged_with(&head, &[]).await;
     assert!(verdict.failed.is_some(), "{verdict:?}");
-    assert!(verdict.notes.contains(&said), "{verdict:?}");
+    assert!(verdict.notes.contains(&not_judged_yet()), "{verdict:?}");
     assert_eq!(asked(&hub).len(), 1, "nothing is run again");
-    // A test failed beside it, so that the checks are run again too, and the lint of the run again is red.
+}
+
+// A test failed beside it, so that the checks are run again too, and the lint of the run again is red: the commit fails
+// before the test that took long is judged, and it is listed as above.
+#[tokio::test]
+async fn a_red_check_in_the_run_again_beside_a_failed_test_lists_each_slow_test_as_not_judged_yet() {
     let hub = Hub::limited();
     let head = hub.committed().await;
     full(
@@ -507,15 +545,15 @@ async fn a_commit_that_fails_before_the_slow_tests_are_run_again_lists_each_as_n
     );
     let (verdict, _) = hub.judged_with(&head, &[]).await;
     assert!(verdict.failed.is_some(), "{verdict:?}");
-    assert!(verdict.notes.contains(&said), "{verdict:?}");
+    assert!(verdict.notes.contains(&not_judged_yet()), "{verdict:?}");
     assert_eq!(asked(&hub).len(), 2, "the run again, and nothing on main");
 }
 
 // Where no test failed and only a test that took long is run again, the checks the fast workflow runs by name are not
 // run beside it: the full workflows have passed them, and a lint that is red in the run again would fail the commit for
-// nothing that has to do with the time. Where a test failed too, they are run again beside both.
+// nothing that has to do with the time.
 #[tokio::test]
-async fn the_checks_the_fast_workflow_runs_by_name_are_run_again_only_beside_a_failed_test() {
+async fn a_slow_test_run_again_alone_is_run_with_no_check_and_a_red_lint_there_does_not_fail_the_commit() {
     let hub = Hub::limited();
     let head = hub.committed().await;
     full(&hub, &head, &[("carry", SLOW, true, 300)]);
@@ -536,6 +574,11 @@ async fn the_checks_the_fast_workflow_runs_by_name_are_run_again_only_beside_a_f
         ],
         "the run again names no check"
     );
+}
+
+// Where a test failed too, the checks are run again beside both.
+#[tokio::test]
+async fn a_slow_test_run_again_beside_a_failed_test_is_run_with_the_check() {
     let hub = Hub::limited();
     let head = hub.committed().await;
     full(
@@ -557,57 +600,174 @@ async fn the_checks_the_fast_workflow_runs_by_name_are_run_again_only_beside_a_f
     );
 }
 
-// A result of `run_tests` says the line after the time of a test that passed and took longer than it, and says the time of
-// every other test, and of every test where the project declares no line, as it always has: the time as the results
-// write it.
-#[tokio::test]
-async fn a_test_that_passed_over_the_line_is_said_with_it_in_a_result_of_run_tests_and_no_other_is() {
+/// The result of a call of `run_tests` that names four tests of a run, whose project declares the line or none.
+async fn said_of_four_tests(limit: bool) -> String {
     let tests: &[Case] = &[
         ("carry", "tools::tests::over", true, 300),
         ("carry", "tools::tests::at", true, 200),
         ("carry", "tools::tests::under", true, 120),
         ("carry", "tools::tests::failed_over", false, 900),
     ];
-    for limit in [true, false] {
-        let hub = if limit { Hub::limited() } else { Hub::new() };
-        let head = hub.committed().await;
-        hub.github().fast(
-            &head,
-            jobs_of(tests),
-            Some(("test-results", junit_of("junit.xml", tests))),
-        );
-        let named = fast::named(
-            &[
-                "tools::tests::over",
-                "tools::tests::at",
-                "tools::tests::under",
-                "tools::tests::failed_over",
-            ],
-            &[],
-        );
-        let said = hub.named_check(&named).await.unwrap().expect("nothing stopped it");
-        let over = "- tools::tests::over: passed in 0.300 s";
-        let over_said = format!("{over}, over the 0.2 s one test may take");
-        assert_eq!(said.contains(&over_said), limit, "{said}");
-        assert_eq!(
-            said.contains(&format!("{over}\n")) || said.ends_with(over),
-            !limit,
-            "{said}"
-        );
-        for line in [
-            "- tools::tests::at: passed in 0.200 s",
-            "- tools::tests::under: passed in 0.120 s",
-            "- tools::tests::failed_over: failed in 0.900 s",
-        ] {
-            assert!(said.contains(line), "{line}\n{said}");
-        }
-        assert!(
-            !said.contains("0.200 s, over"),
-            "a test of the line's time is not over it: {said}"
-        );
-        assert!(
-            !said.contains("0.900 s, over"),
-            "a test that failed is not said over it: {said}"
-        );
+    let hub = if limit { Hub::limited() } else { Hub::new() };
+    let head = hub.committed().await;
+    hub.github().fast(
+        &head,
+        jobs_of(tests),
+        Some(("test-results", junit_of("junit.xml", tests))),
+    );
+    let named = fast::named(
+        &[
+            "tools::tests::over",
+            "tools::tests::at",
+            "tools::tests::under",
+            "tools::tests::failed_over",
+        ],
+        &[],
+    );
+    let said = hub.named_check(&named).await.unwrap().expect("nothing stopped it");
+    for line in [
+        "- tools::tests::at: passed in 0.200 s",
+        "- tools::tests::under: passed in 0.120 s",
+        "- tools::tests::failed_over: failed in 0.900 s",
+    ] {
+        assert!(said.contains(line), "{line}\n{said}");
     }
+    assert!(
+        !said.contains("0.200 s, over"),
+        "a test of the line's time is not over it: {said}"
+    );
+    assert!(
+        !said.contains("0.900 s, over"),
+        "a test that failed is not said over it: {said}"
+    );
+    said
+}
+
+// A result of `run_tests` says the line after the time of a test that passed and took longer than it, and says the time of
+// every other test as it always has: the time as the results write it.
+#[tokio::test]
+async fn a_test_that_passed_over_the_line_is_said_with_it_in_a_result_of_run_tests_and_no_other_is() {
+    let said = said_of_four_tests(true).await;
+    assert!(
+        said.contains("- tools::tests::over: passed in 0.300 s, over the 0.2 s one test may take"),
+        "{said}"
+    );
+}
+
+// Where the project declares no line, every test is said as it always has been.
+#[tokio::test]
+async fn a_result_of_run_tests_says_no_line_where_the_project_declares_none() {
+    let said = said_of_four_tests(false).await;
+    assert!(
+        (said.contains("- tools::tests::over: passed in 0.300 s\n")
+            || said.ends_with("- tools::tests::over: passed in 0.300 s"))
+            && !said.contains("one test may take"),
+        "{said}"
+    );
+}
+
+// A new test that took longer than the line, then took longer than it when run again and failed the second time, is a
+// test the check found failing: it is run on main's head as one the full workflows failed, and is no flaky one. It was read
+// three times and failed once, so it is not too slow.
+#[tokio::test]
+async fn a_slow_new_test_that_fails_in_the_second_reading_is_judged_as_a_failed_test_is() {
+    let hub = Hub::limited();
+    let head = hub.committed().await;
+    let main = hub.main_on_github();
+    full(&hub, &head, &[("carry", SLOW, true, 300)]);
+    fast_in_turn(
+        &hub,
+        &head,
+        &[&[("carry", SLOW, true, 280)], &[("carry", SLOW, false, 50)]],
+    );
+    fast_in_turn(&hub, &main, &[&[("carry", SLOW, true, 50)]]);
+    let (verdict, _) = hub.judged_with(&head, &[]).await;
+    assert!(verdict.observations.is_empty(), "it is no flaky test: {verdict:?}");
+    assert_eq!(verdict.held, None, "{verdict:?}");
+    let failed = verdict.failed.expect("failed");
+    assert!(
+        failed.ends_with(&format!(
+            "These failed again on the commit, but not on the head of main: `{SLOW}`."
+        )),
+        "{failed}"
+    );
+    assert!(
+        !failed.contains("is new to the project and took"),
+        "it was not too slow: {failed}"
+    );
+    assert_eq!(
+        asked(&hub).len(),
+        4,
+        "the full workflows, both runs again and the run on main"
+    );
+}
+
+/// The check of a test of the unit `other` that took 300 ms in the full workflows, whose run again gives these tests: the
+/// verdict. A reading of it in its own unit is not among them, so that it is not judged.
+async fn not_read_again_in_its_unit(again: &[Case]) -> Verdict {
+    let hub = Hub::limited();
+    let head = hub.committed().await;
+    full(&hub, &head, &[("other", SLOW, true, 300)]);
+    fast_in_turn(&hub, &head, &[again]);
+    let (verdict, _) = hub.judged_with(&head, &[]).await;
+    assert_eq!(asked(&hub).len(), 2, "the run again, and nothing on main");
+    verdict
+}
+
+// A test the run again gave no passed reading of in its own unit, though a test of its name in another unit passed, is not
+// judged: the commit fails, listing it as not judged, and the test of another unit is not taken for it.
+#[tokio::test]
+async fn a_test_the_run_again_read_in_another_unit_only_is_not_judged_and_fails_the_commit() {
+    let verdict = not_read_again_in_its_unit(&[("carry", SLOW, true, 50)]).await;
+    assert!(verdict.failed.is_some(), "{verdict:?}");
+    assert!(
+        verdict
+            .notes
+            .iter()
+            .any(|note| note.contains(&format!("The test `{SLOW}` is new to the project and took 0.3 seconds"))),
+        "{verdict:?}"
+    );
+}
+
+// A test the run again did not run at all is not judged either.
+#[tokio::test]
+async fn a_test_the_run_again_did_not_run_is_not_judged_and_fails_the_commit() {
+    let verdict = not_read_again_in_its_unit(&[("other", "tools::tests::a", true, 10)]).await;
+    let failed = verdict.failed.expect("the commit fails");
+    assert!(failed.contains("not run: no test in the run has this name"), "{failed}");
+    assert!(
+        verdict
+            .notes
+            .iter()
+            .any(|note| note.contains(&format!("The test `{SLOW}` is new to the project and took 0.3 seconds"))),
+        "{verdict:?}"
+    );
+}
+
+// Two tests took longer than the line, and the first took the line or less when run again: the second reading is of the
+// one that is still over, and of it alone.
+#[tokio::test]
+async fn the_second_reading_is_of_the_tests_still_over_the_line_and_of_those_alone() {
+    let hub = Hub::limited();
+    let head = hub.committed().await;
+    let (a, b) = ("tools::tests::slow_a", "tools::tests::slow_b");
+    full(&hub, &head, &[("carry", a, true, 300), ("carry", b, true, 300)]);
+    fast_in_turn(
+        &hub,
+        &head,
+        &[
+            &[("carry", a, true, 100), ("carry", b, true, 280)],
+            &[("carry", b, true, 100)],
+        ],
+    );
+    let (verdict, _) = hub.judged_with(&head, &[]).await;
+    assert_eq!((&verdict.failed, &verdict.held), (&None, &None), "{verdict:?}");
+    assert_eq!(
+        asked(&hub),
+        [
+            run_of("ci.yml", &head, ""),
+            run_of("fast.yml", &head, &format!("{a}\n{b}\n")),
+            run_of("fast.yml", &head, &format!("{b}\n")),
+        ]
+    );
 }

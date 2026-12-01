@@ -1975,19 +1975,33 @@ fn the_test_job_fails_a_filterset_of_a_group_that_matches_no_test_and_says_which
     assert_eq!(listed, "", "no test is listed where the file cannot be read");
 }
 
+/// A repository with the groups' script and this file of groups, and in it the directory of the page and a temporary
+/// directory, where a step of the page's job runs and writes.
+fn page_and_temp(groups: &str) -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
+    let dir = with_groups(groups);
+    let (client, temp) = (dir.path().join("client"), dir.path().join("temp"));
+    std::fs::create_dir_all(&client).unwrap();
+    std::fs::create_dir_all(&temp).unwrap();
+    (dir, client, temp)
+}
+
 // The page files of the groups are written one to a line, in the file the engine reads as the tests of the groups, from
 // the directory of the page, which is where the job's steps run.
 #[test]
 fn the_page_job_lists_the_page_files_of_the_groups_for_the_engine() {
     let step = script_of("ci.yml", "nightly_groups.py page-files");
-    let dir = with_groups(GROUPS);
-    let (client, temp) = (dir.path().join("client"), dir.path().join("temp"));
-    std::fs::create_dir_all(&client).unwrap();
-    std::fs::create_dir_all(&temp).unwrap();
+    let (_dir, client, temp) = page_and_temp(GROUPS);
     let env = [("RUNNER_TEMP", temp.to_str().unwrap())];
     run_script(&as_a_step(&step), &client, &env);
     assert_eq!(read(&temp.join("page-nightly-tests.txt")), "src/b.browser.test.tsx\n");
-    std::fs::write(dir.path().join(".config/nightly.toml"), "[group").unwrap();
+}
+
+// Where the file of groups cannot be read the step fails, and does not leave an empty list as if no group held a test.
+#[test]
+fn the_page_job_fails_where_the_groups_cannot_be_read() {
+    let step = script_of("ci.yml", "nightly_groups.py page-files");
+    let (_dir, client, temp) = page_and_temp("[group");
+    let env = [("RUNNER_TEMP", temp.to_str().unwrap())];
     let (ok, said) = try_script(&as_a_step(&step), &client, &env);
     assert!(!ok && said.contains("nightly.toml cannot be read"), "{said}");
 }
