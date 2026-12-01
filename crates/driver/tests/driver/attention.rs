@@ -1911,3 +1911,108 @@ fn an_observation_the_engine_added_is_a_line_until_it_is_handled_and_one_an_arch
         .expect("the driver goes on");
     assert_eq!(since(&h, None).lines.len(), 1);
 }
+
+/// A job of the full workflows of a work's check, as the run kept it.
+fn full_job(name: &str, passed: Option<bool>, named_check: bool) -> work::timed::Job {
+    work::timed::Job {
+        name: name.to_string(),
+        millis: None,
+        queued_millis: None,
+        passed,
+        named_check,
+    }
+}
+
+/// The full workflows of the fixing work's check, `workflow` of them, find these jobs on the commit `fix1`.
+fn full_run(h: &mut H, work: WorkNumber, workflow: &str, jobs: Vec<work::timed::Job>) {
+    let reading = work::timed::Reading {
+        asking: "run/2/round/1".to_string(),
+        source: work::Source::Full,
+        commit: "fix1".to_string(),
+        workflow: workflow.to_string(),
+        jobs,
+        tests: Vec::new(),
+    };
+    h.on(work, Event::Timed { reading });
+}
+
+// A red `lint` of main's head ends by a merge only where the full workflows of the commit the merge's check judged passed
+// a job of that name that is a check the fast workflow runs by name, in every workflow that ran it: a job that was
+// cancelled or has no conclusion, one that failed in another workflow of the same commit, one whose name is no check's
+// (the same name in a workflow that is not run by name), and no job at all each leave main red. Reference: acceptance 7,
+// the first and the last condition of its text (passed counts; a job that failed or is no same-named check does not). The
+// control case where the job passed ends the red. Under a second each, a store on disk; the engineer's driver test of the
+// merge holds a job that passed, one that failed and a missing one, but not these.
+#[test]
+fn a_red_check_of_main_is_ended_by_a_merge_only_where_every_run_of_the_commit_checked_passed_it_as_a_check() {
+    let cases: [(&str, Vec<(&str, Vec<work::timed::Job>)>, bool); 6] = [
+        (
+            "passed",
+            vec![("ci.yml", vec![full_job("lint", Some(true), true)])],
+            true,
+        ),
+        ("cancelled", vec![("ci.yml", vec![full_job("lint", None, true)])], false),
+        (
+            "no check by that name",
+            vec![("ci.yml", vec![full_job("lint", Some(true), false)])],
+            false,
+        ),
+        (
+            "passed in one workflow and failed in another",
+            vec![
+                ("ci.yml", vec![full_job("lint", Some(true), true)]),
+                ("other.yml", vec![full_job("lint", Some(false), true)]),
+            ],
+            false,
+        ),
+        (
+            "another job passed",
+            vec![("ci.yml", vec![full_job("typecheck", Some(true), true)])],
+            false,
+        ),
+        ("no workflow read", Vec::new(), false),
+    ];
+    for (what, runs, ends) in cases {
+        let mut h = H::with(vec![checked()]);
+        let (_, w) = h.add(new_item("a", &[], "checked"));
+        let (_, fixer) = h.add(new_item("b", &[], "checked"));
+        h.outside("main", "Main is at m1.");
+        comes_to_its_check(&mut h, w);
+        read_lint(&mut h, w, "run/1/round/1", work::Source::Full, "own1", false);
+        read_lint(&mut h, w, "run/1/round/1", work::Source::Fast, "own1", false);
+        read_lint(&mut h, w, "run/1/round/1", work::Source::Fast, "m1", false);
+        let held = hands_in(&[("checked", Some("no"))]);
+        h.returns(
+            w,
+            Came {
+                waits_for: Some("main".into()),
+                ..held
+            },
+        );
+        assert_eq!(h.d().red_checks(w).len(), 1, "{what}: the premise, lint is red on m1");
+        comes_to_its_check(&mut h, fixer);
+        for (workflow, jobs) in runs {
+            full_run(&mut h, fixer, workflow, jobs);
+        }
+        h.on(
+            fixer,
+            Event::Merged {
+                checked: "fix1".to_string(),
+                commit: "m2".to_string(),
+            },
+        );
+        h.outside("main", "Main is at m2.");
+        assert_eq!(
+            h.d().red_checks(w),
+            vec![],
+            "{what}: nothing was read on m2 that says lint fails"
+        );
+        // The pass the merge gives m2 is known only where the merge ends the red.
+        let passes_on_m2 = h
+            .d()
+            .known_on_main(w)
+            .iter()
+            .any(|k| k.head == "m2" && k.checks.get("lint") == Some(&true));
+        assert_eq!(passes_on_m2, ends, "{what}: {:?}", h.d().known_on_main(w));
+    }
+}

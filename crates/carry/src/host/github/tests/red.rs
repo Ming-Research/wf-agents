@@ -934,3 +934,55 @@ async fn a_test_the_run_again_did_not_run_fails_the_commit_and_is_never_said_to_
         assert_eq!(runs(&hub).len(), 2, "nothing is run on main");
     }
 }
+
+// A full run whose `lint` is red has the job that sums the others up red as well, which is how every red of the real
+// workflow looks: the summing job is no second red, so the check is run again and judged as `lint` alone, held where
+// main's lint is red too. Where another job is red as well, one of tests that reported none failed of its own, the
+// commit fails as the full workflows found it and nothing is run again, though main's lint is red. Reference: the
+// summing job `check` of the project's own `ci.yml` (it needs every other job and runs `if: always()`), as `CI` here
+// writes it. Well under a second alone each way, a repository on disk and GitHub in memory; no other test has the
+// summing job red beside a red check.
+#[tokio::test]
+async fn a_red_check_beside_the_red_job_that_sums_the_others_up_is_the_only_red_unless_another_job_is_red() {
+    let page_ran = r#"<testsuites><testsuite name="src/page.test.ts"><testcase name="a page > shows the list"/></testsuite></testsuites>"#;
+    let test_ran =
+        r#"<testsuites><testsuite name="carry"><testcase name="tools::tests::a" time="0.1"/></testsuite></testsuites>"#;
+    for page_red in [false, true] {
+        let hub = Hub::new();
+        hub.with_workflow(CI);
+        let head = hub.committed().await;
+        let page = if page_red { red() } else { Outcome::Passed };
+        let jobs = vec![
+            check("lint", red()),
+            check("page", page),
+            passed("test"),
+            passed("docs"),
+            check("check", red()),
+        ];
+        let files = vec![file("page", page_ran), file("test", test_ran)];
+        hub.github()
+            .of_workflow("ci.yml", &head, jobs, Some(("test-results", files)));
+        let main = hub.main_on_github();
+        hub.github()
+            .of_workflow("fast.yml", &head, vec![check("lint", red())], None);
+        hub.github()
+            .of_workflow("fast.yml", &main, vec![check("lint", red())], None);
+        let verdict = hub.verdict(&head).await.unwrap().expect("judged");
+        match page_red {
+            false => {
+                assert_eq!(verdict.failed, None, "{verdict:?}");
+                let held = verdict.held.expect("held: lint is red on main too");
+                assert!(held.contains("`lint`"), "{held}");
+                assert!(!held.contains("`check`"), "the summing job is no check: {held}");
+                assert_eq!(runs(&hub).len(), 3, "the full workflows, the run again and main's head");
+            }
+            true => {
+                assert_eq!(verdict.held, None, "{verdict:?}");
+                let failed = verdict.failed.expect("failed");
+                assert!(failed.contains("- page: failed"), "{failed}");
+                assert!(!failed.contains("run again"), "{failed}");
+                assert_eq!(runs(&hub).len(), 1, "only the full workflows ran");
+            }
+        }
+    }
+}
