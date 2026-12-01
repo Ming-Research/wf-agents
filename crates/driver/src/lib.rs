@@ -2461,6 +2461,7 @@ impl Driver {
         if cell.kind == flow::Kind::Engine {
             lines.test_time = self.test_time(work);
             lines.suites = self.suites(work);
+            lines.on_main = self.known_on_main(work);
         }
         lines
     }
@@ -4469,7 +4470,7 @@ mod tests {
                 unit: "unit".to_string(),
                 name: "a".to_string(),
                 passed: true,
-                millis: 100 + work.0,
+                millis: Some(100 + work.0),
                 machine: Some("m".to_string()),
             }],
         };

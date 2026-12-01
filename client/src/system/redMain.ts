@@ -7,19 +7,21 @@
 import { clock } from '../works/words';
 import type { NightlyRed, NightlyUnknown, RedMain } from './api';
 
-/// How many of the tests that fail a row names; the rest are counted.
+/// How many of the tests and checks that fail a row names; the rest are counted.
 const TESTS = 5;
 
-/// The tests that fail on main's head, since when, and how many works wait for it to pass.
+/// The tests and checks that fail on main's head, since when, and how many works wait for it to pass.
 export function redMainWords(red: RedMain): string {
-  const named = red.tests.slice(0, TESTS).map((test) => test.name);
-  const more = red.tests.length > TESTS ? ` and ${red.tests.length - TESTS} more` : '';
-  const heads = [...new Set(red.tests.map((test) => test.head.slice(0, 12)))].join(', ');
+  // default: the engine leaves `checks` out of a project whose checks did not fail.
+  const failing = [...red.tests, ...(red.checks ?? [])];
+  const named = failing.slice(0, TESTS).map((thing) => thing.name);
+  const more = failing.length > TESTS ? ` and ${failing.length - TESTS} more` : '';
+  const heads = [...new Set(failing.map((thing) => thing.head.slice(0, 12)))].join(', ');
   const waiting =
     red.waiting.length === 0
       ? 'no work waits for it'
       : `${red.waiting.length} ${red.waiting.length === 1 ? 'work waits' : 'works wait'} for it to pass`;
-  return `${named.join(', ')}${more} ${red.tests.length === 1 ? 'fails' : 'fail'} on its head ${heads}, since ${clock(red.since)}; ${waiting}`;
+  return `${named.join(', ')}${more} ${failing.length === 1 ? 'fails' : 'fail'} on its head ${heads}, since ${clock(red.since)}; ${waiting}`;
 }
 
 /// The first few of these names, and how many more there are: those the list leaves out, and the ones it holds past what

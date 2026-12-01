@@ -73,14 +73,21 @@ fn a_work_saved_after_each_thing_that_happens_loads_back_as_it_was_with_an_entry
         ("slow.yml", "run/1/round/1"),
         "the other workflow's run, of the same asking"
     );
-    let jobs: Vec<(&str, u64)> = reading.jobs.iter().map(|j| (j.name.as_str(), j.millis)).collect();
-    assert_eq!(jobs, [("lint", 7_000), ("test 1 of 3", 61_000)], "its jobs, by name");
-    let tests: Vec<(&str, bool, u64)> = (reading.tests.iter())
+    let jobs: Vec<(&str, Option<u64>)> = reading.jobs.iter().map(|j| (j.name.as_str(), j.millis)).collect();
+    assert_eq!(
+        jobs,
+        [("lint", Some(7_000)), ("test 1 of 3", Some(61_000))],
+        "its jobs, by name"
+    );
+    let tests: Vec<(&str, bool, Option<u64>)> = (reading.tests.iter())
         .map(|t| (t.name.as_str(), t.passed, t.millis))
         .collect();
     assert_eq!(
         tests,
-        [("tools::tests::a", true, 120), ("tools::tests::b", false, 2_500)],
+        [
+            ("tools::tests::a", true, Some(120)),
+            ("tools::tests::b", false, Some(2_500))
+        ],
         "its tests, by name"
     );
     assert_eq!(w.ran.len(), 2, "the tries and what they ran on");
@@ -658,4 +665,75 @@ fn a_work_with_an_entry_no_moment_covers_is_a_fault_naming_the_place_and_is_not_
         }
         other => panic!("not a fault of a value: {other:?}"),
     }
+}
+
+// Reference: the records a store keeps are what the work's tables give back whole (principle state-from-records): a job
+// with its conclusion and whether its name was a named check, one with a conclusion and no time, one with a time and no
+// conclusion, a test the run gave no time for, and the merges the engine made, load back as they were: the driver
+// saves after each event and compares what it loads. A merge said twice is kept once.
+#[test]
+fn a_jobs_conclusion_a_test_with_no_time_and_a_merge_load_back_as_they_were() {
+    let mut d = Driver::saved();
+    d.wrote("request", Outsider::Person, None);
+    let job = |name: &str, millis, passed, named_check| work::timed::Job {
+        name: name.to_string(),
+        millis,
+        queued_millis: None,
+        passed,
+        named_check,
+    };
+    let test = |name: &str, passed, millis| work::timed::Test {
+        unit: "carry".to_string(),
+        name: name.to_string(),
+        passed,
+        millis,
+        machine: None,
+    };
+    let reading = work::Reading {
+        asking: "run/1/round/1".to_string(),
+        source: work::Source::Fast,
+        commit: "0123abc".to_string(),
+        workflow: "fast.yml".to_string(),
+        jobs: vec![
+            job("lint", None, Some(false), true),
+            job("test", Some(9_000), Some(true), false),
+            job("cancelled", Some(2_000), None, false),
+        ],
+        tests: vec![
+            test("tools::tests::a", false, None),
+            test("tools::tests::b", true, Some(40)),
+        ],
+    };
+    d.on(Event::Timed { reading });
+    let merged = || Event::Merged {
+        checked: "0123abc".to_string(),
+        commit: "4567def".to_string(),
+    };
+    d.on(merged());
+    d.on(merged());
+    let kept = &d.work.timed[0].reading;
+    let jobs: Vec<(&str, Option<u64>, Option<bool>, bool)> = (kept.jobs.iter())
+        .map(|j| (j.name.as_str(), j.millis, j.passed, j.named_check))
+        .collect();
+    assert_eq!(
+        jobs,
+        [
+            ("cancelled", Some(2_000), None, false),
+            ("lint", None, Some(false), true),
+            ("test", Some(9_000), Some(true), false),
+        ],
+        "each job as it came to be, by name"
+    );
+    let tests: Vec<(&str, bool, Option<u64>)> = (kept.tests.iter())
+        .map(|t| (t.name.as_str(), t.passed, t.millis))
+        .collect();
+    assert_eq!(
+        tests,
+        [("tools::tests::a", false, None), ("tools::tests::b", true, Some(40))],
+        "a test with no time is kept"
+    );
+    let merges: Vec<(&str, &str)> = (d.work.merges.iter())
+        .map(|m| (m.checked.as_str(), m.commit.as_str()))
+        .collect();
+    assert_eq!(merges, [("0123abc", "4567def")], "kept once");
 }

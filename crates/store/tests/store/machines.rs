@@ -11,7 +11,7 @@ fn test(name: &str, machine: Option<&str>) -> Test {
         unit: "carry".to_string(),
         name: name.to_string(),
         passed: true,
-        millis: 120,
+        millis: Some(120),
         machine: machine.map(str::to_string),
     }
 }

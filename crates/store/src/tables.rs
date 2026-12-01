@@ -12,8 +12,8 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use work::timed::{Job, Reading, Short, ShortHow, ShortOfTime, Source, Test};
 use work::{
-    Filled, Forked, KeptTime, LeftBehind, Measured, Measures, Moment, Observed, OnFlow, Pinged, Pulled, Ran, RanOn,
-    Remark, SaidSession, Session, Spent, Talked, Time, Timed, Work,
+    Filled, Forked, KeptTime, LeftBehind, Measured, Measures, Merged, Moment, Observed, OnFlow, Pinged, Pulled, Ran,
+    RanOn, Remark, SaidSession, Session, Spent, Talked, Time, Timed, Work,
 };
 
 use crate::{Divergence, Entry, Fault, WorkNumber};
@@ -611,6 +611,18 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
             })
         },
     )?;
+    out.merges = rows(
+        db,
+        "SELECT at, checked, commit_id FROM merges WHERE work = ?1 ORDER BY at",
+        w,
+        |row| {
+            Ok(Merged {
+                at: Seq(row.get(0)?),
+                checked: row.get(1)?,
+                commit: row.get(2)?,
+            })
+        },
+    )?;
     out.pulls = rows(
         db,
         "SELECT at, number, url FROM pulls WHERE work = ?1 ORDER BY at",
@@ -640,7 +652,8 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     let mut jobs: BTreeMap<Seq, Vec<Job>> = BTreeMap::new();
     for (at, job) in rows(
         db,
-        "SELECT at, name, millis, queued_millis FROM timed_jobs WHERE work = ?1 ORDER BY at, name",
+        "SELECT at, name, millis, queued_millis, passed, named_check FROM timed_jobs WHERE work = ?1 \
+         ORDER BY at, name",
         w,
         |row| {
             Ok((
@@ -649,6 +662,8 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
                     name: row.get(1)?,
                     millis: row.get(2)?,
                     queued_millis: row.get(3)?,
+                    passed: row.get(4)?,
+                    named_check: row.get(5)?,
                 },
             ))
         },
@@ -913,6 +928,7 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
     let pinged = grown("pinged", &held.pinged, &given.pinged, |p| Entry::At(p.at))?;
     let forked = grown("forked", &held.forked, &given.forked, |f| Entry::At(f.at))?;
     let pulls = grown("pulls", &held.pulls, &given.pulls, |p| Entry::At(p.at))?;
+    let merges = grown("merges", &held.merges, &given.merges, |m| Entry::At(m.at))?;
     let timed = grown("timed", &held.timed, &given.timed, |t| Entry::At(t.at))?;
     let short_of_time = grown("short_of_time", &held.short_of_time, &given.short_of_time, |s| {
         Entry::At(s.at)
@@ -1301,6 +1317,12 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
             params![w, p.at.0, p.number, p.url],
         )?;
     }
+    for m in merges {
+        db.execute(
+            "INSERT INTO merges (work, at, checked, commit_id) VALUES (?1, ?2, ?3, ?4)",
+            params![w, m.at.0, m.checked, m.commit],
+        )?;
+    }
     for t in timed {
         let r = &t.reading;
         db.execute(
@@ -1309,8 +1331,17 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
         )?;
         for job in &r.jobs {
             db.execute(
-                "INSERT INTO timed_jobs (work, at, name, millis, queued_millis) VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![w, t.at.0, job.name, job.millis, job.queued_millis],
+                "INSERT INTO timed_jobs (work, at, name, millis, queued_millis, passed, named_check) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![
+                    w,
+                    t.at.0,
+                    job.name,
+                    job.millis,
+                    job.queued_millis,
+                    job.passed,
+                    job.named_check
+                ],
             )?;
         }
         for test in &r.tests {

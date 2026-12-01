@@ -257,6 +257,9 @@ pub struct Lines {
     /// For the engine's own rounds: the merged checks of the project by machine, which the check before a merge judges
     /// the tests' times in by ([`crate::timed::slower`]).
     pub suites: Suites,
+    /// For the engine's own rounds: what the readings on the heads of main say of each test and each named check of the
+    /// project, which the check before a merge reads before it runs anything on main ([`crate::red_main::Known`]).
+    pub on_main: Vec<crate::red_main::Known>,
 }
 
 impl Lines {
@@ -300,6 +303,7 @@ impl Lines {
             work_time: None,
             test_time: None,
             suites: Suites::default(),
+            on_main: Vec::new(),
         }
     }
 }

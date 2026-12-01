@@ -166,10 +166,15 @@ async fn the_agents_run_says_how_long_its_jobs_and_tests_took_as_the_fast_workfl
             workflow: "fast.yml".to_string(),
             jobs: vec![work::timed::Job {
                 name: "test".to_string(),
-                millis: 60_000,
+                millis: Some(60_000),
                 queued_millis: Some(5_000),
+                passed: Some(true),
+                named_check: false,
             }],
-            tests: vec![test("tools::tests::a", true, 120), test("tools::tests::b", false, 2500)],
+            tests: vec![
+                test("tools::tests::a", true, Some(120)),
+                test("tools::tests::b", false, Some(2500))
+            ],
         }]
     );
 }

@@ -36,27 +36,38 @@ impl Source {
     }
 }
 
-/// How long a job of a run took, from its start to its end, as the host records it, and how long it waited for a runner
-/// before it started.
+/// What a job of a run came to, as the host records it: how long it took from its start to its end, how long it waited
+/// for a runner before it started, whether it passed, and whether its name is a check the project's fast workflow runs
+/// by name.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Job {
     pub name: String,
-    pub millis: u64,
+    /// How long it took from its start to its end, in milliseconds; none where the host gave no time, and for a job
+    /// whose time was not kept.
+    pub millis: Option<u64>,
     /// How long it waited from when the host created it to when it started, in milliseconds, as the host records them;
     /// none where the host gave no usable time of either, and for a job read before this was kept.
     #[serde(default)]
     pub queued_millis: Option<u64>,
+    /// Whether the job passed or failed, as its own conclusion; none where it came to neither, as one cancelled or
+    /// skipped, and for a job read before this was kept: its conclusion is not known.
+    #[serde(default)]
+    pub passed: Option<bool>,
+    /// Whether the job's name was one of the checks the project's fast workflow runs by name when the host read it.
+    /// A fact beside `passed`: a job of another name, as the fast workflow's job of tests, is no check.
+    #[serde(default)]
+    pub named_check: bool,
 }
 
-/// How long a test took in a run, in the run's own results: the unit it is in (a test binary, a test file), its name,
-/// whether it passed, its time in milliseconds, and the machine it ran on. A test the run did not run has no reading
-/// and is not here.
+/// What a test came to in a run, in the run's own results: the unit it is in (a test binary, a test file), its name,
+/// whether it passed, its time in milliseconds where the results give one, and the machine it ran on. A test the run
+/// did not run has no reading and is not here.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Test {
     pub unit: String,
     pub name: String,
     pub passed: bool,
-    pub millis: u64,
+    pub millis: Option<u64>,
     /// The machine the job that ran it ran on, as its name: the declared runner name of a self-hosted runner, or what
     /// a job on a machine of the host's says of itself; none where the run did not say and for a test read before this
     /// was kept.
@@ -189,7 +200,7 @@ mod tests {
             unit: unit.to_string(),
             name: name.to_string(),
             passed: true,
-            millis,
+            millis: Some(millis),
             machine: None,
         };
         let reading = Reading {
@@ -200,13 +211,17 @@ mod tests {
             jobs: vec![
                 Job {
                     name: "b".to_string(),
-                    millis: 2,
+                    millis: Some(2),
                     queued_millis: None,
+                    passed: Some(true),
+                    named_check: false,
                 },
                 Job {
                     name: "a".to_string(),
-                    millis: 1,
+                    millis: Some(1),
                     queued_millis: None,
+                    passed: None,
+                    named_check: true,
                 },
             ],
             tests: vec![

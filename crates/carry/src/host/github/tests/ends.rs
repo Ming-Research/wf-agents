@@ -137,10 +137,13 @@ async fn the_check_says_how_long_the_jobs_and_tests_of_its_run_took_as_the_full_
         .await)
         .expect("checked")
         .expect("nothing stopped it");
+    // `lint` is a check the fast workflow runs by name, and `test` is no check.
     let job = |name: &str| work::timed::Job {
         name: name.to_string(),
-        millis: 60_000,
+        millis: Some(60_000),
         queued_millis: Some(5_000),
+        passed: Some(true),
+        named_check: name == "lint",
     };
     assert_eq!(
         timed(&mut said),
@@ -154,7 +157,7 @@ async fn the_check_says_how_long_the_jobs_and_tests_of_its_run_took_as_the_full_
                 unit: "carry".to_string(),
                 name: "tools::tests::a".to_string(),
                 passed: true,
-                millis: 120,
+                millis: Some(120),
                 machine: None,
             }],
         }]
