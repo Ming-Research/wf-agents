@@ -595,6 +595,9 @@ describe('the tree', () => {
     settle(scene);
     scene.step(16);
     expect(scene.frameCap()).toBe(30);
+    // The pointer's move lifts the cap before any frame is drawn, so that a press just after it meets what is under it.
+    move(scene.place().left + 100, line);
+    expect(scene.frameCap()).toBe(0);
   });
 
   it('blurs a layer of glow only while it draws something', () => {
