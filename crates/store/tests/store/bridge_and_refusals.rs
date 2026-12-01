@@ -6,6 +6,9 @@ use store::{Fault, before_migration, bring};
 
 use super::*;
 
+/// A way a file is made to be refused: what it is called, and what is done to a new file to make it so.
+type Refusal = (&'static str, Box<dyn Fn(&Connection)>);
+
 /// What a directory holds, by file name: a refused file leaves nothing beside it that was not there.
 fn listing(dir: &Path) -> BTreeSet<String> {
     (std::fs::read_dir(dir).expect("the directory is listed"))
@@ -88,7 +91,7 @@ fn a_version_table_with_no_row_is_a_database_with_no_record() {
 #[test]
 fn a_file_that_is_refused_is_the_same_bytes_and_has_nothing_made_beside_it() {
     let unknown = "209912312359-from-a-later-program.sql";
-    let ways: Vec<(&str, Box<dyn Fn(&Connection)>)> = vec![
+    let ways: Vec<Refusal> = vec![
         (
             "a name the program does not have",
             Box::new(move |file| {
