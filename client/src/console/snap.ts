@@ -61,7 +61,9 @@ import {
   Container,
   FillGradient,
   Graphics,
+  Sprite,
   TextStyle,
+  type Texture,
 } from 'pixi.js';
 
 import { accentNow, onAccent, turning } from '../accent';
@@ -367,6 +369,10 @@ function flashOf(ms: number): number {
   return k * k * (3 - 2 * k);
 }
 
+/// How many frames a second the scene draws while nothing on it moves but the lights, the pulses and the ages
+/// ([`tick`]).
+const IDLE_FPS = 30;
+
 /// A blur this strong, with its room: set after the filter is made, which sets its own from its strength, too narrow
 /// for the blur to fade out in.
 function softBlur(strength: number): BlurFilter {
@@ -383,18 +389,39 @@ function drawsAny(g: Graphics): boolean {
 
 /// A layer of light: its lines, drawn sharp, and the glow round them close in and further out, the same lines drawn
 /// wider on layers of their own and blurred ([`RUN.near`], [`RUN.far`]).
-type Lit = { line: Graphics; near: Graphics; far: Graphics; nearBlur: BlurFilter; farBlur: BlurFilter };
+type Lit = { line: Graphics; near: Graphics; far: Graphics };
 
-function litLayer(): Lit {
+/// The glow of some lights, further out (`far`) and close in (`near`), each a container blurred as one.
+type Glow = { near: Container; far: Container; nearBlur: BlurFilter; farBlur: BlurFilter };
+
+function glowLayer(): Glow {
   const nearBlur = softBlur(RUN.nearBlur);
   const farBlur = softBlur(RUN.farBlur);
   return {
-    line: new Graphics(),
-    near: new Graphics({ filters: [nearBlur] }),
-    far: new Graphics({ filters: [farBlur] }),
+    near: new Container({ filters: [nearBlur] }),
+    far: new Container({ filters: [farBlur] }),
     nearBlur,
     farBlur,
   };
+}
+
+/// A layer of light whose glow is blurred by itself ([`Glow`]).
+type LitAlone = Lit & { glow: Glow };
+
+function litAlone(): LitAlone {
+  const glow = glowLayer();
+  const lit = { line: new Graphics(), near: new Graphics(), far: new Graphics(), glow };
+  glow.near.addChild(lit.near);
+  glow.far.addChild(lit.far);
+  return lit;
+}
+
+/// A layer of light whose glow is blurred with others' (`glow`).
+function litIn(glow: Glow): Lit {
+  const lit = { line: new Graphics(), near: new Graphics(), far: new Graphics() };
+  glow.near.addChild(lit.near);
+  glow.far.addChild(lit.far);
+  return lit;
 }
 
 /// What a light is drawn on: its line, and its glow close in and further out.
@@ -414,26 +441,13 @@ type WayLights = { rest: Strokes; light: Strokes; lit: boolean };
 /// ([`WayLights`]), or the lights at rest where they meet the cards ([`EndLights`]). Their lines are among `lines`, and
 /// their glow further out and close in among `far` and `near`, each blurred as one, as a layer of light's is
 /// ([`Lit`]). Each way's light lies just over what stands of it, as when both were drawn on one layer.
-type Ways<P = WayLights> = {
-  parts: Map<number, P>;
-  lines: Container;
-  near: Container;
-  far: Container;
-  nearBlur: BlurFilter;
-  farBlur: BlurFilter;
-};
+type Ways<P = WayLights> = { parts: Map<number, P>; lines: Container; near: Container; far: Container };
 
-function waysLayer<P>(): Ways<P> {
-  const nearBlur = softBlur(RUN.nearBlur);
-  const farBlur = softBlur(RUN.farBlur);
-  return {
-    parts: new Map(),
-    lines: new Container(),
-    near: new Container({ filters: [nearBlur] }),
-    far: new Container({ filters: [farBlur] }),
-    nearBlur,
-    farBlur,
-  };
+function waysIn<P>(glow: Glow): Ways<P> {
+  const ways: Ways<P> = { parts: new Map(), lines: new Container(), near: new Container(), far: new Container() };
+  glow.near.addChild(ways.near);
+  glow.far.addChild(ways.far);
+  return ways;
 }
 
 /// How many texels to a pixel of the page the glow of a lit way blurred `strength` strong is drawn on, on a canvas of
@@ -1315,9 +1329,15 @@ export class SnapScene {
   /// the lights at rest where the ways meet the cards and at the dots of folds, kept for each end of a way and each
   /// dot ([`EndLights`]), so that where the light burns, the ends there alone are drawn as they burn and the others
   /// stand as they were laid. What stands is drawn as strong as its way is by the alpha of its strokes.
-  private ways = waysLayer<WayLights>();
-  private runEdges = litLayer();
-  private ends = waysLayer<EndLights>();
+  private wayGlow = glowLayer();
+  private ways = waysIn<WayLights>(this.wayGlow);
+  /// The glow, further out and close in, of the lights over the cards that lie beside one another: where the ways meet
+  /// the cards, the sparks that cross them and the light round a moving card, blurred together as one, since each blur
+  /// costs the GPU the same however little it holds.
+  private over = glowLayer();
+  private ends = waysIn<EndLights>(this.over);
+  private runEdges = litIn(this.over);
+  private toneEdges = litIn(this.over);
   /// The numbers the lit ways were last built by ([`RUN`]), which the page's knobs may change while it runs.
   private runNumbers = '';
   /// Whether what they draw is added to the ground, as the theme has it ([`adding`]).
@@ -1366,18 +1386,18 @@ export class SnapScene {
   /// ones too: each card's by its item's number, with how far it has reached in from the card's ends, from 0 to 1,
   /// and how strong it is. It reaches in as the card is lit and goes back out as it is let go, so that the light goes
   /// over from one card to the next rather than going out and coming on elsewhere.
-  private edgeLight = litLayer();
+  private edgeLight = litAlone();
   private edgesLit = new Map<number, { reach: number; strength: number }>();
   /// The stars of the items the owner follows, over everything, and their glow ([`FOLLOW_STAR`]); and where each was
   /// last drawn, by its item's number, for the tests ([`drawnStars`]).
   private stars = new Graphics();
-  private starBlur = softBlur(FOLLOW_HALO_BLUR);
-  private starGlow = new Graphics({ filters: [this.starBlur] });
+  private starGlow = new Container();
+  /// The picture of one star's glow, drawn once and shown for each star, so that no star's glow is blurred at each frame.
+  private starHalo: Texture | null = null;
   private starsDrawn = new Map<number, { x: number; y: number; r: number }>();
   /// The light round the edges of each card whose own work moves, in its tone, as the ways are lit: over the cards,
   /// and a lifted card's over the lifted cards, so that a card drawn over another hides that one's light.
-  private toneEdges = litLayer();
-  private toneEdgesLifted = litLayer();
+  private toneEdgesLifted = litAlone();
   /// How large the map draws the tree, a part of its full size, and where the tree's top left corner stands on the map.
   private mapScale = 1;
   private mapOrigin = { x: 0, y: 0 };
@@ -1432,6 +1452,8 @@ export class SnapScene {
   /// screen they were drawn at, and the ways' curves, kept while they stand.
   private dirty = new Set<string>(['start']);
   private easing = true;
+  /// Whether the still parts were drawn again at the last frame, so that something moves besides the lights.
+  private busy = true;
   private drawnList: number[] = [];
   private nowShown = new Set<Container>();
   private drawnSize: [number, number] = [0, 0];
@@ -1558,7 +1580,9 @@ export class SnapScene {
     await this.app.init({
       resizeTo: host,
       background: PALETTE.page,
-      antialias: true,
+      // With two pixels of the screen to one of the page, an edge is drawn finer than it needs smoothing for, and the
+      // smoothing is the largest single cost of a frame.
+      antialias: window.devicePixelRatio < 2,
       resolution: window.devicePixelRatio,
       autoDensity: true,
     });
@@ -1583,25 +1607,21 @@ export class SnapScene {
       this.links,
       this.foldLight,
       this.dots,
-      this.ways.far,
-      this.ways.near,
+      this.wayGlow.far,
+      this.wayGlow.near,
       this.ways.lines,
       this.layer,
-      this.ends.far,
-      this.ends.near,
-      this.runEdges.far,
-      this.runEdges.near,
+      this.over.far,
+      this.over.near,
       this.ends.lines,
       this.runEdges.line,
-      this.toneEdges.far,
-      this.toneEdges.near,
       this.toneEdges.line,
       this.lifted,
-      this.toneEdgesLifted.far,
-      this.toneEdgesLifted.near,
+      this.toneEdgesLifted.glow.far,
+      this.toneEdgesLifted.glow.near,
       this.toneEdgesLifted.line,
-      this.edgeLight.far,
-      this.edgeLight.near,
+      this.edgeLight.glow.far,
+      this.edgeLight.glow.near,
       this.edgeLight.line,
       this.marks,
       this.starGlow,
@@ -2719,9 +2739,9 @@ export class SnapScene {
     const how = this.adds ? 'add' : 'normal';
     // A layer blurred is laid on the page by its blur, which takes the blend from its filter and not its own; each
     // line in a group of lines is laid as the group is.
-    for (const lit of [this.ways, this.runEdges, this.ends, this.edgeLight, this.toneEdges, this.toneEdgesLifted]) {
-      lit.nearBlur.blendMode = how;
-      lit.farBlur.blendMode = how;
+    for (const glow of this.glows) {
+      glow.nearBlur.blendMode = how;
+      glow.farBlur.blendMode = how;
     }
     this.ways.lines.blendMode = how;
     this.runEdges.line.blendMode = how;
@@ -3560,6 +3580,8 @@ export class SnapScene {
   /// Asks for the still parts of the tree to be drawn again at the next frame, for `why`.
   private mark(why: string) {
     this.dirty.add(why);
+    // What the owner does is drawn at the screen's next frame, not at the next of the few drawn while nothing moves.
+    if (this.ready) this.app.ticker.maxFPS = 0;
   }
 
   /// Lights the items numbered `ids`, which the console's search finds while it is open, and dims every other, as
@@ -3584,6 +3606,7 @@ export class SnapScene {
     this.onSelect?.(at === undefined ? null : this.shownItems[at]);
   }
 
+  /// Draws the frame the browser gives.
   private tick = () => {
     const now = performance.now();
     if (this.last > 0) this.frames.push(now - this.last);
@@ -3725,6 +3748,7 @@ export class SnapScene {
     if (this.easing) why.push('easing');
     if (lensMoved) why.push('lens');
     const redraw = why.length > 0;
+    this.busy = redraw;
     // default: a reason of redraw not counted yet is 0.
     for (const w of why) this.stats.redrawn[w] = (this.stats.redrawn[w] ?? 0) + 1;
     // While a fold turns, what is under it is drawn in towards its dot, or grows back out of it: where a point of an
@@ -3981,9 +4005,9 @@ export class SnapScene {
     // in the screen's pixels, and not in the tree's, so that it is made as much smaller as the tree is drawn.
     const canvas = this.app.renderer.resolution;
     const z = this.zoom;
-    for (const lit of [this.ways, this.runEdges, this.ends, this.edgeLight, this.toneEdges, this.toneEdgesLifted]) {
-      blurTo(lit.nearBlur, RUN.nearBlur * z, canvas);
-      blurTo(lit.farBlur, RUN.farBlur * z, canvas);
+    for (const glow of this.glows) {
+      blurTo(glow.nearBlur, RUN.nearBlur * z, canvas);
+      blurTo(glow.farBlur, RUN.farBlur * z, canvas);
     }
     const lineWide = this.lineWidth;
     const lineAlpha = this.adds ? RUN.lineAlpha : RUN.inkAlpha;
@@ -4373,27 +4397,30 @@ export class SnapScene {
       // and a faint glow, white where the page is dark and in the text's colour where it is light. It shrinks with the
       // tree, slower than its card ([`FOLLOW_SHRINK`]).
       this.stars.clear();
-      this.starGlow.clear();
       this.starsDrawn.clear();
       const shrunk = this.zoom ** FOLLOW_SHRINK;
       const onScreen = shrunk / this.zoom;
       const [r, edgeWidth] = [FOLLOW_STAR * onScreen, FOLLOW_EDGE * onScreen];
-      strengthTo(this.starBlur, FOLLOW_HALO_BLUR * shrunk);
+      let halos = 0;
       const starFill = this.adds ? PALETTE.glowTo : PALETTE.card;
       const starGlow = this.adds ? PALETTE.glowTo : PALETTE.ink;
       for (const i of drawn) {
         if (!this.shownItems[i].followed || !isWhole(i)) continue;
         const b = cardBox(i);
-        this.starGlow
-          .poly(starPoints(b.x, b.y - b.h, r * FOLLOW_HALO))
-          .fill({ color: starGlow, alpha: FOLLOW_HALO_ALPHA });
+        const halo = this.haloAt(halos);
+        halo.position.set(b.x, b.y - b.h);
+        halo.scale.set(onScreen);
+        halo.tint = starGlow;
+        halos += 1;
         this.stars
           .poly(starPoints(b.x, b.y - b.h, r))
           .fill(starFill)
           .stroke({ color: PALETTE.muted, width: edgeWidth, join: 'round' });
         this.starsDrawn.set(this.ids[i], { x: b.x, y: b.y - b.h, r });
       }
-      this.starGlow.renderable = drawsAny(this.starGlow);
+      this.starGlow.children.forEach((c, k) => {
+        c.visible = k < halos;
+      });
       // The item under the pointer and the item selected are lit by the light along their edges, drawn at every frame
       // after the still parts; the selected one's as strong again at the height of its flash.
       this.chosenDrawn = picked >= 0 && isWhole(picked) ? { id: this.ids[picked], out: flare, alpha: 1 + flare } : null;
@@ -4450,28 +4477,58 @@ export class SnapScene {
     this.easing = easing;
     this.dirty.clear();
     this.drawnView = { zoom: this.zoom, at: this.at, left: this.left };
+    // Nothing is blurred where none of what a glow holds draws anything.
+    const draws = (parts: Container[]) => parts.some((c) => c.renderable);
+    this.over.far.renderable = draws([this.ends.far, this.runEdges.far, this.toneEdges.far]);
+    this.over.near.renderable = draws([this.ends.near, this.runEdges.near, this.toneEdges.near]);
+    for (const lit of [this.edgeLight, this.toneEdgesLifted]) {
+      lit.glow.far.renderable = lit.far.renderable;
+      lit.glow.near.renderable = lit.near.renderable;
+    }
+    this.wayGlow.far.renderable = this.ways.far.renderable;
+    this.wayGlow.near.renderable = this.ways.near.renderable;
     this.stats.blurs = this.blurred.filter((layer) => layer.visible && layer.renderable).length;
+    // While nothing moves but the lights, the pulses and the ages, they are drawn less often than the screen shows
+    // frames: they are followed as well, and drawn at each frame of the screen they keep the machine's GPU and its
+    // window compositor busy all day. What the owner moves, and the tree moving by itself, is drawn at each.
+    this.app.ticker.maxFPS = this.busy ? 0 : IDLE_FPS;
   }
 
-  /// The layers blurred at each frame they draw something in: the glow of the lit ways further out and close in, the
-  /// same where the ways meet the cards and at the dots of folds, the same over the cards, round the edges of the
-  /// cards whose own work moves, and along the edges of the item under the pointer and the item selected.
+  /// The glows blurred as one, each further out and close in: of the lit ways, of the lights over the cards that lie
+  /// beside one another, along the edges of the item under the pointer and the item selected, and round a lifted card.
+  private get glows(): Glow[] {
+    return [this.wayGlow, this.over, this.edgeLight.glow, this.toneEdgesLifted.glow];
+  }
+
+  /// The layers blurred at each frame they draw something in: the glows ([`glows`]).
+  /// How many frames a second the scene draws at most, for the tests: none set while something moves besides the lights.
+  frameCap(): number {
+    return this.app.ticker.maxFPS;
+  }
+
   private get blurred(): Container[] {
-    return [
-      this.ways.far,
-      this.ways.near,
-      this.ends.far,
-      this.ends.near,
-      this.runEdges.far,
-      this.runEdges.near,
-      this.edgeLight.far,
-      this.edgeLight.near,
-      this.toneEdges.far,
-      this.toneEdges.near,
-      this.toneEdgesLifted.far,
-      this.toneEdgesLifted.near,
-      this.starGlow,
-    ];
+    return this.glows.flatMap((glow) => [glow.far, glow.near]);
+  }
+
+  /// The sprite of a star's glow by its place among those drawn, made where there is none yet. Its picture is of the glow
+  /// at the tree's full size, white, as strong as it is at its strongest, and as finely drawn as two pixels to one.
+  private haloAt(k: number): Sprite {
+    const had = this.starGlow.children[k];
+    if (had !== undefined) return had as Sprite;
+    if (this.starHalo === null) {
+      const shape = new Graphics()
+        .poly(starPoints(0, 0, FOLLOW_STAR * FOLLOW_HALO))
+        .fill({ color: '#ffffff', alpha: FOLLOW_HALO_ALPHA });
+      shape.filters = [softBlur(FOLLOW_HALO_BLUR)];
+      const all = new Container();
+      all.addChild(shape);
+      this.starHalo = this.app.renderer.generateTexture({ target: all, resolution: 2, antialias: true });
+      all.destroy({ children: true });
+    }
+    const sprite = new Sprite(this.starHalo);
+    sprite.anchor.set(0.5);
+    this.starGlow.addChild(sprite);
+    return sprite;
   }
 
   /// The lights of the way into item `i`, made empty where there are none yet ([`WayLights`]).
