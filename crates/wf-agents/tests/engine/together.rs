@@ -17,7 +17,7 @@ fn pause_all_pauses_the_work_going_on_and_resume_all_lets_it_on_again_from_the_c
         engine.says(&["resume", "--all"]),
         "No work stood paused together, so none was started.\n"
     );
-    engine.says(&[
+    engine.add(&[
         "add",
         "--title",
         "Greet the user",
@@ -28,7 +28,7 @@ fn pause_all_pauses_the_work_going_on_and_resume_all_lets_it_on_again_from_the_c
         "--write",
         "request=Greet the user, please.",
     ]);
-    assert_eq!(engine.says(&["resume", "1"]), "Work W1 goes on.\n");
+    assert_eq!(engine.says(&["resume", "2"]), "Work W2 goes on.\n");
     let paused = "1 paused together by you; each is let on by `wf-agents resume --all` or by itself; ";
     let said = engine.says(&["pause", "--all"]);
     assert!(
@@ -39,7 +39,7 @@ fn pause_all_pauses_the_work_going_on_and_resume_all_lets_it_on_again_from_the_c
     let said = engine.says(&["resume", "--all"]);
     assert!(said.starts_with("Started 1 work.\nWorks go on; "), "{said}");
     engine.until(&["list"], |line| {
-        line.starts_with("#1 (project script) \"Greet the user\" at level 1, W1 on trial: waits at plan")
+        line.starts_with("#2 (project script) \"Greet the user\" at level 1, W2 on trial: waits at plan")
     });
 }
 
@@ -48,7 +48,7 @@ fn pause_and_resume_take_a_work_or_all_and_not_both() {
     let place = Place::new(SCRIPT);
     let engine = Engine::start(&place);
     assert!(!engine.refuses(&["pause"]).is_empty());
-    assert!(!engine.refuses(&["resume", "1", "--all"]).is_empty());
+    assert!(!engine.refuses(&["resume", "2", "--all"]).is_empty());
 }
 
 // A stop at once is not done without --yes, which it says, the engine still answering after it; a stop with nothing

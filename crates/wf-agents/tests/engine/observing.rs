@@ -18,7 +18,7 @@ fn observations_are_said_newest_first_each_with_where_it_came_from_and_paged_by_
     let place = Place::new(SCRIPT);
     let engine = Engine::start(&place);
     assert_eq!(engine.says(&["observations"]), "There are no observations.\n");
-    engine.says(&[
+    engine.add(&[
         "add",
         "--title",
         "Greet the user",
@@ -29,14 +29,14 @@ fn observations_are_said_newest_first_each_with_where_it_came_from_and_paged_by_
         "--write",
         "request=Greet the user, please.",
     ]);
-    engine.says(&["resume", "1"]);
+    engine.says(&["resume", "2"]);
     engine.until(&["observations"], |line| line.starts_with("O2, "));
     let said = engine.says(&["observations"]);
     let lines: Vec<&str> = said.lines().collect();
     assert_eq!(lines.len(), 4, "{said}");
     assert!(
         lines[0].starts_with("O2, kept ")
-            && lines[0].ends_with(": item #1 \"Greet the user\", W1, cell plan, run 1, round 1"),
+            && lines[0].ends_with(": item #2 \"Greet the user\", W2, cell plan, run 1, round 1"),
         "{said}"
     );
     assert_eq!(lines[1], "  The request names no language.");
@@ -60,7 +60,7 @@ fn observations_are_said_newest_first_each_with_where_it_came_from_and_paged_by_
 fn an_architect_adds_observations_changes_them_and_finds_them_by_tag() {
     let place = Place::new(SCRIPT);
     let engine = Engine::start(&place);
-    engine.says(&[
+    engine.add(&[
         "add",
         "--title",
         "Greet the user",
@@ -117,17 +117,17 @@ fn an_architect_adds_observations_changes_them_and_finds_them_by_tag() {
         engine.says(&[
             "change-observations",
             "--why",
-            "Item 1 holds it.",
-            "O1:taken-in-by=1",
+            "Item 2 holds it.",
+            "O1:taken-in-by=2",
             "2:tag=tests"
         ]),
-        "O1 is taken in by #1.\nO2 is tagged tests.\n"
+        "O1 is taken in by #2.\nO2 is tagged tests.\n"
     );
     let left = engine.says(&["observations"]);
     assert!(left.starts_with("O2, ") && !left.contains("O1"), "{left}");
     let all = engine.says(&["observations", "--all"]);
     assert!(
-        all.contains("title \"Name the tests\"; tags flow; taken in by #1\n"),
+        all.contains("title \"Name the tests\"; tags flow; taken in by #2\n"),
         "{all}"
     );
     // A refusal says each change by its place, and nothing of the batch is made.

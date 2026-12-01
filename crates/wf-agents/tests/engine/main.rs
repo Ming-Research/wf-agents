@@ -30,6 +30,35 @@ pub fn trial() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../service/tests/trial/flow")
 }
 
+/// The deliver flow, which the engine runs beside the trial flow, so that an item has a home to stand under: an item that
+/// only delivers, a root of the tree, added with `--root`.
+pub fn deliver() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../flow/deliver")
+}
+
+/// Why the home of an item is paused, as the home says it.
+const HOME_WHY: &str = "The home of an item a test adds.";
+
+/// What `list` says of the home of this item, which is the item before it, while the item has not merged: the home waits
+/// for it. No line break ends it.
+pub fn home_waits(item: u64) -> String {
+    let home = item - 1;
+    format!(
+        "#{home} (project script) \"Home\" at level 1, W{home} on deliver, after #{item}: waits at V1 for the items it \
+         depends on to merge: #{item}"
+    )
+}
+
+/// What `list` says of the home of this item, which is the item before it, once the item has merged or been cancelled:
+/// nothing holds the home but the pause it was added with. No line break ends it.
+pub fn home_left(item: u64) -> String {
+    let home = item - 1;
+    format!(
+        "#{home} (project script) \"Home\" at level 1, W{home} on deliver, after #{item}: not started, paused at V1: \
+         {HOME_WHY}"
+    )
+}
+
 /// A script for the trial flow whose rounds and tools take a few milliseconds: the plan's first three rounds are sent
 /// back, so that its run reaches its limit of returns and waits for the owner, the build asks for the CI, and the review
 /// is content at once.
@@ -91,7 +120,8 @@ pub fn run(data: &Path, script: &Path) -> Command {
     run_on(data, &trial(), script, 0)
 }
 
-/// `wf-agents run` on this flow and port, with no word of whether the data directory's store is made.
+/// `wf-agents run` on this flow, the deliver flow and this port, with no word of whether the data directory's store is
+/// made.
 pub fn run_plain_on(data: &Path, flow: &Path, script: &Path, port: u16) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_wf-agents"));
     command
@@ -100,6 +130,8 @@ pub fn run_plain_on(data: &Path, flow: &Path, script: &Path, port: u16) -> Comma
         .arg(data)
         .arg("--flow")
         .arg(flow)
+        .arg("--flow")
+        .arg(deliver())
         .arg("--script")
         .arg(script);
     command.args(["--port", &port.to_string()]);
@@ -187,6 +219,40 @@ impl Engine {
             assert!(start.elapsed() < Duration::from_secs(10), "the engine did not end");
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    /// Adds the home an item is to stand under, a root of the tree of its own that waits for the item, and gives its
+    /// number: the item is added next, `--under` this, so that its number is the home's and one, and so is its work's.
+    pub fn home(&self) -> String {
+        let said = self.says(&[
+            "add",
+            "--title",
+            "Home",
+            "--flow",
+            "deliver",
+            "--project",
+            "script",
+            "--root",
+            "--why",
+            HOME_WHY,
+        ]);
+        let number = said
+            .strip_prefix("Added item #")
+            .and_then(|rest| rest.split_once(' '))
+            .map(|(number, _)| number.to_string());
+        let number = number.unwrap_or_else(|| panic!("the home is added: {said}"));
+        // The owner follows what the command line adds: a home is no item to follow, which a list of what is followed
+        // would give.
+        self.says(&["unfollow", &number, "--why", "A home is no item to follow."]);
+        number
+    }
+
+    /// Adds an item under a home of its own, as the command says, and what the command says of the item.
+    pub fn add(&self, args: &[&str]) -> String {
+        let home = self.home();
+        let mut args = args.to_vec();
+        args.extend(["--under", &home]);
+        self.says(&args)
     }
 
     /// Runs a command against the engine.

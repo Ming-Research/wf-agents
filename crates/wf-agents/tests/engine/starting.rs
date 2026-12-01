@@ -4,7 +4,7 @@ use std::io::{BufRead, Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::PathBuf;
 
-use crate::{Engine, Place, SCRIPT, plain, plain_line, run, run_on, run_plain_on, trial};
+use crate::{Engine, Place, SCRIPT, home_waits, plain, plain_line, run, run_on, run_plain_on, trial};
 
 #[test]
 fn a_script_that_names_what_the_flow_lacks_keeps_the_engine_from_starting() {
@@ -189,7 +189,7 @@ fn a_command_with_no_engine_to_talk_to_says_so() {
 fn started_again_on_a_work_going_on_the_engine_pauses_it_until_the_owner_lets_it_on() {
     let place = Place::new(SCRIPT);
     let engine = Engine::start(&place);
-    engine.says(&[
+    engine.add(&[
         "add",
         "--title",
         "Greet the user",
@@ -200,8 +200,8 @@ fn started_again_on_a_work_going_on_the_engine_pauses_it_until_the_owner_lets_it
         "--write",
         "request=Please.",
     ]);
-    engine.says(&["resume", "1"]);
-    engine.until(&["show", "1"], |line| {
+    engine.says(&["resume", "2"]);
+    engine.until(&["show", "2"], |line| {
         line.starts_with("Now: waits at plan for the owner")
     });
     drop(engine);
@@ -215,8 +215,9 @@ fn started_again_on_a_work_going_on_the_engine_pauses_it_until_the_owner_lets_it
     assert_eq!(
         plain(&engine.says(&["list"])),
         format!(
-            "{held}; 0 of 2 slots taken.\nscript: 1 not ended (1 waiting for the owner).\n#1 (project script) \"Greet the user\" at level 1, W1 on trial: waits at plan for the owner to \
-             answer call 2: its run reached its limit, 2 returns having been sent back\n"
+            "{held}; 0 of 2 slots taken.\nscript: 2 not ended (1 waiting for the owner, 1 waiting for items).\n{}\n#2 (project script) \"Greet the user\" at level 1, W2 on trial: waits at plan for the owner to \
+             answer call 2: its run reached its limit, 2 returns having been sent back\n",
+            home_waits(2)
         )
     );
     // `wait` says first, of what stands, that the engine waits for the owner.
@@ -226,7 +227,7 @@ fn started_again_on_a_work_going_on_the_engine_pauses_it_until_the_owner_lets_it
         "{said}"
     );
     // The answer is taken, and the plan's next round waits for the owner to let the work on.
-    engine.says(&["let-go", "1", "--call", "2"]);
+    engine.says(&["let-go", "2", "--call", "2"]);
     engine.until(&["list"], |line| {
         plain_line(line).contains("paused at plan by the engine.")
     });
@@ -242,7 +243,7 @@ fn started_again_on_a_work_going_on_the_engine_pauses_it_until_the_owner_lets_it
 fn a_second_engine_on_a_data_directory_one_drives_does_not_start() {
     let place = Place::new(SCRIPT);
     let engine = Engine::start(&place);
-    engine.says(&[
+    engine.add(&[
         "add",
         "--title",
         "Greet the user",
@@ -270,7 +271,10 @@ fn a_second_engine_on_a_data_directory_one_drives_does_not_start() {
     // The first goes on as it was.
     assert_eq!(
         plain(&engine.says(&["list"])),
-        "Works go on; 0 of 2 slots taken.\nscript: 1 not ended (1 not started).\n#1 (project script) \"Greet the user\" at level 1, W1 on trial: not started, paused at plan\n"
+        format!(
+            "Works go on; 0 of 2 slots taken.\nscript: 2 not ended (1 waiting for items, 1 not started).\n{}\n#2 (project script) \"Greet the user\" at level 1, W2 on trial: not started, paused at plan\n",
+            home_waits(2)
+        )
     );
 }
 
@@ -482,7 +486,7 @@ fn the_engine_runs_the_flows_the_program_carries_in_the_order_named_and_says_its
     assert_eq!(deliver["cells"], serde_json::json!(["V1"]), "{deliver}");
     // Every flow named runs: an item is added on each.
     for name in &flows {
-        let said = engine.says(&[
+        let said = engine.add(&[
             "add",
             "--title",
             "Try it",

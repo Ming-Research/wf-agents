@@ -12,7 +12,7 @@ use crate::{Engine, Place, SCRIPT};
 fn a_remark_the_engine_does_not_take_is_refused_and_says_why() {
     let place = Place::new(SCRIPT);
     let engine = Engine::start(&place);
-    engine.says(&[
+    engine.add(&[
         "add",
         "--title",
         "Greet the user",
@@ -23,21 +23,21 @@ fn a_remark_the_engine_does_not_take_is_refused_and_says_why() {
         "--write",
         "request=Please.",
     ]);
-    let words = engine.refuses(&["remark", "1", "which", "1", "--text", "Take 1."]);
+    let words = engine.refuses(&["remark", "2", "which", "1", "--text", "Take 1."]);
     assert!(words.contains("The work has no question `which`."), "{words}");
     let words = engine.refuses(&["remark", "9", "which", "1", "--text", "Take 1."]);
     assert!(words.contains("There is no work W9."), "{words}");
     let file = place.dir.path().join("remark.md");
     let path = file.to_str().unwrap();
-    let words = engine.refuses(&["remark", "1", "which", "1", "--file", path]);
+    let words = engine.refuses(&["remark", "2", "which", "1", "--file", path]);
     assert!(words.contains("remark.md: "), "{words}");
     std::fs::write(&file, " \n").unwrap();
-    let words = engine.refuses(&["remark", "1", "which", "1", "--file", path]);
+    let words = engine.refuses(&["remark", "2", "which", "1", "--file", path]);
     assert!(words.contains("A remark says nothing."), "{words}");
     std::fs::write(&file, "建议选 1。\n").unwrap();
-    let words = engine.refuses(&["remark", "1", "which", "1", "--file", path]);
+    let words = engine.refuses(&["remark", "2", "which", "1", "--file", path]);
     assert!(words.contains("The work has no question `which`."), "{words}");
-    let words = engine.refuses(&["remark", "1", "which", "1"]);
+    let words = engine.refuses(&["remark", "2", "which", "1"]);
     assert!(words.contains("--text") || words.contains("--file"), "{words}");
     // Nothing of it stands: no question of the work is there to wait for one.
     let said = engine.says(&["wait", "--for", "0"]);

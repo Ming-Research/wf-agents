@@ -3,7 +3,6 @@
 
 use decide::{Decision, End};
 use service::Act;
-use store::ItemNumber;
 
 use crate::{Fake, On, Real, ended, git_in};
 
@@ -46,7 +45,7 @@ async fn an_item_of_one_project_waits_for_the_item_of_another_it_depends_on() {
     real.add_project("other");
     let first = real.add_made_of(&[]).await;
     real.project = "other".to_string();
-    let second = real.add_made_of(&[ItemNumber(1)]).await;
+    let second = real.add_made_of(&[real.item_of(first)]).await;
     real.act(second, Act::Resume);
     // Let on, it waits for the item of the other project and runs nothing.
     assert!(

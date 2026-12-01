@@ -22,12 +22,13 @@ fn wait_gives_what_stands_then_the_owners_call_once_the_plan_reaches_its_limit_t
     let place = Place::new(SCRIPT);
     let engine = Engine::start(&place);
     let said = engine.says(&["wait", "--for", "0"]);
-    let (lines, _) = split(&said);
+    let (lines, start) = split(&said);
     assert_eq!(
         lines,
         "Nothing stands to be handled; what comes is given as it comes, and what stands every 5m 00s."
     );
-    engine.says(&[
+    // The item stands under a home, #1, so that it is #2: it stands at no root, and `wait` says none.
+    engine.add(&[
         "add",
         "--title",
         "Greet the user",
@@ -38,37 +39,40 @@ fn wait_gives_what_stands_then_the_owners_call_once_the_plan_reaches_its_limit_t
         "--write",
         "request=Greet the user, please.",
     ]);
-    engine.says(&["resume", "1"]);
-    // With no mark, what stands: the item stands at a root and is no deliverable.
+    // With no mark, what stands: the owner paused the item and said no reason.
     let said = engine.says(&["wait"]);
-    let (lines, mark) = split(&said);
+    let (lines, _) = split(&said);
     let mut stands = lines.lines();
     assert_eq!(stands.next(), Some(WHOLE), "{said}");
-    let root = stands.next().unwrap_or_default();
+    let stands: Vec<&str> = stands.collect();
     assert!(
-        root.starts_with(
-            "Item #1 \"Greet the user\", work W1: stands at a root and is no deliverable: no item that has not ended \
-             depends on it, for "
+        stands.iter().any(
+            |line| line.starts_with("Item #2 \"Greet the user\", work W2: the owner paused it ")
+                && line.contains(" ago and said no reason: ")
         ),
         "{said}"
     );
-    assert_eq!(stands.next(), None, "{said}");
+    assert!(
+        !stands.iter().any(|line| line.contains("stand at a root")),
+        "no item stands at a root: {said}"
+    );
+    engine.says(&["resume", "2"]);
     // With no time to wait, it waits from the mark until the plan's run has reached its limit of returns.
-    let said = engine.says(&["wait", "--since", mark]);
+    let said = engine.says(&["wait", "--since", start]);
     let (lines, mark) = split(&said);
     assert!(
-        lines.starts_with("Item #1 \"Greet the user\", work W1: waits for the owner at plan for ")
+        lines.starts_with("Item #2 \"Greet the user\", work W2: waits for the owner at plan for ")
             && lines.ends_with(": The cell's run had 2 returns sent back, its limit."),
         "{said}"
     );
     assert_eq!(lines.lines().count(), 1, "{said}");
     let said = engine.says(&["wait", "--since", mark, "--for", "0"]);
     assert_eq!(split(&said).0, "Nothing new since the mark.", "{said}");
-    engine.says(&["let-go", "1", "--call", "2"]);
+    engine.says(&["let-go", "2", "--call", "2"]);
     let said = engine.says(&["wait", "--since", mark]);
     let (lines, _) = split(&said);
     assert!(
-        lines.starts_with("Item #1 \"Greet the user\", work W1: merged, ") && lines.ends_with(" ago."),
+        lines.starts_with("Item #2 \"Greet the user\", work W2: merged, ") && lines.ends_with(" ago."),
         "{said}"
     );
 }
@@ -80,7 +84,7 @@ fn wait_gives_what_stands_then_the_owners_call_once_the_plan_reaches_its_limit_t
 fn a_pause_that_waits_for_an_item_is_said_with_its_reason_and_wait_says_that_the_item_has_merged() {
     let place = Place::new(SCRIPT);
     let engine = Engine::start(&place);
-    engine.says(&[
+    engine.add(&[
         "add",
         "--title",
         "Greet the user",
@@ -91,7 +95,7 @@ fn a_pause_that_waits_for_an_item_is_said_with_its_reason_and_wait_says_that_the
         "--write",
         "request=Greet the user, please.",
     ]);
-    engine.says(&[
+    engine.add(&[
         "add",
         "--title",
         "Say goodbye",
@@ -104,62 +108,62 @@ fn a_pause_that_waits_for_an_item_is_said_with_its_reason_and_wait_says_that_the
         "--why",
         "After the greeting.",
         "--waits-for",
-        "1",
+        "2",
     ]);
-    let shown = engine.says(&["show", "2"]);
+    let shown = engine.says(&["show", "4"]);
     assert!(
-        shown.contains("paused at plan until #1 merges or is cancelled: After the greeting."),
+        shown.contains("paused at plan until #2 merges or is cancelled: After the greeting."),
         "{shown}"
     );
     let candidates = engine.says(&["candidates"]);
     assert!(
         candidates.contains("1 item could be let on now")
-            && candidates.contains("wf-agents resume 1")
-            && !candidates.contains("wf-agents resume 2")
+            && candidates.contains("wf-agents resume 2")
+            && !candidates.contains("wf-agents resume 4")
             && candidates.contains("1 paused item is not among them: its pause waits for items"),
         "{candidates}"
     );
     assert!(
         engine
-            .refuses(&["pause", "1", "--waits-for", "1"])
-            .contains("A pause cannot wait for item #1 of its own work"),
+            .refuses(&["pause", "2", "--waits-for", "2"])
+            .contains("A pause cannot wait for item #2 of its own work"),
     );
     assert!(
         engine
-            .refuses(&["pause", "2", "--waits-for", "9"])
+            .refuses(&["pause", "4", "--waits-for", "9"])
             .contains("There is no item #9")
     );
 
-    engine.says(&["resume", "1"]);
-    engine.until(&["show", "1"], |line| {
+    engine.says(&["resume", "2"]);
+    engine.until(&["show", "2"], |line| {
         line.starts_with("Now: waits at plan for the owner")
     });
-    engine.says(&["let-go", "1", "--call", "2"]);
+    engine.says(&["let-go", "2", "--call", "2"]);
     let line = engine.until(&["wait", "--for", "0"], |line| {
-        line.starts_with("Item #2 ") && line.contains("its pause waited for")
+        line.starts_with("Item #4 ") && line.contains("its pause waited for")
     });
     assert!(
         line.starts_with(
-            "Item #2 \"Say goodbye\", work W2: its pause waited for #1, which has merged or been cancelled, "
+            "Item #4 \"Say goodbye\", work W4: its pause waited for #2, which has merged or been cancelled, "
         ) && line.ends_with(
-            ": it is paused still, and only `wf-agents resume 2` lets it on; its reason: After the greeting."
+            ": it is paused still, and only `wf-agents resume 4` lets it on; its reason: After the greeting."
         ),
         "{line}"
     );
-    let shown = engine.says(&["show", "2"]);
+    let shown = engine.says(&["show", "4"]);
     assert!(
         shown.contains(
-            "paused at plan, and what it waited for is over: #1 merged or was cancelled: After the greeting."
+            "paused at plan, and what it waited for is over: #2 merged or was cancelled: After the greeting."
         ),
         "{shown}"
     );
     let candidates = engine.says(&["candidates"]);
     assert!(
-        candidates.contains("wf-agents resume 2") && !candidates.contains("paused item"),
+        candidates.contains("wf-agents resume 4") && !candidates.contains("paused item"),
         "{candidates}"
     );
 
-    engine.says(&["resume", "2"]);
+    engine.says(&["resume", "4"]);
     let said = engine.says(&["wait", "--for", "0"]);
     assert!(!said.contains("its pause waited for"), "{said}");
 }

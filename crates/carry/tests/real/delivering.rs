@@ -4,7 +4,7 @@
 
 use decide::{BlockId, Decision, End};
 use service::Act;
-use store::{ItemNumber, WorkNumber};
+use store::WorkNumber;
 use work::Spent;
 
 use crate::{Fake, On, Real, ended, git_in};
@@ -40,8 +40,8 @@ async fn a_deliverable_is_delivered_saying_what_it_was_made_of_touching_nothing_
     let mut real = Real::open(On::Deliver, Fake::default(), None, "true");
     let before = repository(&real);
     let alone = real.add_made_of(&[]).await;
-    let of_one = real.add_made_of(&[ItemNumber(1)]).await;
-    let of_two = real.add_made_of(&[ItemNumber(1), ItemNumber(2)]).await;
+    let of_one = real.add_made_of(&[real.item_of(alone)]).await;
+    let of_two = real.add_made_of(&[real.item_of(alone), real.item_of(of_one)]).await;
     for work in [of_two, of_one, alone] {
         real.act(work, Act::Resume);
     }
@@ -53,10 +53,10 @@ async fn a_deliverable_is_delivered_saying_what_it_was_made_of_touching_nothing_
         assert_eq!(spent, [Spent::NOTHING], "the act took nothing");
     }
     assert_eq!(latest(&real, alone, "delivered"), "Delivered, made of no other item.");
-    assert_eq!(latest(&real, of_one, "delivered"), "Delivered, made of the item #1.");
+    assert_eq!(latest(&real, of_one, "delivered"), "Delivered, made of the item #2.");
     assert_eq!(
         latest(&real, of_two, "delivered"),
-        "Delivered, made of the items #1 and #2."
+        "Delivered, made of the items #2 and #4."
     );
     assert!(real.calls().is_empty(), "an agent ran");
     assert_eq!(repository(&real), before, "the act changed the repository");

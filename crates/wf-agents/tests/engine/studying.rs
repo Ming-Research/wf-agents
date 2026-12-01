@@ -22,7 +22,8 @@ fn defined(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../flow").join(name)
 }
 
-/// `wf-agents run` on the engineer's flow and the study flow, on any free port, making the data directory's store.
+/// `wf-agents run` on the engineer's flow, the study flow and the deliver flow the homes of the items run on, on any free
+/// port, making the data directory's store.
 fn run_both(place: &Place) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_wf-agents"));
     command
@@ -33,6 +34,8 @@ fn run_both(place: &Place) -> Command {
         .arg(defined("engineer"))
         .arg("--flow")
         .arg(defined("study"))
+        .arg("--flow")
+        .arg(defined("deliver"))
         .arg("--script")
         .arg(place.script())
         .args(["--port", "0"]);
@@ -59,34 +62,34 @@ fn a_study_ends_with_its_conclusion_which_the_architect_reads_and_lets_on_the_it
             "background=What is to be studied.",
         ];
         args.extend(after.map(|after| ["--depends-on", after]).into_iter().flatten());
-        engine.says(&args)
+        engine.add(&args)
     };
     add("Study it", "study", None);
-    add("Build on it", "engineer", Some("1"));
-    engine.says(&["resume", "2"]);
+    add("Build on it", "engineer", Some("2"));
+    engine.says(&["resume", "4"]);
     // The item that depends on the study waits for it to have ended, not for the owner.
     let list = plain(&engine.says(&["list"]));
     assert!(
         list.contains(
-            "\n#2 (project script) \"Build on it\" at level 1, W2 on engineer, after #1: waits at S1 for the items it \
-             depends on to merge: #1\n"
+            "\n#4 (project script) \"Build on it\" at level 1, W4 on engineer, after #2: waits at S1 for the items it \
+             depends on to merge: #2\n"
         ),
         "{list}"
     );
 
-    engine.says(&["resume", "1"]);
+    engine.says(&["resume", "2"]);
     engine.until(&["list", "--all"], |line| {
-        plain_line(line) == "#2 (project script) \"Build on it\" at level 1, W2 on engineer, after #1: merged"
+        plain_line(line) == "#4 (project script) \"Build on it\" at level 1, W4 on engineer, after #2: merged"
     });
     let list = plain(&engine.says(&["list", "--all"]));
     assert!(
-        list.contains("#1 (project script) \"Study it\" at level 1, W1 on study: merged\n"),
+        list.contains("#2 (project script) \"Study it\" at level 1, W2 on study: merged\n"),
         "{list}"
     );
     // What the study handed in stays in its item, for whoever splits the work after it.
-    let shown = engine.says(&["show", "1"]);
+    let shown = engine.says(&["show", "2"]);
     assert!(shown.contains("\n  conclusion: 1 version, the latest "), "{shown}");
-    let text = engine.says(&["text", "1", "conclusion"]);
+    let text = engine.says(&["text", "2", "conclusion"]);
     assert!(text.contains("Make two items: the reader, then the writer."), "{text}");
 }
 
@@ -96,7 +99,7 @@ fn a_study_ends_with_its_conclusion_which_the_architect_reads_and_lets_on_the_it
 fn a_clear_with_no_place_clears_all_that_is_new_and_one_up_to_a_place_leaves_what_was_written_after_it() {
     let place = Place::new(SCRIPT);
     let engine = Engine::start_with(run_both(&place));
-    engine.says(&[
+    engine.add(&[
         "add",
         "--title",
         "Study it",
@@ -107,33 +110,33 @@ fn a_clear_with_no_place_clears_all_that_is_new_and_one_up_to_a_place_leaves_wha
         "--write",
         "background=What is to be studied.",
     ]);
-    let new = "\nFollowed: yes, and 1 area is new (clear with `wf-agents clear 1`):\n  section background\n";
-    let shown = engine.says(&["show", "1"]);
+    let new = "\nFollowed: yes, and 1 area is new (clear with `wf-agents clear 2`):\n  section background\n";
+    let shown = engine.says(&["show", "2"]);
     assert!(shown.contains(new), "{shown}");
-    let cleared = engine.says(&["clear", "1"]);
-    let said = "Cleared what was new in work W1 up to place ";
+    let cleared = engine.says(&["clear", "2"]);
+    let said = "Cleared what was new in work W2 up to place ";
     assert!(
         cleared.starts_with(said) && cleared.ends_with(": 1 area was new.\n"),
         "{cleared}"
     );
     let upto = cleared[said.len()..].split(':').next().expect("the place");
     let nothing = "\nFollowed: yes, and nothing is new.\n";
-    assert!(engine.says(&["show", "1"]).contains(nothing));
+    assert!(engine.says(&["show", "2"]).contains(nothing));
     // What is written after the clear is new again, a clear up to the place the first one cleared leaves it so, and a
     // clear with no place clears it.
     engine.says(&[
         "write",
-        "1",
+        "2",
         "background",
         "--text",
         "What is to be studied, said more exactly.",
     ]);
-    let shown = engine.says(&["show", "1"]);
+    let shown = engine.says(&["show", "2"]);
     assert!(shown.contains(new), "{shown}");
-    engine.says(&["clear", "1", "--upto", upto]);
-    let shown = engine.says(&["show", "1"]);
+    engine.says(&["clear", "2", "--upto", upto]);
+    let shown = engine.says(&["show", "2"]);
     assert!(shown.contains(new), "{shown}");
-    let cleared = engine.says(&["clear", "1"]);
+    let cleared = engine.says(&["clear", "2"]);
     assert!(cleared.ends_with(": 1 area was new.\n"), "{cleared}");
-    assert!(engine.says(&["show", "1"]).contains(nothing));
+    assert!(engine.says(&["show", "2"]).contains(nothing));
 }
