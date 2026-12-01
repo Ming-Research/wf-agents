@@ -1231,7 +1231,7 @@ mod tests {
     // What a merge gives its head: the tests and the named checks that passed in the runs of the full workflows of the
     // commit checked and failed in none of them. A test or check that failed in a run is not given, whatever another run
     // of it found; a job that is no named check is not; a named check with no job of its name there is not; a named check
-    // whose job was cancelled, having no conclusion, is not.
+    // whose job was cancelled, having no conclusion, is not; nor is one that passed in a run of another commit of the work.
     #[test]
     fn a_merge_gives_its_head_only_what_passed_in_the_full_workflows_of_the_commit_checked_and_failed_in_none() {
         let block = BlockId(MAIN_BLOCK.to_string());
@@ -1259,18 +1259,28 @@ mod tests {
                 vec![job("typecheck", false, true)],
             ),
         );
+        // The work's full workflows on another commit of it passed `older` and `older_check`: the merge gives what its own
+        // check judged, not what the work found on any commit.
+        push(
+            &mut fixer,
+            32,
+            with_jobs(
+                reading("run/1/round/1", Source::Full, "OLDER", &[("older", true)]),
+                vec![job("older_check", true, true)],
+            ),
+        );
         let known = known_of_project(&[member(1, &found, &block, false), member(2, &fixer, &block, true)]);
         assert_eq!(known.len(), 1, "one head has a reading: {known:?}");
         assert_eq!(known[0].head, "M");
         assert_eq!(
             known[0].tests,
             BTreeMap::from([("slow".to_string(), true), ("t".to_string(), true)]),
-            "`flaky` failed in a run of the commit checked"
+            "`flaky` failed in a run of the commit checked, and `older` passed in a run of another commit"
         );
         assert_eq!(
             known[0].checks,
             BTreeMap::from([("lint".to_string(), true)]),
-            "`page` is no named check, `build` was cancelled, and `format` and `typecheck` failed in a run"
+            "`page` is no named check, `build` was cancelled, `format` and `typecheck` failed in a run, and `older_check` passed in a run of another commit"
         );
     }
 
