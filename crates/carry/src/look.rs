@@ -388,6 +388,68 @@ mod tests {
         );
     }
 
+    // With no account in use the agents' check says so, and no request is made: the program's directory of settings is
+    // copied for it and the program is run in the copy, so that the data directory is left as it was. Fails where
+    // something is made or changed in the data directory, where the copy is not made, or where a look with no account is
+    // said as found.
+    #[tokio::test]
+    async fn with_no_account_in_use_the_agents_check_says_so_and_the_data_directory_is_left_as_it_was() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let data = dir.path().join("data");
+        let profile = crate::account::profile(&data);
+        std::fs::create_dir_all(&profile).unwrap();
+        std::fs::write(profile.join("settings.json"), "{}").unwrap();
+        std::fs::write(
+            data.join(session::INSTALLATION),
+            "6a1f3c2e-8d4b-4e7a-9c5f-2b8e1d0a7f43\n",
+        )
+        .unwrap();
+        let programs = Registry::new(vec![Arc::new(claude::Claude)], "claude").expect("one program");
+        let settings = Settings::read(include_str!("../install.sample.toml"), &programs).expect("the sample reads");
+        let beside = flow::agents::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow"))
+            .expect("what is beside the flows");
+        let listing = |dir: &Path| -> Vec<(String, u64)> {
+            let mut files: Vec<(String, u64)> = walk(dir);
+            files.sort();
+            files
+        };
+        let before = listing(&data);
+        let temp = tempfile::tempdir().expect("a directory");
+        let looked = look(&settings, &programs, &data, &beside, &[], None, temp.path()).await;
+        assert_eq!(listing(&data), before, "the look changed the data directory");
+        assert_eq!(looked.faults.len(), 1, "{:?}", looked.faults);
+        assert!(
+            looked.faults[0].starts_with("agents: under no account: "),
+            "{:?}",
+            looked.faults
+        );
+        assert_eq!(
+            looked.found,
+            ["agents: the program ran with its directory of settings as it is in the data directory, 1 files of it"]
+        );
+        assert_eq!(
+            std::fs::read_to_string(temp.path().join("profile/settings.json")).unwrap(),
+            "{}"
+        );
+    }
+
+    /// Every file under `dir`, by its path from `dir` with its size.
+    fn walk(dir: &Path) -> Vec<(String, u64)> {
+        let mut files = Vec::new();
+        let mut open = vec![dir.to_path_buf()];
+        while let Some(at) = open.pop() {
+            for entry in std::fs::read_dir(&at).unwrap() {
+                let path = entry.unwrap().path();
+                let meta = std::fs::metadata(&path).unwrap();
+                if meta.is_dir() {
+                    open.push(path.clone());
+                }
+                files.push((path.strip_prefix(dir).unwrap().display().to_string(), meta.len()));
+            }
+        }
+        files
+    }
+
     // The program's directory is copied for the short request, files only and none of what is in a directory of it, so
     // that what the program writes there is not written in the data directory's; and a directory that is not there is
     // copied as none.

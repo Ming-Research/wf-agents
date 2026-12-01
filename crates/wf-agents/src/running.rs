@@ -1238,6 +1238,44 @@ mod tests {
         assert!(checked.found.is_empty());
     }
 
+    // The App's private key that cannot be read keeps the engine from starting, and is said once, in the words of the one
+    // function that says it, by the read the start goes by and by the check. Fails where either does not say it, says it
+    // twice, or says it in other words.
+    #[test]
+    fn a_private_key_that_cannot_be_read_is_said_once_by_the_read_of_the_start_and_by_the_check() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let key = dir.path().join("none.pem");
+        let (file, data) = installation(dir.path(), |text| {
+            format!(
+                "{text}\n[projects.example.github]\nrepository = \"owner/example\"\n\n[github_app]\napp_id = 1\n\
+                 installation_id = 2\nprivate_key = \"{}\"\n",
+                key.display()
+            )
+        });
+        let said = carry::settings::GitHubApp {
+            app_id: 1,
+            installation_id: 2,
+            private_key: key.clone(),
+        }
+        .key_fault()
+        .expect("a key that is not there is a fault");
+        let dirs = vec![flows().join("engineer")];
+        let read = read(&dirs, &With::Settings(file.clone()), &data);
+        assert_eq!(
+            read.faults.iter().filter(|fault| **fault == said).count(),
+            1,
+            "{:?}",
+            read.faults
+        );
+        let checked = checking(&data, &Flows::Directories(dirs), &file, None);
+        assert_eq!(
+            checked.wrong.iter().filter(|fault| **fault == said).count(),
+            1,
+            "{:?}",
+            checked.wrong
+        );
+    }
+
     // A directory that is none, and a flow the program does not carry, are said and stop the check before anything is
     // made. Fails where either is passed, or where something is made for them.
     #[test]
