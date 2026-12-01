@@ -1641,8 +1641,11 @@ impl<'a> Walk<'a> {
             let runs = (finished.iter().rev())
                 .take_while(|(_, r)| asks_only(self.records, r))
                 .count();
-            let allowed = calls_line(self.records, &cell.id).map_or(cell.calls, |line| line.allowed);
-            if runs >= allowed as usize {
+            // The flow's limit is the number of such runs at which the cell stops. A line is the most such runs in a
+            // row that its history holds as usual, so the cell stops at the first run past it, and a row as long as
+            // the line is let end.
+            let stops_at = calls_line(self.records, &cell.id).map_or(cell.calls, |line| line.allowed + 1);
+            if runs >= stops_at as usize {
                 return Some(Waited::Calls { runs: runs as u32 });
             }
         }

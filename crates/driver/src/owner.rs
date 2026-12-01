@@ -248,15 +248,20 @@ fn at_cell(
         }
         Waited::Calls { runs } => {
             let runs = runs.to_string();
-            let (text, samples) = match decide::calls_line(records, at) {
-                Some(line) if line.whole_flow => (&words.calls_flow, line.samples),
-                Some(line) => (&words.calls_own, line.samples),
-                None => (&words.calls, 0),
+            let (text, samples, allowed) = match decide::calls_line(records, at) {
+                Some(line) if line.whole_flow => (&words.calls_flow, line.samples, line.allowed),
+                Some(line) => (&words.calls_own, line.samples, line.allowed),
+                None => (&words.calls, 0, 0),
             };
-            let samples = samples.to_string();
+            let (samples, allowed) = (samples.to_string(), allowed.to_string());
             let why = fill(
                 text,
-                &[("cell", cell), ("runs", runs.as_str()), ("samples", samples.as_str())],
+                &[
+                    ("cell", cell),
+                    ("runs", runs.as_str()),
+                    ("samples", samples.as_str()),
+                    ("allowed", allowed.as_str()),
+                ],
             );
             push(waits, LIMIT.to_string(), why, Ends::LetGo { cell: at.clone() });
         }
@@ -706,13 +711,13 @@ mod tests {
         let wait = at("write", vec![Waited::Calls { runs: 5 }]);
         assert_eq!(
             of(&kept_with(false), &wait)[0].why,
-            "The cell ran 5 times in a row asking for calls and dealing with nothing, which is its limit: the most \
-             that the line of its own 30 such rows of runs allows."
+            "The cell ran 5 times in a row asking for calls and dealing with nothing, which is past its limit: the \
+             line of its own 30 such rows of runs allows 5 at most."
         );
         assert_eq!(
             of(&kept_with(true), &wait)[0].why,
-            "The cell ran 5 times in a row asking for calls and dealing with nothing, which is its limit: the most \
-             that the line of 30 such rows of runs of every cell of the flow allows, the cell's own being too few."
+            "The cell ran 5 times in a row asking for calls and dealing with nothing, which is past its limit: the \
+             line of 30 such rows of runs of every cell of the flow allows 5 at most, the cell's own being too few."
         );
     }
 

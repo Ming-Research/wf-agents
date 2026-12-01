@@ -163,10 +163,10 @@ CREATE TABLE rounds (
 );
 
 -- The round of a run that was under way ended. `calls_allowed` is the line the history of the run's cell gave, as the
--- round ended, for the most runs in a row of the cell that may each ask for calls and deal with nothing, at least one;
--- `calls_samples` is how many such rows of runs gave it, and `calls_whole_flow` is 1 where they are those of every cell
--- of the flow and 0 where they are the cell's own. All three are null where the history gave no line, and the flow's
--- limit of calls stands.
+-- round ended, for the most runs in a row of the cell, each asking for calls and dealing with nothing, that are usual,
+-- at least one: the cell waits for the owner at the first run past it. `calls_samples` is how many such rows of runs
+-- gave it, and `calls_whole_flow` is 1 where they are those of every cell of the flow and 0 where they are the cell's
+-- own. All three are null where the history gave no line, and the flow's limit of calls stands.
 CREATE TABLE returned (
     work INTEGER NOT NULL,
     at INTEGER NOT NULL,

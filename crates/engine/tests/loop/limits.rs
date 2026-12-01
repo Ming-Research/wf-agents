@@ -92,11 +92,19 @@ fn the_line_a_return_came_with_is_kept_with_it_and_stands_in_place_of_the_flows_
     came.calls_line = Some(line);
     let calls = calls_of(&w.returns(write, came));
     assert_eq!(w.work.records.returned.last().map(|r| r.calls_line), Some(Some(line)));
-    // The flow lets a cell be entered again for results after up to three runs that only asked; the line allows one.
+    // A row of one run is as long as the line, which is usual: the cell is entered for the results.
+    let effects = w.done(calls[0].0);
+    let (write, cell, _, given) = round(&effects);
+    assert_eq!((cell.as_str(), given), ("write", Given::Results(vec![calls[0].0])));
+    // The flow lets a cell be entered again for results after up to three runs that only asked; a second run that
+    // asks is past the line of one.
+    let mut came = Came::asks(vec![tool("a")]);
+    came.calls_line = Some(line);
+    let calls = calls_of(&w.returns(write, came));
     assert!(w.done(calls[0].0).is_empty(), "the cell is not entered for the results");
     let waits = decide::Decision::Wait {
         at: "write".into(),
-        on: vec![decide::Waited::Calls { runs: 1 }],
+        on: vec![decide::Waited::Calls { runs: 2 }],
     };
     assert_eq!(w.decision(), waits);
 }

@@ -272,7 +272,8 @@ pub struct Cell {
     pub limit: u32,
     /// How many of the cell's runs in a row may each ask for calls and deal with nothing, before the work waits for the
     /// owner instead of entering the cell again for their results, where the history gave the cell's latest round no
-    /// line of its own ([`crate::records::CallsLine`]). A definition gives at least one.
+    /// line ([`crate::records::CallsLine`]); a line stops the cell past the runs it allows, not at them. A definition
+    /// gives at least one.
     pub calls: u32,
     /// Whether each round of the cell takes one of the slots, which bound how many such rounds go on at once: an
     /// agent's rounds do, and the engine's own acts do not.

@@ -107,17 +107,21 @@ fn the_line_the_history_gave_the_cells_latest_run_is_its_limit_of_calls_in_place
     w.person_writes("brief");
     w.start("research");
     let first_call = w.asks("research", None);
-    w.gives_line(2, false);
+    w.gives_line(1, false);
     w.done(first_call);
     assert!(
         matches!(w.decide(), Decision::Run { cell, .. } if cell.as_str() == "research"),
-        "one run is under the line of two, though the flow's limit is one"
+        "a row of one run is as long as the line of one, which is usual, though the flow's limit is one"
     );
     w.start("research");
     let second_call = w.asks("research", None);
-    w.gives_line(2, false);
+    w.gives_line(1, false);
     w.done(second_call);
-    assert_eq!(w.decide(), wait("research", vec![Waited::Calls { runs: 2 }]));
+    assert_eq!(
+        w.decide(),
+        wait("research", vec![Waited::Calls { runs: 2 }]),
+        "a row of two runs is past the line of one"
+    );
 }
 
 #[test]

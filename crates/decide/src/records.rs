@@ -310,8 +310,9 @@ pub struct Returned {
 /// the flow where the cell's own is too short, gives it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CallsLine {
-    /// The most such runs in a row the cell may have: the whole number the line reaches. The next entering of the cell
-    /// for the results of its calls waits for the owner.
+    /// The most such runs in a row that the history holds as usual: the whole number the line reaches, at least one.
+    /// A row as long as that is let end; the entering of the cell for the results of the call of the run past it waits
+    /// for the owner.
     pub allowed: u32,
     /// How many runs in a row of this kind the history that gave it has, each the length of one such row.
     pub samples: u32,
