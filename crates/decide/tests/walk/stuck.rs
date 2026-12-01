@@ -106,6 +106,16 @@ fn a_plan_that_has_a_version_already_is_no_block_the_return_lacks() {
 }
 
 #[test]
+fn a_block_written_holding_nothing_is_a_block_the_return_lacks() {
+    let mut w = research_to_merge(the_research());
+    w.run("research", &[("deep", Value("no")), ("plan", Nothing)]);
+    w.person_writes("background");
+    // The plan has a version, which holds nothing: the implementation is not run by it, and a version that holds
+    // something would run it.
+    assert_eq!(stuck_after(&mut w, &[("deep", Value("no"))]), ["plan".into()]);
+}
+
+#[test]
 fn a_stall_no_block_of_the_cell_would_end_is_the_flows_and_names_nothing() {
     let mut w = research_to_merge(cell("research", &["background"], &["deep"]));
     assert!(stuck_after(&mut w, &[("deep", Value("no"))]).is_empty());

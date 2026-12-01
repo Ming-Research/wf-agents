@@ -413,9 +413,10 @@ pub fn decide_in(flow: &Flow, records: &Records, room: Room) -> Decision {
 /// The blocks of the run's cell that would let the work go on, where it could not go on with the run finished as it is
 /// given: it deals with these blocks and writes these. The walk is taken on the records with that finish added, and where
 /// it leaves the work waiting for what cells write (`leaves_to_cells`), each block the cell may write that is none of the
-/// cell's dialogues, none that runs the cell itself, not written by this finish and with no version yet is tried: written
-/// in turn alone, and, of a choice, with each of its values in turn. Those after which the work is no longer so held
-/// are the answer, any one of which will do. Where none does alone, because the work needs several of them, the blocks
+/// cell's dialogues, none that runs the cell itself, not written by this finish and with no version that holds something
+/// is tried: written in turn alone, and, of a choice, with each of its values in turn. Those after which the work is no
+/// longer so held are the answer, any one of which will do. Where none does alone, because the work needs several of
+/// them, the blocks
 /// that are no choice are written all at once, and, where the work then goes on, each is taken away in the order the
 /// cell lists them and kept away where the work still goes on: what is left is the answer, all of which are needed.
 /// None where the work is not held so, or where no block of the cell would let it go on: that stall is the flow's,
@@ -464,7 +465,7 @@ pub fn stuck_blocks(
     let candidates: Vec<&BlockId> = (cell.outputs.iter())
         .filter(|block| !dialogues.contains(block) && !cell.runs_on.contains(*block))
         .filter(|block| !writes.iter().any(|w| &w.block == *block))
-        .filter(|block| records.next_number([*block]) == 1)
+        .filter(|block| !ever_held_something(records, block))
         .collect();
     // A block lets the work go on alone where some value of it does, a block that is no choice having none to give.
     let lets_go = |block: &BlockId| -> bool {
@@ -497,6 +498,12 @@ pub fn stuck_blocks(
         }
     }
     needed.into_iter().map(|(block, _)| block.clone()).collect()
+}
+
+/// Whether some version of the block holds something: one that holds nothing is a block the work has not been given.
+fn ever_held_something(records: &Records, block: &BlockId) -> bool {
+    (records.written.iter().any(|w| &w.block == block && !w.empty))
+        || (records.finished.iter()).any(|f| f.writes.iter().any(|w| &w.block == block && !w.empty))
 }
 
 /// Whether the work, as this decides, goes no further for want of what cells write: it is stalled with cells to blame,

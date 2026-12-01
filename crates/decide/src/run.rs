@@ -568,8 +568,8 @@ pub enum Unmet {
     Unanswered { block: BlockId },
     /// The return meets everything else the flow requires, and with it taken the work could not go on: nothing would
     /// run to give what a cell after the work's place needs, as the walk reads the records with the return taken
-    /// ([`crate::walk::stuck_blocks`]). These blocks, which the cell may write, have no version yet: a version of any
-    /// one of them would let the work go on, or, where none alone would, all of them are needed together.
+    /// ([`crate::walk::stuck_blocks`]). These blocks, which the cell may write, have no version that holds something: a
+    /// version of any one of them would let the work go on, or, where none alone would, all of them are needed together.
     WouldStall { blocks: Vec<BlockId> },
 }
 

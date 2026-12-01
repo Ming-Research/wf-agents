@@ -1702,7 +1702,7 @@ fn a_research_that_says_no_deeper_look_and_hands_in_no_plan_is_sent_back_naming_
         "nothing of the sent-back return was taken"
     );
     let entered = sim.enter(&again, sim.begins(&again));
-    let said = "none of these blocks has a version yet: `plan_owner`, `plan_agent`, `acceptance`.";
+    let said = "none of these blocks holds anything yet: `plan_owner`, `plan_agent`, `acceptance`.";
     assert!(
         entered.text.contains(said),
         "{}",
