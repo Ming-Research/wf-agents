@@ -871,11 +871,16 @@ async fn until_moving(clock: &service::ManualClock, what: &str, mut held: impl F
 }
 
 /// [`passed_and_looked_again`] for a host that waits on a clock the test moves: once the host is parked on it, the clock
-/// moves on by `time`, and the host looks at the runs again with the time passed.
+/// moves on to the end of each wait the host is parked in, one after the other, until `time` has passed, so that the host
+/// looks at the runs at each of its own steps as it would in that time, and then until it looks at them once more.
 async fn passed_and_looked_again_on(clock: &service::ManualClock, hub: &Hub, time: Duration) {
     clock.parked().await;
+    let end = clock.now().expect("the clock reads").plus(time);
+    until_moving(clock, "the time passing", || {
+        clock.now().expect("the clock reads") >= end
+    })
+    .await;
     let seen = hub.github().looked().len();
-    clock.advance(time);
     until_moving(clock, "a look at the runs after the time passed", || {
         hub.github().looked().len() > seen
     })
