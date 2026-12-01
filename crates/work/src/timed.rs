@@ -54,8 +54,13 @@ pub struct Job {
 pub struct Test {
     pub unit: String,
     pub name: String,
+    /// Whether the run's results say it passed, as they say it and for no other reason.
     pub passed: bool,
     pub millis: u64,
+    /// Whether the check before a merge judged it, a test new to the project, to have taken longer than the project's
+    /// limit for one test in this run; false for every test it did not judge, and for a reading kept before it did.
+    #[serde(default)]
+    pub over_line: bool,
 }
 
 /// A call of `run_tests` that the budget of the project's fast workflow kept tests of from running to their end: the
@@ -124,6 +129,11 @@ pub struct Reading {
     /// The workflow the run is of, by the name of its file as the project's declaration gives it; empty for a host's
     /// own command, which is no workflow's run.
     pub workflow: String,
+    /// Which run again of the commit this is: none for the run the check or the call first asked for, and one more for
+    /// each run it asks for again of the same tests on the same commit, so that each is a run of its own. Kept as zero
+    /// for a reading kept before it was.
+    #[serde(default)]
+    pub again: u32,
     pub jobs: Vec<Job>,
     pub tests: Vec<Test>,
 }
@@ -150,12 +160,13 @@ impl Reading {
     }
 
     /// Whether this is the same run as that other: the same asking of the same source on the same commit, of the same
-    /// workflow.
+    /// workflow, run again the same number of times.
     pub fn same_run(&self, other: &Reading) -> bool {
         self.asking == other.asking
             && self.source == other.source
             && self.commit == other.commit
             && self.workflow == other.workflow
+            && self.again == other.again
     }
 }
 
@@ -184,12 +195,14 @@ mod tests {
             name: name.to_string(),
             passed: true,
             millis,
+            over_line: false,
         };
         let reading = Reading {
             asking: "call/1".to_string(),
             source: Source::Fast,
             commit: "c".to_string(),
             workflow: "w.yml".to_string(),
+            again: 0,
             jobs: vec![
                 Job {
                     name: "b".to_string(),
@@ -230,11 +243,30 @@ mod tests {
             source: Source::Full,
             commit: "c".to_string(),
             workflow: workflow.to_string(),
+            again: 0,
             jobs: Vec::new(),
             tests: Vec::new(),
         };
         assert!(run("ci.yml").same_run(&run("ci.yml")));
         assert!(!run("ci.yml").same_run(&run("other.yml")));
+    }
+
+    // The check runs the same tests on the same commit again, each time as a run of its own: the first and the second
+    // run again of one asking are two runs, and only the same one read again is the same run.
+    #[test]
+    fn a_run_again_of_the_same_asking_on_the_same_commit_is_a_run_of_its_own() {
+        let run = |again: u32| Reading {
+            asking: "run/1/round/1".to_string(),
+            source: Source::Fast,
+            commit: "c".to_string(),
+            workflow: "fast.yml".to_string(),
+            again,
+            jobs: Vec::new(),
+            tests: Vec::new(),
+        };
+        assert!(run(1).same_run(&run(1)));
+        assert!(!run(0).same_run(&run(1)));
+        assert!(!run(1).same_run(&run(2)));
     }
 
     // A time is read to the millisecond, and one that is no time is refused rather than read as nothing.

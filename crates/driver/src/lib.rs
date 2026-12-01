@@ -512,6 +512,8 @@ struct Checks {
     /// Each work of the project that merged, with its revision as it was then ([`Held::revision`]).
     of: Vec<(WorkNumber, u64)>,
     history: Arc<Vec<timed::Merge>>,
+    /// Every test any of them has, by its unit and its name: the tests that are not new to the project.
+    names: Arc<BTreeSet<timed::Key>>,
     /// What they say ([`timed::tested`]), with how many values a history was judged from at least.
     tested: Option<(usize, timed::Tested)>,
 }
@@ -1667,8 +1669,10 @@ impl Driver {
                 CHECKS_WORKED_OUT.with(|worked_out| worked_out.set(worked_out.get() + 1));
                 let merged =
                     (of.iter()).filter_map(|(number, _)| self.works.get(number).map(|held| (*number, &held.work)));
+                let history = timed::history(merged);
                 *kept = Checks {
-                    history: Arc::new(timed::history(merged)),
+                    names: Arc::new(timed::known_tests(&history)),
+                    history: Arc::new(history),
                     of,
                     tested: None,
                 };
@@ -2464,6 +2468,16 @@ impl Driver {
     pub fn test_time(&self, work: WorkNumber) -> Option<f64> {
         let held = self.works.get(&work)?;
         timed::test_time(&self.merged_checks(held.item.project.as_deref()), self.samples())
+    }
+
+    /// The tests the merged checks of the work's project have, by their unit and their name ([`timed::known_tests`]):
+    /// those the check before the work's merge does not take for new. Empty where the work is not held, and where the
+    /// project has no merged check, which takes every test for new.
+    pub fn merged_tests(&self, work: WorkNumber) -> Arc<BTreeSet<timed::Key>> {
+        let Some(held) = self.works.get(&work) else {
+            return Arc::default();
+        };
+        self.checks(held.item.project.as_deref()).names.clone()
     }
 
     /// The median of each test's times in the earlier fast runs of the work's project, every work of it counted, by the
@@ -4428,12 +4442,14 @@ mod tests {
             source,
             commit: "c0ffee".to_string(),
             workflow: "ci.yml".to_string(),
+            again: 0,
             jobs: Vec::new(),
             tests: vec![work::timed::Test {
                 unit: "unit".to_string(),
                 name: "a".to_string(),
                 passed: true,
                 millis: 100 + work.0,
+                over_line: false,
             }],
         };
         Event::Timed { reading }
@@ -4540,6 +4556,28 @@ mod tests {
             (0, 1),
             "the project's checks are worked out once after a work of it merged"
         );
+    }
+
+    // The check before a merge takes a test for new that no merged check of the work's project has: what the driver
+    // gives is the tests of the merged checks alone, none before a work of the project merged, and none for a work it
+    // does not hold.
+    #[test]
+    fn the_tests_a_work_is_judged_new_by_are_those_of_its_projects_merged_checks_alone() {
+        let dir = tempfile::tempdir().expect("a directory for the store");
+        let store = Store::open(dir.path().join("store.db")).expect("the store opens");
+        let mut now = Time(1_800_000_000_000);
+        let (mut driver, _) =
+            Driver::open(Box::new(store), vec![flow()], 10, None, None, now).expect("the driver opens");
+        let first = written(&mut driver, &mut now);
+        let going = written(&mut driver, &mut now);
+        assert!(
+            driver.merged_tests(going).is_empty(),
+            "a check that has not merged is no merged check"
+        );
+        hands_in(&mut driver, &mut now, first, "merged");
+        let known: Vec<(String, String)> = driver.merged_tests(going).iter().cloned().collect();
+        assert_eq!(known, [("unit".to_string(), "a".to_string())]);
+        assert!(driver.merged_tests(WorkNumber(999)).is_empty(), "no such work");
     }
 
     /// A writer that waits for the items its item depends on, and a merge.

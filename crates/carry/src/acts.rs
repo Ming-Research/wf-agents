@@ -238,7 +238,9 @@ impl<H: Host> Rounds for Acts<H> {
         let Some(stop) = self.inner.held.hold(key, reply) else {
             return;
         };
-        let mut stop = stop.saying(saying).hosting(hosting).test_time(round.lines.test_time);
+        let mut stop = (stop.saying(saying).hosting(hosting))
+            .test_time(round.lines.test_time)
+            .known_tests(round.known_tests.clone());
         let inner = self.inner.clone();
         tokio::spawn(async move {
             let done = inner.act(&round, &teller, &mut stop).await;
@@ -2883,6 +2885,7 @@ mod tests {
             source: work::Source::Command,
             commit,
             workflow: String::new(),
+            again: 0,
             jobs: Vec::new(),
             tests: Vec::new(),
         };

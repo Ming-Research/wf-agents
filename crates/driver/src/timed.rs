@@ -13,7 +13,11 @@
 //!   ([`growth`]). The comparison is a sign test: the latest values above the earlier median must be as many as, with
 //!   no step, they would be by chance less than one time in a thousand.
 //! - What the work's own runs say of the tests it added, for the work's reviewers: the facts of the datum `test_times`
-//!   ([`facts`], [`render`]). The engine judges no new test's time; the reviewer does, with these.
+//!   ([`facts`], [`render`]). A new test that takes longer than the project's limit for one test is judged by the check
+//!   before the merge, which runs it again before it fails the work (decision
+//!   `a-new-test-over-the-line-in-three-readings-fails-the-merge-check`); how it compares with the rest, and the
+//!   times of those that took less, are for the reviewer, with these.
+//! - Which tests are new to the project: those no merged check has, by unit and name ([`known_tests`]).
 //! - What each call of `run_tests` asked for and gave, for the work's test review: the datum `test_runs`, one version to
 //!   a call ([`runs`]). The engine reads nothing of a result.
 //! - What each test takes in a fast run: the median of its times in the project's earlier fast runs, by which a request
@@ -385,6 +389,13 @@ pub fn test_time(history: &[Merge], samples: usize) -> Option<f64> {
     line(&values).filter(|line| *line > 0.0)
 }
 
+/// Every test the merged checks have, by its unit and its name: a test of a check before a merge that is not among them
+/// is new to the project, whether it was added, renamed or moved to another unit. A test of a merged check that failed
+/// is not in it, since a merged check holds the tests that passed.
+pub fn known_tests(history: &[Merge]) -> BTreeSet<Key> {
+    history.iter().flat_map(|merge| merge.tests.keys().cloned()).collect()
+}
+
 /// The median of the times of each test the fast runs read gave a time for, in milliseconds, by its name, which is the
 /// name a request of `run_tests` asks for it by: where a run gave a time for several tests of the name, in units of
 /// their own, their times together are what the name took in that run. A test the budget stopped counts with the time
@@ -475,7 +486,7 @@ pub fn facts(work: &Work, history: &[Merge], samples: usize) -> Facts {
     } else {
         Vec::new()
     };
-    let known: BTreeSet<&Key> = history.iter().flat_map(|m| m.tests.keys()).collect();
+    let known = known_tests(history);
     let mut new = Vec::new();
     let mut slowed = Vec::new();
     for (key, millis) in &readings {
@@ -800,6 +811,7 @@ mod tests {
                 source,
                 commit: "c".to_string(),
                 workflow: "w.yml".to_string(),
+                again: 0,
                 jobs: vec![Job {
                     name: "test".to_string(),
                     millis: 1,
@@ -811,6 +823,7 @@ mod tests {
                         name: n.to_string(),
                         passed: true,
                         millis: *m,
+                        over_line: false,
                     })
                     .collect(),
             },
@@ -835,6 +848,7 @@ mod tests {
                 source,
                 commit: commit.to_string(),
                 workflow: workflow.to_string(),
+                again: 0,
                 jobs: (jobs.iter())
                     .map(|(name, millis)| Job {
                         name: name.to_string(),
@@ -848,6 +862,7 @@ mod tests {
                         name: name.to_string(),
                         passed: *passed,
                         millis: *millis,
+                        over_line: false,
                     })
                     .collect(),
             },
@@ -934,6 +949,22 @@ mod tests {
                 })
                 .collect(),
         )
+    }
+
+    // A test no merged check has, by unit and name, is new: one added, one renamed and one moved to another unit.
+    #[test]
+    fn the_tests_the_merged_checks_have_are_every_passed_test_of_every_one_by_unit_and_name() {
+        let history = [
+            merge(1, &[("a", 5), ("b", 6)], &[]),
+            merge(2, &[("b", 7), ("c", 8)], &[]),
+        ];
+        let named = |name: &str| ("unit".to_string(), name.to_string());
+        let moved = ("other".to_string(), "a".to_string());
+        let known = known_tests(&history);
+        assert_eq!(known, BTreeSet::from([named("a"), named("b"), named("c")]));
+        assert!(!known.contains(&named("d")), "a test added is new");
+        assert!(!known.contains(&moved), "a test moved to another unit is new");
+        assert!(known_tests(&[]).is_empty(), "no merged check, no test known");
     }
 
     // A host that gives no time says so, and a work whose runs reported no test says that; neither reads as no new test.
@@ -1051,6 +1082,7 @@ mod tests {
             name: "both".to_string(),
             passed: false,
             millis: 6,
+            over_line: false,
         });
         let timed = [
             reading(Source::Fast, &[("a", 10), ("b", 10)]),

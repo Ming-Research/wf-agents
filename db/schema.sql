@@ -749,7 +749,10 @@ CREATE TABLE test_names (
 -- `full` (the full workflows) or `command` (a host's run of the project's check command, which has no job and no
 -- test), `commit_id` is the commit it ran on, and `workflow` is the workflow it is a run of, by the name of its file
 -- (empty for a host's command). The same asking of the same source on the same commit and workflow is kept once; the
--- check before a merge asks for each of the project's full workflows under one asking, so it has a run for each.
+-- check before a merge asks for each of the project's full workflows under one asking, so it has a run for each. The
+-- check asks for the same tests of one commit again where a test it is judging for its time took longer than the project's
+-- limit, and each such run is told from the one before it by `again`: none for the run first asked for, and one more for
+-- each run again, so that the same asking, source, commit, workflow and `again` is kept once.
 CREATE TABLE timed (
     work INTEGER NOT NULL REFERENCES works (number),
     at INTEGER NOT NULL,
@@ -757,6 +760,7 @@ CREATE TABLE timed (
     source TEXT NOT NULL,
     commit_id TEXT NOT NULL,
     workflow TEXT NOT NULL,
+    again INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (work, at)
 );
 
@@ -773,14 +777,17 @@ CREATE TABLE timed_jobs (
     FOREIGN KEY (work, at) REFERENCES timed (work, at)
 );
 
--- How long each test of a run kept in `timed` took, in milliseconds, as the run's results give it, and whether it
--- passed. A test the run did not run is not here.
+-- How long each test of a run kept in `timed` took, in milliseconds, as the run's results give it, and whether they say
+-- it passed. `over_line` is 1 where the check before a merge judged the test, one new to the project, to have taken
+-- longer than the project's limit for one test in this run, and 0 for every test it did not judge. A test the run did
+-- not run is not here.
 CREATE TABLE timed_tests (
     work INTEGER NOT NULL,
     at INTEGER NOT NULL,
     test INTEGER NOT NULL REFERENCES test_names (test),
     passed INTEGER NOT NULL,
     millis INTEGER NOT NULL,
+    over_line INTEGER NOT NULL DEFAULT 0 CHECK (over_line IN (0, 1)),
     PRIMARY KEY (work, at, test),
     FOREIGN KEY (work, at) REFERENCES timed (work, at)
 );

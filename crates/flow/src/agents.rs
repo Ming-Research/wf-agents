@@ -1897,6 +1897,9 @@ pub struct ResultWords {
     /// time of a job is said the same way.
     pub test: String,
     pub time: String,
+    /// The time of a test that passed and took longer than the limit the project declares for one test (`test_too_long`
+    /// of `[ci]`): `{time}` as `time` has it, and `{line}` that limit in seconds. Said instead of `time`, and only then.
+    pub time_over: String,
     pub passed: String,
     pub failed: String,
     pub skipped: String,
@@ -2564,6 +2567,18 @@ pub struct Check {
     pub on_main_too: String,
     pub test_named: String,
     pub tests_between: String,
+    /// A test new to the project that took longer than the limit the project declares for one test (`test_too_long` of
+    /// `[ci]`) in the full workflows and in both runs again, which fails the commit: `{test}` its name, `{times}` what it
+    /// took in the three runs, in seconds, joined by commas, and `{line}` the limit in seconds.
+    pub too_slow: String,
+    /// The tests that are too slow, as `only_here` and `on_main_too` say the tests that failed again: those that took
+    /// longer than the limit on the commit and not on the head of main, and those that took longer there as well;
+    /// `{main}`, `{head}` and `{tests}` as they have them.
+    pub slow_only_here: String,
+    pub slow_on_main_too: String,
+    /// A test new to the project that took longer than that limit in the full workflows, which is not judged yet because
+    /// the commit failed before it was run again: `{test}`, `{time}` what it took, in seconds, and `{line}`.
+    pub unconfirmed: String,
     pub values: CheckValues,
     pub found: Found,
     pub refused: CheckRefused,

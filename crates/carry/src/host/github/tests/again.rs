@@ -483,6 +483,7 @@ fn the_value_of_a_run_is_its_requests_own_and_the_same_whenever_it_is_worked_out
         work: WorkNumber(work),
         commit,
         asking,
+        again: 0,
     };
     let (call, round) = (Asking::Call(CallId(3)), Asking::Round(RunId(3), 1));
     let value = hub.host.call(request(1, call, "c0ffee"), "ci.yml");
@@ -509,4 +510,17 @@ fn the_value_of_a_run_is_its_requests_own_and_the_same_whenever_it_is_worked_out
     );
     let elsewhere = Hub::new().with(|config| config.installation = Uuid::from_u128(7));
     assert_ne!(value, elsewhere.host.call(request(1, call, "c0ffee"), "ci.yml"));
+    // A run asked for again on the same commit by the same request has a value of its own for each time, the same each time
+    // it is worked out, and the first is the value the request had before a run could be asked for again.
+    let nth = |again: u32| Request {
+        again,
+        ..request(1, call, "c0ffee")
+    };
+    let values: Vec<String> = (0..3).map(|again| hub.host.call(nth(again), "fast.yml")).collect();
+    assert_eq!(values[0], hub.host.call(request(1, call, "c0ffee"), "fast.yml"));
+    assert!(
+        values[0] != values[1] && values[1] != values[2] && values[0] != values[2],
+        "{values:?}"
+    );
+    assert_eq!(values[1], hub.host.call(nth(1), "fast.yml"));
 }

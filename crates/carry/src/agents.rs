@@ -4504,6 +4504,7 @@ mod tests {
             item: store::Item::new(store::ItemNumber(1), work::Time(0), first, Vec::new()),
             kept: Arc::new(kept),
             lines,
+            known_tests: Default::default(),
             account: None,
         };
         let key = (round.work, round.run, round.number);

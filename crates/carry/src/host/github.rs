@@ -592,6 +592,7 @@ impl<A: Api> Host for GitHub<A> {
             work: branch.work,
             commit,
             asking,
+            again: 0,
         };
         self.judge_full(request, main, stop).await
     }
@@ -969,6 +970,7 @@ impl<A: Api> GitHub<A> {
                 work: branch.work,
                 commit: &commit,
                 asking,
+                again: 0,
             };
             // The fast workflow first, then each measurement in the order named, each given the commit the work's
             // change began from where its declaration says: the newest commit main and the work's commit have in

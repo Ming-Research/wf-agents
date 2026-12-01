@@ -16,7 +16,7 @@
 //! carrier keeps nothing of a failed round, and tries nothing again itself: when a round is tried again is the engine's
 //! to say, as its records show, and whatever made the round fail is shown on the page.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -873,6 +873,10 @@ pub struct Round {
     /// What the round is judged by while it runs: the lines the history of its cell and its flow give, in every work
     /// on the flow (crate `driver`, module `history`).
     pub lines: Lines,
+    /// For a round of an engine's own cell: the tests the merged checks of the work's project have, by unit and name,
+    /// which a test of the check before the merge is new to the project without (crate `driver`, module `timed`);
+    /// empty for any other round.
+    pub known_tests: Arc<BTreeSet<driver::timed::Key>>,
     /// The account the round runs under, by its name: the one in use as it was handed out, every try of it running
     /// under it. Where none was, the round fails as its token cannot be given (decision no-default-credential).
     pub account: Option<String>,

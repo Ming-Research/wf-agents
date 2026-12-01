@@ -1303,6 +1303,10 @@ impl Service {
         let round = |run, cell: &CellId, number, given| -> Result<(Round, Kind), Missing> {
             let spec = cell_spec(&flow, cell).ok_or_else(|| Missing::Cell(cell.clone()))?;
             let lines = self.driver.lines(work, spec);
+            let known_tests = match spec.kind {
+                Kind::Engine => self.driver.merged_tests(work),
+                Kind::Agent => Arc::default(),
+            };
             let round = Round {
                 work,
                 flow: flow.clone(),
@@ -1313,6 +1317,7 @@ impl Service {
                 item: kept.item.clone(),
                 kept: Arc::new(kept.work.clone()),
                 lines,
+                known_tests,
                 account: self.driver.accounts().in_use().map(str::to_string),
             };
             Ok((round, spec.kind))

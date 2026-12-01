@@ -784,24 +784,18 @@ fn a_limit_that_the_grammar_of_a_time_does_not_allow_is_refused_where_the_declar
     assert!(missed.is_empty(), "{missed:#?}");
 }
 
-// The way to write a limit that this repository's declaration shows, in a comment, is a limit the engine reads: its line
-// of `test_too_long`, written as it is shown under `[ci]`, reads as the time it says. It holds whether or not the
-// repository has written a limit of its own. The test goes with that example of the declaration.
+// This repository's declaration writes the limit of one test that the check before a merge holds a test new to the
+// project to, and the engine reads it as 200 milliseconds: a limit the declaration holds in a form the engine does not
+// read would leave every new test unjudged. The declaration is read as a project's is, beside the flows of the tests.
 #[test]
-fn the_example_of_a_limit_that_the_declaration_of_this_repository_shows_is_a_limit_when_written() {
+fn the_declaration_of_this_repository_writes_the_limit_of_one_test_and_the_engine_reads_it() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let text = fs::read_to_string(root.join("wf-agents.toml")).unwrap();
-    let example = text
-        .lines()
-        .find_map(|line| line.strip_prefix("# test_too_long = "))
-        .expect("the declaration shows the way to write a limit");
-    let written = declared(&format!(
-        "{}\n[ci]\ntest_too_long = {example}\n[ci.fast]\nworkflow = \"fast.yml\"\nrunner = \"github\"\ntoo_long = \"25m\"\n\n\
-         [ci.full]\nworkflows = [\"ci.yml\"]\nrunner = \"github\"\ntoo_long = \"2h\"\n",
-        declaration_text()
-    ))
-    .unwrap_or_else(|why| panic!("the example, written: {why}"));
-    assert_eq!(written.ci.unwrap().test_limit_millis(), Some(200));
+    let read = Declaration::read(&text, "main:wf-agents.toml", &agents::read(&root.join("flow")).unwrap())
+        .unwrap_or_else(|why| panic!("the declaration of this repository: {why}"));
+    let ci = read.ci.expect("the declaration has a [ci]");
+    assert_eq!(ci.test_too_long.as_deref(), Some("200ms"));
+    assert_eq!(ci.test_limit_millis(), Some(200));
 }
 
 // A project that has its schedule run workflows on main names them in `[ci.nightly]` beside the fast and the full

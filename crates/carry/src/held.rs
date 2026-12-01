@@ -11,7 +11,7 @@
 //! nor stops it. Once its work is let on, the run's next round, a round of its own, is carried out anew. A round that
 //! fails after it was told to stop has been stopped, and ends as a stop does.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use driver::red_main::RedTest;
@@ -61,6 +61,9 @@ pub(crate) struct Stop {
     /// The median of each test's times in the project's earlier fast runs, in milliseconds, by its name; empty where
     /// none was given.
     fast_medians: Arc<BTreeMap<String, f64>>,
+    /// The tests the merged checks of the work's project have, by their unit and their name: a test of the check before
+    /// a merge that is not among them is new to the project. Empty where none was given.
+    known_tests: Arc<BTreeSet<(String, String)>>,
     /// The tests that are red on the main of the work's project, which a failed test of a result of the tests an agent
     /// asked for is said to be among.
     red_on_main: Vec<RedTest>,
@@ -89,6 +92,7 @@ impl Stop {
             hosting: None,
             test_time: None,
             fast_medians: Arc::default(),
+            known_tests: Arc::default(),
             red_on_main: Vec::new(),
         }
     }
@@ -115,6 +119,18 @@ impl Stop {
     pub(crate) fn fast_medians(mut self, fast_medians: Arc<BTreeMap<String, f64>>) -> Stop {
         self.fast_medians = fast_medians;
         self
+    }
+
+    /// The stop, which gives the host the tests the project's merged checks have.
+    pub(crate) fn known_tests(mut self, known_tests: Arc<BTreeSet<(String, String)>>) -> Stop {
+        self.known_tests = known_tests;
+        self
+    }
+
+    /// Whether the merged checks of the work's project have a test of this unit and this name, so that it is not new to
+    /// the project.
+    pub(crate) fn is_known(&self, unit: &str, name: &str) -> bool {
+        self.known_tests.contains(&(unit.to_string(), name.to_string()))
     }
 
     /// The median of a test's times in the project's earlier fast runs, in milliseconds; none where no fast run timed

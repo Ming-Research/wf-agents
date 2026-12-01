@@ -1289,6 +1289,7 @@ pub(crate) mod tests {
                 source: work::Source::Command,
                 commit,
                 workflow: String::new(),
+                again: 0,
                 jobs: Vec::new(),
                 tests: Vec::new(),
             }]

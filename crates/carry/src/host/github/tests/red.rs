@@ -45,7 +45,7 @@ fn red() -> Outcome {
 }
 
 /// Each run GitHub was asked for: its workflow, the commit it runs on, the tests and the checks it names.
-fn runs(hub: &Hub) -> Vec<(String, String, String, String)> {
+pub(super) fn runs(hub: &Hub) -> Vec<(String, String, String, String)> {
     (hub.dispatched().into_iter())
         .map(|asked| match asked {
             Asked::Dispatch { workflow, inputs, .. } => {

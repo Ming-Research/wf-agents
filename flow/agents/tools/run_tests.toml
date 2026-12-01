@@ -60,6 +60,9 @@ jobs_title = "The jobs:"
 test = "- {name}: {became}{time}"
 # A test's time, and a job's wall time as GitHub records it from its start to its end.
 time = " in {time} s"
+# The time of a test that passed and took longer than the limit the project declares for one test (`test_too_long` of
+# `[ci]`), said instead of `time` and only then, with `{line}` that limit in seconds.
+time_over = " in {time} s, over the {line} s one test may take"
 passed = "passed"
 failed = "failed"
 skipped = "skipped"

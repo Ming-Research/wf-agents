@@ -9,8 +9,9 @@
 //! asking ran on. A call of `run_tests` (`call/...`) and the check's own runs on the commit checked are not.
 //!
 //! A test is red on main of a project while the latest reading of it on the current head of main, in any work of the
-//! project, failed. What the readings say of the test is its spans of failure, each from a failure to the pass that
-//! ended it. Main has been red since the start of the run of such spans, of all the tests, that overlap or touch, up to
+//! project, failed, or took longer than the project's limit for one test as the check judged it to have (`over_line`
+//! of the reading, which says that and nothing of whether the results say it passed). What the readings say of the
+//! test is its spans of failure, each from a failure to the pass that ended it. Main has been red since the start of the run of such spans, of all the tests, that overlap or touch, up to
 //! the spans still open: one test passing while another goes on failing leaves main red, and a new red is one that
 //! begins after every span had ended. A reading is on the current head where its commit, the whole id, is in the latest
 //! version of the block of main of a work that has not ended: the engine writes that block into each of them each time
@@ -176,7 +177,7 @@ pub fn of_project(project: &str, members: &[Member<'_>], waiting: impl Fn(WorkNu
                         time: *time,
                         place: *place,
                         work: *work,
-                        passed: test.passed,
+                        passed: test.passed && !test.over_line,
                         current: on_head,
                         head: reading.commit.clone(),
                     });
@@ -331,6 +332,7 @@ mod tests {
             source,
             commit: commit.to_string(),
             workflow: "ci.yml".to_string(),
+            again: 0,
             jobs: Vec::new(),
             tests: (tests.iter())
                 .map(|(name, passed)| Test {
@@ -338,6 +340,7 @@ mod tests {
                     name: name.to_string(),
                     passed: *passed,
                     millis: 10,
+                    over_line: false,
                 })
                 .collect(),
         }
@@ -640,6 +643,41 @@ mod tests {
         check(&mut work, 15, "10", "D", "A", &[("t", false)], &[("t", false)]);
         let red = red_of(&[member(1, &work, &block, false)]).expect("the later check failed");
         assert_eq!(red.since, Time(100));
+    }
+
+    // A test the check judged to take longer than the project's limit on the head of main is red there though the run's
+    // results say it passed; the same test judged under the limit there is not.
+    #[test]
+    fn a_test_judged_over_the_line_on_the_head_of_main_is_red_though_it_passed() {
+        let block = BlockId(MAIN_BLOCK.to_string());
+        let on_main = |over_line: bool| {
+            let mut work = work_of(20);
+            says(&mut work, 1, "main at A");
+            let mut slow = reading("run/1/round/1", Source::Fast, "A", &[("t", true)]);
+            slow.tests[0].over_line = over_line;
+            let full = reading("run/1/round/1", Source::Full, "C", &[("t", true)]);
+            work.timed.push(Timed {
+                at: Seq(5),
+                reading: full,
+            });
+            work.timed.push(Timed {
+                at: Seq(6),
+                reading: slow,
+            });
+            work
+        };
+        let over = on_main(true);
+        let red = red_of(&[member(1, &over, &block, false)]).expect("main is red on `t`");
+        assert_eq!(
+            red.tests,
+            [RedTest {
+                unit: "unit".to_string(),
+                name: "t".to_string(),
+                head: "A".to_string()
+            }]
+        );
+        let under = on_main(false);
+        assert_eq!(red_of(&[member(1, &under, &block, false)]), None);
     }
 
     // The works that wait are given beside it.
