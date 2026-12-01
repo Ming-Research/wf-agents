@@ -5080,8 +5080,9 @@ mod tests {
 
     // A left try takes in, after what it kept, each whole line its program's hook appended for a call that it did not
     // keep, as one appended after its engine ended, and keeps it with its stream; read again, it adds nothing. Here the
-    // engine ended between a line and its newline, and the hook was cut off in the middle of a third call's line. Fails
-    // where a left try reads no calls file, or takes in again a call it kept. Milliseconds, nothing run.
+    // engine ended between a line and its newline, and the hook was cut off in the middle of a third call's line. A calls
+    // file that cannot be read is why, not a stream short of the calls it holds. Fails where a left try reads no calls
+    // file, takes in again a call it kept, or passes over a calls file it cannot read. Milliseconds, nothing run.
     #[tokio::test]
     async fn a_left_try_takes_in_once_each_call_its_hook_appended_that_it_did_not_keep() {
         let dir = tempfile::tempdir().unwrap();
@@ -5105,6 +5106,16 @@ mod tests {
         assert_eq!(std::fs::read_to_string(kept::stream_at(&base, 1)).unwrap(), holds);
         assert_eq!(took(&base).await, (1, 20));
         assert_eq!(std::fs::read_to_string(kept::stream_at(&base, 1)).unwrap(), holds);
+        let calls = base.with_extension("calls");
+        std::fs::remove_file(&calls).unwrap();
+        std::fs::create_dir(&calls).unwrap();
+        match left_try(&base, &programs()).await {
+            Err(kept::NoProgram::Unread(at, _)) => assert_eq!(at, calls),
+            other => panic!(
+                "a calls file that cannot be read is passed over: {:?}",
+                other.map(|try_| try_.map(|t| t.0))
+            ),
+        }
     }
 
     // A left try past the run guard's lines, which printed no result, fails for the guard, as its engine would have

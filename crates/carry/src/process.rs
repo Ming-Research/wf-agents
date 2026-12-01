@@ -1691,7 +1691,8 @@ mod tests {
     }
 
     // A file that names the group is read or it is why: one that cannot be read leaves what it names running and says so,
-    // and one that names no group is taken away and says that nothing was stopped by it.
+    // and one that names no group, or notes a line that is no group after the program's, is taken away and says that
+    // nothing was stopped by it.
     #[tokio::test]
     async fn a_file_of_a_left_group_that_cannot_be_read_or_names_no_group_fails_saying_so() {
         let dir = tempfile::tempdir().unwrap();
@@ -1710,6 +1711,13 @@ mod tests {
         let why = stop_left(&garbled, dir.path()).await.expect_err("it names no group");
         assert!(why.contains("named no process group"), "{why}");
         assert!(!garbled.exists(), "a file no look would mend is taken away");
+        let noted = dir.path().join("noted.pgid");
+        std::fs::write(&noted, "0\nMon Jan  1 00:00:00 2001\nnot a group\n").unwrap();
+        let why = stop_left(&noted, dir.path())
+            .await
+            .expect_err("it notes a line that is no group");
+        assert!(why.contains("noted a line that is no process group"), "{why}");
+        assert!(!noted.exists(), "a file no look would mend is taken away");
         assert_eq!(stop_left(&dir.path().join("none.pgid"), dir.path()).await, Ok(()));
     }
 
