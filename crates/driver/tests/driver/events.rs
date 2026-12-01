@@ -166,7 +166,7 @@ fn what_cannot_have_happened_to_a_work_is_refused_and_leaves_the_driver_and_the_
     ];
     for (event, why) in refusals {
         let got = h.refused(|d, now| d.happened(now, w, event).map(drop));
-        assert_eq!(got, Failed::Refused(why));
+        assert_eq!(refusal(got), why);
     }
     // A call that has its result already.
     let todos = h.returns(w, Came::asks(vec![tool("search")]));
@@ -177,7 +177,7 @@ fn what_cannot_have_happened_to_a_work_is_refused_and_leaves_the_driver_and_the_
         let result = "again".to_string();
         d.happened(now, w, Event::Done { call, result }).map(drop)
     });
-    assert_eq!(got, Failed::Refused(engine::Refused::AlreadyDone(call)));
+    assert_eq!(refusal(got), engine::Refused::AlreadyDone(call));
     // The work goes on as it was: the writer, entered again for the result.
     assert_ne!(again, write);
     assert_eq!(h.round(w).0, again);

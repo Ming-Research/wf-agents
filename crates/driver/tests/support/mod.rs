@@ -349,6 +349,45 @@ pub fn placing() -> Compiled {
     compiled(&flow, &[("place", place), ("merge", merge)])
 }
 
+/// A flow whose block of the driver's source `start` is a choice, which no flow the engine runs has: what begins a work
+/// is written with no value, so that every first letting on of a work of this flow is refused. It is compiled without
+/// the checks the engine runs before it runs a flow ([`driver::faults`]), which refuse it.
+pub fn choosing() -> Compiled {
+    let flow = r#"
+        name = "choosing"
+        order = ["place", "merge"]
+        [limits]
+        runs = 2
+        returns = 2
+        calls = 3
+        [lines.main]
+        [blocks.place]
+        shown = true
+        [blocks.merged]
+        shown = true
+        [blocks.start]
+        values = ["go", "stay"]
+        default = "go"
+        outside = "start"
+        writes = { text = "The owner started the work." }
+    "#;
+    let place = r#"
+        title = "Place"
+        kind = "engine"
+        act = "start"
+        watches = ["start"]
+        outputs = ["place"]
+    "#;
+    let merge = r#"
+        title = "Merge"
+        kind = "engine"
+        act = "merge"
+        watches = ["place"]
+        outputs = ["merged"]
+    "#;
+    compiled(flow, &[("place", place), ("merge", merge)])
+}
+
 /// Every flow the driver is given.
 pub fn flows() -> Vec<Compiled> {
     vec![judged(), short(), plain()]
@@ -474,6 +513,12 @@ pub enum Plan {
     Fail { op: Option<Op>, n: usize, on: bool },
     /// The `n`th call of any function is done, and the process stops right after it: every later call fails.
     DieAfter { n: usize },
+    /// The `n`th save of a work, counting from one, is refused as the store refuses a work that differs from the rows it
+    /// keeps ([`divergence`]): nothing is saved and the store stays sound. Every other call is done.
+    Diverge { n: usize },
+    /// Every call is done, and the work of this number is read from the store without the times of what happened to it,
+    /// as no store that checks what it keeps gives it: the engine cannot place its rounds.
+    Untimed { work: WorkNumber },
 }
 
 /// What the store of the tests was asked, and what it is to do.
@@ -491,6 +536,15 @@ pub struct Calls {
 /// The fault the store of the tests gives when it fails.
 pub fn failure() -> store::Fault {
     store::Fault::Database("the store of the tests fails here".to_string())
+}
+
+/// The fault the store gives for a work that differs from the rows it keeps: it saved nothing, and is sound.
+pub fn divergence() -> store::Fault {
+    store::Fault::Diverged {
+        table: "moments",
+        entry: store::Entry::At(decide::Seq(1)),
+        how: store::Divergence::Changed,
+    }
 }
 
 /// A real store on a file, which fails where its plan says.
@@ -542,6 +596,14 @@ impl Failing {
                 }
                 Ok(())
             }
+            Plan::Diverge { n } => {
+                if op == Op::Save && nth(&calls, Some(Op::Save)) == n {
+                    calls.failed = true;
+                    return Err(divergence());
+                }
+                Ok(())
+            }
+            Plan::Untimed { .. } => Ok(()),
         }
     }
 }
@@ -585,7 +647,11 @@ impl Storage for Failing {
 
     fn load(&self, work: WorkNumber) -> Result<Work, store::Fault> {
         self.call(Op::Load)?;
-        self.store.load(work)
+        let mut loaded = self.store.load(work)?;
+        if self.calls.lock().expect("the calls are noted").plan == (Plan::Untimed { work }) {
+            loaded.moments.clear();
+        }
+        Ok(loaded)
     }
 
     fn save(&mut self, work: WorkNumber, given: &Work) -> Result<(), store::Fault> {
@@ -641,6 +707,14 @@ impl Storage for Failing {
 
     fn keep_stop(&mut self, record: &store::StopRecord) -> Result<(), store::Fault> {
         self.store.keep_stop(record)
+    }
+
+    fn add_observation(&mut self, new: &store::NewObservation, at: Time) -> Result<u64, store::Fault> {
+        self.store.add_observation(new, at)
+    }
+
+    fn engine_observations(&self) -> Result<Vec<store::Observation>, store::Fault> {
+        self.store.engine_observations()
     }
 
     fn slots_set(&self) -> Result<Vec<store::SlotsRecord>, store::Fault> {
@@ -755,6 +829,14 @@ pub fn new_item(title: &str, depends_on: &[ItemNumber], flow: &str) -> NewItem {
 }
 
 /// A first write by people.
+/// What the engine refused, as a refusal of what happened to a work, which `failed` must be.
+pub fn refusal(failed: Failed) -> engine::Refused {
+    match failed {
+        Failed::Refused { refused, .. } => refused,
+        other => panic!("the driver did not refuse what happened to the work: {other:?}"),
+    }
+}
+
 pub fn first_write(block: &str, value: Option<&str>) -> FirstWrite {
     FirstWrite {
         block: block.into(),

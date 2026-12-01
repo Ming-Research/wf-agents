@@ -1263,10 +1263,10 @@ export function fixtureSource(start = Date.now(), projects = 1, states = false):
       try {
         const s = itemFound(item).work;
         const kept = talks.get(item) ?? [];
-        if (said.text.trim() === '') throw new Error('A message says something: give it words.');
+        if (said.text.trim() === '') throw new Error("A message of the item's talk says nothing.");
         if (said.after > kept.length)
           throw new Error(
-            `The message says it read up to message ${said.after}, and the talk of item ${itemName(item)} holds ${kept.length}.`,
+            `The message says the talk was read up to message ${said.after}, and the talk holds ${kept.length}.`,
           );
         const n = kept.length + 1;
         talks.set(item, [...kept, { n, at: Date.now(), from: said.from, after: said.after, text: said.text }]);
