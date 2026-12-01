@@ -4561,6 +4561,50 @@ pub(crate) mod tests {
         }
     }
 
+    // Microseconds, nothing run: the page's wait says `unchecked` as the driver's wait does, which the driver tests hold
+    // for the waits worked out from real records: where the limit is another account's than the one in use and no check
+    // has spoken of the one in use, and not once a check has, nor where the limit is the account in use's own. Fails
+    // where the page's wait never says it, or always does.
+    #[test]
+    fn a_wait_says_that_the_account_in_use_is_unchecked_as_long_as_the_driver_says_it() {
+        let moved = driver::Outage {
+            service: driver::Service::Agents,
+            failure: decide::run::Failure::UsageLimit,
+            why: "You've hit your limit".to_string(),
+            work: store::WorkNumber(1),
+            run: decide::RunId(1),
+            round: 1,
+            since: work::Time(1_000),
+            met: work::Time(2_000),
+            resets: None,
+            checked: None,
+            reached: None,
+            switched: Some(work::Time(3_000)),
+            first: store::WorkNumber(1),
+            trying: None,
+            may_move: false,
+            moved: true,
+        };
+        assert!(Outage::of(&moved, true).unchecked);
+        let checked = driver::Outage {
+            checked: Some(driver::Checked {
+                taken: 1,
+                at: work::Time(3_500),
+                found: driver::Found::Well,
+            }),
+            ..moved.clone()
+        };
+        assert!(
+            !Outage::of(&checked, false).unchecked,
+            "a check has spoken of the account in use"
+        );
+        let own = driver::Outage { moved: false, ..moved };
+        assert!(
+            !Outage::of(&own, true).unchecked,
+            "the limit is the account in use's own"
+        );
+    }
+
     /// A wait on the owner, whatever it is for.
     fn owner_wait() -> Wait {
         Wait {
