@@ -80,21 +80,30 @@ fn a_file_with_a_version_of_the_old_numbering_that_the_program_does_not_have_is_
     }
 }
 
+// A file that holds a name the program does not have is refused whether or not it also lacks a migration the program
+// has: in both it is left as it was and no copy is taken, which is what a file to be changed would be given first.
 #[test]
 fn a_file_that_holds_a_migration_the_program_does_not_have_is_refused() {
-    let db = Db::new();
-    db.open();
-    let file = Connection::open(&db.path).expect("the database opens");
-    file.execute(
-        "INSERT INTO migrations (name) VALUES ('209912312359-from-a-later-program.sql')",
-        [],
-    )
-    .expect("a migration is recorded");
-    drop(file);
-    refused_and_left_as_it_was(
-        &db,
-        Fault::UnknownMigrations(vec!["209912312359-from-a-later-program.sql".to_string()]),
-    );
+    for lacking_the_last in [false, true] {
+        let db = Db::new();
+        db.open();
+        let file = Connection::open(&db.path).expect("the database opens");
+        file.execute(
+            "INSERT INTO migrations (name) VALUES ('209912312359-from-a-later-program.sql')",
+            [],
+        )
+        .expect("a migration is recorded");
+        if lacking_the_last {
+            let last = store::migration_names().pop().expect("a migration");
+            file.execute("DELETE FROM migrations WHERE name = ?1", [last])
+                .expect("the last migration is taken out of the record");
+        }
+        drop(file);
+        refused_and_left_as_it_was(
+            &db,
+            Fault::UnknownMigrations(vec!["209912312359-from-a-later-program.sql".to_string()]),
+        );
+    }
 }
 
 #[test]
