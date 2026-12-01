@@ -13,6 +13,8 @@ driver = { path = "../driver" }
 engine = { path = "../engine" }
 flow = { path = "../flow" }
 serde.workspace = true
+# The values of the keys a try's return was printed under, which the agents' program says and the page lists.
+serde_json.workspace = true
 store = { path = "../store" }
 tokio = { version = "1.53.1", features = ["rt", "sync", "time"] }
 toml.workspace = true

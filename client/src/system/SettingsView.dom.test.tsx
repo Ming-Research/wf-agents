@@ -8,7 +8,15 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_ACCENT, ownName, pickAccent, PRESETS, startAccent, type Theme, TONES, tones } from '../accent';
 import { type Source, SourceContext, sourceOf } from '../works/source';
 import type { Changed } from '../works-api';
-import type { AccountAsked, AccountDone, AccountsPage, SettingsChange, SettingsPage, SystemSource } from './api';
+import type {
+  AccountAsked,
+  AccountDone,
+  AccountsPage,
+  AccountUsage,
+  SettingsChange,
+  SettingsPage,
+  SystemSource,
+} from './api';
 import { SystemSourceContext } from './api';
 import { fixtureAccounts, fixtureProjects, fixtureSettings, fixtureSystem } from './fixtures';
 import { SettingsView } from './SettingsView';
@@ -553,7 +561,7 @@ describe('the Settings view', () => {
     const s = settingsSource();
     const command = 'mkdir -p /data/logins/{name} && CODEX_HOME=/data/logins/{name} codex login';
     const base = fixtureAccounts();
-    const quiet = { seen: null, windows: [], atLimit: null, looking: false, failed: null };
+    const quiet: AccountUsage = { seen: null, windows: [], atLimit: null, looking: false, failed: null };
     const failed = 'Your access token could not be refreshed. Please log out and sign in again.';
     const login = (name: string, usage = quiet) => ({ ...base.accounts[2], name, login: true, lasts: null, usage });
     s.accounts = {
