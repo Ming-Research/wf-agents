@@ -1548,7 +1548,7 @@ impl<A: Api> GitHub<A> {
             };
             mine.push(run);
         }
-        if mine.is_empty() && !found.all && seeking == Seeking::Earlier {
+        if mine.is_empty() && !found.all {
             let Some(began) = stop.began_at() else {
                 return Err(Failed::refused(format!(
                     "the runs of {} that GitHub lists first are not all of them, and the time the call began is not \
