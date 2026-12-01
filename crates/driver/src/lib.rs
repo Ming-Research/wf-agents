@@ -153,7 +153,7 @@ use decide::{BlockId, CellId, Decision, End, Holder, Outsider, Pauser, Room, Vie
 use engine::{Effect, Event, Gate, Hold, Refused, handle_held, handle_then, held, sends_back};
 use flow::Compiled;
 use flow::agents::{Tool, fill};
-pub use outage::{Candidate, Checked, Found, Limit, Move, Outage, OutsideSpan, Service, Until};
+pub use outage::{Candidate, Check, Checked, Found, Limit, Move, Outage, OutsideSpan, Service, Until};
 pub use refused::{Lacks, Source, clause as refused_clause, no_one_clause};
 use store::{
     AccountAct, AccountRecord, AccountTaker, Change, Continues, First, Item, ItemChange, ItemNumber, Mains,
@@ -2727,31 +2727,34 @@ impl Driver {
     /// the outside of the agents' rounds, the account the check was taken under, none where none was in use, and
     /// what it found, and for a look at the acts' host, whether the look reached it: every work is looked at again, and
     /// what is to be done is given. A check speaks only of the account it was taken under, whichever is in use as it is
-    /// told; one taken while no wait of that account's rounds stands is of none, and is passed over.
-    #[allow(clippy::type_complexity)]
-    pub fn tick(
-        &mut self,
-        now: Time,
-        found: Option<(Option<String>, Found)>,
-        host_reached: Option<bool>,
-    ) -> Result<Vec<Todo>, Fault> {
+    /// told; one taken while no wait of that account's rounds stands is of none, and is passed over, and so is one that
+    /// began before the latest round of the wait failed: it is of the outside before. The time of the check passed over
+    /// is not taken as the time the driver was told, since the wait still waits for a check, which is asked for again.
+    pub fn tick(&mut self, now: Time, check: Option<Check>, host_reached: Option<bool>) -> Result<Vec<Todo>, Fault> {
         if let Some(fault) = &self.fault {
             return Err(fault.clone());
         }
-        if let Some((under, found)) = found
+        let mut passed_over = false;
+        if let Some(Check { under, began, found }) = check
             && let Some(outage) = outage::outage(Service::Agents, self.rounds(), &self.answered, under.as_deref())
         {
-            let before = (self.checked.get(&under)).filter(|(of, _)| *of == outage.since);
-            // default: the first check under an account counts as one.
-            let taken = before.map_or(0, |(_, checked)| checked.taken) + 1;
-            self.checked
-                .insert(under, (outage.since, Checked { taken, at: now, found }));
+            if began >= outage.met {
+                let before = (self.checked.get(&under)).filter(|(of, _)| *of == outage.since);
+                // default: the first check under an account counts as one.
+                let taken = before.map_or(0, |(_, checked)| checked.taken) + 1;
+                self.checked
+                    .insert(under, (outage.since, Checked { taken, at: now, found }));
+            } else {
+                passed_over = true;
+            }
         }
         if let Some(reached) = host_reached {
             self.looked_at_host = Some((now, reached));
         }
-        // default: the driver's clock only moves forward, and before any time is told it is the time just told.
-        self.ticked = Some(self.ticked.map_or(now, |at| at.max(now)));
+        if !passed_over {
+            // default: the driver's clock only moves forward, and before any time is told it is the time just told.
+            self.ticked = Some(self.ticked.map_or(now, |at| at.max(now)));
+        }
         match self.look(now) {
             Ok(mut todos) => {
                 todos.extend(self.pings(now));
@@ -2767,13 +2770,18 @@ impl Driver {
     /// Takes what a check under an account other than the one in use found, at the time the caller's clock gives, the
     /// check having been asked for to move to that account ([`Wake::candidate`]), and takes the account where the
     /// owner has let the engine move and the check found it well; gives what is to be done. The check is kept with the
-    /// `since` of the wait at the in-use account's usage limit; one taken when no such wait stands is passed over. It
-    /// is no time the driver was told ([`Driver::tick`]): what is asked for is worked out from what was checked.
+    /// `since` of the wait at the in-use account's usage limit; one taken when no such wait stands is passed over, and so
+    /// is one of the account in use, which the owner took while the check was under way: it was asked for to move to
+    /// the account, and says nothing of the wait the account's own rounds met since. It is no time the driver was told
+    /// ([`Driver::tick`]): what is asked for is worked out from what was checked.
     pub fn tick_candidate(&mut self, now: Time, account: &str, found: Found) -> Result<Vec<Todo>, Fault> {
         if let Some(fault) = &self.fault {
             return Err(fault.clone());
         }
-        if let Some(since) = self.agents_wait().map(|outage| outage.since) {
+        if self.accounts.in_use() != Some(account)
+            && let Some(outage) = self.agents_wait()
+        {
+            let since = outage.since;
             let key = Some(account.to_string());
             let before = (self.checked.get(&key)).filter(|(of, _)| *of == since);
             // default: the first check counts as one.

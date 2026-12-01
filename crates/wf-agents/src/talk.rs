@@ -4871,6 +4871,7 @@ mod tests {
             holds: true,
             first: None,
             may_move: false,
+            unchecked: false,
         });
         let said = list(&waiting, &Listing::default(), 0);
         let first = said.lines().next().unwrap_or_default();
@@ -5157,6 +5158,7 @@ mod tests {
             holds: true,
             first: Some(3),
             may_move: false,
+            unchecked: false,
         };
         assert_eq!(
             waited(&Waited::Agents { outage: outage.clone() }, Fit::Whole),
@@ -5193,6 +5195,7 @@ mod tests {
             holds: true,
             first: None,
             may_move: true,
+            unchecked: false,
         });
         let moves = "The engine also checks the other accounts and moves every work to the first one it finds well.";
         let said = list(&waiting, &Listing::default(), 0);
@@ -5224,6 +5227,7 @@ mod tests {
             holds: true,
             first: None,
             may_move: false,
+            unchecked: false,
         };
         let line = Line::Agents {
             since: hour,
@@ -6140,6 +6144,7 @@ mod tests {
             holds: false,
             first: None,
             may_move: false,
+            unchecked: false,
         };
         let line = Line::Agents {
             since: hour,
