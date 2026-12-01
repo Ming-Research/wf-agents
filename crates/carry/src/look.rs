@@ -470,7 +470,7 @@ mod tests {
             ["agents: the program ran with its directory of settings as it is in the data directory, 1 files of it"]
         );
         assert_eq!(
-            std::fs::read_to_string(temp.path().join("profile/settings.json")).unwrap(),
+            std::fs::read_to_string(temp.path().join("data/profile/settings.json")).unwrap(),
             "{}"
         );
     }
