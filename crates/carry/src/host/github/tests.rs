@@ -988,7 +988,7 @@ async fn the_merge_merges_the_pull_request_only_at_the_commit_the_check_passed_a
     assert_eq!(hub.merge(&later).await, Ok(merged));
     assert_eq!(
         run(&hub.github().bare, &["log", "-1", "--format=%B", "main"]),
-        "Greet the user (#1)\n\n* Write farewell.txt\n\n* Write later.txt\n\nItem: 36\nWork: W1",
+        "Greet the user (#1)\n\nGreets the user by name.\n\nItem: 36\nWork: W1",
         "the squash names the item and the work"
     );
     assert_eq!(
@@ -998,7 +998,7 @@ async fn the_merge_merges_the_pull_request_only_at_the_commit_the_check_passed_a
             head: later,
             method: "squash".to_string(),
             title: "Greet the user (#1)".to_string(),
-            message: "* Write farewell.txt\n\n* Write later.txt\n\nItem: 36\nWork: W1".to_string(),
+            message: "Greets the user by name.\n\nItem: 36\nWork: W1".to_string(),
         }]
     );
     assert!(
@@ -1008,36 +1008,45 @@ async fn the_merge_merges_the_pull_request_only_at_the_commit_the_check_passed_a
 }
 
 // The settings of the repository choose what GitHub writes under a squash's title where it is given none, and it would
-// leave the lines out: the engine writes the message, from the work's own commits, made fit to publish as the pull
-// request's body is, with the co-authors once at its end where GitHub reads them.
+// leave the lines out: the engine writes the message, from what the work wrote of itself, made fit to publish as the
+// pull request's body is, with the co-authors its commits name once at its end where GitHub reads them. A commit that
+// says it is temporary (a scratch, a work in progress, a revert) is not read for anything but its co-author.
 #[tokio::test]
-async fn the_squash_message_is_the_commits_bodies_made_neutral_with_the_co_authors_and_the_lines_at_its_end() {
+async fn the_squash_message_is_what_the_work_wrote_with_the_co_authors_its_commits_name_and_the_lines_and_no_commits_words()
+ {
     let hub = Hub::new();
     let first = hub.committed().await;
     let dir = hub.place().dir;
-    run(
-        &dir,
-        &[
-            "commit",
-            "-q",
-            "--allow-empty",
-            "-m",
-            "Say why",
-            "-m",
-            "Fixes #12 for @bob.\n\nCo-Authored-By: Ada <ada@example.org>\n\nItem: 36\nWork: W1",
-        ],
+    let say = |subject: &str, body: &str| {
+        run(&dir, &["commit", "-q", "--allow-empty", "-m", subject, "-m", body]);
+    };
+    say(
+        "Scratch: time the search (to be taken out, not merged)",
+        "Co-Authored-By: Ada <ada@example.org>\n\nItem: 36\nWork: W1",
     );
+    say(
+        "Revert \"Scratch: time the search (to be taken out, not merged)\"",
+        "Item: 36\nWork: W1",
+    );
+    say("Work in progress", "Co-authored-by: Ada <ada@example.org>");
+    say("Say why", "Fixes the search.\n\nItem: 36\nWork: W1");
     let checked = run(&dir, &["rev-parse", "HEAD"]);
     assert_ne!(checked, first);
     hub.green(&checked);
     hub.verdict(&checked).await.unwrap().unwrap();
-    hub.merge(&checked).await.expect("it merges");
+    let place = hub.place();
+    let wrote = "Fixes #12 for @bob.\n\nItem: 99\nWork: W99\nCo-authored-by: Eve <eve@example.org>";
+    let branch = Branch {
+        about: wrote,
+        ..branch(&place)
+    };
+    hub.host.merge(&branch, Some(&checked)).await.expect("it merges");
     let said = run(&hub.github().bare, &["log", "-1", "--format=%B", "main"]);
     let unseen = '\u{200B}';
     assert_eq!(
         said,
         format!(
-            "Greet the user (#1)\n\n* Write farewell.txt\n\n* Say why\n\nF{unseen}ixes #{unseen}12 for @{unseen}bob.\n\n\
+            "Greet the user (#1)\n\nF{unseen}ixes #{unseen}12 for @{unseen}bob.\n\n\
              Co-authored-by: Ada <ada@example.org>\nItem: 36\nWork: W1"
         )
     );
