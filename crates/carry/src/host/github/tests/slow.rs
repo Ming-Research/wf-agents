@@ -733,7 +733,7 @@ async fn a_test_the_run_again_read_in_another_unit_only_is_not_judged_and_fails_
 #[tokio::test]
 async fn a_test_the_run_again_did_not_run_is_not_judged_and_fails_the_commit() {
     let verdict = not_read_again_in_its_unit(&[("other", "tools::tests::a", true, 10)]).await;
-    let failed = verdict.failed.expect("the commit fails");
+    let failed = verdict.failed.as_ref().expect("the commit fails");
     assert!(failed.contains("not run: no test in the run has this name"), "{failed}");
     assert!(
         verdict
