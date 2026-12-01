@@ -29,12 +29,13 @@ uuid = { version = "1.26.1", features = ["v4", "v5"] }
 # The profile CI builds the tests with (`cargo nextest run --cargo-profile ci`); no local build uses it. The
 # dependencies are optimized fully, because unoptimized they run the tests many times slower (SQLite, built from
 # source, above all), and the owner's machine keeps them built. The workspace's own crates, rebuilt on every change,
-# are not optimized: most of their compile is LLVM's. Two are not left at that. The crates `context`, `engine`,
+# are not optimized: most of their compile is LLVM's. Four are not left at that. The crates `context`, `engine`,
 # `decide` and `work` are at level 3: the situations search of `wf-agents flow situations` and its tests run
 # the engine's loop and the context manager tens of thousands of times, which takes 330 s unoptimized and 63 s at level
-# 3, and compiling those four crates at level 3 takes 5 s longer (research/situations-search-measured.md). The flow
-# crate stays at level 1: compiling a flow, which many tests do, is several times slower unoptimized. Line tables are
-# enough for a failing test's backtrace. Brought over from main, where it was measured.
+# 3, and compiling those four crates at level 3 takes 5 s longer (research/situations-search-measured.md). The crate
+# `flow` is not: at level 1 a build after a change of it takes 28 s of the processor more, most of it for the program of
+# its tests `compile`, in each of the three jobs that build the tests, and at level 0 the whole suite takes 45 s more,
+# once (research/fast-run-measured.md). Line tables are enough for a failing test's backtrace.
 [profile.ci]
 inherits = "test"
 opt-level = 0
@@ -42,9 +43,6 @@ debug = "line-tables-only"
 
 [profile.ci.package."*"]
 opt-level = 3
-
-[profile.ci.package.flow]
-opt-level = 1
 
 [profile.ci.package.context]
 opt-level = 3
