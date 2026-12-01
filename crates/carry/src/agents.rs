@@ -2399,6 +2399,8 @@ impl Inner {
             Some(_) => Some(
                 stream
                     .took()
+                    // default: with no call read, what the calls in the file it could not read took is not known, and
+                    // `not_known` says so; the calls it read are counted, their cost not known whole.
                     .map_or_else(Spent::not_known, |took| Spent { unpriced: true, ..took }),
             ),
         };

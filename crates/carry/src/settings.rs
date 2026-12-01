@@ -2254,7 +2254,8 @@ pub(crate) mod tests {
             refused,
             "agents.program: there is no agents' program named \"other\"; the engine runs its rounds with one of claude"
         );
-        let table = format!("{SAMPLE}\n[agents.programs.other]\ncommand = \"other\"\nmodels = {{}}\n");
+        let table =
+            format!("{SAMPLE}\n[agents.programs.other]\ncommand = \"other\"\nmodels = {{}}\ncompact_at = {{}}\n");
         let refused = Settings::read(&table, &programs()).expect_err("refused");
         assert_eq!(
             refused,
