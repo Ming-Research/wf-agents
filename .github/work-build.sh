@@ -57,7 +57,8 @@ make() {
             [ ! -d "$main/client/node_modules" ] || cp -al "$main/client/node_modules" "$new/client/"
             for built in "$main"/target/*/deps; do
                 [ -d "$built" ] || continue
-                profile=$(basename "$(dirname "$built")")
+                profile=${built%/deps}
+                profile=${profile##*/}
                 mkdir -p "$new/target/$profile"
                 cp -al "$built" "$new/target/$profile/"
                 cp -a "$main/target/$profile/.fingerprint" "$main/target/$profile/build" "$new/target/$profile/"
