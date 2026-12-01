@@ -1,5 +1,6 @@
 //! How each round and each call of a tool went against the lines of its history: worked out from the records whenever
-//! it is read, by the history as it stood when the thing began, and stopping nothing.
+//! it is read, by the history as it stood when the thing began, and stopping nothing; and the line of the runs that only
+//! ask for calls, which the walk stops at and each return of a round keeps.
 
 use driver::history::Scope;
 use driver::judged::Judged;
@@ -439,4 +440,39 @@ fn nothing_is_judged_without_a_policy() {
         merges(&mut h, work, 4_000);
     }
     assert_eq!(h.d().judged(None, Time(h.clock)), Judged::default());
+}
+
+#[test]
+fn a_return_keeps_the_line_of_calls_the_history_of_the_rows_of_runs_that_only_asked_for_calls_gave() {
+    let mut h = harness();
+    let mut first = None;
+    // Two works whose writer asks for calls once and then hands in its text: two rows of one run each.
+    for _ in 0..2 {
+        let (work, _) = call(&mut h, Some((2_000, "result".to_string())));
+        first.get_or_insert(work);
+        ends(&mut h, work, 3_000, 10, hands_in(&[("text", None)]));
+        merges(&mut h, work, 4_000);
+        assert_eq!(h.decision(work), Decision::Ended(End::Merged));
+    }
+    let line_of = |h: &H, work: WorkNumber, nth: usize| {
+        let kept = h.d().work(work).expect("the work");
+        kept.work.records.returned[nth].calls_line
+    };
+    let first = first.expect("a work");
+    assert_eq!(
+        line_of(&h, first, 0),
+        None,
+        "the history had no row as the first return came"
+    );
+    // The third work asks for calls as two rows of one run are history: its return keeps the line they give, which
+    // is one run, drawn from the cell's own rows.
+    let (third, _) = call(&mut h, None);
+    assert_eq!(
+        line_of(&h, third, 0),
+        Some(decide::CallsLine {
+            allowed: 1,
+            samples: 2,
+            whole_flow: false
+        })
+    );
 }
