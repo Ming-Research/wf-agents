@@ -311,6 +311,7 @@ impl History {
     /// under an account the owner took, since a session is kept warm only under the account in use.
     fn new(seed: u64, faults: bool, warming: bool) -> Self {
         let mut h = H::with_policy(every_flow(), 2, warming.then_some(warm as fn() -> driver::Policy));
+        h.share_homes = true;
         if warming {
             h.reads_attention = false;
             h.add_account(ACCOUNT);

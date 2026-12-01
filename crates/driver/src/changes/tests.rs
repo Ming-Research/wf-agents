@@ -854,3 +854,119 @@ fn a_change_made_to_an_item_the_items_do_not_hold_is_refused() {
     made(&mut items, ItemNumber(2), &Asked::Cancel).expect("an item it holds is changed");
     assert_eq!(items[&ItemNumber(2)].ended, Some(End::Cancelled));
 }
+
+/// The items of these numbers, each with what it depends on.
+fn stand(rows: &[(u64, &[u64])]) -> Vec<Item> {
+    rows.iter()
+        .map(|(number, on)| planned(*number, on, Gone::Going).item)
+        .collect()
+}
+
+/// How the works of these items ended; the others have not.
+fn over(ended: &[(u64, End)]) -> Ends {
+    ended
+        .iter()
+        .map(|(number, end)| (ItemNumber(*number), Some(*end)))
+        .collect()
+}
+
+// An item stands at a root where no item depends on it: where it has not ended, none that has not ended, which is to say
+// that an item that has not ended is waited for by one that has not. Fails where an item that has ended is held to the
+// same, or an item that is waited for by none that has not ended is taken for one that has a parent.
+#[test]
+fn an_item_that_has_not_ended_needs_a_parent_that_has_not_ended_and_one_that_has_ended_any_parent() {
+    // 2 depends on 1, 3 on 2: 3 stands at the root.
+    let items = stand(&[(1, &[]), (2, &[1]), (3, &[2])]);
+    assert_eq!(orphaned(&items, &Ends::new()), BTreeSet::from([ItemNumber(3)]));
+    // 3 cancelled: it stands at the root all the same, with no parent, and 2 has a parent that has not ended.
+    assert_eq!(
+        orphaned(&items, &over(&[(3, End::Cancelled)])),
+        BTreeSet::from([ItemNumber(3)])
+    );
+    // 2 cancelled: 1 has a parent, but not one that has not ended, which an item that has not ended needs.
+    assert_eq!(
+        orphaned(&items, &over(&[(2, End::Cancelled)])),
+        BTreeSet::from([ItemNumber(1), ItemNumber(3)])
+    );
+    // 1 merged as well: it has ended, so that a parent that has ended is one.
+    assert_eq!(
+        orphaned(&items, &over(&[(1, End::Merged), (2, End::Cancelled)])),
+        BTreeSet::from([ItemNumber(3)])
+    );
+}
+
+// The one definition of an item at a root takes any numbers: the owner's `wait` reads it by the numbers of the page.
+// Fails where it depends on the type of the numbers.
+#[test]
+fn the_items_at_a_root_are_found_of_any_numbers_and_an_item_nothing_has_is_one() {
+    let items: [(u8, &[u8], bool); 3] = [(1, &[], false), (2, &[1], false), (3, &[], true)];
+    assert_eq!(parentless(&items), BTreeSet::from([2, 3]));
+    assert_eq!(parentless::<u8>(&[]), BTreeSet::new());
+}
+
+// An act is refused for what it leaves at a root and did not before it: an item that stood at a root already is left
+// alone, and so is an item the act moves from one parent to another. Fails where an item at a root before is named, or
+// an item with a parent in the end is.
+#[test]
+fn only_an_item_left_at_a_root_by_an_act_and_not_before_it_is_new_to_it() {
+    let before = stand(&[(1, &[]), (2, &[1]), (3, &[1]), (4, &[])]);
+    let nothing = Ends::new();
+    let orphan = |item: u64, unfinished: bool| Orphan {
+        item: Some(ItemNumber(item)),
+        unfinished,
+    };
+    // 2 and 3 depend on 1; 2 no longer does, and 3 still does: 1 keeps a parent. 2 and 4 stood at a root before.
+    let after = stand(&[(1, &[]), (2, &[]), (3, &[1]), (4, &[])]);
+    assert_eq!(new_orphans((&before, &nothing), (&after, &nothing), None, None), []);
+    // 3 no longer depends on 1 either: 1 is left with none.
+    let after = stand(&[(1, &[]), (2, &[]), (3, &[]), (4, &[])]);
+    assert_eq!(
+        new_orphans((&before, &nothing), (&after, &nothing), None, None),
+        [orphan(1, true)]
+    );
+    // 2 and 3 depend on 4 in its place, in the same act: 1 has no parent but 4 has two, and the act is judged by that.
+    let after = stand(&[(1, &[]), (2, &[4]), (3, &[4]), (4, &[1])]);
+    assert_eq!(new_orphans((&before, &nothing), (&after, &nothing), None, None), []);
+    // 2 and 3 cancelled with 1 left as it was: 1 has a parent that has ended, and has not ended itself.
+    let cancelled = over(&[(2, End::Cancelled), (3, End::Cancelled)]);
+    assert_eq!(
+        new_orphans((&before, &nothing), (&before, &cancelled), None, None),
+        [orphan(1, true)]
+    );
+    // 1 cancelled too: it has ended, and a parent that has ended is one.
+    let cancelled = over(&[(1, End::Cancelled), (2, End::Cancelled), (3, End::Cancelled)]);
+    assert_eq!(new_orphans((&before, &nothing), (&before, &cancelled), None, None), []);
+}
+
+// The item an act adds with no parent is said as none, since it has no number yet, and one it adds as a root of the
+// owner's naming is left alone. Fails where the item is given a number it has not, or is refused as a root it was said
+// to be.
+#[test]
+fn the_item_an_act_adds_is_named_as_none_and_one_added_as_a_root_is_left_alone() {
+    let before = stand(&[(1, &[])]);
+    let nothing = Ends::new();
+    let after = stand(&[(1, &[]), (2, &[])]);
+    let orphan = Orphan {
+        item: None,
+        unfinished: true,
+    };
+    assert_eq!(
+        new_orphans((&before, &nothing), (&after, &nothing), None, Some(ItemNumber(2))),
+        [orphan]
+    );
+    assert_eq!(
+        new_orphans(
+            (&before, &nothing),
+            (&after, &nothing),
+            Some(ItemNumber(2)),
+            Some(ItemNumber(2))
+        ),
+        []
+    );
+    // Added under 1, which then depends on it, it has a parent; 1 stood at a root before, and does still.
+    let under = stand(&[(1, &[2]), (2, &[])]);
+    assert_eq!(
+        new_orphans((&before, &nothing), (&under, &nothing), None, Some(ItemNumber(2))),
+        []
+    );
+}

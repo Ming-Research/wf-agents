@@ -922,6 +922,10 @@ pub struct H {
     pub homes: BTreeMap<ItemNumber, ItemNumber>,
     /// The works of those homes, which wait for the item each stands over like any work that waits for items.
     pub home_works: BTreeSet<WorkNumber>,
+    /// Whether an item that [`perform`] adds with no place stands under a home that another item stands under, where no
+    /// item it depends on, directly or through others, does, rather than under a home of its own: a history of many
+    /// steps keeps fewer works.
+    pub share_homes: bool,
 }
 
 /// Each main dependency that goes round, by the item depended on and its main dependent: the main dependent is of the
@@ -1023,6 +1027,7 @@ impl H {
             orphaned_refused: 0,
             homes: BTreeMap::new(),
             home_works: BTreeSet::new(),
+            share_homes: false,
         }
     }
 
@@ -1104,6 +1109,28 @@ impl H {
     /// The works of the items the tests added, the homes they stand under left out.
     pub fn tested(&self) -> impl Iterator<Item = driver::Kept<'_>> {
         (self.d().works()).filter(|kept| !self.home_works.contains(&kept.head.number))
+    }
+
+    /// The home an item that depends on these stands under where homes are shared ([`H::share_homes`]): the lowest-numbered
+    /// of the homes that stand over none of the items it depends on, directly or through others, none where there is
+    /// none: a home that stood over one of them would reach it through the new item as well, which a main dependency
+    /// may not.
+    pub fn shared_home(&self, depends_on: &[ItemNumber]) -> Option<ItemNumber> {
+        let mut avoid = BTreeSet::new();
+        let mut seen = BTreeSet::new();
+        let mut stack = depends_on.to_vec();
+        while let Some(item) = stack.pop() {
+            if !seen.insert(item) {
+                continue;
+            }
+            avoid.extend(self.homes.get(&item).copied());
+            if let Some(kept) = self.d().works().find(|kept| kept.head.item == item) {
+                stack.extend(kept.item.depends_on.iter().copied());
+            }
+        }
+        (self.homes.values().copied())
+            .filter(|home| !avoid.contains(home))
+            .min()
     }
 
     /// Adds a home for an item that a test adds with no place to stand under.
@@ -2662,9 +2689,15 @@ pub fn perform(h: &mut H, now: Time, act: &Act, stops: &mut Stops) -> Option<Vec
         && !new.root
         && new.under.is_empty()
     {
-        perform(h, now, &Act::Add(H::home_new()), stops);
-        let (home, home_work) = h.latest();
-        h.home_works.insert(home_work);
+        let home = match h.share_homes.then(|| h.shared_home(&new.depends_on)).flatten() {
+            Some(home) => home,
+            None => {
+                perform(h, now, &Act::Add(H::home_new()), stops);
+                let (home, home_work) = h.latest();
+                h.home_works.insert(home_work);
+                home
+            }
+        };
         let todos = perform(
             h,
             now,

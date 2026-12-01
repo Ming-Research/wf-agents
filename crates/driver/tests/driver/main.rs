@@ -31,6 +31,7 @@ mod opening;
 mod outage;
 mod outside;
 mod refusals;
+mod roots;
 mod scheduling;
 mod sessions;
 mod starting;

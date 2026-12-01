@@ -4756,8 +4756,9 @@ mod tests {
         let mut now = Time(1_800_000_000_000);
         let (mut driver, _) =
             Driver::open(Box::new(store), vec![waiting(), deliver()], 10, None, None, now).expect("the driver opens");
-        let home = home(&mut driver, &mut now);
+        // Each work stands under a home of its own: the works depend on one another, which no one home stands over.
         let add = |driver: &mut Driver, now: &mut Time, depends_on: Vec<ItemNumber>| -> (ItemNumber, WorkNumber) {
+            let home = home(driver, now);
             now.0 += 1_000;
             let new = NewItem {
                 title: "Work".to_string(),
