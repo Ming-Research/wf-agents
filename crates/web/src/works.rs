@@ -380,6 +380,9 @@ pub struct Summary {
     pub batch: Option<u64>,
     /// What the work does now.
     pub now: Now,
+    /// Which state the work is in, worked out once here from `now`, `waits` and `cells` ([`State::of`]): the page and the
+    /// command line read it and say it each in its own words. Without a default: a summary that lacks it is refused.
+    pub state: State,
     /// The engine could not read the records the rest of this summary is made from, so `cells`, `spent`, `pinged`,
     /// `forked`, `from`, `bar`, `sent_back` and `ahead` are not worked out and hold nothing; `waits` is what the work's
     /// view says, none where it has none. False of every other summary, whose `now` may still be [`Now::Broken`].
@@ -548,25 +551,29 @@ pub enum Region {
     /// the version of the block the engine counts as read, which the section is compared with; none where nothing is
     /// read or the block had nothing then.
     Section { block: String, read: Option<u64> },
-    /// A cell's reply to the owner: a version of its words block, by the place of the entry that wrote it.
-    Reply { block: String, at: u64 },
+    /// A cell's reply to the owner: a version of its words block, by the place of the entry that wrote it and by its
+    /// number among the block's versions.
+    Reply { block: String, at: u64, version: u64 },
     /// A message the architect said in the item's talk, by its number in the talk.
     Talk { n: u64 },
 }
 
 impl Region {
-    pub(crate) fn of(region: &driver::unread::Region) -> Region {
-        match region {
+    /// The area as the page gives it, a reply by its version's number among its block's versions in `records`, which
+    /// is refused where the records hold no such version.
+    pub(crate) fn of(region: &driver::unread::Region, records: &Records) -> Result<Region, Broken> {
+        Ok(match region {
             driver::unread::Region::Section { block, read } => Region::Section {
                 block: block.to_string(),
                 read: read.map(|at| at.0),
             },
-            driver::unread::Region::Reply { block, version } => Region::Reply {
+            driver::unread::Region::Reply { block, at } => Region::Reply {
                 block: block.to_string(),
-                at: version.0,
+                at: at.0,
+                version: numbered(records, block, *at)?,
             },
             driver::unread::Region::Talk { n } => Region::Talk { n: *n },
-        }
+        })
     }
 }
 
@@ -2525,6 +2532,104 @@ impl ItemChanged {
     }
 }
 
+/// Which state a work is in, the one classification the page and the command line both read, each saying it in its
+/// own words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum State {
+    /// Something waits on the owner, whatever the work does otherwise.
+    Owner,
+    /// An agent's round is under way, or one is about to begin.
+    Running,
+    /// The work waits for the calls of tools the engine carries out, or for the act of an engine cell under way.
+    Calling,
+    /// The work waits only for the items its item depends on.
+    Items,
+    /// The work waits for whoever gives it what it waits for.
+    Waiting,
+    /// A pause holds a work that has begun a round.
+    Paused,
+    /// A pause holds a work that has begun no round.
+    NotStarted,
+    /// The records are not those of a work, or nothing can move it.
+    Halted,
+    /// The engine could not work out what the work does.
+    Broken,
+    Merged,
+    Cancelled,
+}
+
+impl State {
+    /// Where the state stands among the states in a count of them: the order the command line says them in. An
+    /// exhaustive match, so that a state added is not built until it is given its place.
+    pub const fn place(self) -> usize {
+        match self {
+            State::Owner => 0,
+            State::Running => 1,
+            State::Calling => 2,
+            State::Items => 3,
+            State::Waiting => 4,
+            State::Paused => 5,
+            State::NotStarted => 6,
+            State::Halted => 7,
+            State::Broken => 8,
+            State::Merged => 9,
+            State::Cancelled => 10,
+        }
+    }
+
+    /// The state of a work that does `now`, waits on the owner for `waits` and has these `cells`, the first of these
+    /// that is so: a wait on the owner is `Owner`; a round under way or about to begin is `Calling` where the cell it
+    /// stands at carries out a call, else `Running`; a wait is `Calling` where it is for the result of a tool the engine
+    /// runs, `Items` where it is for items alone, else `Waiting`; a pause is `Paused` where a round of the work has begun,
+    /// else `NotStarted`; a fault and a stalled work are `Halted`; and the rest by their names.
+    pub(crate) fn of(now: &Now, waits: &[Wait], cells: &[CellNow]) -> State {
+        if !waits.is_empty() {
+            return State::Owner;
+        }
+        match now {
+            Now::Round { cell, .. } => {
+                if (cells.iter()).any(|c| c.cell == *cell && c.state == CellState::Calling) {
+                    State::Calling
+                } else {
+                    State::Running
+                }
+            }
+            Now::Next { .. } => State::Running,
+            Now::Waits { on, .. } => {
+                let tool = |waited: &Waited| {
+                    matches!(
+                        waited,
+                        Waited::Call {
+                            who: None,
+                            what: Call::Tool { .. },
+                            ..
+                        }
+                    )
+                };
+                if on.iter().any(tool) {
+                    State::Calling
+                } else if !on.is_empty() && on.iter().all(|waited| matches!(waited, Waited::Items { .. })) {
+                    State::Items
+                } else {
+                    State::Waiting
+                }
+            }
+            Now::Paused { ran, .. } => {
+                if *ran {
+                    State::Paused
+                } else {
+                    State::NotStarted
+                }
+            }
+            Now::Fault { .. } | Now::Stalled { .. } => State::Halted,
+            Now::Broken { .. } => State::Broken,
+            Now::Merged { .. } => State::Merged,
+            Now::Cancelled { .. } => State::Cancelled,
+        }
+    }
+}
+
 impl Summary {
     /// The work in brief, from what the driver holds of it, the deciding code's view of it, what every work reads
     /// alike as the driver works it out, and what the driver says of the rest: what holds back the round it would
@@ -2579,7 +2684,7 @@ impl Summary {
                 open: None,
             }
         };
-        let cells = match &view.decision {
+        let cells: Vec<CellNow> = match &view.decision {
             Decision::Ended(_) => {
                 let came_from = |id: &CellId| kept.came_from(id).cloned();
                 let outline = OutlineView::of(kept.on.outline(), &kept.flow.card, &work.records, &came_from);
@@ -2616,6 +2721,7 @@ impl Summary {
         let ahead = QuestionPage::ahead(&QuestionPage::all(&kept)?, &waits);
         let beside = spent_beside_rounds(work, &|_| true)?;
         let news = driver::unread::of_work(&kept);
+        let state = State::of(&now, &waits, &cells);
         Ok(Summary {
             number: kept.head.number.0,
             item: kept.head.item.0,
@@ -2627,9 +2733,12 @@ impl Summary {
             waits,
             ahead,
             followed: news.followed,
-            news: news.regions.iter().map(Region::of).collect(),
+            news: (news.regions.iter())
+                .map(|region| Region::of(region, &work.records))
+                .collect::<Result<Vec<_>, _>>()?,
             seen: news.seen.0,
             now,
+            state,
             cells,
             spent: (runs.iter().fold(Spent::default(), |sum, run| sum.with(run.spent)))
                 .with(beside.all().as_no_round()),
@@ -2661,6 +2770,7 @@ impl Summary {
         let work = kept.work;
         let now = Now::Broken { words: why.0 };
         let (level, cell_level, raise, capped) = levels_of(levels, kept.item.level.as_deref(), kept.flow, &now);
+        let state = State::of(&now, &waits, &[]);
         Summary {
             number: kept.head.number.0,
             item: kept.head.item.0,
@@ -2670,6 +2780,7 @@ impl Summary {
             paused: decide::pause(&work.records).map(|pause| Pauser::of(pause.by)),
             batch: decide::pause(&work.records).and_then(|pause| pause.batch),
             now,
+            state,
             unread: true,
             cells: Vec::new(),
             spent: Spent::default(),
@@ -4433,6 +4544,194 @@ pub(crate) mod tests {
 
     use super::*;
 
+    /// A cell of a work that stands as `state`, for the tests of the work's state.
+    fn cell_in(cell: &str, state: CellState) -> CellNow {
+        CellNow {
+            cell: cell.to_string(),
+            state,
+            finished: 0,
+            record: None,
+            open: Some(1),
+        }
+    }
+
+    /// A wait on the owner, whatever it is for.
+    fn owner_wait() -> Wait {
+        Wait {
+            key: "pause".to_string(),
+            why: "The engine paused the work.".to_string(),
+            ends: Ends::Resume {},
+        }
+    }
+
+    /// A call of a tool the engine carries out, which a work waits at its cell for.
+    fn tool_call() -> Waited {
+        Waited::Call {
+            call: 2,
+            who: None,
+            what: Call::Tool {
+                name: "run_tests".to_string(),
+                input: "{}".to_string(),
+            },
+            made: 0,
+            at: None,
+            queued_for: None,
+            machine: None,
+            held: None,
+        }
+    }
+
+    // Reference: the page's own cases of its state, which the engine now works out once (`words.test.ts`: an owner wait
+    // beats everything, a round whose cell carries out a call waits for it, a pause that has begun no round is not
+    // started, a fault and a stall halt, and what waits for items alone is told from what waits for another). Fails where
+    // a state is another, or the order of the cases is.
+    #[test]
+    fn a_works_state_is_worked_out_once_in_the_order_the_page_held() {
+        let round = |cell: &str| Now::Round {
+            cell: cell.to_string(),
+            run: 3,
+            round: 1,
+            since: 5,
+            at: None,
+            queued_for: None,
+        };
+        let waits = |on: Vec<Waited>| Now::Waits {
+            at: "merge".to_string(),
+            on,
+        };
+        let paused = |ran: bool| Now::Paused {
+            at: "plan".to_string(),
+            by: Pauser::Owner,
+            ran,
+            why: None,
+            waits_for: Vec::new(),
+            open: Vec::new(),
+        };
+        let nothing: Vec<Wait> = Vec::new();
+        let at = |now: &Now, cells: &[CellNow]| State::of(now, &nothing, cells);
+        // What waits on the owner is that, whatever the work does besides.
+        let asked = [owner_wait()];
+        for now in [
+            round("plan"),
+            waits(vec![tool_call()]),
+            paused(true),
+            Now::Merged { time: None },
+        ] {
+            assert_eq!(State::of(&now, &asked, &[]), State::Owner, "{now:?}");
+        }
+        // A round under way runs; where its cell carries out a call, the work waits for the call.
+        assert_eq!(
+            at(&round("plan"), &[cell_in("plan", CellState::Running)]),
+            State::Running
+        );
+        assert_eq!(
+            at(&round("plan"), &[cell_in("merge", CellState::Calling)]),
+            State::Running
+        );
+        assert_eq!(
+            at(&round("merge"), &[cell_in("merge", CellState::Calling)]),
+            State::Calling
+        );
+        assert_eq!(
+            at(
+                &Now::Next {
+                    cell: "plan".to_string()
+                },
+                &[]
+            ),
+            State::Running
+        );
+        // A call of a tool the engine runs is waited for; one for a person, the items alone, and the rest are told apart.
+        assert_eq!(at(&waits(vec![tool_call()]), &[]), State::Calling);
+        let items = Waited::Items { items: vec![3] };
+        assert_eq!(at(&waits(vec![items.clone()]), &[]), State::Items);
+        assert_eq!(at(&waits(vec![items.clone(), Waited::Slot {}]), &[]), State::Waiting);
+        assert_eq!(at(&waits(vec![Waited::Slot {}]), &[]), State::Waiting);
+        assert_eq!(at(&waits(Vec::new()), &[]), State::Waiting);
+        let person = Waited::Call {
+            call: 2,
+            who: Some(Person::Owner),
+            what: Call::Question {
+                who: Person::Owner,
+                question: "Which?".to_string(),
+            },
+            made: 0,
+            at: None,
+            queued_for: None,
+            machine: None,
+            held: None,
+        };
+        assert_eq!(at(&waits(vec![person]), &[]), State::Waiting);
+        // A pause that has begun no round is not started, whoever paused it; one that has begun a round is paused.
+        assert_eq!(at(&paused(false), &[]), State::NotStarted);
+        assert_eq!(at(&paused(true), &[]), State::Paused);
+        // A fault and a stall halt; a state that cannot be worked out is broken; and the rest by name.
+        assert_eq!(at(&Now::Fault { words: "x".to_string() }, &[]), State::Halted);
+        let stalled = Now::Stalled {
+            at: "merge".to_string(),
+            on: Vec::new(),
+            by: Vec::new(),
+            why: String::new(),
+        };
+        assert_eq!(at(&stalled, &[]), State::Halted);
+        assert_eq!(at(&Now::Broken { words: "x".to_string() }, &[]), State::Broken);
+        assert_eq!(at(&Now::Merged { time: None }, &[]), State::Merged);
+        assert_eq!(at(&Now::Cancelled { time: None }, &[]), State::Cancelled);
+    }
+
+    // The state is given with the summary under the names the page and the command line read.
+    #[test]
+    fn a_state_is_given_by_the_name_the_page_reads() {
+        let said = |state: State| serde_json::to_value(state).expect("the state is given as JSON");
+        // Each of the eleven, as the page's `StateOf` names it.
+        for (state, name) in [
+            (State::Owner, "owner"),
+            (State::Running, "running"),
+            (State::Calling, "calling"),
+            (State::Items, "items"),
+            (State::Waiting, "waiting"),
+            (State::Paused, "paused"),
+            (State::NotStarted, "notStarted"),
+            (State::Halted, "halted"),
+            (State::Broken, "broken"),
+            (State::Merged, "merged"),
+            (State::Cancelled, "cancelled"),
+        ] {
+            assert_eq!(said(state), serde_json::json!(name));
+        }
+    }
+
+    // A reply is given with its version's number among its block's versions beside the place of the entry that wrote
+    // it, and where the records hold no such version the area is refused. Fails where the number is the place.
+    #[test]
+    fn a_reply_is_given_with_its_version_number_and_refused_where_the_records_hold_none() {
+        let mut records = Records::default();
+        for at in [3, 9] {
+            records.written.push(Written {
+                block: "r1_words".into(),
+                by: Outsider::Person,
+                matters: true,
+                value: None,
+                empty: false,
+                said_to: None,
+                at: Seq(at),
+            });
+        }
+        let reply = |at| driver::unread::Region::Reply {
+            block: BlockId::from("r1_words"),
+            at: Seq(at),
+        };
+        assert_eq!(
+            Region::of(&reply(9), &records),
+            Ok(Region::Reply {
+                block: "r1_words".to_string(),
+                at: 9,
+                version: 2
+            })
+        );
+        assert!(Region::of(&reply(5), &records).is_err());
+    }
+
     /// A section with a version read is given with the place of that version as `read`, and one with none with `read`
     /// null, so that the page knows what to compare it with.
     #[test]
@@ -4442,7 +4741,8 @@ pub(crate) mod tests {
                 block: BlockId::from("plan"),
                 read: read.map(Seq),
             };
-            serde_json::to_value(Region::of(&region)).expect("the region is given as JSON")
+            let region = Region::of(&region, &Records::default()).expect("a section needs no version");
+            serde_json::to_value(region).expect("the region is given as JSON")
         };
         assert_eq!(
             given(Some(5)),
@@ -6005,7 +6305,11 @@ pub(crate) mod tests {
         )
         .expect("the levels are made");
         let summary = Summary::broken(kept, Broken(words.clone()), &levels, Vec::new());
-        assert_eq!(summary.now, Now::Broken { words });
+        assert_eq!(summary.now, Now::Broken { words: words.clone() });
+        assert_eq!(summary.state, State::Broken);
+        // What waits on the owner is what the state is, as it is for every summary.
+        let waiting = Summary::broken(kept, Broken(words.clone()), &levels, vec![owner_wait()]);
+        assert_eq!(waiting.state, State::Owner);
         assert!(summary.unread);
         assert_eq!((summary.number, summary.item, summary.flow.as_str()), (1, 1, "small"));
         assert_eq!(summary.last, Some(1500));
@@ -6063,6 +6367,9 @@ pub(crate) mod tests {
         let every = EveryWork::with(&driver, at_once);
         let read = Summary::of(kept, &view, &driver, &every, &levels, Time(2000)).expect("the summary is read");
         assert!(!matches!(read.now, Now::Broken { .. }), "{:?}", read.now);
+        // A work added and not let on has begun no round, which is its state.
+        assert!(matches!(read.now, Now::Paused { ran: false, .. }), "{:?}", read.now);
+        assert_eq!(read.state, State::NotStarted);
         // The walk says a run is busy, and the records have no round of it: the state `Now::of` refuses.
         let mut turned = view.clone();
         turned.decision = Decision::Busy {
@@ -6078,6 +6385,9 @@ pub(crate) mod tests {
         // The state is the one reading of it.
         let held = driver.held_at(number, &every.at_once);
         assert_eq!(Now::of_work(kept, &turned, held, &driver, &every.outages), broken.now);
+        // The state a summary gives is the one worked out of what the summary says, a state that cannot be worked out
+        // being broken.
+        assert_eq!(broken.state, State::Broken);
         assert!(!broken.unread);
         assert!(!broken.cells.is_empty());
         assert_eq!(

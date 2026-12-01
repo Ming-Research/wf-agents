@@ -6,6 +6,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { useBarItems } from '../Engine';
+import { stateKeyOf } from '../testing';
 import type { Changed, Items } from '../works-api';
 import { fixtureCopies, fixtureItems } from './fixtures';
 import { dollars, UNREAD } from './words';
@@ -50,6 +51,7 @@ function manyItems(n: number, changedWork: number | null = null): Items {
     if (item.work.number === changedWork) {
       item.work.last = (item.work.last ?? 0) + 60_000;
       item.work.now = { kind: 'round', cell: 'review', run: 9, round: 1, since: item.work.last };
+      item.work.state = stateKeyOf(item.work);
     }
     return item;
   });
@@ -228,8 +230,10 @@ describe('the list of works where the engine could not work out a state', () => 
     }
     // Its state could not be worked out and the rest of it was.
     b.work.now = { kind: 'broken', words: 'the driver names no turn' };
+    b.work.state = 'broken';
     // Nothing of it could be read, and what it holds there is not a cost.
     c.work.now = { kind: 'broken', words: 'round 1 of run 1 was given nothing' };
+    c.work.state = 'broken';
     c.work.unread = true;
     c.work.cells = [];
     c.work.spent = { ...c.work.spent, usdMicros: 9_000_000, workingMs: 9_000_000 };

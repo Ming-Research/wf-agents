@@ -10,7 +10,7 @@
 //
 // It reads the items as `works-api.ts` gives them, each with its main dependent as the engine's store keeps it.
 
-import type { CellNow, Fresh, Held, Item, Items, Now, Pauser, Summary, Wait } from '../works-api';
+import type { CellNow, Fresh, Held, Item, Items, Now, Pauser, StateOf, Summary, Wait } from '../works-api';
 import { mocksShown } from '../mock-data';
 import { aheadOf, waitsOf } from '../works/waiting';
 import { stateOf } from '../works/words';
@@ -27,6 +27,8 @@ export const STANDINGS: readonly ItemStanding[] = ['open', 'done', 'cancelled'];
 export type ShownWork = {
   number: number;
   now: Now;
+  /// Which state it is in, as the engine works it out (`Summary.state`).
+  state: StateOf;
   /// Who paused it, where it is paused: only a note to a cell is answered; a round under way goes on.
   paused: Pauser | null;
   /// The batch its pause was written in, where it is one of a press of Pause all or of the engine's pause as it started
@@ -113,7 +115,7 @@ export type Shown = {
   shadow: boolean;
   /// How its work stands as the engine says, whether or not the card draws the work: what pointing at the card says
   /// (`stateSaid`). None for a shadow, and for an item with no work.
-  stands: Pick<ShownWork, 'now' | 'cells' | 'waits'> | null;
+  stands: Pick<ShownWork, 'state' | 'now' | 'cells' | 'waits'> | null;
   /// Its work while it goes on, once it has run a round, or before that while it is halted or waits for the owner, the
   /// card then of one row ([`drawn`]), and once it has merged, where it ran; else none, the card of one row.
   work: ShownWork | null;
@@ -338,12 +340,13 @@ export function shownTree(
       followed: follows.has(id),
       underWay: w !== undefined && underWay(w),
       shadow: false,
-      stands: w === undefined ? null : { now: w.now, cells: w.cells, waits: waitsOf(w) },
+      stands: w === undefined ? null : { state: w.state, now: w.now, cells: w.cells, waits: waitsOf(w) },
       work:
         w !== undefined && drawn(w) && !deliverable && !w.delivers
           ? {
               number: w.number,
               now: w.now,
+              state: w.state,
               paused: w.paused,
               // default: `batch` is an optional wire field: none when absent.
               batch: w.batch ?? null,

@@ -23,7 +23,8 @@ fn an_item_is_added_let_on_answered_and_merged_from_the_command_line() {
     );
     assert_eq!(
         plain(&engine.says(&["list"])),
-        "Works go on; 0 of 2 slots taken.\n#1 (project script) \"Greet the user\" at level 1, W1 on trial: paused at plan\n"
+        "Works go on; 0 of 2 slots taken.\nscript: 1 not ended (1 not started).\n#1 (project script) \"Greet the user\" at level 1, \
+         W1 on trial: not started, paused at plan\n"
     );
     assert_eq!(engine.says(&["resume", "1"]), "Work W1 goes on.\n");
     // Let on once, it is let on no more: the command says so and does not say that the work goes on.
@@ -60,7 +61,7 @@ fn an_item_is_added_let_on_answered_and_merged_from_the_command_line() {
     // What ended is left out of a list unless all are asked for, and counted.
     assert_eq!(
         engine.says(&["list"]),
-        "Works go on; 0 of 2 slots taken.\nNo item that has not ended.\nAnd 1 item that ended, merged or cancelled: \
+        "Works go on; 0 of 2 slots taken.\nscript: 0 not ended.\nNo item that has not ended.\nAnd 1 item that ended, merged or cancelled: \
          wf-agents list --all\n"
     );
     assert_eq!(
@@ -98,10 +99,10 @@ fn an_item_is_added_at_the_level_it_is_given_and_one_the_engine_lacks_is_refused
     assert_eq!(engine.says(&["list"]), "Works go on; 0 of 2 slots taken.\nNo items.\n");
     engine.says(&add("1"));
     // Added with no request, nothing runs its first cell, and only the review makes the merge's precondition hold: the
-    // work is stalled, and shown as the pause it was added with holds it.
+    // work is stalled, and shown as the pause it was added with holds it: no round of it has begun, so it is not started.
     assert_eq!(
         plain(&engine.says(&["list"])),
-        "Works go on; 0 of 2 slots taken.\n#1 (project script) \"Greet the user\" at level 1, W1 on trial: paused at merge\n"
+        "Works go on; 0 of 2 slots taken.\nscript: 1 not ended (1 not started).\n#1 (project script) \"Greet the user\" at level 1, W1 on trial: not started, paused at merge\n"
     );
     // An item is put at another level as it is added, and refused alike.
     assert_eq!(
@@ -232,8 +233,8 @@ fn an_item_added_from_the_command_line_is_followed_until_it_is_not_and_stays_so_
     assert!(shown.contains("\nFollowed: yes, and nothing is new.\n"), "{shown}");
     assert_eq!(
         plain(&engine.says(&["list", "--followed"])),
-        "Works go on; 0 of 2 slots taken.\n#1 (project script) \"Greet the user\" at level 1, W1 on trial, followed: \
-         paused at plan\n"
+        "Works go on; 0 of 2 slots taken.\nscript: 1 not ended (1 not started).\n#1 (project script) \"Greet the user\" at level 1, \
+         W1 on trial, followed: not started, paused at plan\n"
     );
     // A clear up to a place the work has not reached is refused, and nothing is cleared.
     let refused = engine.refuses(&["clear", "1", "--upto", "99999"]);
@@ -275,7 +276,7 @@ fn an_item_added_from_the_command_line_is_followed_until_it_is_not_and_stays_so_
     });
     assert_eq!(
         engine.says(&["list"]),
-        "Works go on; 0 of 2 slots taken.\nNo item that has not ended.\nAnd 1 item that ended, merged or cancelled: \
+        "Works go on; 0 of 2 slots taken.\nscript: 0 not ended.\nNo item that has not ended.\nAnd 1 item that ended, merged or cancelled: \
          wf-agents list --all\n"
     );
 }

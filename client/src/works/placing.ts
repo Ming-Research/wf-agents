@@ -230,7 +230,7 @@ export function sessionsBegun(steps: Step[]): Map<number, SessionStep[]> {
 /// cell; or else it is at rest between two rounds. A run still open of a work that waits its turn, at rest or waiting
 /// for a call, waits its turn. A run still open stands as the engine says its cell stands, and is
 /// not read again from what its last round came back as.
-export function runState(run: Run, summary: Pick<Summary, 'now' | 'cells' | 'waits'>): RunState {
+export function runState(run: Run, summary: Pick<Summary, 'state' | 'now' | 'cells' | 'waits'>): RunState {
   const end = run.end;
   if (end?.kind === 'abandoned') return 'again';
   if (end?.kind === 'finished') return 'handedIn';

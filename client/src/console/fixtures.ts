@@ -29,7 +29,7 @@ import type {
   Waited,
   WorkPage,
 } from '../works-api';
-import { outlineOf } from '../testing';
+import { outlineOf, stateKeyOf } from '../testing';
 import { itemName, workName } from '../works/words';
 import { MOCK_REPLY, MOCK_SECTIONS } from './mock';
 import type { Source } from './source';
@@ -302,6 +302,7 @@ export function fixtureItems(start = Date.now()): Items {
       added: start - hours * HOUR,
       paused: o.paused ?? null,
       now,
+      state: stateKeyOf({ now, cells, waits: o.waits ?? [] }),
       cells,
       waits: o.waits ?? [],
       spent: spentOf(o.dollars ?? 1.2, Math.min(hours, 1.5), o.rounds ?? 9),
@@ -858,6 +859,7 @@ export function stateItems(start = Date.now()): {
       added: start - 5 * HOUR,
       paused: state.paused ?? null,
       now: state.now,
+      state: stateKeyOf({ now: state.now, cells: state.cells, waits: state.waits ?? [] }),
       cells: state.cells,
       waits: state.waits ?? [],
       spent: spentOf(1.5, 1, 12),
@@ -968,7 +970,7 @@ export function stateItems(start = Date.now()): {
   over('跟进的条目', [
     follow(s('代理这一轮在跑'), [
       { kind: 'section', block: plan, read: FOLLOWED_READ },
-      { kind: 'reply', block: MOCK_REPLY.block, at: MOCK_REPLY.at },
+      { kind: 'reply', block: MOCK_REPLY.block, at: MOCK_REPLY.at, version: MOCK_REPLY.version },
     ]),
     follow(s('合并了'), [{ kind: 'section', block: plan, read: null }]),
     follow(s('取消了')),
@@ -1148,7 +1150,7 @@ export function fixtureSource(start = Date.now(), projects = 1, states = false):
     const c: Changed = { works: [work], items: true, copies: false, accounts: false, observations: false };
     window.setTimeout(() => listeners.forEach((on) => on(c)), 0);
   };
-  const change = (s: Summary, what: Act) => {
+  const apply = (s: Summary, what: Act) => {
     const ended = s.now.kind === 'merged' || s.now.kind === 'cancelled';
     switch (what.kind) {
       case 'answer': {
@@ -1206,6 +1208,11 @@ export function fixtureSource(start = Date.now(), projects = 1, states = false):
       default:
         throw new Error(`The made-up items do not take ${what.kind}`);
     }
+  };
+  /// An act on a made-up work, after which its state is the one the engine would give it.
+  const change = (s: Summary, what: Act) => {
+    apply(s, what);
+    s.state = stateKeyOf({ now: s.now, cells: s.cells, waits: s.waits ?? [] });
   };
   return {
     items: {

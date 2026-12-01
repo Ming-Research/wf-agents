@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { hashOf, routeOf } from '../route';
 import { standingOf } from '../system/standing';
-import { outlineOf } from '../testing';
+import { keyed, outlineOf } from '../testing';
 import { orderWorks } from '../works/placing';
 import { waitingCount, waitsOf, waitsOnOwner } from '../works/waiting';
 import { STATE, nowTone, stateOf } from '../works/words';
@@ -228,7 +228,7 @@ function draw(
   } = {},
 ) {
   const read = o.read ?? { flow: FLOW, blocks: [] };
-  const item: Item = { ...base, work: { ...base.work, now, waits, paused: o.paused ?? null } };
+  const item: Item = { ...base, work: keyed({ ...base.work, now, waits, paused: o.paused ?? null }) };
   const container = document.createElement('div');
   document.body.append(container);
   root = createRoot(container);
@@ -281,12 +281,12 @@ const FILLER = ['The work waits for you', 'Still to confirm', 'The work waits fo
 
 describe("what waits for the owner, as the engine's one list names it", () => {
   it.each(OWNERS)('is counted, marked, carded once in the look of a stop and said on the state line alike: %s', async (_, now, w) => {
-    const summary = { ...base.work, now, waits: [w] };
+    const summary = keyed({ ...base.work, now, waits: [w] });
     expect(waitsOf(summary)).toEqual([w]);
     expect(waitsOnOwner(summary)).toBe(true);
     expect(asksOf(summary)).toBe(1);
     expect(waitingCount([summary, { waits: [] }])).toBe(1);
-    expect(toneOf({ now, cells: [], waits: [w] })).toBe('red');
+    expect(toneOf(keyed({ now, cells: [], waits: [w] }))).toBe('red');
     const container = draw(now, [w], w.key, none, { read: RULING_READ });
     // A ruling is read with the body, once the page has drawn.
     await act(async () => undefined);
@@ -298,7 +298,7 @@ describe("what waits for the owner, as the engine's one list names it", () => {
   });
 
   it.each(NOT_OWNERS)('is none where the list leaves it out: %s', (_, now) => {
-    const summary = { ...base.work, now, waits: [] };
+    const summary = keyed({ ...base.work, now, waits: [] });
     expect(waitsOnOwner(summary)).toBe(false);
     expect(asksOf(summary)).toBe(0);
     const container = draw(now, [], undefined, none);
@@ -308,11 +308,11 @@ describe("what waits for the owner, as the engine's one list names it", () => {
 
   it("reads the list alone: a work that does what would wait on the owner, with nothing in the list, counts nothing", () => {
     const [, paused, pause] = OWNERS.find(([what]) => what === 'a pause the engine made') as [string, Now, Wait];
-    const summary = { ...base.work, now: paused, waits: [] };
+    const summary = keyed({ ...base.work, now: paused, waits: [] });
     expect(waitsOnOwner(summary)).toBe(false);
     expect(asksOf(summary)).toBe(0);
     // In the list's column of states it stands after a work the list says waits for the owner.
-    const owner = { ...base.work, waits: [pause] };
+    const owner = keyed({ ...base.work, waits: [pause] });
     expect(byState([summary, owner])).toEqual([2, 1]);
     expect(standingOf(summary)).not.toBe('owner');
   });
@@ -380,18 +380,18 @@ describe('a stop that no one waits on', () => {
       unmount();
     }
     const fault: Now = { kind: 'fault', words: 'Two entries at 3' };
-    const summary = (now: Now) => ({ ...base.work, now, waits: [] });
-    expect(toneOf({ now: STALLED, cells: [], waits: [] })).toBe(toneOf({ now: fault, cells: [], waits: [] }));
+    const summary = (now: Now) => keyed({ ...base.work, now, waits: [] });
+    expect(toneOf(keyed({ now: STALLED, cells: [], waits: [] }))).toBe(toneOf(keyed({ now: fault, cells: [], waits: [] })));
     expect(nowTone(summary(STALLED))).toBe(nowTone(summary(fault)));
     // In the list's column of states the two stand together, after what waits for the owner and before what runs.
     const running = summary({ kind: 'round', cell: 'plan', run: 1, round: 1, since: 0 });
-    expect(byState([running, summary(STALLED), summary(fault), { ...base.work, waits: [OWNERS[2][2]] }])).toEqual([
+    expect(byState([running, summary(STALLED), summary(fault), keyed({ ...base.work, waits: [OWNERS[2][2]] })])).toEqual([
       4, 3, 2, 1,
     ]);
     expect(standingOf(summary(STALLED))).toBe('halted');
     // A state that cannot be worked out is a stop in the same red, and stands in a tile of its own, not the halted one.
     const broken: Now = { kind: 'broken', words: 'the driver names no turn' };
-    expect(toneOf({ now: broken, cells: [], waits: [] })).toBe(toneOf({ now: fault, cells: [], waits: [] }));
+    expect(toneOf(keyed({ now: broken, cells: [], waits: [] }))).toBe(toneOf(keyed({ now: fault, cells: [], waits: [] })));
     expect(nowTone(summary(broken))).toBe(nowTone(summary(fault)));
     expect(standingOf(summary(broken))).toBe('broken');
     expect(stateOf(summary(broken)).word).not.toBe(stateOf(summary(fault)).word);
