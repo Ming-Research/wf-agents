@@ -17,8 +17,8 @@ use crate::handed_in;
 use crate::remark::{self, NoRemark};
 use crate::spoken;
 use work::{
-    Ask, Back, Call, Filled, Forked, Given, Left, LeftBehind, Measured, Moment, Pinged, Pulled, Ran, SaidSession,
-    Session, ShortOfTime, Talked, Time, Timed, Work,
+    Ask, Back, Call, Filled, Forked, Given, Left, LeftBehind, Measured, Merged, Moment, Pinged, Pulled, Ran,
+    SaidSession, Session, ShortOfTime, Talked, Time, Timed, Work,
 };
 
 /// Takes one thing that happened to the work, at the time the driver's clock gives, and gives what is to be done for
@@ -411,6 +411,7 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
         | Event::SaidSession { .. }
         | Event::Forked { .. }
         | Event::Pulled { .. }
+        | Event::Merged { .. }
         | Event::Timed { .. }
         | Event::ShortOfTime { .. }
         | Event::NotReleased { .. }
@@ -976,6 +977,14 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
             }
             let at = work.tick();
             work.pulls.push(Pulled { at, number, url });
+        }
+        Event::Merged { checked, commit } => {
+            // Said again where the merge is found made already, the same merge is kept once.
+            if work.merges.iter().any(|m| m.checked == checked && m.commit == commit) {
+                return Ok(());
+            }
+            let at = work.tick();
+            work.merges.push(Merged { at, checked, commit });
         }
         Event::Timed { reading } => {
             // Read again after the engine started again, the same run is kept once.

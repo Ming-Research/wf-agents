@@ -171,6 +171,9 @@ pub struct GitHub<A> {
     config: Config,
     /// The last look at the runs of each workflow, which every wait for a run shares.
     looks: looks::Looks,
+    /// What this process read on each head of main of the tests and checks that failed a check, which the checks that
+    /// wait on the same head share, so that the head is read once.
+    flights: fast::Flights,
 }
 
 /// The variable of a git command's environment that holds the token for its credential helper.
@@ -233,6 +236,7 @@ impl<A: Api> GitHub<A> {
             project,
             config,
             looks: looks::Looks::default(),
+            flights: fast::Flights::default(),
         }
     }
 

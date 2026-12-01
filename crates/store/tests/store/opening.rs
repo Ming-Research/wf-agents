@@ -505,6 +505,49 @@ fn a_file_before_pause_all_was_a_pause_of_each_work_is_migrated_keeping_each_pau
     assert_eq!(loaded, work, "the rest is read as it was kept");
 }
 
+// A file made before the conclusion of a job was kept is migrated: each test of a run it kept stays as it was, with its
+// time, each job stays with its time and reads as one with no conclusion that is no named check, and the table of the
+// merges is added, empty. Fails where the rebuild of the tables of a run's jobs and tests loses a row or a time, where a
+// job kept before reads as one that passed or failed or as a named check, or where the table of the merges is left out.
+// Milliseconds.
+#[test]
+fn a_file_before_the_conclusion_of_a_job_was_kept_is_migrated_keeping_its_tests_and_jobs_and_reading_each_job_as_without_a_conclusion()
+ {
+    let mut d = Driver::new();
+    history(&mut d);
+    let work = d.work;
+    assert!(
+        work.timed
+            .iter()
+            .any(|t| !t.reading.jobs.is_empty() && !t.reading.tests.is_empty()),
+        "the history has no run with jobs and tests"
+    );
+    let (old, new) = kept_in("202611301700", &work);
+    let before = dump(&old.path);
+    assert!(!before["timed_tests"].is_empty() && !before["timed_jobs"].is_empty());
+    assert!(
+        !before.contains_key("merges"),
+        "a file made before the merges were kept has none"
+    );
+    let store = old.open();
+    assert_eq!(done(&old.path), all_migrations());
+    let after = dump(&old.path);
+    assert_eq!(after["timed_tests"], before["timed_tests"], "no test lost or changed");
+    assert_eq!(after["timed_jobs"].len(), before["timed_jobs"].len(), "no job lost");
+    assert_eq!(after["merges"], Vec::<Vec<String>>::new());
+    assert_eq!(
+        shape(&old.path),
+        shape(&new.path),
+        "the migrated file has other tables than a new one"
+    );
+    let loaded = store.load(WorkNumber(1)).expect("the work loads");
+    assert!(
+        (loaded.timed.iter().flat_map(|t| &t.reading.jobs)).all(|job| job.passed.is_none() && !job.named_check),
+        "a job kept before reads as one with no conclusion that is no named check"
+    );
+    assert_eq!(loaded, work, "the rest is read as it was kept");
+}
+
 #[test]
 fn a_file_before_a_run_said_what_its_return_dealt_with_is_migrated_and_its_runs_read_as_dealing_with_everything_that_ran_them()
  {

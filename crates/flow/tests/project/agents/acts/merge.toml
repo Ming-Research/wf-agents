@@ -11,3 +11,10 @@ moved = "{main} has moved to {head} since the check passed {checked}, which does
 # Why the merge is not made where the work's head moved since the check passed. Filled in a run: `{head}` the work's
 # head.
 unreviewed = "Moved: {head}."
+
+# What the round says, as an observation, where what the check found of the commit it passed cannot be kept as a reading of
+# main, since the commit the merge landed has not its tree, or the trees could not be read. Filled in a run: `{main}`
+# the main branch's name, `{checked}` the commit the check passed, `{commit}` the commit the merge landed; in
+# `trees_unread`, `{why}` why they could not be read.
+different_tree = "The commit {commit} the merge landed on {main} has not the tree of {checked}, the commit the check passed, so what the check found of {checked} is no reading of {main}."
+trees_unread = "The trees of {commit}, which the merge landed on {main}, and of {checked}, the commit the check passed, could not be read to see that they are the same, so what the check found of {checked} is no reading of {main}: {why}"

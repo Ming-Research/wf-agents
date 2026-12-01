@@ -1389,6 +1389,11 @@ impl Service {
                     } else {
                         Vec::new()
                     },
+                    red_checks_on_main: if name == driver::timed::RUN_TESTS {
+                        self.driver.red_checks(work)
+                    } else {
+                        Vec::new()
+                    },
                 };
                 self.carriers
                     .tools
@@ -1426,6 +1431,7 @@ impl Service {
                         test_time: None,
                         fast_medians: Arc::default(),
                         red_on_main: Vec::new(),
+                        red_checks_on_main: Vec::new(),
                     };
                     self.carriers
                         .tools

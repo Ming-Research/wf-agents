@@ -82,6 +82,9 @@ pub struct Work {
     /// Each pull request the host of the work's repository found the work checked through, in order, where it is
     /// another than the one before: the latest is the work's.
     pub pulls: Vec<Pulled>,
+    /// Each merge the engine made of the work's branch, with the commit the check judged and the commit the merge
+    /// landed, in order.
+    pub merges: Vec<Merged>,
     /// Why the work's item was cancelled, by the place of each cancel, as whoever cancelled it said; none for a cancel
     /// where nothing was said, as one kept before a cancel said why.
     pub why_cancelled: BTreeMap<Seq, String>,
@@ -126,6 +129,7 @@ impl Work {
             timed,
             short_of_time,
             pulls,
+            merges,
             why_cancelled,
             why_reopened,
             flows,
@@ -155,6 +159,7 @@ impl Work {
             timed: timed.clone(),
             short_of_time: short_of_time.clone(),
             pulls: pulls.clone(),
+            merges: merges.clone(),
             why_cancelled: why_cancelled.clone(),
             why_reopened: why_reopened.clone(),
             flows: flows.clone(),
@@ -217,6 +222,7 @@ impl Work {
             .chain(self.timed.iter().map(|t| t.at))
             .chain(self.short_of_time.iter().map(|s| s.at))
             .chain(self.pulls.iter().map(|p| p.at))
+            .chain(self.merges.iter().map(|m| m.at))
             .chain(self.flows.iter().map(|f| f.at))
             .chain(self.kept_time.iter().map(|k| k.at))
             .chain(self.talked.iter().map(|t| t.at))
@@ -306,6 +312,20 @@ pub struct Pulled {
     pub at: Seq,
     pub number: u64,
     pub url: String,
+}
+
+/// A merge the engine made of the work's branch on the host of the project's repository, at a place of its own in the
+/// order of what happened to the work: the commit the check before the merge judged, and the commit the merge landed on
+/// main. It is kept only where the two have the same tree, so that what the check found of the first holds of the
+/// second.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Merged {
+    /// The place of the entry in the order of what happened to the work.
+    pub at: Seq,
+    /// The commit the check judged, whole.
+    pub checked: String,
+    /// The commit the merge landed on main, whole.
+    pub commit: String,
 }
 
 /// A time, as whatever drives the engine reads its clock: milliseconds since the start of 1970. The engine reads no

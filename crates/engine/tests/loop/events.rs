@@ -280,6 +280,33 @@ fn a_pull_request_the_host_found_is_kept_once_for_each_and_starts_nothing() {
     assert_eq!(w.work.records.started.len(), started, "no cell runs for it");
 }
 
+// The merge the engine made is kept once for each pair of the commit the check judged and the commit the merge landed, at
+// a place of its own and a moment of its own, and runs no cell: said again where the merge is found made already, it is
+// not kept twice; a merge of another pair is another merge.
+#[test]
+fn a_merge_the_engine_made_is_kept_once_for_each_pair_of_commits_and_starts_nothing() {
+    let (mut w, ..) = W::requested();
+    let merged = |checked: &str, commit: &str| Event::Merged {
+        checked: checked.to_string(),
+        commit: commit.to_string(),
+    };
+    let started = w.work.records.started.len();
+    let moments = w.work.moments.len();
+    assert_eq!(w.on(merged("c0ffee", "beef")), vec![]);
+    let first = w.work.tick().0 - 1;
+    assert_eq!(w.work.moments.len(), moments + 1, "kept as a moment of its own");
+    let before = w.work.clone();
+    assert_eq!(w.on(merged("c0ffee", "beef")), vec![]);
+    assert_eq!(w.work, before, "said again, it is kept once");
+    w.on(merged("c0ffee", "cafe"));
+    let kept: Vec<(u64, &str, &str)> = (w.work.merges.iter())
+        .map(|m| (m.at.0, m.checked.as_str(), m.commit.as_str()))
+        .collect();
+    let second = w.work.tick().0 - 1;
+    assert_eq!(kept, [(first, "c0ffee", "beef"), (second, "c0ffee", "cafe")]);
+    assert_eq!(w.work.records.started.len(), started, "no cell runs for it");
+}
+
 // A fork of a round's session that ended is kept with the run and the round it was asked of and what it took, at a place
 // and a moment of its own, and runs no cell: for a work under way and for one that has ended, whose fork cost as much.
 // A fork of a round that never began, or of no run, is refused and changes nothing.

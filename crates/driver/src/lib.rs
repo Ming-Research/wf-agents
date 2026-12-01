@@ -2454,6 +2454,7 @@ impl Driver {
         // The engine's own rounds run the project's tests, which a test past its own history's line is stopped in.
         if cell.kind == flow::Kind::Engine {
             lines.test_time = self.test_time(work);
+            lines.on_main = self.known_on_main(work);
         }
         lines
     }
@@ -4441,7 +4442,7 @@ mod tests {
                 unit: "unit".to_string(),
                 name: "a".to_string(),
                 passed: true,
-                millis: 100 + work.0,
+                millis: Some(100 + work.0),
             }],
         };
         Event::Timed { reading }
