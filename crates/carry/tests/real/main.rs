@@ -1021,8 +1021,8 @@ pub const ACCOUNT: &str = "tests";
 pub const TOKEN: &str = "sk-ant-oat01-the-tests";
 
 /// Makes a project's repository at `repo`, on its main branch, with a greeting, the project's files and its
-/// declaration: this repository's own, with `check` as the command that checks a project hosted in its local
-/// repository.
+/// declaration: this repository's own, less its table of nightly workflows, with `check` as the command that checks a
+/// project hosted in its local repository.
 pub fn made_repository(repo: &Path, check: &str) {
     std::fs::create_dir_all(repo).unwrap();
     git_in(repo, &["init", "-q", "-b", "main"]);
@@ -1041,11 +1041,14 @@ pub fn made_repository(repo: &Path, check: &str) {
     // The variable the repository's declaration gives every round's command line is given another value here, so that
     // a round that is given the value the declaration names is told from one given a value the engine wrote itself.
     let text = std::fs::read_to_string(declaration).expect("the repository's declaration is read");
-    let named = text.replace(
+    // Less its table of nightly workflows, which a project hosted in its local repository cannot have: it has no
+    // schedule to read.
+    let own = test_support::without_tables(&text, &["[ci.nightly]"]);
+    let named = own.replace(
         "RUSTUP_AUTO_INSTALL = \"0\"",
         &format!("RUSTUP_AUTO_INSTALL = \"{DECLARED_VARIABLE}\""),
     );
-    assert_ne!(named, text, "the declaration names RUSTUP_AUTO_INSTALL");
+    assert_ne!(named, own, "the declaration names RUSTUP_AUTO_INSTALL");
     let check = toml::Value::String(check.to_string());
     let declared = format!("{named}\n[local]\ncheck = {check}\n");
     std::fs::write(repo.join(flow::agents::DECLARATION), declared).expect("the declaration is written");
