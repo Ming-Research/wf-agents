@@ -1544,7 +1544,34 @@ impl Content {
                 handed_in.push(handed(&b, cell, true, None));
             }
         }
-        hands_in(d, run, i, handed_in)
+        // So does a round whose return the engine would not hold to them: one that answers the owner in its cell's own
+        // words alone is taken whatever it leaves the work unable to do (design document `data-and-context`, 35), and
+        // the work it leaves stalled is moved on only by the blocks the walk names.
+        let came = hands_in(d, run, i, handed_in.clone());
+        if d.flow.cells[i].kind == Kind::Agent {
+            let writes: Vec<decide::Write> = (came.writes.iter())
+                .map(|h| decide::Write {
+                    block: h.block.clone(),
+                    meaning_unchanged: !h.matters,
+                    value: h.value.clone(),
+                    empty: false,
+                })
+                .collect();
+            let choices: BTreeMap<BlockId, Vec<String>> = (d.flow.blocks.iter())
+                .filter_map(|(b, block)| block.values.clone().map(|values| (b.clone(), values)))
+                .collect();
+            let dealt_with = came.dealt_with.clone().unwrap_or_default();
+            let named = decide::stuck_blocks(&d.flow.flow, &d.work.records, run, &dealt_with, &writes, &choices);
+            if !named.is_empty() {
+                for b in named {
+                    if !handed_in.iter().any(|h| h.block == b) {
+                        handed_in.push(handed(&b, cell, true, None));
+                    }
+                }
+                return hands_in(d, run, i, handed_in);
+            }
+        }
+        came
     }
 }
 
@@ -1610,10 +1637,9 @@ fn content_bound(d: &Driver) -> u64 {
 
 /// The owner's few words to a cell, where the key reads a block only cells write: to the line of a cell that writes it
 /// that the owner's words run and that applies, so that the cell runs again and writes the block anew; where that cell
-/// is none, to the line of the nearest cell before it that is one and whose round hands in a block the writer runs on,
-/// or commits the work's head the writer runs on, whose run, answering the owner, writes it anew, so that the writer
-/// runs again. A cell spoken to whose round hands in nothing the writer runs on, as one that writes it only as an
-/// opinion for an earlier cell, would run again and leave the work where it was. Where no cell
+/// is none, to the line of the nearest cell before it that is one and writes a block the writer runs on, or commits the
+/// work's head the writer runs on, whose run, answering the owner, writes it anew, so that the writer runs again. A
+/// cell spoken to that writes nothing the writer runs on would run again and leave the work where it was. Where no cell
 /// the owner's words run has run yet, so that no line has reached one, the owner writes what the item asks for, the
 /// first block only people write that runs a cell, which begins the lines again; none where no such block is either, or
 /// where such a cell ran and the engine still gives the words to none that would move the work.
@@ -1637,18 +1663,8 @@ fn ask_a_cell(d: &Driver, key: &Condition) -> Option<Event> {
         let spec = &d.flow.cells[j];
         spec.kind == Kind::Agent && !spec.reads_only && head.is_some_and(|(h, _)| cells[w].runs_on.contains(h))
     };
-    // What the continuation's round of the cell at `j` hands in of a block it writes: every choice, and of prose what no
-    // cell before it reads, or what it must write each time (`Content::forward`).
-    let handed_by = |j: usize, b: &BlockId| {
-        d.flow.blocks[b].values.is_some() || !opinion(&d.flow, b, j) || d.flow.cells[j].must_write.contains(b)
-    };
     let leads_to = |j: usize, w: usize| {
-        j == w
-            || cells[j]
-                .outputs
-                .iter()
-                .any(|b| cells[w].runs_on.contains(b) && handed_by(j, b))
-            || commits_to(j, w)
+        j == w || cells[j].outputs.iter().any(|b| cells[w].runs_on.contains(b)) || commits_to(j, w)
     };
     (key_reads(&d.flow, key).into_iter().filter(|b| only_cells(b)))
         .flat_map(|b| &d.flow.blocks[b].writers.cells)
