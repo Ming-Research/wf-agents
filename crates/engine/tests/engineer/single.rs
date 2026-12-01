@@ -3,8 +3,8 @@
 //! read one (`CellSpec::dealt_with`); an act of the engine's names none.
 
 use decide::run::Unmet;
-use decide::{BlockId, Decision, End, Outsider, Pauser, RunId};
-use engine::{Came, Effect, Event, Given, Handed, Question, Spent, Time, Work, handle};
+use decide::{BlockId, Decision, End, Outsider, Pauser, Room, RunId};
+use engine::{Came, Effect, Event, Given, Handed, Question, Spent, Time, Work, handle_in};
 use flow::{Compiled, Kind};
 
 use super::{compiled, engineer, engineer_source};
@@ -14,6 +14,11 @@ pub(super) struct W {
     pub(super) flow: Compiled,
     pub(super) work: Work,
     clock: u64,
+    /// Whether the look at whether the work merges finds nothing wherever the walk comes to it after the
+    /// implementation ([`W::looks`]); a test of that look turns it off.
+    pub(super) finds_nothing: bool,
+    /// What the engine leaves the work: where it is not the work's turn, the cell that takes the turn waits for it.
+    pub(super) room: Room,
 }
 
 impl W {
@@ -28,6 +33,8 @@ impl W {
             flow,
             work: Work::default(),
             clock: 0,
+            finds_nothing: true,
+            room: Room::FREE,
         };
         w.on(wrote("dependencies", Outsider::Outside, Some("merged")));
         w.on(wrote("main", Outsider::Outside, None));
@@ -39,21 +46,34 @@ impl W {
 
     pub(super) fn on(&mut self, event: Event) -> Vec<Effect> {
         self.clock += 1000;
-        handle(&self.flow, &mut self.work, Time(self.clock), event).expect("the event is taken")
+        handle_in(&self.flow, &mut self.work, Time(self.clock), event, self.room).expect("the event is taken")
     }
 
     pub(super) fn decision(&self) -> Decision {
-        decide::decide(&self.flow.flow, &self.work.records)
+        decide::decide_in(&self.flow.flow, &self.work.records, self.room)
+    }
+
+    /// The round under way, by its run and cell, where one is.
+    fn round_under_way(&self) -> Option<(RunId, String)> {
+        (engine::pending(&self.flow, &self.work).into_iter()).find_map(|effect| match effect {
+            Effect::Round { run, cell, .. } => Some((run, cell.0)),
+            _ => None,
+        })
     }
 
     /// The round under way, by its run and cell.
     pub(super) fn round(&self) -> (RunId, String) {
-        (engine::pending(&self.flow, &self.work).into_iter())
-            .find_map(|effect| match effect {
-                Effect::Round { run, cell, .. } => Some((run, cell.0)),
-                _ => None,
-            })
+        self.round_under_way()
             .unwrap_or_else(|| panic!("no round is under way: {:?}", self.decision()))
+    }
+
+    /// The look at whether the work merges, where the walk comes to it after the implementation: its act finds nothing
+    /// of a branch that merges, and hands in nothing. The tests that are of what the implementation hands in, and not
+    /// of that look, go on from here to the cell after it.
+    pub(super) fn looks(&mut self) {
+        while self.finds_nothing && self.round_under_way().is_some_and(|(_, cell)| cell == "I2") {
+            self.hands_in("I2", &[], Vec::new());
+        }
     }
 
     /// The names of what the cell watches that the run's round was told ran it, as its agent is told them.
@@ -81,6 +101,9 @@ impl W {
             came,
             spent: Spent::NOTHING,
         });
+        if cell == "I1" {
+            self.looks();
+        }
     }
 
     /// The round under way, of this agent cell, hands in these blocks and asks the owner these questions. Its return
@@ -97,6 +120,9 @@ impl W {
             came,
             spent: Spent::NOTHING,
         });
+        if cell == "I1" {
+            self.looks();
+        }
     }
 
     /// The round under way, of this agent cell, hands in these blocks, its carrier having read these versions of the
@@ -121,6 +147,9 @@ impl W {
             came,
             spent: Spent::NOTHING,
         });
+        if cell == "I1" {
+            self.looks();
+        }
     }
 
     /// The round under way, of this agent cell, hands in these blocks, naming these as dealt with, as its agent writes
@@ -129,11 +158,15 @@ impl W {
         let (run, under_way) = self.round();
         assert_eq!(under_way, cell, "the round under way is another cell's");
         let came = self.read(cell, dealt_with, blocks);
-        self.on(Event::Returned {
+        let effects = self.on(Event::Returned {
             run,
             came,
             spent: Spent::NOTHING,
-        })
+        });
+        if cell == "I1" {
+            self.looks();
+        }
+        effects
     }
 
     /// A return of the agent cell that names these as dealt with and hands in these blocks, read against the cell as

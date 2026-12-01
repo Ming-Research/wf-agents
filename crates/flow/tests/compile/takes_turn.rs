@@ -65,7 +65,7 @@ fn the_engineer_s_check_and_merge_take_the_turn_and_no_other_cell_does() {
             "tree",
             "words",
         ]),
-        acts: names(&["start", "check", "merge"]),
+        acts: names(&["start", "check", "mergeable", "merge"]),
         tools: names(&["query", "run_tests"]),
         ..Default::default()
     };
