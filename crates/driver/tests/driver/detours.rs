@@ -4,7 +4,7 @@
 //! not go round before, judged by what the whole act leaves, whether or not the driver holds acts to a number of
 //! children; one that goes round already is left as it is.
 
-use driver::{Asked, Detour, NotMain};
+use driver::{Asked, Detour, NewItem, NotMain};
 use store::{ItemChange, Storage};
 
 use super::*;

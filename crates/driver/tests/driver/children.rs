@@ -6,7 +6,7 @@
 //! taken away or made the main one, a cancel, an end as merged outside the engine and a reopen, each alone or asked
 //! together with others.
 
-use driver::{Asked, Children, Crowded};
+use driver::{Asked, Children, Crowded, NewItem};
 use store::ItemChange;
 
 use super::*;
