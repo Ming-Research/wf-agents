@@ -13,7 +13,7 @@ use hyper::{Method, Request, StatusCode, header};
 use hyper_util::rt::TokioIo;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use web::attention::{Asked as AskedAhead, Attention, Line, Mark, Of, Rooted, Stuck, Unremarked};
+use web::attention::{Asked as AskedAhead, Attention, Line, Mark, Of, Stuck, Unremarked};
 use web::observations::{
     NewObservation, Observation, ObservationAdded, ObservationChangeAsked, ObservationChanges, ObservationsChanged,
     ObservationsPage, TagsPage,
@@ -5608,12 +5608,12 @@ mod tests {
         let root = Line::Roots {
             since: hour,
             items: vec![
-                Rooted {
+                web::attention::Rooted {
                     of: of(5),
                     ended: false,
                     since: hour,
                 },
-                Rooted {
+                web::attention::Rooted {
                     of: of(6),
                     ended: true,
                     since: 2 * hour,
