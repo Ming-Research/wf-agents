@@ -103,7 +103,7 @@ async fn a_full_run_with_no_result_that_was_read_says_so_in_its_first_line() {
 // The same run with all three never ending would not tell a check that cancels every run at the limit from one that
 // cancels each that is over it. Reference: the time the project's declaration gives (`ci.full.too_long`). Real time:
 // about one second.
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn each_full_run_keeps_its_own_clock_so_the_check_is_over_after_one_limit_not_two() {
     let hub = Hub::new().with(|config| {
         super::again::two_full(config);
@@ -112,6 +112,9 @@ async fn each_full_run_keeps_its_own_clock_so_the_check_is_over_after_one_limit_
         ci.full.too_long = "1s".to_string();
     });
     let head = hub.committed().await;
+    // What the test waits for is the runtime's time, and the work it started is done: from here the time is paused, and
+    // passes as the test waits for it.
+    tokio::time::pause();
     hub.green(&head);
     hub.github().runs_go_on();
     let began = tokio::time::Instant::now();

@@ -437,9 +437,10 @@ pub struct Real {
     clock: Arc<dyn Clock>,
 }
 
-/// A clock that passes each wait of the loop at once and reads the time the waits would have taken as passed: what the
-/// loop waits for, such as the time before a round that failed in passing is tried again, comes as it is asked, and the
-/// work's times read as they would after it.
+/// A clock that passes the loop's short waits at once and reads the time they would have taken as passed: the first wait
+/// before a round that failed in passing is tried again ([`decide::run::FIRST_WAIT`]) comes as it is asked, and the work's
+/// times read as they would after it. The waits for what the loop checks and the sessions it keeps warm are longer, and
+/// are waited for as they are: passing them would give the fake program calls of their own.
 struct Skipping {
     /// How many milliseconds of waiting have been passed.
     passed: std::sync::atomic::AtomicU64,
@@ -453,6 +454,9 @@ impl Clock for Skipping {
 
     fn sleep(&self, after: Duration) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> {
         let ms = u64::try_from(after.as_millis()).unwrap_or(u64::MAX);
+        if ms > decide::run::FIRST_WAIT {
+            return Box::pin(tokio::time::sleep(after));
+        }
         self.passed.fetch_add(ms, std::sync::atomic::Ordering::SeqCst);
         Box::pin(tokio::task::yield_now())
     }
@@ -1246,8 +1250,8 @@ impl Real {
         Real::open(On::Trial, answers, None, "true")
     }
 
-    /// The loop as [`Real::open`] opens it, with every wait of the loop passed at once, for a test that is about what the
-    /// loop does after a wait and not about how long it takes.
+    /// The loop as [`Real::open`] opens it, with the loop's short waits passed at once ([`Skipping`]), for a test that is
+    /// about what the loop does after a wait and not about how long it takes.
     pub fn open_with_waits_passed(on: On, answers: Fake, budget: Option<f64>, check: &str) -> Real {
         let clock = Arc::new(Skipping {
             passed: std::sync::atomic::AtomicU64::new(0),
