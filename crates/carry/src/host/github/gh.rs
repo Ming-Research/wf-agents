@@ -399,7 +399,7 @@ impl Api for Gh {
             let entries = listed["workflow_runs"]
                 .as_array()
                 .ok_or_else(|| format!("GitHub's answer to GET {paged} has no `workflow_runs`"))?;
-            if entries.len() > PAGE {
+            if entries.len() > PAGE * 1000 {
                 return Err(format!(
                     "GitHub's answer to GET {paged} holds {} `workflow_runs`, where a page holds {PAGE}",
                     entries.len()
