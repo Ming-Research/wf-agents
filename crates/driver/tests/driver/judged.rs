@@ -115,13 +115,13 @@ fn a_round_is_judged_by_the_rounds_that_had_ended_as_it_began_and_going_past_its
     assert_eq!(cost.value, 50_000.0);
     assert_eq!(
         (cost.line.value, cost.line.samples, cost.line.scope),
-        (2.0 * 2_000.0 - 1_500.0, 2, Scope::Cell),
-        "the two writers before it on its model"
+        (2.0 * 1_000.0 - 1_500.0, 2, Scope::Cell),
+        "the two writers before it on its model, the dearer of them set aside"
     );
     assert!(cost.past());
     let time = round.time.expect("its time is judged");
     assert_eq!(time.value, 100_000.0);
-    assert_eq!((time.line.value, time.line.samples), (25_000.0, 2));
+    assert_eq!((time.line.value, time.line.samples), (2.0 * 10_000.0 - 15_000.0, 2));
     assert!(time.past());
     // Its merge took as long as the two before it: within the line they give, by the merges' rounds alone.
     let merge = runs_of(&h, third, "merge")[0];
@@ -173,7 +173,7 @@ fn a_round_under_way_is_judged_by_how_long_it_has_taken_so_far_against_the_line_
     let at = |ms: u64| h.d().judged(Some(work), Time(began + ms)).rounds[&(work, run, 1)].clone();
     let early = at(20_000);
     let time = early.time.expect("its time is judged");
-    assert_eq!((time.value, time.line.value), (20_000.0, 25_000.0));
+    assert_eq!((time.value, time.line.value), (20_000.0, 2.0 * 10_000.0 - 15_000.0));
     assert!(!time.past());
     assert_eq!(early.cost, None, "what it costs is not known until it ends");
     assert_eq!(
@@ -253,7 +253,7 @@ fn a_call_of_a_tool_is_judged_by_the_calls_of_its_tool_that_had_their_results_as
     assert_eq!(against.value, 60_000.0);
     assert_eq!(
         (against.line.value, against.line.samples, against.line.scope),
-        (2.0 * 10_000.0 - 7_500.0, 2, Scope::Tool)
+        (2.0 * 5_000.0 - 7_500.0, 2, Scope::Tool)
     );
     assert!(against.past());
     let size = judged.calls[&calls[2]].size.expect("its size is judged");
@@ -332,7 +332,7 @@ fn the_size_of_a_calls_result_is_judged_by_the_sizes_of_the_results_of_its_tool_
     assert_eq!(size.value, 60_000.0);
     assert_eq!(
         (size.line.value, size.line.samples, size.line.scope),
-        (2.0 * 10_000.0 - 7_500.0, 2, Scope::Tool)
+        (2.0 * 5_000.0 - 7_500.0, 2, Scope::Tool)
     );
     assert!(size.past());
     assert!(
@@ -360,7 +360,7 @@ fn the_size_of_a_result_is_counted_in_the_bytes_the_engine_keeps_and_not_in_char
     assert_eq!(size.value, 60_000.0);
     assert_eq!(
         (size.line.value, size.line.samples),
-        (2.0 * 10_000.0 - 7_500.0, 2),
+        (2.0 * 5_000.0 - 7_500.0, 2),
         "the line of the two results before it, of 5000 and 10000 bytes"
     );
     assert!(size.past());
@@ -395,9 +395,9 @@ fn a_call_withdrawn_with_its_work_is_neither_judged_nor_part_of_its_tool_s_histo
     assert!(!judged.calls.contains_key(&(cancelled, withdrawn)), "{judged:?}");
     let against = judged.calls[&last];
     let time = against.time.expect("its time is judged");
-    assert_eq!((time.line.value, time.line.samples), (2.0 * 10_000.0 - 7_500.0, 2));
+    assert_eq!((time.line.value, time.line.samples), (2.0 * 5_000.0 - 7_500.0, 2));
     let size = against.size.expect("its size is judged");
-    assert_eq!((size.line.value, size.line.samples), (2.0 * 10_000.0 - 7_500.0, 2));
+    assert_eq!((size.line.value, size.line.samples), (2.0 * 5_000.0 - 7_500.0, 2));
 }
 
 #[test]
