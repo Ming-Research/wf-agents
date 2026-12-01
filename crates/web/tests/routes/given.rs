@@ -66,6 +66,25 @@ async fn each_agent_s_cell_is_given_its_parts_in_the_order_sent_and_each_act_wha
     assert_eq!(given["acts"]["merge"]["words"][0][0], json!("text"));
 }
 
+// Where the page was told the flows' directory and not the flow's own, a file of the flow is named as the flow names it,
+// from its directory, and not by a directory made up with no name. Fails where the source reads `flow//...`.
+#[tokio::test]
+async fn where_the_flows_directory_is_not_known_a_file_of_the_flow_is_named_as_the_flow_names_it() {
+    let given = get_json(&beside_the_repository_s_flows(), "/api/v1/flows/shown/given").await;
+    let plan = given["cells"]["plan"].as_array().expect("the plan's parts");
+    let task = plan.iter().find(|p| p["what"] == json!("task")).expect("the task");
+    let source = task["source"].as_str().expect("a source");
+    assert!(!source.contains("//"), "{source}");
+}
+
+// A directory with no final name names no flow, and is not given the empty name. Fails where `dirs` gives a flow of no
+// name. Nothing is run.
+#[test]
+#[should_panic(expected = "names no flow")]
+fn a_directory_with_no_final_name_names_no_flow() {
+    let _ = Flows::dirs(Path::new("/").to_path_buf(), Box::new(the_engine_s));
+}
+
 /// What the engine has, by name, for the repository's own flows, as `wf-agents` compiles them
 /// (`crates/wf-agents/src/main.rs`).
 pub(crate) fn the_engine_s(_: &flow::Source) -> flow::Has {
@@ -84,9 +103,10 @@ pub(crate) fn the_engine_s(_: &flow::Source) -> flow::Has {
             "tree",
             "words",
         ]),
-        acts: names(&["start", "check", "merge", "deliver"]),
+        acts: names(&["start", "check", "mergeable", "merge", "deliver"]),
         tools: names(&["query", "run_tests"]),
         system: names(&["guide", "constitution", "tree_rules", "how_you_work_here"]),
+        ..Default::default()
     }
 }
 

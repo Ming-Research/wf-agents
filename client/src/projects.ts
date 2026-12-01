@@ -29,6 +29,7 @@ export function groupByProject<T>(
   const placed = new Set([...order.filter((p) => of.has(p)), ...names, ...others]);
   return [...placed, ...(of.has(null) ? [null] : [])].map((project) => ({
     project,
+    // default: every project in the list was put in the map just above, so a missing group is never read.
     rows: of.get(project) ?? [],
   }));
 }

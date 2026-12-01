@@ -1,7 +1,7 @@
 //! The room the engine leaves a work (`decide::Room`): where no slot is free, no round of an agent begins, and what
 //! begins no round is done all the same: what a round hands in is taken, the calls it asks for are made, and the
-//! engine's own act runs; under the owner's pause of everything no round begins but of a run that answers a note. What
-//! holds the work back is said (`engine::held`): its own pause first, then the pause of everything, then a slot.
+//! engine's own act runs; under the work's own pause no round begins but of a run that answers a note. What holds the
+//! work back is said (`engine::held`): its own pause first, then a slot.
 
 use decide::{Holder, Room};
 use engine::{handle_in, held};
@@ -9,15 +9,8 @@ use engine::{handle_in, held};
 use super::*;
 
 const FULL: Room = Room {
-    paused: false,
     slot: false,
-    turn: true,
-};
-
-const PAUSED: Room = Room {
-    paused: true,
-    slot: true,
-    turn: true,
+    turn: None,
 };
 
 impl W {
@@ -103,48 +96,48 @@ fn with_no_slot_free_the_engines_own_act_runs() {
     assert_eq!(cell, "merge", "the merge, an act of the engine's own, takes no slot");
 }
 
+/// The owner pauses the work.
+fn owners_pause() -> Event {
+    Event::Paused {
+        by: Pauser::Owner,
+        why: None,
+        waits_for: Vec::new(),
+        batch: None,
+    }
+}
+
 #[test]
-fn under_the_pause_of_everything_no_round_begins_but_of_a_run_for_a_note() {
+fn under_the_works_own_pause_no_round_begins_but_of_a_run_for_a_note() {
     let mut w = W::new();
-    assert_eq!(w.on_in(wrote("request", Outsider::Person, true, None), PAUSED), vec![]);
-    assert_eq!(held(&w.flow, &w.work, PAUSED), Some(Holder::Everything));
-    let (write, ..) = round(&w.on_in(Event::Look, Room::FREE));
+    w.on(owners_pause());
+    assert_eq!(w.on(wrote("request", Outsider::Person, true, None)), vec![]);
+    assert_eq!(held(&w.flow, &w.work, Room::FREE), Some(Holder::Pause));
+    let (write, ..) = round(&w.on(Event::Resumed));
     let judge = round(&w.returns(write, hands_in(&[("text", None)]))).0;
     // The judge's round under way goes on, and what it hands in is taken; the writer, run again for the judge's
     // opinions, waits.
+    w.on(owners_pause());
     assert_eq!(
-        w.on_in(
-            Event::Returned {
-                run: judge,
-                came: hands_in(&[("opinions", None)]),
-                spent: spent(2)
-            },
-            PAUSED
-        ),
+        w.on(Event::Returned {
+            run: judge,
+            came: hands_in(&[("opinions", None)]),
+            spent: spent(2)
+        }),
         vec![]
     );
-    assert_eq!(held(&w.flow, &w.work, PAUSED), Some(Holder::Everything));
+    assert_eq!(held(&w.flow, &w.work, Room::FREE), Some(Holder::Pause));
     // A note a person writes to the writer is answered.
-    let (run, cell, ..) = round(&w.on_in(wrote("opinions", Outsider::Person, true, None), PAUSED));
+    let (run, cell, ..) = round(&w.on(wrote("opinions", Outsider::Person, true, None)));
     assert_eq!(cell, "write");
     assert_ne!(run, write);
 }
 
 #[test]
-fn the_works_own_pause_is_said_before_the_pause_of_everything_and_both_before_a_slot() {
+fn the_works_own_pause_is_said_before_a_slot() {
     let mut w = W::new();
-    w.on(Event::Paused {
-        by: Pauser::Owner,
-        why: None,
-        waits_for: Vec::new(),
-    });
+    w.on(owners_pause());
     w.on(wrote("request", Outsider::Person, true, None));
-    let neither = Room {
-        paused: true,
-        slot: false,
-        turn: true,
-    };
-    assert_eq!(held(&w.flow, &w.work, neither), Some(Holder::Pause));
+    assert_eq!(held(&w.flow, &w.work, FULL), Some(Holder::Pause));
     let (write, ..) = round(&w.on(Event::Resumed));
     assert_eq!(
         w.on_in(
@@ -153,14 +146,13 @@ fn the_works_own_pause_is_said_before_the_pause_of_everything_and_both_before_a_
                 came: hands_in(&[("verdict", Some("yes"))]),
                 spent: spent(1)
             },
-            neither
+            FULL
         ),
         vec![]
     );
     assert_eq!(
-        held(&w.flow, &w.work, neither),
-        Some(Holder::Everything),
+        held(&w.flow, &w.work, FULL),
+        Some(Holder::Slot),
         "the round sent back waits"
     );
-    assert_eq!(held(&w.flow, &w.work, FULL), Some(Holder::Slot));
 }

@@ -15,12 +15,10 @@ import { fixtureSource } from './fixtures';
 import { ConsolePage } from './index';
 import * as mock from './mock';
 
-vi.mock('./mock', async (importOriginal) => {
-  const original = await importOriginal<Record<string, unknown>>();
-  return Object.fromEntries(
-    Object.entries(original).map(([name, value]) => [name, typeof value === 'function' ? vi.fn(value as never) : value]),
-  );
-});
+// Every export is a spy that calls the original, so a file that runs after this one in the same browser session meets
+// contents that behave as before. A factory that wrapped each export by hand was left registered for the files after
+// it, and `vitest list` then failed to import them ("Mock ... wasn't registered").
+vi.mock('./mock', { spy: true });
 
 describe('the console page, where the address does not ask for the made-up contents', () => {
   it('calls no function of the made-up contents and draws no Goal on the line of an item with items under it and no work drawn', async () => {

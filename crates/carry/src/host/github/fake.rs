@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use super::api::{Api, Check, File, Jobs, Layer, Listed, Pull, Run, Runners, State};
+use super::api::{Api, Check, File, Jobs, Latest, Layer, Listed, Past, Pull, Run, Runners, State};
 use crate::host::Failed;
 
 /// GitHub, as far as the host reaches it.
@@ -61,6 +61,10 @@ struct Kept {
     /// Whether a cancel takes no effect when it is asked, as GitHub's does not at once: the run goes on until a test
     /// finishes or cancels it.
     holds_cancel: bool,
+    /// Whether the answer to a question of the runners waits until a test lets it go.
+    holds_runners: bool,
+    /// The runs asked to be cancelled, in order, each with when it was asked.
+    cancelled_at: Vec<(u64, tokio::time::Instant)>,
     /// The log of each job given one, by the job's id; GitHub has no log of any other.
     logs: BTreeMap<u64, String>,
     asked: Vec<Asked>,
@@ -68,6 +72,22 @@ struct Kept {
     looked: Vec<Looked>,
     /// The looks at the jobs of a run, in order.
     jobs_looked: Vec<Looked>,
+    /// The runs a schedule or a person started, which the latest runs of a workflow list, in the order they began.
+    scheduled: Vec<Scheduled>,
+    /// Why the latest runs of a workflow are refused, where they are.
+    refuses_latest: Option<String>,
+    /// The looks at the latest runs of a workflow, in order.
+    latest_looked: Vec<Looked>,
+}
+
+/// A run another request than the host's started, as a schedule does: of which workflow, on which branch, as GitHub
+/// lists it, with the jobs it has and the artifact it uploaded, with its name, where it uploaded one.
+struct Scheduled {
+    workflow: String,
+    branch: String,
+    past: Past,
+    jobs: Vec<Check>,
+    artifact: Option<(String, Vec<File>)>,
 }
 
 /// A look at the runs of a workflow: whether it was answered with the runs, which GitHub counts against its limit on
@@ -75,6 +95,8 @@ struct Kept {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Looked {
     pub(crate) counted: bool,
+    /// When it was made.
+    pub(crate) at: tokio::time::Instant,
 }
 
 /// What a run by hand gives: its jobs, and the artifact it uploads, with its name, where it uploads one.
@@ -142,6 +164,11 @@ pub(crate) enum Asked {
     Runners,
     Log(u64),
     Pull(u64),
+    Latest {
+        workflow: String,
+        branch: String,
+        tagged: bool,
+    },
 }
 
 impl Fake {
@@ -273,6 +300,22 @@ impl Fake {
     /// cancelled and goes on, its jobs as they stand, until [`Fake::finish_runs`] or [`Fake::cancel_runs`] ends it.
     pub(crate) fn hold_cancels(&self) {
         self.kept().holds_cancel = true;
+    }
+
+    /// Has the answer to each question of the runners wait until [`Fake::release_runners`]: the question is asked and
+    /// counted, and the one who asks goes no further.
+    pub(crate) fn hold_runners(&self) {
+        self.kept().holds_runners = true;
+    }
+
+    /// Lets the questions of the runners be answered, those held and those to come.
+    pub(crate) fn release_runners(&self) {
+        self.kept().holds_runners = false;
+    }
+
+    /// The runs asked to be cancelled, in order, each with when it was asked.
+    pub(crate) fn cancels_at(&self) -> Vec<(u64, tokio::time::Instant)> {
+        self.kept().cancelled_at.clone()
     }
 
     /// Lists, as runs by hand of the workflow on the branch that other requests asked for before, one that completed
@@ -430,6 +473,35 @@ impl Fake {
     /// The looks at the jobs of a run, in order.
     pub(crate) fn jobs_looked(&self) -> Vec<Looked> {
         self.kept().jobs_looked.clone()
+    }
+
+    /// Lists this run of the workflow on the branch among the latest runs of it, as one a schedule started, with these
+    /// jobs, and this artifact where it uploaded one.
+    pub(crate) fn scheduled(
+        &self,
+        workflow: &str,
+        branch: &str,
+        past: Past,
+        jobs: Vec<Check>,
+        artifact: Option<(&str, Vec<File>)>,
+    ) {
+        self.kept().scheduled.push(Scheduled {
+            workflow: workflow.to_string(),
+            branch: branch.to_string(),
+            past,
+            jobs,
+            artifact: artifact.map(|(name, files)| (name.to_string(), files)),
+        });
+    }
+
+    /// Refuses the latest runs of every workflow, with these words, until it is told otherwise.
+    pub(crate) fn refuse_latest(&self, why: Option<&str>) {
+        self.kept().refuses_latest = why.map(str::to_string);
+    }
+
+    /// The looks at the latest runs of a workflow, in order.
+    pub(crate) fn latest_looked(&self) -> Vec<Looked> {
+        self.kept().latest_looked.clone()
     }
 
     /// The commit the branch is at in the bare repository, where it is there.
@@ -632,10 +704,42 @@ impl Api for Fake {
         std::hash::Hash::hash(&format!("{runs:?}"), &mut hasher);
         let now = format!("W/\"{:016x}\"", std::hash::Hasher::finish(&hasher));
         let counted = tag != Some(now.as_str());
-        kept.looked.push(Looked { counted });
+        kept.looked.push(Looked {
+            counted,
+            at: tokio::time::Instant::now(),
+        });
         Ok(match counted {
             true => Listed::Runs { runs, tag: Some(now) },
             false => Listed::Unchanged,
+        })
+    }
+
+    async fn latest_runs(&self, workflow: &str, branch: &str, tag: Option<&str>) -> Result<Latest, Failed> {
+        let mut kept = self.kept();
+        kept.asked.push(Asked::Latest {
+            workflow: workflow.to_string(),
+            branch: branch.to_string(),
+            tagged: tag.is_some(),
+        });
+        if let Some(why) = &kept.refuses_latest {
+            return Err(answered(why));
+        }
+        let runs: Vec<Past> = (kept.scheduled.iter().rev())
+            .filter(|s| s.workflow == workflow && s.branch == branch)
+            .map(|s| s.past.clone())
+            .collect();
+        // As GitHub's, the entity tag is the same for the same answer, and differs for any other.
+        let mut hasher = std::hash::DefaultHasher::new();
+        std::hash::Hash::hash(&format!("{runs:?}"), &mut hasher);
+        let now = format!("W/\"{:016x}\"", std::hash::Hasher::finish(&hasher));
+        let counted = tag != Some(now.as_str());
+        kept.latest_looked.push(Looked {
+            counted,
+            at: tokio::time::Instant::now(),
+        });
+        Ok(match counted {
+            true => Latest::Runs { runs, tag: Some(now) },
+            false => Latest::Unchanged,
         })
     }
 
@@ -690,6 +794,7 @@ impl Api for Fake {
     async fn cancel(&self, run: u64) -> Result<(), Failed> {
         let mut kept = self.kept();
         kept.asked.push(Asked::Cancel(run));
+        kept.cancelled_at.push((run, tokio::time::Instant::now()));
         if kept.holds_cancel {
             return Ok(());
         }
@@ -703,7 +808,7 @@ impl Api for Fake {
     async fn jobs(&self, run: u64, tag: Option<&str>) -> Result<Jobs, Failed> {
         let mut kept = self.kept();
         let jobs = match kept.runs.iter().find(|d| d.run.id == run) {
-            None => Vec::new(),
+            None => (kept.scheduled.iter().find(|s| s.past.id == run)).map_or_else(Vec::new, |s| s.jobs.clone()),
             Some(asked) if asked.another || asked.run.cancelled => {
                 let how = if asked.another { ANOTHER_CALLS } else { "cancelled" };
                 vec![Check {
@@ -733,7 +838,10 @@ impl Api for Fake {
         std::hash::Hash::hash(&format!("{jobs:?}"), &mut hasher);
         let now = format!("W/\"{:016x}\"", std::hash::Hasher::finish(&hasher));
         let counted = tag != Some(now.as_str());
-        kept.jobs_looked.push(Looked { counted });
+        kept.jobs_looked.push(Looked {
+            counted,
+            at: tokio::time::Instant::now(),
+        });
         Ok(match counted {
             true => Jobs::Listed { jobs, tag: Some(now) },
             false => Jobs::Unchanged,
@@ -741,9 +849,11 @@ impl Api for Fake {
     }
 
     async fn runners(&self) -> Runners {
-        let mut kept = self.kept();
-        kept.asked.push(Asked::Runners);
-        kept.runners.clone().unwrap_or(Runners {
+        self.kept().asked.push(Asked::Runners);
+        while self.kept().holds_runners {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        self.kept().runners.clone().unwrap_or(Runners {
             repository: Ok(Vec::new()),
             organisation: None,
         })
@@ -755,7 +865,12 @@ impl Api for Fake {
             return Err(answered(why));
         }
         let asked = (kept.runs.iter()).find(|d| d.run.id == run && !d.another && !d.run.cancelled);
-        let artifact = asked.and_then(|d| kept.given(d).and_then(|(_, a)| a.clone()));
+        let artifact = match asked {
+            Some(d) => kept.given(d).and_then(|(_, a)| a.clone()),
+            None => (kept.scheduled.iter())
+                .find(|s| s.past.id == run)
+                .and_then(|s| s.artifact.clone()),
+        };
         Ok(artifact.filter(|(n, _)| n == name).map(|(_, files)| files))
     }
 

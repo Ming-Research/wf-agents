@@ -1,15 +1,16 @@
 // A passage of Markdown as the item window shows it, drawn with the page's own parts by a parser of its own (decision
 // the-page-draws-markdown-itself): headings, each a small heading whatever its level (principle
-// an-agents-heading-is-small); paragraphs; lists, every one numbered (decision every-list-is-drawn-numbered), each item
-// holding blocks of its own; quotes; tables, in the page's table; rules; and blocks of code between fences, a change of
+// an-agents-heading-is-small); paragraphs; lists, every one numbered, each item holding blocks of its own; quotes;
+// tables, in the page's table; rules; and blocks of code between fences, a change of
 // files among them drawn as the text it changes (`diff.tsx`), a diagram drawn (`diagram.tsx`), and the words of one in
 // a language the page knows coloured by their kind (`code.tsx`). In a line: `code`, **strong**, *stressed* and
 // ~~struck~~ words, links, pictures, breaks, and a pointer to a question of the work, `{{name}}`, as the words of a
-// cell's questions tell its agent to write one (decision a-question-stands-where-a-text-points-to-it). The number of
-// an item in words that stand in no link is a link to the item (`itemNumbers.tsx`). What stands in code is text, a
-// pointer too. Nothing written becomes markup the page did not mean (principle agent-writing-is-data):
-// a link leads only to the web or to a view of the page, a picture is drawn only from the web or the page's own
-// server, and any other is shown as it was written.
+// cell's questions tell its agent to write one. The number of an item in words that stand in no link is a link to the
+// item (`itemNumbers.tsx`). What stands in code is text, a pointer too. Nothing written becomes markup the page did not
+// mean (principle agent-writing-is-data): a link leads only to the web or to a view of the page, a picture is drawn
+// only from the web or the page's own server, and any other is shown as it was written. Given the text an earlier
+// version of the passage had, it can say which of its blocks are not in it (`changedSince`) and draw those as lit
+// (`Markdown`'s `lit`).
 
 import { Fragment, type ReactNode } from 'react';
 
@@ -112,6 +113,7 @@ function blocksOf(lines: string[]): Block[] {
     }
     const heading = HEADING.exec(line);
     if (heading !== null) {
+      // default: a heading with no text, `#` alone, is an empty heading, a legal value of the markdown.
       out.push({ kind: 'heading', pieces: inline(heading[1] ?? '', PLAIN) });
       i += 1;
       continue;
@@ -178,8 +180,10 @@ function list(lines: string[], start: number, out: Block[]): number {
       m[1].length >= indent - 1 &&
       ordered(m[2]) === isOrdered
     ) {
+      // default: an item with no text after its marker is an empty list item, a legal value of the markdown.
       item = [m[3] ?? ''];
       items.push(item);
+      // default: an item with no text after its marker is an empty list item, a legal value of the markdown.
       content = m[0].length - (m[3] ?? '').length;
       afterBlank = false;
       i += 1;
@@ -217,6 +221,7 @@ function table(lines: string[], start: number, out: Block[]): number {
   let i = start + 2;
   for (; i < lines.length && !blank(lines[i]) && lines[i].includes('|'); i++) {
     const cells = cellsOf(lines[i]);
+    // default: a row with fewer cells than the head is filled with empty cells, as the table format says.
     rows.push(head.map((_, c) => inline(cells[c] ?? '', PLAIN)));
   }
   out.push({ kind: 'table', align, head: head.map((c) => inline(c, PLAIN)), rows });
@@ -250,6 +255,7 @@ function closing(text: string, from: number, sign: string): number {
       j += 1;
       continue;
     }
+    // default: past the end of the text there is no character, and none is a word character.
     if (sign[0] === '_' && WORDLIKE.test(text[j + run] ?? '')) continue;
     return j;
   }
@@ -313,6 +319,7 @@ function inline(text: string, marks: Marks): Inline[] {
       i += 2;
       continue;
     }
+    // default: a backslash at the end of the text has nothing to escape.
     if (c === '\\' && ESCAPED.test(text[i + 1] ?? '')) {
       buf += text[i + 1];
       i += 2;
@@ -351,9 +358,12 @@ function inline(text: string, marks: Marks): Inline[] {
     const pictureTarget = picture === null ? null : found(TARGET, text, i + picture[0].length);
     if (picture !== null && pictureTarget !== null) {
       const written = picture[0] + pictureTarget[0];
+      // default: a picture's address is written in angle brackets or without them, and the match gives the one that was
+      // written.
       const src = pictureTarget[1] ?? pictureTarget[2];
       if (pictureFrom(src)) {
         flush();
+        // default: a picture with no title has none.
         out.push({ kind: 'picture', src, alt: picture[1], title: pictureTarget[3] ?? null, ...marks });
       } else buf += written;
       i += written.length;
@@ -364,6 +374,8 @@ function inline(text: string, marks: Marks): Inline[] {
     if (link !== null && linkTarget !== null) {
       flush();
       // A link inside a link is its words.
+      // default: a link inside a link is its words, and the address of a link is written in angle brackets or without
+      // them.
       const href = marks.href ?? linkTo(linkTarget[1] ?? linkTarget[2]);
       const length = link[0].length + linkTarget[0].length;
       out.push(...inline(link[1], { ...marks, href }));
@@ -373,6 +385,7 @@ function inline(text: string, marks: Marks): Inline[] {
     const auto = found(AUTOLINK, text, i);
     if (auto !== null) {
       flush();
+      // default: an address inside a link keeps the address of that link.
       out.push({ kind: 'text', text: auto[1], ...marks, href: marks.href ?? auto[1] });
       i += auto[0].length;
       continue;
@@ -380,6 +393,8 @@ function inline(text: string, marks: Marks): Inline[] {
     // A run of marked words: the sign, words right after it, and the same sign closing them.
     const sign = found(SIGN, text, i)?.[0];
     if (sign !== undefined) {
+      // default: past the end of the text there is a space, which opens nothing, and before its start there is no word
+      // character.
       const opens = !/\s/.test(text[i + sign.length] ?? ' ') && !(sign[0] === '_' && WORDLIKE.test(text[i - 1] ?? ''));
       const end = opens ? closing(text, i + sign.length, sign) : -1;
       if (end < 0) {
@@ -403,6 +418,105 @@ function inline(text: string, marks: Marks): Inline[] {
   }
   flush();
   return out;
+}
+
+/// What the words of a leaf say as the page draws them: a line ending and a run of blanks are drawn as one blank, so
+/// they are one here, except in a quote (`.cw-quote`), which keeps its lines: there the line endings stay and the
+/// blanks round them go. A break the text asks for is a piece of its own and stays.
+function told(pieces: Inline[], quoted: boolean): string {
+  const blanks = quoted
+    ? (text: string) => text.replace(/[ \t\r]*\n[ \t\r]*/g, '\n').replace(/[ \t\r]+/g, ' ')
+    : (text: string) => text.replace(/[ \t\r\n]+/g, ' ');
+  return JSON.stringify(
+    pieces.map((p) => (p.kind === 'text' || p.kind === 'code' ? { ...p, text: blanks(p.text) } : p)),
+  );
+}
+
+/// A leaf of a passage, what is compared and lit as one: a paragraph, a heading, a block of code, the head row of a
+/// table and each of its other rows; a quote and a list are their leaves, each item's too. A rule shows nothing to
+/// light and is none. `leavesOf` names each by what it says, as the page draws it (`told`), so that the way its text
+/// was written (a marker, a line wrapped, a run of blanks) makes no difference except where it makes one in what is
+/// drawn. The order of leaves is the order `drawBlocks` draws them in.
+function leavesOf(blocks: Block[], out: string[] = [], quoted = false): string[] {
+  for (const block of blocks) {
+    switch (block.kind) {
+      case 'paragraph':
+      case 'heading':
+        out.push(`${block.kind}\n${told(block.pieces, quoted)}`);
+        break;
+      case 'code':
+        out.push(`code\n${block.lang}\n${block.text}`);
+        break;
+      case 'quote':
+        leavesOf(block.blocks, out, true);
+        break;
+      case 'list':
+        for (const item of block.items) leavesOf(item, out, quoted);
+        break;
+      case 'table':
+        out.push(`head\n${JSON.stringify(block.head.map((cell) => told(cell, quoted)))}`);
+        for (const row of block.rows) {
+          out.push(`row\n${JSON.stringify(row.map((cell) => told(cell, quoted)))}`);
+        }
+        break;
+      case 'rule':
+        break;
+    }
+  }
+  return out;
+}
+
+/// The places in `now` of the leaves that are in the longest run of leaves it has in common with `was`, in order.
+function commonOf(was: string[], now: string[]): Set<number> {
+  const common = new Set<number>();
+  let head = 0;
+  while (head < was.length && head < now.length && was[head] === now[head]) common.add(head++);
+  let tail = 0;
+  while (
+    tail < was.length - head &&
+    tail < now.length - head &&
+    was[was.length - 1 - tail] === now[now.length - 1 - tail]
+  ) {
+    common.add(now.length - 1 - tail++);
+  }
+  const a = was.slice(head, was.length - tail);
+  const b = now.slice(head, now.length - tail);
+  // length[i][j]: the longest run common to the last a.length - i leaves of `a` and the last b.length - j of `b`.
+  const length = Array.from({ length: a.length + 1 }, () => new Uint32Array(b.length + 1));
+  for (let i = a.length - 1; i >= 0; i--) {
+    for (let j = b.length - 1; j >= 0; j--) {
+      length[i][j] = a[i] === b[j] ? length[i + 1][j + 1] + 1 : Math.max(length[i + 1][j], length[i][j + 1]);
+    }
+  }
+  for (let i = 0, j = 0; i < a.length && j < b.length; ) {
+    if (a[i] === b[j]) {
+      common.add(head + j);
+      i += 1;
+      j += 1;
+    } else if (length[i + 1][j] >= length[i][j + 1]) i += 1;
+    else j += 1;
+  }
+  return common;
+}
+
+/// The leaves of `text` (counted from none, in the order it is drawn) that an earlier version of the passage, `before`,
+/// does not have: those changed or added, which a removed one is not. A leaf moved is one in a new place. None where
+/// every leaf of `text` is one of those, or it has none: the whole of it is new and no part stands out.
+export function changedSince(before: string, text: string): ReadonlySet<number> | null {
+  const now = leavesOf(parse(text));
+  const common = commonOf(leavesOf(parse(before)), now);
+  const changed = new Set<number>();
+  for (let at = 0; at < now.length; at++) if (!common.has(at)) changed.add(at);
+  return changed.size === now.length ? null : changed;
+}
+
+/// The leaves a passage draws as lit, and how many have been drawn: `next` counts them as `leavesOf` does.
+type Edits = { next: number; lit: ReadonlySet<number> | null };
+
+/// What marks the element of leaf number `n` as lit, with the classes it has already.
+function edit(edits: Edits, n: number, classes?: string): { className?: string; 'data-edit'?: string } {
+  if (edits.lit?.has(n) !== true) return classes === undefined ? {} : { className: classes };
+  return { className: classes === undefined ? 'cw-md-edit' : `${classes} cw-md-edit`, 'data-edit': '' };
 }
 
 /// The name of each pointer of a passage that can hold its question's card, in its order, as often as it stands there:
@@ -473,10 +587,12 @@ function words(pieces: Inline[], pointers: Pointers | undefined, titles: Titles)
       } else if (p.kind === 'code') run.push(<code key={i}>{p.text}</code>);
       else if (p.kind === 'break') run.push(<br key={i} />);
       else if (p.kind === 'picture') {
+        // default: a picture with no title has no `title` attribute.
         run.push(<img key={i} src={p.src} alt={p.alt} title={p.title ?? undefined} />);
       } else {
         // A pointer in a link is its words: a link to its question cannot stand inside another.
         const to = p.href === null ? pointers?.link(p.name) : null;
+        // default: a pointer with no link is drawn as the text as written.
         run.push(<Fragment key={i}>{to ?? p.written}</Fragment>);
       }
     }
@@ -488,28 +604,52 @@ function words(pieces: Inline[], pointers: Pointers | undefined, titles: Titles)
 /// Whether pieces say anything: more than blanks and breaks.
 const says = (pieces: Inline[]) => pieces.some((p) => (p.kind === 'text' ? p.text.trim() !== '' : p.kind !== 'break'));
 
-/// Draws the blocks of a passage. `held` is the questions it drew a card of: a pointer to one again is a link.
-function drawBlocks(blocks: Block[], pointers: Pointers | undefined, held: Set<string>, titles: Titles): ReactNode[] {
+/// Whether these blocks would draw the card of a question: a pointer in a paragraph of them, or of a quote or an item of
+/// a list in them (`heldIn`, as the passage's pointers are found), to which the passage gives a card and which it has
+/// not drawn one for already.
+function holdsCard(blocks: Block[], pointers: Pointers | undefined, held: Set<string>): boolean {
+  // default: a text with no pointers, or a name no card is held under, holds no card.
+  return heldIn(blocks).some((name) => !held.has(name) && (pointers?.hold(name) ?? null) !== null);
+}
+
+/// Draws the blocks of a passage. `held` is the questions it drew a card of: a pointer to one again is a link. `edits`
+/// says which of its leaves are lit; a list item that is one leaf alone is lit as the item.
+function drawBlocks(
+  blocks: Block[],
+  pointers: Pointers | undefined,
+  held: Set<string>,
+  titles: Titles,
+  edits: Edits,
+): ReactNode[] {
   const drawn: ReactNode[] = [];
   for (const block of blocks) {
     const key = drawn.length;
     switch (block.kind) {
       case 'code': {
         const diagram = diagramKind(block.lang);
-        drawn.push(
+        const code =
           block.lang === 'diff' ? (
             <Diff key={key} text={block.text} folded />
           ) : diagram !== null ? (
             <Diagram key={key} kind={diagram} source={block.text} />
           ) : (
             <CodeBlock key={key} text={block.text} grammar={grammarNamed(block.lang)} />
+          );
+        const lit = edit(edits, edits.next++);
+        drawn.push(
+          lit['data-edit'] === undefined ? (
+            code
+          ) : (
+            <div key={key} {...lit}>
+              {code}
+            </div>
           ),
         );
         break;
       }
       case 'heading':
         drawn.push(
-          <p key={key} className="cw-md-head">
+          <p key={key} {...edit(edits, edits.next++, 'cw-md-head')}>
             {words(block.pieces, pointers, titles)}
           </p>,
         );
@@ -520,25 +660,39 @@ function drawBlocks(blocks: Block[], pointers: Pointers | undefined, held: Set<s
       case 'quote':
         drawn.push(
           <blockquote key={key} className="cw-quote">
-            {drawBlocks(block.blocks, pointers, held, titles)}
+            {drawBlocks(block.blocks, pointers, held, titles, edits)}
           </blockquote>,
         );
         break;
       case 'list':
         drawn.push(
           <ol key={key} start={block.start === 1 ? undefined : block.start}>
-            {block.items.map((item, i) => (
-              <li key={i}>{drawBlocks(item, pointers, held, titles)}</li>
-            ))}
+            {block.items.map((item, i) => {
+              // An item that is one leaf alone is lit as the item, its number with it; else its leaves are. One that
+              // holds the card of a question is not alone: the card stands in no ground, so its words are lit.
+              const alone = item.length === 1 && leavesOf(item).length === 1 && !holdsCard(item, pointers, held);
+              const lit: ReturnType<typeof edit> = alone ? edit(edits, edits.next) : {};
+              const shown = edits.lit;
+              if (lit['data-edit'] !== undefined) edits.lit = null;
+              const inside = drawBlocks(item, pointers, held, titles, edits);
+              edits.lit = shown;
+              return (
+                <li key={i} {...lit}>
+                  {inside}
+                </li>
+              );
+            })}
           </ol>,
         );
         break;
-      case 'table':
+      case 'table': {
+        const head = edit(edits, edits.next++);
         drawn.push(
           <table key={key} className="table cw-md-table">
             <thead>
-              <tr>
+              <tr {...head}>
                 {block.head.map((cell, c) => (
+                  // default: a column with no alignment has none.
                   <th key={c} scope="col" className="label" style={{ textAlign: block.align[c] ?? undefined }}>
                     {words(cell, pointers, titles)}
                   </th>
@@ -547,8 +701,9 @@ function drawBlocks(blocks: Block[], pointers: Pointers | undefined, held: Set<s
             </thead>
             <tbody>
               {block.rows.map((row, r) => (
-                <tr key={r}>
+                <tr key={r} {...edit(edits, edits.next++)}>
                   {row.map((cell, c) => (
+                    // default: a column with no alignment has none.
                     <td key={c} style={{ textAlign: block.align[c] ?? undefined }}>
                       {words(cell, pointers, titles)}
                     </td>
@@ -559,16 +714,26 @@ function drawBlocks(blocks: Block[], pointers: Pointers | undefined, held: Set<s
           </table>,
         );
         break;
+      }
       case 'paragraph': {
-        // A paragraph is ended before each card it holds and begun again after it, so that no card stands inside one.
+        // A paragraph is ended before each card it holds and begun again after it, so that no card stands inside one;
+        // each part of it is lit as the paragraph is, and the card is not.
+        const lit = edit(edits, edits.next++);
         let line: Inline[] = [];
         const end = () => {
-          if (says(line)) drawn.push(<p key={drawn.length}>{words(line, pointers, titles)}</p>);
+          if (says(line)) {
+            drawn.push(
+              <p key={drawn.length} {...lit}>
+                {words(line, pointers, titles)}
+              </p>,
+            );
+          }
           line = [];
         };
         for (const piece of block.pieces) {
           const card =
             piece.kind === 'pointer' && piece.href === null && !held.has(piece.name)
+              // default: a text with no pointers, or a name no card is held under, holds no card.
               ? (pointers?.hold(piece.name) ?? null)
               : null;
           if (card === null || piece.kind !== 'pointer') {
@@ -587,7 +752,19 @@ function drawBlocks(blocks: Block[], pointers: Pointers | undefined, held: Set<s
   return drawn;
 }
 
-export function Markdown({ text, pointers }: { text: string; pointers?: Pointers }) {
+/// A passage of Markdown. `lit` is the leaves of it to draw lit, as `changedSince` gives them; with none, none are.
+export function Markdown({
+  text,
+  pointers,
+  lit,
+}: {
+  text: string;
+  pointers?: Pointers;
+  lit?: ReadonlySet<number>;
+}) {
   const titles = useItemTitles();
-  return <div className="cw-md">{drawBlocks(parse(text), pointers, new Set(), titles)}</div>;
+  return (
+    // default: no item lit is none.
+    <div className="cw-md">{drawBlocks(parse(text), pointers, new Set(), titles, { next: 0, lit: lit ?? null })}</div>
+  );
 }

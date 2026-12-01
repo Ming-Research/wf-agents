@@ -73,11 +73,11 @@ async fn an_act_that_cannot_be_taken_is_refused_with_why() {
     let write = json!({ "kind": "write", "block": "code", "content": "fn main() {}", "value": null });
     assert_eq!(
         post(router, ACTS, &write).await,
-        (unprocessable, error("People do not write the block code."))
+        (unprocessable, error("People do not write the block `code`."))
     );
     assert_eq!(
         post(router, ACTS, &json!({ "kind": "letGo", "cell": "deploy" })).await,
-        (unprocessable, error("The flow has no cell deploy."))
+        (unprocessable, error("The flow has no cell `deploy`."))
     );
     // The work waits for the owner's call at the plan's run, and at no cell past its limit: no cell is let go on.
     assert_eq!(
@@ -85,7 +85,7 @@ async fn an_act_that_cannot_be_taken_is_refused_with_why() {
         (
             unprocessable,
             error(
-                "The cell build is not at its limit: a cell is let go on only where the work waits at it for the \
+                "The cell `build` is not at its limit: a cell is let go on only where the work waits at it for the \
                  owner past its limit."
             )
         )
@@ -213,24 +213,24 @@ async fn words_said_and_an_answer_given_are_taken_as_acts_and_refused_naming_wha
     let refused = |words: &str| (unprocessable, json!({ "error": words }));
     assert_eq!(
         post(router, ACTS, &say(json!({ "kind": "line", "line": "drafter" }))).await,
-        refused("The flow has no cell on the line drafter.")
+        refused("The flow has no cell on the line `drafter`.")
     );
     assert_eq!(
         post(router, ACTS, &say(json!({ "kind": "cell", "cell": "deploy" }))).await,
-        refused("The flow has no cell deploy.")
+        refused("The flow has no cell `deploy`.")
     );
     assert_eq!(
         post(router, ACTS, &say(json!({ "kind": "line", "line": "engineer" }))).await,
-        refused("No cell of the line engineer has words of its own.")
+        refused("No cell of the line `engineer` has words of its own.")
     );
     assert_eq!(
         post(router, ACTS, &say(json!({ "kind": "cell", "cell": "build" }))).await,
-        refused("The words would reach build, which has no words of its own.")
+        refused("The words would reach `build`, which has no words of its own.")
     );
     let answer = json!({ "kind": "answer", "question": "check", "version": 1, "option": 2 });
     assert_eq!(
         post(router, ACTS, &answer).await,
-        refused("The work has no question check.")
+        refused("The work has no question `check`.")
     );
     let with_a_reason =
         json!({ "kind": "answer", "question": "check", "version": 1, "option": 2, "why": "It is short." });
@@ -312,7 +312,7 @@ async fn a_follow_an_unfollow_and_a_clear_are_taken_and_the_page_marks_what_is_n
 
 /// The trial flow with a cell of words of its own: the plan has `plan_words`, and its first round hands in the plan and
 /// a reply, and the item's card shows the plan.
-fn trial_with_words() -> (flow::Compiled, service::Script) {
+pub(crate) fn trial_with_words() -> (flow::Compiled, service::Script) {
     // A cell that can be spoken to may ask, so the plan has its questions beside its words.
     let own = "[blocks.plan]\n\n[blocks.plan_questions]\noutside = \"answer\"\nshown = true\n\
         [blocks.plan_questions.writes]\n\

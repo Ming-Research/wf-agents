@@ -177,7 +177,7 @@ describe('the lines of the flowchart', () => {
     expect(lines(page, 'back')).toBe(1);
     expect(texts(page, '.legend li')).toEqual(expect.arrayContaining(['main path', 'watches', 'way back (1)', 'reads']));
     // Under the pointer a step of the main path takes the head of a line pointed at; a way back, in the accent
-    // already, keeps its own (decision the-way-back-is-in-the-accent).
+    // already, keeps its own.
     expect(point(page, 'main')?.getAttribute('marker-end')).toBe('url(#graph-head-pointed-main)');
     expect(point(page, 'back')?.getAttribute('marker-end')).toBe('url(#graph-head-back)');
   });

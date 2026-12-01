@@ -10,6 +10,8 @@ use crate::settings::Project;
 /// looking is for the host's check to say: the work has no worktree, or a merge is under way in it. Refused, as every
 /// act is, where the repository's configuration names a program git could run.
 pub(super) async fn found(project: &Project, place: &Place, main: &str) -> Result<Option<String>, String> {
+    // default: a work with no worktree gives none by the doc, since the host's check says what stands in the way, and
+    // every other failure is returned.
     let Ok(dir) = git::worktree(place) else {
         return Ok(None);
     };

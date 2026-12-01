@@ -91,8 +91,8 @@ impl program::Program for StandIn {
         Box::new(Read::default())
     }
 
-    fn last_message(&self, _: &[u8]) -> Option<String> {
-        None
+    fn last_message(&self, _: &[u8]) -> Result<Option<String>, String> {
+        Ok(None)
     }
 
     fn ending(&self, line: &[u8]) -> Ending {
@@ -286,6 +286,7 @@ impl Reader for Read {
                 model: call["model"].as_str().unwrap_or_default().to_string(),
                 tokens,
                 span: self.results.len(),
+                unread: false,
             });
         }
         let result = value
@@ -311,6 +312,7 @@ impl Reader for Read {
                 total: None,
                 usage,
                 unreadable: None,
+                uncounted: false,
             });
             match result {
                 Ok(returned) => self.returned = Some(returned),
@@ -322,6 +324,10 @@ impl Reader for Read {
 
     fn is_empty(&self) -> bool {
         self.lines == 0
+    }
+
+    fn unreadable(&self) -> usize {
+        0
     }
 
     fn calls(&self) -> &[Call] {
@@ -795,10 +801,10 @@ async fn the_command_that_makes_an_accounts_token_is_the_program_in_uses() {
 // begins a new session, recorded as begun for the change of program (`Why::Program`), and is not handed the id of the
 // session Claude's command line ran; a fork of that session is refused, saying which program made it. And every agent
 // is refused the command of each agents' program the installation names, not only the one in use, so that no round
-// starts a program where nothing counts it (decision heavy-commands-are-the-projects, `flow/agents/refused.toml`): the
-// plan's round under Claude's command line is refused the stand-in, and the build's round under the stand-in is refused
-// Claude's command line. Fails where a line goes on under the new program in the old program's session, or a round is
-// refused only the program in use. Three rounds and a fork: a few seconds.
+// starts a program where nothing counts it (`flow/agents/refused.toml`): the plan's round under Claude's command line
+// is refused the stand-in, and the build's round under the stand-in is refused Claude's command line. Fails where a
+// line goes on under the new program in the old program's session, or a round is refused only the program in use. Three
+// rounds and a fork: a few seconds.
 #[tokio::test]
 async fn a_line_whose_session_claude_made_begins_a_new_one_under_the_program_taken_into_use_and_each_is_refused_both() {
     let fake = Fake {

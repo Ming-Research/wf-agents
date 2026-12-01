@@ -59,16 +59,20 @@ impl Storage for Failing {
         self.store.save(work, given)
     }
 
-    fn everything_paused(&self) -> Result<Option<store::EverythingPaused>, store::Fault> {
-        self.store.everything_paused()
+    fn keep_pause_batch(&mut self, at: Time) -> Result<u64, store::Fault> {
+        self.store.keep_pause_batch(at)
     }
 
-    fn pause_everything(&mut self, paused: bool, by: decide::Pauser, at: Time) -> Result<(), store::Fault> {
-        self.store.pause_everything(paused, by, at)
+    fn pause_batches(&self) -> Result<Vec<store::PauseBatch>, store::Fault> {
+        self.store.pause_batches()
     }
 
-    fn everything_pauses(&self) -> Result<Vec<store::PauseOfEverything>, store::Fault> {
-        self.store.everything_pauses()
+    fn retired_pauses(&self) -> Result<Vec<store::RetiredPause>, store::Fault> {
+        self.store.retired_pauses()
+    }
+
+    fn end_retired_pause(&mut self, at: Time) -> Result<(), store::Fault> {
+        self.store.end_retired_pause(at)
     }
 
     fn keeping_warm(&self) -> Result<bool, store::Fault> {
@@ -103,12 +107,28 @@ impl Storage for Failing {
         self.store.keep_stop(record)
     }
 
+    fn add_observation(&mut self, new: &store::NewObservation, at: Time) -> Result<u64, store::Fault> {
+        self.store.add_observation(new, at)
+    }
+
+    fn engine_observations(&self) -> Result<Vec<store::Observation>, store::Fault> {
+        self.store.engine_observations()
+    }
+
     fn slots_set(&self) -> Result<Vec<store::SlotsRecord>, store::Fault> {
         self.store.slots_set()
     }
 
     fn keep_slots(&mut self, record: &store::SlotsRecord) -> Result<(), store::Fault> {
         self.store.keep_slots(record)
+    }
+
+    fn nightly_reads(&self) -> Result<Vec<store::NightlyRead>, store::Fault> {
+        self.store.nightly_reads()
+    }
+
+    fn keep_nightly(&mut self, read: &store::NightlyRead) -> Result<(), store::Fault> {
+        self.store.keep_nightly(read)
     }
 
     fn keep_flow(&mut self, kept: &store::KeptFlow) -> Result<(), store::Fault> {

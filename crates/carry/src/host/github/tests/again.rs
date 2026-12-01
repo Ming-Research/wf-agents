@@ -10,20 +10,13 @@ use super::fast::{junit_green, measured, measuring, named, timings};
 use super::*;
 use crate::host::Named;
 
-/// Waits until GitHub was asked for this many runs, and fails the test where it was not within as long as a test may,
-/// so that a test that goes on from here never goes on as if it had been.
+/// Waits until GitHub was asked for this many runs, and fails the test where it was not within a minute, so that a test
+/// that goes on from here never goes on as if it had been.
 pub(super) async fn asked_for(hub: &Hub, runs: usize) {
-    for _ in 0..2000 {
-        if hub.dispatched().len() >= runs {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
-    panic!(
-        "GitHub was asked for {} runs, not {runs}: {:?}",
-        hub.dispatched().len(),
-        hub.dispatched()
-    );
+    until(&format!("GitHub asked for {runs} runs"), || {
+        hub.dispatched().len() >= runs
+    })
+    .await;
 }
 
 /// Drives what asks for a run until GitHub was asked for one more, and drops it there, as the engine that stops
@@ -75,9 +68,10 @@ impl Hub {
             .collect()
     }
 
-    /// Finishes the runs under way once the request given again has had time to ask for another, which it must not.
+    /// Finishes the runs under way once the request given again has had time to ask for another, which it must not: a
+    /// tenth of a second passes and the engine looks at the runs after it.
     async fn finished_after_a_while(&self, asked: usize) {
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        passed_and_looked_again(self, Duration::from_millis(100)).await;
         assert_eq!(self.dispatched().len(), asked, "{:?}", self.dispatched());
         self.github().finish_runs();
     }
@@ -246,7 +240,7 @@ async fn a_check_given_again_whose_full_runs_were_cancelled_asks_for_another_of_
     hub.github().cancel_runs();
     let finishing = async {
         asked_for(&hub, 4).await;
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        passed_and_looked_again(&hub, Duration::ZERO).await;
         hub.github().finish_runs();
     };
     let (verdict, ()) = tokio::join!(hub.judged(&head, round), finishing);
@@ -274,8 +268,8 @@ async fn a_check_given_again_whose_full_runs_were_cancelled_asks_for_another_of_
 }
 
 // The check told to stop while one full run has ended and the other goes on ends with no verdict, asks for no other run
-// and cancels none. Reference: decision `a-stop-waits-for-the-rounds-under-way` and acceptance 6. It differs from the
-// test with both runs going on in that one of the two waits has ended when the stop is told.
+// and cancels none. Reference: acceptance 6. It differs from the test with both runs going on in that one of the two
+// waits has ended when the stop is told.
 #[tokio::test]
 async fn a_check_told_to_stop_while_one_full_run_has_ended_and_the_other_goes_on_gives_no_verdict() {
     let hub = Hub::new().with(two_full);
@@ -288,7 +282,7 @@ async fn a_check_told_to_stop_while_one_full_run_has_ended_and_the_other_goes_on
     let stopping = async {
         asked_for(&hub, 2).await;
         hub.github().finish_workflow("ci.yml");
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        passed_and_looked_again(&hub, Duration::ZERO).await;
         held.stop(1, ());
     };
     let on_branch = branch(&place);
@@ -303,8 +297,7 @@ async fn a_check_told_to_stop_while_one_full_run_has_ended_and_the_other_goes_on
 }
 
 // The check told to stop while one full workflow was refused and the other's run goes on ends with no verdict: the stop
-// is what ends the round, the refusal is found again when the round is given again. Reference: acceptance 6 and
-// decision `a-stop-waits-for-the-rounds-under-way`.
+// is what ends the round, the refusal is found again when the round is given again. Reference: acceptance 6.
 #[tokio::test]
 async fn a_check_told_to_stop_while_one_full_workflow_was_refused_and_the_other_goes_on_gives_no_verdict() {
     let hub = Hub::new().with(two_full);
@@ -316,7 +309,7 @@ async fn a_check_told_to_stop_while_one_full_workflow_was_refused_and_the_other_
     let mut stop = held.hold(1, ()).expect("held");
     let (place, main, repository, round) = (hub.place(), hub.main_on_github(), Mutex::new(()), hub.round());
     let stopping = async {
-        tokio::time::sleep(Duration::from_millis(200)).await;
+        until("a look at the runs", || !hub.github().looked().is_empty()).await;
         held.stop(1, ());
     };
     let on_branch = branch(&place);

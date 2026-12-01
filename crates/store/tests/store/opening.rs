@@ -22,7 +22,7 @@ fn a_new_file_is_made_with_the_schema_its_version_and_a_write_ahead_log() {
     assert_eq!(store.works(), Ok(vec![]));
     let tables: BTreeSet<String> = dump(&db.path).into_keys().collect();
     assert_eq!(tables, schema_tables());
-    assert_eq!(tables.len(), 69);
+    assert_eq!(tables.len(), 72);
     let file = Connection::open(&db.path).expect("the database opens");
     let version: u32 = (file.query_row("SELECT version FROM schema_version", [], |row| row.get(0))).expect("a version");
     assert_eq!(version, SCHEMA_VERSION);
@@ -136,6 +136,7 @@ fn kept_before() -> Work {
         by: Pauser::Owner,
         why: None,
         waits_for: Vec::new(),
+        batch: None,
     });
     d.wrote("request", Outsider::Person, None);
     d.on(Event::Resumed);
@@ -364,6 +365,44 @@ fn a_file_of_version_43_is_migrated_and_each_of_its_tries_reads_as_run_with_clau
     assert_eq!(loaded, before, "the rest is read as it was kept");
 }
 
+// A file of version 46 is migrated: each pause it kept is carried as it was and names no batch, and the table of the
+// batches is added, empty. Fails where the migration changes a pause, puts one in a batch, or leaves the table out.
+// Milliseconds.
+#[test]
+fn a_file_of_version_46_is_migrated_keeping_each_pause_as_it_was_in_no_batch_and_with_a_table_for_batches() {
+    let mut d = Driver::new();
+    history(&mut d);
+    let work = d.work;
+    let (old, new) = kept_in(46, &work);
+    let before = dump(&old.path);
+    assert!(!before["pauses"].is_empty(), "the work was paused");
+    assert!(
+        !before.contains_key("pause_batches"),
+        "a file of version 46 has no batches"
+    );
+    let store = old.open();
+    assert_eq!(versions(&old.path), [SCHEMA_VERSION]);
+    let after = dump(&old.path);
+    let mut in_no_batch: Vec<Vec<String>> = (before["pauses"].iter())
+        .map(|row| {
+            let mut row = row.clone();
+            row.push("Null".to_string());
+            row
+        })
+        .collect();
+    in_no_batch.sort();
+    assert_eq!(after["pauses"], in_no_batch);
+    assert_eq!(after["pause_batches"], Vec::<Vec<String>>::new());
+    assert_eq!(
+        columns(&old.path),
+        columns(&new.path),
+        "the migrated file has other tables than a new one"
+    );
+    let loaded = store.load(WorkNumber(1)).expect("the work loads");
+    assert!(loaded.records.pauses.iter().all(|pause| pause.batch.is_none()));
+    assert_eq!(loaded, work, "the rest is read as it was kept");
+}
+
 #[test]
 fn a_file_of_version_9_is_migrated_and_its_runs_read_as_dealing_with_everything_that_ran_them() {
     // A work of the engine as one kept at version 9 holds it: its runs say nothing of what they dealt with; one of its
@@ -527,8 +566,33 @@ fn a_file_of_version_28_keeps_its_observations_and_loses_the_table_of_their_read
         tags: Vec::new(),
         project: "one".to_string(),
         reported_by: "one".to_string(),
+        engine_work: None,
     };
     assert_eq!(observations.add(&added, Time(6000)), Ok(3));
+}
+
+#[test]
+fn a_file_of_version_48_keeps_its_observations_none_of_them_the_engines_as_it_is_migrated() {
+    let mut d = Driver::new();
+    d.wrote("request", Outsider::Person, None);
+    d.end(Came {
+        said: super::observations::observing(&["Kept before."]),
+        ..hands_in(&[("text", None)])
+    });
+    let (old, new) = kept_in(48, &d.work);
+    old.open();
+    assert_eq!(versions(&old.path), [SCHEMA_VERSION]);
+    assert_eq!(
+        columns(&old.path),
+        columns(&new.path),
+        "the migrated file has other tables than a new one"
+    );
+    let migrated = super::observations::kept(&old.path);
+    assert_eq!(migrated.len(), 1);
+    assert!(
+        migrated.iter().all(|o| o.engine_work.is_none()),
+        "an observation kept before is the engine's"
+    );
 }
 
 // The migrated file's foreign keys must name the tables as they are now, which a table made anew under another name and
@@ -559,6 +623,7 @@ fn a_migrated_file_has_sound_foreign_keys_and_takes_the_changes_of_each_kind_of_
         tags: vec!["flow".to_string()],
         project: "one".to_string(),
         reported_by: "one".to_string(),
+        engine_work: None,
     };
     assert_eq!(observations.add(&added, Time(6000)), Ok(2));
     // Both are changed, in the migrated file, with the keys enforced.
@@ -704,7 +769,7 @@ fn lacking(make: impl Fn(&Connection, i64, i64) -> String) {
         other => panic!("opened or failed otherwise: {:?}", other.map(|_| ())),
     }
     assert_eq!(dump(&old.path), before, "the file was changed");
-    let copies = before_migration::copies(&before_migration::dir(&old.path));
+    let copies = before_migration::copies(&before_migration::dir(&old.path)).expect("the copies are listed");
     assert_eq!(copies.len(), 1);
     assert_eq!(dump(&copies[0]), before, "the copy is not the file as it was");
 }
@@ -774,7 +839,12 @@ fn a_file_of_version_20_is_migrated_keeping_every_row_it_holds_its_tries_directo
     let after = dump(&old.path);
     let spends = ["spent", "pinged", "forked"];
     for (table, rows) in &before {
-        if table == "schema_version" || table == "ran" || table == "items" || spends.contains(&table.as_str()) {
+        if table == "schema_version"
+            || table == "ran"
+            || table == "items"
+            || table == "pauses"
+            || spends.contains(&table.as_str())
+        {
             continue;
         }
         // Version 45 drops the table of the readings of the observations, which no row was ever written to.
@@ -823,6 +893,17 @@ fn a_file_of_version_20_is_migrated_keeping_every_row_it_holds_its_tries_directo
         told_apart.sort();
         assert_eq!(after[table], told_apart, "the rows of {table}");
     }
+    // Each pause's row is carried whole, and names no batch: the column a later version added to it holds none.
+    assert!(!before["pauses"].is_empty(), "the work was paused");
+    let mut in_no_batch: Vec<Vec<String>> = (before["pauses"].iter())
+        .map(|row| {
+            let mut row = row.clone();
+            row.push("Null".to_string());
+            row
+        })
+        .collect();
+    in_no_batch.sort();
+    assert_eq!(after["pauses"], in_no_batch);
     // Each item's row is carried whole, and continues nothing: the column a later version added to it holds none.
     assert!(!before["items"].is_empty(), "the work has an item");
     let mut continuing_nothing: Vec<Vec<String>> = (before["items"].iter())
@@ -1047,7 +1128,7 @@ fn a_migration_that_fails_leaves_the_file_as_it_was() {
     assert!(matches!(Store::open(&db.path), Err(Fault::Database(_))));
     assert_eq!(dump(&db.path), before);
     // The copy taken before it holds the file as it was too.
-    let copies = before_migration::copies(&before_migration::dir(&db.path));
+    let copies = before_migration::copies(&before_migration::dir(&db.path)).expect("the copies are listed");
     assert_eq!(copies.len(), 1);
     assert_eq!(dump(&copies[0]), before);
 }
@@ -1075,17 +1156,21 @@ fn a_file_of_an_earlier_version_is_copied_whole_before_it_is_migrated() {
     made_with_the_first_version(&db.path);
     let before = dump(&db.path);
     let dir = before_migration::dir(&db.path);
-    assert!(before_migration::copies(&dir).is_empty());
+    assert!(
+        before_migration::copies(&dir)
+            .expect("the copies are listed")
+            .is_empty()
+    );
     db.open();
     assert_eq!(versions(&db.path), [SCHEMA_VERSION]);
     // The copy is the file as it stood, at the version it had, and its name says that version.
-    let copies = before_migration::copies(&dir);
+    let copies = before_migration::copies(&dir).expect("the copies are listed");
     assert_eq!(names(&copies), ["before-migration-000001-v1.sqlite"]);
     assert_eq!(dump(&copies[0]), before);
     assert_eq!(versions(&copies[0]), [1]);
     // Opened again, at this version, it is not copied again.
     db.open();
-    assert_eq!(before_migration::copies(&dir).len(), 1);
+    assert_eq!(before_migration::copies(&dir).expect("the copies are listed").len(), 1);
 }
 
 #[test]
@@ -1103,7 +1188,7 @@ fn the_newest_copies_taken_before_a_migration_are_kept_and_no_other_file_is_remo
     std::fs::write(&daily, b"").expect("a daily copy is put there");
     db.open();
     // The new copy is numbered after the last, and the oldest go until the newest are left.
-    let kept = names(&before_migration::copies(&dir));
+    let kept = names(&before_migration::copies(&dir).expect("the copies are listed"));
     let oldest = earlier + 2 - before_migration::KEEP as u64;
     let expected: Vec<String> = (oldest..=earlier + 1)
         .map(|n| format!("before-migration-{n:06}-v1.sqlite"))
@@ -1111,4 +1196,23 @@ fn the_newest_copies_taken_before_a_migration_are_kept_and_no_other_file_is_remo
     assert_eq!(kept.len(), before_migration::KEEP);
     assert_eq!(kept, expected);
     assert!(daily.exists());
+}
+
+// The copies taken before a migration are numbered and pruned from the list of the directory, which a directory that
+// cannot be listed gives wrongly as none: it is a fault naming the directory, and a path that is no directory is one.
+// Fails where such a directory is taken as holding no copy.
+#[test]
+fn a_directory_of_copies_that_cannot_be_listed_is_a_fault_naming_it_and_not_a_directory_of_none() {
+    let db = Db::new();
+    let not_a_directory = db.path.with_file_name("a-file-where-the-copies-should-be");
+    std::fs::write(&not_a_directory, b"").expect("a file is put there");
+    match before_migration::copies(&not_a_directory) {
+        Err(store::Fault::Database(why)) => assert!(
+            why.starts_with("the copy before the migration, ") && why.contains("a-file-where-the-copies-should-be"),
+            "{why}"
+        ),
+        other => panic!("not a fault of the database: {other:?}"),
+    }
+    let missing = db.path.with_file_name("no-such-directory");
+    assert_eq!(before_migration::copies(&missing), Ok(Vec::new()));
 }

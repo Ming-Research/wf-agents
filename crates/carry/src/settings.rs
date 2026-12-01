@@ -25,6 +25,9 @@ use work::RanOn;
 pub struct Settings {
     /// The owner, for whom the agents write what the owner reads.
     pub owner: Owner,
+    /// The engine, which adds observations of its own. Left out, it names no project, which is refused with words.
+    #[serde(default)]
+    pub engine: Engine,
     /// The projects the works are done in, by the name the installation gives each: an item belongs to one of them,
     /// and its works run in that project's repository. Left out, there is none, which is refused with words.
     #[serde(default)]
@@ -49,6 +52,18 @@ pub struct Settings {
 pub struct Owner {
     /// The language the agents write in what the owner reads.
     pub language: String,
+}
+
+/// The engine's own part of the installation.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Engine {
+    /// The project whose items may take in the observations the engine adds of itself, as for a work that ended and
+    /// refused what happened to it. It names one of `projects`; there is no default, so that an installation does not
+    /// put its own anomalies in a project by chance (decision the-engines-own-project-is-a-required-setting). Left
+    /// out, it is empty, which is refused.
+    #[serde(default)]
+    pub project: String,
 }
 
 /// The copies of the database kept off the machine: in a private repository on GitHub, as assets of a release.
@@ -469,7 +484,7 @@ pub struct Items {
     /// The highest level an item may be at, by its name among the levels: an item above it is refused as it is added;
     /// with none, the top level. A round's own highest is `agents.highest_level`.
     pub highest_level: Option<String>,
-    /// The most words an item's title may have, as `service::title_words` counts them: a Chinese character counts as a
+    /// The most words an item's title may have, as `service::word_count` counts them: a Chinese character counts as a
     /// word. A title is held to it when it is made or changed; a title already there is not counted again. There is no
     /// default: the installation names the number.
     pub title_max: u32,
@@ -651,6 +666,8 @@ impl Settings {
     pub fn read(text: &str, programs: &Registry) -> Result<Settings, String> {
         // Settings written when every round ran on one model would be refused for that key, then for each table they
         // lack: what replaces it is said at once.
+        // default: the `.ok()` of the first parse only feeds the checks for keys of older settings, and the full parse
+        // that follows returns its error; the empty variable name only words a message.
         let table: Option<toml::Table> = toml::from_str(text).ok();
         let agents = table.as_ref().and_then(|t| t.get("agents")).and_then(|a| a.as_table());
         if agents.is_some_and(|agents| agents.contains_key("model")) {
@@ -661,6 +678,8 @@ impl Settings {
         }
         if agents.is_some_and(|agents| agents.contains_key("config_dir")) {
             // The directory was the program's that ran every round then, as no other program was.
+            // default: the `.ok()` of the first parse only feeds the checks for keys of older settings, and the full
+            // parse that follows returns its error; the empty variable name only words a message.
             let variable = programs.earlier().directory().unwrap_or_default();
             return Err(CONFIG_DIR_MOVED.replace("{variable}", variable));
         }
@@ -696,6 +715,7 @@ impl Settings {
                 modelled.is_some(),
                 format!(
                     "agents.levels.{}.model",
+                    // default: the name only words the message of a level with no model, which is refused.
                     modelled.map(|(name, _)| name.as_str()).unwrap_or_default()
                 ),
                 "models.<level>",
@@ -800,6 +820,19 @@ impl Settings {
         }
         if settings.owner.language.trim().is_empty() {
             wrong.push("owner.language: the owner's language has a name".to_string());
+        }
+        if settings.engine.project.is_empty() {
+            wrong.push(
+                "engine.project: missing. The engine adds observations of its own, and names the project they are of: \
+                 write it in a table [engine] as project, one of the names in [projects.<name>], as install.sample.toml \
+                 shows."
+                    .to_string(),
+            );
+        } else if !settings.projects.contains_key(&settings.engine.project) {
+            wrong.push(format!(
+                "engine.project: {:?} is no project of the installation: it is one of the names in [projects.<name>]",
+                settings.engine.project
+            ));
         }
         if let Err(why) = settings.levels() {
             wrong.push(why);
@@ -956,6 +989,8 @@ impl Settings {
             model: Box::new(move |item, cell| {
                 settings
                     .model_of(item.level.as_deref(), cell)
+                    // default: the model of a cell that cannot run is none, as the field's doc says, and the driver
+                    // handles none by not running it.
                     .ok()
                     .map(|(_, model)| model)
             }),
@@ -968,6 +1003,8 @@ impl Settings {
     /// text as it is, any other value as JSON writes it; none where these settings have none, as a key they do not
     /// have, a value left out or a table left out. `owner.language` gives `Chinese`; `github.checks`, `["check"]`.
     pub fn value(&self, key: &str) -> Option<String> {
+        // default: none is the answer for a key the settings do not have, and serializing the plain settings cannot
+        // fail.
         let all = serde_json::to_value(self).ok()?;
         let mut value = &all;
         for part in key.split('.') {
@@ -1043,7 +1080,7 @@ mod tests {
         fn reader(&self) -> Box<dyn program::Reader> {
             claude::Claude.reader()
         }
-        fn last_message(&self, stream: &[u8]) -> Option<String> {
+        fn last_message(&self, stream: &[u8]) -> Result<Option<String>, String> {
             claude::Claude.last_message(stream)
         }
         fn ending(&self, line: &[u8]) -> program::Ending {
@@ -1950,6 +1987,43 @@ mod tests {
         let refused = Settings::read(&old, &programs()).expect_err("refused");
         assert!(refused.contains("agents.owner_language"), "{refused}");
         assert!(refused.contains("[owner]"), "{refused}");
+    }
+
+    // The project the engine's own observations are of is named by the installation, with no default: the sample
+    // names one, and settings that leave it out, leave it empty or name no project are refused with words that say
+    // which setting is wrong, and nothing else is.
+    #[test]
+    fn the_project_of_the_engines_observations_is_named_and_has_no_default() {
+        assert_eq!(
+            Settings::read(SAMPLE, &programs()).expect("it reads").engine.project,
+            "example"
+        );
+        let named = "[engine]\n";
+        let project = "project = \"example\"\n";
+        let at = SAMPLE.find(named).unwrap();
+        let end = at + SAMPLE[at..].find(project).unwrap() + project.len();
+        let without = format!("{}{}", &SAMPLE[..at], &SAMPLE[end..]);
+        assert_ne!(without, SAMPLE, "the sample names it");
+        let left_out = Settings::read(&without, &programs()).expect_err("refused");
+        assert_eq!(left_out.lines().count(), 1, "{left_out}");
+        assert!(left_out.starts_with("engine.project: missing."), "{left_out}");
+        let empty = Settings::read(&SAMPLE.replace(project, "project = \"\"\n"), &programs()).expect_err("refused");
+        assert!(empty.starts_with("engine.project: missing."), "{empty}");
+        let other =
+            Settings::read(&SAMPLE.replace(project, "project = \"elsewhere\"\n"), &programs()).expect_err("refused");
+        assert_eq!(other.lines().count(), 1, "{other}");
+        assert!(
+            other.starts_with("engine.project: \"elsewhere\" is no project"),
+            "{other}"
+        );
+        // The project is any of the installation's: a second one is named as well.
+        let two = format!("{SAMPLE}\n[projects.other]\nrepo = \"/path/to/the/other\"\nmain = \"main\"\n");
+        let both = two.replace(project, "project = \"other\"\n");
+        assert_ne!(both, two, "the sample names it");
+        assert_eq!(
+            Settings::read(&both, &programs()).expect("it reads").engine.project,
+            "other"
+        );
     }
 
     // Each key that was the agents' program's own before each program had a table is refused by its key, with where it

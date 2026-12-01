@@ -1,5 +1,4 @@
-//! What is new to the owner in a work's item (decisions an-item-is-followed-until-the-owner-says-not and
-//! what-is-new-in-an-item-is-counted-by-area), defined once: the item card's count, each version's mark in the item
+//! What is new to the owner in a work's item, defined once: the item card's count, each version's mark in the item
 //! window and the place the owner clears up to are all read from here, from the work's records alone (principle
 //! decide-purely).
 //!
@@ -8,11 +7,14 @@
 //! new version of it changed, each new reply of a cell, and each new message of the architect in the item's talk, an
 //! answer or a question alike. The item's standing (opened, done, cancelled, reopened or merged) is no area. Several new
 //! versions of one section are one area. A version with something in it is new whoever wrote it, a run or a person, the
-//! owner's page or the command line alike: what is new is not told apart by who did it (decision
-//! what-is-new-in-an-item-is-not-told-apart-by-who-did-it). What the outside wrote is not new: it is the engine's own
-//! record of something that came from elsewhere. Nor is what the owner said in the talk, as the owner's words to a cell
-//! are not: they are the owner's own. A message of the talk stands at a place in the order of what happened to the work
+//! owner's page or the command line alike: what is new is not told apart by who did it. What the outside wrote is not
+//! new: it is the engine's own record of something that came from elsewhere. Nor is what the owner said in the talk, as
+//! the owner's words to a cell are not: they are the owner's own. Nor is the architect's remark on a question, which
+//! the owner reads with the question. A message of the talk stands at a place in the order of what happened to the work
 //! as every other entry does (crate `work`, module `talk`), so that the one place the owner clears up to covers it.
+//!
+//! A new section also says the version of its block at the place the engine counts as read, so that the page can show
+//! only what changed in it since.
 
 use decide::{BlockId, Records, Seq};
 use work::Work;
@@ -22,10 +24,13 @@ use crate::Kept;
 /// One area of what is new in an item.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Region {
-    /// A section of the item's card: a block that has a new version.
-    Section { block: BlockId },
+    /// A section of the item's card: a block that has a new version. `read` is the place of the entry that wrote the
+    /// version of the block the engine counts as read, the latest with something in it at or before the baseline: what
+    /// the section is compared with to find what changed in it. None where nothing is read (an item added followed and
+    /// not cleared) or the block had nothing then, and the whole section is new.
+    Section { block: BlockId, read: Option<Seq> },
     /// A cell's reply to the owner, by its words block and the place of the entry that wrote it.
-    Reply { block: BlockId, version: Seq },
+    Reply { block: BlockId, at: Seq },
     /// A message the architect said in the item's talk, by its number in the talk.
     Talk { n: u64 },
 }
@@ -91,9 +96,9 @@ pub fn is_new(work: &Work, at: Seq, outside: bool) -> bool {
     work.records.followed() && work.records.is_after_baseline(at) && !outside
 }
 
-/// The replies of the work, each by its block and version: of each of these cells' words blocks, a version a run wrote
-/// with something in it after the first version written there from outside with something in it, which is the owner's
-/// speaking to the cell: the engine writes the owner's words to a words block as the outside, whoever said them.
+/// The replies of the work, each by its block and the place of its version: of each of these cells' words blocks, a
+/// version a run wrote with something in it after the first version written there from outside with something in it,
+/// which is the owner's speaking to the cell: the engine writes the owner's words to a words block as the outside, whoever said them.
 pub fn replies(records: &Records, words: &[BlockId]) -> Vec<(BlockId, Seq)> {
     let mut found = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
@@ -129,9 +134,17 @@ pub fn news(work: &Work, card: &[BlockId], replies: &[(BlockId, Seq)]) -> News {
     let after = |at: Seq| records.is_after_baseline(at);
     let mut regions = Vec::new();
     for block in card {
-        let region = Region::Section { block: block.clone() };
-        let new = (versions(records, block).iter())
-            .any(|version| !version.empty && after(version.at) && version.by != By::Outside);
+        let all = versions(records, block);
+        let new = (all.iter()).any(|version| !version.empty && after(version.at) && version.by != By::Outside);
+        let region = Region::Section {
+            block: block.clone(),
+            read: records.baseline().and_then(|baseline| {
+                (all.iter())
+                    .filter(|version| !version.empty && version.at <= baseline)
+                    .map(|version| version.at)
+                    .max()
+            }),
+        };
         if new && !regions.contains(&region) {
             regions.push(region);
         }
@@ -141,7 +154,7 @@ pub fn news(work: &Work, card: &[BlockId], replies: &[(BlockId, Seq)]) -> News {
             .filter(|(_, at)| after(*at))
             .map(|(block, at)| Region::Reply {
                 block: block.clone(),
-                version: *at,
+                at: *at,
             }),
     );
     regions.extend(
@@ -188,6 +201,7 @@ fn answer<'a>(template: Option<&str>, content: &'a str) -> &'a str {
     };
     (content.strip_prefix(before))
         .and_then(|rest| rest.strip_suffix(after))
+        // default: a content that does not read as the cell's reply text is the answer whole, as documented.
         .unwrap_or(content)
 }
 
@@ -318,7 +332,7 @@ mod tests {
     fn sections(news: &News) -> Vec<&str> {
         (news.regions.iter())
             .filter_map(|region| match region {
-                Region::Section { block } => Some(block.as_str()),
+                Region::Section { block, .. } => Some(block.as_str()),
                 _ => None,
             })
             .collect()
@@ -358,10 +372,12 @@ mod tests {
             news_of(&work).regions,
             [
                 Region::Section {
-                    block: block("background")
+                    block: block("background"),
+                    read: None,
                 },
                 Region::Section {
-                    block: block("plan_owner")
+                    block: block("plan_owner"),
+                    read: None,
                 },
             ],
             "the background a person wrote and what a run wrote"
@@ -407,6 +423,94 @@ mod tests {
         assert!(news_of(&empty).regions.is_empty());
     }
 
+    /// The version each new section of the news says is read, by the section's block.
+    fn read_versions(news: &News) -> Vec<(&str, Option<u64>)> {
+        (news.regions.iter())
+            .filter_map(|region| match region {
+                Region::Section { block, read } => Some((block.as_str(), read.map(|at| at.0))),
+                _ => None,
+            })
+            .collect()
+    }
+
+    // Reference: #589 as the owner settled it (`compare-with`, option 1): a new section is compared with its version at
+    // the place the engine counts as read, the later of the latest clear and the follow's baseline, and whole where
+    // nothing is read or the block had nothing then.
+    #[test]
+    fn a_section_says_no_version_read_where_the_item_is_added_followed_and_nothing_is_cleared() {
+        let mut work = Work::default();
+        follow(&mut work, 1, true, FollowCause::Added, None);
+        run(&mut work, "plan_owner", 3, false);
+        assert_eq!(read_versions(&news_of(&work)), [("plan_owner", None)]);
+    }
+
+    #[test]
+    fn a_section_says_the_version_at_a_follows_baseline_and_none_where_it_was_born_after_it() {
+        let mut work = Work::default();
+        follow(&mut work, 1, true, FollowCause::Added, None);
+        run(&mut work, "plan_owner", 3, false);
+        // A follow asked for later begins from its own place, which reads what stands before it.
+        follow(&mut work, 4, false, FollowCause::Asked { why: None }, None);
+        follow(&mut work, 5, true, FollowCause::Asked { why: None }, Some(5));
+        run(&mut work, "plan_owner", 6, false);
+        run(&mut work, "background", 7, false);
+        assert_eq!(
+            read_versions(&news_of(&work)),
+            [("background", None), ("plan_owner", Some(3))]
+        );
+    }
+
+    #[test]
+    fn a_section_says_the_latest_version_with_something_in_it_at_or_before_the_clear() {
+        let mut work = Work::default();
+        follow(&mut work, 1, true, FollowCause::Added, None);
+        run(&mut work, "plan_owner", 2, false);
+        run(&mut work, "plan_owner", 3, false);
+        // A version with nothing in it is no version the owner read.
+        person(&mut work, "background", 4, false);
+        run(&mut work, "plan_owner", 5, true);
+        clear(&mut work, 6, 5);
+        // Written after the clear, which are new and are not what the owner read.
+        run(&mut work, "plan_owner", 7, false);
+        run(&mut work, "plan_owner", 8, false);
+        run(&mut work, "background", 9, false);
+        assert_eq!(
+            read_versions(&news_of(&work)),
+            [("background", Some(4)), ("plan_owner", Some(3))]
+        );
+        // A section the block had nothing in before the clear is new whole.
+        let mut late = Work::default();
+        follow(&mut late, 1, true, FollowCause::Added, None);
+        clear(&mut late, 2, 1);
+        run(&mut late, "plan_owner", 3, false);
+        assert_eq!(read_versions(&news_of(&late)), [("plan_owner", None)]);
+    }
+
+    #[test]
+    fn a_section_says_the_version_at_a_follows_baseline_later_than_the_clear_and_not_the_one_at_the_clear() {
+        let mut work = Work::default();
+        follow(&mut work, 1, true, FollowCause::Added, None);
+        run(&mut work, "plan_owner", 2, false);
+        clear(&mut work, 3, 2);
+        run(&mut work, "plan_owner", 4, false);
+        // The item is let go and followed again from a place after the version the owner did not clear: what stands
+        // before the follow is read, so the version at the follow's baseline is the one read, not the one at the clear.
+        follow(&mut work, 5, false, FollowCause::Asked { why: None }, None);
+        follow(&mut work, 6, true, FollowCause::Asked { why: None }, Some(6));
+        run(&mut work, "plan_owner", 7, false);
+        assert_eq!(read_versions(&news_of(&work)), [("plan_owner", Some(4))]);
+    }
+
+    #[test]
+    fn a_version_the_outside_wrote_can_be_the_one_read() {
+        let mut work = Work::default();
+        follow(&mut work, 1, true, FollowCause::Added, None);
+        spoken(&mut work, "plan_owner", 2, false);
+        clear(&mut work, 3, 2);
+        run(&mut work, "plan_owner", 4, false);
+        assert_eq!(read_versions(&news_of(&work)), [("plan_owner", Some(2))]);
+    }
+
     #[test]
     fn a_block_the_card_does_not_show_is_no_section() {
         let mut work = Work::default();
@@ -438,7 +542,7 @@ mod tests {
         run(&mut work, "r1_words", 7, false);
         let reply = |at| Region::Reply {
             block: block("r1_words"),
-            version: Seq(at),
+            at: Seq(at),
         };
         assert_eq!(news_of(&work).regions, [reply(5), reply(7)]);
         clear(&mut work, 8, 5);
@@ -449,6 +553,25 @@ mod tests {
         );
         run(&mut work, "r1_words", 9, false);
         assert_eq!(news_of(&work).regions, [reply(7), reply(9)]);
+    }
+
+    // Reference: principle one-count-of-what-waits and the module's own words: the architect's remark on a question is
+    // no area of what is new, the question it is on being what the owner is to see; its place is one the owner's clear
+    // covers as any other. Fails where a remark counts as new in a followed item, or where the place cleared up to
+    // leaves it out.
+    #[test]
+    fn a_remark_of_the_architect_is_no_area_and_is_covered_by_a_clear() {
+        let mut work = Work::default();
+        follow(&mut work, 1, true, FollowCause::Added, None);
+        work.remarks.push(work::Remark {
+            at: Seq(4),
+            question: "scope".to_string(),
+            version: Seq(2),
+            text: "Take 1.".to_string(),
+        });
+        let news = news_of(&work);
+        assert_eq!(news.regions, [], "a remark is new to the owner");
+        assert_eq!(news.seen, Seq(4));
     }
 
     // Reference: #556 as the owner settled it: a new message of the architect in the item's talk, an answer or a question
@@ -484,11 +607,12 @@ mod tests {
             news_of(&work).regions,
             [
                 Region::Section {
-                    block: block("plan_owner")
+                    block: block("plan_owner"),
+                    read: None,
                 },
                 Region::Reply {
                     block: block("r1_words"),
-                    version: Seq(9)
+                    at: Seq(9)
                 },
                 Region::Talk { n: 5 },
             ]
@@ -550,11 +674,12 @@ mod tests {
             news_of(&work).regions,
             [
                 Region::Section {
-                    block: block("plan_owner")
+                    block: block("plan_owner"),
+                    read: None,
                 },
                 Region::Reply {
                     block: block("r1_words"),
-                    version: Seq(4)
+                    at: Seq(4)
                 }
             ],
             "the reply the owner had not read and the section written after the baseline, not the background before it"
@@ -690,10 +815,13 @@ mod tests {
         assert_eq!(
             kept(&work).regions,
             [
-                Region::Section { block: block("text") },
+                Region::Section {
+                    block: block("text"),
+                    read: None
+                },
                 Region::Reply {
                     block: block("write_words"),
-                    version: Seq(5)
+                    at: Seq(5)
                 }
             ]
         );

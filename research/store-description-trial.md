@@ -23,10 +23,10 @@ Written before any subject was run.
 - (C) is rejected where it scores less than A's score less one, or where its subject reads, on average, the
   descriptions of more than three tables for each question.
 - What the trial cannot say: one subject for each arm, ten questions; a difference of one question is within chance.
-  The subjects are new sessions, not forks of real rounds: a fork keeps the system prompt its session began with
-  (decision `a-fork-keeps-the-sessions-tools`), so a fork cannot be given another description. The subjects cannot run
-  a query and look at its rows before they write the next, as a real round can. Reading a file stands for asking the
-  engine for a table's description, which in a real round costs a round of its own.
+  The subjects are new sessions, not forks of real rounds: a fork keeps the system prompt its session began with, so a
+  fork cannot be given another description. The subjects cannot run a query and look at its rows before they write the
+  next, as a real round can. Reading a file stands for asking the engine for a table's description, which in a real
+  round costs a round of its own.
 
 ## The arms
 

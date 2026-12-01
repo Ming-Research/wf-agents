@@ -1,5 +1,8 @@
 //! What the engine says to every agent, read from its files beside the flows into their shapes.
 
+#[macro_use]
+extern crate test_support;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -91,6 +94,7 @@ fn what_the_engine_says_to_every_agent_is_read_from_its_files_beside_the_flows()
     );
     assert_eq!(read.your_line.tests_only, " Tests only: {paths}.");
     assert_eq!(read.your_line.protected_read, " Read protected: {paths}.");
+    assert_eq!(read.your_line.say, " Of {path} say {say}.");
 
     let rules: Vec<(&str, &str, &str)> = (read.rules.iter())
         .map(|(name, set)| (name.as_str(), set.file.as_str(), set.text.as_str()))
@@ -214,6 +218,10 @@ fn a_project_declares_its_files_settings_protection_and_heavy_commands_in_its_ow
     assert_eq!(declaration.files["constitution"].path, "design/constitution.md");
     assert_eq!(declaration.project["research"], "research/");
     assert_eq!(declaration.protected.paths, ["AGENTS.md", "flow/"]);
+    assert!(
+        declaration.protected.say.is_empty(),
+        "a declaration need not have a work say more than why"
+    );
     assert_eq!(declaration.heavy.commands, ["cargo", "npm"]);
     assert!(declaration.local.is_none() && declaration.pull_request.is_none() && declaration.ci.is_none());
 }
@@ -298,6 +306,29 @@ fn a_lock_entry_that_names_nothing_or_a_file_outside_the_checkout_is_refused_wit
     ))
     .expect_err("the second is blank");
     assert!(second.contains("lock[2].command: names a command"), "{second}");
+}
+
+// What a work says of a change under a protected path stands by that very path: words for a path that is not one of
+// them, such as a file under one or one misspelled, would be told to nobody, and words that say nothing ask for
+// nothing; each is refused, all at once, with where the declaration was read.
+#[test]
+fn what_a_work_says_of_a_change_stands_by_a_path_that_is_protected_and_says_something() {
+    let text = declaration_text();
+    let paths = "[protected]\npaths = [\"AGENTS.md\", \"flow/\"]\n";
+    assert!(text.contains(paths), "{text}");
+    let saying = |say: &str| declared(&text.replace(paths, &format!("{paths}\n[protected.say]\n{say}\n")));
+    let read = saying("\"flow/\" = \"how it was tried\"").expect("a path it protects");
+    assert_eq!(
+        read.protected.say.into_iter().collect::<Vec<_>>(),
+        [("flow/".to_string(), "how it was tried".to_string())]
+    );
+    let refused = saying("\"flow\" = \"how\"\n\"flow/cell.toml\" = \"how\"\n\"AGENTS.md\" = \" \"")
+        .expect_err("none is a path it protects that says something");
+    assert_eq!(
+        refused,
+        "main:wf-agents.toml: protected.say: \"AGENTS.md\" says nothing; protected.say: \"flow\" is none of \
+         protected.paths; protected.say: \"flow/cell.toml\" is none of protected.paths"
+    );
 }
 
 // A merge method the host does not take, a check that names no command, a key the declaration does not know and a
@@ -626,6 +657,89 @@ fn a_declaration_may_name_the_inputs_of_the_budget_and_the_work_and_a_budget_of_
     let read = agents::read(&root).expect("what is written beside the flows is read");
     let fast = (read.tools.get("run_tests").and_then(|tool| tool.fast.as_ref())).expect("run_tests has [fast]");
     assert_eq!(agents::budget_of(&fast.budget), Ok(600), "the budget every project has");
+}
+
+// A project that has its schedule run workflows on main names them in `[ci.nightly]` beside the fast and the full
+// workflow: one that names none is read with none, as it is read now; one that names some is read with their files'
+// names, the artifact of their JUnit files being the full workflows' where it names none. A nightly workflow that names
+// no file, is named twice, is the fast or a full workflow, or is declared with no workflows is refused, each fault with
+// its key. Well under a millisecond alone; no other test holds a nightly declaration.
+#[test]
+fn a_declaration_may_name_the_nightly_workflows_whose_results_the_engine_reads() {
+    let text = declaration_text();
+    let ci = |nightly: &str| {
+        format!(
+            "{text}\n[ci.fast]\nworkflow = \"fast.yml\"\nrunner = \"github\"\ntoo_long = \"25m\"\n\n[ci.full]\n\
+             workflows = [\"ci.yml\"]\nrunner = \"github\"\ntoo_long = \"2h\"\n{nightly}"
+        )
+    };
+    let none = declared(&ci("")).unwrap().ci.expect("it declares both");
+    assert_eq!(
+        none.nightly, None,
+        "a declaration with no [ci.nightly] is read as before"
+    );
+    let named = declared(&ci("\n[ci.nightly]\nworkflows = [\"nightly.yml\", \"soak.yml\"]\n"))
+        .unwrap()
+        .ci
+        .expect("it declares both")
+        .nightly
+        .expect("it names nightly workflows");
+    assert_eq!(named.workflows, ["nightly.yml", "soak.yml"]);
+    let full = declared(&ci("")).unwrap().ci.expect("it declares both").full.results;
+    assert_eq!(
+        named.results, full,
+        "the nightly workflows report their tests as the full ones do"
+    );
+    let own = declared(&ci(
+        "\n[ci.nightly]\nworkflows = [\"nightly.yml\"]\nresults = \"night-results\"\n",
+    ))
+    .unwrap()
+    .ci
+    .expect("it declares both")
+    .nightly
+    .expect("it names nightly workflows");
+    assert_eq!(own.results, "night-results");
+    let mut missed = Vec::new();
+    for (wrong, fault) in [
+        ("workflows = []", "ci.nightly.workflows: names at least one workflow"),
+        (
+            "workflows = [\"\"]",
+            "ci.nightly.workflows: \"\" is no workflow file's name",
+        ),
+        (
+            "workflows = [\".github/workflows/nightly.yml\"]",
+            "ci.nightly.workflows: \".github/workflows/nightly.yml\" is no workflow file's name",
+        ),
+        (
+            "workflows = [\"nightly.yml\", \"nightly.yml\"]",
+            "ci.nightly.workflows: names nightly.yml twice",
+        ),
+        (
+            "workflows = [\"fast.yml\"]",
+            "ci.nightly.workflows: fast.yml is the workflow of ci.fast or ci.full",
+        ),
+        (
+            "workflows = [\"ci.yml\"]",
+            "ci.nightly.workflows: ci.yml is the workflow of ci.fast or ci.full",
+        ),
+        (
+            "workflows = [\"nightly.yml\"]\nresults = \" \"",
+            "ci.nightly.results: names the artifact",
+        ),
+    ] {
+        match declared(&ci(&format!("\n[ci.nightly]\n{wrong}\n"))) {
+            Ok(_) => missed.push(format!("{wrong}: accepted")),
+            Err(refused) if !refused.contains(fault) => missed.push(format!("{wrong}: {refused}")),
+            Err(_) => {}
+        }
+    }
+    // Every wrong declaration is tried before the test says which was not refused as it should be.
+    assert!(missed.is_empty(), "{missed:#?}");
+    let refused = declared(&ci("\n[ci.nightly]\nworkflow = \"nightly.yml\"\n")).unwrap_err();
+    assert!(
+        refused.contains("unknown field `workflow`") || refused.contains("missing field"),
+        "{refused}"
+    );
 }
 
 // A project that measures declares each measurement by its name beside the fast and the full workflow, which it must
@@ -1019,6 +1133,33 @@ fn a_part_of_the_message_other_than_the_context_that_names_an_order_is_refused()
         refused.contains("the part task has an `order`, which only context has"),
         "{refused}"
     );
+}
+
+// A part that tells an item for each block taken or each datum new has the words of each item in `each`; one without it is
+// refused, saying which part, where it would tell each item as an empty line. A few files read: milliseconds.
+#[test]
+fn a_part_that_tells_each_item_and_gives_no_words_for_one_is_refused() {
+    for part in ["taken", "new"] {
+        let dir = copy(&format!("no-each-{part}"));
+        let message = dir.join("agents/message/message.toml");
+        let text = fs::read_to_string(&message).unwrap();
+        // The line `each = ...` of the part, which follows the line that names it.
+        let at = text
+            .find(&format!("part = \"{part}\"\n"))
+            .expect("the words have the part");
+        let each = at + text[at..].find("\neach = ").expect("the part has its `each`") + 1;
+        let end = each + text[each..].find('\n').expect("the line ends") + 1;
+        fs::write(&message, format!("{}{}", &text[..each], &text[end..])).unwrap();
+        let read = agents::read(&dir);
+        fs::remove_dir_all(&dir).unwrap();
+        let refused = read.map(|_| ()).unwrap_err();
+        assert!(
+            refused.contains(&format!(
+                "the part {part} has no `each`, the words of each item it tells"
+            )),
+            "{refused}"
+        );
+    }
 }
 
 /// The text of `file` under `agents/` in a copy of the files with `key` of `table` taken out, or set to `to`.

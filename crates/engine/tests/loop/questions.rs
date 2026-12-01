@@ -135,7 +135,7 @@ fn asking_of(asks_in: &str, skippable: bool) -> Compiled {
         ..Default::default()
     };
     compile(&source, &has(&["answer", "asked", "words"]))
-        .unwrap_or_else(|faults| panic!("the definition does not compile: {faults:#?}"))
+        .unwrap_or_else(|faults| panic!("the definition does not compile: {}", test_support::short(&faults)))
 }
 
 /// A question asked, which the cell waits for or not, with two options, recommending the first.
@@ -143,7 +143,6 @@ pub(super) fn asked(name: &str, waits: bool) -> Question {
     Question::Asked {
         name: name.to_string(),
         waits,
-        tree: None,
         recommends: Some(1),
         ask: format!("Which way for {name}?"),
         options: vec![
@@ -232,7 +231,7 @@ impl W {
     }
 
     /// The value and the words of the latest version of `asked`; none where it was never written.
-    fn asked(&self) -> Option<(String, String)> {
+    pub(super) fn asked(&self) -> Option<(String, String)> {
         let latest = (self.work.records.written.iter()).rfind(|w| w.block.as_str() == "asked")?;
         let content = self.work.contents[&(BlockId::from("asked"), latest.at)].clone();
         Some((latest.value.clone().expect("a choice"), content))
@@ -427,17 +426,23 @@ fn an_answer_taking_another_option_than_the_one_the_work_goes_by_tells_a_later_r
     let effects = w.returns(implementing, Came::hands_in(Vec::new()));
     let (_, cell, ..) = round(&effects);
     assert_eq!(cell, "research");
-    // Answered again with the option the work now goes by, it is kept, and runs nothing more.
-    let before = (w.written("research_questions"), w.turned("research_questions"));
-    w.answers("which", version, 2);
+    // Answered again with the option it is answered with already, it adds nothing: it is refused, and nothing is kept.
+    let again = Event::Answer {
+        question: "which".to_string(),
+        version,
+        option: 2,
+    };
     assert_eq!(
-        (w.written("research_questions"), w.turned("research_questions")),
-        (before.0 + 1, before.1)
+        w.refused(again),
+        Refused::AlreadyAnswered {
+            question: "which".to_string(),
+            option: 2
+        }
     );
 }
 
 #[test]
-fn an_answer_to_an_earlier_version_of_a_question_is_kept_as_a_version_that_changes_nothing() {
+fn an_answer_to_an_earlier_version_of_a_question_is_refused_naming_the_latest_and_keeps_nothing() {
     let (mut w, run) = researching();
     w.returns(run, plans(vec![asked("which", false)]));
     let first = w.version("which");
@@ -455,15 +460,23 @@ fn an_answer_to_an_earlier_version_of_a_question_is_kept_as_a_version_that_chang
     w.returns(research, plans(vec![asked("which", true)]));
     let second = w.version("which");
     assert!(second > first);
-    let asked_before = w.asked();
-    let versions = w.written("research_questions");
-    let effects = w.answers("which", first, 2);
-    assert_eq!(effects, []);
-    assert_eq!(w.written("research_questions"), versions + 1, "the answer is a version");
-    assert_eq!(w.turned("research_questions"), 0, "the cell does not run");
-    assert_eq!(w.asked(), asked_before, "the question still waits");
+    let answer = Event::Answer {
+        question: "which".to_string(),
+        version: first,
+        option: 2,
+    };
+    // The work is left as it was: no answer is kept, and the question still waits.
+    assert_eq!(
+        w.refused(answer),
+        Refused::NotTheLatest {
+            question: "which".to_string(),
+            version: first,
+            latest: Some(second)
+        }
+    );
+    assert_eq!(w.asked().map(|(value, _)| value), Some("waiting".to_string()));
     assert!(matches!(w.decision(), decide::Decision::Wait { at, .. } if at.as_str() == "research"));
-    assert_eq!(w.work.records.answers.len(), 1, "the answer is kept");
+    assert!(w.work.records.answers.is_empty(), "no answer is kept");
 }
 
 #[test]
@@ -588,6 +601,65 @@ fn an_answer_to_the_version_that_withdrew_a_question_is_refused() {
         Refused::NoSuchVersion {
             question: "which".to_string(),
             version
+        }
+    );
+}
+
+// A first answer that takes the option the work goes by is kept, as it lets the merge's check pass; one that takes
+// again the option the latest version is answered with adds nothing, and another option is taken.
+#[test]
+fn an_answer_taking_again_the_option_the_latest_version_is_answered_with_is_refused() {
+    let (mut w, _) = researched(vec![asked("which", false)]);
+    let version = w.version("which");
+    assert_eq!(w.asked().map(|(value, _)| value), Some("waiting".to_string()));
+    w.answers("which", version, 1);
+    assert_eq!(w.asked().map(|(value, _)| value), Some("answered".to_string()));
+    let again = || Event::Answer {
+        question: "which".to_string(),
+        version,
+        option: 1,
+    };
+    let why = Refused::AlreadyAnswered {
+        question: "which".to_string(),
+        option: 1,
+    };
+    assert_eq!(w.refused(again()), why);
+    // Another option is taken, and the first taken again after it: each changes what the work goes by.
+    w.answers("which", version, 2);
+    w.answers("which", version, 1);
+    assert_eq!(w.work.records.answers.len(), 3);
+    assert_eq!(w.refused(again()), why);
+}
+
+// The version that is not the latest because the latest withdrew the question is no question that stands.
+#[test]
+fn an_answer_to_a_version_of_a_question_that_was_withdrawn_since_is_refused_with_no_latest_named() {
+    let (mut w, effects) = researched(vec![asked("which", false)]);
+    let (implementing, ..) = round(&effects);
+    let first = w.version("which");
+    w.on(wrote("request", Outsider::Person, true, None));
+    w.returns(implementing, hands_in(&[("code", None)]));
+    let research = (w.work.records.started.iter())
+        .rfind(|s| s.cell.as_str() == "research")
+        .expect("the research runs again")
+        .run;
+    let mut came = Came::works(vec!["request".into()], Vec::new());
+    came.said.questions = vec![Question::Withdrawn {
+        name: "which".to_string(),
+        why: "The request settles it.".to_string(),
+    }];
+    w.returns(research, came);
+    let answer = Event::Answer {
+        question: "which".to_string(),
+        version: first,
+        option: 1,
+    };
+    assert_eq!(
+        w.refused(answer),
+        Refused::NotTheLatest {
+            question: "which".to_string(),
+            version: first,
+            latest: None
         }
     );
 }
@@ -729,8 +801,7 @@ fn an_answer_to_no_question_to_no_version_or_with_no_such_option_is_refused() {
 }
 
 // A return sent back is completed by the next, which gives only what the send-back lists: a question the first asked
-// and the send-back did not name stands, and the owner answers it as the question the finished run asked
-// (decision a-sent-back-return-is-completed-by-what-is-missing).
+// and the send-back did not name stands, and the owner answers it as the question the finished run asked.
 #[test]
 fn a_question_asked_in_a_return_sent_back_and_completed_by_the_next_is_answered_as_asked() {
     let (mut w, run) = researching();
@@ -821,7 +892,7 @@ fn laid_out() -> Compiled {
         ..Default::default()
     };
     compile(&source, &has(&["answer", "words"]))
-        .unwrap_or_else(|faults| panic!("the flow does not compile: {faults:#?}"))
+        .unwrap_or_else(|faults| panic!("the flow does not compile: {}", test_support::short(&faults)))
 }
 
 // Each version of a question and each answer is a version of the asking cell's questions, which the engine writes in
@@ -858,8 +929,7 @@ fn each_question_and_each_answer_is_a_version_of_the_asking_cell_s_questions_in_
         panic!("the merge's round is not stopped: {effects:?}");
     };
     w.returns(*merging, Came::hands_in(Vec::new()));
-    // Asked anew, the new version says which it replaces; an answer to the earlier version is a version too, kept,
-    // which runs nothing.
+    // Asked anew, the new version says which it replaces; an answer to the earlier version is refused.
     let again = (w.work.records.started.iter())
         .rfind(|s| s.cell.as_str() == "ask")
         .expect("the cell runs again")
@@ -879,10 +949,22 @@ fn each_question_and_each_answer_is_a_version_of_the_asking_cell_s_questions_in_
         "{:?}",
         w.entries("ask_questions")
     );
-    w.answers("which", version, 2);
-    assert_eq!(w.entries("ask_questions").len(), 5);
+    let earlier = Event::Answer {
+        question: "which".to_string(),
+        version,
+        option: 2,
+    };
+    assert_eq!(
+        w.refused(earlier),
+        Refused::NotTheLatest {
+            question: "which".to_string(),
+            version,
+            latest: Some(anew)
+        }
+    );
+    assert_eq!(w.entries("ask_questions").len(), 4);
     assert_eq!(w.turned("ask_questions"), 1);
-    assert_eq!(w.work.records.answers.len(), 3);
+    assert_eq!(w.work.records.answers.len(), 2);
 }
 
 /// The research and the implementation of the asking flow, the implementation run as well by what the check finds and
@@ -980,7 +1062,8 @@ fn asking_then_checked() -> Compiled {
         acts: ["check", "merge"].map(str::to_string).into(),
         ..Default::default()
     };
-    compile(&source, &has).unwrap_or_else(|faults| panic!("the definition does not compile: {faults:#?}"))
+    compile(&source, &has)
+        .unwrap_or_else(|faults| panic!("the definition does not compile: {}", test_support::short(&faults)))
 }
 
 // A question the owner has answered gets no answer to come, which is what would run the check again: a return that

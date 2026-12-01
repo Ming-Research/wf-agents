@@ -17,13 +17,21 @@ function changedOf(data: string): Heard {
     const c = JSON.parse(data) as Partial<Changed>;
     return {
       works: Array.isArray(c.works) ? c.works : [],
+      // default: a key the event lacks is taken as `anything may have changed`, so that the page reads again, which is
+      // the safe side.
       items: c.items ?? true,
+      // default: a key the event lacks is taken as `anything may have changed`, so that the page reads again, which is
+      // the safe side.
       copies: c.copies ?? true,
+      // default: a key the event lacks is taken as `anything may have changed`, so that the page reads again, which is
+      // the safe side.
       accounts: c.accounts ?? true,
+      // default: a key the event lacks is taken as `anything may have changed`, so that the page reads again, which is
+      // the safe side.
       observations: c.observations ?? true,
       ...(c.going === true ? { going: true } : {}),
     };
-  } catch {
+  } catch { // default: an event that cannot be read is `anything may have changed`, so the page reads again
     return 'everything';
   }
 }

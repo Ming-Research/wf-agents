@@ -3,6 +3,9 @@
 //! design, never from its code. The tests are kept in modules by subject, so that a new test goes into the module of
 //! what it tests.
 
+#[macro_use]
+extern crate test_support;
+
 mod answers;
 mod calls;
 mod committing;
@@ -18,6 +21,7 @@ mod paused;
 mod paused_answers;
 mod rounds;
 mod stalling;
+mod unchanged;
 
 use std::collections::BTreeMap;
 
@@ -37,6 +41,7 @@ struct Spec {
     told: Told,
     answered_by: BTreeMap<BlockId, Answer>,
     dialogues: BTreeMap<BlockId, Vec<BlockId>>,
+    judges: BTreeMap<BlockId, Vec<BlockId>>,
     questions: Option<BlockId>,
     words: Option<BlockId>,
 }
@@ -52,6 +57,7 @@ impl Spec {
             told: &self.told,
             answered_by: &self.answered_by,
             dialogues: &self.dialogues,
+            judges: &self.judges,
             questions: self.questions.as_ref(),
             words: self.words.as_ref(),
             stuck: None,
@@ -91,6 +97,7 @@ fn spec() -> Spec {
         },
         answered_by: BTreeMap::new(),
         dialogues: BTreeMap::new(),
+        judges: BTreeMap::new(),
         questions: None,
         words: None,
     }

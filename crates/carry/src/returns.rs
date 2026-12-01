@@ -40,7 +40,8 @@ const OUTPUTS: &str = flow::agents::OUTPUTS;
 /// The field that says why the work changes each file the project protects, as the engine reads it.
 const PROTECTED_CHANGES: &str = "protected_changes";
 
-/// The fields of a question, of either shape, as the engine reads them.
+/// The fields of a question, of either shape, as the engine reads them, the mark `tree` of a form made while questions
+/// had it among them.
 const QUESTION_FIELDS: [&str; 7] = ["name", "waits", "tree", "recommends", "ask", "options", "withdrawn"];
 
 /// A return as the agent writes it: one of the two kinds, or, where it mixes them, both, which the run's check sends
@@ -80,16 +81,15 @@ enum QuestionIn {
     Withdrawn(WithdrawnIn),
 }
 
-/// A question asked, as the agent writes it. Whether the option taken goes into the design tree, `tree`, is read
-/// where it is written: the form of every session begun since questions said it holds the agent to it, and a session
-/// begun before keeps a form that has no `tree` and takes none, whose question is kept as one not marked.
+/// A question asked, as the agent writes it. A session begun while questions said whether the option taken goes into the
+/// design tree keeps a form that has that mark, `tree`: it is taken, so that the return is read, and kept nowhere.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct AskedIn {
     name: String,
     waits: bool,
-    #[serde(default)]
-    tree: Option<bool>,
+    #[serde(default, rename = "tree")]
+    _tree: Option<bool>,
     recommends: u64,
     ask: String,
     options: Vec<WayIn>,
@@ -114,6 +114,7 @@ struct WithdrawnIn {
 fn object_of(text: &str) -> Option<Value> {
     let text = text.trim();
     let mut values = serde_json::Deserializer::from_str(text).into_iter::<Value>();
+    // default: a text that is no object gives none and is left as written, to fail as it is read.
     let object = values.next()?.ok().filter(Value::is_object)?;
     let rest = &text[values.byte_offset()..];
     rest.chars()
@@ -127,6 +128,8 @@ fn list_of(value: Option<Value>) -> Value {
         None | Some(Value::Null) => Value::Array(Vec::new()),
         Some(Value::String(text)) => match serde_json::from_str::<Value>(text.trim()) {
             Ok(list @ Value::Array(_)) => list,
+            // default: a list left out or null is empty by the form's rule, and a string that is no list is kept as it
+            // is to fail as it is read.
             _ => Value::String(text),
         },
         Some(other) => other,
@@ -138,6 +141,8 @@ fn list_of(value: Option<Value>) -> Value {
 fn table_of(value: Option<Value>) -> Value {
     match value {
         None | Some(Value::Null) => Value::Object(Map::new()),
+        // default: a part left out or null is empty by the form's rule, and a string that is no object is kept as it is
+        // to fail as it is read.
         Some(Value::String(text)) => object_of(&text).unwrap_or(Value::String(text)),
         Some(other) => other,
     }
@@ -149,11 +154,17 @@ fn of_questions(flow: &Compiled, block: &BlockId) -> bool {
     flow.blocks.get(block).and_then(|b| b.writers.outside.as_deref()) == Some(flow::ANSWER)
 }
 
+/// The blocks the cell writes, in the order the flow gives them.
+fn outputs_of<'f>(flow: &'f Compiled, cell: &CellSpec) -> &'f [BlockId] {
+    let place = flow.flow.place(&cell.id);
+    // default: a `CellSpec` is made only from the cells of the flow that is looked in, so its place is found; a cell
+    // the flow did not have would write no blocks, which is the answer to what it writes.
+    place.map_or(&[][..], |p| &flow.flow.cells()[p].outputs[..])
+}
+
 /// The blocks among the cell's outputs that hold the questions it asks, by name.
 fn questions_blocks<'f>(flow: &'f Compiled, cell: &CellSpec) -> Vec<&'f str> {
-    let place = flow.flow.place(&cell.id);
-    let outputs = place.map_or(&[][..], |p| &flow.flow.cells()[p].outputs[..]);
-    (outputs.iter())
+    (outputs_of(flow, cell).iter())
         .filter(|b| of_questions(flow, b))
         .map(|b| b.as_str())
         .collect()
@@ -163,12 +174,16 @@ fn questions_blocks<'f>(flow: &'f Compiled, cell: &CellSpec) -> Vec<&'f str> {
 /// (`as_taken`): the whole form, or the one object that wraps it, written as a string; the form wrapped one level in an
 /// object of one key that is no kind of return; a kind, or the blocks a cell writes, written as a string; a kind left
 /// out or null; a list left out, null or written as a string, the questions among the blocks included; and, in a
-/// question, the null fields of the other shape. The questions are those of the blocks of `questions`. A content is
-/// never changed and a field the form requires of an item never made up, so what this does not reach fails as it is
-/// read. The record of the round keeps the return as the command line printed it (`kept`), before this.
-fn normalised(structured: &Value, questions: &[&str]) -> Value {
+/// question, the null fields of the other shape; and a block the cell writes (`outputs`) written beside `outputs` in
+/// the kind that does the work, which is moved into `outputs` unless `outputs` holds one of that name, or `outputs`
+/// is not an object. The questions are those of the blocks of `questions`. A content is never changed and a field the
+/// form requires of an item never made up, so what this does not reach fails as it is read. The record of the round
+/// keeps the return as the command line printed it (`kept`), before this.
+fn normalised(structured: &Value, questions: &[&str], outputs: &[&str]) -> Value {
     let kinds = [ReturnKind::Tools.name(), ReturnKind::Outcome.name()];
     let mut form = match structured {
+        // default: a text that is no object stays as it is, a shape that is none of the wrapped ones gives no inner
+        // form, and the strict read of the return then fails what was not reached.
         Value::String(text) => object_of(text).unwrap_or_else(|| structured.clone()),
         other => other.clone(),
     };
@@ -206,9 +221,24 @@ fn normalised(structured: &Value, questions: &[&str]) -> Value {
             let table = table_of(outcome.remove(name));
             outcome.insert(name.to_string(), table);
         }
-        if let Some(Value::Object(outputs)) = outcome.get_mut(OUTPUTS) {
+        // A block of the cell's written one level up, beside `outputs`: which block is meant is plain, so it goes where
+        // it is written.
+        let to_move: Vec<&str> = match outcome.get(OUTPUTS) {
+            Some(Value::Object(written)) => (outputs.iter().copied())
+                .filter(|n| !LISTS.contains(n) && *n != OUTPUTS && *n != PROTECTED_CHANGES)
+                .filter(|n| outcome.contains_key(*n) && !written.contains_key(*n))
+                .collect(),
+            _ => Vec::new(),
+        };
+        let moved: Vec<(String, Value)> = (to_move.into_iter())
+            .filter_map(|n| outcome.remove(n).map(|block| (n.to_string(), block)))
+            .collect();
+        if let Some(Value::Object(written)) = outcome.get_mut(OUTPUTS) {
+            written.extend(moved);
+        }
+        if let Some(Value::Object(written)) = outcome.get_mut(OUTPUTS) {
             for name in questions {
-                let Some(asked) = outputs.get_mut(*name) else { continue };
+                let Some(asked) = written.get_mut(*name) else { continue };
                 *asked = list_of(Some(asked.take()));
                 let Value::Array(asked) = asked else { continue };
                 for question in asked {
@@ -229,7 +259,8 @@ pub fn came(structured: &Value, flow: &Compiled, cell: &CellSpec, words: &Agents
     let unread = &words.sent_back.unread;
     let not_of_its_form = |e: serde_json::Error| fill(&unread.not_of_its_form, &[("error", &e.to_string())]);
     let asking = questions_blocks(flow, cell);
-    let r: Return = serde_json::from_value(normalised(structured, &asking)).map_err(not_of_its_form)?;
+    let names: Vec<&str> = outputs_of(flow, cell).iter().map(|b| b.as_str()).collect();
+    let r: Return = serde_json::from_value(normalised(structured, &asking, &names)).map_err(not_of_its_form)?;
     let mut found = Vec::new();
     let mut came = Came {
         // A return that asks for tools and does no work deals with nothing.
@@ -250,8 +281,7 @@ pub fn came(structured: &Value, flow: &Compiled, cell: &CellSpec, words: &Agents
         came.writes = writes;
         // A block named as written with its meaning unchanged that the cell writes and the return does not write changes
         // nothing; a name that is none of the cell's blocks is, most likely, a block's name written wrong.
-        let place = flow.flow.place(&cell.id);
-        let outputs = place.map_or(&[][..], |p| &flow.flow.cells()[p].outputs[..]);
+        let outputs = outputs_of(flow, cell);
         for name in &outcome.meaning_unchanged {
             let block = BlockId(name.clone());
             if !outcome.outputs.contains_key(name) && !outputs.contains(&block) {
@@ -306,11 +336,12 @@ fn questions(asked: &[Question], words: &Agents, found: &mut Vec<Unmet>) {
 /// what the return writes of the record of the work's questions, which is read as the questions it asks: their entries
 /// are the engine's to write.
 fn writes(outcome: &Outcome, flow: &Compiled, cell: &CellSpec, found: &mut Vec<Unmet>) -> (Vec<Handed>, Vec<Value>) {
-    let place = flow.flow.place(&cell.id);
-    let outputs = place.map_or(&[][..], |p| &flow.flow.cells()[p].outputs[..]);
+    let outputs = outputs_of(flow, cell);
     let mut names: Vec<&String> = outcome.outputs.keys().collect();
     names.sort_by_key(|name| {
         let at = outputs.iter().position(|b| b.as_str() == name.as_str());
+        // default: unknown block names sort last and are found as `NotAnOutput`, and a value of a shape neither a block
+        // nor a choice has is found as misshapen.
         (at.unwrap_or(usize::MAX), name.as_str())
     });
     let mut handed = Vec::new();
@@ -373,6 +404,8 @@ fn asks(
     let mut tools: Vec<(String, Value)> = tools.into_iter().collect();
     tools.sort_by_key(|(name, _)| {
         let at = cell.tools.iter().position(|t| t == name);
+        // default: a tool the cell does not name sorts last and is found as `NotATool`, and a request that is no list
+        // is refused with why.
         (at.unwrap_or(usize::MAX), name.clone())
     });
     let mut asks = Vec::new();
@@ -399,7 +432,6 @@ fn question(q: QuestionIn) -> Question {
         QuestionIn::Asked(q) => Question::Asked {
             name: q.name,
             waits: q.waits,
-            tree: q.tree,
             recommends: Some(q.recommends),
             ask: q.ask,
             options: (q.options.into_iter())

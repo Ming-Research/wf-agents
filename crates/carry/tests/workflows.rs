@@ -5,6 +5,9 @@
 //! changes what a green run means. GitHub is the reference for the workflow syntax; the comments at the head of each
 //! workflow say what it must and must not hold.
 
+#[macro_use]
+extern crate test_support;
+
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -784,11 +787,15 @@ fn the_names_given_are_all_looked_for_among_the_pages_tests() {
 }
 
 // The page's tests named are found in vitest's own list of them: first the Node project's, and only for a name it does
-// not have, the browser project's, the one time Chromium is installed and started. A name a page test could have alone
-// and none has is said; one of the form of a Rust test's is left to the results, since a Rust test may have it.
+// not have and no Rust test ran, the browser project's, the one time Chromium is installed and started. A name a Rust
+// test ran is not looked for among the browser's tests, and the log says so for each, so that a browser test with the
+// title of a Rust test that ran, which is not found, is not passed over unsaid. A name a page test could have alone and
+// none has is said; one of the form of a Rust test's that no result holds is looked for in the browser's list and left
+// to the results, since a Rust test may have it.
 #[test]
 fn the_pages_tests_are_found_by_the_names_vitest_lists_and_chromium_starts_only_for_a_name_not_found_before() {
-    let script = fast_script("vitest list --project unit");
+    // As a step runs under GitHub: bash with `-e` and `pipefail`.
+    let script = format!("set -eo pipefail\n{}", fast_script("vitest list --project unit"));
     let dir = tempfile::tempdir().expect("a directory");
     let client = dir.path().join("client");
     let temp = dir.path().join("temp");
@@ -845,9 +852,22 @@ fn the_pages_tests_are_found_by_the_names_vitest_lists_and_chromium_starts_only_
     .expect("the stub");
     let names = temp.join("names");
     let out = dir.path().join("output");
-    let try_run = |page: &str, rust: &str, rust_ran: bool, no_list: &str| {
+    // What the Rust tests' step left in the results: nextest's JUnit, a file with the testcases it names.
+    let junit = |names: &[&str]| {
+        let cases: String = (names.iter())
+            .map(|n| format!("<testcase name=\"{n}\" classname=\"engine\" time=\"0.01\"/>"))
+            .collect();
+        format!("<testsuites><testsuite name=\"engine\">{cases}</testsuite></testsuites>")
+    };
+    let try_run = |page: &str, rust: &str, rust_ran: bool, results: &[(&str, &[&str])], no_list: &str| {
         for file in ["calls", "output"] {
             std::fs::write(dir.path().join(file), "").expect("a file");
+        }
+        for old in std::fs::read_dir(temp.join("test-results")).expect("the results") {
+            std::fs::remove_file(old.expect("a file").path()).expect("removed");
+        }
+        for (file, names) in results {
+            std::fs::write(temp.join("test-results").join(file), junit(names)).expect("the results");
         }
         // A run begins with none of the lists of an earlier one, as a job does in a temporary directory of its own.
         for list in ["unit.json", "browser.json"] {
@@ -865,15 +885,15 @@ fn the_pages_tests_are_found_by_the_names_vitest_lists_and_chromium_starts_only_
         ];
         try_script(&script, &client, &env)
     };
-    let run = |page: &str, rust: &str, rust_ran: bool| {
-        let (ok, said) = try_run(page, rust, rust_ran, "");
+    let run = |page: &str, rust: &str, rust_ran: bool, results: &[(&str, &[&str])]| {
+        let (ok, said) = try_run(page, rust, rust_ran, results, "");
         assert!(ok, "{said}");
         said
     };
     let calls = || read(&dir.path().join("calls"));
 
     // Every name is in the Node project: the browser is not started, and a plain name is found like any other.
-    let said = run("works\na describe > its title\n", "works\n", true);
+    let said = run("works\na describe > its title\n", "works\n", true, &[]);
     assert_eq!(
         read(&names.join("found")),
         "works\tsrc/a.test.ts\na describe > its title\tsrc/b.test.ts\n"
@@ -890,6 +910,7 @@ fn the_pages_tests_are_found_by_the_names_vitest_lists_and_chromium_starts_only_
         "drawn\nmod::a_row\nno such > page\nworks\n",
         "drawn\nmod::a_row\nworks\n",
         true,
+        &[],
     );
     let made = calls();
     let (install, list) = (
@@ -906,25 +927,99 @@ fn the_pages_tests_are_found_by_the_names_vitest_lists_and_chromium_starts_only_
         "{said}"
     );
 
+    // The names of Rust tests that ran, in the results of the run that made them and of the one that made the units
+    // that did not compile before, are not looked for among the page's tests of the browser: no Chromium is installed,
+    // no list of the browser's is read, and the log says, for each, that it was taken as a Rust test's.
+    let said = run(
+        "mod::a_row\nother::b\n",
+        "mod::a_row\nother::b\n",
+        true,
+        &[("rust.xml", &["mod::a_row"]), ("rust-1.xml", &["other::b"])],
+    );
+    assert_eq!(calls().lines().count(), 1, "{}", calls());
+    assert_eq!(read(&names.join("found")), "");
+    assert_eq!(read(&out), "page=false\nbrowser=false\n");
+    for n in ["mod::a_row", "other::b"] {
+        let line = format!("Taken as a Rust test's, not looked for among the browser's tests: {n}\n");
+        assert!(said.contains(&line), "{said}");
+    }
+    assert!(!said.contains("No page test"), "{said}");
+
+    // A name of the form of a Rust test's that no result holds is looked for among the browser's tests, as before, and
+    // is neither said to be taken as a Rust test's nor said to be no page test's; the name a result holds is said.
+    let said = run(
+        "mod::a_row\nother::b\n",
+        "mod::a_row\nother::b\n",
+        true,
+        &[("rust.xml", &["other::b"])],
+    );
+    assert!(calls().contains("playwright install"), "{}", calls());
+    assert!(calls().contains("vitest list --project browser"), "{}", calls());
+    assert!(
+        said.contains("Rust test's, not looked for among the browser's tests: other::b\n"),
+        "{said}"
+    );
+    assert!(
+        !said.contains("tests: mod::a_row") && !said.contains("No page test"),
+        "{said}"
+    );
+
+    // A name in the Node project's list that a Rust test ran is found there as before, and is not said to be taken as
+    // a Rust test's: it was looked for.
+    let said = run("works\n", "works\n", true, &[("rust.xml", &["works"])]);
+    assert_eq!(calls().lines().count(), 1, "{}", calls());
+    assert_eq!(read(&names.join("found")), "works\tsrc/a.test.ts\n");
+    assert!(!said.contains("Taken as"), "{said}");
+
+    // A browser test named beside a Rust test that ran is found, and the Rust name, which the browser's list has too,
+    // is not looked for there: only the browser test is found, and the Rust name is said to be taken as a Rust test's.
+    std::fs::write(
+        dir.path().join("browser.json"),
+        listed(&[
+            ("drawn", "src/c.browser.test.tsx"),
+            ("mod::a_row", "src/d.browser.test.tsx"),
+        ]),
+    )
+    .expect("the list");
+    let said = run(
+        "drawn\nmod::a_row\n",
+        "drawn\nmod::a_row\n",
+        true,
+        &[("rust.xml", &["mod::a_row"])],
+    );
+    assert!(calls().contains("vitest list --project browser"), "{}", calls());
+    assert_eq!(read(&names.join("found")), "drawn\tsrc/c.browser.test.tsx\n");
+    assert_eq!(read(&out), "page=true\nbrowser=true\n");
+    assert!(
+        said.contains("Taken as a Rust test's, not looked for among the browser's tests: mod::a_row\n"),
+        "{said}"
+    );
+    assert!(!said.contains("tests: drawn"), "{said}");
+    std::fs::write(
+        dir.path().join("browser.json"),
+        listed(&[("drawn", "src/c.browser.test.tsx")]),
+    )
+    .expect("the list");
+
     // Nothing found and no Rust test selected: no test is reported.
-    let said = run("no such > page\n", "", false);
+    let said = run("no such > page\n", "", false, &[]);
     assert_eq!(read(&out), "page=false\nbrowser=false\n");
     assert!(said.contains("No page test is named: no such > page"), "{said}");
     assert_eq!(read(&temp.join("test-results/none.xml")), "<testsuites/>\n");
 
     // The notice vitest's own prints stands in the log and in no list, and a list vitest wrote no file for fails the
     // step with a sentence that names the project, the Node project's before the browser's.
-    let said = run("works\n", "", false);
+    let said = run("works\n", "", false, &[]);
     assert!(
         said.contains("Port 63315 is in use"),
         "the log keeps what vitest printed: {said}"
     );
-    let (ok, said) = try_run("drawn\n", "", false, "browser");
+    let (ok, said) = try_run("drawn\n", "", false, &[], "browser");
     assert!(
         !ok && said.contains("vitest wrote no list of the browser project's tests"),
         "{said}"
     );
-    let (ok, said) = try_run("works\n", "", false, "unit");
+    let (ok, said) = try_run("works\n", "", false, &[], "unit");
     assert!(
         !ok && said.contains("vitest wrote no list of the unit project's tests"),
         "{said}"

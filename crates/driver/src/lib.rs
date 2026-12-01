@@ -10,17 +10,16 @@
 //! What happens to one work reaches another only as a write of a block of the other. The driver is itself what writes
 //! one such block: the block of a flow whose source is [`DEPENDENCIES`] says whether the work still waits for the
 //! items its item depends on: it waits for each until it has merged or was cancelled, a dependency on a cancelled item
-//! holding as one on a merged item does (decision `a-cancelled-item-keeps-its-place`). The driver writes it as the
-//! item is added, whenever one of those items merges, is cancelled or is reopened, and, on opening, wherever the block
-//! and what it stands for have come apart; it writes no block of a work that has ended. A work whose flow has no such
-//! block waits for no item.
+//! holding as one on a merged item does. The driver writes it as the item is added, whenever one of those items merges,
+//! is cancelled or is reopened, and, on opening, wherever the block and what it stands for have come apart; it writes
+//! no block of a work that has ended. A work whose flow has no such block waits for no item.
 //!
 //! Whoever plans the work changes items after they were added, several at once all or none, each change saying why:
 //! an item's title, level, tags and what it depends on, until its work ends; its cancel; and the reopening of a
 //! cancelled item ([`Driver::change`], module [`changes`]). A change of an item is kept as a record of the item's own, a
 //! cancel and a reopen as the work's; a change of what an item depends on writes the work's block of [`DEPENDENCIES`]
 //! anew, as an add does, and a work that has started waits where it stands for the items it depends on that have not
-//! ended (decision `dependencies-hold-a-started-work-where-it-would-run`).
+//! ended.
 //!
 //! The driver writes the block of a flow whose source is [`START`] as the owner starts the work: as the work, added
 //! paused, is first let on with nothing of it started, or, reopened, is first let on since, so that the cell it runs,
@@ -36,10 +35,11 @@
 //! of another: the block of [`DEPENDENCIES`] waits for it as for any other.
 //!
 //! The driver is also the scheduler: it alone sees every work, and so it works out what holds back every work at once
-//! and gives each work's loop that room ([`Room`]). The pause of everything is kept in the store, so that it holds
-//! across a stop, with who set it: the owner, or the driver itself as it opens on works going on, so that after a stop
-//! nothing begins a round that the owner has not let on since they could see how things stand ([`Driver::open`]). The
-//! slots bound how many rounds of cells that take one go on at once: a work is given a slot
+//! and gives each work's loop that room ([`Room`]). There is no pause of the installation: a work is paused by its own
+//! pause alone. Pause all, and the driver itself as it opens on works going on, pause each work going on by its own pause,
+//! all written in one batch the store keeps, so that after a stop nothing begins a round that the owner has not let on
+//! since they could see how things stand ([`Driver::open`]), and Start all lets on the works whose latest pause is one
+//! of a batch's ([`Driver::start_all`]). The slots bound how many rounds of cells that take one go on at once: a work is given a slot
 //! where fewer are taken by the other works than there are; a work whose round ends keeps the slot it held for its next
 //! round, if it begins one at once, as its session is then warm; and a slot that comes free otherwise is given to the
 //! works that wait for one in the engine's order, those that have begun a round before those that have not, each in the
@@ -64,7 +64,7 @@
 //! looked at, is the driver's to say ([`Driver::wake`]) and its caller's, which reads the clock and reaches the
 //! outside, to tell it with what the check or the look found ([`Driver::tick`]).
 //!
-//! The accounts the agents' program may run under are the engine's own state, as the pause of everything is, kept in
+//! The accounts the agents' program may run under are the engine's own state, kept in
 //! the store as the owner adds, removes and takes them ([`accounts`]). Every round is handed out with the account in
 //! use as it is handed out, none where none is, a keep-warm ping runs under it ([`warm`]), and a check of the outside
 //! is taken under it; a usage limit is its account's own ([`outage`]), and taking another account drops what the checks
@@ -93,6 +93,10 @@
 //!
 //! It keeps, while a round or a call is under way, where it stands as what carries it out says as it goes ([`along`]).
 
+#[cfg(test)]
+#[macro_use]
+extern crate test_support;
+
 pub mod accounts;
 
 pub mod along;
@@ -109,11 +113,15 @@ pub mod history;
 
 pub mod judged;
 
+pub mod nightly;
+
 pub mod owner;
 
 pub mod prices;
 
 pub mod red_main;
+
+mod refused;
 
 pub mod sessions;
 
@@ -146,9 +154,10 @@ use engine::{Effect, Event, Gate, Hold, Refused, handle_held, handle_then, held,
 use flow::Compiled;
 use flow::agents::{Tool, fill};
 pub use outage::{Candidate, Checked, Found, Limit, Move, Outage, OutsideSpan, Service, Until};
+pub use refused::{Lacks, Source, clause as refused_clause, no_one_clause};
 use store::{
-    AccountAct, AccountRecord, AccountTaker, Change, Continues, EverythingPaused, First, Item, ItemChange, ItemNumber,
-    Mains, StopAct, StopRecord, Storage, WorkHead, WorkNumber,
+    AccountAct, AccountRecord, AccountTaker, Change, Continues, First, Item, ItemChange, ItemNumber, Mains,
+    NewObservation, StopAct, StopRecord, Storage, WorkHead, WorkNumber,
 };
 use turn::Turned;
 use versions::Installed;
@@ -157,6 +166,7 @@ use work::{Ask, Call, KeptTime, Moment, Time, TurnSpan, Work};
 
 pub use budget::Budget;
 pub use changes::{Asked, Children, Crowded, NotMade, NotMain, Planned, Unchangeable};
+pub use engine::{BETWEEN, TEXT};
 pub use history::HISTORY_SAMPLES;
 pub use sessions::{Policy, Warm};
 pub use store::Detour;
@@ -180,50 +190,67 @@ pub const START: &str = "start";
 /// project's items that has not ended is told the head, and the check before its merge runs again on it.
 pub const MAIN: &str = "main";
 
-/// What is wrong with the flow for what the engine writes, each in words with the file that says what it writes into
-/// the block: a block of [`DEPENDENCIES`], of [`START`], of [`timed::TEST_TIMES`], of [`timed::TEST_RUNS`], of
-/// [`engine::asked::ASKED`] or of [`engine::handed_in::HANDED_IN`], and each cell's own words and questions, which the
-/// sources of the owner's words and of the answers write and the cell writes too, gives in its `writes` each text the
-/// engine fills, so that none is written empty; and the words beside the flows ([`flow::waits_file`]) give every reason
-/// the engine says to the owner. A flow with any of these is not run.
-pub fn faults(flow: &Compiled) -> Vec<String> {
+/// The texts the engine fills for the blocks of each source it writes, which a block of that source gives in its
+/// `writes` (what [`flow::Has::texts`] holds): the `between` and the two values of [`DEPENDENCIES`], the `text` of
+/// [`START`], of [`MAIN`] and of [`engine::handed_in::HANDED_IN`], the two values and `between` of
+/// [`engine::asked::ASKED`], and the words of the datum of the tests' times and of the calls of `run_tests`.
+pub fn texts() -> BTreeMap<String, Vec<String>> {
     use engine::asked::{ANSWERED, ASKED, WAITING as UNANSWERED};
     use engine::handed_in::HANDED_IN;
-    let needs: [(&str, &[&str]); 6] = [
-        (DEPENDENCIES, &[MERGED, WAITING, "between"]),
-        (START, &["text"]),
-        (ASKED, &[ANSWERED, UNANSWERED, "between"]),
-        (HANDED_IN, &["text"]),
-        (timed::TEST_TIMES, &timed::WORDS),
-        (timed::TEST_RUNS, &timed::RUNS_WORDS),
+    let keys = |keys: &[&str]| keys.iter().map(|key| key.to_string()).collect::<Vec<_>>();
+    let sources: [(&str, Vec<String>); 7] = [
+        (DEPENDENCIES, keys(&[MERGED, WAITING, BETWEEN])),
+        (START, keys(&[TEXT])),
+        (MAIN, keys(&[TEXT])),
+        (ASKED, keys(&[ANSWERED, UNANSWERED, BETWEEN])),
+        (HANDED_IN, keys(&[TEXT])),
+        (timed::TEST_TIMES, keys(&timed::WORDS)),
+        (timed::TEST_RUNS, keys(&timed::RUNS_WORDS)),
     ];
-    // The dialogues the sources of the owner's turning write versions of, each a cell's own: its words, the owner's
-    // versions and the cell's answers; its questions, each kind of version.
-    let records: [(&str, &[&str]); 2] = [
-        (flow::WORDS, &[engine::spoken::OWNER, engine::spoken::REPLY]),
-        (flow::ANSWER, &engine::asked::ENTRIES),
-    ];
+    sources
+        .into_iter()
+        .map(|(source, keys)| (source.to_string(), keys))
+        .collect()
+}
+
+/// The values the engine writes into the blocks of each source it writes as choices, which a block of that source
+/// offers (what [`flow::Has::values`] holds): the two of [`engine::asked::ASKED`] and the yes of
+/// [`engine::handed_in::HANDED_IN`], the only one the engine writes. The two of [`DEPENDENCIES`] are held to as the
+/// driver opens ([`Driver::open`]), which holds the block to being written by the driver alone as well.
+pub fn values() -> BTreeMap<String, Vec<String>> {
+    use engine::asked::{ANSWERED, ASKED, WAITING as UNANSWERED};
+    use engine::handed_in::{HANDED_IN, YES};
+    let values = |values: &[&str]| values.iter().map(|value| value.to_string()).collect::<Vec<_>>();
+    BTreeMap::from([
+        (ASKED.to_string(), values(&[ANSWERED, UNANSWERED])),
+        (HANDED_IN.to_string(), values(&[YES])),
+    ])
+}
+
+/// The texts the engine fills for the blocks of a source outside a work only where a cell writes the block (what
+/// [`flow::Has::cell_texts`] holds): the owner's words and the cell's answers of a cell's own words, and each kind of
+/// version of a cell's questions.
+pub fn cell_texts() -> BTreeMap<String, Vec<String>> {
+    let words = [engine::spoken::OWNER, engine::spoken::REPLY];
+    let words: Vec<String> = words.iter().map(|key| key.to_string()).collect();
+    let questions: Vec<String> = engine::asked::Entry::ALL.iter().map(|e| e.key().to_string()).collect();
+    BTreeMap::from([(flow::WORDS.to_string(), words), (flow::ANSWER.to_string(), questions)])
+}
+
+/// What is wrong with the flow for the words the engine says to the owner, each in words with the file that says them:
+/// the words beside the flows ([`flow::waits_file`]) give every reason the engine says to the owner, every reason it
+/// pauses a work with, every cause it gives for a work that refuses what happens to it, and every text of the
+/// observation it adds for a work that had ended; and a block of [`START`] is no choice, what begins a work being
+/// written with no value. The texts it writes into the blocks of a flow are checked as the flow is compiled ([`texts`],
+/// [`cell_texts`]). A flow with any of these is not run.
+pub fn faults(flow: &Compiled) -> Vec<String> {
     let mut faults = Vec::new();
+    // What begins a work is written with no value, so that a block of it that is a choice would refuse every start.
     for (name, block) in &flow.blocks {
-        let found = needs
-            .iter()
-            .find(|(source, _)| block.writers.outside.as_deref() == Some(*source));
-        let written = !block.writers.cells.is_empty();
-        let record = (records.iter()).find(|(source, _)| block.writers.outside.as_deref() == Some(*source) && written);
-        let Some((source, keys)) = found.or(record) else {
-            continue;
-        };
-        let missing: Vec<&str> = keys
-            .iter()
-            .copied()
-            .filter(|key| block.writes.get(key).is_none())
-            .collect();
-        if !missing.is_empty() {
+        if block.writers.outside.as_deref() == Some(START) && block.values.is_some() {
             faults.push(format!(
-                "the flow {}, {}: the block {name} (from {source}): its writes must give {}",
-                flow.name,
-                block.file,
-                missing.join(", ")
+                "the flow {}, {}: the block {name} (from {START}) is a choice: what begins a work is written with no value",
+                flow.name, block.file
             ));
         }
     }
@@ -238,6 +265,108 @@ pub fn faults(flow: &Compiled) -> Vec<String> {
         ("paused.let_go", &waits.paused.let_go),
         ("paused.failed", &waits.paused.failed),
         ("paused.no_model", &waits.paused.no_model),
+        ("paused.refused", &waits.paused.refused),
+        ("paused.unsaved", &waits.paused.unsaved),
+        ("paused.stray", &waits.paused.stray),
+        ("refused_from.look", &waits.refused_from.look),
+        ("refused_from.dependencies", &waits.refused_from.dependencies),
+        ("refused_from.slot", &waits.refused_from.slot),
+        ("refused_from.together", &waits.refused_from.together),
+        ("refused_from.start", &waits.refused_from.start),
+        ("refused_from.outside_write", &waits.refused_from.outside_write),
+        ("refused_from.round", &waits.refused_from.round),
+        ("refused_from.call", &waits.refused_from.call),
+        ("refused_from.fork", &waits.refused_from.fork),
+        ("refused_from.ping", &waits.refused_from.ping),
+        ("refused_from.host", &waits.refused_from.host),
+        ("refused_from.carrier", &waits.refused_from.carrier),
+        ("refused_why.no_such_block", &waits.refused_why.no_such_block),
+        ("refused_why.not_theirs_person", &waits.refused_why.not_theirs_person),
+        ("refused_why.not_theirs_outside", &waits.refused_why.not_theirs_outside),
+        ("refused_why.no_value", &waits.refused_why.no_value),
+        ("refused_why.not_a_value", &waits.refused_why.not_a_value),
+        ("refused_why.not_a_choice", &waits.refused_why.not_a_choice),
+        ("refused_why.no_such_cell", &waits.refused_why.no_such_cell),
+        ("refused_why.not_at_its_limit", &waits.refused_why.not_at_its_limit),
+        ("refused_why.no_round_under_way", &waits.refused_why.no_round_under_way),
+        ("refused_why.no_such_round", &waits.refused_why.no_such_round),
+        ("refused_why.no_such_call", &waits.refused_why.no_such_call),
+        ("refused_why.already_done", &waits.refused_why.already_done),
+        ("refused_why.no_such_line", &waits.refused_why.no_such_line),
+        ("refused_why.not_to_release", &waits.refused_why.not_to_release),
+        ("refused_why.not_paused", &waits.refused_why.not_paused),
+        (
+            "refused_why.has_ended_cancelled",
+            &waits.refused_why.has_ended_cancelled,
+        ),
+        ("refused_why.has_ended_merged", &waits.refused_why.has_ended_merged),
+        ("refused_why.no_such_question", &waits.refused_why.no_such_question),
+        ("refused_why.not_the_latest", &waits.refused_why.not_the_latest),
+        (
+            "refused_why.not_the_latest_withdrawn",
+            &waits.refused_why.not_the_latest_withdrawn,
+        ),
+        ("refused_why.already_answered", &waits.refused_why.already_answered),
+        ("refused_why.no_remark_ended", &waits.refused_why.no_remark_ended),
+        ("refused_why.no_remark_empty", &waits.refused_why.no_remark_empty),
+        (
+            "refused_why.no_remark_withdrawn",
+            &waits.refused_why.no_remark_withdrawn,
+        ),
+        (
+            "refused_why.no_remark_not_the_latest",
+            &waits.refused_why.no_remark_not_the_latest,
+        ),
+        (
+            "refused_why.no_remark_no_latest",
+            &waits.refused_why.no_remark_no_latest,
+        ),
+        ("refused_why.no_remark_answered", &waits.refused_why.no_remark_answered),
+        ("refused_why.run_lacks", &waits.refused_why.run_lacks),
+        ("refused_why.no_such_version", &waits.refused_why.no_such_version),
+        ("refused_why.not_an_option", &waits.refused_why.not_an_option),
+        ("refused_why.no_such_place", &waits.refused_why.no_such_place),
+        ("refused_why.says_nothing", &waits.refused_why.says_nothing),
+        ("refused_why.read_too_far", &waits.refused_why.read_too_far),
+        ("refused_why.not_cancelled", &waits.refused_why.not_cancelled),
+        ("refused_why.already_stopped", &waits.refused_why.already_stopped),
+        ("refused_why.no_one_ended", &waits.refused_why.no_one_ended),
+        (
+            "refused_why.no_one_none_of_the_line",
+            &waits.refused_why.no_one_none_of_the_line,
+        ),
+        ("refused_why.no_one_not_reached", &waits.refused_why.no_one_not_reached),
+        (
+            "refused_why.no_one_not_spoken_to",
+            &waits.refused_why.no_one_not_spoken_to,
+        ),
+        ("refused_why.no_one_skipped", &waits.refused_why.no_one_skipped),
+        ("refused_why.not_installed", &waits.refused_why.not_installed),
+        ("refused_why.without_end", &waits.refused_why.without_end),
+        ("stray_todo.a_round", &waits.stray_todo.a_round),
+        ("stray_todo.a_call", &waits.stray_todo.a_call),
+        ("stray_todo.a_withdrawing", &waits.stray_todo.a_withdrawing),
+        ("stray_todo.a_telling", &waits.stray_todo.a_telling),
+        ("stray_todo.a_stopping", &waits.stray_todo.a_stopping),
+        ("stray_todo.a_letting_go", &waits.stray_todo.a_letting_go),
+        ("stray_todo.a_ping", &waits.stray_todo.a_ping),
+        ("stray_why.no_flow", &waits.stray_why.no_flow),
+        ("stray_why.no_cell", &waits.stray_why.no_cell),
+        ("stray_why.no_run", &waits.stray_why.no_run),
+        ("stray_why.no_given", &waits.stray_why.no_given),
+        ("stray_why.no_call", &waits.stray_why.no_call),
+        ("observed.title", &waits.observed.title),
+        ("observed.text", &waits.observed.text),
+        ("observed.stray_title", &waits.observed.stray_title),
+        ("observed.stray_text", &waits.observed.stray_text),
+        ("observed.unsaved_title", &waits.observed.unsaved_title),
+        ("observed.unsaved_text", &waits.observed.unsaved_text),
+        ("observed.held_title", &waits.observed.held_title),
+        ("observed.held_text", &waits.observed.held_text),
+        ("paused.cache_miss_fault", &waits.paused.cache_miss_fault),
+        ("paused.cache_miss_unknown", &waits.paused.cache_miss_unknown),
+        ("paused.batch_owner", &waits.paused.batch_owner),
+        ("paused.batch_engine", &waits.paused.batch_engine),
         ("owner.limit", &waits.owner.limit),
         ("owner.calls", &waits.owner.calls),
         ("owner.returns", &waits.owner.returns),
@@ -293,8 +422,12 @@ pub struct Driver {
     /// Every number the slots were set to, as the store keeps them: each as the driver opened with it or was given it.
     /// What the rounds under way took is read against it ([`Driver::slots_history`]); it decides no step.
     slots_set: Vec<store::SlotsRecord>,
-    /// The pause of everything, while it holds, as the store keeps it.
-    paused: Option<EverythingPaused>,
+    /// What the engine read of the nightly workflows of the projects on main, as the store keeps it, and the workflows
+    /// each project declares now: what says whether main is red on one, or what the engine cannot say of it
+    /// ([`nightly`]).
+    nightly: nightly::Nightly,
+    /// Every batch of pauses, by its number, as the store keeps them: when each was pressed.
+    batches: BTreeMap<u64, Time>,
     /// Whether the sessions of works that wait are kept warm, as the store keeps it: the engine's own state, which the
     /// owner switches, and no setting, so that a switch takes effect at once ([`warm`]).
     keep_warm: bool,
@@ -305,7 +438,8 @@ pub struct Driver {
     /// The accounts the agents' program may run under, as the store keeps them: the engine's own state, which the owner
     /// changes ([`accounts`]).
     accounts: Accounts,
-    /// Every stretch the pause of everything held, in order, as the store keeps them.
+    /// Every stretch the pause of everything, retired since Pause all became a batch of pauses, held, in order, as the
+    /// store keeps them: the past a work's time bar draws, and nothing that decides a step.
     spans: Vec<Span>,
     /// Every stop of the engine asked for, and every start after one, in order, as the store keeps them.
     stops: Vec<StopRecord>,
@@ -340,6 +474,11 @@ pub struct Driver {
     /// last did not: the time by the loop's clock, with the runner. Kept only in memory with [`Driver::along`]: lost in
     /// a stop, it is taken again from the first time it is said after.
     queued: BTreeMap<(WorkNumber, Under), (String, Time)>,
+    /// Each project whose main's head its watch could not read at its latest look, with the time of the first look of
+    /// the run of looks that could not, and why the latest could not: what the outside says at a moment, kept only in
+    /// memory and read by nothing that decides. A head read ends it ([`Driver::outside`]); lost in a stop, it is said
+    /// again at the next look.
+    unread_main: BTreeMap<String, (Time, String)>,
     /// What the agents' service last said of each account's usage, and the looks under way ([`usage`]). What the
     /// outside says at a moment, kept only in memory and read by nothing that decides: lost in a stop, it is said again
     /// at the next call under each account, or the next look.
@@ -347,9 +486,23 @@ pub struct Driver {
     /// The merged checks of each project as they were last worked out from the works' records, by the project's name
     /// ([`Driver::checks`]): worked out again only once a work merged, or a merged work changed, since.
     checks: RefCell<BTreeMap<Option<String>, Checks>>,
+    /// How each work stands for whoever plans the work, and since when, as the reads of it worked it out
+    /// ([`Driver::attention`]): worked out again only of a work whose revision changed since.
+    stood: RefCell<BTreeMap<WorkNumber, attention::Stood>>,
     /// How many open children an act may leave an item with, as it was given ([`Driver::hold_children`]); none where
     /// it was given none, when no act is held to a number of them.
     children: Option<Children>,
+    /// The works whose records the engine refused as it started, which it holds at fault, with what it refused: the
+    /// observations that say it are added once the engine's own project is known ([`Driver::note_unreadable`]).
+    unreadable: Vec<(WorkNumber, Refused)>,
+}
+
+/// A project whose main's head could not be read: since when, and why ([`Driver::main_unread`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnreadMain {
+    pub project: String,
+    pub since: Time,
+    pub why: String,
 }
 
 /// The merged checks of a project as they were last worked out ([`timed::history`]), with what they say once it was
@@ -376,43 +529,32 @@ fn next_revision() -> u64 {
     NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
-/// A stretch the pause of everything held: from when it was set and by whom, to when it was lifted; none while it
-/// holds.
+/// A stretch the pause of everything held, from when it was set to when it was lifted; none while it holds. The
+/// installation kept such a pause before Pause all became a batch of pauses of the works, and kept none since: what
+/// was is read from its rows, so that the time bar of a work that lived through it still draws it as a pause (principle
+/// `the-past-as-it-ran`). It is read until no work that has not ended began before it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Span {
     pub from: Time,
     pub until: Option<Time>,
-    pub by: Pauser,
 }
 
-/// The stretches the pause of everything held, as the store keeps each pause set and lifted, in order.
-fn spans_of(pauses: &[store::PauseOfEverything]) -> Vec<Span> {
+/// The stretches the retired pause of everything held, as the store keeps each set and lifted, in order: one set while
+/// another holds ends it and holds from then; one lifted while none holds changes nothing.
+fn spans_of(pauses: &[store::RetiredPause]) -> Vec<Span> {
     let mut spans: Vec<Span> = Vec::new();
     for pause in pauses {
-        add_span(&mut spans, pause.paused, pause.by, pause.at);
-    }
-    spans
-}
-
-/// The stretches with a pause of everything set, or lifted, by this pauser at this time: one set while another holds
-/// ends it and holds from then, by its own pauser; one lifted while none holds changes nothing.
-fn add_span(spans: &mut Vec<Span>, paused: bool, by: Pauser, at: Time) {
-    let open = spans.last_mut().filter(|span| span.until.is_none());
-    match (paused, open) {
-        (false, Some(open)) => open.until = Some(at),
-        (false, None) => {}
-        (true, Some(open)) if open.by == by => {}
-        (true, open) => {
-            if let Some(open) = open {
-                open.until = Some(at);
-            }
-            spans.push(Span {
-                from: at,
+        let open = spans.last_mut().filter(|span| span.until.is_none());
+        match (pause.paused, open) {
+            (false, Some(open)) => open.until = Some(pause.at),
+            (false, None) | (true, Some(_)) => {}
+            (true, None) => spans.push(Span {
+                from: pause.at,
                 until: None,
-                by,
-            });
+            }),
         }
     }
+    spans
 }
 
 /// A stop of the engine that stands ([`Driver::ask_to_stop`]): since when, and whether it was asked to stop at once,
@@ -472,15 +614,45 @@ pub struct Slots {
     pub taken: usize,
 }
 
-/// What holds every work at once as the driver stands: the owner's pause of everything, the wait of each service the
-/// works reach, and the works whose round under way takes a slot. The waits and the slots taken are worked out from the
+/// The works that stand paused in a batch now: those whose latest pause is one of a press of Pause all, or of the
+/// engine's pause of the works going on as it started, not let on or paused again by hand since. They are counted by
+/// who pressed, for the one wait of the installation, the bar and the commands read the same count.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PausedTogether {
+    /// Works paused in a batch the owner pressed.
+    pub by_owner: usize,
+    /// Works paused in a batch the engine pressed, as it started with works going on.
+    pub by_engine: usize,
+    /// When the earliest batch of the owner that still holds a work was pressed; none where none does.
+    pub owner_since: Option<Time>,
+    /// When the earliest batch of the engine that still holds a work was pressed; none where none does.
+    pub engine_since: Option<Time>,
+}
+
+impl PausedTogether {
+    /// How many works stand paused in a batch, whoever pressed it.
+    pub fn all(&self) -> usize {
+        self.by_owner + self.by_engine
+    }
+
+    /// When the earliest batch that still holds a work was pressed, whoever pressed it; none where none does.
+    pub fn since(&self) -> Option<Time> {
+        match (self.owner_since, self.engine_since) {
+            (Some(owner), Some(engine)) => Some(owner.min(engine)),
+            (owner, engine) => owner.or(engine),
+        }
+    }
+}
+
+/// What holds every work at once as the driver stands: the works paused in a batch, the wait of each service the works
+/// reach, and the works whose round under way takes a slot. The waits and the slots taken are worked out from the
 /// records of every work, so a reader of many works works them out once ([`Driver::at_once`]) and hands them to its
 /// reading of each ([`Driver::view_at`], [`Driver::held_at`], [`Driver::waits_on_owner_at`]); the forms that read one
 /// work alone work them out for it.
 #[derive(Clone, Debug)]
 pub struct AtOnce {
-    /// The pause of everything, while it holds.
-    pub everything: Option<EverythingPaused>,
+    /// The works that stand paused in a batch.
+    pub together: PausedTogether,
     /// The stop of the engine, while it stands.
     pub stopping: Option<Stopping>,
     /// The wait of the agents' service, if one stands.
@@ -515,7 +687,6 @@ impl AtOnce {
     /// What every work's waits on the owner read alike ([`owner::Shared`]).
     fn shared(&self) -> owner::Shared<'_> {
         owner::Shared {
-            everything: self.everything.map(|paused| paused.by),
             cannot_run: self.cannot_run().map(|(_, why)| why),
         }
     }
@@ -570,11 +741,36 @@ enum Standing {
 }
 
 /// Why a step of a work did not go through.
-enum Halt<R = Refused> {
-    /// The engine's loop refused what happened, and nothing was changed.
-    Refused(R),
+enum Halt {
+    /// The engine's loop refused what happened. The work in memory is the work as the store keeps it, nothing that was
+    /// done to it for this being left.
+    Refused(Refused),
+    /// The store did not take the work as the engine held it, because it differs from the rows the store keeps or has
+    /// a value that cannot be written, for this reason: nothing of it was saved, and the store is sound. The work in
+    /// memory is the work as the store keeps it.
+    Unsaved(store::Fault),
     /// The store failed, and the work is ahead of it in memory.
     Store(store::Fault),
+}
+
+/// What the engine did of a work that refused what happened to it, lacks what the engine handed out for it, or was not
+/// taken by the store as the engine held it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Paused {
+    /// What is to be done now.
+    pub todos: Vec<Todo>,
+    /// Whether the engine added an observation, which says it, the work having ended: the observations changed.
+    pub observed: bool,
+}
+
+/// Why the engine pauses a work, or adds an observation for one that ended.
+enum Cause<'a> {
+    /// What happened to it was refused, from where it came.
+    Refused(&'a Source, &'a Refused),
+    /// It lacks what the engine handed out for it.
+    Stray(&'a Effect, &'a Lacks),
+    /// The store did not take it as the engine held it, for this reason.
+    Unsaved(&'a store::Fault),
 }
 
 /// Something to be done outside the engine, for this work.
@@ -664,7 +860,7 @@ pub struct NewItem {
     pub why: Option<String>,
     /// The items its work's pause waits for, to merge or be cancelled, where whoever adds it says.
     pub waits_for: Vec<ItemNumber>,
-    /// Whether the owner follows it from the start (decision the-items-the-architect-adds-are-followed).
+    /// Whether the owner follows it from the start.
     pub follow: bool,
 }
 
@@ -693,15 +889,13 @@ pub enum Fault {
     NoSuchFlow { work: WorkNumber, flow: String },
     /// The store holds an item that has not exactly one work, or a work whose item it does not hold.
     NotOneWork(ItemNumber),
-    /// The engine's loop refused what the driver itself gave it for a work: a look, or the write of its own block.
-    Refused { work: WorkNumber, refused: Refused },
     /// The store holds the outline of this version of a flow as what does not read as one, for this reason.
     Outline { version: String, why: String },
     /// A work was put on a version of its flow the store does not keep.
     NoSuchVersion { work: WorkNumber, version: String },
     /// The table of earlier ids of the flow installed would misread this version of it, which these works are on, so
-    /// (decision `a-table-that-misreads-a-kept-version-is-refused`): the table is mended in the flow. What it misreads
-    /// is boxed, so that the fault, which every refusal of the driver may carry, stays small.
+    /// the table is mended in the flow. What it misreads is boxed, so that the fault, which every refusal of the driver
+    /// may carry, stays small.
     EarlierIds {
         flow: String,
         version: String,
@@ -733,8 +927,7 @@ pub enum Failed {
     /// more open children than it has, and more than the most ([`Children`]). Nothing was changed.
     Crowded(Vec<Crowded>),
     /// An item was to be added, or changes asked together were to be made, that would leave each of these main
-    /// dependencies going round, which they did not before (decision `an-items-main-dependency-does-not-go-round`).
-    /// Nothing was changed.
+    /// dependencies going round, which they did not before. Nothing was changed.
     Detour(Vec<Detour>),
     /// Changes asked together were to be made that ask for each of these main dependencies and leave another, or none,
     /// in its place: the store keeps no main dependency on a cancelled item beside another that is not, and none on an
@@ -744,9 +937,13 @@ pub enum Failed {
     NoSuchWork(WorkNumber),
     /// The driver was given no flow of this name. Nothing was changed.
     NoSuchFlow(String),
-    /// What happened cannot have happened to the work, or what was to be written for a new item cannot be written.
-    /// Nothing was changed.
-    Refused(Refused),
+    /// What happened cannot have happened to the work, or what was to be written for a new item cannot be written,
+    /// for this reason, which `said` tells as the words beside the flow do ([`refused_clause`]): the same words as the
+    /// pause of a work that refused what a carrier gave. Nothing was changed.
+    Refused { refused: Refused, said: String },
+    /// The store did not take the work as the engine held it, for this reason, and nothing of what was asked was kept:
+    /// the work is as the store keeps it.
+    Unsaved(store::Fault),
     /// The driver is stopped, by this fault. `kept` says whether what it was asked was kept before the fault: where
     /// it was, it has happened and is not to be given again once the driver is opened again, and what follows from
     /// it is given then; where it was not, it has not happened.
@@ -761,16 +958,25 @@ pub enum Failed {
     RemovingInUse(String),
 }
 
+impl Failed {
+    /// What happened cannot have happened to a work of this flow, for this reason, said in the flow's words.
+    fn refused(flow: &Compiled, refused: Refused) -> Failed {
+        let said = refused::clause(&flow.waits, &refused);
+        Failed::Refused { refused, said }
+    }
+}
+
 impl Driver {
     /// Opens the driver on a store, with the flows the works run on, this many slots, the policy of when a line
     /// begins a new session and the tool `run_tests`, by which a result of it is given, and gives everything that is to
     /// be done: what was to be done before and is not known as done, and what follows from looking at every work now,
     /// the free slots given in the engine's order.
     ///
-    /// Where a work is going on, one that has not ended and that its own pause does not hold, and nothing pauses
-    /// everything, the driver pauses everything itself before it looks at any work, and keeps that it did: nothing
-    /// begins a round then but what the owner's own pause of everything lets begin, until the owner lifts it as they
-    /// lift their own. What was to be done is given all the same, a round under way at the stop among it: the records
+    /// Where a work is going on, one that has not ended and that its own pause does not hold, the driver pauses each
+    /// such work itself, in one batch, before it looks at any work, and keeps that it did: nothing of them begins a round
+    /// then but to answer a note, until the owner lets them on as they let on their own. A pause of everything that
+    /// stood as the installation kept one before the batches is turned into such a batch, by whoever set it. What was
+    /// to be done is given all the same, a round under way at the stop among it: the records
     /// count that round as begun, and holding it back in its carrier until the lift would be the path the decision
     /// slots-in-the-scheduler turned down.
     pub fn open(
@@ -790,6 +996,8 @@ impl Driver {
                         flow: flow.name.clone(),
                     });
                 }
+                // default: a missing dependencies value list is refused as NotDependencies, and a work with no version
+                // kept has no table to check, so it is skipped.
                 let values = declared.values.as_deref().unwrap_or_default();
                 let both = values.iter().any(|v| v == WAITING) && values.iter().any(|v| v == MERGED);
                 if !both || declared.writers.people || !declared.writers.cells.is_empty() {
@@ -810,11 +1018,15 @@ impl Driver {
             let installed = versions::keep(store.as_mut(), flow).map_err(Fault::Store)?;
             by_name.insert(name, installed);
         }
-        let paused = store.everything_paused().map_err(Fault::Store)?;
         let keep_warm = store.keeping_warm().map_err(Fault::Store)?;
         let moving_on = store.moving_on().map_err(Fault::Store)?;
         let accounts = Accounts::new(store.accounts().map_err(Fault::Store)?);
-        let spans = spans_of(&store.everything_pauses().map_err(Fault::Store)?);
+        let retired = store.retired_pauses().map_err(Fault::Store)?;
+        let spans = spans_of(&retired);
+        let batches = (store.pause_batches().map_err(Fault::Store)?)
+            .into_iter()
+            .map(|batch| (batch.n, batch.time))
+            .collect();
         // A stop that stood as the engine ended no longer stands once it starts again: that is kept before anything is
         // looked at, so that the stretch it stood ends here.
         let mut stops = store.stops().map_err(Fault::Store)?;
@@ -834,6 +1046,7 @@ impl Driver {
             store.keep_slots(&record).map_err(Fault::Store)?;
             slots_set.push(record);
         }
+        let nightly = nightly::Nightly::new(store.nightly_reads().map_err(Fault::Store)?);
         let mut driver = Driver {
             store,
             flows: by_name,
@@ -842,7 +1055,8 @@ impl Driver {
             mains: Mains::new(),
             slots,
             slots_set,
-            paused,
+            nightly,
+            batches,
             keep_warm,
             moving_on,
             accounts,
@@ -853,6 +1067,7 @@ impl Driver {
             tests_tool,
             checked: BTreeMap::new(),
             looked_at_host: None,
+            unread_main: BTreeMap::new(),
             ticked: None,
             answered: BTreeSet::new(),
             pinging: BTreeSet::new(),
@@ -860,7 +1075,9 @@ impl Driver {
             queued: BTreeMap::new(),
             usage: Usages::default(),
             checks: RefCell::default(),
+            stood: RefCell::default(),
             children: None,
+            unreadable: Vec::new(),
         };
         let items = driver.store.items().map_err(Fault::Store)?;
         driver.mains = driver.store.mains().map_err(Fault::Store)?;
@@ -955,7 +1172,9 @@ impl Driver {
                 driver.store.save(head.number, &work).map_err(Fault::Store)?;
             }
             let passed = versions::passed(&work, &outlines);
-            let held = Held::new(
+            let number = head.number;
+            // A work whose records the engine cannot hold is held at fault, and the others go on.
+            let (held, refused) = Held::opened(
                 head,
                 item,
                 installed.flow.clone(),
@@ -964,26 +1183,27 @@ impl Driver {
                 work,
                 driver.policy.as_ref(),
             );
+            driver.unreadable.extend(refused.map(|refused| (number, refused)));
             driver.works.insert(held.head.number, held);
         }
         driver.keep_times(now)?;
-        // A work going on would begin its rounds again unseen: everything is paused, and kept so, before anything is
-        // looked at, so that a stop before the looks leaves it paused all the same. Where everything is paused, by the
-        // owner or by an opening before, it is left as it is.
-        let going_on =
-            (driver.works.values()).any(|held| held.standing == Standing::Going && !decide::paused(&held.work.records));
-        if going_on && driver.paused.is_none() {
-            (driver.store)
-                .pause_everything(true, Pauser::Engine, now)
-                .map_err(Fault::Store)?;
-            driver.paused = Some(EverythingPaused {
-                since: now,
-                by: Pauser::Engine,
-            });
-            add_span(&mut driver.spans, true, Pauser::Engine, now);
+        // A work going on would begin its rounds again unseen: each is paused, in one batch, and kept so, before anything
+        // is looked at, so that a stop before the looks leaves them paused all the same. A pause of everything that
+        // stood as the installation kept one before the batches is turned into a batch in the same way, by whoever set
+        // it and at the time it was set, and turned off; once it has been on the installation this goes.
+        let mut paused = Vec::new();
+        if let Some(standing) = retired.last().filter(|pause| pause.paused) {
+            driver.pause_going(now, standing.at, standing.by, &mut paused)?;
+            driver.store.end_retired_pause(now).map_err(Fault::Store)?;
+            if let Some(open) = driver.spans.last_mut().filter(|span| span.until.is_none()) {
+                open.until = Some(now);
+            }
+        } else {
+            driver.pause_going(now, now, Pauser::Engine, &mut paused)?;
         }
         // What was to be done is worked out before the works are looked at: looking adds to it.
         let mut todos = driver.pending();
+        todos.extend(paused);
         // What each work's block is to say is worked out of the works as the store gave them, before any is written
         // to; then each work that has not ended has its block written where it says otherwise, and is looked at, given
         // no slot, so that the free slots go to the works in the engine's order once all have been looked at.
@@ -991,26 +1211,35 @@ impl Driver {
             .map(|(number, held)| (*number, driver.wanted(held)))
             .collect();
         for (number, write) in wanted {
-            for event in write.into_iter().chain([Event::Look]) {
-                let (room, gate) = (driver.room(Some(number), false), driver.gate_of(number));
+            let events =
+                (write.into_iter().map(|event| (Source::Dependencies, event))).chain([(Source::Look, Event::Look)]);
+            for (from, event) in events {
+                let (room, gate) = (driver.room(Some(number), false, now), driver.gate_of(number));
                 let Driver {
                     store, works, policy, ..
                 } = &mut driver;
                 let Some(held) = works.get_mut(&number).filter(|held| held.standing == Standing::Going) else {
                     continue;
                 };
-                match step(store.as_mut(), held, policy.as_ref(), now, event, room, gate) {
-                    Ok((effects, _)) => todos.extend(effects.into_iter().map(|effect| held.todo(effect))),
+                let leave = (room, gate.clone());
+                let paused = match step(store.as_mut(), held, policy.as_ref(), now, event, room, gate) {
+                    Ok((effects, _)) => {
+                        todos.extend(effects.into_iter().map(|effect| held.todo(effect)));
+                        continue;
+                    }
                     Err(Halt::Store(fault)) => return Err(Fault::Store(fault)),
-                    Err(Halt::Refused(refused)) => return Err(Fault::Refused { work: number, refused }),
-                }
+                    // What the work refuses pauses it, and nothing else: the others are looked at as they were.
+                    Err(Halt::Refused(refused)) => {
+                        pause_refused_in(store.as_mut(), held, policy.as_ref(), now, &from, &refused, leave)
+                    }
+                    Err(Halt::Unsaved(fault)) => {
+                        pause_unsaved_in(store.as_mut(), held, policy.as_ref(), now, &fault, leave)
+                    }
+                };
+                todos.extend(paused.map_err(Fault::Store)?);
             }
         }
-        match driver.give_away(now) {
-            Ok(given) => todos.extend(given),
-            Err(Halt::Store(fault)) => return Err(Fault::Store(fault)),
-            Err(Halt::Refused(refused)) => return Err(refused),
-        }
+        todos.extend(driver.give_away(now)?);
         Ok((driver, todos))
     }
 
@@ -1025,8 +1254,7 @@ impl Driver {
     /// The driver keeps no key of the caller's for an add: a caller that was stopped before it had the numbers finds
     /// the item among those the driver shows, or adds it again as another item.
     ///
-    /// An item added with `follow` set is followed from its first entry, after its pause (decision
-    /// an-item-is-followed-until-the-owner-says-not).
+    /// An item added with `follow` set is followed from its first entry, after its pause.
     pub fn add(
         &mut self,
         now: Time,
@@ -1068,6 +1296,7 @@ impl Driver {
             by: Pauser::Owner,
             why: new.why,
             waits_for,
+            batch: None,
         }];
         if new.follow {
             first.push(Event::Followed { added: true, why: None });
@@ -1085,16 +1314,21 @@ impl Driver {
         // work is then looked at in the room the engine leaves it, a slot free being one no work waits for.
         let mut effects = Vec::new();
         let taking = Room {
-            paused: true,
             slot: false,
-            turn: true,
+            turn: None,
         };
         let gate = self.holding();
         for event in first {
-            effects.extend(handle_held(&flow, &mut work, now, event, taking, gate).map_err(Failed::Refused)?);
+            effects.extend(
+                handle_held(&flow, &mut work, now, event, taking, gate)
+                    .map_err(|refused| Failed::refused(&flow, refused))?,
+            );
         }
-        let room = self.room(None, true);
-        effects.extend(handle_held(&flow, &mut work, now, Event::Look, room, gate).map_err(Failed::Refused)?);
+        let room = self.room(None, true, now);
+        effects.extend(
+            handle_held(&flow, &mut work, now, Event::Look, room, gate)
+                .map_err(|refused| Failed::refused(&flow, refused))?,
+        );
         let first = First {
             title: new.title,
             level: Some(new.level),
@@ -1104,6 +1338,7 @@ impl Driver {
             continues: new.continues,
         };
         // The item to be added has no number yet: one past every item's stands for it, as the store gives the next.
+        // default: the first item is numbered 1 when none exists, and an unknown flow is refused as NoSuchFlow.
         let adding = ItemNumber(self.of_item.keys().next_back().map_or(1, |last| last.0 + 1));
         let crowded = self.held_to_what_it_leaves(Some(adding), |items, ended, _| {
             items.push(Item::new(adding, now, first.clone(), Vec::new()));
@@ -1136,7 +1371,8 @@ impl Driver {
             Vec::new(),
             work,
             self.policy.as_ref(),
-        );
+        )
+        .map_err(|refused| Failed::refused(&installed.flow, refused))?;
         let todos = effects.into_iter().map(|effect| held.todo(effect)).collect();
         self.works.insert(number, held);
         self.of_item.insert(item, number);
@@ -1306,10 +1542,12 @@ impl Driver {
                     why: why.map(str::to_string),
                 },
                 Asked::Reopen => Event::Reopened {
+                    // default: a reopen with no reason is kept with an empty reason text, and the skips are of works
+                    // already judged or with nothing to write.
                     why: why.unwrap_or_default().to_string(),
                 },
             };
-            let (room, gate) = (self.room(Some(work), true), self.gate_of(work));
+            let (room, gate) = (self.room(Some(work), true, now), self.gate_of(work));
             let held = works.entry(work).or_insert_with(|| self.works[&work].clone());
             // A work reopened is put on the version installed as it is reopened, from the one it ended on.
             if matches!(event, Event::Reopened { .. })
@@ -1330,9 +1568,10 @@ impl Driver {
                 events.extend(start(flow, work));
                 events
             };
-            let done =
-                handle_then(&held.flow, &mut held.work, now, event, room, gate, &then).map_err(Failed::Refused)?;
-            held.update(policy);
+            let done = handle_then(&held.flow, &mut held.work, now, event, room, gate, &then)
+                .map_err(|refused| Failed::refused(&held.flow, refused))?;
+            held.update(policy)
+                .map_err(|refused| Failed::refused(&held.flow, refused))?;
             effects.extend(done.into_iter().map(|effect| held.todo(effect)));
         }
         if items.is_empty() && works.is_empty() {
@@ -1389,7 +1628,7 @@ impl Driver {
             let Some(event) = self.works.get(&number).and_then(|held| self.wanted(held)) else {
                 continue;
             };
-            if let Err(fault) = self.step_one(now, number, event, false, &mut todos) {
+            if let Err(fault) = self.step_one(now, number, (Source::Dependencies, event), false, &mut todos) {
                 return Err(self.stop(fault, true));
             }
         }
@@ -1449,6 +1688,8 @@ impl Driver {
 
     /// How many values a history is judged from at least, as the installation says; none where it says nothing.
     fn samples(&self) -> usize {
+        // default: with no policy no number of values is asked for, which the docs give as none where the installation
+        // says nothing.
         self.policy.as_ref().map_or(0, |policy| policy.samples)
     }
 
@@ -1495,6 +1736,7 @@ impl Driver {
         if current.and_then(|version| held.work.contents.get(&(block.clone(), version.at))) == Some(&content) {
             return Ok(());
         }
+        let from = Source::OutsideWrite { block: block.clone() };
         let event = Event::Wrote {
             block,
             by: Outsider::Outside,
@@ -1502,7 +1744,7 @@ impl Driver {
             matters: true,
             value: None,
         };
-        self.step_one(now, number, event, false, todos)
+        self.step_one(now, number, (from, event), false, todos)
     }
 
     /// Writes the work's datum of [`timed::TEST_RUNS`]: a version for each call of `run_tests` that ended and has none yet,
@@ -1517,12 +1759,14 @@ impl Driver {
             return Ok(());
         };
         let block = block.clone();
+        // default: a work with no versions of the block has had none written, so zero is the true count.
         let had = decide::versions(&held.work.records).get(&block).map_or(0, Vec::len);
         let missing: Vec<String> = timed::runs(&held.work, &declared.writes, self.tests_tool.as_ref())
             .into_iter()
             .skip(had)
             .collect();
         for content in missing {
+            let from = Source::OutsideWrite { block: block.clone() };
             let event = Event::Wrote {
                 block: block.clone(),
                 by: Outsider::Outside,
@@ -1530,13 +1774,13 @@ impl Driver {
                 matters: true,
                 value: None,
             };
-            self.step_one(now, number, event, false, todos)?;
+            self.step_one(now, number, (from, event), false, todos)?;
         }
         Ok(())
     }
 
-    /// Keeps what the time of each work that ended on the installed version went to, and each stretch it held the turn
-    /// of its project, where it has kept none since it last ended, at the time the caller's clock gives (decision
+    /// Keeps what the time of each work that ended on the installed version went to, and each stretch it held or wanted
+    /// the turn of its project, where it has kept none since it last ended, at the time the caller's clock gives (decision
     /// `a-work-keeps-what-its-time-went-to`): as the work ends, while that version, which alone can read what it waited
     /// for, is installed.
     fn keep_times(&mut self, now: Time) -> Result<(), Fault> {
@@ -1553,7 +1797,7 @@ impl Driver {
             let Some(held) = self.works.get(&number) else {
                 continue;
             };
-            let turns = self.turns_of_others(number);
+            let turns = self.turns_of_project(number);
             let stretches = time::stretches(&held.kept(), &self.spans, &stops, &outside, turns, now);
             let turn = held.turned.spans.clone();
             let Some(held) = self.works.get_mut(&number) else {
@@ -1582,7 +1826,7 @@ impl Driver {
             return Err(Failed::NoSuchWork(work));
         }
         // A work whose round ends keeps the slot it held for the round it begins next.
-        let room = self.room(Some(work), true);
+        let room = self.room(Some(work), true, now);
         // A round that fails for a cause every work shares begins the wait as it is taken: its own work's next round
         // is held by it as every other's.
         let begins_a_wait = match &event {
@@ -1616,6 +1860,9 @@ impl Driver {
         let outages = self.outages();
         // A cancel or a reopen may move a main dependency, which the store keeps as it saves the work.
         let moves_mains = matches!(&event, Event::Cancelled { .. } | Event::Reopened { .. });
+        // A work let on while every work was paused may be the first to need the account a check found well: the move is
+        // looked at once it goes on, as it is where every work is let on.
+        let first_to_go_on = matches!(&event, Event::Resumed) && self.no_work_goes_on();
         if let Event::Pinged { line, .. } = &event {
             self.pinging.remove(&(work, line.clone()));
         }
@@ -1634,7 +1881,11 @@ impl Driver {
         let mut todos = Vec::new();
         match step(self.store.as_mut(), held, self.policy.as_ref(), now, event, room, gate) {
             Ok((effects, _)) => todos.extend(effects.into_iter().map(|effect| held.todo(effect))),
-            Err(Halt::Refused(refused)) => return Err(Failed::Refused(refused)),
+            Err(Halt::Refused(refused)) => return Err(Failed::refused(&held.flow, refused)),
+            // The store did not take the work as the engine held it, and nothing of what happened was kept: the work
+            // is as the store keeps it, and what was asked is refused. Whoever asked pauses the work
+            // ([`Driver::pause_unsaved`]), as it does for a refusal.
+            Err(Halt::Unsaved(fault)) => return Err(Failed::Unsaved(fault)),
             Err(Halt::Store(fault)) => return Err(self.stop(Fault::Store(fault), false)),
         }
         if moves_mains {
@@ -1642,6 +1893,12 @@ impl Driver {
                 Ok(mains) => self.mains = mains,
                 Err(fault) => return Err(self.stop(Fault::Store(fault), true)),
             }
+        }
+        if first_to_go_on
+            && !self.no_work_goes_on()
+            && let Err(fault) = self.move_if_due(now)
+        {
+            return Err(self.stop(fault, true));
         }
         // A wait every work shares began, ended or moved with it: every work is looked at again. What happened is
         // kept by now, whatever becomes of what follows from it.
@@ -1653,7 +1910,7 @@ impl Driver {
         } else if begins_a_wait.is_some() {
             // The wait it would have begun did not begin, or stood already as it was: the work is looked at again as
             // things stand, so that nothing of it is left held for nothing.
-            if let Err(fault) = self.step_one(now, work, Event::Look, true, &mut todos) {
+            if let Err(fault) = self.step_one(now, work, (Source::Look, Event::Look), true, &mut todos) {
                 return Err(self.stop(fault, true));
             }
         }
@@ -1682,8 +1939,9 @@ impl Driver {
                     by: Pauser::Engine,
                     why: Some(why.clone()),
                     waits_for: Vec::new(),
+                    batch: None,
                 };
-                if let Err(fault) = self.step_one(now, number, paused, false, &mut todos) {
+                if let Err(fault) = self.step_one(now, number, (Source::Carrier, paused), false, &mut todos) {
                     return Err(self.stop(fault, true));
                 }
             }
@@ -1706,43 +1964,127 @@ impl Driver {
             let Some(event) = wanted.remove(&number) else {
                 continue;
             };
-            if let Err(fault) = self.step_one(now, number, event, false, &mut todos) {
+            if let Err(fault) = self.step_one(now, number, (Source::Dependencies, event), false, &mut todos) {
                 return Err(self.stop(fault, true));
             }
         }
         self.filled_after(now, todos)
     }
 
-    /// Sets the owner's pause of everything, or lifts the pause of everything, the owner's or the driver's own, at the
-    /// time the caller's clock gives, and gives what is to be done. While it holds no work begins a round but those of
-    /// a run that answers a note, as a work's own pause holds them back, and a round under way goes on; it is kept in
-    /// the store, and holds when the driver is opened again. Lifted, every work goes on that its own pause does not
-    /// hold, the free slots given in the engine's order. Set while the driver's own holds, it is the owner's from then
-    /// on. Setting it while the owner's holds, or lifting it while none does, changes nothing.
-    pub fn pause_everything(&mut self, now: Time, paused: bool) -> Result<Vec<Todo>, Failed> {
+    /// Pauses every work that is going on, at the time the caller's clock gives, each by its own pause, written in one
+    /// new batch by the owner, and gives what is to be done. A work that is paused already, by whoever, or has ended,
+    /// is left as it is, and where no work is going on nothing is written, no batch among it. A round under way goes on,
+    /// and a work answers a note to its cell as it does under its own pause, which is all this is. Pressed again, it
+    /// pauses the works let on since, in a batch of its own.
+    pub fn pause_all(&mut self, now: Time) -> Result<Vec<Todo>, Failed> {
         self.going()?;
-        let theirs = self.paused.is_some_and(|p| p.by == Pauser::Owner);
-        if (paused && theirs) || (!paused && self.paused.is_none()) {
+        let mut todos = Vec::new();
+        let batches = self.batches.len();
+        match self.pause_going(now, now, Pauser::Owner, &mut todos) {
+            Ok(()) => Ok(todos),
+            // The batch is the first thing kept: before it nothing is.
+            Err(fault) => Err(self.stop(fault, self.batches.len() != batches)),
+        }
+    }
+
+    /// Lets on every work whose latest pause is one of a batch's, the owner's or the engine's, at the time the caller's
+    /// clock gives, and gives what is to be done: a work let on or paused by hand since is none of them, nor is one that
+    /// has ended. Where none is, nothing is written and nothing is given. The works are let on first, then the account a check found well in the wait is taken where the owner
+    /// lets the engine move, then each is looked at and the free slots given in the engine's order.
+    pub fn start_all(&mut self, now: Time) -> Result<Vec<Todo>, Failed> {
+        self.going()?;
+        let numbers: Vec<WorkNumber> = (self.works.iter())
+            .filter(|(_, held)| held.standing == Standing::Going)
+            .filter(|(_, held)| decide::pause(&held.work.records).is_some_and(|pause| pause.batch.is_some()))
+            .map(|(number, _)| *number)
+            .collect();
+        if numbers.is_empty() {
             return Ok(Vec::new());
         }
-        if let Err(fault) = self.store.pause_everything(paused, Pauser::Owner, now) {
-            return Err(self.stop(Fault::Store(fault), false));
-        }
-        self.paused = paused.then_some(EverythingPaused {
-            since: now,
-            by: Pauser::Owner,
-        });
-        add_span(&mut self.spans, paused, Pauser::Owner, now);
-        if paused {
-            return Ok(Vec::new());
+        let mut todos = Vec::new();
+        for (done, number) in numbers.into_iter().enumerate() {
+            if let Err(fault) = self.step_one(now, number, (Source::Together, Event::Resumed), false, &mut todos) {
+                return Err(self.stop(fault, done > 0));
+            }
         }
         if let Err(fault) = self.move_if_due(now) {
-            return Err(self.stop(fault, false));
+            return Err(self.stop(fault, true));
         }
         match self.look(now) {
-            Ok(todos) => self.filled_after(now, todos),
+            Ok(more) => {
+                todos.extend(more);
+                self.filled_after(now, todos)
+            }
             Err(fault) => Err(self.stop(fault, true)),
         }
+    }
+
+    /// Pauses each work that is going on (not ended, not paused), in the order of their numbers, in a new batch pressed
+    /// at `at` by `by`, each by its own pause that says in the words beside its flow who pressed it and which batch; the
+    /// pauses are kept at `now`, and what is to be done for them is added to `todos`. Where no work is going on no batch
+    /// is written.
+    fn pause_going(&mut self, now: Time, at: Time, by: Pauser, todos: &mut Vec<Todo>) -> Result<(), Fault> {
+        let numbers: Vec<WorkNumber> = (self.works.iter())
+            .filter(|(_, held)| held.standing == Standing::Going && !decide::paused(&held.work.records))
+            .map(|(number, _)| *number)
+            .collect();
+        if numbers.is_empty() {
+            return Ok(());
+        }
+        let batch = self.store.keep_pause_batch(at).map_err(Fault::Store)?;
+        self.batches.insert(batch, at);
+        let named = batch.to_string();
+        for number in numbers {
+            let words = &self.works[&number].flow.waits.paused;
+            let words = match by {
+                Pauser::Owner => &words.batch_owner,
+                Pauser::Engine => &words.batch_engine,
+            };
+            let why = fill(words, &[("batch", named.as_str())]);
+            let paused = Event::Paused {
+                by,
+                why: Some(why),
+                waits_for: Vec::new(),
+                batch: Some(batch),
+            };
+            self.step_one(now, number, (Source::Together, paused), false, todos)?;
+        }
+        Ok(())
+    }
+
+    /// How many works are going on: not ended, and not paused.
+    pub fn works_going_on(&self) -> usize {
+        (self.works.values())
+            .filter(|held| held.standing == Standing::Going && !decide::paused(&held.work.records))
+            .count()
+    }
+
+    /// Whether no work goes on by itself: every work that has not ended is paused. Where none does, no round begins, so
+    /// nothing is held for another account, and the engine leaves the account it is on as it was before the owner looked.
+    fn no_work_goes_on(&self) -> bool {
+        (self.works.values()).all(|held| held.standing != Standing::Going || decide::paused(&held.work.records))
+    }
+
+    /// The works that stand paused in a batch now, by who pressed it ([`PausedTogether`]).
+    pub fn paused_together(&self) -> PausedTogether {
+        let mut together = PausedTogether::default();
+        for held in self.works.values().filter(|held| held.standing == Standing::Going) {
+            let Some((pause, batch)) = decide::pause(&held.work.records).and_then(|pause| Some((pause, pause.batch?)))
+            else {
+                continue;
+            };
+            let at = self.batches.get(&batch).copied();
+            let (count, since) = match pause.by {
+                Pauser::Owner => (&mut together.by_owner, &mut together.owner_since),
+                Pauser::Engine => (&mut together.by_engine, &mut together.engine_since),
+            };
+            *count += 1;
+            *since = match (*since, at) {
+                (Some(earlier), Some(at)) => Some(earlier.min(at)),
+                (earlier, at) => earlier.or(at),
+            };
+        }
+        together
     }
 
     /// The engine is asked to stop, at the time the caller's clock gives: once what is under way has ended, or, where
@@ -1769,6 +2111,8 @@ impl Driver {
     /// The stop of the engine, while one stands: since it was first asked for, and whether at once.
     pub fn stopping(&self) -> Option<Stopping> {
         let latest = self.stops.last().filter(|latest| latest.what != StopAct::Over)?;
+        // default: the stop's own time stands in only if no span was found, which cannot happen while a stop that is
+        // not over is kept.
         let since = stop_spans(&self.stops).last().map_or(latest.at, |span| span.from);
         Some(Stopping {
             since,
@@ -1873,6 +2217,43 @@ impl Driver {
         &self.slots_set
     }
 
+    /// Takes what the engine read of a nightly workflow of a project: kept in the store where it says more than the
+    /// reading kept before it of the same workflow (what differs only in when it was read is kept nowhere twice), and
+    /// held with the rest. Gives whether it was kept.
+    pub fn keep_nightly(&mut self, read: store::NightlyRead) -> Result<bool, Fault> {
+        if let Some(fault) = &self.fault {
+            return Err(fault.clone());
+        }
+        let before = self.nightly.latest(&read.project, &read.workflow);
+        if before.is_some_and(|before| read.same_as(before)) {
+            return Ok(false);
+        }
+        if let Err(fault) = self.store.keep_nightly(&read) {
+            let fault = Fault::Store(fault);
+            self.stop(fault.clone(), false);
+            return Err(fault);
+        }
+        self.nightly.add(read);
+        Ok(true)
+    }
+
+    /// Takes the nightly workflows a project declares now, which the engine says as it starts: only a workflow a project
+    /// declares has what the engine read of it said. None names none, as a project that declares none.
+    pub fn declare_nightly(&mut self, project: &str, workflows: &[String]) {
+        self.nightly.declare(project, workflows);
+    }
+
+    /// Each nightly workflow whose latest run that judged anything failed on main, by its project's name ([`nightly`]).
+    pub fn nightly_failed(&self) -> Vec<(String, nightly::Failure)> {
+        self.nightly.failed()
+    }
+
+    /// Each nightly workflow the engine cannot say as it is ([`nightly`]), in the order of the projects' names and the
+    /// workflows'.
+    pub fn nightly_unknown(&self) -> Vec<nightly::Unknown> {
+        self.nightly.unknown()
+    }
+
     /// The accounts the agents' program may run under, as the owner added, removed and took them.
     pub fn accounts(&self) -> &Accounts {
         &self.accounts
@@ -1949,12 +2330,12 @@ impl Driver {
         Ok(())
     }
 
-    /// Takes the account that moving on says to take, where the owner has let the engine move, nothing is paused and a
+    /// Takes the account that moving on says to take, where the owner has let the engine move, some work goes on and a
     /// check under another account found it well in the wait at the in-use account's usage limit: the engine takes it
     /// as the owner does, and the outside is checked at once under it where the wait that stands is another's. Gives
     /// whether an account was taken.
     fn move_if_due(&mut self, now: Time) -> Result<bool, Fault> {
-        if !self.moving_on || self.paused.is_some() {
+        if !self.moving_on || self.no_work_goes_on() {
             return Ok(false);
         }
         let Some(outage) = self.agents_wait() else {
@@ -2052,13 +2433,17 @@ impl Driver {
         let (Some(policy), Some(held)) = (&self.policy, self.works.get(&work)) else {
             return history::Lines::default();
         };
-        let model = ((policy.model)(&held.item, cell))
-            .map(|model| (policy.model_of)(&policy.program, &model))
-            .unwrap_or_default();
+        // A cell whose level has no model has no round to judge: the round's start is refused for it
+        // (`paused.no_model`), so that none of its rounds is under way and no line is given.
+        let Some(model) = ((policy.model)(&held.item, cell)).map(|model| (policy.model_of)(&policy.program, &model))
+        else {
+            return history::Lines::default();
+        };
         let mut lines = history::Lines::of(&self.history(&held.head.flow), &cell.id, &model, policy.samples);
         // What the flow's other works have come to in all, which a work is judged by as each of its rounds ends.
         let others: Vec<(f64, f64)> = (self.works.iter())
             .filter(|(number, other)| **number != work && other.head.flow == held.head.flow)
+            .filter(|(_, other)| !history::has_unpriced(&other.work))
             .map(|(_, other)| history::totals(&other.work))
             .filter(|(spent, _)| *spent > 0.0)
             .collect();
@@ -2104,6 +2489,7 @@ impl Driver {
                 &self.accounts,
                 || self.limits(),
                 &self.checked,
+                // default: before any time is told, the wait's own met time stands in for now, never the start of 1970.
                 self.ticked.unwrap_or(outage.met),
             );
         Some(outage)
@@ -2179,6 +2565,9 @@ impl Driver {
                     } => {
                         let since = (self.queued.get(&key))
                             .filter(|(was, _)| was == runner)
+                            // default: what carries a round out says nothing about a work the driver does not hold, a
+                            // queue's since is its first said time, and a not-under-way report is dropped as
+                            // documented.
                             .map_or(at, |(_, since)| *since);
                         self.queued.insert(key, (runner.clone(), since));
                     }
@@ -2298,13 +2687,14 @@ impl Driver {
         }
     }
 
-    /// The check to move to an account that is due first, and when, where the owner has let the engine move, nothing is
-    /// paused and the agents' wait is at the in-use account's usage limit ([`outage::move_on`]).
+    /// The check to move to an account that is due first, and when, where the owner has let the engine move, some work
+    /// goes on and the agents' wait is at the in-use account's usage limit ([`outage::move_on`]).
     fn next_move_check(&self, agents: Option<&Outage>) -> Option<(Time, String)> {
-        if !self.moving_on || self.paused.is_some() {
+        if !self.moving_on || self.no_work_goes_on() {
             return None;
         }
         let outage = agents?;
+        // default: before any time is told, the wait's met time stands in for now, never the start of 1970.
         let now = self.ticked.unwrap_or(outage.met);
         match outage::move_on(outage, &self.accounts, || self.limits(), &self.checked, now) {
             Move::Check { name, at } => Some((at, name)),
@@ -2351,6 +2741,7 @@ impl Driver {
             && let Some(outage) = outage::outage(Service::Agents, self.rounds(), &self.answered, under.as_deref())
         {
             let before = (self.checked.get(&under)).filter(|(of, _)| *of == outage.since);
+            // default: the first check under an account counts as one.
             let taken = before.map_or(0, |(_, checked)| checked.taken) + 1;
             self.checked
                 .insert(under, (outage.since, Checked { taken, at: now, found }));
@@ -2358,6 +2749,7 @@ impl Driver {
         if let Some(reached) = host_reached {
             self.looked_at_host = Some((now, reached));
         }
+        // default: the driver's clock only moves forward, and before any time is told it is the time just told.
         self.ticked = Some(self.ticked.map_or(now, |at| at.max(now)));
         match self.look(now) {
             Ok(mut todos) => {
@@ -2383,6 +2775,7 @@ impl Driver {
         if let Some(since) = self.agents_wait().map(|outage| outage.since) {
             let key = Some(account.to_string());
             let before = (self.checked.get(&key)).filter(|(of, _)| *of == since);
+            // default: the first check counts as one.
             let taken = before.map_or(0, |(_, checked)| checked.taken) + 1;
             self.checked.insert(key, (since, Checked { taken, at: now, found }));
         }
@@ -2443,6 +2836,8 @@ impl Driver {
     /// through no work's sessions again.
     fn next_ping(&self) -> Option<Time> {
         self.policy.as_ref()?;
+        // default: with no time told yet, Time(0) only makes the wake ask for a time already past, so the driver is
+        // told the real time at once.
         let now = self.ticked.unwrap_or(Time(0));
         let soonest = Time(now.0.saturating_add(1));
         (self.works.iter())
@@ -2514,7 +2909,7 @@ impl Driver {
         numbers.sort_by_key(|number| (!first.contains(number), *number));
         let mut holding = self.holding();
         for number in numbers {
-            if self.step_with(now, number, Event::Look, false, holding, &mut todos)? {
+            if self.step_with(now, number, (Source::Look, Event::Look), false, holding, &mut todos)? {
                 holding = self.holding();
             }
         }
@@ -2527,12 +2922,13 @@ impl Driver {
         &mut self,
         now: Time,
         number: WorkNumber,
-        event: Event,
+        (from, event): (Source, Event),
         slot: bool,
         todos: &mut Vec<Todo>,
     ) -> Result<(), Fault> {
         let holding = self.holding();
-        self.step_with(now, number, event, slot, holding, todos).map(|_| ())
+        self.step_with(now, number, (from, event), slot, holding, todos)
+            .map(|_| ())
     }
 
     /// Gives one thing that happened to a work that has not ended to the engine's loop, as [`Driver::step_one`] does,
@@ -2542,12 +2938,12 @@ impl Driver {
         &mut self,
         now: Time,
         number: WorkNumber,
-        event: Event,
+        (from, event): (Source, Event),
         slot: bool,
         holding: Gate,
         todos: &mut Vec<Todo>,
     ) -> Result<bool, Fault> {
-        let (room, gate) = (self.room(Some(number), slot), self.hold_with(number, holding));
+        let (room, gate) = (self.room(Some(number), slot, now), self.hold_with(number, holding));
         let Some(held) = self
             .works
             .get_mut(&number)
@@ -2555,14 +2951,50 @@ impl Driver {
         else {
             return Ok(false);
         };
-        match step(self.store.as_mut(), held, self.policy.as_ref(), now, event, room, gate) {
+        let leave = (room, gate.clone());
+        let paused = match step(self.store.as_mut(), held, self.policy.as_ref(), now, event, room, gate) {
             Ok((effects, changed)) => {
                 todos.extend(effects.into_iter().map(|effect| held.todo(effect)));
-                Ok(changed)
+                return Ok(changed);
             }
-            Err(Halt::Store(fault)) => Err(Fault::Store(fault)),
-            Err(Halt::Refused(refused)) => Err(Fault::Refused { work: number, refused }),
-        }
+            Err(Halt::Store(fault)) => return Err(Fault::Store(fault)),
+            // What the work refuses pauses it, and nothing else: every other work goes on.
+            Err(Halt::Refused(refused)) => pause_refused_in(
+                self.store.as_mut(),
+                held,
+                self.policy.as_ref(),
+                now,
+                &from,
+                &refused,
+                leave,
+            ),
+            Err(Halt::Unsaved(fault)) => {
+                pause_unsaved_in(self.store.as_mut(), held, self.policy.as_ref(), now, &fault, leave)
+            }
+        };
+        todos.extend(paused.map_err(Fault::Store)?);
+        Ok(true)
+    }
+
+    /// Takes that the watch of the main branch of the project of this name could not read its head, for this reason,
+    /// at the time the caller's clock gives. It holds back no work and writes nothing: the block of main keeps the
+    /// last head that was read. The time it has not been read since is that of the first look of the run of looks that
+    /// could not, and the reason is the latest's.
+    pub fn main_unread(&mut self, now: Time, project: &str, why: &str) {
+        // default: an unread head of main keeps the time of its first look, and the first look is now.
+        let since = self.unread_main.get(project).map_or(now, |(since, _)| *since);
+        self.unread_main.insert(project.to_string(), (since, why.to_string()));
+    }
+
+    /// Each project whose main's head its watch could not read at its latest look, in the order of their names.
+    pub fn unread_main(&self) -> Vec<UnreadMain> {
+        (self.unread_main.iter())
+            .map(|(project, (since, why))| UnreadMain {
+                project: project.clone(),
+                since: *since,
+                why: why.clone(),
+            })
+            .collect()
     }
 
     /// Takes what a source outside the works says now of the project of this name, such as the head of its main
@@ -2578,6 +3010,10 @@ impl Driver {
         if source == DEPENDENCIES || source == START {
             return Ok(Vec::new());
         }
+        // A head said is a head read: what it could not be is over.
+        if source == MAIN {
+            self.unread_main.remove(project);
+        }
         let mut todos = Vec::new();
         let (mut failed, mut written) = (None, false);
         let holding = self.holding();
@@ -2587,10 +3023,12 @@ impl Driver {
         for number in &numbers {
             // The turn is the work's as the works written before it left it, so that where several are due to check at
             // once, one begins and the others wait.
-            let room = self.room(Some(*number), false);
+            let room = self.room(Some(*number), false, now);
             let Some(held) = self.works.get_mut(number) else {
                 continue;
             };
+            // default: works of other projects or sources are skipped as documented, every work has a gate, and a head
+            // said now ends the unread record.
             let gate = gates.get(number).cloned().unwrap_or_default();
             if held.standing != Standing::Going || held.item.project.as_deref() != Some(project) {
                 continue;
@@ -2606,6 +3044,7 @@ impl Driver {
             if says.map(String::as_str) == Some(content) {
                 continue;
             }
+            let from = Source::OutsideWrite { block: block.clone() };
             let event = Event::Wrote {
                 block,
                 by: Outsider::Outside,
@@ -2613,16 +3052,37 @@ impl Driver {
                 matters: true,
                 value: None,
             };
-            match step(self.store.as_mut(), held, self.policy.as_ref(), now, event, room, gate) {
+            let leave = (room, gate.clone());
+            // What the work refuses pauses it, and nothing else: the works after it are written as they were.
+            let paused = match step(self.store.as_mut(), held, self.policy.as_ref(), now, event, room, gate) {
                 Ok((effects, _)) => {
                     written = true;
                     todos.extend(effects.into_iter().map(|effect| held.todo(effect)));
+                    continue;
                 }
-                Err(Halt::Store(fault)) => failed = Some(Fault::Store(fault)),
-                Err(Halt::Refused(refused)) => failed = Some(Fault::Refused { work: *number, refused }),
-            }
-            if failed.is_some() {
-                break;
+                Err(Halt::Store(fault)) => Err(fault),
+                Err(Halt::Refused(refused)) => pause_refused_in(
+                    self.store.as_mut(),
+                    held,
+                    self.policy.as_ref(),
+                    now,
+                    &from,
+                    &refused,
+                    leave,
+                ),
+                Err(Halt::Unsaved(fault)) => {
+                    pause_unsaved_in(self.store.as_mut(), held, self.policy.as_ref(), now, &fault, leave)
+                }
+            };
+            match paused {
+                Ok(more) => {
+                    written = true;
+                    todos.extend(more);
+                }
+                Err(fault) => {
+                    failed = Some(Fault::Store(fault));
+                    break;
+                }
             }
         }
         match failed {
@@ -2633,6 +3093,153 @@ impl Driver {
             }
             None => self.filled(now, todos),
         }
+    }
+
+    /// Pauses the work that refused what a carrier gave of what it carried out, as the engine, saying from where it
+    /// came and why it was refused, in the words beside the flow, and gives what is to be done. Where the work has ended
+    /// there is no pause to say it, and the engine adds an observation of its own project instead, which says it: of the
+    /// project `engine_project` names, reported by the work's project. A work already paused, or held at fault, is left
+    /// as it is. Fails only where the driver is stopped, or stops on it, as the store fails.
+    pub fn pause_refused(
+        &mut self,
+        now: Time,
+        work: WorkNumber,
+        from: &Source,
+        refused: &Refused,
+        engine_project: &str,
+    ) -> Result<Paused, Fault> {
+        self.pausing(now, work, engine_project, Cause::Refused(from, refused))
+    }
+
+    /// Pauses the work that lacks what the engine handed out for it, as [`Driver::pause_refused`] does, saying what and
+    /// why.
+    pub fn pause_stray(
+        &mut self,
+        now: Time,
+        work: WorkNumber,
+        todo: &Effect,
+        lacks: &Lacks,
+        engine_project: &str,
+    ) -> Result<Paused, Fault> {
+        self.pausing(now, work, engine_project, Cause::Stray(todo, lacks))
+    }
+
+    /// Pauses the work whose save the store did not take as the engine held it, with the reason the store gave, as
+    /// [`Driver::pause_refused`] does: where the work has ended, the engine adds an observation instead, which says it.
+    /// What was asked of the work was not kept, and the work is as the store keeps it.
+    pub fn pause_unsaved(
+        &mut self,
+        now: Time,
+        work: WorkNumber,
+        fault: &store::Fault,
+        engine_project: &str,
+    ) -> Result<Paused, Fault> {
+        self.pausing(now, work, engine_project, Cause::Unsaved(fault))
+    }
+
+    fn pausing(
+        &mut self,
+        now: Time,
+        work: WorkNumber,
+        engine_project: &str,
+        cause: Cause<'_>,
+    ) -> Result<Paused, Fault> {
+        if let Some(fault) = &self.fault {
+            return Err(fault.clone());
+        }
+        let (room, gate) = (self.room(Some(work), false, now), self.gate_of(work));
+        let Some(held) = self.works.get_mut(&work) else {
+            return Ok(Paused::default());
+        };
+        let waits = &held.flow.waits;
+        match held.standing {
+            Standing::Going => {
+                let why = match cause {
+                    Cause::Refused(from, refused) => refused::refused_reason(waits, from, refused),
+                    Cause::Stray(todo, lacks) => Some(refused::stray_reason(waits, todo, lacks)),
+                    Cause::Unsaved(fault) => Some(refused::unsaved_reason(waits, &fault.to_string())),
+                };
+                let Some(why) = why else {
+                    return Ok(Paused::default());
+                };
+                let todos = match pause_in(self.store.as_mut(), held, self.policy.as_ref(), now, why, (room, gate)) {
+                    Ok(todos) => todos,
+                    Err(fault) => {
+                        let fault = Fault::Store(fault);
+                        self.stop(fault.clone(), true);
+                        return Err(fault);
+                    }
+                };
+                let todos = self.filled(now, todos)?;
+                Ok(Paused { todos, observed: false })
+            }
+            Standing::Ended(_) => {
+                let said = match cause {
+                    Cause::Refused(from, refused) => refused::observed(waits, work, from, refused),
+                    Cause::Stray(todo, lacks) => Some(refused::stray_observed(waits, work, todo, lacks)),
+                    Cause::Unsaved(fault) => Some(refused::unsaved_observed(waits, work, &fault.to_string())),
+                };
+                let Some((title, text)) = said else {
+                    return Ok(Paused::default());
+                };
+                let project = held.item.project.clone();
+                self.add_observed(now, work, project, (title, text), engine_project)?;
+                Ok(Paused {
+                    todos: Vec::new(),
+                    observed: true,
+                })
+            }
+            Standing::AtFault => Ok(Paused::default()),
+        }
+    }
+
+    /// Adds the observation of the engine's own project for this work, with this title and text, reported by the
+    /// project of the work's item. Where the store fails, the driver stops.
+    fn add_observed(
+        &mut self,
+        now: Time,
+        work: WorkNumber,
+        item_project: Option<String>,
+        (title, text): (String, String),
+        engine_project: &str,
+    ) -> Result<(), Fault> {
+        // An item kept before items had projects names none.
+        // default: no other project is known to have reported it, and the engine's own, which it is of, says no more
+        // than is known.
+        let reported_by = item_project.unwrap_or_else(|| engine_project.to_string());
+        let new = NewObservation {
+            text,
+            title: Some(title),
+            tags: Vec::new(),
+            project: engine_project.to_string(),
+            reported_by,
+            engine_work: Some(work),
+        };
+        match self.store.add_observation(&new, now) {
+            Ok(_) => Ok(()),
+            Err(fault) => {
+                let fault = Fault::Store(fault);
+                self.stop(fault.clone(), true);
+                Err(fault)
+            }
+        }
+    }
+
+    /// Adds, for each work whose records the engine refused as it started and holds at fault, the observation of the
+    /// engine's own project that says what was refused, which the owner's page cannot say of a work that was not
+    /// paused. Gives whether it added any. Each is added once: the engine reads the records again only as it starts.
+    pub fn note_unreadable(&mut self, now: Time, engine_project: &str) -> Result<bool, Fault> {
+        let unreadable = std::mem::take(&mut self.unreadable);
+        let noted = !unreadable.is_empty();
+        for (work, refused) in unreadable {
+            let Some(held) = self.works.get(&work) else {
+                continue;
+            };
+            let said = refused::held_observed(&held.flow.waits, work, &Source::Start, &refused);
+            let project = held.item.project.clone();
+            self.add_observed(now, work, project, said, engine_project)?;
+        }
+        Ok(noted)
     }
 
     /// What was to be done for the works and is not yet known as done, in the order of the works.
@@ -2703,7 +3310,7 @@ impl Driver {
         Some(view)
     }
 
-    /// What holds back the round the work would begin next: its own pause, the owner's pause of everything, or a slot;
+    /// What holds back the round the work would begin next: its own pause, the turn or a slot;
     /// none where nothing does, the work would begin no round, or there is no such work.
     /// This is the form for a reader of one work: what holds every work at once is worked out for it.
     pub fn held(&self, number: WorkNumber) -> Option<Holder> {
@@ -2731,8 +3338,8 @@ impl Driver {
     }
 
     /// What the work waits on the owner for now, as the one definition of it says ([`owner::waits`]), of its view and
-    /// what holds back its next round as the reader has them, with what holds every work at once: the pause of
-    /// everything, and the agents' wait where their command line cannot run. None where there is no such work.
+    /// what holds back its next round as the reader has them, with what holds every work at once: the agents' wait where
+    /// their command line cannot run. None where there is no such work.
     pub fn waits_on_owner_at(
         &self,
         number: WorkNumber,
@@ -2746,12 +3353,12 @@ impl Driver {
         owner::waits(&kept, &kept.work.records, &view.decision, held, at_once.shared())
     }
 
-    /// What the installation waits on the owner for as the pause of everything stands ([`owner::installation_waits`]),
+    /// What the installation waits on the owner for as the works paused in a batch stand ([`owner::installation_waits`]),
     /// said in the words beside the flows, which every flow reads alike: none where no flow is installed, since no work
     /// then waits to be let on.
     pub fn installation_waits(&self, at_once: &AtOnce) -> Vec<owner::InstallationWaiting> {
         match self.flows().next() {
-            Some(flow) => owner::installation_waits(at_once.everything, &flow.waits.owner),
+            Some(flow) => owner::installation_waits(at_once.together, &flow.waits.owner),
             None => Vec::new(),
         }
     }
@@ -2759,7 +3366,7 @@ impl Driver {
     /// What holds every work at once as it stands ([`AtOnce`]), worked out from every work's records.
     pub fn at_once(&self) -> AtOnce {
         AtOnce {
-            everything: self.paused,
+            together: self.paused_together(),
             stopping: self.stopping(),
             agents: self.outage(),
             host: self.host_outage(),
@@ -2776,13 +3383,8 @@ impl Driver {
         }
     }
 
-    /// The pause of everything, while it holds: when it began, and who set it.
-    pub fn everything_paused(&self) -> Option<EverythingPaused> {
-        self.paused
-    }
-
-    /// Every stretch the pause of everything held, in order, the one that holds now last.
-    pub fn everything_spans(&self) -> &[Span] {
+    /// Every stretch the retired pause of everything held, in order ([`Span`]).
+    pub fn retired_spans(&self) -> &[Span] {
         &self.spans
     }
 
@@ -2793,39 +3395,24 @@ impl Driver {
         outage::outside_spans(self.rounds())
     }
 
-    /// Each stretch another work of the work's project held the turn to check and merge, which what the work waited for
-    /// is read by: each as the work kept it as it ended, or as it is worked out.
-    fn turns_of_others(&self, work: WorkNumber) -> Vec<TurnSpan> {
+    /// Each stretch each work of the work's project, its own among them, held or wanted the turn to check and merge,
+    /// which what the work waited for is read by: each as the work kept it as it ended, or as it is worked out.
+    fn turns_of_project(&self, work: WorkNumber) -> Vec<(WorkNumber, Vec<TurnSpan>)> {
         let Some(project) = self.works.get(&work).map(|held| held.item.project.as_deref()) else {
             return Vec::new();
         };
         (self.works.values())
-            .filter(|held| held.head.number != work && held.item.project.as_deref() == project)
-            .flat_map(Held::turn_spans)
+            .filter(|held| held.item.project.as_deref() == project)
+            .map(|held| (held.head.number, held.turn_spans()))
             .collect()
     }
 
-    /// The stretches each work held the turn of its project, with the project's name, for a reader of many works, which
-    /// reads the others' stretches of each ([`Driver::turns_of_others`]) from them.
+    /// The stretches each work held or wanted the turn of its project, with the project's name, for a reader of many
+    /// works, which reads the stretches of the works of each work's project ([`Driver::turns_of_project`]) from them.
     pub fn turn_spans(&self) -> Vec<(Option<String>, WorkNumber, Vec<TurnSpan>)> {
         (self.works.values())
             .map(|held| (held.item.project.clone(), held.head.number, held.turn_spans()))
             .collect()
-    }
-
-    /// Whose turn it is to check and merge, where the work waits for it, and since when the work has stood at the cells
-    /// that take it without the turn: since it wanted it, or, of a work that holds it where another that holds it too
-    /// began first, as records kept before one work alone could hold it can say, since its hold began. None where it
-    /// waits for no turn, or it is the work's own.
-    pub fn turn_waited_at(&self, work: WorkNumber, at_once: &AtOnce) -> Option<(WorkNumber, Time)> {
-        let held = self.works.get(&work)?;
-        let whose = at_once
-            .turn_of(held.item.project.as_deref())
-            .filter(|whose| *whose != work)?;
-        let holding = (held.turned.spans.last())
-            .filter(|span| held.turned.holds && span.until.is_none())
-            .map(|span| span.from);
-        Some((whose, held.turned.wants.or(holding)?))
     }
 
     /// The items a pause waits for, as the pause keeps them, in the order of their numbers, each once: where it is made
@@ -2923,20 +3510,20 @@ impl Driver {
             .collect()
     }
 
-    /// The room the engine leaves a work: the pause of everything, as it stands; and, where `slot` says a slot
-    /// may be given at all, whether fewer are taken by the other works than there are.
-    /// And whether it is the work's turn to check and merge, which no work given is not asking for.
-    fn room(&self, work: Option<WorkNumber>, slot: bool) -> Room {
-        let project = work
-            .and_then(|work| self.works.get(&work))
-            .map(|held| held.item.project.as_deref());
+    /// The room the engine leaves a work: where `slot` says a slot may be given at all, whether fewer are taken by the
+    /// other works than there are.
+    /// And what keeps the work from the turn to check and merge, which no work given is not asking for. What the
+    /// work is given is decided on records that may be a thing ahead of how the work stands as the driver holds it,
+    /// the thing being taken at `now`: a work that stands neither holding nor wanting the turn is then one that this
+    /// thing brings to a cell that takes it, and wants it from `now`.
+    fn room(&self, work: Option<WorkNumber>, slot: bool, now: Time) -> Room {
+        let held = work.and_then(|work| self.works.get(&work));
         Room {
-            paused: self.paused.is_some(),
             slot: slot && self.taken(work) < self.slots,
-            turn: match (work, project) {
-                (Some(work), Some(project)) => self.turn_in(project).is_none_or(|turn| turn == work),
-                _ => true,
-            },
+            turn: held.and_then(|held| {
+                let whose = self.turn_in(held.item.project.as_deref());
+                turn::standing_of(whose, held.head.number, held.turned.now(), Some(now))
+            }),
         }
     }
 
@@ -2946,7 +3533,7 @@ impl Driver {
         turn::whose(
             (self.works.values())
                 .filter(|held| held.item.project.as_deref() == project)
-                .map(|held| (held.head.number, &held.turned)),
+                .map(|held| (held.head.number, held.turned.now())),
         )
     }
 
@@ -2962,27 +3549,29 @@ impl Driver {
     /// The room the engine leaves a work ([`Driver::room`], a slot given where one is free), as what holds every work
     /// at once says.
     pub fn room_at(&self, work: WorkNumber, at_once: &AtOnce) -> Room {
-        let project = self.works.get(&work).and_then(|held| held.item.project.as_deref());
+        let held = self.works.get(&work);
         Room {
-            paused: at_once.everything.is_some(),
             slot: taken_among(&at_once.taking, Some(work)) < self.slots,
-            turn: at_once.turn_of(project).is_none_or(|turn| turn == work),
+            turn: held.and_then(|held| {
+                let whose = at_once.turn_of(held.item.project.as_deref());
+                turn::standing_of(whose, work, held.turned.now(), None)
+            }),
         }
     }
 
     /// Gives the turn and the free slots away ([`Driver::give_away`]) after something that was kept, adding what is to be
     /// done to these todos; where that fails, the driver stops, what was asked having been kept, and the fault is given.
     fn filled(&mut self, now: Time, mut todos: Vec<Todo>) -> Result<Vec<Todo>, Fault> {
-        let fault = match self.give_away(now) {
+        match self.give_away(now) {
             Ok(given) => {
                 todos.extend(given);
-                return Ok(todos);
+                Ok(todos)
             }
-            Err(Halt::Store(fault)) => Fault::Store(fault),
-            Err(Halt::Refused(fault)) => fault,
-        };
-        self.stop(fault.clone(), true);
-        Err(fault)
+            Err(fault) => {
+                self.stop(fault.clone(), true);
+                Err(fault)
+            }
+        }
     }
 
     /// The free slots given away after what happened was kept ([`Driver::filled`]), as the driver's calls that take
@@ -2995,7 +3584,7 @@ impl Driver {
     /// Gives each project's turn to check and merge to the work whose turn it is, where it wants it and does not hold it
     /// yet, and then the free slots ([`Driver::fill`]), and gives what is to be done. The turn is given first, for a work
     /// that is given it may begin a round that takes a slot.
-    fn give_away(&mut self, now: Time) -> Result<Vec<Todo>, Halt<Fault>> {
+    fn give_away(&mut self, now: Time) -> Result<Vec<Todo>, Fault> {
         let mut todos = self.give_turns(now)?;
         todos.extend(self.fill(now)?);
         Ok(todos)
@@ -3005,7 +3594,7 @@ impl Driver {
     /// the engine leaves it, which begins its round if nothing else holds it back: one that wants the turn, and one that
     /// holds it where another that held it too began first. Each is looked at once, so that one that begins no round
     /// does not keep another from being looked at.
-    fn give_turns(&mut self, now: Time) -> Result<Vec<Todo>, Halt<Fault>> {
+    fn give_turns(&mut self, now: Time) -> Result<Vec<Todo>, Fault> {
         let mut todos = Vec::new();
         let mut looked = BTreeSet::new();
         loop {
@@ -3019,11 +3608,12 @@ impl Driver {
                 break;
             };
             looked.insert(number);
-            let (room, gate) = (self.room(Some(number), true), self.gate_of(number));
+            let (room, gate) = (self.room(Some(number), true, now), self.gate_of(number));
             let Some(held) = self.works.get_mut(&number) else {
                 break;
             };
-            match step(
+            let leave = (room, gate.clone());
+            let paused = match step(
                 self.store.as_mut(),
                 held,
                 self.policy.as_ref(),
@@ -3032,10 +3622,26 @@ impl Driver {
                 room,
                 gate,
             ) {
-                Ok((effects, _)) => todos.extend(effects.into_iter().map(|effect| held.todo(effect))),
-                Err(Halt::Store(fault)) => return Err(Halt::Store(fault)),
-                Err(Halt::Refused(refused)) => return Err(Halt::Refused(Fault::Refused { work: number, refused })),
-            }
+                Ok((effects, _)) => {
+                    todos.extend(effects.into_iter().map(|effect| held.todo(effect)));
+                    continue;
+                }
+                Err(Halt::Store(fault)) => return Err(Fault::Store(fault)),
+                // What the work refuses pauses it, and nothing else: the others are given their turn and slots.
+                Err(Halt::Refused(refused)) => pause_refused_in(
+                    self.store.as_mut(),
+                    held,
+                    self.policy.as_ref(),
+                    now,
+                    &Source::Slot,
+                    &refused,
+                    leave,
+                ),
+                Err(Halt::Unsaved(fault)) => {
+                    pause_unsaved_in(self.store.as_mut(), held, self.policy.as_ref(), now, &fault, leave)
+                }
+            };
+            todos.extend(paused.map_err(Fault::Store)?);
         }
         Ok(todos)
     }
@@ -3045,12 +3651,12 @@ impl Driver {
     /// them all the work whose round met the agents' wait first, where the wait lets one round go first. A work given
     /// a slot is looked at; each is looked at once, so that one that turns out to begin no round does not take the
     /// turn of the others.
-    fn fill(&mut self, now: Time) -> Result<Vec<Todo>, Halt<Fault>> {
+    fn fill(&mut self, now: Time) -> Result<Vec<Todo>, Fault> {
         let mut todos = Vec::new();
         let mut looked = BTreeSet::new();
         let first = first_turns(self.agents_wait().as_ref(), None);
         while self.taken(None) < self.slots {
-            let waiting = self.room(None, false);
+            let waiting = self.room(None, false, now);
             let next = (self.works.values())
                 .filter(|held| held.standing == Standing::Going && !looked.contains(&held.head.number))
                 .filter(|held| engine::held(&held.flow, &held.work, waiting) == Some(Holder::Slot))
@@ -3067,11 +3673,12 @@ impl Driver {
                 break;
             };
             looked.insert(number);
-            let (room, gate) = (self.room(Some(number), true), self.gate_of(number));
+            let (room, gate) = (self.room(Some(number), true, now), self.gate_of(number));
             let Some(held) = self.works.get_mut(&number) else {
                 break;
             };
-            match step(
+            let leave = (room, gate.clone());
+            let paused = match step(
                 self.store.as_mut(),
                 held,
                 self.policy.as_ref(),
@@ -3080,10 +3687,26 @@ impl Driver {
                 room,
                 gate,
             ) {
-                Ok((effects, _)) => todos.extend(effects.into_iter().map(|effect| held.todo(effect))),
-                Err(Halt::Store(fault)) => return Err(Halt::Store(fault)),
-                Err(Halt::Refused(refused)) => return Err(Halt::Refused(Fault::Refused { work: number, refused })),
-            }
+                Ok((effects, _)) => {
+                    todos.extend(effects.into_iter().map(|effect| held.todo(effect)));
+                    continue;
+                }
+                Err(Halt::Store(fault)) => return Err(Fault::Store(fault)),
+                // What the work refuses pauses it, and nothing else: the others are given their turn and slots.
+                Err(Halt::Refused(refused)) => pause_refused_in(
+                    self.store.as_mut(),
+                    held,
+                    self.policy.as_ref(),
+                    now,
+                    &Source::Slot,
+                    &refused,
+                    leave,
+                ),
+                Err(Halt::Unsaved(fault)) => {
+                    pause_unsaved_in(self.store.as_mut(), held, self.policy.as_ref(), now, &fault, leave)
+                }
+            };
+            todos.extend(paused.map_err(Fault::Store)?);
         }
         Ok(todos)
     }
@@ -3105,7 +3728,7 @@ impl Driver {
     fn block(&self, flow: &Compiled, depends_on: &[ItemNumber], work: &Work) -> Option<Event> {
         let (block, declared) =
             (flow.blocks.iter()).find(|(_, b)| b.writers.outside.as_deref() == Some(DEPENDENCIES))?;
-        let says = |name: &str| declared.writes.get(name).unwrap_or_default();
+        let says = |name: &str| declared.writes.must(name);
         let waited: Vec<String> = (self.waited_for(depends_on).into_iter())
             .map(|on| on.to_string())
             .collect();
@@ -3114,7 +3737,7 @@ impl Driver {
         } else {
             (
                 WAITING,
-                fill(says(WAITING), &[("items", &waited.join(says("between")))]),
+                fill(says(WAITING), &[("items", &waited.join(says(engine::BETWEEN)))]),
             )
         };
         let versions = decide::versions(&work.records);
@@ -3148,8 +3771,44 @@ impl Held {
         passed: Vec<Arc<flow::Outline>>,
         work: Work,
         policy: Option<&Policy>,
+    ) -> Result<Held, Refused> {
+        let mut held = Held::bare(head, item, flow, on, passed, work);
+        held.update(policy)?;
+        Ok(held)
+    }
+
+    /// The work held as the engine starts: where its records are refused as it is held, it is held at fault, none of its
+    /// rounds being given, and what was refused is given beside it.
+    fn opened(
+        head: WorkHead,
+        item: Item,
+        flow: Arc<Compiled>,
+        on: On,
+        passed: Vec<Arc<flow::Outline>>,
+        work: Work,
+        policy: Option<&Policy>,
+    ) -> (Held, Option<Refused>) {
+        let mut held = Held::bare(head, item, flow, on, passed, work);
+        match held.update(policy) {
+            Ok(()) => (held, None),
+            Err(refused) => {
+                let kept = held.work.clone();
+                held.hold_at_fault(kept, policy);
+                (held, Some(refused))
+            }
+        }
+    }
+
+    /// The work as it is kept, with nothing worked out of it yet.
+    fn bare(
+        head: WorkHead,
+        item: Item,
+        flow: Arc<Compiled>,
+        on: On,
+        passed: Vec<Arc<flow::Outline>>,
+        work: Work,
     ) -> Held {
-        let mut held = Held {
+        Held {
             head,
             item,
             flow,
@@ -3163,19 +3822,20 @@ impl Held {
             warm: Vec::new(),
             part: judged::Part::default(),
             revision: 0,
-        };
-        held.update(policy);
-        held
+        }
     }
 
     /// The work as the store keeps it, held at fault by the driver: nothing more is decided of it, so it no longer holds
     /// the turn of its project and wants none, and the works that wait for the turn go on. Its rounds are read as the
-    /// store keeps them.
+    /// store keeps them, and none where its records do not give them: what cannot be decided of the work is why it is
+    /// held, and holding it fails never.
     fn hold_at_fault(&mut self, kept: Work, policy: Option<&Policy>) {
         self.work = kept;
         self.standing = Standing::AtFault;
         self.turned.clear();
-        self.rounds = outage::Rounds::of(self.head.number, self.on.outline(), &self.work);
+        // default: what holds the work at fault is that its records cannot be decided; where they give no rounds either,
+        // it has none to wait on, and holding the work must not fail.
+        self.rounds = outage::Rounds::of(self.head.number, self.on.outline(), &self.work).unwrap_or_default();
         self.warm.clear();
         self.part = self.part_of(model_of(policy));
         self.revision = next_revision();
@@ -3197,13 +3857,13 @@ impl Held {
     /// Works out again how the work stands, its rounds that are history, its rounds as the waits every work shares
     /// read them, the sessions it keeps warm and what it adds to the judgments of its flow, as it grew, and gives it a
     /// new revision: how it stands by its end alone where no flow decides it now.
-    fn update(&mut self, policy: Option<&Policy>) {
+    fn update(&mut self, policy: Option<&Policy>) -> Result<(), Refused> {
         self.standing = match self.on.end() {
             Some(end) => Standing::Ended(end),
             None => standing_of(&self.flow, &self.work),
         };
         self.samples = samples_of(&self.flow, &self.on, &self.work, model_of(policy));
-        self.rounds = outage::Rounds::of(self.head.number, self.on.outline(), &self.work);
+        self.rounds = outage::Rounds::of(self.head.number, self.on.outline(), &self.work)?;
         if self.on.installed() {
             self.turned
                 .update(&self.flow.flow, &self.work, self.standing == Standing::Going);
@@ -3213,6 +3873,7 @@ impl Held {
         self.warm_again(policy);
         self.part = self.part_of(model_of(policy));
         self.revision = next_revision();
+        Ok(())
     }
 
     /// Works out again the sessions the work keeps warm as its records, its item and the policy say: none of a work
@@ -3253,14 +3914,16 @@ impl Held {
             && (self.work.kept_time.last()).is_none_or(|kept| r.reopens.iter().any(|reopen| *reopen > kept.at))
     }
 
-    /// Each stretch the work held the turn of its project, in order: as it kept them as it ended, where it has kept its
-    /// time since it was last reopened, none where it kept none, so that a work that ended before they were kept is read
-    /// as one that never held it; else as they are worked out.
+    /// Each stretch the work held or wanted the turn of its project, in order: as it kept them as it ended, where it has
+    /// kept its time since it was last reopened, none where it kept none, so that a work that ended before they were kept
+    /// is read as one that never held it; else as they are worked out.
     fn turn_spans(&self) -> Vec<TurnSpan> {
         let work = &self.work;
         let kept = (work.kept_time.last()).filter(|kept| !work.records.reopens.iter().any(|reopen| *reopen > kept.at));
         match kept {
-            Some(kept) => kept.turn.clone().unwrap_or_default(),
+            // default: a work whose kept time holds no turn stretches is read as never having held the turn, documented
+            // for records kept before they were kept.
+            Some(kept) => turn::in_order(kept.turn.clone().unwrap_or_default()),
             None => self.turned.spans.clone(),
         }
     }
@@ -3302,6 +3965,10 @@ impl Held {
 /// of the wait every work shares, with what follows from it for the sessions of its lines, and keeps what the loop
 /// added before giving back what is to be done, with whether the work changed as the driver holds it: it grew, or is
 /// held at fault.
+///
+/// Where the loop refuses what happened, or the store does not take the work as it is held, the work in memory is the
+/// work as the store keeps it: whatever was done to it for this, a first event taken before a later one that was
+/// refused among them, is let go. A refusal that left the work as it was reads nothing of the store.
 fn step(
     store: &mut dyn Storage,
     held: &mut Held,
@@ -3315,18 +3982,31 @@ fn step(
     // A work that ended on a version not installed, or on none kept, takes what no flow decides, by its end alone.
     if let Some(end) = held.on.end() {
         let let_go = &held.flow.waits.paused.let_go;
-        let effects = engine::handle_ended(end, let_go, &mut held.work, now, event).map_err(Halt::Refused)?;
+        let effects = match engine::handle_ended(end, let_go, &mut held.work, now, event) {
+            Ok(effects) => effects,
+            Err(refused) => {
+                if held.work.tick() != before {
+                    reload(store, held, policy)?;
+                }
+                return Err(Halt::Refused(refused));
+            }
+        };
         let grew = held.work.tick() != before;
         if grew {
-            store.save(held.head.number, &held.work).map_err(Halt::Store)?;
-            held.update(policy);
+            keep(store, held, policy)?;
         }
         return Ok((effects, grew));
     }
-    let (number, item) = (held.head.number, &held.item);
+    let (number, item, on) = (held.head.number, &held.item, &held.on);
+    // The run whose round this event ends, whether it came back or failed.
+    let ended = match &event {
+        Event::Returned { run, .. } | Event::Failed { run, .. } => Some(*run),
+        _ => None,
+    };
     let then = |flow: &Compiled, work: &Work| {
         let mut events = sessions::follow(flow, number, work, item, policy);
         events.extend(start(flow, work));
+        events.extend(ended.and_then(|run| paused_by_a_miss(flow, work, on, policy, run)));
         events
     };
     let effects = match handle_then(&held.flow, &mut held.work, now, event, room, gate, &then) {
@@ -3339,14 +4019,155 @@ fn step(
             held.hold_at_fault(kept, policy);
             return Ok((Vec::new(), true));
         }
-        Err(refused) => return Err(Halt::Refused(refused)),
+        Err(refused) => {
+            if held.work.tick() != before {
+                reload(store, held, policy)?;
+            }
+            return Err(Halt::Refused(refused));
+        }
     };
     let grew = held.work.tick() != before;
     if grew {
-        store.save(held.head.number, &held.work).map_err(Halt::Store)?;
-        held.update(policy);
+        keep(store, held, policy)?;
     }
     Ok((effects, grew))
+}
+
+/// Brings the work in memory to the work as the store keeps it, what was done to it since being let go.
+fn reload(store: &mut dyn Storage, held: &mut Held, policy: Option<&Policy>) -> Result<(), Halt> {
+    let mut kept = store.load(held.head.number).map_err(Halt::Store)?;
+    kept.read_through(&held.work.readings);
+    held.work = kept;
+    held.update(policy).map_err(Halt::Refused)?;
+    Ok(())
+}
+
+/// Keeps the work as the driver holds it, which has grown. Where the store does not take it, because it differs from the
+/// rows the store keeps or has a value that cannot be written, nothing of it was saved and the store is sound: the work
+/// in memory is brought to the work as the store keeps it. Any other failure of the store leaves the work ahead of it.
+fn keep(store: &mut dyn Storage, held: &mut Held, policy: Option<&Policy>) -> Result<(), Halt> {
+    match store.save(held.head.number, &held.work) {
+        Ok(()) => {
+            held.update(policy).map_err(Halt::Refused)?;
+            Ok(())
+        }
+        Err(fault @ (store::Fault::Diverged { .. } | store::Fault::Value { .. })) => {
+            reload(store, held, policy)?;
+            Err(Halt::Unsaved(fault))
+        }
+        Err(fault) => Err(Halt::Store(fault)),
+    }
+}
+
+/// Pauses the work as the engine, for this reason, where it is going and no pause holds it: the pause is kept as any
+/// event is, and gives what is to be done. Where the pause itself is refused or not taken, the work is held at fault as
+/// the store keeps it, so that nothing more is decided of it and the others go on. Fails only where the store fails.
+fn pause_in(
+    store: &mut dyn Storage,
+    held: &mut Held,
+    policy: Option<&Policy>,
+    now: Time,
+    why: String,
+    (room, gate): (Room, Hold),
+) -> Result<Vec<Todo>, store::Fault> {
+    if held.standing != Standing::Going || decide::paused(&held.work.records) {
+        return Ok(Vec::new());
+    }
+    let paused = Event::Paused {
+        by: Pauser::Engine,
+        why: Some(why),
+        waits_for: Vec::new(),
+        batch: None,
+    };
+    match step(store, held, policy, now, paused, room, gate) {
+        Ok((effects, _)) => Ok(effects.into_iter().map(|effect| held.todo(effect)).collect()),
+        Err(Halt::Refused(_) | Halt::Unsaved(_)) => {
+            let mut kept = store.load(held.head.number)?;
+            kept.read_through(&held.work.readings);
+            held.hold_at_fault(kept, policy);
+            Ok(Vec::new())
+        }
+        Err(Halt::Store(fault)) => Err(fault),
+    }
+}
+
+/// Pauses the work that refused what happened to it, from where it came ([`Source`]) and why it was refused, as
+/// [`pause_in`] does. A refusal that is none, a decision that goes round without end, was held at fault by the step.
+fn pause_refused_in(
+    store: &mut dyn Storage,
+    held: &mut Held,
+    policy: Option<&Policy>,
+    now: Time,
+    from: &Source,
+    refused: &Refused,
+    leave: (Room, Hold),
+) -> Result<Vec<Todo>, store::Fault> {
+    match refused::refused_reason(&held.flow.waits, from, refused) {
+        Some(why) => pause_in(store, held, policy, now, why, leave),
+        None => Ok(Vec::new()),
+    }
+}
+
+/// Pauses the work whose save the store did not take, with the reason the store gave, as [`pause_in`] does.
+fn pause_unsaved_in(
+    store: &mut dyn Storage,
+    held: &mut Held,
+    policy: Option<&Policy>,
+    now: Time,
+    fault: &store::Fault,
+    leave: (Room, Hold),
+) -> Result<Vec<Todo>, store::Fault> {
+    let why = refused::unsaved_reason(&held.flow.waits, &fault.to_string());
+    pause_in(store, held, policy, now, why, leave)
+}
+
+/// The engine's pause of the work as the round of this run that has just ended is found to have missed its session's
+/// prompt cache for a cause the agents' program does not make by design: a fault of wf-agents, or of a cause the
+/// records do not say ([`cache::unexplained`]). It says how many tokens the round's first call read of how many its
+/// session held, in the words beside the flows. Where the engine paused the work already as the round ended, as for
+/// its spend or for its failure, that reason comes first and this is joined to it, so that neither hides the other.
+/// Judged as the round ends alone: no other thing that happens to the work pauses it for a miss in its records. None
+/// where the agents' program keeps no prompt cache, which has no miss.
+fn paused_by_a_miss(
+    flow: &Compiled,
+    work: &Work,
+    on: &On,
+    policy: Option<&Policy>,
+    run: decide::RunId,
+) -> Option<Event> {
+    let life = policy?.warm.as_ref()?.life_ms;
+    let line_of = |cell: &CellId| -> Option<String> {
+        let outline = on.outline()?;
+        outline.cell(cell).and_then(|c| c.line.clone())
+    };
+    let miss = cache::unexplained(&line_of, work, life, run)?;
+    let words = &flow.waits.paused;
+    let text = if miss.fault() {
+        &words.cache_miss_fault
+    } else {
+        &words.cache_miss_unknown
+    };
+    let said = fill(
+        text,
+        &[("read", &miss.read.to_string()), ("held", &miss.held.to_string())],
+    );
+    let began = (work.records.rounds.iter())
+        .filter(|round| round.run == run)
+        .map(|round| round.at)
+        .max()?;
+    let earlier = decide::pause(&work.records)
+        .filter(|pause| pause.by == Pauser::Engine && pause.batch.is_none() && pause.at > began)
+        .and_then(|pause| pause.why.as_deref());
+    let why = match earlier {
+        Some(earlier) => format!("{earlier}{}{said}", words.between),
+        None => said,
+    };
+    Some(Event::Paused {
+        by: Pauser::Engine,
+        why: Some(why),
+        waits_for: Vec::new(),
+        batch: None,
+    })
 }
 
 /// Whether the work, going and not paused, has an agent's cell whose round runs on the model, as the policy says.
@@ -3377,7 +4198,7 @@ fn start(flow: &Compiled, work: &Work) -> Option<Event> {
     (started && fresh).then(|| Event::Wrote {
         block: block.clone(),
         by: Outsider::Outside,
-        content: declared.writes.get("text").unwrap_or_default().to_string(),
+        content: declared.writes.must(engine::TEXT).to_string(),
         matters: true,
         value: None,
     })
@@ -3595,7 +4416,7 @@ mod tests {
         let returned = Event::Returned {
             run,
             came: engine::Came::hands_in(vec![handed]),
-            spent: engine::Spent::default(),
+            spent: engine::Spent::NOTHING,
         };
         (driver.happened(*now, work, returned)).expect("the return is taken");
     }
@@ -3721,6 +4542,150 @@ mod tests {
         );
     }
 
+    /// A writer that waits for the items its item depends on, and a merge.
+    fn waiting() -> Compiled {
+        let text = r#"
+            name = "waiting"
+            order = ["write", "merge"]
+            [limits]
+            runs = 2
+            returns = 2
+            calls = 3
+            [lines.main]
+            [blocks.request]
+            people = true
+            [blocks.deps]
+            values = ["waiting", "merged"]
+            outside = "dependencies"
+            writes = { merged = "They merged.", waiting = "Waits for {items}.", between = ", " }
+            [blocks.text]
+            [blocks.merged]
+            shown = true
+        "#;
+        let write = "title = \"Write\"\nkind = \"agent\"\neffort = \"high\"\nline = \"main\"\ntask = \"Write.\"\n\
+                     requires = { deps = \"merged\" }\nwatches = [\"request\"]\noutputs = [\"text\"]\n\
+                     [kinds]\nrequest = \"last_and_latest\"\n";
+        let merge =
+            "title = \"Merge\"\nkind = \"engine\"\nact = \"merge\"\nwatches = [\"text\"]\noutputs = [\"merged\"]\n";
+        let source = Source {
+            flow: text.to_string(),
+            cells: [("write", write), ("merge", merge)]
+                .iter()
+                .map(|(id, text)| (id.to_string(), text.to_string()))
+                .collect(),
+            files: [(
+                flow::waits_file(),
+                include_str!("../../../flow/agents/waits.toml").to_string(),
+            )]
+            .into(),
+            ..Source::default()
+        };
+        let has = Has {
+            sources: [DEPENDENCIES.to_string()].into(),
+            acts: ["merge".to_string()].into(),
+            ..Has::default()
+        };
+        compile(&source, &has).expect("the definition compiles")
+    }
+
+    // A read of what needs the planner decides how a work stands only where the work changed since the read before it,
+    // and at a moment only once, and works out since when each work has stood so once, however many ways lead to it from
+    // the works that wait for it. Here works wait for one the owner has not let on and that has stood paused through
+    // many moments: two on each rung of a ladder, each for both of the rung below, so that every rung doubles the ways
+    // down from the top. Fails where a read decides again a work nothing happened to, or all the moments of one
+    // something did, or reads a work once for each way to it.
+    #[test]
+    fn a_read_of_what_needs_the_planner_decides_only_what_changed_and_each_work_once() {
+        const RUNGS: usize = 8;
+        let dir = tempfile::tempdir().expect("a directory for the store");
+        let store = Store::open(dir.path().join("store.db")).expect("the store opens");
+        let mut now = Time(1_800_000_000_000);
+        let (mut driver, _) =
+            Driver::open(Box::new(store), vec![waiting()], 10, None, None, now).expect("the driver opens");
+        let add = |driver: &mut Driver, now: &mut Time, depends_on: Vec<ItemNumber>| -> (ItemNumber, WorkNumber) {
+            now.0 += 1_000;
+            let new = NewItem {
+                title: "Work".to_string(),
+                level: "1".to_string(),
+                project: "small".to_string(),
+                depends_on,
+                tags: Vec::new(),
+                continues: None,
+                flow: "waiting".to_string(),
+                writes: Vec::new(),
+                why: None,
+                waits_for: Vec::new(),
+                follow: false,
+            };
+            let (item, work, _, _) = driver.add(*now, new).expect("the item is added");
+            (item, work)
+        };
+        let asks = |driver: &mut Driver, now: &mut Time, work: WorkNumber| {
+            now.0 += 1_000;
+            let wrote = Event::Wrote {
+                block: "request".into(),
+                by: Outsider::Person,
+                content: format!("Asked at {}.", now.0),
+                matters: true,
+                value: None,
+            };
+            driver.happened(*now, work, wrote).expect("the write is taken");
+        };
+        let (foot, paused) = add(&mut driver, &mut now, Vec::new());
+        for _ in 0..20 {
+            asks(&mut driver, &mut now, paused);
+        }
+        let mut below = vec![foot];
+        let mut rungs = Vec::new();
+        for _ in 0..RUNGS {
+            let pair: Vec<(ItemNumber, WorkNumber)> =
+                (0..2).map(|_| add(&mut driver, &mut now, below.clone())).collect();
+            below = pair.iter().map(|(item, _)| *item).collect();
+            rungs.extend(pair.into_iter().map(|(_, work)| work));
+        }
+        for work in &rungs {
+            now.0 += 1_000;
+            driver.happened(now, *work, Event::Resumed).expect("it is let on");
+        }
+        let decided = || attention::DECIDED.with(|decided| decided.replace(0));
+        let since = || attention::SINCE.with(|since| since.replace(0));
+        // A read, with how many standings it decided and for how many works it worked out since when they stood so.
+        let read = |driver: &Driver| {
+            decided();
+            since();
+            let lines = driver.attention().expect("the driver answers");
+            let cost = (decided(), since());
+            assert_eq!(lines, driver.attention_afresh().expect("the driver answers"));
+            (lines, cost)
+        };
+        let works = 2 * RUNGS + 1;
+        let moments: usize = driver.works().map(|kept| kept.work.moments.len()).sum();
+        let (first, (decisions, read_since)) = read(&driver);
+        assert_eq!(first.len(), 2 * RUNGS, "every work of the ladder is idle: {first:?}");
+        assert!(
+            decisions <= works + moments,
+            "{decisions} standings decided for {works} works of {moments} moments"
+        );
+        assert_eq!(read_since, works, "each work was read once");
+        let (again, (decisions, _)) = read(&driver);
+        assert_eq!(again, first);
+        assert_eq!(decisions, 0, "nothing happened since the first read");
+        // The work at the foot is written to three times and stands as it did: it is decided as it stands, and at the
+        // two moments that came between the reads, and no other work is.
+        for _ in 0..3 {
+            asks(&mut driver, &mut now, paused);
+        }
+        let (written, (decisions, _)) = read(&driver);
+        assert_eq!(written, first);
+        assert_eq!(decisions, 3, "the one work that changed, and only what came since");
+        // The owner lets it on, and it goes on: no work is idle.
+        now.0 += 1_000;
+        driver.happened(now, paused, Event::Resumed).expect("it is let on");
+        let (let_on, (decisions, _)) = read(&driver);
+        assert_eq!(let_on, Vec::new());
+        assert_eq!(decisions, 1, "the one work that changed");
+    }
+
     // The merged checks of a project are those of the works the engine merged: a work whose item was ended as merged
     // outside the engine adds none, though the CI read its test before. Fails where such a work is counted among them.
     #[test]
@@ -3749,7 +4714,7 @@ mod tests {
         let returned = Event::Returned {
             run,
             came: engine::Came::default(),
-            spent: engine::Spent::default(),
+            spent: engine::Spent::NOTHING,
         };
         (driver.happened(now, work, returned)).expect("the return is taken");
         assert_eq!(

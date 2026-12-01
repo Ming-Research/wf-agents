@@ -14,8 +14,7 @@
 //! - [`questions`]: the questions put to the owner and the answers, as they stand.
 //! - [`walk`]: the decision: which cell runs, which run goes on.
 //! - [`run`]: what a run that goes on does next.
-//! - [`room`]: what the engine as a whole leaves a work room for: the owner's pause of everything, the slots, and the
-//!   turn of a project.
+//! - [`room`]: what the engine as a whole leaves a work room for: the slots and the turn of a project.
 //! - [`view`](mod@view): a work as it is now, for whoever shows it.
 
 pub mod flow;
@@ -34,9 +33,9 @@ pub use records::{
     LetGo, Obstacle, OutsideMerge, Outsider, Pause, Pauser, PutIn, Questioned, RecordFault, Records, Retry, Returned,
     Round, RunId, Seq, Started, Who, Write, Written, holds_nothing,
 };
-pub use room::{Holder, Room, begun, comes_to_turn, keeps_turn, taking_slot};
+pub use room::{Holder, Room, TurnWait, begun, comes_to_turn, keeps_turn, taking_slot};
 pub use view::{CellView, InputView, OpenRun, VersionView, View, Writer, ruled_versions, versions, view, view_in};
 pub use walk::{
     Abandoning, Decision, End, Judge, Maker, Stalling, Unrun, Waited, applies, decide, decide_in, ended, ended_at,
-    hold, hold_in, judges, keeping, new_to, owed, pause, paused, reached, skipped, stuck_blocks, told,
+    hold, hold_in, judges, keeping, lettings_on, new_to, owed, pause, paused, reached, skipped, stuck_blocks, told,
 };

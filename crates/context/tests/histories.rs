@@ -40,6 +40,9 @@
 //! rounds of one session, what random steps reach too seldom; each says where the work stands if it does not come to
 //! the round it is for.
 
+#[macro_use]
+extern crate test_support;
+
 mod support;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -494,6 +497,14 @@ impl History {
         text
     }
 
+    /// Whether the work has merged, which takes no block a person writes.
+    fn merged(&self) -> bool {
+        matches!(
+            decide(&self.sim.flow.flow, &self.sim.work.records),
+            Decision::Ended(decide::End::Merged | decide::End::MergedOutside)
+        )
+    }
+
     /// Whether the work has ended.
     fn ended(&self) -> bool {
         matches!(decide(&self.sim.flow.flow, &self.sim.work.records), Decision::Ended(_))
@@ -559,6 +570,10 @@ impl History {
         } else {
             Outsider::Outside
         };
+        // A person's block written to a work that merged is refused: no cell reads it.
+        if by == Outsider::Person && self.merged() {
+            return;
+        }
         match declared.values.clone() {
             Some(values) => {
                 let value = &values[self.rng.below(values.len())];
@@ -575,6 +590,9 @@ impl History {
             true => Outsider::Person,
             false => Outsider::Outside,
         };
+        if by == Outsider::Person && self.merged() {
+            return;
+        }
         self.sim.wrote(block, value, Some(value), by);
     }
 
@@ -729,8 +747,17 @@ impl History {
             .collect();
         sent_back.dedup();
         let sent_back = sent_back.join(" | ");
+        // What the engine has to be done for the work, and the runs it abandoned: a round that never comes is one the
+        // work stands at while a run is being stopped, or one it never gave.
+        let short = |text: String| text.chars().take(100).collect::<String>();
+        let pending: Vec<String> = (engine::pending(&self.sim.flow, &self.sim.work).iter())
+            .map(|effect| short(format!("{effect:?}")))
+            .collect();
+        let abandoned: Vec<String> = (self.sim.work.records.abandoned.iter())
+            .map(|a| short(format!("{a:?}")))
+            .collect();
         Err(format!(
-            "no round of {cell} came: the work stands at {:.300}; the last return sent back was sent back for {sent_back:.400}; the last rounds carried: {:?}",
+            "no round of {cell} came: the work stands at {:.300}; the last return sent back was sent back for {sent_back:.400}; the last rounds carried: {:?}; to be done: {pending:?}; abandoned: {abandoned:?}",
             format!("{:?}", decide(&self.sim.flow.flow, &self.sim.work.records)),
             self.trace.iter().rev().take(4).collect::<Vec<_>>()
         ))
@@ -751,6 +778,17 @@ impl History {
             }
         }
         false
+    }
+
+    /// Carries the rounds of the engine's own cells that the work gives, until the round next is an agent's or there is
+    /// none.
+    fn carry_acts(&mut self, reached: &mut Reached) {
+        while let Some(round) = self.sim.round() {
+            if self.sim.cell(&round).line.is_some() {
+                return;
+            }
+            self.carry(&round, reached);
+        }
     }
 
     /// Carries the round of this cell that comes next.
@@ -1075,7 +1113,7 @@ impl History {
                 let content = value.clone().unwrap_or_else(|| self.content(block.as_str()));
                 let matters = match listed {
                     Some(matters) => matters || value.is_some(),
-                    None => self.matters(&block, value.as_deref()),
+                    None => self.matters(place, &block, value.as_deref()),
                 };
                 writes.push(Handed {
                     block,
@@ -1098,7 +1136,7 @@ impl History {
                     let percent = self.prefer.get(block.as_str()).copied().unwrap_or(self.writes);
                     if !writes.iter().any(|w| w.block == *block) && self.rng.chance(percent) {
                         let content = self.content(block.as_str());
-                        let matters = self.matters(block, None);
+                        let matters = self.matters(place, block, None);
                         writes.push(Handed {
                             block: block.clone(),
                             content,
@@ -1169,10 +1207,10 @@ impl History {
         came
     }
 
-    /// Whether a block a return hands in changes its meaning: a block that is no choice, written before, is handed in
-    /// as changing nothing in meaning as often as the history says, and the datum the run is steered at, where the
-    /// history says so, as often as not, a first version included, which says nothing and is new to no cell.
-    fn matters(&mut self, block: &BlockId, value: Option<&str>) -> bool {
+    /// Whether a block a return hands in changes its meaning: a block that is no choice, written before, and that the
+    /// cell at this place writes in no dialogue, is handed in as changing nothing in meaning as often as the history
+    /// says.
+    fn matters(&mut self, place: usize, block: &BlockId, value: Option<&str>) -> bool {
         if value.is_some() {
             return true;
         }
@@ -1182,7 +1220,11 @@ impl History {
         let written = decide::versions(&self.sim.work.records)
             .get(block)
             .is_some_and(|versions| !versions.is_empty());
-        !(written && self.rng.chance(self.unmatters))
+        let unmatters = written && self.rng.chance(self.unmatters);
+        // What a cell writes in a dialogue is never handed in as changing nothing: the return would be sent back.
+        let cell = &self.sim.flow.flow.cells()[place];
+        let in_dialogue = cell.dialogues.contains_key(block) || cell.judges.contains_key(block);
+        !unmatters || in_dialogue
     }
 
     /// A question of the cell's own in one return of twelve, where its cell takes the owner's answers: it waits for the
@@ -1208,7 +1250,6 @@ impl History {
             ask: format!("Which way for {name}?"),
             name,
             waits,
-            tree: None,
             recommends: Some(1),
             options: vec![
                 way("the short way", "less to read"),
@@ -1525,7 +1566,11 @@ impl History {
                 Stands::Unread => {
                     let sent = sent.expect("the tree the session has read none of");
                     let text = as_written(&sent.pieces);
-                    assert!(text.contains("this session has read none of it"), "{text}");
+                    assert!(
+                        text.contains("this session has read none of it"),
+                        "{}",
+                        test_support::cut(&text, 2_000)
+                    );
                     reached.unread += 1;
                 }
             }
@@ -1976,6 +2021,10 @@ fn the_check_failing_twice(reached: &mut Reached, mut history: History) -> Resul
         .says
         .insert("M1".to_string(), vec![Say::with(&["checked"], &["check"])]);
     history.put("head");
+    // The engine's own cells that the new head runs are carried before the owner speaks: a round of an act that is
+    // under way when the owner turns to the implementation before it cannot be told to hand in what it has, so it is
+    // stopped, and what stops it is for the carrier to end.
+    history.carry_acts(reached);
     history.say_to("I1");
     history.says.insert("I1".to_string(), answered());
     history.carry_next(reached, "I1")

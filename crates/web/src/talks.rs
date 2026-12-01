@@ -30,10 +30,8 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json, Response};
 use axum::routing::get;
-use driver::Failed;
-use engine::Refused;
 use serde::{Deserialize, Serialize};
-use service::{Act, Handle, Refusal};
+use service::{Act, Handle};
 use store::{ItemNumber, TalkListed, TalkStanding, Who};
 
 use crate::fail;
@@ -395,14 +393,6 @@ async fn say(State(inner): State<Inner>, path: Result<Path<String>, PathRejectio
         Ok(_) => fail(
             StatusCode::INTERNAL_SERVER_ERROR,
             format!("The engine took the message and gave it no number in the talk of item {item}."),
-        ),
-        Err(Refusal::Failed(Failed::Refused(Refused::SaysNothing))) => fail(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "A message says something: give it words.".to_string(),
-        ),
-        Err(Refusal::Failed(Failed::Refused(Refused::ReadTooFar { after, latest }))) => fail(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            format!("The message says it read up to message {after}, and the talk of item {item} holds {latest}."),
         ),
         Err(refusal) => refused(&refusal),
     }

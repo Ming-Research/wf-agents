@@ -37,7 +37,7 @@
 // - `POST /api/v1/works/{work}/acts`: what the owner does to a work (`Act`); answers with no content, words said with
 //   the cell the engine gave them to (`Said`), a cancel that left an item with more open children than the warning
 //   with what it says of each as `warnings`, or with why it was refused (`Refusal`) and a status of 4xx.
-// - `GET  /api/v1/engine`: the engine as a whole, its slots and the pause of everything (`Engine`).
+// - `GET  /api/v1/engine`: the engine as a whole, its slots and the works paused together (`Engine`).
 // - `POST /api/v1/engine/acts`: what the owner does to the engine as a whole (`EngineAct`); answers as an act on a work.
 // - `GET  /api/v1/changes`: a stream of server-sent events, one each time something happened (`Changed`), on which a
 //   page reads again what it shows.
@@ -50,6 +50,21 @@ export type Person = 'owner';
 
 /// Who paused a work: the owner, or the engine itself, as when a round failed or the work spent more than it may.
 export type Pauser = 'owner' | 'engine';
+
+/// Which state a work is in, as the engine works it out once (`State` of the engine): the page and the engine's command
+/// line each say it in their own words.
+export type StateOf =
+  | 'owner'
+  | 'running'
+  | 'calling'
+  | 'items'
+  | 'waiting'
+  | 'paused'
+  | 'notStarted'
+  | 'halted'
+  | 'broken'
+  | 'merged'
+  | 'cancelled';
 
 /// The limit a run reached.
 export type Limit = { of: 'returns'; sentBack: number } | { of: 'calls'; made: number };
@@ -210,9 +225,6 @@ export type Now =
   /// It is paused, and what it would do next is begin a round: by the owner, who gives no reason, or by the engine
   /// for this one. `ran` is whether a round of it has begun: a work that is paused and has not is not started.
   | { kind: 'paused'; at: string; by: Pauser; ran: boolean; why: string | null }
-  /// The pause of everything holds it back, and what it would do next is begin a round; its own pause does not. `by` is
-  /// who set it: the owner, or the engine as it started again with works going on. `ran` is as it is of a pause.
-  | { kind: 'everything'; at: string; by: Pauser; ran: boolean }
   /// It waits at this cell, for each of these.
   | { kind: 'waits'; at: string; on: Waited[] }
   /// It is about to do something at this cell; a work is never left so between two things that happen to it.
@@ -291,10 +303,13 @@ export type Fresh = 'none' | 'new' | 'changed';
 
 /// One area of what is new to the owner in an item.
 export type Region =
-  /// A section of the item's card, by its block, that has a new version.
-  | { kind: 'section'; block: string }
-  /// A cell's reply to the owner: a version of its words block, by the place of the entry that wrote it.
-  | { kind: 'reply'; block: string; at: number }
+  /// A section of the item's card, by its block, that has a new version. `read` is the place of the entry that wrote
+  /// the version of the block the engine counts as read, which the section is compared with; none where nothing is
+  /// read or the block had nothing then.
+  | { kind: 'section'; block: string; read: number | null }
+  /// A cell's reply to the owner: a version of its words block, by the place of the entry that wrote it (`at`) and by its
+  /// number among the block's versions (`version`).
+  | { kind: 'reply'; block: string; at: number; version: number }
   /// A message the architect said in the item's talk, an answer or a question alike, by its number in the talk.
   | { kind: 'talk'; n: number };
 
@@ -309,7 +324,14 @@ export interface Summary {
   added: number;
   /// Who paused it, where it is paused: only a note to a cell is answered; a round under way goes on.
   paused: Pauser | null;
+  /// The batch its pause was written in, where it was one of the pauses of a press of Pause all or of the engine's pause
+  /// as it started again with works going on; absent where it was paused by itself. Whoever pressed it, the work is let
+  /// on with its own switch.
+  batch?: number | null;
   now: Now;
+  /// Which state the work is in, worked out once by the engine from `now`, `waits` and `cells`: the page and the
+  /// engine's command line both read it and say it in their own words.
+  state: StateOf;
   /// The engine could not read the records the rest of this summary is made from: its cells, what it spent, its time
   /// and how many of its questions may be answered ahead are not worked out and hold nothing; what it waits on the
   /// owner for is what its view says. Absent from every summary that was read, whose `now` may still be broken.
@@ -328,7 +350,7 @@ export interface Summary {
   /// Where its time went, from the owner's first letting it on, or its first round's begin where that was first, to the
   /// end of its last round or tool's call, cut into equal cells, one character each: `m` an agent's rounds, `t` an
   /// engine cell's rounds or the tools' calls; where neither ran, what the work waited for: `o` the owner, as the
-  /// engine's one definition of what waits on the owner says, `p` a pause, its own or the owner's pause of everything,
+  /// engine's one definition of what waits on the owner says, `p` a pause, one by itself or one of a batch,
   /// `w` the items its item depends on, `q` its project's turn to check and merge, `s` a slot, `l` the account's usage
   /// limit, `n` no network, `u` the agents' service not serving, `g` GitHub's limit on its requests, `f` a fault of
   /// GitHub's, `r` no machine to run the project's CI, `.` anything else. Empty with no round; absent from an engine
@@ -381,6 +403,9 @@ export interface Summary {
   /// nothing of it is there to tell, as before its branch is made, and where git could not say. Absent from made-up
   /// data, as none.
   changed?: Diffstat | null;
+  /// Why git could not say what the work changed, where the engine's last look at its repository failed; none where the
+  /// look ended well, or none has ended. Absent from made-up data, as none.
+  lookFailed?: string | null;
 }
 
 /// What held a cell below the level its line asks it to run at: how many levels above its item's the line asks, and the
@@ -578,7 +603,8 @@ export interface Version {
   saidTo: string | null;
   /// How long its content is, in characters.
   chars: number;
-  /// Whether it holds nothing, as the engine recorded it and a test of content reads it.
+  /// Whether it holds nothing, as the engine recorded it and a test of content reads it. The page takes it from here
+  /// and judges none from `chars` or from the content.
   empty: boolean;
   /// Whether it is a cell's reply to the owner, as the engine's one definition of a reply says. Absent from an engine
   /// that does not give it yet, as no reply.
@@ -869,6 +895,14 @@ export interface Dependency {
   main: boolean;
 }
 
+/// The architect's remark on a question: the version it is on, by its number among the versions of the questions of the
+/// cell the question belongs to, none where that version is another cell's; when it was written, and what it says.
+export interface Remark {
+  version: number | null;
+  at: number;
+  text: string;
+}
+
 /// A question put to the owner, as it stands: its latest version, with the keys a return writes it with, and the
 /// owner's answer to that version, where there is one.
 export interface Question {
@@ -883,8 +917,6 @@ export interface Question {
   /// The cell waits for the answer: the work goes past it to no later cell until it is answered; else it goes on by
   /// the option it recommends.
   waits: boolean;
-  /// Its latest version is marked `tree`: the option taken goes into the design tree.
-  tree: boolean;
   /// The latest version withdraws it, for this reason; none while it stands.
   withdrawn: string | null;
   /// What it asks, its options and the one it recommends, counted from one; of a question withdrawn, none.
@@ -893,6 +925,9 @@ export interface Question {
   recommends: number | null;
   /// The owner's answer to the latest version: the option taken, counted from one, when, and why where said.
   answer: { option: number; at: number; why: string | null } | null;
+  /// The architect's remark on it, which no agent is given: on its latest version, or on an earlier one, where it was
+  /// asked anew since. None while it has none; absent from an engine that does not give it.
+  remark?: Remark | null;
   /// Why its cell does not run now, where its condition does not hold: a question of such a cell holds the work at no
   /// cell. None while the cell runs; absent from an engine that does not give it.
   skipped?: string | null;
@@ -1134,12 +1169,15 @@ export interface NewItem {
   writes: { block: string; content: string; value: string | null }[];
 }
 
-/// The engine as a whole: its slots, the pause of everything, while it holds, and whether it keeps waiting sessions
-/// warm.
+/// The engine as a whole: its slots, how many works go on, the works that stand paused together, and whether it keeps
+/// waiting sessions warm.
 export interface Engine {
   slots: number;
   taken: number;
-  paused: EverythingPaused | null;
+  /// How many works are going on: not ended, and not paused, so that Pause all has something to pause.
+  going: number;
+  /// The works that stand paused in a batch, which Start all lets on.
+  pausedTogether: PausedTogether;
   /// Whether the sessions of works that wait are kept warm: the engine's own state, which the owner switches.
   keepWarm: boolean;
   /// The stop the engine was asked for on the command line, while it stands: no round of any work begins, and the engine
@@ -1153,16 +1191,21 @@ export interface Stopping {
   atOnce: boolean;
 }
 
-/// The pause of everything: when it began, and who set it, the owner, or the engine as it started with works going on,
-/// which holds everything until the owner has seen how things stand and lifts it as they lift their own.
-export interface EverythingPaused {
-  since: number;
-  by: Pauser;
+/// The works that stand paused in a batch, by who pressed it: the owner's Pause all, or the engine's as it started with
+/// works going on, which holds those works until the owner has seen how things stand and lets them on, all at once or
+/// one by one. A work paused or let on by hand since is none of them.
+export interface PausedTogether {
+  /// How many works stand paused in a batch the owner pressed.
+  byOwner: number;
+  /// How many works stand paused in a batch the engine pressed.
+  byEngine: number;
+  /// When the earliest batch that still holds a work was pressed; none where none does.
+  since: number | null;
 }
 
-/// What the owner does to the engine as a whole: pauses everything, lifts the pause of everything, theirs or the
-/// engine's, or sets whether waiting sessions are kept warm. The keep-warm act says where the switch now stands, not
-/// which way it was moved.
+/// What the owner does to the engine as a whole: pauses every work that is going on, lets on the works paused together,
+/// or sets whether waiting sessions are kept warm. The keep-warm act says where the switch now stands, not which way it
+/// was moved.
 export type EngineAct = { kind: 'pause' } | { kind: 'resume' } | { kind: 'keepWarm'; on: boolean };
 
 /// The item and the work that were added, and what the add says of each item it left with more open children than the
@@ -1184,7 +1227,9 @@ export interface Refusal {
 /// where `copies`, the accounts, their usage or their usage limits where `accounts`, and an observation was added or
 /// changed where `observations`. What the calls of an agent's round under way have come to changed where `going`: no
 /// record of a work holds it, so a notice of it alone names no work and sets no other flag, and only the reading of
-/// `GET /api/v1/system/under-way` shows it. Left out where it did not.
+/// `GET /api/v1/system/under-way` shows it. What the engine read of the nightly workflows of the projects changed where
+/// `nightly`: no record of a work holds it either, and the System view and `wf-agents wait` show it. Each is left out
+/// where it did not.
 export interface Changed {
   works: number[];
   items: boolean;
@@ -1192,6 +1237,7 @@ export interface Changed {
   accounts: boolean;
   observations: boolean;
   going?: boolean;
+  nightly?: boolean;
 }
 
 /// Sends something to the interface; gives why where it is refused.
@@ -1202,7 +1248,9 @@ export async function send<T>(path: string, body: unknown): Promise<T | null> {
     body: JSON.stringify(body),
   });
   if (!response.ok) {
+    // default: the error is thrown below either way, with the reason where there is one, else the path and the status.
     const refusal = (await response.json().catch(() => null)) as Refusal | null;
+    // default: the engine's reason where it gave one, else the path and the status; the error is thrown either way.
     throw new Error(refusal?.error ?? `${path} answered ${response.status}`);
   }
   return response.status === 204 ? null : ((await response.json()) as T);

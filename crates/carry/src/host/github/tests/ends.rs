@@ -268,9 +268,9 @@ async fn the_full_workflows_are_said_in_the_order_they_are_declared_though_the_s
     let on_branch = branch(&place);
     let finishing = async {
         super::again::asked_for(&hub, 2).await;
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        passed_and_looked_again(&hub, Duration::ZERO).await;
         hub.github().finish_workflow("slow.yml");
-        tokio::time::sleep(Duration::from_millis(250)).await;
+        passed_and_looked_again(&hub, Duration::ZERO).await;
         hub.github().finish_workflow("ci.yml");
     };
     let (verdict, ()) = tokio::join!(
@@ -283,7 +283,8 @@ async fn the_full_workflows_are_said_in_the_order_they_are_declared_though_the_s
     let (lint, proof) = (failed.find("lint"), failed.find("proof"));
     assert!(lint.is_some() && proof.is_some() && lint < proof, "{failed}");
     let by = verdict.by.expect("the runs are said");
-    let (first, second) = (by.find("runs/1000"), by.find("runs/1001"));
+    let run = |workflow: &str| by.find(&format!("runs/{}", hub.run_of(workflow)));
+    let (first, second) = (run("ci.yml"), run("slow.yml"));
     assert!(first.is_some() && second.is_some() && first < second, "{by}");
     let readings = timed(&mut said);
     let of: Vec<&str> = readings.iter().map(|r| r.workflow.as_str()).collect();
@@ -292,10 +293,9 @@ async fn the_full_workflows_are_said_in_the_order_they_are_declared_though_the_s
 
 // A refusal keeps its kind through the check, and the first refused workflow, as they are declared, gives it: where the
 // first is refused for good and the second is a fault of GitHub's, the check fails for good; where the first is a fault of
-// GitHub's and the second is refused for good, the check is held. Reference: decision
-// `a-call-the-host-cannot-carry-out-for-now-is-held-and-asked-again` (a fault of GitHub's holds, a refusal does not)
-// and the plan's rule that the first error in the order of the declaration is the one returned. A check that returned the
-// last error, or one that said a held one wherever one workflow's was, would give the other kind.
+// GitHub's and the second is refused for good, the check is held. Reference: a fault of GitHub's holds, a refusal does
+// not; and the plan's rule that the first error in the order of the declaration is the one returned. A check that
+// returned the last error, or one that said a held one wherever one workflow's was, would give the other kind.
 #[tokio::test]
 async fn the_kind_of_the_first_refusal_in_declared_order_is_the_kind_the_check_fails_with() {
     let refused = "HTTP 422: refused for good";
@@ -328,9 +328,9 @@ async fn the_page_is_told_the_first_full_run_not_over_and_the_next_as_it_ends() 
     let on_branch = branch(&place);
     let going = async {
         super::again::asked_for(&hub, 2).await;
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        passed_and_looked_again(&hub, Duration::ZERO).await;
         hub.github().finish_workflow("ci.yml");
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        passed_and_looked_again(&hub, Duration::ZERO).await;
         hub.github().finish_workflow("slow.yml");
     };
     let (verdict, ()) = tokio::join!(

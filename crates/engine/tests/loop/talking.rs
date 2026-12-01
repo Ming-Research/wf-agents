@@ -1,7 +1,7 @@
-//! The talk between the owner and the architect in the work's item, as the loop keeps it (decisions
-//! an-items-talk-is-the-owners-and-the-architects-alone and an-item-is-followed-until-the-owner-says-not): each message
-//! is an entry of its own, at a place in the order of what happened to the work, numbered within the talk; the owner's
-//! word follows the item; and nothing of it changes what the work is to do.
+//! The talk between the owner and the architect in the work's item, as the loop keeps it (decision
+//! an-items-talk-is-the-owners-and-the-architects-alone): each message is an entry of its own, at a place in the order
+//! of what happened to the work, numbered within the talk; the owner's word follows the item; and nothing of it changes
+//! what the work is to do.
 
 use decide::FollowCause;
 use work::talk::Who as Side;
@@ -47,10 +47,10 @@ fn each_message_is_numbered_in_the_talk_at_a_place_of_its_own_and_changes_nothin
     assert_eq!(times, [Some(Time(START + 1000)), Some(Time(START + 2000))]);
 }
 
-// Reference: decision an-item-is-followed-until-the-owner-says-not, as #556 settled it: when the owner says something in
-// an item's talk, the item becomes followed, from then on, so that what the architect answers is new; one followed
-// already keeps the follow that stands, and the architect's words follow nothing. Fails where the architect's message
-// follows the item, where the owner's does not, or where it moves the baseline of a follow that stands.
+// Reference: #556 as the owner settled it: when the owner says something in an item's talk, the item becomes followed,
+// from then on, so that what the architect answers is new; one followed already keeps the follow that stands, and the
+// architect's words follow nothing. Fails where the architect's message follows the item, where the owner's does not,
+// or where it moves the baseline of a follow that stands.
 #[test]
 fn the_owners_word_follows_the_item_from_then_on_and_the_architects_follows_nothing() {
     let (mut w, ..) = W::requested();

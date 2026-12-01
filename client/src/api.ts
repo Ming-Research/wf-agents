@@ -285,6 +285,8 @@ export type What =
   | { kind: 'noWriter'; block: string }
   | { kind: 'noReader'; block: string }
   | { kind: 'unknownSource'; block: string; source: string }
+  | { kind: 'missingText'; block: string; source: string; keys: string[] }
+  | { kind: 'missingValue'; block: string; source: string; values: string[] }
   | { kind: 'notAChoice'; block: string }
   | { kind: 'notAValue'; block: string; is: string }
   | { kind: 'conditionOnOwnOutput'; block: string }
@@ -445,6 +447,7 @@ export async function load(name: string): Promise<{
 }> {
   const [definition, given] = await Promise.all([
     read<Definition>(flowPath(name)),
+    // default: a failed read of what an agent is sent is kept as `unread` with its reason, which the view shows.
     read<Given>(flowPath(name, '/given')).catch(
       (e: unknown): Given => ({ state: 'unread', why: e instanceof Error ? e.message : String(e) }),
     ),

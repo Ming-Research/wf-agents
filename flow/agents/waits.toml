@@ -3,13 +3,24 @@
 # engine paused a work, which the pause keeps and its card says; and why a stalled work rests. Read with each flow. A
 # name or a value in backticks is shown as one.
 
-# Why the engine paused a work, each a sentence of its own that gives the cause, `{why}`, after a colon: what carried
+# Why the engine paused a work, each a sentence of its own. Most give the cause, `{why}`, after a colon: what carried
 # the round out said it, or the act that lets go of what the work held, as it said it, whatever it is and however it
 # begins. `too_long` where the prompt is too long for the model; `passing` where the round failed in passing `{failed}`
 # times in a row; `outside` where it failed `{failed}` times in a row for a cause outside every work; `flagged_again`
 # where the service's safety check flagged it again, in the new session its line was given; `let_go` where letting go
 # of what an ended work held failed; `no_model` where the service has no model `{model}`, which the level `{level}`
-# runs on, as a round of the work `{work}` found; `failed` for any other cause.
+# runs on, as a round of the work `{work}` found; `failed` for any other cause. A round that ended with its first call
+# reading under half of what its session held from the prompt cache, with the cache alive and no cause the agents'
+# program makes by design, is said with `{read}` the tokens it read and `{held}` the tokens its session held:
+# `cache_miss_fault` where the records hold what both calls were given and nothing differs, a fault of wf-agents, or
+# `cache_miss_unknown` where they do not say why. `batch_owner` and `batch_engine` where the work is paused with every
+# other work going on, by the owner's Pause all or by the engine as it started again, `{batch}` the number of that
+# press. `between` joins two reasons the engine pauses a work for, or a reason and why its round failed, where one
+# round gave both.
+# `refused` where what happened to the work cannot have happened to it, `{what}` saying what was refused it and
+# from where (`[refused_from]`) and `{why}` the cause (`[refused_why]`); `unsaved` where the store did not take the work
+# as the engine held it, nothing of it being kept; `stray` where the engine handed out something for the work that the
+# work lacks, `{todo}` saying what (`[stray_todo]`) and `{why}` the cause (`[stray_why]`).
 [paused]
 too_long = "Running the round again cannot help. The cause: {why}"
 passing = "The round failed in passing {failed} times in a row, and running it again has not helped. The cause: {why}"
@@ -18,6 +29,126 @@ flagged_again = "The service's safety check flagged the round again, in the new 
 let_go = "Letting go of what the work held failed. The cause: {why}"
 no_model = "The service has no model {model}, which the level {level} runs on, as a round of work {work} found: {why}"
 failed = "The round failed. The cause: {why}"
+cache_miss_fault = "The round's first call read {read} tokens from the prompt cache of the {held} tokens its session held, and nothing that comes before the session's messages had changed since the call before: wf-agents lost the session's cache, which the round wrote again."
+cache_miss_unknown = "The round's first call read {read} tokens from the prompt cache of the {held} tokens its session held, and the work's records do not say why: the session's cache was lost, and the round wrote it again."
+batch_owner = "You paused every work that was going on, together, as batch {batch}."
+batch_engine = "The engine paused every work that was going on as it started again, together, as batch {batch}: none goes on until you start it."
+between = " "
+refused = "{what} was refused by the work. The cause: {why}"
+unsaved = "The work as the engine held it did not match what the store keeps, or could not be written, and nothing of it was saved. The cause: {why}"
+stray = "The engine handed out {todo} for the work, which the work lacks. The cause: {why}"
+
+# Where what the work refused came from, each said in `{what}` of `[paused] refused`, in the places each says: `look` the
+# engine's look at the work; `dependencies` its write of what the work's item depends on; `slot` its look at the work
+# as it gave out the turn to check and merge, or a slot; `together` its pause or letting on of every work going on,
+# together; `start` its reading of the work's records as it started; `outside_write` the write of what a source outside
+# the works says, `{block}` the block; `round` what a carrier gave of a round of run `{run}`; `call` what it gave of the
+# result of call `{call}`; `fork` what it gave of a fork of run `{run}`, round `{round}`; `ping` of a keep-warm ping of
+# the line `{line}`; `host` what the host of the project's repository said of a run's times or of a pull request;
+# `carrier` any other thing a carrier gave.
+[refused_from]
+look = "The engine's look at the work"
+dependencies = "The engine's write of what the work's item depends on"
+slot = "The engine's look at the work as it gave out the turn to check and merge, or a slot"
+together = "The pause or the letting on of every work going on, together"
+start = "The engine's reading of the work's records as it started"
+outside_write = "The write of what a source outside the works says, to the block `{block}`"
+round = "What a carrier gave of a round of run {run}"
+call = "What a carrier gave of the result of call {call}"
+fork = "What a carrier gave of a fork of run {run}, round {round}"
+ping = "What a carrier gave of a keep-warm ping of the line `{line}`"
+host = "What the host of the project's repository said of a run's times or of a pull request"
+carrier = "What a carrier gave"
+
+# Why what happened cannot have happened to the work, each a clause that follows the colon of `[paused] refused`, one for
+# each thing the work refuses, in the places each says: `{block}` a block, `{value}` a value, `{cell}` a cell, `{line}`
+# a line of cells, `{run}` a run, `{round}` a round of it, `{call}` a call, `{question}` a question, `{version}` its
+# version, `{option}` its option, `{place}` a place in the work's records, `{after}` the message of an item's talk that
+# a message says it read up to, `{latest}` the latest message the talk holds or the latest version of a question,
+# `{lack}` what a run's records lack, `{decision}` the last decision of a walk that goes round without end. A person
+# whose request the work refuses is told by the same clause, on the owner's page and in the command line, so that a
+# refusal has these words and no others.
+[refused_why]
+no_such_block = "the flow has no block `{block}`"
+not_theirs_person = "people do not write the block `{block}`"
+not_theirs_outside = "nothing outside the work writes the block `{block}`"
+no_value = "the block `{block}` is a choice, and was written with no value"
+not_a_value = "`{value}` is not one of the values of the block `{block}`"
+not_a_choice = "the block `{block}` is no choice, and was written with a value"
+no_such_cell = "the flow has no cell `{cell}`"
+not_at_its_limit = "the cell `{cell}` is not at its limit: a cell is let go on only where the work waits at it for the owner past its limit"
+no_round_under_way = "no round of run {run} is under way"
+no_such_round = "run {run} has no round {round} that began"
+no_such_call = "the work has no call {call}"
+already_done = "call {call} has its result already"
+no_such_line = "the flow has no cell on the line `{line}`"
+not_to_release = "the work has not ended, or something of it is under way: it has nothing to let go of"
+no_such_question = "the work has no question `{question}`"
+no_such_version = "the question `{question}` has no version {version} that asks it"
+not_an_option = "the version of the question `{question}` answered has no option {option}"
+not_the_latest = "version {version} of the question `{question}` is not its latest, which is version {latest}: answer that"
+not_the_latest_withdrawn = "version {version} of the question `{question}` is not its latest: it was withdrawn since"
+already_answered = "the question `{question}` is answered with option {option} already, which changes nothing"
+no_remark_ended = "the work has ended: no question of it waits for the owner"
+no_remark_empty = "a remark says nothing"
+no_remark_withdrawn = "the question `{question}` was withdrawn, so it takes no remark"
+no_remark_not_the_latest = "version {version} of the question `{question}` is not its latest, which is version {latest}: remark on that"
+no_remark_no_latest = "version {version} of the question `{question}` is not its latest, which is no version of its cell's questions, so it takes no remark"
+no_remark_answered = "the question `{question}` is answered already, with option {option}, so it takes no remark"
+no_such_place = "the work has not reached place {place}, so nothing can be cleared up to it"
+says_nothing = "a message of the item's talk says nothing"
+read_too_far = "the message says the talk was read up to message {after}, and the talk holds {latest}"
+not_paused = "the work is not paused, so letting it on changes nothing"
+has_ended_cancelled = "the work is cancelled, so a pause or a letting on of it changes nothing: reopening it pauses it again"
+has_ended_merged = "the work has merged, so what is asked of it changes nothing: no pause holds it back, and no cell reads a block written to it"
+run_lacks = "the work's records of run {run} lack {lack}, so the run cannot be carried on"
+not_cancelled = "the work's item is not cancelled: there is no cancel to reopen"
+already_stopped = "the work is stopped already, by a cancel or by a merge outside the engine, or has ended"
+no_one_ended = "the work has ended: no cell of it takes words now"
+no_one_none_of_the_line = "no cell of the line `{line}` has words of its own"
+no_one_not_reached = "no cell of the line `{line}` that has words of its own has run, and the work stands at none of them"
+no_one_not_spoken_to = "the words would reach `{cell}`, which has no words of its own"
+no_one_skipped = "the words would reach `{cell}`, which does not apply now"
+not_installed = "the work ended on a version of its flow that is not installed, which decides nothing more of it"
+without_end = "what is decided on the work's records leads to deciding again without end, last {decision}"
+
+# What the engine handed out for the work that the work lacks, each said in `{todo}` of `[paused] stray`, in the places
+# each says (`{run}`, `{call}`, `{line}`).
+[stray_todo]
+a_round = "a round of run {run}"
+a_call = "call {call}"
+a_withdrawing = "the withdrawing of call {call}"
+a_telling = "a telling of run {run}"
+a_stopping = "the stopping of run {run}"
+a_letting_go = "the letting go of what the work holds"
+a_ping = "a keep-warm ping of the line `{line}`"
+
+# Why the work lacks what the engine handed out, each a clause that follows the colon of `[paused] stray`: `{flow}` the
+# name of the flow the work runs on, `{cell}` a cell, `{run}` a run, `{call}` a call.
+[stray_why]
+no_flow = "the service was given no flow of the name `{flow}`, which the work runs on"
+no_cell = "the flow has no cell `{cell}`"
+no_run = "the work has no run {run}"
+no_given = "the work holds nothing that the round of run {run} was given"
+no_call = "the work has no call {call}"
+
+# What the engine adds as an observation of the engine's own project, where there is no pause to say what happened: `title`
+# and `text` where what happened to a work that had ended was refused it, `{work}` the work, `{what}` as `[paused] refused`
+# says it and `{why}` the cause as it says it; `stray_title` and `stray_text` where the engine handed out something for
+# a work that had ended which it lacks, `{work}` the work, `{todo}` as `[paused] stray` says it and `{why}` the cause as
+# it says it; `unsaved_title` and `unsaved_text` where the store did not take a work that had ended as the engine held
+# it, `{work}` the work and `{why}` the cause as `[paused] unsaved` says it; `held_title` and `held_text` where a work's
+# records were refused as the engine started and it holds the work at fault, `{work}`, `{what}` and `{why}` as `title`
+# and `text` say them.
+[observed]
+title = "A refusal for a work that had ended"
+text = "{what} was refused by the work {work}, which had ended, so that nothing was paused. The cause: {why}"
+stray_title = "Something handed out for a work that had ended, which it lacks"
+stray_text = "The engine handed out {todo} for the work {work}, which had ended and lacks it, so that nothing was paused. The cause: {why}"
+unsaved_title = "A save the store did not take for a work that had ended"
+unsaved_text = "The store did not take what happened to the work {work}, which had ended, as the engine held it, so that nothing was kept and nothing was paused. The cause: {why}"
+held_title = "A work the engine could not hold"
+held_text = "{what} was refused by the work {work}, so that the engine holds it at fault and decides nothing more of it until the engine starts again. The cause: {why}"
 
 # Why a work waits on the owner, by what it waits for, each said beside the cell the work waits at, which none names;
 # a question put to the owner is said by what it asks. Filled in a run: `{cell}` the cell by its id, given to each;
@@ -25,9 +156,9 @@ failed = "The round failed. The cause: {why}"
 # calls and dealing with nothing; `returns` and `made`, its run at its limit of `{sent_back}` returns sent back or of
 # `{made}` calls made; `ruling`, a block the owner may write, `{block}`, keeping the cell's `requires` key `{key}` from
 # holding; `paused`, the engine's pause, `{reason}` its reason, a whole sentence, and `no_reason` where it gave none;
-# `held`, the pause of every work the engine set as it started again; `agents`, the agents' command line that cannot
-# run, `{why}` what its check or its round found, after a colon, and `mend`, what the owner does about it, which is done
-# elsewhere than where the wait is shown.
+# `held`, the works the engine paused together as it started again, `{works}` how many still are; `agents`, the agents'
+# command line that cannot run, `{why}` what its check or its round found, after a colon, and `mend`, what the owner
+# does about it, which is done elsewhere than where the wait is shown.
 [owner]
 limit = "The cell ran {runs} times in a row for what a cell after it wrote, which is its limit."
 calls = "The cell ran {runs} times in a row asking for calls and dealing with nothing, which is its limit."
@@ -36,7 +167,7 @@ made = "The cell's run made {made} calls, which is its limit."
 ruling = "`{block}` keeps `{key}` from holding."
 paused = "The engine paused the work. {reason}"
 no_reason = "The engine paused the work and gave no reason."
-held = "The engine paused every work as it started again."
+held = "The engine paused the works that were going on as it started again. Still paused: {works}."
 agents = "The agents' command line cannot run. The cause: {why}"
 mend = "Choose an account on the Settings view, add its token again, or install the command line. The engine lets the work go on once its check finds that the command line runs."
 

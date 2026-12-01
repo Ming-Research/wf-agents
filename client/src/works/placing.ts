@@ -74,6 +74,7 @@ export function rowName(
   const own = cell?.watches.find((w) => w.blocks.includes(block));
   if (own !== undefined) return own.name;
   const watched = (group: string) => flow.cells.some((c) => c.watches.some((w) => w.name === group));
+  // default: a block that no watched group stands for is named by its own name.
   return flow.groups.find((g) => g.blocks.includes(block) && watched(g.name))?.name ?? block;
 }
 
@@ -104,11 +105,15 @@ function wakings(
   const cell = page.outline.cells.find((c) => c.id === run.cell);
   const versions = new Map(page.blocks.map((b) => [b.name, b.versions]));
   const changed = new Set(run.because.flatMap((c) => (c.kind === 'changed' ? [c.block] : [])));
+  // default: a run whose cell the outline lacks has no watched blocks to name.
   const first = run.because.some((c) => c.kind === 'noRecord') ? (cell?.watches.flatMap((w) => w.blocks) ?? []) : [];
   const out: Waking[] = [];
   for (const block of new Set([...changed, ...first])) {
+    // default: a block with no shown versions has none to name.
     const all = versions.get(block) ?? [];
+    // default: a block the run did not start with a version has none.
     const started = run.basis.find((b) => b.block === block)?.version ?? null;
+    // default: a block with no started version has no meaning to compare.
     const meaning = all.find((v) => v.number === started)?.meaning ?? null;
     const wrote = all.find((v) => v.number === meaning);
     const name = rowName(page.outline, block, cell);
@@ -124,6 +129,7 @@ function wakings(
     out.push({
       time: wrote.time,
       at: wrote.at,
+      // default: a write that answers no question is named by its block.
       names: [{ name: answered.get(wrote.at)?.question ?? name, mark: signOf(wrote.by) }],
       words: [{ name: version }, ` from ${writerWords(wrote.by)}`],
       by: wrote.by.kind === 'run' ? { cell: wrote.by.cell, run: wrote.by.run, version } : null,
@@ -132,6 +138,7 @@ function wakings(
   }
   for (const cause of run.because) {
     if (cause.kind !== 'results') continue;
+    // default: a call the page lacks gives no names.
     const made = cause.calls.flatMap((id) => calls.get(id) ?? []);
     const names = made.map((c): Named => {
       if (c.what.kind === 'tool') return { name: c.what.name, mark: 'tools' };
@@ -139,6 +146,7 @@ function wakings(
       return { name: c.what.kind, mark: null };
     });
     out.push({
+      // default: a call not done counts from the time it was made.
       time: Math.max(-Infinity, ...made.map((c) => c.done ?? c.made)),
       at: Infinity,
       names: names.filter((n, i) => names.findIndex((m) => m.name === n.name && m.mark === n.mark) === i),
@@ -165,10 +173,12 @@ function runRow(
   const woke = wakings(run, page, calls, answered);
   const [latest, ...rest] = woke;
   const said = rest.filter((w) => w.owner && (before === null || w.time > before));
+  // default: a run with no waking has no names.
   const all = [...(latest?.names ?? []), ...said.flatMap((w) => w.names)];
   const names = all.filter((n, i) => all.findIndex((m) => m.name === n.name && m.mark === n.mark) === i);
   const at = column.get(run.cell);
   const state = runState(run, page.summary);
+  // default: a run with no waking has no cell it was woken from.
   const by = latest?.by ?? null;
   const fromAt = by === null ? undefined : column.get(by.cell);
   const why =
@@ -203,10 +213,12 @@ export function sessionsBegun(steps: Step[]): Map<number, SessionStep[]> {
     if (step.why.kind === 'lost' || step.why.kind === 'compacted') {
       by = onLine.filter((r) => r.round.began <= step.time).sort((a, b) => b.round.began - a.round.began)[0]?.run;
     } else {
+      // default: the first session of a line is the first, number 1.
       const number = (counted.get(step.line) ?? 0) + 1;
       counted.set(step.line, number);
       by = onLine.find((r) => r.round.session?.number === number)?.run;
     }
+    // default: the first session a run begins has none before it.
     if (by !== undefined) begun.set(by, [...(begun.get(by) ?? []), step]);
   }
   return begun;
@@ -218,7 +230,7 @@ export function sessionsBegun(steps: Step[]): Map<number, SessionStep[]> {
 /// cell; or else it is at rest between two rounds. A run still open of a work that waits its turn, at rest or waiting
 /// for a call, waits its turn. A run still open stands as the engine says its cell stands, and is
 /// not read again from what its last round came back as.
-export function runState(run: Run, summary: Pick<Summary, 'now' | 'cells' | 'waits'>): RunState {
+export function runState(run: Run, summary: Pick<Summary, 'state' | 'now' | 'cells' | 'waits'>): RunState {
   const end = run.end;
   if (end?.kind === 'abandoned') return 'again';
   if (end?.kind === 'finished') return 'handedIn';
@@ -245,6 +257,7 @@ export function standingRun(page: Pick<WorkPage, 'summary' | 'steps'>): number |
 /// first write after it. An earlier answer the page is not given, and its write is named as any other.
 function answers(page: Pick<WorkPage, 'steps' | 'questions'>): Map<number, { question: string; option: number }> {
   const out = new Map<number, { question: string; option: number }>();
+  // default: `questions` is a field the wire leaves out where the engine gives none.
   for (const q of page.questions ?? []) {
     const answer = q.answer;
     if (answer === null) continue;
@@ -273,6 +286,7 @@ export function placeSteps(page: Pick<WorkPage, 'steps' | 'outline' | 'blocks' |
   const rowOf = (step: Step): Pick<HistoryRow, 'names' | 'divider' | 'run' | 'from' | 'did'> | null => {
     switch (step.kind) {
       case 'run': {
+        // default: the first run of a cell has no earlier run.
         const row = runRow(step, page, column, calls, began.get(step.cell) ?? null, answered);
         began.set(step.cell, step.time);
         return row;
@@ -282,6 +296,7 @@ export function placeSteps(page: Pick<WorkPage, 'steps' | 'outline' | 'blocks' |
           'paused',
           step.by === 'owner'
             ? ['paused by the owner']
+            // default: an engine that pauses with no reason says it gave none.
             : [`the engine paused: ${plain(sentence(step.why ?? 'it gave no reason'))}`],
         );
       case 'resumed':
@@ -390,6 +405,7 @@ function keyOf({ item, work }: ListedWork, by: OrderBy): number | string | null 
     case 'time':
       return work.unread === true ? null : work.spent.workingMs;
     case 'last':
+      // default: a work nothing has happened to is the oldest, as the comment says.
       return work.last ?? 0;
   }
 }
@@ -407,6 +423,7 @@ function compareKeys(a: number | string, b: number | string): number {
 export function orderWorks(items: Item[], order: Order = LAST_FIRST): ListedWork[] {
   const sign = wayOf(order) === 'ascending' ? 1 : -1;
   const latest = (a: ListedWork, b: ListedWork) =>
+    // default: a work nothing has happened to is the oldest, as the comment says.
     (b.work.last ?? 0) - (a.work.last ?? 0) || b.item.number - a.item.number;
   return items
     .map((item) => ({ item, work: item.work }))

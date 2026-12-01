@@ -143,10 +143,10 @@ function scan(css: string): Finding[] {
   return findings;
 }
 
-// A value the check lets stand, with why, and the decision that makes the choice. It stands only where its reason holds:
-// in a statement that begins with `within` (an at-rule such as `@media`), so that the same value in an ordinary
+// A value the check lets stand, with why, and the principle that makes the choice. It stands only where its reason
+// holds: in a statement that begins with `within` (an at-rule such as `@media`), so that the same value in an ordinary
 // declaration of the same file is still reported.
-type Exception = { file: string; value: string; within: string; reason: string; decision: string };
+type Exception = { file: string; value: string; within: string; reason: string; principle: string };
 
 // What the sheets hold that is not an exception, and each exception that no sheet holds any longer.
 function judge(sheets: Record<string, string>, exceptions: Exception[]) {
@@ -171,13 +171,13 @@ const REQUIRED = [TOKENS, 'styles/parts.css', 'console/console.css'];
 
 // A media condition cannot read a custom property, so its breakpoints cannot be named values.
 const MEDIA_REASON = 'a media condition cannot read a custom property, so a breakpoint cannot be a named value';
-const MEDIA_DECISION = 'the-style-check-lists-the-media-breakpoints';
+const MEDIA_PRINCIPLE = 'no-raw-values-in-styles';
 const EXCEPTIONS: Exception[] = ['1200px', '760px', '480px'].map((value) => ({
   file: 'styles/works.css',
   value,
   within: '@media',
   reason: MEDIA_REASON,
-  decision: MEDIA_DECISION,
+  principle: MEDIA_PRINCIPLE,
 }));
 
 // Every stylesheet of the page, by its path under src/ (the glob names them from the root of the page's project, so that
@@ -207,11 +207,11 @@ describe('the check of raw values in the page’s styles', () => {
     expect(missing(without, REQUIRED)).toEqual([file]);
   });
 
-  it('gives each exception the decision that makes its choice and a reason', () => {
+  it('gives each exception the principle that makes its choice and a reason', () => {
     for (const e of EXCEPTIONS) {
       expect(e.reason, `${e.file} ${e.value}`).not.toBe('');
       expect(e.within, `${e.file} ${e.value}`).toMatch(/^@[a-z-]+$/);
-      expect(e.decision, `${e.file} ${e.value}`).toMatch(/^[a-z]+(-[a-z]+)*$/);
+      expect(e.principle, `${e.file} ${e.value}`).toMatch(/^[a-z]+(-[a-z]+)*$/);
     }
   });
 });
@@ -322,7 +322,7 @@ describe('the scanner of raw values', () => {
     ]);
   });
 
-  const media760 = { file: 'a.css', value: '760px', within: '@media', reason: 'r', decision: 'd' };
+  const media760 = { file: 'a.css', value: '760px', within: '@media', reason: 'r', principle: 'p' };
 
   it('holds back an exception that is listed, and reports what is not', () => {
     const sheets = { 'a.css': '@media (width < 760px) { b { top: 0; } }\n@media (width < 480px) { b { top: 0; } }' };

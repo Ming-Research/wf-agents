@@ -174,12 +174,12 @@ async fn a_message_that_cannot_be_kept_is_refused_with_why_and_nothing_is_kept()
     added(router, "Greet the user", "trial").await;
     let (status, body) = says(router, 1, "owner", 0, "  ").await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert_eq!(body["error"], json!("A message says something: give it words."));
+    assert_eq!(body["error"], json!("A message of the item's talk says nothing."));
     let (status, body) = says(router, 1, "owner", 2, "Hello.").await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(
         body["error"],
-        json!("The message says it read up to message 2, and the talk of item #1 holds 0.")
+        json!("The message says the talk was read up to message 2, and the talk holds 0.")
     );
     let (status, body) = says(router, 9, "owner", 0, "Hello.").await;
     assert_eq!(
@@ -248,12 +248,11 @@ async fn a_message_sends_the_notice_of_a_change_of_its_items_work() {
     assert_eq!(named, [1], "the notices name other than the item's work");
 }
 
-// Reference: #556 as the owner settled it, and decision an-architects-unanswered-words-are-not-counted-as-waiting-on-the-
-// owner: a new message of the architect, an answer or a question alike, is one area of what is new in an item the owner
-// follows, counted where the page counts the card's blue count, and not among what waits on the owner; the owner's clear
-// up to what was seen clears it; and the items page gives the item again, on the cursor the page keeps, as the message
-// is said and as it is cleared. Fails where the message is not an area, is counted as a wait, stays new after the clear,
-// or leaves the item off the page's next read.
+// Reference: #556 as the owner settled it: a new message of the architect, an answer or a question alike, is one area
+// of what is new in an item the owner follows, counted where the page counts the card's blue count, and not among what
+// waits on the owner; the owner's clear up to what was seen clears it; and the items page gives the item again, on the
+// cursor the page keeps, as the message is said and as it is cleared. Fails where the message is not an area, is
+// counted as a wait, stays new after the clear, or leaves the item off the page's next read.
 #[tokio::test(start_paused = true)]
 async fn the_architects_message_is_new_in_a_followed_item_and_the_owners_clear_clears_it() {
     let running = running();

@@ -615,9 +615,9 @@ fn tiny_s_version() -> String {
     web::installed_version(&flow)
 }
 
-// An engine runs beside the page: the answer names the version it runs, and says whether the files read now make it
-// (decision the-flow-view-says-which-flow-the-engine-runs). The same files say so, and files that differ say so, each
-// by the digest of the files read, so that neither is said for the other.
+// An engine runs beside the page: the answer names the version it runs, and says whether the files read now make it.
+// The same files say so, and files that differ say so, each by the digest of the files read, so that neither is said
+// for the other.
 #[tokio::test]
 async fn files_that_make_the_version_the_engine_runs_are_said_to_be_the_same() {
     let router = serve_beside_an_engine(&Shared::new(Ok(tiny())), Some(tiny_s_version()));
@@ -723,9 +723,9 @@ fn names_of(list: &Value) -> Vec<String> {
 
 // What every cell of the repository's engineer flow watches and reads, and what every agent cell is given alike, are
 // given as the files write them (principle definitions-shown-as-written): each name as written, a group's with its
-// blocks as `flow.toml` names them, a name with `{each}` with the datum of each cell that has one (decision
-// a-datum-of-a-cell-s-own-is-made-where-a-cell-names-it), and each block a cell is given by the list that gives it,
-// what every agent cell reads first and none of it a block the cell's own file names.
+// blocks as `flow.toml` names them, a name with `{each}` with the datum of each cell that has one, and each block a
+// cell is given by the list that gives it, what every agent cell reads first and none of it a block the cell's own file
+// names.
 #[tokio::test]
 async fn the_engineer_flow_s_cells_are_given_as_their_files_write_what_they_watch_and_read() {
     let answer = get_json(&the_engineer_s_flow(), "/api/v1/flows/engineer").await;

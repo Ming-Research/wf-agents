@@ -4,8 +4,7 @@
 //! it: the engine writes yes as the first run of the cell that dealt with something finishes. A round that fails never
 //! finishes, a return sent back is not taken, and a run that only asks for calls deals with nothing, so none of them
 //! counts. The records hold the same, and the datum is written all the same because a condition reads data alone, as
-//! the check's wait reads `asked` (decisions the-merge-gate-is-a-datum-the-engine-writes and
-//! the-better-way-is-looked-for-once).
+//! the check's wait reads `asked` (decision the-merge-gate-is-a-datum-the-engine-writes).
 
 use decide::{BlockId, CellId, Outsider, Written};
 use flow::Compiled;
@@ -34,7 +33,7 @@ pub(crate) fn tell(flow: &Compiled, work: &mut Work, cell: &CellId) {
     if says {
         return;
     }
-    let content = flow.blocks[block].writes.get("text").unwrap_or_default().to_string();
+    let content = flow.blocks[block].writes.must(crate::TEXT).to_string();
     let at = work.tick();
     work.contents.insert((block.clone(), at), content);
     work.records.written.push(Written {
