@@ -1,0 +1,201 @@
+work,at,commit,unit,name,old,level,reads,works_failed_in,ran_fast_before,changed_files,defined_in
+28,1377,50fab96fdd,engine::questions,questions_and_answers_at_any_step_keep_the_waits_and_the_merge_gate,1,package,1,1,0,60,crates/engine/tests/questions.rs
+28,1377,50fab96fdd,flow::explored,the_engineers_flow_keeps_every_property_on_every_path_explored_and_reaches_every_rare_path,1,unit,1,2,0,60,crates/flow/tests/explored/main.rs
+28,1377,50fab96fdd,store::store,opening::a_file_of_version_17_is_migrated_and_each_of_its_writes_reads_as_holding_what_its_content_does,1,file,0,2,0,60,crates/store/tests/store/opening.rs
+28,1377,50fab96fdd,store::store,opening::a_file_of_version_17_that_lacks_the_content_of_a_version_a_run_wrote_is_not_opened_and_is_left_as_it_was,1,file,0,2,0,60,crates/store/tests/store/opening.rs
+28,1377,50fab96fdd,store::store,opening::a_file_of_version_17_that_lacks_the_content_of_a_version_written_is_not_opened_and_is_left_as_it_was,1,file,0,2,0,60,crates/store/tests/store/opening.rs
+28,1377,50fab96fdd,store::store,opening::a_file_of_version_17_with_a_write_of_a_run_that_has_no_end_is_not_opened_and_is_left_as_it_was,1,file,0,2,0,60,crates/store/tests/store/opening.rs
+55,908,03bdc99ee7,store::store,opening::a_file_of_version_20_is_migrated_keeping_every_row_it_holds_its_tries_directories_moved_apart_and_no_account,1,file,1,2,0,69,crates/store/tests/store/opening.rs
+55,908,03bdc99ee7,store::store,opening::a_file_of_version_9_is_migrated_and_its_runs_read_as_dealing_with_everything_that_ran_them,1,file,1,2,0,69,crates/store/tests/store/opening.rs
+55,908,03bdc99ee7,store::store,versions::a_file_of_version_21_is_migrated_with_no_version_kept_no_work_on_one_and_no_time_kept,1,file,1,2,0,69,crates/store/tests/store/versions.rs
+55,908,03bdc99ee7,store::store,versions::a_file_of_version_23_is_migrated_with_no_fork_kept,1,file,1,2,0,69,crates/store/tests/store/versions.rs
+55,908,03bdc99ee7,store::store,versions::a_file_of_version_32_is_migrated_with_its_kept_times_read_as_holding_no_turn,1,file,1,2,0,69,crates/store/tests/store/versions.rs
+56,487,270c97fd7a,web::routes,works::a_work_is_given_as_it_is_now_and_step_by_step_with_the_flow_it_runs_on,1,module,1,1,0,31,crates/web/tests/routes/works.rs
+60,409,ab0bbeb291,src/graph/FlowChart.dom.test.tsx,"the switch between the matrix and the flowchart > lays its line out in two rows: the flow's name, its facts and the switches, and under them the legend alone",1,module,0,2,0,31,client/src/graph/FlowChart.dom.test.tsx
+63,636,cd26e194f3,web::routes,observations::the_stream_says_that_the_observations_changed_after_one_is_added_or_changed_and_not_after_a_refusal_or_no_change,1,unit,1,1,0,44,crates/web/tests/routes/observations.rs
+63,636,cd26e194f3,web::routes,stream::the_stream_says_as_it_opens_that_everything_may_have_changed_and_then_each_change,1,unit,1,1,0,44,crates/web/tests/routes/stream.rs
+63,636,cd26e194f3,web::routes,stream::the_stream_says_that_the_copies_changed_when_a_step_of_keeping_them_ended,1,unit,1,1,0,44,crates/web/tests/routes/stream.rs
+63,636,cd26e194f3,web::routes,stream::the_stream_says_that_the_observations_changed_when_one_was_added_or_changed,1,unit,1,1,0,44,crates/web/tests/routes/stream.rs
+76,904,96a22ba5a6,wf-agents::bin/wf-agents,names::no_source_writes_the_number_of_a_work_or_an_item_into_a_sentence_by_a_place_that_names_nothing,1,module,0,3,0,119,crates/wf-agents/src/names.rs
+76,904,96a22ba5a6,wf-agents::engine,starting::a_flow_the_program_does_not_carry_keeps_the_engine_from_starting_and_changes_nothing,1,file,0,1,0,119,crates/wf-agents/tests/engine/starting.rs
+88,414,6b55fd1d3f,web::routes,attention::a_work_the_engine_paused_as_its_round_failed_is_given_with_the_reason_since_it_failed,1,unit,1,1,0,33,crates/web/tests/routes/attention.rs
+88,414,6b55fd1d3f,web::routes,engine::started_on_a_work_going_on_the_engine_says_it_holds_everything_until_the_owner_lifts_it,1,unit,1,1,0,33,crates/web/tests/routes/engine.rs
+88,414,6b55fd1d3f,web::routes,engine::the_pause_of_everything_holds_back_a_work_added_and_lifted_lets_it_on,1,unit,1,1,0,33,crates/web/tests/routes/engine.rs
+88,414,6b55fd1d3f,web::routes,failing::a_failed_round_and_the_engines_pause_are_given_with_the_reason,1,unit,1,1,0,33,crates/web/tests/routes/failing.rs
+88,414,6b55fd1d3f,web::routes,items::an_item_is_added_with_its_work_paused_and_what_it_depends_on,1,unit,1,1,0,33,crates/web/tests/routes/items.rs
+88,463,e75853e7fd,carry,host::github::tests::queued::a_started_run_whose_jobs_wait_for_a_runner_is_not_timed_while_they_wait_and_says_which,1,deps,0,4,0,37,crates/carry/src/host/github/tests/queued.rs
+88,463,e75853e7fd,carry::gate,a_job_starts_at_once_with_no_measurement_and_waits_in_the_hook_while_one_holds_the_gate,1,deps,0,6,0,37,crates/carry/tests/gate.rs
+89,910,6d63eeb38c,carry::repair,the_repair_sets_the_costs_takes_a_copy_and_ends_by_saying_none_differs,1,package,1,1,0,56,crates/carry/tests/repair.rs
+90,759,64345c4741,src/observations/ObservationsView.dom.test.tsx,"the observations > says who reported one an architect added, which has no work to open, and one a run kept still opens its work",1,file,0,1,0,22,client/src/observations/ObservationsView.dom.test.tsx
+104,513,af5ce88b40,carry::real,testing::a_round_of_a_line_of_tests_whose_branch_cannot_be_read_as_it_ends_fails_and_its_work_waits,1,module,1,1,0,45,crates/carry/tests/real/testing.rs
+104,513,af5ce88b40,web::routes,definition::the_page_s_copy_of_the_engineer_flow_is_what_the_route_gives_for_it,1,deps,1,2,0,45,crates/web/tests/routes/definition.rs
+354,1063,081e51cbea,web::routes,items::an_item_is_refused_continuing_what_no_branch_is_called_or_on_a_flow_that_starts_no_work,1,file,1,1,0,22,crates/web/tests/routes/items.rs
+354,1063,081e51cbea,web::routes,items::an_item_that_cannot_be_added_is_refused_with_why,1,file,1,2,0,22,crates/web/tests/routes/items.rs
+362,222,b63f77172d,flow::form,a_request_to_run_tests_names_tests_checks_measurements_and_a_commit_and_nothing_else,1,package,1,1,0,10,crates/flow/tests/form.rs
+363,764,f09c3e70bf,context::histories,every_round_is_filled_with_what_its_session_lacks_by_the_kinds_of_its_cell,1,package,1,1,1,32,crates/context/tests/histories.rs
+363,764,f09c3e70bf,driver::driver,attention::a_work_that_stalls_is_a_line_until_what_runs_a_cell_moves_it_on,1,deps,1,1,0,32,crates/driver/tests/driver/attention.rs
+363,764,f09c3e70bf,driver::histories,many_works_keep_the_drivers_properties_with_and_without_stops_and_failures,1,deps,1,3,0,32,crates/driver/tests/histories.rs
+363,943,15b6ccc477,context::histories,every_situation_written_for_the_engineers_flow_is_a_round_of_a_work_and_covers_what_the_histories_stood_in,1,file,1,1,0,37,crates/context/tests/histories.rs
+363,958,492e74df12,context::histories,every_situation_written_for_the_engineers_flow_is_a_round_of_a_work_and_covers_what_the_histories_stood_in,1,file,1,1,1,37,crates/context/tests/histories.rs
+370,552,8259082cb2,wf-agents::bin/wf-agents,names::no_source_writes_the_number_of_a_work_or_an_item_into_a_sentence_by_a_place_that_names_nothing,1,unit,1,3,0,26,crates/wf-agents/src/names.rs
+374,704,0a2c088ee8,web::routes,definition::the_page_s_copy_of_the_engineer_flow_is_what_the_route_gives_for_it,1,unit,1,2,0,26,crates/web/tests/routes/definition.rs
+376,1142,2293e09e91,carry::gate,a_measurement_waits_for_the_jobs_that_run_and_not_for_those_that_wait_at_the_gate,1,package,1,4,0,134,crates/carry/tests/gate.rs
+376,1142,2293e09e91,src/console/console.browser.test.tsx,"a scene destroyed > leaves every other scene drawing, what the scenes share kept",1,module,0,7,0,134,client/src/console/console.browser.test.tsx
+377,843,b2c2b51f9a,driver::histories,many_works_keep_the_drivers_properties_with_and_without_stops_and_failures,1,package,1,3,0,58,crates/driver/tests/histories.rs
+377,843,b2c2b51f9a,web::routes,items::an_item_that_cannot_be_added_is_refused_with_why,1,unit,1,2,0,58,crates/web/tests/routes/items.rs
+377,843,b2c2b51f9a,wf-agents::engine,items::a_work_is_paused_written_and_cancelled_and_a_cell_not_at_its_limit_is_not_let_go_from_the_command_line,1,unit,1,1,0,58,crates/wf-agents/tests/engine/items.rs
+377,848,fb3cea5a49,driver::histories,many_works_keep_the_drivers_properties_with_and_without_stops_and_failures,1,package,1,3,0,58,crates/driver/tests/histories.rs
+377,848,fb3cea5a49,web::routes,items::an_item_that_cannot_be_added_is_refused_with_why,1,unit,1,2,0,58,crates/web/tests/routes/items.rs
+377,848,fb3cea5a49,wf-agents::engine,items::a_work_is_paused_written_and_cancelled_and_a_cell_not_at_its_limit_is_not_let_go_from_the_command_line,1,unit,1,1,0,58,crates/wf-agents/tests/engine/items.rs
+377,848,fb3cea5a49,src/console/console.browser.test.tsx,"a scene destroyed > leaves every other scene drawing, what the scenes share kept",1,module,0,7,0,58,client/src/console/console.browser.test.tsx
+377,1174,d920837ec0,carry,host::github::tests::fast::a_completed_run_whose_jobs_still_read_in_progress_is_read_again_until_they_end,1,module,1,2,0,61,crates/carry/src/host/github/tests/fast.rs
+387,891,835fa2ec5d,carry,tools::tests::tests_with_no_worktree_say_so,1,file,1,1,0,27,crates/carry/src/tools.rs
+387,891,835fa2ec5d,src/console/console.browser.test.tsx,"a scene destroyed > leaves every other scene drawing, what the scenes share kept",1,none,0,7,0,27,client/src/console/console.browser.test.tsx
+387,943,9a29768d11,src/console/console.browser.test.tsx,"a scene destroyed > leaves every other scene drawing, what the scenes share kept",1,none,0,7,1,27,client/src/console/console.browser.test.tsx
+387,999,9a29768d11,carry,host::github::tests::fast::a_completed_run_whose_jobs_still_read_in_progress_is_read_again_until_they_end,0,file,1,2,1,27,crates/carry/src/host/github/tests/fast.rs
+387,1007,dee39130d6,src/console/named.browser.test.tsx,"the console page, moved by the address to an item of a kind the tree does not show > ticks Done for a merged item, and not Cancelled",1,none,0,3,0,27,client/src/console/named.browser.test.tsx
+387,1007,dee39130d6,src/console/console.browser.test.tsx,"a scene destroyed > leaves every other scene drawing, what the scenes share kept",1,none,0,7,1,27,client/src/console/console.browser.test.tsx
+389,1428,1f65ffe0c0,src/guard/default-reason.test.ts,the page’s sources that are not tests > take no missing value or failure for another without saying why beside the code,1,package,0,2,0,18,client/src/guard/default-reason.test.ts
+389,1435,f63d586841,src/guard/default-reason.test.ts,the page’s sources that are not tests > take no missing value or failure for another without saying why beside the code,1,package,0,2,0,18,client/src/guard/default-reason.test.ts
+411,665,67e4486c46,carry::gate,a_job_starts_at_once_with_no_measurement_and_waits_in_the_hook_while_one_holds_the_gate,1,deps,0,6,0,21,crates/carry/tests/gate.rs
+422,535,1a80bd33ac,carry,host::github::tests::queued::a_started_run_whose_jobs_wait_for_a_runner_is_not_timed_while_they_wait_and_says_which,1,unit,1,4,0,16,crates/carry/src/host/github/tests/queued.rs
+430,396,d811ea38a8,carry::gate,a_measurement_waits_for_the_jobs_that_run_and_not_for_those_that_wait_at_the_gate,1,package,1,4,0,12,crates/carry/tests/gate.rs
+530,390,2e9032d3cd,carry::gate,a_measurement_waits_for_the_jobs_that_run_and_not_for_those_that_wait_at_the_gate,1,none,0,4,0,114,crates/carry/tests/gate.rs
+530,390,2e9032d3cd,carry,host::github::tests::ended::a_completed_run_whose_job_never_ends_is_given_back_after_the_time_it_may_take,1,none,0,1,0,114,crates/carry/src/host/github/tests/ended.rs
+553,1217,96aef056e8,work,flows::tests::what_was_recorded_before_a_move_reads_through_it_and_each_move_after_it_in_turn,1,file,0,1,0,76,crates/work/src/flows.rs
+553,1217,96aef056e8,carry::gate,a_job_starts_at_once_with_no_measurement_and_waits_in_the_hook_while_one_holds_the_gate,1,package,0,6,0,76,crates/carry/tests/gate.rs
+553,1285,a0525a4e01,carry::gate,a_job_starts_at_once_with_no_measurement_and_waits_in_the_hook_while_one_holds_the_gate,1,package,0,6,1,76,crates/carry/tests/gate.rs
+554,849,471f7af01f,wf-agents::bin/wf-agents,names::no_source_writes_the_number_of_a_work_or_an_item_into_a_sentence_by_a_place_that_names_nothing,1,module,0,3,0,31,crates/wf-agents/src/names.rs
+554,849,471f7af01f,carry,host::github::tests::queued::a_started_run_whose_jobs_wait_for_a_runner_is_not_timed_while_they_wait_and_says_which,1,unit,0,4,0,31,crates/carry/src/host/github/tests/queued.rs
+558,490,9dd0059d15,store::store,opening::a_new_file_is_made_with_the_schema_its_version_and_a_write_ahead_log,1,unit,1,1,0,55,crates/store/tests/store/opening.rs
+560,361,7881484e6c,src/graph/FlowChart.dom.test.tsx,the lines of the flowchart > keeps the toggle out of the view line while the matrix is shown,1,module,0,1,0,16,client/src/graph/FlowChart.dom.test.tsx
+560,361,7881484e6c,src/graph/FlowChart.dom.test.tsx,"the switch between the matrix and the flowchart > lays its line out in two rows: the flow's name, its facts and the switches, and under them the legend alone",1,module,0,2,0,16,client/src/graph/FlowChart.dom.test.tsx
+560,410,ce0eb2400a,src/console/named.browser.test.tsx,"the console page, moved by the address to an item of a kind the tree does not show > ticks Done for a merged item, and not Cancelled",1,module,0,3,0,17,client/src/console/named.browser.test.tsx
+562,201,27e3286633,src/limits.browser.test.tsx,src/limits.browser.test.tsx,0,none,0,1,0,2,client/src/limits.browser.test.tsx
+563,453,d8446e6c5f,src/console/console.browser.test.tsx,"a scene destroyed > leaves every other scene drawing, what the scenes share kept",1,none,0,7,0,12,client/src/console/console.browser.test.tsx
+567,318,aa957f7ce7,carry::real,declared::a_declaration_is_carried_only_where_its_protected_paths_name_it_and_one_that_cannot_be_read_holds_its_project,1,package,1,1,0,3,crates/carry/tests/real/declared.rs
+567,318,aa957f7ce7,wf-agents::bin/wf-agents,running::tests::a_declaration_lacking_what_the_projects_host_needs_or_not_protecting_itself_holds_its_project,1,deps,0,2,0,3,crates/wf-agents/src/running.rs
+570,172,2a9d334733,store::store,opening::a_file_of_version_20_is_migrated_keeping_every_row_it_holds_its_tries_directories_moved_apart_and_no_account,1,file,1,2,0,9,crates/store/tests/store/opening.rs
+570,172,2a9d334733,store::store,opening::a_file_of_version_10_is_migrated_with_the_observations_of_the_returns_its_runs_were_taken_on,1,file,1,1,0,9,crates/store/tests/store/opening.rs
+570,172,2a9d334733,store::store,opening::a_file_of_version_17_is_migrated_and_each_of_its_writes_reads_as_holding_what_its_content_does,1,file,1,2,0,9,crates/store/tests/store/opening.rs
+570,172,2a9d334733,store::store,opening::a_file_of_version_17_that_lacks_the_content_of_a_version_a_run_wrote_is_not_opened_and_is_left_as_it_was,1,file,1,2,0,9,crates/store/tests/store/opening.rs
+570,172,2a9d334733,store::store,opening::a_file_of_version_17_that_lacks_the_content_of_a_version_written_is_not_opened_and_is_left_as_it_was,1,file,1,2,0,9,crates/store/tests/store/opening.rs
+570,172,2a9d334733,store::store,opening::a_file_of_version_17_with_a_write_of_a_run_that_has_no_end_is_not_opened_and_is_left_as_it_was,1,file,1,2,0,9,crates/store/tests/store/opening.rs
+570,172,2a9d334733,store::store,opening::a_file_of_version_28_keeps_its_observations_and_their_readings_as_it_is_migrated,1,file,1,1,0,9,crates/store/tests/store/opening.rs
+570,172,2a9d334733,store::store,opening::a_file_of_version_9_is_migrated_and_its_runs_read_as_dealing_with_everything_that_ran_them,1,file,1,2,0,9,crates/store/tests/store/opening.rs
+570,172,2a9d334733,store::store,opening::a_migrated_file_has_sound_foreign_keys_and_takes_the_reading_and_the_changes_of_each_kind_of_observation,1,file,1,1,0,9,crates/store/tests/store/opening.rs
+570,172,2a9d334733,store::store,versions::a_file_of_version_21_is_migrated_with_no_version_kept_no_work_on_one_and_no_time_kept,1,unit,1,2,0,9,crates/store/tests/store/versions.rs
+570,172,2a9d334733,store::store,versions::a_file_of_version_23_is_migrated_with_no_fork_kept,1,unit,1,2,0,9,crates/store/tests/store/versions.rs
+570,172,2a9d334733,store::store,versions::a_file_of_version_32_is_migrated_with_its_kept_times_read_as_holding_no_turn,1,unit,1,2,0,9,crates/store/tests/store/versions.rs
+570,172,2a9d334733,store::store,versions::a_file_of_version_38_is_migrated_with_its_kept_times_not_telling_a_slot_apart_and_its_jobs_not_saying_how_long_they_queued,1,unit,1,1,0,9,crates/store/tests/store/versions.rs
+570,172,2a9d334733,store::store,versions::a_file_of_version_36_is_migrated_with_a_work_followed_for_the_replies_its_outlines_declare,1,unit,1,1,0,9,crates/store/tests/store/versions.rs
+570,172,2a9d334733,store::store,versions::a_file_of_version_40_is_migrated_with_a_work_followed_only_for_the_replies_the_owner_had_not_read,1,unit,1,1,0,9,crates/store/tests/store/versions.rs
+570,172,2a9d334733,store::store,versions::a_file_of_version_40_is_migrated_with_a_work_followed_for_the_earliest_reply_not_read_that_says_something,1,unit,1,1,0,9,crates/store/tests/store/versions.rs
+570,172,2a9d334733,store::store,versions::a_file_of_version_40_is_migrated_with_no_follow_for_replies_that_have_no_content_kept,1,unit,1,1,0,9,crates/store/tests/store/versions.rs
+570,172,2a9d334733,store::store,talk_edges::a_file_of_version_41_or_42_is_migrated_with_each_message_placed_after_its_works_latest_entry,1,unit,1,1,0,9,crates/store/tests/store/talk_edges.rs
+570,172,2a9d334733,store::store,opening::a_file_of_version_43_is_migrated_and_each_of_its_tries_reads_as_run_with_claude,1,file,1,1,0,9,crates/store/tests/store/opening.rs
+572,1332,75b80a0fae,carry,cli::tests::an_error_and_what_is_no_result_are_not_taken,1,file,0,1,0,171,crates/carry/src/cli.rs
+572,1332,75b80a0fae,carry,returns::tests::checks::a_return_the_form_and_its_cell_allow_is_never_sent_back_and_its_run_finishes_with_what_it_said,1,file,0,1,0,171,crates/carry/src/returns/tests/checks.rs
+572,1332,75b80a0fae,carry,returns::tests::checks::a_return_with_faults_is_sent_back_at_once_naming_each_of_them_and_nothing_else,1,file,0,1,0,171,crates/carry/src/returns/tests/checks.rs
+572,1332,75b80a0fae,flow::compile,laid_out::a_flow_laid_out_one_thing_to_a_file_compiles_to_what_its_twin_written_before_compiles_to,1,unit,0,1,0,171,crates/flow/tests/compile/laid_out.rs
+572,1332,75b80a0fae,flow::compile,dialogues::a_cells_own_datum_that_lacks_a_text_the_engine_fills_for_the_cells_that_write_it_is_refused,0,file,0,2,1,171,crates/flow/tests/compile/dialogues.rs
+572,1386,68f8fa3fd3,flow::compile,valid::a_valid_flow_compiles_to_what_the_engine_needs_of_its_cells_blocks_tests_and_limits,1,unit,0,1,0,172,crates/flow/tests/compile/valid.rs
+572,1386,68f8fa3fd3,flow::compile,blocks::a_block_of_a_source_the_engine_fills_texts_for_gives_each_text,0,file,0,1,1,172,crates/flow/tests/compile/blocks.rs
+572,1439,e6b57ae1bf,carry::gate,a_job_starts_at_once_with_no_measurement_and_waits_in_the_hook_while_one_holds_the_gate,1,package,0,6,0,173,crates/carry/tests/gate.rs
+572,1439,e6b57ae1bf,carry::gate,a_measurement_waits_for_the_jobs_that_run_and_not_for_those_that_wait_at_the_gate,1,package,0,4,0,173,crates/carry/tests/gate.rs
+573,656,2a753e8ce4,src/guard/default-reason.test.ts,the page’s sources that are not tests > take no missing value or failure for another without saying why beside the code,0,file,0,2,1,191,client/src/guard/default-reason.test.ts
+575,605,ec8cca57c0,src/console/console.browser.test.tsx,"a scene destroyed > leaves every other scene drawing, what the scenes share kept",1,none,0,7,0,15,client/src/console/console.browser.test.tsx
+576,1081,9abe6eafcb,driver::driver,delivering::a_deliverable_added_with_its_background_keeps_it_and_is_delivered_as_one_without,1,unit,1,1,0,30,crates/driver/tests/driver/delivering.rs
+576,1081,9abe6eafcb,driver::driver,delivering::a_deliverable_all_of_whose_items_were_cancelled_is_delivered_as_the_last_is_cancelled,1,unit,1,1,0,30,crates/driver/tests/driver/delivering.rs
+576,1081,9abe6eafcb,driver::driver,delivering::a_deliverable_is_delivered_once_what_it_is_made_of_has_merged_past_an_item_that_was_cancelled,1,unit,1,1,0,30,crates/driver/tests/driver/delivering.rs
+576,1081,9abe6eafcb,driver::driver,delivering::a_deliverable_made_of_no_item_is_delivered_as_soon_as_it_is_let_on,1,unit,1,1,0,30,crates/driver/tests/driver/delivering.rs
+576,1081,9abe6eafcb,driver::driver,delivering::a_deliverable_waits_while_an_item_it_is_made_of_has_not_merged_and_is_delivered_once_all_have,1,unit,1,1,0,30,crates/driver/tests/driver/delivering.rs
+576,1081,9abe6eafcb,driver::driver,delivering::an_engineers_item_that_depends_on_a_deliverable_starts_only_once_the_deliverable_has_ended,1,unit,1,1,0,30,crates/driver/tests/driver/delivering.rs
+576,1081,9abe6eafcb,flow::compile,blocks::a_datum_of_a_cell_s_own_named_only_in_a_condition_is_made_for_that_cell,1,package,1,1,0,30,crates/flow/tests/compile/blocks.rs
+576,1081,9abe6eafcb,flow::compile,blocks::the_blocks_entries_are_added_to_are_each_cell_s_own_questions_and_words,1,package,1,1,0,30,crates/flow/tests/compile/blocks.rs
+576,1081,9abe6eafcb,flow::compile,blocks::the_engineers_flow_is_refused_where_a_cell_that_asks_cannot_be_spoken_to,1,package,1,1,0,30,crates/flow/tests/compile/blocks.rs
+576,1081,9abe6eafcb,flow::compile,dialogues::a_verdict_whose_judge_holds_no_dialogue_is_refused,1,package,1,1,0,30,crates/flow/tests/compile/dialogues.rs
+576,1081,9abe6eafcb,flow::compile,dialogues::a_verdict_whose_judge_judges_in_more_than_one_dialogue_is_refused,1,package,1,1,0,30,crates/flow/tests/compile/dialogues.rs
+576,1081,9abe6eafcb,flow::compile,dialogues::the_cells_that_look_for_a_better_way_judge_the_plan_in_their_dialogue_with_its_writer,1,package,1,1,0,30,crates/flow/tests/compile/dialogues.rs
+576,1081,9abe6eafcb,flow::compile,dialogues::two_cells_that_make_the_plan_hold_no_dialogue_with_each_other,1,package,1,1,0,30,crates/flow/tests/compile/dialogues.rs
+576,1081,9abe6eafcb,flow::explored,the_engineers_flow_keeps_every_property_on_every_path_explored_and_reaches_every_rare_path,1,package,1,2,0,30,crates/flow/tests/explored/main.rs
+576,1081,9abe6eafcb,service::script,a_round_hands_in_beside_its_blocks_what_its_entry_says_it_committed,1,deps,1,1,0,30,crates/service/tests/script.rs
+576,1081,9abe6eafcb,service::script,a_round_the_script_says_nothing_of_commits_where_it_hands_in_what_an_act_describes_the_work_by,1,deps,1,1,0,30,crates/service/tests/script.rs
+576,1081,9abe6eafcb,service::script,a_round_the_script_says_nothing_of_hands_a_value_that_stands_alone_in_with_what_it_names_alone,1,deps,1,1,0,30,crates/service/tests/script.rs
+576,1081,9abe6eafcb,service::script,a_round_the_script_says_nothing_of_writes_what_only_a_cell_that_never_runs_beside_it_reads_before_it,1,deps,1,1,0,30,crates/service/tests/script.rs
+576,1081,9abe6eafcb,service::script,a_script_is_told_a_commit_no_source_outside_the_work_writes_and_one_no_round_of_the_cells_work_makes,1,deps,1,1,0,30,crates/service/tests/script.rs
+576,1081,9abe6eafcb,service::script,the_engineers_script_fits_the_engineers_flow,1,deps,1,1,0,30,crates/service/tests/script.rs
+576,1081,9abe6eafcb,flow::compile,takes_turn::the_engineer_s_check_and_merge_take_the_turn_and_no_other_cell_does,1,package,1,1,0,30,crates/flow/tests/compile/takes_turn.rs
+576,1081,9abe6eafcb,flow::compile,dialogues::a_cells_own_datum_that_lacks_a_text_the_engine_fills_for_the_cells_that_write_it_is_refused,1,package,1,2,0,30,crates/flow/tests/compile/dialogues.rs
+576,1081,9abe6eafcb,flow::compile,dialogues::the_cells_that_ask_of_the_plan_s_choices_hold_no_dialogue_and_judge_nothing,1,package,1,1,0,30,crates/flow/tests/compile/dialogues.rs
+576,1081,9abe6eafcb,wf-agents::bin/wf-agents,silent::no_source_takes_a_failed_or_missing_value_for_a_default_without_saying_why,1,module,1,1,0,30,crates/wf-agents/src/silent.rs
+590,123,0aad8642c2,carry::gate,a_job_starts_at_once_with_no_measurement_and_waits_in_the_hook_while_one_holds_the_gate,1,none,0,6,0,4,crates/carry/tests/gate.rs
+590,123,0aad8642c2,src/console/console.browser.test.tsx,"a scene destroyed > leaves every other scene drawing, what the scenes share kept",1,module,0,7,0,4,client/src/console/console.browser.test.tsx
+600,310,22afe96f96,src/console/named.browser.test.tsx,"the console page, moved by the address to an item of a kind the tree does not show > ticks Done for a merged item, and not Cancelled",1,none,0,3,0,4,client/src/console/named.browser.test.tsx
+600,310,22afe96f96,carry::gate,a_job_starts_at_once_with_no_measurement_and_waits_in_the_hook_while_one_holds_the_gate,1,package,0,6,0,4,crates/carry/tests/gate.rs
+601,145,bf401ae92d,src/console/waits.dom.test.tsx,the cards of what waits for the owner > are shown at their card by the address a notification opens: the item and the thing waited for,1,module,0,1,0,4,client/src/console/waits.dom.test.tsx
+601,145,bf401ae92d,src/console/waits.dom.test.tsx,"the cards of what waits for the owner > offer a ruling's values as options drawn as choices, the one that makes it hold picked, and write the one picked",0,module,0,1,0,4,client/src/console/waits.dom.test.tsx
+601,145,bf401ae92d,src/console/waits.dom.test.tsx,"the cards of what waits for the owner > set a reason's names and values in the monospace, as the engine marks them, and a ruling's values as keys",1,module,0,1,0,4,client/src/console/waits.dom.test.tsx
+601,145,bf401ae92d,src/console/waits.dom.test.tsx,"what waits for the owner, as the engine's one list names it > is counted, marked, carded once in the look of a stop and said on the state line alike: a review's verdict for the owner to rule on",1,module,0,1,0,4,client/src/console/waits.dom.test.tsx
+607,374,4fc1527c8c,src/console/console.browser.test.tsx,"a scene destroyed > leaves every other scene drawing, what the scenes share kept",1,none,0,7,0,8,client/src/console/console.browser.test.tsx
+609,633,fe4dc584fa,driver::histories,many_works_keep_the_drivers_properties_with_and_without_stops_and_failures,1,deps,1,3,1,25,crates/driver/tests/histories.rs
+609,633,fe4dc584fa,carry,host::github::tests::queued::a_started_run_whose_jobs_wait_for_a_runner_is_not_timed_while_they_wait_and_says_which,1,unit,1,4,0,25,crates/carry/src/host/github/tests/queued.rs
+618,258,36d0163c21,wf-agents::bin/wf-agents,running::tests::a_declaration_lacking_what_the_projects_host_needs_or_not_protecting_itself_holds_its_project,1,deps,0,2,0,4,crates/wf-agents/src/running.rs
+622,543,94dc727f3e,carry::real,levels::a_line_that_runs_above_its_item_s_level_goes_above_the_highest_level_an_item_may_be_at,1,unit,1,1,0,14,crates/carry/tests/real/levels.rs
+622,543,94dc727f3e,carry::real,levels::a_line_that_runs_above_its_item_s_level_goes_no_higher_than_the_highest_level_a_round_may_run_at,1,unit,1,1,0,14,crates/carry/tests/real/levels.rs
+622,543,94dc727f3e,carry::real,levels::a_line_that_runs_above_its_item_s_level_runs_on_the_model_of_the_level_above,1,unit,1,1,0,14,crates/carry/tests/real/levels.rs
+622,543,94dc727f3e,carry::real,levels::a_round_of_an_item_above_the_highest_level_now_fails_and_pauses_the_work,1,unit,1,1,0,14,crates/carry/tests/real/levels.rs
+622,543,94dc727f3e,carry::real,going::a_work_goes_to_its_merge_with_the_command_line,1,unit,1,1,0,14,crates/carry/tests/real/going.rs
+622,543,94dc727f3e,carry::real,accounts::a_round_runs_under_the_account_in_use_given_its_token_and_recording_its_name_and_the_token_is_kept_nowhere,1,unit,1,1,0,14,crates/carry/tests/real/accounts.rs
+622,543,94dc727f3e,carry::real,accounts::a_token_that_cannot_be_given_fails_the_round_as_a_command_line_that_cannot_run_in_the_words_of_what_keeps_it,1,unit,1,1,0,14,crates/carry/tests/real/accounts.rs
+622,543,94dc727f3e,carry::real,accounts::with_accounts_added_and_none_in_use_nothing_runs_until_the_owner_takes_one,1,unit,1,1,0,14,crates/carry/tests/real/accounts.rs
+622,543,94dc727f3e,carry::real,accounts::with_no_account_in_use_a_round_that_takes_main_in_changes_nothing,1,unit,1,1,0,14,crates/carry/tests/real/accounts.rs
+622,543,94dc727f3e,carry::real,budget::a_work_let_on_after_its_budget_paused_it_is_held_to_what_the_letting_on_allows,1,unit,1,1,0,14,crates/carry/tests/real/budget.rs
+622,543,94dc727f3e,carry::real,budget::a_work_over_its_budget_is_paused_after_the_round_that_ends_over_it,1,unit,1,1,0,14,crates/carry/tests/real/budget.rs
+622,543,94dc727f3e,carry::real,budget::the_words_beside_a_work_over_its_budget_say_what_letting_it_on_allows,1,unit,1,1,0,14,crates/carry/tests/real/budget.rs
+622,543,94dc727f3e,carry::real,catching_up::a_merge_refused_for_a_main_that_moved_is_checked_again_on_its_new_head_and_merges_unpaused,1,unit,1,1,0,14,crates/carry/tests/real/catching_up.rs
+622,543,94dc727f3e,carry::real,catching_up::a_run_of_the_build_after_main_moved_takes_it_in_and_is_told_so_once,1,unit,1,1,0,14,crates/carry/tests/real/catching_up.rs
+622,543,94dc727f3e,carry::real,delivering::a_deliverable_is_delivered_saying_what_it_was_made_of_touching_nothing_in_the_repository,1,unit,1,1,0,14,crates/carry/tests/real/delivering.rs
+622,543,94dc727f3e,carry::real,failing::a_failed_round_pauses_the_work_with_the_reason_and_the_next_round_runs_on_resume,1,unit,1,1,0,14,crates/carry/tests/real/failing.rs
+622,543,94dc727f3e,carry::real,failing::a_failed_round_that_takes_the_work_over_its_budget_says_both,1,unit,1,1,0,14,crates/carry/tests/real/failing.rs
+622,543,94dc727f3e,carry::real,failing::a_failed_round_whose_result_says_what_it_cost_is_charged_it_and_the_next_round_only_its_own,1,unit,1,1,0,14,crates/carry/tests/real/failing.rs
+622,543,94dc727f3e,carry::real,failing::a_return_the_command_line_gave_up_on_is_rebuilt_from_its_stream_and_taken,1,unit,1,1,0,14,crates/carry/tests/real/failing.rs
+622,543,94dc727f3e,carry::real,failing::a_round_the_safety_check_flagged_is_given_again_at_once_in_a_new_session_of_its_line,1,unit,1,1,0,14,crates/carry/tests/real/failing.rs
+622,543,94dc727f3e,carry::real,failing::a_session_a_result_says_is_not_found_is_begun_again_with_the_task_and_the_list,1,unit,1,1,0,14,crates/carry/tests/real/failing.rs
+622,543,94dc727f3e,carry::real,failing::a_session_lost_on_a_later_run_is_begun_again_with_the_task_and_the_runs_own_results,1,unit,1,1,0,14,crates/carry/tests/real/failing.rs
+622,543,94dc727f3e,carry::real,failing::a_session_not_found_is_begun_again_with_the_task_and_the_list,1,unit,1,1,0,14,crates/carry/tests/real/failing.rs
+622,543,94dc727f3e,carry::real,forms::a_line_whose_session_began_on_a_flow_since_changed_begins_a_new_one_with_the_new_form_and_prompt,1,unit,1,1,0,14,crates/carry/tests/real/forms.rs
+622,543,94dc727f3e,carry::real,forms::every_call_of_a_line_is_given_the_form_of_that_line_as_the_files_beside_it_make_it,1,unit,1,1,0,14,crates/carry/tests/real/forms.rs
+622,543,94dc727f3e,carry::real,going::a_work_is_started_checked_and_merged_at_the_commit_the_check_passed,1,unit,1,1,0,14,crates/carry/tests/real/going.rs
+622,543,94dc727f3e,carry::real,going::a_work_merges_by_the_name_its_build_wrote_and_its_items_title_reaches_no_commit,1,unit,1,1,0,14,crates/carry/tests/real/going.rs
+622,543,94dc727f3e,carry::real,going::what_a_trys_program_leaves_running_holding_its_output_is_stopped_once_the_program_ends,1,unit,1,1,0,14,crates/carry/tests/real/going.rs
+622,543,94dc727f3e,carry::real,going::what_a_trys_program_leaves_running_is_stopped_and_counted_with_the_try_before_its_round_ends,1,unit,1,1,0,14,crates/carry/tests/real/going.rs
+622,543,94dc727f3e,carry::real,going::what_a_trys_program_leaves_running_that_ignores_term_is_killed_and_counted_before_its_round_ends,1,unit,1,1,0,14,crates/carry/tests/real/going.rs
+622,543,94dc727f3e,carry::real,left::a_left_try_whose_fill_its_engine_did_not_record_has_it_told_from_what_the_try_kept,1,unit,1,1,0,14,crates/carry/tests/real/left.rs
+622,543,94dc727f3e,carry::real,left::a_left_try_whose_round_now_fails_for_its_item_s_level_is_counted,1,unit,1,1,0,14,crates/carry/tests/real/left.rs
+622,543,94dc727f3e,carry::real,left::a_program_left_running_is_stopped_when_its_round_now_fails_for_its_item_s_level,1,unit,1,1,0,14,crates/carry/tests/real/left.rs
+622,543,94dc727f3e,carry::real,left::a_return_printed_before_its_engine_ended_is_taken_and_its_round_not_run_again,1,unit,1,1,0,14,crates/carry/tests/real/left.rs
+622,543,94dc727f3e,carry::real,left::a_return_printed_before_its_engine_ended_is_taken_though_its_item_s_level_is_gone,1,unit,1,1,0,14,crates/carry/tests/real/left.rs
+622,543,94dc727f3e,carry::real,left::a_return_written_before_its_engine_ended_with_no_result_is_not_taken_and_the_next_round_told_what_it_lacks,1,unit,1,1,0,14,crates/carry/tests/real/left.rs
+622,543,94dc727f3e,carry::real,left::a_round_left_running_by_an_engine_that_stopped_is_stopped_before_it_runs_again,1,unit,1,1,0,14,crates/carry/tests/real/left.rs
+622,543,94dc727f3e,carry::real,left::a_round_stopped_after_its_engine_ended_has_its_left_program_stopped,1,unit,1,1,0,14,crates/carry/tests/real/left.rs
+622,543,94dc727f3e,carry::real,left::a_round_whose_program_took_its_message_in_before_its_engine_ended_fails_in_passing_and_is_not_told_it_again,1,unit,1,1,0,14,crates/carry/tests/real/left.rs
+622,543,94dc727f3e,carry::real,left::what_a_try_its_engine_did_not_see_end_committed_is_not_read_as_the_outsides,1,unit,1,1,0,14,crates/carry/tests/real/left.rs
+622,543,94dc727f3e,carry::real,left::words_the_hook_gave_a_try_its_engine_did_not_see_end_are_put_into_its_round,1,unit,1,1,0,14,crates/carry/tests/real/left.rs
+622,543,94dc727f3e,carry::real,left::words_the_hook_gave_a_try_whose_round_is_stopped_after_its_engine_ended_are_put_into_its_round,1,unit,1,1,0,14,crates/carry/tests/real/left.rs
+622,543,94dc727f3e,carry::real,levels::a_round_of_an_item_whose_level_the_settings_no_longer_have_fails_and_pauses_the_work,1,unit,1,1,0,14,crates/carry/tests/real/levels.rs
+622,543,94dc727f3e,carry::real,levels::a_round_tried_again_keeps_what_each_try_ran_on,1,unit,1,1,0,14,crates/carry/tests/real/levels.rs
+622,543,94dc727f3e,carry::real,levels::a_try_keeps_what_it_ran_on_after_the_settings_give_its_level_another_model,1,unit,1,1,0,14,crates/carry/tests/real/levels.rs
+622,543,94dc727f3e,carry::real,levels::each_round_runs_on_the_model_of_its_item_s_level_at_its_cell_s_effort_and_keeps_what_it_ran_on,1,unit,1,1,0,14,crates/carry/tests/real/levels.rs
+622,543,94dc727f3e,carry::real,permissions::a_change_of_the_guide_in_the_worktree_reaches_the_lines_next_round_as_a_new_session,1,unit,1,1,0,14,crates/carry/tests/real/permissions.rs
+622,543,94dc727f3e,carry::real,permissions::a_line_that_writes_and_one_that_only_reads_are_each_given_what_they_may_run,1,unit,1,1,0,14,crates/carry/tests/real/permissions.rs
+622,543,94dc727f3e,carry::real,permissions::every_round_is_given_the_variables_the_projects_declaration_names_with_the_values_it_gives,1,unit,1,1,0,14,crates/carry/tests/real/permissions.rs
+622,543,94dc727f3e,carry::real,projects::an_item_of_one_project_waits_for_the_item_of_another_it_depends_on,1,unit,1,1,0,14,crates/carry/tests/real/projects.rs
+622,543,94dc727f3e,carry::real,projects::two_projects_in_one_installation_each_work_in_its_own_repository,1,unit,1,1,0,14,crates/carry/tests/real/projects.rs
+622,543,94dc727f3e,carry::real,protected::a_build_that_changes_the_guide_is_sent_back_until_it_says_why_and_the_owner_is_asked_with_the_reason,1,unit,1,1,0,14,crates/carry/tests/real/protected.rs
+622,543,94dc727f3e,carry::real,sessions::a_compaction_within_a_round_is_counted_and_given_the_rounds_whole_message_again,1,unit,1,1,0,14,crates/carry/tests/real/sessions.rs
+622,543,94dc727f3e,carry::real,sessions::a_round_ending_with_more_context_than_the_installations_number_has_its_line_go_on_in_its_session,1,unit,1,1,0,14,crates/carry/tests/real/sessions.rs
+622,543,94dc727f3e,carry::real,sessions::a_run_waiting_as_its_line_begins_a_new_session_is_told_its_task_and_its_rounds_again_in_the_session_it_begins,1,unit,1,1,0,14,crates/carry/tests/real/sessions.rs
+622,543,94dc727f3e,carry::real,stopping::a_check_under_way_is_stopped_when_its_work_is_cancelled,1,unit,1,1,0,14,crates/carry/tests/real/stopping.rs
+622,543,94dc727f3e,carry::real,stopping::a_compaction_in_a_round_that_is_stopped_is_still_told_as_the_session_reopened,1,unit,1,1,0,14,crates/carry/tests/real/stopping.rs
+622,543,94dc727f3e,carry::real,stopping::an_agents_round_under_way_is_stopped_when_its_work_is_cancelled,1,unit,1,1,0,14,crates/carry/tests/real/stopping.rs
