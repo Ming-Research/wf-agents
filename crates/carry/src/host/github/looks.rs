@@ -1,9 +1,9 @@
-//! The looks at the runs of the project's workflows and at the jobs of a run, which every wait for a run of a workflow
-//! shares: one look at a workflow's runs, or at a run's jobs, at a time, each sent with the entity tag of the last
-//! answer, so that GitHub answers 304, which costs nothing against its limit on requests, where nothing changed since;
-//! and an answer younger than a wait asks for is given to it as it is. What waiting costs GitHub's limit grows with how
-//! often the runs of the workflows waited on, and their jobs, change, and not with how many waits there are or how long
-//! they last.
+//! The looks at the runs of the project's workflows, at one run by its number, and at the jobs of a run, which every wait
+//! for a run of a workflow shares: one look at a workflow's latest runs, at a run, or at a run's jobs, at a time, each
+//! sent with the entity tag of the last answer, so that GitHub answers 304, which costs nothing against its limit on
+//! requests, where nothing changed since; and an answer younger than a wait asks for is given to it as it is. What
+//! waiting costs GitHub's limit grows with how often the runs of the workflows waited on, and their jobs, change, and
+//! not with how many waits there are or how long they last.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -11,13 +11,14 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 
-use super::api::{Api, Check, Jobs, Listed, Run};
+use super::api::{Api, Check, Jobs, Listed, One, Run};
 use crate::host::Failed;
 
 /// The last answer to a look at the runs of each workflow on each branch.
 #[derive(Default)]
 pub(super) struct Looks {
     of: Mutex<HashMap<(String, String), Shared>>,
+    one: Mutex<HashMap<u64, SharedOne>>,
     jobs: Mutex<HashMap<u64, SharedJobs>>,
 }
 
@@ -29,7 +30,22 @@ type Shared = Arc<tokio::sync::Mutex<Seen>>;
 #[derive(Default)]
 struct Seen {
     runs: Vec<Run>,
+    /// Whether the runs are every run there is.
+    all: bool,
     /// The entity tag of the answer that gave the runs, which the next look sends.
+    tag: Option<String>,
+    /// When the last look was sent; none before the first.
+    at: Option<Instant>,
+}
+
+/// What the last look at a run by its number found, locked while a wait looks at it.
+type SharedOne = Arc<tokio::sync::Mutex<SeenOne>>;
+
+/// What the last look at a run by its number found.
+#[derive(Default)]
+struct SeenOne {
+    run: Option<Run>,
+    /// The entity tag of the answer that gave the run, which the next look sends.
     tag: Option<String>,
     /// When the last look was sent; none before the first.
     at: Option<Instant>,
@@ -51,11 +67,13 @@ struct SeenJobs {
 /// The runs of a workflow as a look found them, and when that look was sent.
 pub(super) struct Found {
     pub(super) runs: Vec<Run>,
+    /// Whether they are every run there is.
+    pub(super) all: bool,
     pub(super) at: Instant,
 }
 
 impl Looks {
-    /// The runs by hand of the workflow on the branch: as the last look found them, where it was sent less than
+    /// The latest runs by hand of the workflow on the branch: as the last look found them, where it was sent less than
     /// `within` ago, so that a zero `within` asks for a look sent now; or else as a look sent now finds them. A wait
     /// that comes while another's look is under way is given that look's answer once it comes, where it is young
     /// enough.
@@ -79,13 +97,15 @@ impl Looks {
         {
             return Ok(Found {
                 runs: seen.runs.clone(),
+                all: seen.all,
                 at,
             });
         }
         let sent = Instant::now();
         match api.runs(workflow, branch, seen.tag.as_deref()).await? {
-            Listed::Runs { runs, tag } => {
+            Listed::Runs { runs, all, tag } => {
                 seen.runs = runs;
+                seen.all = all;
                 seen.tag = tag;
             }
             Listed::Unchanged => {}
@@ -93,7 +113,40 @@ impl Looks {
         seen.at = Some(sent);
         Ok(Found {
             runs: seen.runs.clone(),
+            all: seen.all,
             at: sent,
+        })
+    }
+
+    /// The run of this number: as the last look found it, where it was sent less than `within` ago, so that a zero
+    /// `within` asks for a look sent now; or else as a look sent now finds it.
+    pub(super) async fn run(&self, api: &impl Api, id: u64, within: Duration) -> Result<Run, Failed> {
+        let seen = {
+            // default: a poisoned lock is taken over because the map of looks it guards is still sound.
+            let mut one = self.one.lock().unwrap_or_else(PoisonError::into_inner);
+            one.entry(id).or_default().clone()
+        };
+        let mut seen = seen.lock().await;
+        if let Some(at) = seen.at
+            && let Some(run) = &seen.run
+            && at.elapsed() < within
+        {
+            return Ok(run.clone());
+        }
+        let sent = Instant::now();
+        match api.run(id, seen.tag.as_deref()).await? {
+            One::Run { run, tag } => {
+                seen.run = Some(run);
+                seen.tag = tag;
+            }
+            One::Unchanged => {}
+        }
+        seen.at = Some(sent);
+        // An answer that the run is unchanged is given to a look that sent the tag of an answer that gave it.
+        seen.run.clone().ok_or_else(|| {
+            Failed::from(format!(
+                "GitHub answered the look at run {id} as unchanged, with no run to give"
+            ))
         })
     }
 
@@ -123,9 +176,11 @@ impl Looks {
         Ok(seen.jobs.clone())
     }
 
-    /// Lets the look at the jobs of the run go, once nothing waits for it any more.
+    /// Lets the looks at the run and at its jobs go, once nothing waits for them any more.
     pub(super) fn forget(&self, run: u64) {
         // default: a poisoned lock is taken over to let a look go from a sound map.
         self.jobs.lock().unwrap_or_else(PoisonError::into_inner).remove(&run);
+        // default: a poisoned lock is taken over to let a look go from a sound map.
+        self.one.lock().unwrap_or_else(PoisonError::into_inner).remove(&run);
     }
 }

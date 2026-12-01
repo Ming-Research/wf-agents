@@ -461,6 +461,63 @@ async fn a_held_check_writes_its_choice_alone_and_hands_in_what_the_host_observe
     assert_eq!(came.waits_for, Some(BlockId::from("main")));
 }
 
+// The host is told when the check's round began, as the work's records say it: the time of the entry that recorded the
+// round, the second of the run's two, so that it finds the runs it asked for before the engine started again, however
+// long ago they were made. The first round's time is not the second's; a round the records do not hold has none.
+#[tokio::test]
+async fn the_host_is_given_the_time_the_works_records_say_the_checks_round_began() {
+    let repo = Repo::new("true");
+    started(&repo).await;
+    let main = run(&repo.project.repo, &["rev-parse", "main"]);
+    let head = run(&repo.project.repo, &["rev-parse", &repo.place(WORK).reference()]);
+    let acts = acts(
+        &repo,
+        Fake::new(&main)
+            .judges(Ok(Some(Verdict::default())))
+            .judges(Ok(Some(Verdict::default()))),
+    );
+    let code = format!("Greets the user, in commit {head}.");
+    let held = |rounds: Vec<decide::Round>| {
+        let mut kept = written(&[("code", code.as_str())]);
+        kept.records.rounds = rounds;
+        kept.moments = vec![
+            work::Moment {
+                from: decide::Seq(1),
+                at: work::Time(1_000),
+            },
+            work::Moment {
+                from: decide::Seq(5),
+                at: work::Time(5_000),
+            },
+            work::Moment {
+                from: decide::Seq(9),
+                at: work::Time(9_000),
+            },
+        ];
+        checking(item("Greet the user"), kept)
+    };
+    let of_run = |run, at| decide::Round {
+        run: RunId(run),
+        at: decide::Seq(at),
+    };
+    // The records of the run 4 hold two rounds, and one of another run between them.
+    let rounds = vec![of_run(4, 2), of_run(7, 6), of_run(4, 9)];
+    for round in [held(rounds), held(vec![of_run(4, 2)])] {
+        let (to, mut told) = tokio::sync::mpsc::unbounded_channel();
+        acts.give(round, RoundReply::new(WORK, RunId(4), to));
+        loop {
+            if let service::Message::Happened {
+                event: engine::Event::Returned { .. },
+                ..
+            } = told.recv().await.expect("the round ends")
+            {
+                break;
+            }
+        }
+    }
+    assert_eq!(acts.inner.host.began(), [Some(work::Time(9_000)), None]);
+}
+
 // The host's first answer to an act tells the act's round, while it is under way, that the host answered it: the check
 // reads main of the host first, and its round is told so before the verdict comes, which may be an hour after, so that
 // the acts' wait every work shares ends then and not at the check's end. It is told once for the round. Fails where an

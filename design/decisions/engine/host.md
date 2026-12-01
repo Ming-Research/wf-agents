@@ -23,6 +23,11 @@ The check before the merge runs the project's full workflows together, each once
 - replaced: Judging the merge by the checks GitHub ran on the pushes of the pull request was on main; the owner changed it, because the full workflows are dispatched on the exact commit, once, before the merge.
 - replaced: Running the full workflows one after the other was on main; the owner changed it, because the check took their sum: 23.7 minutes at the median in 78 rounds of Whitefoot's check, though the slowest workflow's longest job takes 7.0 (data: `research/merge-check-workflows-together.md`).
 
+### decision a-run-is-found-by-the-time-its-call-began
+The engine finds the run it dispatched among the latest runs of the workflow, else among those made since its call began, follows it by its number, and fails and says so where the list cannot show it.
+- replaced: Reading every page of the workflow's list of runs was on main; the owner changed it, because main held 2,500 runs and GitHub gives only the latest 1,000, so the read failed and no `run_tests` or check could run.
+- replaced: Reading only the latest 100 runs of the workflow was on main; the owner changed it, because 100 newer runs push a run out of them, and the engine, finding none, could not tell its own run from one never made.
+
 ### decision a-red-the-change-did-not-make-is-not-sent-back
 Where only tests failed in the full workflows, the check runs those tests again: one that passes is observed as maybe flaky, one red on main too makes the work wait for main, any other sends it back.
 - replaced: Any red in the check holding the work until the owner let it go was on main; the owner changed it, because a red the change did not cause, such as a test that sometimes hangs, held every work it met for the owner.

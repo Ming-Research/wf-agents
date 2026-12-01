@@ -1,8 +1,8 @@
 //! A host for the tests of the acts: it gives the head of main it is set to and the verdicts it is given, in order,
 //! each once it is let go where it is told to hold them; merges by saying main is where it is; and keeps what it was
-//! asked, the title of each branch it was given, and what asked for each verdict and each run of the tests. It runs no
-//! test for the agents' tool, and keeps what it was asked to run, giving the words it is set to. Its pull requests are
-//! at addresses of its own.
+//! asked, the title of each branch it was given, and what asked for each verdict and each run of the tests, and when each
+//! began. It runs no test for the agents' tool, and keeps what it was asked to run, giving the words it is set to. Its
+//! pull requests are at addresses of its own.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -33,6 +33,8 @@ pub(crate) struct Fake {
     titles: Mutex<Vec<String>>,
     /// What asked for each verdict and each run of the tests, in order.
     askings: Mutex<Vec<Asking>>,
+    /// When each of them began, as its stop said it, in the same order.
+    began: Mutex<Vec<Option<work::Time>>>,
     /// What it gives of what an item continues; a refusal where it is given none.
     continuing: Mutex<Option<Result<String, Failed>>>,
 }
@@ -74,6 +76,7 @@ impl Fake {
             failing: Mutex::new(VecDeque::new()),
             titles: Mutex::new(Vec::new()),
             askings: Mutex::new(Vec::new()),
+            began: Mutex::new(Vec::new()),
             continuing: Mutex::new(None),
         }
     }
@@ -133,6 +136,11 @@ impl Fake {
         lock(&self.askings).clone()
     }
 
+    /// When what asked for each verdict and each run of the tests began, in order, as its stop said it.
+    pub(crate) fn began(&self) -> Vec<Option<work::Time>> {
+        lock(&self.began).clone()
+    }
+
     /// Keeps the title of the branch it is given.
     fn given(&self, branch: &Branch<'_>) {
         lock(&self.titles).push(branch.title.to_string());
@@ -155,10 +163,11 @@ impl Host for Fake {
         _: &str,
         asking: Asking,
         _: &tokio::sync::Mutex<()>,
-        _: &mut Stop,
+        stop: &mut Stop,
     ) -> Result<Option<Verdict>, Failed> {
         self.given(branch);
         lock(&self.askings).push(asking);
+        lock(&self.began).push(stop.began_at());
         lock(&self.asked).push(Asked::Verdict(commit.to_string()));
         if let Some(until) = &self.holding {
             until.notified().await;
@@ -189,10 +198,11 @@ impl Host for Fake {
         named: &Named,
         asking: Asking,
         _: &tokio::sync::Mutex<()>,
-        _: &mut Stop,
+        stop: &mut Stop,
     ) -> Result<Option<String>, Failed> {
         self.given(branch);
         lock(&self.askings).push(asking);
+        lock(&self.began).push(stop.began_at());
         lock(&self.asked).push(Asked::RunTests(named.clone()));
         if let Some(failed) = lock(&self.failing).pop_front() {
             return Err(failed);

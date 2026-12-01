@@ -8,6 +8,12 @@
 //! finds the run it asked for before and waits for it, or reads it where it has ended, and asks for a run again only
 //! where it finds none but runs that were cancelled, which judged nothing.
 //!
+//! The run is looked for in the latest runs of the workflow, which are a hundred and say whether they are all there are;
+//! where it is not among them, and they are not all and do not reach back to the time its call began, in every run made
+//! since then, as GitHub gives them, a thousand at most. Once found it is followed by its number, so that runs made after
+//! it do not hide it. Where those cannot show whether the run was made, the request fails and says so: a run not found is
+//! not a run not made, and none is asked for again.
+//!
 //! - fast: runs only the tests and checks a request names, and builds only what they need; every `run_tests` that names
 //!   a test or a check is run by it, and so is what the check before a merge runs again of what failed.
 //! - a measurement: the workflow a measurement the project declares names (`ci.measure.<name>`), run for each
@@ -39,7 +45,7 @@ use flow::agents::{Ci, CiFast, CiFull, Measurement, MeasurementWords, ResultWord
 use store::WorkNumber;
 use uuid::Uuid;
 
-use super::api::{Api, Check, File, Outcome, Run};
+use super::api::{Api, Check, File, Outcome, Run, WINDOW};
 use super::metrics::{self, Table};
 use super::results::{self, Became, Case};
 use super::{GitHub, log, output};
@@ -79,6 +85,10 @@ struct Plan<'a> {
 /// The runner that is GitHub's own machines, which a workflow's `runner` names `github`: they are never offline, and
 /// each run has a machine of its own.
 pub(super) const HOSTED: &str = "github";
+
+/// How much earlier than its call began a run of the call is looked for: the clock GitHub stamps a run with and the clock
+/// the work's records stamp the call with differ by seconds, and a wide bound costs only a few runs more read.
+const RUN_CLOCK_MARGIN: Duration = Duration::from_secs(60);
 
 /// The fewest runs a workflow's usual time is worked out of: with fewer, the median is one or two runs' time, and the
 /// workflow has none.
@@ -732,7 +742,7 @@ impl<A: Api> GitHub<A> {
         let turn = match declared.runner == HOSTED {
             true => None,
             false => {
-                let Some((asked, _, _)) = self.runs_of(&plan, Duration::ZERO, stop).await? else {
+                let Some((asked, _, _)) = self.runs_of(&plan, Duration::ZERO, None, stop).await? else {
                     return Ok(None);
                 };
                 match asked.iter().any(|run| !run.cancelled) {
@@ -1187,8 +1197,9 @@ impl<A: Api> GitHub<A> {
     /// sent now, so that a run the request asked for moments before is found; then by the last one, where it is younger
     /// than [`Config::fast_poll`](super::Config::fast_poll), and the wait sleeps until that one is that old, so that the
     /// waits on a workflow look at it together, once each time. The jobs of a run that has started are looked at in the
-    /// same way. Once the run is found, it is looked at so only near the time it is expected to end, from half the time
-    /// the workflow's runs listed with it usually take ([`usual`]) after the wait began; before that, every
+    /// same way, and so is a run the latest runs no longer hold, by its number ([`GitHub::runs_of`]). Once the run is
+    /// found, it is looked at so only near the time it is expected to end, from half the time the workflow's runs listed
+    /// with it usually take ([`usual`]) after the wait began; before that, every
     /// [`Config::slow_poll`](super::Config::slow_poll). A workflow with no usual time is looked at often throughout. A
     /// run asked for before the engine started again is timed from the wait, which began later than the run.
     async fn execute<R: Reader>(
@@ -1223,7 +1234,7 @@ impl<A: Api> GitHub<A> {
         let main = &self.project.main;
         let (fast, slow) = (self.config.fast_poll, self.config.slow_poll);
         let start = self.config.start;
-        let Some((asked, _, _)) = self.runs_of(plan, Duration::ZERO, stop).await? else {
+        let Some((asked, _, _)) = self.runs_of(plan, Duration::ZERO, None, stop).await? else {
             return Ok(None);
         };
         // A run cancelled judged nothing, and is passed over: the request asks for another.
@@ -1232,6 +1243,13 @@ impl<A: Api> GitHub<A> {
             (self.api.dispatch(workflow, main, &plan.inputs).await).map_err(|failed| {
                 failed.said(|why| format!("GitHub refused to run {workflow} on {main} for {commit}: {why}"))
             })?;
+        } else {
+            // The run asked for before is found: it is followed by its number from here, which the latest runs may not
+            // hold, and not looked for again among the runs made since the call began at each look.
+            *found = (asked.iter())
+                .filter(|r| !cancelled.contains(&r.id))
+                .map(|r| r.id)
+                .min();
         }
         let began = tokio::time::Instant::now();
         let mut waiting = Waiting::new(began);
@@ -1249,7 +1267,7 @@ impl<A: Api> GitHub<A> {
                 Some(near) if tokio::time::Instant::now() < near => slow,
                 _ => fast,
             };
-            let Some((runs, at, usual)) = self.runs_of(plan, poll, stop).await? else {
+            let Some((runs, at, usual)) = self.runs_of(plan, poll, *found, stop).await? else {
                 return Ok(None);
             };
             let mine = (runs.into_iter())
@@ -1478,13 +1496,20 @@ impl<A: Api> GitHub<A> {
         }
     }
 
-    /// The runs by hand of the plan's workflow on main whose name holds the plan's value, as the shared look found them
-    /// that was sent less than `within` ago, or else one sent now; when that look was sent; and how long the runs it
-    /// lists usually take ([`usual`]). None where it was told to stop.
+    /// The runs by hand of the plan's workflow on main whose name holds the plan's value, as the shared look at the
+    /// latest runs found them that was sent less than `within` ago, or else one sent now; when that look was sent; and
+    /// how long the runs it lists usually take ([`usual`]). None where it was told to stop.
+    ///
+    /// The runs of the plan's value are found where the latest runs do not hold them, so that a run is found however many
+    /// runs were made after it: the run `following` names, which the wait found before, is read by its number; and where
+    /// a run is not found, and the latest runs are not every run there is nor reach back to the time its call began, the
+    /// runs made since that time are read. Where those cannot show whether the run is there, it is an `Err`: a run that
+    /// is not found is not a run that was not made.
     async fn runs_of(
         &self,
         plan: &Plan<'_>,
         within: Duration,
+        following: Option<u64>,
         stop: &Stop,
     ) -> Result<Option<(Vec<Run>, tokio::time::Instant, Option<Duration>)>, Failed> {
         let found = tokio::select! {
@@ -1492,9 +1517,47 @@ impl<A: Api> GitHub<A> {
             () = stop.told() => return Ok(None),
         };
         let usual = usual(&found.runs);
-        let mine = (found.runs.into_iter())
+        let mut mine: Vec<Run> = (found.runs.iter())
             .filter(|r| r.title.contains(&plan.call))
+            .cloned()
             .collect();
+        // A run found before that the latest runs no longer hold.
+        if let Some(id) = following
+            && !found.runs.iter().any(|r| r.id == id)
+        {
+            let run = tokio::select! {
+                run = self.looks.run(&self.api, id, within) => run?,
+                () = stop.told() => return Ok(None),
+            };
+            mine.push(run);
+        }
+        if mine.is_empty() && !found.all {
+            let Some(began) = stop.began_at() else {
+                return Err(Failed::refused(format!(
+                    "the runs of {} that GitHub lists first are not all of them, and the time the call began is not known, \
+                     so whether the run asked for on it was made cannot be told",
+                    plan.workflow
+                )));
+            };
+            let from = began.0.saturating_sub(RUN_CLOCK_MARGIN.as_millis() as u64);
+            if !found.runs.iter().any(|r| r.created <= from) {
+                let window = tokio::select! {
+                    window = self.api.runs_since(plan.workflow, &self.project.main, from) => window?,
+                    () = stop.told() => return Ok(None),
+                };
+                mine = (window.runs.into_iter())
+                    .filter(|r| r.title.contains(&plan.call))
+                    .collect();
+                if mine.is_empty() && !window.complete {
+                    return Err(Failed::refused(format!(
+                        "GitHub lists at most the latest {WINDOW} runs of {} made since a time, and the call began before \
+                         the oldest of them ({}), so whether the run asked for on it was made cannot be told",
+                        plan.workflow,
+                        super::gh::stamp(began.0 / 1000)
+                    )));
+                }
+            }
+        }
         Ok(Some((mine, found.at, usual)))
     }
 }
