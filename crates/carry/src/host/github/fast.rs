@@ -1768,11 +1768,12 @@ fn said(
     let shown = jobs.iter().filter(|j| matches!(role, Role::Fast(_)) || red_job(j));
     let mut said_jobs: Vec<String> = shown
         .map(|j| {
-            let line = job_said(words, j, &ends);
-            match on_main.and_then(|on_main| on_main.said_of_check(words, j)) {
-                Some(also) => format!("{line}\n{also}"),
-                None => line,
-            }
+            job_said(
+                words,
+                j,
+                &ends,
+                on_main.and_then(|on_main| on_main.said_of_check(words, j)),
+            )
         })
         .collect();
     said_jobs.extend(missing.iter().map(|c| {
@@ -1825,7 +1826,7 @@ fn measured(
     );
     let mut lines = vec![head];
     let ends: Vec<&StepEnd> = ran.ends.iter().collect();
-    let jobs: Vec<String> = ran.jobs.iter().map(|job| job_said(words, job, &ends)).collect();
+    let jobs: Vec<String> = ran.jobs.iter().map(|job| job_said(words, job, &ends, None)).collect();
     if !jobs.is_empty() {
         lines.push(format!("{}\n{}", words.jobs_title, jobs.join("\n")));
     }
@@ -1876,10 +1877,13 @@ pub(super) fn job_line(words: &ResultWords, job: &Check) -> String {
     )
 }
 
-/// A job's line ([`job_line`]), and beneath a job whose log was read, the end of what the step that failed it printed,
-/// or why its log could not be read, in one line.
-fn job_said(words: &ResultWords, job: &Check, ends: &[&StepEnd]) -> String {
-    let line = job_line(words, job);
+/// A job's line ([`job_line`]), beneath it `also` where it is said to be red on main as well, and beneath a job whose
+/// log was read, the end of what the step that failed it printed, or why its log could not be read, in one line.
+fn job_said(words: &ResultWords, job: &Check, ends: &[&StepEnd], also: Option<String>) -> String {
+    let line = match also {
+        Some(also) => format!("{}\n{also}", job_line(words, job)),
+        None => job_line(words, job),
+    };
     let Some(end) = ends.iter().find(|end| end.job == job.id) else {
         return line;
     };
