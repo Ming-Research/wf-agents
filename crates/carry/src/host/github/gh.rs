@@ -367,7 +367,8 @@ impl Api for Gh {
                 let runs = listed["workflow_runs"]
                     .as_array()
                     .ok_or_else(|| format!("GitHub's answer to GET {path} has no `workflow_runs`"))?;
-                let total = (listed["total_count"].as_u64()).unwrap_or(0);
+                let total = (listed["total_count"].as_u64())
+                    .ok_or_else(|| format!("GitHub's answer to GET {path} has no `total_count`"))?;
                 Ok(Listed::Runs {
                     runs: read_all(&path, "workflow_runs", runs, run)?,
                     all: total <= runs.len() as u64,
