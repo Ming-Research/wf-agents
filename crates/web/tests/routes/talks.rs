@@ -174,12 +174,12 @@ async fn a_message_that_cannot_be_kept_is_refused_with_why_and_nothing_is_kept()
     added(router, "Greet the user", "trial").await;
     let (status, body) = says(router, 1, "owner", 0, "  ").await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert_eq!(body["error"], json!("A message says something: give it words."));
+    assert_eq!(body["error"], json!("A message of the item's talk says nothing."));
     let (status, body) = says(router, 1, "owner", 2, "Hello.").await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(
         body["error"],
-        json!("The message says it read up to message 2, and the talk of item #1 holds 0.")
+        json!("The message says the talk was read up to message 2, and the talk holds 0.")
     );
     let (status, body) = says(router, 9, "owner", 0, "Hello.").await;
     assert_eq!(

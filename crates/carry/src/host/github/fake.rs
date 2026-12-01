@@ -61,6 +61,10 @@ struct Kept {
     /// Whether a cancel takes no effect when it is asked, as GitHub's does not at once: the run goes on until a test
     /// finishes or cancels it.
     holds_cancel: bool,
+    /// Whether the answer to a question of the runners waits until a test lets it go.
+    holds_runners: bool,
+    /// The runs asked to be cancelled, in order, each with when it was asked.
+    cancelled_at: Vec<(u64, tokio::time::Instant)>,
     /// The log of each job given one, by the job's id; GitHub has no log of any other.
     logs: BTreeMap<u64, String>,
     asked: Vec<Asked>,
@@ -75,6 +79,8 @@ struct Kept {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Looked {
     pub(crate) counted: bool,
+    /// When it was made.
+    pub(crate) at: tokio::time::Instant,
 }
 
 /// What a run by hand gives: its jobs, and the artifact it uploads, with its name, where it uploads one.
@@ -273,6 +279,22 @@ impl Fake {
     /// cancelled and goes on, its jobs as they stand, until [`Fake::finish_runs`] or [`Fake::cancel_runs`] ends it.
     pub(crate) fn hold_cancels(&self) {
         self.kept().holds_cancel = true;
+    }
+
+    /// Has the answer to each question of the runners wait until [`Fake::release_runners`]: the question is asked and
+    /// counted, and the one who asks goes no further.
+    pub(crate) fn hold_runners(&self) {
+        self.kept().holds_runners = true;
+    }
+
+    /// Lets the questions of the runners be answered, those held and those to come.
+    pub(crate) fn release_runners(&self) {
+        self.kept().holds_runners = false;
+    }
+
+    /// The runs asked to be cancelled, in order, each with when it was asked.
+    pub(crate) fn cancels_at(&self) -> Vec<(u64, tokio::time::Instant)> {
+        self.kept().cancelled_at.clone()
     }
 
     /// Lists, as runs by hand of the workflow on the branch that other requests asked for before, one that completed
@@ -632,7 +654,10 @@ impl Api for Fake {
         std::hash::Hash::hash(&format!("{runs:?}"), &mut hasher);
         let now = format!("W/\"{:016x}\"", std::hash::Hasher::finish(&hasher));
         let counted = tag != Some(now.as_str());
-        kept.looked.push(Looked { counted });
+        kept.looked.push(Looked {
+            counted,
+            at: tokio::time::Instant::now(),
+        });
         Ok(match counted {
             true => Listed::Runs { runs, tag: Some(now) },
             false => Listed::Unchanged,
@@ -690,6 +715,7 @@ impl Api for Fake {
     async fn cancel(&self, run: u64) -> Result<(), Failed> {
         let mut kept = self.kept();
         kept.asked.push(Asked::Cancel(run));
+        kept.cancelled_at.push((run, tokio::time::Instant::now()));
         if kept.holds_cancel {
             return Ok(());
         }
@@ -733,7 +759,10 @@ impl Api for Fake {
         std::hash::Hash::hash(&format!("{jobs:?}"), &mut hasher);
         let now = format!("W/\"{:016x}\"", std::hash::Hasher::finish(&hasher));
         let counted = tag != Some(now.as_str());
-        kept.jobs_looked.push(Looked { counted });
+        kept.jobs_looked.push(Looked {
+            counted,
+            at: tokio::time::Instant::now(),
+        });
         Ok(match counted {
             true => Jobs::Listed { jobs, tag: Some(now) },
             false => Jobs::Unchanged,
@@ -741,9 +770,11 @@ impl Api for Fake {
     }
 
     async fn runners(&self) -> Runners {
-        let mut kept = self.kept();
-        kept.asked.push(Asked::Runners);
-        kept.runners.clone().unwrap_or(Runners {
+        self.kept().asked.push(Asked::Runners);
+        while self.kept().holds_runners {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        self.kept().runners.clone().unwrap_or(Runners {
             repository: Ok(Vec::new()),
             organisation: None,
         })

@@ -64,7 +64,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
 use decide::{BlockId, CallId, CellId, Outsider, Pauser, RunId, Seq};
-use driver::{Asked, Driver, Failed, Found, NewItem, Todo, Wake};
+use driver::{Asked, Driver, Failed, Found, Lacks, NewItem, Source, Todo, Wake};
 use engine::{Effect, Event};
 use flow::{CellSpec, Compiled, Kind};
 use store::{AccountAct, ItemNumber, Storage, WorkNumber};
@@ -84,7 +84,7 @@ pub use projects::Projects;
 pub use script::Script;
 pub use scripted::Scripted;
 pub use titles::{title_fits, word_count};
-pub use words::{crowded_words, no_one_words, record_fault_words, refused_words, store_fault_words};
+pub use words::{crowded_words, record_fault_words, store_fault_words};
 
 /// How many changes are kept for a listener that has not read them yet. One that falls further behind is told that
 /// everything may have changed.
@@ -112,6 +112,16 @@ pub struct Service {
     /// ping's line, whose session the ping's program is in, and no letting go of what the work holds, as its
     /// worktree, under the program the ping runs. Lost in a stop, when the driver gives what is to be done again.
     pinging: BTreeMap<WorkNumber, Pinging>,
+    /// What was to be done for a work that lacked what it names, and was not given: the work is paused, and what it
+    /// lacked is given again once the owner lets it on. Lost in a stop, when the driver gives what is to be done again.
+    held_back: BTreeMap<WorkNumber, Vec<Todo>>,
+    /// What a carrier gave of a work, or the loop answered itself, that the store did not take as the work was held, in
+    /// the order it came: nothing of it was kept, the work is paused, and it is given again once the owner lets the work
+    /// on, so that a round that ended is not left under way for ever. Lost in a stop, when the driver gives what is to
+    /// be done again.
+    held_events: BTreeMap<WorkNumber, Vec<Event>>,
+    /// Whether the engine added an observation while the loop took what it takes now, which whoever listens is told.
+    observed: bool,
     /// The lock every handle takes to add an account.
     adding: Arc<tokio::sync::Mutex<()>>,
     /// The usage limit of each account that stands, as last told to whoever listens: told again once it changed.
@@ -345,8 +355,9 @@ pub enum Fault {
     Driver(driver::Fault),
     /// The clock could not be read, in its own words.
     Clock(String),
-    /// What was said to have come of something to be done, by its carrier or by the loop itself, cannot have
-    /// happened to the work.
+    /// What was said to have come of something to be done, by its carrier or by the loop itself, was of a work the
+    /// driver has none of, or for another reason that is not the work's. What a work refuses is no fault of the loop:
+    /// the engine pauses that work alone.
     Answer { work: WorkNumber, failed: Failed },
     /// The driver gave something to be done that names what its work does not hold.
     Stray { todo: Todo, missing: Missing },
@@ -434,6 +445,10 @@ impl Service {
         if let Some(children) = carriers.children {
             driver.hold_children(children);
         }
+        // What the engine could not hold of a work's records as it started is told the architect beside the others.
+        let observed = driver
+            .note_unreadable(now, &carriers.engine_project)
+            .map_err(Fault::Driver)?;
         // The tokens of the accounts removed are let go of until they are, a removal before a stop among them.
         if let Some(failed) = let_go_of(&*carriers.tokens, &driver.accounts().removed()) {
             eprintln!("The tokens of accounts removed could not be let go of, and are tried again: {failed}");
@@ -450,6 +465,9 @@ impl Service {
             changed,
             wake: None,
             pinging: BTreeMap::new(),
+            held_back: BTreeMap::new(),
+            held_events: BTreeMap::new(),
+            observed,
             adding: Arc::default(),
             limits,
         };
@@ -507,10 +525,7 @@ impl Service {
                     Event::Pinged { line, .. } => Some(line.clone()),
                     _ => None,
                 };
-                let mut todos = self
-                    .driver
-                    .happened(now, work, event)
-                    .map_err(|failed| answer(work, failed))?;
+                let mut todos = self.give_event(now, work, event)?;
                 // What was held back for the work's pings goes on once nothing holds it back.
                 if let Some(line) = &pinged
                     && let Some(pinging) = self.pinging.get_mut(&work)
@@ -547,7 +562,7 @@ impl Service {
                         call,
                         result: self.carriers.calls.waited.clone(),
                     };
-                    let todos = (self.driver.happened(now, work, event)).map_err(|failed| answer(work, failed))?;
+                    let todos = self.give_event(now, work, event)?;
                     self.hand(now, todos)?;
                 }
             }
@@ -641,19 +656,37 @@ impl Service {
             }
             Message::Act { work, act, reply } => {
                 let now = self.now()?;
+                let resumes = matches!(act, Act::Resume);
                 match self.act(now, work, act) {
-                    Ok((todos, acted)) => {
+                    Ok((mut todos, acted)) => {
+                        // What the work lacked of what was given for it, and what the store did not take of what
+                        // was given of it, is given again once the owner lets it on.
+                        let mut held = Vec::new();
+                        if resumes {
+                            // default: a work nothing was held back for has nothing to give again.
+                            todos.extend(self.held_back.remove(&work).unwrap_or_default());
+                            // default: a work whose events the store took all of has none to give again.
+                            held = self.held_events.remove(&work).unwrap_or_default();
+                        }
                         // default: the asker of the reply has stopped waiting, so there is no one to give it to.
                         let _ = reply.send(Ok(acted));
                         self.hand(now, todos)?;
+                        self.give_held(now, work, held)?;
                     }
                     Err(refusal) => {
+                        // The store did not take what the owner asked, as the work was held: the owner is told, and
+                        // the work is paused, as it is for what a carrier gave.
+                        let unsaved = match &refusal {
+                            Refusal::Failed(Failed::Unsaved(fault)) => self.unsaved(now, work, fault, None),
+                            _ => Ok(Vec::new()),
+                        };
                         let stopped = stopped(&refusal);
                         // default: the asker of the reply has stopped waiting, so there is no one to give it to.
                         let _ = reply.send(Err(refusal));
                         if let Some(fault) = stopped {
                             return Err(fault);
                         }
+                        self.hand(now, unsaved?)?;
                     }
                 }
             }
@@ -677,7 +710,7 @@ impl Service {
                             items: false,
                             copies: false,
                             accounts: false,
-                            observations: false,
+                            observations: std::mem::take(&mut self.observed),
                             going: false,
                         });
                         return Ok(());
@@ -1104,12 +1137,120 @@ impl Service {
                 }
                 _ => {}
             }
-            if let Some(event) = self.give(&todo)? {
-                let more = (self.driver.happened(now, todo.work, event)).map_err(|failed| answer(todo.work, failed))?;
-                queue.extend(more);
+            let given = match self.give(&todo) {
+                Ok(given) => given,
+                // The driver gave something for a work it does not hold: it is at fault, and the loop stops.
+                Err(Missing::Work) => {
+                    return Err(Fault::Stray {
+                        todo,
+                        missing: Missing::Work,
+                    });
+                }
+                // The work lacks what it was given something to be done for: the engine pauses that work alone.
+                Err(missing) => {
+                    queue.extend(self.lacking(now, todo, missing)?);
+                    continue;
+                }
+            };
+            if let Some(event) = given {
+                queue.extend(self.give_event(now, todo.work, event)?);
             }
         }
         Ok(())
+    }
+
+    /// Gives the driver what a carrier gave of a work, or what the loop answered itself, and gives what it gives for it
+    /// ([`Service::carried`]).
+    fn give_event(&mut self, now: Time, work: WorkNumber, event: Event) -> Result<Vec<Todo>, Fault> {
+        let from = Source::of_carrier(&event);
+        // Kept for the store not taking it, which the driver, taking the event, cannot give back.
+        let kept = event.clone();
+        let given = self.driver.happened(now, work, event);
+        self.carried(now, work, &from, kept, given)
+    }
+
+    /// Gives again what the store did not take of a work, now that the owner has let it on, in the order it came. What
+    /// the store does not take again is held again, and what came after it with it, so that none is given before one
+    /// that came earlier.
+    fn give_held(&mut self, now: Time, work: WorkNumber, events: Vec<Event>) -> Result<(), Fault> {
+        for event in events {
+            if let Some(held) = self.held_events.get_mut(&work) {
+                held.push(event);
+                continue;
+            }
+            let todos = self.give_event(now, work, event)?;
+            self.hand(now, todos)?;
+        }
+        Ok(())
+    }
+
+    /// What the driver gave for what a carrier gave of a work, or for what the loop answered itself, which was this
+    /// event. A work that refuses it is paused by the engine, saying from where it came and why it was refused, or,
+    /// where it had ended, the engine adds an observation which says it, and the other works go on. Where the store
+    /// did not take it as the work was held, the work is paused or the observation is added in the same way, and the
+    /// event is given again once the owner lets the work on. Only a driver that stopped, or a carrier that gave of a
+    /// work there is none of, stops the loop.
+    fn carried(
+        &mut self,
+        now: Time,
+        work: WorkNumber,
+        from: &Source,
+        event: Event,
+        given: Result<Vec<Todo>, Failed>,
+    ) -> Result<Vec<Todo>, Fault> {
+        match given {
+            Ok(todos) => Ok(todos),
+            Err(Failed::Refused { refused, .. }) => {
+                let engine = &self.carriers.engine_project;
+                let paused = (self.driver.pause_refused(now, work, from, &refused, engine)).map_err(Fault::Driver)?;
+                self.observed |= paused.observed;
+                Ok(paused.todos)
+            }
+            Err(Failed::Unsaved(fault)) => self.unsaved(now, work, &fault, Some(event)),
+            Err(failed) => Err(answer(work, failed)),
+        }
+    }
+
+    /// The engine's answer to a save the store did not take as the work was held, nothing of what happened being kept:
+    /// it pauses the work, saying why, or, where the work had ended, adds an observation which says it. What a carrier
+    /// gave, the `event`, is held to be given again once the owner lets the work on, which the pause does not give.
+    fn unsaved(
+        &mut self,
+        now: Time,
+        work: WorkNumber,
+        fault: &store::Fault,
+        event: Option<Event>,
+    ) -> Result<Vec<Todo>, Fault> {
+        let engine = &self.carriers.engine_project;
+        let paused = (self.driver.pause_unsaved(now, work, fault, engine)).map_err(Fault::Driver)?;
+        self.observed |= paused.observed;
+        if let Some(event) = event
+            && !paused.observed
+        {
+            self.held_events.entry(work).or_default().push(event);
+        }
+        Ok(paused.todos)
+    }
+
+    /// The engine's answer to a todo that names what its work lacks: it pauses the work, saying what was to be done and
+    /// what it lacks, or, where the work had ended, adds an observation which says it. A todo of a work that is paused
+    /// is kept, to be given again once the owner lets the work on, which the pause itself does not give.
+    fn lacking(&mut self, now: Time, todo: Todo, missing: Missing) -> Result<Vec<Todo>, Fault> {
+        let lacks = match missing {
+            Missing::Work => unreachable!("a todo of a work there is none of stops the loop"),
+            Missing::Flow(flow) => Lacks::Flow(flow),
+            Missing::Cell(cell) => Lacks::Cell(cell),
+            Missing::Run(run) => Lacks::Run(run),
+            Missing::Given(run) => Lacks::Given(run),
+            Missing::Call(call) => Lacks::Call(call),
+        };
+        let engine = &self.carriers.engine_project;
+        let paused = (self.driver.pause_stray(now, todo.work, &todo.effect, &lacks, engine)).map_err(Fault::Driver)?;
+        self.observed |= paused.observed;
+        if !paused.observed {
+            self.held_back.entry(todo.work).or_default().push(todo);
+        }
+        Ok(paused.todos)
     }
 
     /// The line whose session the round of the todo runs in, as the version of the flow the work is on places its cell;
@@ -1125,18 +1266,13 @@ impl Service {
 
     /// Gives one todo to what carries it out, with what it needs read from the driver now; or gives what the loop
     /// answers to it itself.
-    fn give(&self, todo: &Todo) -> Result<Option<Event>, Fault> {
-        let stray = |missing| Fault::Stray {
-            todo: todo.clone(),
-            missing,
-        };
+    fn give(&self, todo: &Todo) -> Result<Option<Event>, Missing> {
         let work = todo.work;
-        let kept = self.driver.work(work).ok_or_else(|| stray(Missing::Work))?;
-        let flow =
-            (self.flows.get(&kept.head.flow).cloned()).ok_or_else(|| stray(Missing::Flow(kept.head.flow.clone())))?;
+        let kept = self.driver.work(work).ok_or(Missing::Work)?;
+        let flow = (self.flows.get(&kept.head.flow).cloned()).ok_or_else(|| Missing::Flow(kept.head.flow.clone()))?;
         let records = &kept.work.records;
-        let round = |run, cell: &CellId, number, given| -> Result<(Round, Kind), Fault> {
-            let spec = cell_spec(&flow, cell).ok_or_else(|| stray(Missing::Cell(cell.clone())))?;
+        let round = |run, cell: &CellId, number, given| -> Result<(Round, Kind), Missing> {
+            let spec = cell_spec(&flow, cell).ok_or_else(|| Missing::Cell(cell.clone()))?;
             let lines = self.driver.lines(work, spec);
             let round = Round {
                 work,
@@ -1177,19 +1313,17 @@ impl Service {
                 self.carriers.agents.ping(ping, reply);
             }
             Effect::Stop { run } => {
-                let started =
-                    (records.started.iter().find(|s| s.run == *run)).ok_or_else(|| stray(Missing::Run(*run)))?;
+                let started = (records.started.iter().find(|s| s.run == *run)).ok_or(Missing::Run(*run))?;
                 let number = records.rounds.iter().filter(|r| r.run == *run).count();
-                let given = (kept.work.given.get(&(*run, number))).ok_or_else(|| stray(Missing::Given(*run)))?;
+                let given = (kept.work.given.get(&(*run, number))).ok_or(Missing::Given(*run))?;
                 let (round, kind) = round(*run, &started.cell, number, given.clone())?;
                 let reply = RoundReply::new(work, *run, self.to.clone());
                 self.rounds(kind).stop(round, reply);
             }
             Effect::Tell { run, telling } => {
-                let started =
-                    (records.started.iter().find(|s| s.run == *run)).ok_or_else(|| stray(Missing::Run(*run)))?;
+                let started = (records.started.iter().find(|s| s.run == *run)).ok_or(Missing::Run(*run))?;
                 let number = records.rounds.iter().filter(|r| r.run == *run).count();
-                let given = (kept.work.given.get(&(*run, number))).ok_or_else(|| stray(Missing::Given(*run)))?;
+                let given = (kept.work.given.get(&(*run, number))).ok_or(Missing::Given(*run))?;
                 let (round, kind) = round(*run, &started.cell, number, given.clone())?;
                 self.rounds(kind).tell(round, (**telling).clone());
             }
@@ -1242,8 +1376,7 @@ impl Service {
             Effect::Call { .. } => {}
             Effect::Withdraw { call } => match kept.work.calls.get(call) {
                 Some(Call::Asked(Ask::Tool { name, input })) => {
-                    let called =
-                        (records.called.iter().find(|c| c.call == *call)).ok_or_else(|| stray(Missing::Call(*call)))?;
+                    let called = (records.called.iter().find(|c| c.call == *call)).ok_or(Missing::Call(*call))?;
                     let order = ToolCall {
                         work,
                         flow,
@@ -1267,7 +1400,7 @@ impl Service {
                         result: self.carriers.calls.withdrawn.clone(),
                     }));
                 }
-                None => return Err(stray(Missing::Call(*call))),
+                None => return Err(Missing::Call(*call)),
             },
             // The engine's acts make the work's branch and worktree, and its pull request where the host has them.
             Effect::Release { end } => {
@@ -1298,11 +1431,12 @@ impl Service {
             .collect()
     }
 
-    /// Tells whoever listens which works grew since `before`, whether an item was added, and whether the accounts
-    /// changed, as `accounts` says or as the usage limits that stand did. The limits are worked out from every work's rounds and the rounds the service answered, so they
-    /// are worked out again only where a work grew or, as `answered` says, the service answered a round. Where `engine`
-    /// says the engine's own state changed, whoever listens is told even where nothing else changed: the notice says
-    /// that something happened, on which the pages read the engine again.
+    /// Tells whoever listens which works grew since `before`, whether an item was added, whether the engine added an
+    /// observation of its own, and whether the accounts changed, as `accounts` says or as the usage limits that stand
+    /// did. The limits are worked out from every work's rounds and the rounds the service answered, so they are worked
+    /// out again only where a work grew or, as `answered` says, the service answered a round. Where `engine` says the
+    /// engine's own state changed, whoever listens is told even where nothing else changed: the notice says that
+    /// something happened, on which the pages read the engine again.
     fn tell(
         &mut self,
         before: &BTreeMap<WorkNumber, usize>,
@@ -1321,14 +1455,15 @@ impl Service {
             accounts |= limits != self.limits;
             self.limits = limits;
         }
-        if !works.is_empty() || items || accounts || engine {
+        let observations = std::mem::take(&mut self.observed);
+        if !works.is_empty() || items || accounts || engine || observations {
             // default: nobody may be listening.
             let _ = self.changed.send(Changed {
                 works,
                 items,
                 copies: false,
                 accounts,
-                observations: false,
+                observations,
                 going: false,
             });
         }
@@ -1974,10 +2109,11 @@ fn fork_outline(kept: &driver::Kept<'_>) -> Result<Arc<flow::Outline>, String> {
     Ok(Arc::new(outline.clone()))
 }
 
-/// The fault of an answer the driver did not take. This ends the process, and is meant to: an answer that cannot have
-/// happened to the work comes from a carrier that answered twice or for nothing, which has broken its contract
-/// (`Rounds`, `Tools`), and the process stops rather than go on beside it. Started again, it hands out anew what is to
-/// be done.
+/// The fault of an answer the driver did not take for a reason that is not the work's: the driver stopped, or the answer
+/// is of a work there is none of, which a carrier does that has broken its contract (`Rounds`, `Tools`) by answering
+/// for nothing. This ends the process, and is meant to, rather than go on beside it; started again, it hands out anew
+/// what is to be done. An answer the work refuses is no fault of the loop: the engine pauses that work alone
+/// ([`Service::carried`]).
 fn answer(work: WorkNumber, failed: Failed) -> Fault {
     match failed {
         Failed::Stopped { fault, .. } => Fault::Driver(fault),
@@ -2244,5 +2380,166 @@ mod tests {
         // The engineer's last ends: its round goes on, then the letting go, as none is under way.
         assert_eq!(pinging.ended("engineer"), [round(1), release()]);
         assert!(pinging.lines.is_empty() && pinging.held.is_empty());
+    }
+
+    /// The loop on a store in a directory of its own, with the test carriers and the trial flow, and its one work, of the
+    /// project `trial`, let on: its first round is given and never answered, as nothing takes the carriers' replies.
+    struct Going {
+        _dir: tempfile::TempDir,
+        path: std::path::PathBuf,
+        service: Service,
+        _inbox: Inbox,
+        work: WorkNumber,
+    }
+
+    impl Going {
+        fn new() -> Going {
+            let dir = tempfile::tempdir().expect("a directory");
+            let path = dir.path().join("store.sqlite");
+            let store = store::Store::open(&path).expect("the store opens");
+            let source = flow::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/trial/flow")).expect("the flow");
+            let has = Has {
+                sources: [driver::DEPENDENCIES.to_string(), flow::ANSWER.to_string()].into(),
+                acts: ["merge".to_string()].into(),
+                ..Has::default()
+            };
+            let trial = flow::compile(&source, &has).expect("the trial flow compiles");
+            let carriers = Scripted::new(Script::default()).carriers();
+            let clock = Arc::new(TokioClock::new(Time(1_800_000_000_000)));
+            let (mut service, inbox) = Service::open(Box::new(store), vec![trial], carriers, clock).expect("it opens");
+            let item = NewItem {
+                title: "Greet the user".to_string(),
+                level: "1".to_string(),
+                project: "trial".to_string(),
+                depends_on: Vec::new(),
+                tags: Vec::new(),
+                continues: None,
+                flow: "trial".to_string(),
+                writes: vec![driver::FirstWrite {
+                    block: "request".into(),
+                    content: "Greet the user, please.".to_string(),
+                    value: None,
+                }],
+                why: None,
+                waits_for: Vec::new(),
+                follow: false,
+            };
+            let (reply, mut answer) = oneshot::channel();
+            service.take(Message::Add { item, reply }).expect("the loop takes it");
+            let (_, work, _) = answer.try_recv().expect("answered").expect("the item is added");
+            let mut going = Going {
+                _dir: dir,
+                path,
+                service,
+                _inbox: inbox,
+                work,
+            };
+            going.acts(Act::Resume);
+            going
+        }
+
+        /// The owner acts on the work, and the loop takes it.
+        fn acts(&mut self, act: Act) {
+            let (reply, mut answer) = oneshot::channel();
+            let work = self.work;
+            self.service
+                .take(Message::Act { work, act, reply })
+                .expect("the loop takes it");
+            answer.try_recv().expect("answered").expect("the act is done");
+        }
+
+        /// The pause that holds the work, with who paused it and the reason, where it is paused.
+        fn pause(&self) -> Option<(Pauser, String)> {
+            let kept = self.service.driver().work(self.work).expect("the work");
+            // default: a pause that says no why gives an empty reason to compare.
+            decide::pause(&kept.work.records).map(|pause| (pause.by, pause.why.clone().unwrap_or_default()))
+        }
+
+        /// What the loop hands out for the work, given at the time the loop's clock gives.
+        fn hands(&mut self, todo: Todo) -> Result<(), Fault> {
+            let now = self.service.now().expect("the clock reads");
+            self.service.hand(now, vec![todo])
+        }
+
+        /// A stopping of a run the work never started: what the work lacks.
+        fn stray(&self) -> Todo {
+            Todo {
+                work: self.work,
+                effect: Effect::Stop { run: RunId(9) },
+            }
+        }
+    }
+
+    // A todo that names what its work lacks pauses that work alone, as the engine, saying what and why; it is kept for
+    // the work, and given again once the owner lets the work on, which pauses it again while it lacks the same.
+    #[tokio::test(start_paused = true)]
+    async fn a_todo_that_names_what_its_work_lacks_pauses_it_and_is_given_again_once_the_owner_lets_it_on() {
+        let mut going = Going::new();
+        assert_eq!(going.pause(), None);
+        let todo = going.stray();
+        going.hands(todo.clone()).expect("the loop goes on");
+        let (by, why) = going.pause().expect("the work is paused");
+        assert_eq!(by, Pauser::Engine);
+        assert_eq!(
+            why,
+            "The engine handed out the stopping of run 9 for the work, which the work lacks. The cause: the work has no \
+             run 9."
+        );
+        assert_eq!(going.service.held_back.get(&going.work), Some(&vec![todo.clone()]));
+        // The owner lets it on: what it lacked is given again, and the work is paused again, as it lacks it still.
+        going.acts(Act::Resume);
+        assert_eq!(going.pause().map(|(by, _)| by), Some(Pauser::Engine));
+        assert_eq!(going.service.held_back.get(&going.work), Some(&vec![todo]));
+        assert!(going.service.driver().fault().is_none());
+    }
+
+    // The driver gave something to be done for a work it does not hold: it and the loop do not agree on the works, and
+    // there is no work to pause, so the loop stops.
+    #[tokio::test(start_paused = true)]
+    async fn a_todo_for_a_work_the_driver_has_none_of_stops_the_loop() {
+        let mut going = Going::new();
+        let none = Todo {
+            work: WorkNumber(99),
+            effect: Effect::Stop { run: RunId(1) },
+        };
+        assert_eq!(
+            going.hands(none.clone()),
+            Err(Fault::Stray {
+                todo: none,
+                missing: Missing::Work
+            })
+        );
+        assert_eq!(going.pause(), None, "the work there is, is not paused for it");
+    }
+
+    // A work that had ended has no pause to say what it lacks: the engine adds an observation of its own project,
+    // reported by the work's project, which says the work, what was handed out and why, and whoever listens is told that
+    // the observations changed. The todo is not kept: nothing lets an ended work on.
+    #[tokio::test(start_paused = true)]
+    async fn a_todo_that_names_what_a_work_that_ended_lacks_adds_an_observation_of_the_engine() {
+        let mut going = Going::new();
+        going.acts(Act::Cancel { why: None });
+        let mut changes = going.service.handle().changes();
+        let todo = going.stray();
+        going.hands(todo).expect("the loop goes on");
+        assert_eq!(going.pause(), None, "it has ended, and a pause would say nothing");
+        assert!(going.service.held_back.is_empty());
+        let before = going.service.sizes();
+        going.service.tell(&before, false, false, false, false);
+        let told = changes.try_recv().expect("whoever listens is told");
+        assert!(told.observations, "{told:?}");
+        assert!(!going.service.observed);
+        let observations = store::Observations::open(&going.path)
+            .expect("they open")
+            .all()
+            .expect("they read");
+        assert_eq!(observations.len(), 1);
+        let o = &observations[0];
+        assert_eq!(o.engine_work, Some(going.work));
+        assert_eq!(o.project.as_deref(), Some(Scripted::ENGINE_PROJECT));
+        assert_eq!(o.reported_by.as_deref(), Some("trial"));
+        assert!(o.text.contains(&format!("the work {}", going.work)), "{}", o.text);
+        assert!(o.text.contains("the stopping of run 9"), "{}", o.text);
+        assert!(o.text.contains("the work has no run 9"), "{}", o.text);
     }
 }
