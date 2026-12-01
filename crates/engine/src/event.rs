@@ -174,6 +174,9 @@ pub enum Event {
     /// The host of the work's repository found the work checked through the pull request of this number, at this
     /// address, opening it where the work had none: kept with the work where it is another than the latest kept.
     Pulled { number: u64, url: String },
+    /// The engine merged the work's branch, landing `commit` on main, where the commit the check judged, `checked`, has
+    /// the same tree: kept with the work, once for each merge.
+    Merged { checked: String, commit: String },
     /// The host of the work's repository read a run of the project's CI, which a call of `run_tests` or a round of the
     /// check asked for, and says how long its tests and jobs took, or that it gives no time: kept with the work where
     /// the same run is not kept already.

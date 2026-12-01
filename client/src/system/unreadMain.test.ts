@@ -45,6 +45,12 @@ describe('what is said of each project main', () => {
     expect(zed.said).not.toContain('has not been read');
   });
 
+  it('is an entry for a project whose main is red on a check alone, no test failing', () => {
+    const [entry] = mainEntries([red({ project: 'Lint', tests: [], checks: [{ name: 'lint', head: 'abc123' }] })], []);
+    expect(entry.project).toBe('Lint');
+    expect(entry.said).toContain('lint fails on its head abc123');
+  });
+
   it('is nothing for a project red on a nightly workflow alone, with no test failing on its head, and its head read', () => {
     const nightlyAlone = red({
       project: 'Night',

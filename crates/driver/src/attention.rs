@@ -37,7 +37,7 @@ use decide::{CellId, Decision, End, Maker, RecordFault, Records, Seq, Waited, de
 
 use crate::nightly::{Failure, Reason, Unknown};
 use crate::owner::{self, Shared};
-use crate::red_main::RedTest;
+use crate::red_main::{RedCheck, RedTest};
 use store::{ItemNumber, WorkNumber};
 use work::{Moment, Time};
 
@@ -61,11 +61,13 @@ pub enum Heed {
     Together { by_owner: usize, by_engine: usize },
     /// No agent's round of any work begins: a round failed for a cause every work shares. It is about no work.
     Agents { outage: Outage },
-    /// The main branch of the project is red on these tests, which the check before a merge found failing on its head;
-    /// these works wait for it to pass. It is about no work.
+    /// The main branch of the project is red on these tests and checks, which the check before a merge found failing on its
+    /// head; these works wait for it to pass. It is about no work.
     MainRed {
         project: String,
         tests: Vec<RedTest>,
+        /// The checks the project's fast workflow runs by name that fail on its head.
+        checks: Vec<RedCheck>,
         works: Vec<WorkNumber>,
         /// The nightly workflows of the project that failed on main, which no work waits for.
         nightly: Vec<Failure>,
@@ -191,6 +193,7 @@ impl Driver {
                     heed: Heed::MainRed {
                         project: red.project,
                         tests: red.tests,
+                        checks: red.checks,
                         works: red.waiting,
                         nightly: red.nightly,
                         came: red.came,
