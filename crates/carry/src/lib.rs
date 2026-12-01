@@ -265,7 +265,6 @@ fn carry_keeping(
             }
             Some(github) => {
                 let gh_dir = data.join("gh");
-                std::fs::create_dir_all(&gh_dir).map_err(|e| format!("projects.{name}: {}: {e}", gh_dir.display()))?;
                 let ids = (installation, machines.clone(), clock.clone());
                 let at = (&project, &declaration, &beside);
                 let host = github_host(
@@ -339,7 +338,8 @@ fn carry_keeping(
 
 /// The host on GitHub of the project of this name, as the settings (`github`, and the App they name) and the project's
 /// declaration and the words beside the flows say, reached with `gh` as the App, whose configuration is kept in
-/// `gh_dir`, a directory that is there. The carriers and the check of the settings ([`look`]) make it the one way.
+/// `gh_dir`, which is made where it is not there. The carriers and the check of the settings ([`look`]) make it the one
+/// way.
 fn github_host(
     name: &str,
     (github, app): (&settings::GitHub, Option<&settings::GitHubApp>),

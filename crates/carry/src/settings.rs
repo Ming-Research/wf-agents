@@ -1550,7 +1550,10 @@ pub(crate) mod tests {
     #[test]
     fn a_table_for_the_log_a_failed_job_was_read_by_is_refused_in_words_that_say_what_is_read_now() {
         let github = "\n[projects.example.github]\nrepository = \"owner/name\"\n";
-        let log = format!("{SAMPLE}{github}[projects.example.github.log]\n");
+        // The App is named, so that the notice of the retired table is the one thing the file is refused for: a file read
+        // in one pass says every fault, and a project on GitHub with no App is one.
+        let app = "\n[github_app]\napp_id = 1\ninstallation_id = 2\nprivate_key = \"/the/app.pem\"\n";
+        let log = format!("{SAMPLE}{github}[projects.example.github.log]\n{app}");
         let refused = Settings::read(&log, &programs()).expect_err("refused");
         assert!(
             refused.starts_with("projects.example.github.log: the engine reads no log by a project's patterns"),

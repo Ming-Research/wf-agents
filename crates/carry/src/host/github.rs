@@ -186,9 +186,9 @@ impl GitHub<Gh> {
     /// GitHub as the installation's settings and the project's declaration say (its workflows `ci` and how its pull
     /// requests are merged, `merging`), for the installation of this id, reached with `gh` and git as the engine's
     /// GitHub App the settings name (`app`), whose tokens are judged by the time the clock reads; `env` gives the
-    /// engine's environment, of which the home directory is read. `gh` keeps its configuration in `gh_dir`, a directory
-    /// that is there, and the data directory `data` is an absolute path, which the engine's own paths are withheld
-    /// from what it publishes. Says why where the settings name no App or its private key cannot be read.
+    /// engine's environment, of which the home directory is read. `gh` keeps its configuration in `gh_dir`, which is made
+    /// where it is not there; the data directory `data` is an absolute path. Says why where the settings name no App or
+    /// its private key cannot be read.
     pub fn from_settings(
         (github, app): (&settings::GitHub, Option<&settings::GitHubApp>),
         project: &Project,
@@ -203,6 +203,7 @@ impl GitHub<Gh> {
         ),
     ) -> Result<GitHub<Gh>, String> {
         let app = app.ok_or(NO_APP)?;
+        std::fs::create_dir_all(gh_dir).map_err(|e| format!("{}: {e}", gh_dir.display()))?;
         let credential = Credential::App(Arc::new(App::new(app, clock)?));
         let config = Config {
             url: github.url(),

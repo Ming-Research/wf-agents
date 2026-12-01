@@ -119,12 +119,6 @@ async fn on_github(against: &Against<'_>, flows: &[flow::Compiled], clock: Arc<d
         }
     };
     let gh_dir = temp.join("gh");
-    if let Err(e) = std::fs::create_dir_all(&gh_dir) {
-        looked.faults.push(format!(
-            "github: the directory of gh's configuration cannot be made: {e}"
-        ));
-        return looked;
-    }
     let machines = Arc::new(Machines::new(clock.clone()));
     // What is wrong with the declarations is said by the settings' own check, and a held project's, with it.
     let (declared, _) = projects::declared(settings, programs, beside, flows);
