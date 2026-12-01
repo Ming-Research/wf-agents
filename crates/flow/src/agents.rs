@@ -430,6 +430,8 @@ pub struct ProgramWords {
     pub signal: String,
     /// It ran as the process of the engine that ran it ended, and what it printed until then holds no result.
     pub cut_off: String,
+    /// The engine stopped it, its stream having said it would not end by itself: `{said}` the line that said so.
+    pub stopped: String,
     /// Its stream holds no result.
     pub no_stream_result: String,
     /// Its result cannot be read: `{why}` what the reading said.
@@ -2822,6 +2824,7 @@ fn cost(path: &Path) -> Result<Cost, String> {
             ("program.not_a_result", &program.not_a_result),
             ("program.no_reason", &program.no_reason),
             ("program.unregistered", &program.unregistered),
+            ("program.stopped", &program.stopped),
             ("check.request", &check.request),
             ("work.failed", &work.failed),
         ],

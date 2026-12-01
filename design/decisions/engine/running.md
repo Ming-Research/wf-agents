@@ -19,7 +19,7 @@ The engine runs the flows its program carries, built in from the source the prog
 - rejected: an agent proposed that the program carry its commit and the start script take the flow files from that commit; the owner rejected it, because program and flows would stay two things matched by a number, kept by a script outside the repository.
 
 ### decision agents-run-by-their-programs-print-mode
-An agent's round is one run of the print mode of the agents' program the installation names, `claude -p` for Claude Code's command line.
+An agent's round is one run of the print mode of the agents' program the installation names, `claude -p` for Claude Code's command line and `codex exec` for Codex's.
 - rejected: an agent proposed running the agents through the Claude Agent SDK; the owner rejected it, because with a print mode he can switch accounts in the terminal or move to another program, since many programs have one, and the SDK showed no advantage that a print mode lacks.
 
 ### decision the-agents-program-is-reached-through-one-interface
@@ -27,8 +27,12 @@ The carrier reaches the agents' program only through the interface of `crates/pr
 - rejected: an agent proposed the interface and Claude's implementation as two modules of the carrier's crate, with no crate of their own; the owner rejected it, because the compiler would then no longer keep the carrier from calling Claude's details directly.
 - rejected: an agent proposed each level naming its own program and model; the owner rejected it, because no concrete problem it solves could be named.
 
+### decision a-call-the-stream-does-not-tell-is-a-line-its-hook-appends
+Where the program's stream tells no call to the model, as Codex's does not, its hook after each call appends the call's report to a file, which the carrier takes into the round's stream as it comes.
+- rejected: an agent proposed following the session's file in the program's directory, which tells the subscription's windows too; the owner rejected it, because its format is the program's own and undocumented, and it is found only by the session's id once the stream names it.
+
 ### decision the-agents-program-streams-its-input-and-output
-The agents' program takes its message as a stream of JSON and gives its output as a stream of JSON too, one line for each thing it does.
+The agents' program gives its output as a stream of JSON, one line for each thing it does, and takes its message as a stream of JSON where it takes one: Codex's takes plain text.
 - replaced: One result given at the end of the round was on main; the owner changed it, because the old engine streamed the output and so showed what an agent is doing, and that is to be shown again.
 - replaced: Giving the message as plain input was on main; the owner changed it, because the old engine streamed it, and a stream can carry pictures.
 
@@ -37,7 +41,7 @@ An agent's program, like every program the engine runs, is stopped when the engi
 - replaced: Letting the agents' programs outlive the engine, with the next engine stopping them before it runs a round, was on main; the owner changed it, because a program left running spends and changes the worktree unseen: one ran eight seconds after the engine ended and committed.
 
 ### decision the-programs-directory-is-the-engines
-The agents' program keeps its settings and sessions in the engine's `profile/` in the data directory, and every command that runs it tells it to keep a session for a thousand years.
+The agents' program keeps its settings and sessions in the engine's `profile/` in the data directory, and deletes none: Claude Code's is told to keep a session for a thousand years.
 - replaced: A directory for the program named by the installation's `agents.config_dir`, under the data directory's `agents/`, was on main; the owner changed it, because he did not want to keep that `agents` directory.
 - replaced: The program's own cleanup, deleting a session after thirty days, was on main; the owner changed it, because it deleted the agents' transcripts, which he wanted kept.
 

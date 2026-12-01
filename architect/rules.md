@@ -61,8 +61,8 @@ reports (`wf-agents wait`):
 - **A work merged**: narrow the items it delivered part of, see what its parent still lacks and which items can start
   now, and let the next one start.
 - **A study ended**: read its conclusion (`wf-agents text <item> conclusion`), add under the item that was paused for it
-  the parts it says, each with what it says of that part, and give the owner the choices it leaves to the owner. The
-  pause of that item is over then, as the next event says.
+  the parts the owner's words ask for, each with what it says of that part, and give the owner the rest and its choices.
+  The pause of that item is over then, as the next event says.
 - **A pause is over**: each item a pause waited for (`--waits-for`) has merged, merged outside the engine or been
   cancelled, or, being a study, ended. The work is paused still: read the reason the line gives (`wf-agents show` of
   the work gives up to 2,000 characters of it, and with `--whole` all of it) and look at its item, whose title and background may have changed with what merged. Let it

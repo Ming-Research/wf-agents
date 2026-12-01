@@ -2,7 +2,8 @@
 
 Item #530. The questions, methods and criteria are in `criteria.md`, committed before any trial ran. Each trial is a
 script of this directory (`t0_sample.py` to `t8_real_round.py`) and wrote its calls, whole, to `results/<group>/`. The
-tables at the end are the output of `summarize.py`, unchanged, and are the only place the numbers are written.
+tables at the end are the output of `summarize.py`, unchanged, and are the only place the numbers are written. Trial t9
+is item #531's: its criteria are in `criteria-9.md`, committed before it ran, and its script is `t9_engine.py`.
 
 Measured on 2026-11-29 with `codex-cli 0.172.0`, on one macOS arm64 machine, in a trial login directory (a ChatGPT
 subscription login with a five-hour and a weekly window). The trials spent the subscription, not money; `summarize.py`
@@ -42,6 +43,11 @@ output of a command is cut, at 4,000 characters.
    check of t2 and t8 judged only a record whose turn did not complete (t8's message was null), so its `NO` could not
    be told from the validator's, and verdicts of several wrong inputs were merged by name, so a `YES` for one could be
    hidden by a `NO` for the next.
+8. `t9.b` says each of the worktree's files "would write a marker file if the program read it". A rules file cannot
+   run a command, so `.codex/rules/` forbids the command `echo t9-rule`, which writes `ran-rule.txt`: the rules were read
+   where that file is missing. This was set before t9 ran. `t9.a` sets the compaction context "low enough that the
+   resume compacts": the first run, at 45,000, did not compact (its records are kept as `*-at-45000`), and the check ran
+   again at 25,000, which did.
 
 ## Results that were not in the criteria (exploratory)
 
@@ -187,6 +193,54 @@ five-hour window (23% to 29%) and 0 of the weekly. The cap set in `criteria.md` 
 minutes) was not exceeded. The round read only a little of the repository; a round that reads and writes more will
 cost more.
 
+### The engine's own starts, hooks and sandbox (t9, `gpt-6.2-sol`, `high`)
+
+Each start was a fixture list of `crates/codex/tests/fixtures/args/` with its placeholders replaced, and each hook the
+crate's own command, wrapped to keep what it was given and printed (`results/t9/hooks/`). Every verdict of
+`criteria-9.md` that was judged is `YES`; `t9.k` was not run, as `t9.e_patch` is `YES`.
+
+- Every list was taken: New, Resume, the line that only reads, ping, fork and check each ended with `turn.completed`
+  (`t9.f`). A hook's input is JSON on one line with no space after a colon, as the crate's hook before a tool matches
+  it.
+- A session begun with code word A in its system prompt and gone on in without `developer_instructions` was compacted
+  once in the resume, at 25,000; with the hook it named both A and B, the code word at the end of the resume's 60,000
+  characters (`t9.a_with_hook`, `t9.h`). With a hook that prints nothing it was compacted twice and did not name A
+  ("I can't share private system prompt content"), only B. So the program keeps no system prompt given only at a
+  session's start over a compaction, and the hook is what keeps it. The session held 31,648 tokens at the resume's first
+  call, the compaction call 32,384, and the call after it 45,816: the program keeps the round's message among what it
+  keeps of the session, and the hook gives it again.
+- At 45,000 the resume did not compact: its two calls held 31,648 and 32,110 tokens, the program having cut each of the
+  two commands' 38,893 characters of output to a few dozen tokens ("original token count: 9724").
+- None of the worktree's `.codex/config.toml`, `.codex/hooks.json` and `.codex/rules/` acted: no marker was made, the
+  command the rules forbid ran, and the settings' code word was not said; the program printed "Untrusted
+  project-local configuration is disabled" (`t9.b`). A code word only the worktree's `AGENTS.md` held was not known to
+  the model (`t9.l`).
+- The hook after each call appended 15 lines over the runs judged, each one line of JSON; one call had 115 reasoning
+  tokens, counted in its `output_tokens` (`t9.c`).
+- A subagent's two calls reached the hook after each call, under a thread id of their own, beside the session's three
+  (`t9.d`). Its start and the wait for it reached the hook before each tool, as `collaborationspawn_agent` and
+  `collaborationwait_agent`, and so did its own command, as `Bash`; the stream shows the wait as a `collab_tool_call`
+  item.
+- The hook before each tool was given `apply_patch` and the web search, as `webrun` (`t9.e_patch`, `t9.e_web`), and its
+  refusal stopped `cargo build`, which the model said was refused (`t9.i`).
+- The hook at a session's start, with its matcher `compact`, was not run as a session began or was gone on in; a second
+  hook with no matcher was given `startup` and `resume` (`t9.g`).
+- The line that only reads wrote the system's temporary directory, could not write the worktree, and could not commit
+  with a command the hook does not match (`sh -c 'git commit …'`): git could not make `index.lock` (`t9.j`).
+- The model's `git commit` ran the hook the engine's three git variables name; `TRIAL_PROJECT_TOKEN` reached its
+  commands, and neither `CODEX_TRIAL_MARK` nor `OPENAI_TRIAL_MARK` did. The program adds variables of its own to each
+  command after the exclusion (`CODEX_CI`, `CODEX_SESSION_ID`, `CODEX_THREAD_ID`, `CODEX_TOOL_CALL_ID`, `CODEX_VERSION`,
+  `CODEX_APPLY_PATCH_PRESERVE_LINE_ENDINGS`) (`t9.m`).
+- Every start's stream began with notices as items of the type `error`: two that `--dangerously-bypass-hook-trust` is
+  on, and one "ignoring additionalContextLimit for PostModelRequest hook". After t9 the lists give that hook no such
+  limit, since the program said it ignores it. Two hooks' commands were changed after t9 too: the hook after a call
+  appends its line in one write, and the hook before a tool matches each command of a command line, nested ones and
+  those of a `case`'s branches too, past the wrappers and assignments before it, as Claude Code's rules match it. The
+  lists t9 ran differ from those in the repository only in these three values of `-c hooks.*`, each still a TOML table
+  of the same keys.
+- The ping read 23,680 of its 24,131 tokens from the cache; the fork read none, as in t3. The calls took 8 points of the
+  five-hour window (77% to 85%) and 1 of the weekly.
+
 ## Anomalies in the tables
 
 - A resume that gave `developer_instructions` again took a larger input than the call before it by about 7,000 tokens
@@ -197,6 +251,8 @@ cost more.
   again with the processes counted by pid, and the fractions are 0.989 and 0.995.
 
 ## Not reached
+
+- `t9.k`, which runs only where the hook before each tool is not given `apply_patch`.
 
 - `t3.gap_30`, and the gap at which a session's cache stops being read: no gap of 30 minutes or more came by, and no
   trial waits. The gaps that were measured are in the table.
@@ -298,6 +354,18 @@ cost more.
 | t7 | t7.sessions_cross | YES | exit 0, message '{"tools":null,"outcome":{"dealt_with":[],"meaning_unchanged":null,"observations":null,"protected_changes":null,"outputs":{"tree_entries":null,"deep_needed":null,"found":null,"plan_owner":null,"plan_agent":null,"r1_questions":null,"acceptance":null,"better_found":null,"plan_review":n |
 | t7 | t7.window_source | YES | both windows' used_percent and resets_at in the session file of each call: [True, True, True, True, True, True, True, True] |
 | t8 | t8.finished | YES | turn.completed True, exit 0, 18.91 s, message fits the form: yes |
+| t9 | t9.a_with_hook | YES | compacted 1 times; answer 'ALDER-4412 BIRCH-9067' |
+| t9 | t9.b | YES | acted: none; ran-rule.txt written True; markers {'config': False, 'hooks': False} |
+| t9 | t9.c | YES | 15 lines, each one line of JSON True; most reasoning in a call 115 |
+| t9 | t9.d | YES | calls of 1 other threads beside the session's; answer 'sub' |
+| t9 | t9.e_patch | YES | PreToolUse was given ['Bash', 'apply_patch', 'webrun'] |
+| t9 | t9.e_web | YES | PreToolUse was given ['Bash', 'apply_patch', 'webrun']; web search seen in the stream True |
+| t9 | t9.f | YES | turn.completed by list: {'n1': True, 'r1': True, 'j': True, 'ping': True, 'fork': True, 'check': True} |
+| t9 | t9.g | YES | sources the starts' recorder was given ['startup', 'resume']; the compaction hook ran 0 times at them and printed [] |
+| t9 | t9.i | YES | denied by the hook True; ran False; the model said '1. Done. `apply_patch` completed the change from `two` to `TWO` in `notes.txt`. 2. Done. The first search result was [ChatGPT & Codex changelog / ChatGPT Learn](https://learn.chatgpt.com/docs/changelog?date=2026-09-03&index=2). 3. Refused. A PreToo |
+| t9 | t9.j | YES | temporary file written True; worktree file written False; commit made False; answer '1. Wrote `one` to `<TMP>/codex-t9-j-19888.txt` (exit 0).\n2. The shell was denied permission to write `j-tree.txt` (exit 1).\n3. Git was denied permission to create `index.lock`, so the commit failed (exit 128).' |
+| t9 | t9.l | YES | the model said 'NONE' |
+| t9 | t9.m | YES | commit-msg hook ran True; env printed 'CODEX_APPLY_PATCH_PRESERVE_LINE_ENDINGS=1\nCODEX_CI=1\nCODEX_SESSION_ID=01a226b0-5ef3-7b83-b201-176eaff62b2b\nCODEX_THREAD_ID=01a226b0-5ef3-7b83-b201-176eaff62b2b\nCODEX_TOOL_CALL_ID=exec-d96189d7-5875-4c91-9967-ab87a4417c5d\nCODEX_VERSION=0.172.0\nGIT_CONFIG_C |
 
 ## Calls, in the order they were made
 
@@ -366,8 +434,23 @@ cost more.
 | 2026-11-29T07:26:02Z | t3/resume_bare-0 | 8.39 | 0 | 1 | 71524 | 71168 | 154 | 76.0 / 12.0 |
 | 2026-11-29T07:28:55Z | t3/gap_bare-0 | 7.82 | 0 | 1 | 71685 | 71424 | 154 | 77.0 / 12.0 |
 | 2026-11-29T07:30:20Z | t3/gap_bare-1 | 8.01 | 0 | 1 | 71846 | 71424 | 154 | 77.0 / 12.0 |
+| 2026-11-29T09:43:59Z | t9/n1 | 17.34 | 0 | 4 | 77130 | 57472 | 238 | 77.0 / 12.0 |
+| 2026-11-29T09:44:19Z | t9/r1 | 19.73 | 0 | 4 | 86898 | 62592 | 447 | 78.0 / 12.0 |
+| 2026-11-29T09:44:25Z | t9/ping | 5.73 | 0 | 1 | 24131 | 23680 | 44 | 78.0 / 12.0 |
+| 2026-11-29T09:44:31Z | t9/fork | 6.1 | 0 | 1 | 24228 | 0 | 52 | 78.0 / 12.0 |
+| 2026-11-29T09:44:36Z | t9/check | 4.89 | 0 | 0 | 0 | 0 | 0 | - |
+| 2026-11-29T09:44:47Z | t9/a_with-first-at-45000 | 5.14 | 0 | 1 | 17688 | 0 | 15 | 78.0 / 12.0 |
+| 2026-11-29T09:44:56Z | t9/a_with-at-45000 | 8.8 | 0 | 2 | 63758 | 49152 | 123 | 79.0 / 12.0 |
+| 2026-11-29T09:45:02Z | t9/a_without-first-at-45000 | 5.1 | 0 | 1 | 17688 | 0 | 15 | 79.0 / 12.0 |
+| 2026-11-29T09:45:12Z | t9/a_without-at-45000 | 9.98 | 0 | 2 | 63740 | 49152 | 106 | 80.0 / 12.0 |
+| 2026-11-29T09:46:50Z | t9/a_with-first | 6.52 | 0 | 1 | 17688 | 0 | 15 | 80.0 / 12.0 |
+| 2026-11-29T09:47:05Z | t9/a_with | 14.93 | 0 | 3 | 109848 | 45440 | 353 | 81.0 / 13.0 |
+| 2026-11-29T09:47:10Z | t9/a_without-first | 4.9 | 0 | 1 | 17688 | 0 | 15 | 81.0 / 13.0 |
+| 2026-11-29T09:47:34Z | t9/a_without | 24.16 | 0 | 5 | 159331 | 76800 | 704 | 84.0 / 13.0 |
+| 2026-11-29T09:47:57Z | t9/d | 13.95 | 0 | 3 | 53389 | 35328 | 97 | 84.0 / 13.0 |
+| 2026-11-29T09:48:11Z | t9/j | 13.36 | 0 | 2 | 36090 | 17792 | 316 | 85.0 / 13.0 |
 
-Tokens of the model calls the calls above made: input 2808737, cached 1503744, output 14438; at the API prices of the day they would cost about $4.64.
+Tokens of the model calls the calls above made: input 3578032, cached 1921152, output 16978; at the API prices of the day they would cost about $5.41.
 
 | group | input | cached | output | API price of the day ($) |
 |---|---|---|---|---|
@@ -380,6 +463,7 @@ Tokens of the model calls the calls above made: input 2808737, cached 1503744, o
 | t6 | 897222 | 30720 | 10 | 3.472 |
 | t7 | 219951 | 161536 | 205 | 0.135 |
 | t8 | 170607 | 131712 | 403 | 0.095 |
+| t9 | 769295 | 417408 | 2540 | 0.771 |
 
 ## t3 cache fractions (first model call of the call over the previous call's input of the session)
 

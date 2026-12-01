@@ -579,9 +579,25 @@ impl Inner {
     /// What the tokens of each model cost, as the work's own reports tell them ([`driver::prices::learned_all`]), in
     /// the shape the service of the program of a stream prices them, by the name of the model its program gives it.
     fn learned(&self, flow: &flow::Compiled, work: &Work, program: &dyn Program) -> BTreeMap<String, Prices> {
+        if let Some(given) = self.given_prices(program) {
+            return given;
+        }
         let model_of =
             |program: &str, model: &str| crate::settings::model_id(self.programs.registered(), program, model);
         driver::prices::learned_all(flow, work, &model_of, &crate::settings::shape(program.price_shape()))
+    }
+
+    /// The prices of each model of a program that reports no cost, which has no reports to learn from, as its own table
+    /// in the settings gives them, which settings that were read give every level's model: a try another program ran,
+    /// read once the one in use is another, is priced at its own program's. None for a program that reports its cost;
+    /// none priced where the settings have no table of the program, its calls' cost then not known.
+    fn given_prices(&self, program: &dyn Program) -> Option<BTreeMap<String, Prices>> {
+        (!program.reports_cost()).then(|| {
+            (self.settings.agents.programs.get(program.name()).into_iter())
+                .flat_map(|table| table.prices.iter())
+                .map(|(model, prices)| (program.model_of(model).to_string(), prices.prices()))
+                .collect()
+        })
     }
 
     /// The command of each agents' program the settings name, every one of which an agent is refused.
@@ -759,6 +775,8 @@ impl Inner {
             marks: base.with_extension("compacted"),
             again: base.with_extension("again.md"),
         };
+        // Where a hook of a program whose stream tells no call appends a line for each call, which the stream takes in.
+        let calls = base.with_extension("calls");
         // The session the program lost is begun again under its id, and that is recorded once for the round.
         let recorded = lost_in(work, line, round);
         let (status, stream, stderr, compactions) = match begun {
@@ -825,6 +843,7 @@ impl Inner {
                     // The round takes what its last try took, so it counts that try's compactions alone: an earlier
                     // try's, or a try's before the engine stopped, are not its.
                     cleared(&compacted.marks).await?;
+                    cleared(&calls).await?;
                     let (n, told_at, stream_at) = attempt(&base).await?;
                     // What the try runs on is said before its message is written, which makes the try one that was
                     // kept, and what its message fills, before the program is given it. Both are kept beside the try
@@ -847,12 +866,14 @@ impl Inner {
                         system: &system,
                         form: &form,
                         permissions: &permissions,
-                        hooks: &cli::hooks(&compacted, &words),
-                        compact_at: self.settings.program().compact_at,
+                        hooks: &cli::hooks(&compacted, &words, &calls),
+                        dir: &own_files(&base, &n.to_string()),
+                        compact_at: self.settings.compact_at(&on.level)?,
                         session: id.as_deref(),
                         begin,
                         message: told,
                     });
+                    write_files(&start.files).await?;
                     let command = self.started(
                         &start,
                         &dir,
@@ -870,7 +891,7 @@ impl Inner {
                     // The stream is kept as it comes, so that what the agent is doing can be read while it does it; and
                     // the run guard judges each call as the stream tells it, halting the program at a signal past its
                     // lines.
-                    let mut kept = Keeping::to(&stream_at, self.programs.in_use())?;
+                    let mut kept = Keeping::to(&stream_at, self.programs.in_use(), Some(&calls))?;
                     // A call the program reports no cost of is priced at what its earlier reports of the work's calls
                     // on the model tell.
                     kept.stream.learned = self.learned(&round.flow, &round.kept, self.programs.in_use().as_ref());
@@ -933,12 +954,23 @@ impl Inner {
                                     let _ = halt.send(());
                                 }
                             }
+                            // A program its stream says will not end by itself is stopped, its round failed for the
+                            // cause the stream says.
+                            if kept.stream.stopped().is_some()
+                                && let Some(halt) = halt.take()
+                            {
+                                // default: the send fails only where the try already ended, and then no one waits
+                                // for the halt.
+                                let _ = halt.send(());
+                            }
                         };
                         // A program that cannot be started printed no result and never began: it is the command line
                         // failing to run, which holds every work, whatever its words say of why.
                         let stdin = Some(start.stdin);
                         process::streamed(command, stdin, Some(&group), stop, Some(halted), &mut each).await
                     };
+                    // What the hook wrote for the calls after the program's last line is the try's too.
+                    kept.calls_in();
                     // Each compaction of the try is a reopening of the session, told while the round is still under
                     // way, however the try ended; and so is what the calls of a try whose program ran came to. A round
                     // the guard stopped printed no result: what it took is its calls at their models' prices. So is
@@ -976,6 +1008,16 @@ impl Inner {
                         if let Some(crossing) = crossed.filter(|_| halted) {
                             let words = &of.beside.cost.guard;
                             return Ok(guarded(&crossing, words, &kept.stream, compactions, guarded_before));
+                        }
+                        // Stopped as its stream said it would not end by itself, the round failed for the cause it
+                        // said, having taken what its calls cost.
+                        if let Some(stopped) = kept.stream.stopped() {
+                            return Ok(stopped_by_its_stream(
+                                stopped,
+                                &of.beside.cost.program,
+                                &kept.stream,
+                                compactions,
+                            ));
                         }
                         return Ok(Carried::Stopped);
                     };
@@ -1813,7 +1855,9 @@ impl Inner {
             waiting: base.with_extension("words.json"),
             given: base.with_extension("given"),
         };
+        let calls_at = base.with_extension("calls");
         cleared(&compacted.marks).await.map_err(failed)?;
+        cleared(&calls_at).await.map_err(failed)?;
         // A ping's compaction gives the session nothing again: its next round is filled from the top.
         write(&compacted.again, b"").await.map_err(failed)?;
         let start = self.programs.in_use().ping(&RoundStart {
@@ -1822,12 +1866,14 @@ impl Inner {
             system: &system,
             form: &form,
             permissions: &permissions,
-            hooks: &cli::hooks(&compacted, &words),
-            compact_at: self.settings.program().compact_at,
+            hooks: &cli::hooks(&compacted, &words, &calls_at),
+            dir: &own_files(&base, "ping"),
+            compact_at: self.settings.compact_at(&on.level).map_err(failed)?,
             session: id.as_deref(),
             begin: Begin::Resume,
             message: &said.message,
         });
+        write_files(&start.files).await.map_err(failed)?;
         let command = self.started(&start, &dir, of, &token, &[]);
         let message = start.stdin;
         // The ping is given what is left of the cache's life after it was due.
@@ -1848,13 +1894,34 @@ impl Inner {
         let mut stream = cli::Stream::of(self.programs.in_use());
         stream.learned = self.learned(flow, work, self.programs.in_use().as_ref());
         let mut lines = Vec::new();
-        let mut each = |line: &[u8]| {
+        // The lines a hook appends for the calls come in the order they were made, before the program's own after
+        // them ([`Keeping::calls_in`]).
+        let mut calls = Tail::of(&calls_at);
+        let take = |line: &[u8], stream: &mut cli::Stream, lines: &mut Vec<u8>| {
             stream.line(line);
             lines.extend_from_slice(line);
             lines.push(b'\n');
         };
+        // A calls file that cannot be read fails the ping, as it fails a round's try, since the calls it holds would go
+        // uncounted: why, the first time.
+        let mut unread = None;
+        let mut calls_in =
+            |stream: &mut cli::Stream, lines: &mut Vec<u8>, unread: &mut Option<String>| match calls.lines() {
+                Ok(calls) => calls.iter().for_each(|call| take(call, stream, lines)),
+                Err(e) => {
+                    unread.get_or_insert_with(|| format!("{}: {e}", calls_at.display()));
+                }
+            };
+        let mut each = |line: &[u8]| {
+            calls_in(&mut stream, &mut lines, &mut unread);
+            take(line, &mut stream, &mut lines);
+        };
         let mut never = crate::held::Stop::never();
         let ran = process::streamed(command, Some(message), None, &mut never, Some(halted), &mut each).await;
+        calls_in(&mut stream, &mut lines, &mut unread);
+        // default: the calls of this ping are taken away after it, and the next ping's `cleared` refuses a file that is
+        // there and cannot be taken away.
+        let _ = tokio::fs::remove_file(&calls_at).await;
         timer.abort();
         *usage = stream.usage().cloned();
         let marks = marked(&compacted.marks)
@@ -1866,9 +1933,14 @@ impl Inner {
         // default: the marks of this ping are taken away after it, and the next try's `cleared` refuses a file that is
         // there and cannot be taken away.
         let _ = tokio::fs::remove_file(&compacted.again).await;
-        let priced = || Spent {
-            compactions: marks,
-            ..stream.spent()
+        // What the calls it could not read cost is not known, stopped or ended.
+        let priced = || {
+            let spent = stream.spent();
+            Spent {
+                compactions: marks,
+                unpriced: spent.unpriced || unread.is_some(),
+                ..spent
+            }
         };
         let Ran::Ended {
             status,
@@ -1881,6 +1953,9 @@ impl Inner {
             return Err((fill(&said.stopped, &[("minutes", &minutes)]), priced()));
         };
         *left_running = stopped;
+        if let Some(why) = &unread {
+            return Err((why.clone(), priced()));
+        }
         let spent = cli::took(self.programs.in_use(), &lines, stream.learned.clone());
         let spent = Spent {
             compactions: marks,
@@ -2246,6 +2321,7 @@ impl Inner {
             waiting: at("words.json"),
             given: at("given"),
         };
+        let calls_at = at("calls");
         // A fork's compaction gives the session nothing again.
         write(&compacted.again, b"").await?;
         write(&at("message.md"), fork.question.as_bytes()).await?;
@@ -2256,8 +2332,9 @@ impl Inner {
             system: &made.system,
             form: &made.form,
             permissions: &made.permissions,
-            hooks: &cli::hooks(&compacted, &words),
-            compact_at: self.settings.program().compact_at,
+            hooks: &cli::hooks(&compacted, &words, &calls_at),
+            dir: &at("files"),
+            compact_at: self.settings.compact_at(&made.on.level)?,
             session: made.id.as_deref(),
             begin: Begin::Resume,
             message: "",
@@ -2266,42 +2343,108 @@ impl Inner {
             .programs
             .in_use()
             .fork(&round, begins, &of.beside.cost.fork.first, &fork.question);
+        write_files(&start.files).await?;
         let command = self.started(&start, dir, of, token, &[]);
+        let messages = start.messages;
         let mut stream = cli::Stream::of(self.programs.in_use());
+        // A program that reports no cost has the fork's calls priced at the settings' prices, as a round's are; one
+        // that reports its cost prices them in its results.
+        if let Some(given) = self.given_prices(self.programs.in_use().as_ref()) {
+            stream.learned = given;
+        }
         let mut lines = Vec::new();
-        let mut each = |line: &[u8]| {
+        // The lines a hook appends for the calls come in the order they were made, before the program's own after
+        // them ([`Keeping::calls_in`]).
+        let mut calls = Tail::of(&calls_at);
+        let take = |line: &[u8], stream: &mut cli::Stream, lines: &mut Vec<u8>| {
             stream.line(line);
             lines.extend_from_slice(line);
             lines.push(b'\n');
         };
+        // A calls file that cannot be read fails the fork, as it fails a round's try, since the calls it holds would go
+        // uncounted: why, the first time.
+        let mut unread = None;
+        let mut calls_in =
+            |stream: &mut cli::Stream, lines: &mut Vec<u8>, unread: &mut Option<String>| match calls.lines() {
+                Ok(calls) => calls.iter().for_each(|call| take(call, stream, lines)),
+                Err(e) => {
+                    unread.get_or_insert_with(|| format!("{}: {e}", calls_at.display()));
+                }
+            };
+        // A program its stream says will not end by itself is stopped, as a round's is.
+        let (halt, halted) = oneshot::channel();
+        let mut halt = Some(halt);
+        let mut each = |line: &[u8]| {
+            calls_in(&mut stream, &mut lines, &mut unread);
+            take(line, &mut stream, &mut lines);
+            if stream.stopped().is_some()
+                && let Some(halt) = halt.take()
+            {
+                // default: the halt is sent once, and a program that has ended already has dropped its receiver, with
+                // nothing left to stop.
+                let _ = halt.send(());
+            }
+        };
         let mut never = crate::held::Stop::never();
-        let ran = process::streamed(command, Some(start.stdin), None, &mut never, None, &mut each).await;
-        for file in [&compacted.marks, &compacted.again, &words.waiting] {
+        let ran = process::streamed(command, Some(start.stdin), None, &mut never, Some(halted), &mut each).await;
+        calls_in(&mut stream, &mut lines, &mut unread);
+        for file in [&compacted.marks, &compacted.again, &words.waiting, &calls_at] {
             // default: the files are taken away after the fork, and one that is not there is what is wanted.
             let _ = tokio::fs::remove_file(file).await;
         }
         write(&at("stream.jsonl"), &lines).await?;
+        // What the calls it could not read cost is not known, stopped or ended.
+        let took = || match &unread {
+            None => stream.took_or_not_known(),
+            Some(_) => Some(
+                stream
+                    .took()
+                    // default: with no call read, what the calls in the file it could not read took is not known, and
+                    // `not_known` says so; the calls it read are counted, their cost not known whole.
+                    .map_or_else(Spent::not_known, |took| Spent { unpriced: true, ..took }),
+            ),
+        };
         let Ran::Ended {
             status, stderr, left, ..
         } = ran?
         else {
+            // Stopped as its stream said it would not end by itself, the fork failed for the cause it said, in the
+            // words a round's failure has.
+            if let Some((kind, said)) = stream.stopped() {
+                return Err(Unforked {
+                    limited: *kind == Failure::UsageLimit,
+                    failed: ForkFailed {
+                        why: flow::agents::fill(&of.beside.cost.program.stopped, &[("said", said.as_str())]),
+                        spent: took(),
+                        left: 0,
+                    },
+                });
+            }
             return Err(ForkFailed {
                 why: "The fork's program was stopped before it ended.".to_string(),
-                spent: stream.took_or_not_known(),
+                spent: took(),
                 left: 0,
             }
             .into());
         };
+        if let Some(why) = &unread {
+            return Err(ForkFailed {
+                why: why.clone(),
+                spent: took(),
+                left,
+            }
+            .into());
+        }
         let limited = || {
             let report =
                 (!stream.has_result()).then(|| process::tail(String::from_utf8_lossy(&stderr).trim().as_bytes()));
             limit_met(self.programs.in_use(), &lines, report, &of.beside.cost.program)
         };
-        // The question is the second message: a stream that holds one result holds only the first message's return,
-        // which is no answer to it.
-        if stream.results() < 2 {
+        // The question is the last of the messages the start gives: a stream that holds fewer results than the start
+        // gives messages holds no answer to it, the last result it holds answering an earlier message.
+        if stream.results() < messages {
             let mut why = format!(
-                "The fork's question was not answered: its program ended {} of the fork's 2 messages",
+                "The fork's question was not answered: its program ended {} of the fork's {messages} messages",
                 stream.results()
             );
             if !status.success() {
@@ -2322,7 +2465,10 @@ impl Inner {
         // default: a stream with no answer text is told as the empty text, and `cli::read` just below refuses a stream
         // with no result.
         let text = stream.answer().unwrap_or_default();
-        let (answer, spent) = match cli::read(self.programs.in_use(), &lines, &of.beside.cost.program) {
+        // Read whole again, at the prices the stream was read at.
+        let mut whole = cli::whole(self.programs.in_use(), &lines);
+        whole.learned = stream.learned.clone();
+        let (answer, spent) = match whole.read(&of.beside.cost.program) {
             Ok(read) => (Some(read.structured.to_string()), read.spent),
             // Neither a return nor words: why is what the stream and the program's end say.
             Err(no) if text.is_empty() => {
@@ -2598,13 +2744,14 @@ async fn marked(marks: &Path) -> Result<u32, String> {
     }
 }
 
-/// Takes the marks of a try's compactions away before the try, so that it counts its own alone: why, where a file that is
-/// there cannot be taken away, since the marks of an earlier try would then be counted as this try's.
-async fn cleared(marks: &Path) -> Result<(), String> {
-    match tokio::fs::remove_file(marks).await {
+/// Takes a file a hook appends to, the marks of a try's compactions or its calls, away before the try, so that it counts
+/// its own alone: why, where a file that is there cannot be taken away, since an earlier try's would then be counted as
+/// this try's.
+async fn cleared(appended: &Path) -> Result<(), String> {
+    match tokio::fs::remove_file(appended).await {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(format!("{} cannot be taken away: {e}", marks.display())),
+        Err(e) => Err(format!("{} cannot be taken away: {e}", appended.display())),
     }
 }
 
@@ -2709,18 +2856,89 @@ struct Keeping {
     file: std::fs::File,
     path: PathBuf,
     fault: Option<std::io::Error>,
+    /// The file a hook of the program appends a line to for each call, read as the program's own lines come.
+    calls: Option<Tail>,
+}
+
+/// A file another process appends lines to, read from where it was last read: each line once it is whole.
+struct Tail {
+    path: PathBuf,
+    /// How much of the file was read.
+    at: u64,
+    /// What was read after the last whole line.
+    part: Vec<u8>,
+}
+
+impl Tail {
+    /// The file at this path, read from its start.
+    fn of(path: &Path) -> Tail {
+        Tail {
+            path: path.to_path_buf(),
+            at: 0,
+            part: Vec::new(),
+        }
+    }
+
+    /// The lines appended whole since it was last read, each without its newline; none where the file is not there,
+    /// as before its first line.
+    fn lines(&mut self) -> std::io::Result<Vec<Vec<u8>>> {
+        use std::io::{Read, Seek, SeekFrom};
+        let mut file = match std::fs::File::open(&self.path) {
+            Ok(file) => file,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(e),
+        };
+        file.seek(SeekFrom::Start(self.at))?;
+        let read = file.read_to_end(&mut self.part)?;
+        self.at += read as u64;
+        let Some(end) = self.part.iter().rposition(|b| *b == b'\n') else {
+            return Ok(Vec::new());
+        };
+        let rest = self.part.split_off(end + 1);
+        let whole = std::mem::replace(&mut self.part, rest);
+        Ok((whole.split(|b| *b == b'\n'))
+            .filter(|line| !line.is_empty())
+            .map(<[u8]>::to_vec)
+            .collect())
+    }
 }
 
 impl Keeping {
-    /// Keeping a stream of the program in the file, which is made anew.
-    fn to(path: &Path, program: &Arc<dyn Program>) -> Result<Keeping, String> {
+    /// Keeping a stream of the program in the file, which is made anew, with the lines a hook appends to `calls` for
+    /// each call, where it is given, taken into the stream in the order they come.
+    fn to(path: &Path, program: &Arc<dyn Program>, calls: Option<&Path>) -> Result<Keeping, String> {
         let file = std::fs::File::create(path).map_err(|e| format!("{}: {e}", path.display()))?;
         Ok(Keeping {
             stream: cli::Stream::of(program),
             file,
             path: path.to_path_buf(),
             fault: None,
+            calls: calls.map(Tail::of),
         })
+    }
+
+    /// Takes into the stream the lines the hook appended for calls since they were last taken, in their order, and
+    /// says whether any is kept. The hook appends a call's line before the program goes on and prints what follows
+    /// the call, so taken before each of the program's own lines, a call is kept before every line printed after it;
+    /// a line printed just before a call may be read after it.
+    fn calls_in(&mut self) -> bool {
+        let Some(tail) = self.calls.as_mut() else {
+            return false;
+        };
+        let lines = match tail.lines() {
+            Ok(lines) => lines,
+            Err(e) => {
+                let path = tail.path.display().to_string();
+                self.fault
+                    .get_or_insert(std::io::Error::new(e.kind(), format!("{path}: {e}")));
+                return false;
+            }
+        };
+        let mut kept = false;
+        for line in lines {
+            kept |= self.take(&line);
+        }
+        kept
     }
 
     /// The calls of the session's own agent the stream has told so far.
@@ -2733,9 +2951,16 @@ impl Keeping {
         measures(&self.stream, given, before, crossed, priced)
     }
 
-    /// Takes a line of the stream, without its newline, and says whether it is kept with the round: a line that is
-    /// not changes nothing of what the stream holds, calls and cost included.
+    /// Takes a line of the program's output, without its newline, after the lines the hook appended for calls before
+    /// it, and says whether any is kept with the round: a line that is not changes nothing of what the stream holds,
+    /// calls and cost included.
     fn line(&mut self, line: &[u8]) -> bool {
+        let calls = self.calls_in();
+        self.take(line) || calls
+    }
+
+    /// Takes a line of the stream, without its newline, keeping it where the program's reader says it is kept.
+    fn take(&mut self, line: &[u8]) -> bool {
         use std::io::Write;
         let kept = self.stream.line(line);
         if kept && self.fault.is_none() {
@@ -2745,8 +2970,10 @@ impl Keeping {
         kept
     }
 
-    /// The stream as it was read; or why it could not be kept.
-    fn done(self) -> Result<cli::Stream, String> {
+    /// The stream as it was read, with the lines the hook appended for calls after the program's last line; or why it
+    /// could not be kept.
+    fn done(mut self) -> Result<cli::Stream, String> {
+        self.calls_in();
         match self.fault {
             Some(e) => Err(format!("{}: {e}", self.path.display())),
             None => Ok(self.stream),
@@ -2862,6 +3089,38 @@ fn guarded(
     Carried::Failed(why, Failure::Guarded, program::Fields::default(), spent)
 }
 
+/// Why a try whose stream said it would not end by itself failed, in the words beside the flows with what the line
+/// that said so said, of the kind of cause it said; and what it took: its calls at their models' prices, with its
+/// compactions.
+fn stopped_by_its_stream(
+    (kind, said): &(Failure, String),
+    words: &flow::agents::ProgramWords,
+    stream: &cli::Stream,
+    compactions: u32,
+) -> Carried {
+    let why = flow::agents::fill(&words.stopped, &[("said", said.as_str())]);
+    let spent = Spent {
+        compactions,
+        ..stream.spent()
+    };
+    Carried::Failed(why, *kind, program::Fields::default(), spent)
+}
+
+/// The directory the files of a start of the program are written in, which no other start uses: beside the round,
+/// as its base names it, by what the start is of (a try's number, a ping).
+fn own_files(base: &Path, of: &str) -> PathBuf {
+    base.with_extension(format!("{of}.files"))
+}
+
+/// Writes each file a start of the program names, before the program is started, making its directory where there
+/// is none.
+async fn write_files(files: &[(PathBuf, Vec<u8>)]) -> Result<(), String> {
+    for (path, bytes) in files {
+        write(path, bytes).await?;
+    }
+    Ok(())
+}
+
 /// What a try the process of the engine that gave it left took, as what it kept of its stream says: what its result
 /// says, where it printed one, or else its calls at their models' prices; with its compactions.
 fn spent_of(left: Left) -> Spent {
@@ -2899,7 +3158,10 @@ fn lost_in(work: &Work, line: &str, round: &Round) -> bool {
 /// ([`kept::program_of_try`]), where the program said it began, reached the service or printed its result. None where
 /// the round has kept no try, or its last try's program said none of these, as one the engine ended before it read its
 /// message, or one the program refused to begin or to go on in, on its standard error or in a result that is all its
-/// stream holds, which is given again. Why not, where a stream is kept and no program of those registered reads it.
+/// stream holds, which is given again. Why not, where a stream is kept and no program of those registered reads it, or
+/// where the stream or the round's calls file cannot be read. The stream takes in, after what it kept, each whole line a
+/// hook of the program appended for a call that the try did not keep, as one appended after the engine read the
+/// program's last line or after it ended, and keeps it too.
 async fn left_try(base: &Path, programs: &Registry) -> Result<Option<(usize, cli::Stream)>, kept::NoProgram> {
     let (next, ..) = attempt(base)
         .await
@@ -2907,18 +3169,55 @@ async fn left_try(base: &Path, programs: &Registry) -> Result<Option<(usize, cli
     let Some(last) = next.checked_sub(1).filter(|n| *n > 0) else {
         return Ok(None);
     };
-    let printed = match tokio::fs::read(kept::stream_at(base, last)).await {
+    let at = kept::stream_at(base, last);
+    let printed = match tokio::fs::read(&at).await {
         Ok(printed) => printed,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(kept::NoProgram::Unread(kept::stream_at(base, last), e.to_string())),
+        Err(e) => return Err(kept::NoProgram::Unread(at, e.to_string())),
     };
     let program = kept::program_of_try(base, last, programs)?;
     let mut stream = cli::Stream::of(&program);
-    for line in printed.split(|b| *b == b'\n').filter(|line| !line.is_empty()) {
+    let lines = || printed.split(|b| *b == b'\n').filter(|line| !line.is_empty());
+    for line in lines() {
         stream.line(line);
+    }
+    // The round's calls file holds its last try's calls alone, each line of its own, as the hook appends each call's
+    // line in one write: a line the stream kept is one the try took in already.
+    // A calls file that cannot be read is said, as a stream that cannot be read is: the calls it holds would go
+    // uncounted.
+    let calls_at = base.with_extension("calls");
+    let calls = Tail::of(&calls_at)
+        .lines()
+        .map_err(|e| kept::NoProgram::Unread(calls_at.clone(), e.to_string()))?;
+    let kept_lines: std::collections::BTreeSet<&[u8]> = lines().collect();
+    let mut late = Vec::new();
+    for call in calls {
+        if !kept_lines.contains(call.as_slice()) && stream.line(&call) {
+            late.extend_from_slice(&call);
+            late.push(b'\n');
+        }
+    }
+    if !late.is_empty() {
+        if !printed.ends_with(b"\n") {
+            late.insert(0, b'\n');
+        }
+        if let Err(e) = append(&at, &late).await {
+            eprintln!(
+                "{}: the calls the try did not keep could not be kept: {e}",
+                at.display()
+            );
+        }
     }
     let said = stream.began() || stream.took().is_some() || stream.has_result();
     Ok((said && stream.refusal().is_none()).then_some((last, stream)))
+}
+
+/// Appends these bytes to the file at this path, which is there.
+async fn append(at: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use tokio::io::AsyncWriteExt;
+    let mut file = tokio::fs::OpenOptions::new().append(true).open(at).await?;
+    file.write_all(bytes).await?;
+    file.flush().await
 }
 
 /// The last message of the round of this base in its session, as its tries' streams name it, read by the session's
@@ -3413,6 +3712,42 @@ mod tests {
     /// The engineer's line's first session began as kept, the work's worktree is there, its project's repository
     /// beside, and the time now is ten thousand seconds in; the cache keeps a session an hour after its last call. The
     /// accounts `work` and `home` are added, and `work` is in use; no usage limit stands.
+    // A program that reports no cost has its calls priced at its own table's prices, whichever program is in use: a try
+    // it ran, read once another program is in use, as by an engine started again after the owner took Claude's command
+    // line back into use, is priced at them, not at the table of the one in use, which holds no prices since Claude's
+    // command line reports its cost. Fails where the prices are the table of the program in use. Microseconds.
+    #[test]
+    fn a_program_that_reports_no_cost_is_priced_at_its_own_tables_prices_whichever_is_in_use() {
+        let data = tempfile::tempdir().expect("a directory");
+        let mut settings =
+            Settings::read(include_str!("../install.sample.toml"), &programs()).expect("the sample reads");
+        let prices = crate::settings::ModelPrices {
+            input: 1.25,
+            cached: 0.125,
+            output: 10.0,
+        };
+        let mut table = settings.program().clone();
+        table.prices = [("claude-sonnet-5-5".to_string(), prices)].into();
+        settings.agents.programs.insert("uncached".to_string(), table);
+        let in_use = settings.in_use(programs()).expect("the sample names Claude");
+        let agents = Agents::with_clock(
+            settings,
+            in_use,
+            data.path().to_path_buf(),
+            Uuid::nil(),
+            BTreeMap::new(),
+            Arc::new(service::KeptTokens::new()),
+            Arc::new(service::TokioClock::new(work::Time(0))),
+        );
+        let given = (agents.inner.given_prices(&crate::settings::tests::Uncached)).expect("it reports no cost");
+        assert_eq!(given.get("claude-sonnet-5-5"), Some(&prices.prices()));
+        assert_eq!(
+            agents.inner.given_prices(&claude::Claude),
+            None,
+            "Claude's command line reports its cost"
+        );
+    }
+
     fn forking(data: &Path) -> (Agents, git::tests::Repo, Fork) {
         let program = write_program(data, &FORK_STREAM);
         let mut settings =
@@ -4745,6 +5080,46 @@ mod tests {
             (failure, spent.usd_micros, spent.unpriced, spent.compactions),
             (Failure::Passing, 0, true, 2)
         );
+    }
+
+    // A left try takes in, after what it kept, each whole line its program's hook appended for a call that it did not
+    // keep, as one appended after its engine ended, and keeps it with its stream; read again, it adds nothing. Here the
+    // engine ended between a line and its newline, and the hook was cut off in the middle of a third call's line. A calls
+    // file that cannot be read is why, not a stream short of the calls it holds. Fails where a left try reads no calls
+    // file, takes in again a call it kept, or passes over a calls file it cannot read. Milliseconds, nothing run.
+    #[tokio::test]
+    async fn a_left_try_takes_in_once_each_call_its_hook_appended_that_it_did_not_keep() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("round");
+        std::fs::write(kept::at(&base, 1).0, "# Is there a better way\n").unwrap();
+        let printed = [INIT.to_string(), start(1_000), called(1)].join("\n");
+        std::fs::write(kept::stream_at(&base, 1), &printed).unwrap();
+        let hooked = format!("{}\n{}\n{}", called(1), called(2), called(3));
+        std::fs::write(base.with_extension("calls"), hooked).unwrap();
+        /// The left try's number and the tokens its calls gave back.
+        async fn took(base: &Path) -> (usize, u64) {
+            let (n, stream) = (left_try(base, &programs()).await).unwrap().expect("a left try");
+            (n, stream.took().expect("calls").output_tokens)
+        }
+        assert_eq!(
+            took(&base).await,
+            (1, 20),
+            "the call kept and the one appended after the engine ended"
+        );
+        let holds = format!("{printed}\n{}\n", called(2));
+        assert_eq!(std::fs::read_to_string(kept::stream_at(&base, 1)).unwrap(), holds);
+        assert_eq!(took(&base).await, (1, 20));
+        assert_eq!(std::fs::read_to_string(kept::stream_at(&base, 1)).unwrap(), holds);
+        let calls = base.with_extension("calls");
+        std::fs::remove_file(&calls).unwrap();
+        std::fs::create_dir(&calls).unwrap();
+        match left_try(&base, &programs()).await {
+            Err(kept::NoProgram::Unread(at, _)) => assert_eq!(at, calls),
+            other => panic!(
+                "a calls file that cannot be read is passed over: {:?}",
+                other.map(|try_| try_.map(|t| t.0))
+            ),
+        }
     }
 
     // A left try past the run guard's lines, which printed no result, fails for the guard, as its engine would have

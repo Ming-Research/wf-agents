@@ -160,7 +160,9 @@ describe('the settings the page changes', () => {
       ['agents.program', 'claude', null, false],
       ['agents.slots', '3', '2', false],
       ['agents.highest_level', '', null, true],
-      ['agents.programs.claude.compact_at', '500000', '500000', true],
+      ['agents.programs.claude.compact_at.1', '500000', null, false],
+      ['agents.programs.claude.compact_at.2', '500000', null, false],
+      ['agents.programs.claude.compact_at.3', '500000', null, false],
       ['agents.programs.claude.models.1', 'claude-haiku-5-5', null, false],
       ['agents.programs.claude.models.2', 'claude-sonnet-5-5', null, false],
       ['agents.programs.claude.models.3', 'claude-opus-5-5', null, false],
@@ -189,5 +191,13 @@ describe('the settings the page changes', () => {
     expect(problem(of('agents.program'), 'codex', named)).toBe(
       "agents.program is one of the agents' programs the file gives a table of: claude, other",
     );
+    const price = { key: 'agents.programs.codex.prices.m.input', change: { kind: 'price' as const }, value: '', running: null, leftOut: true };
+    expect(problem(price, '2.5', named)).toBeNull();
+    expect(problem(price, '3', named)).toBeNull();
+    for (const wrong of ['-1', '', 'one', '1e3']) {
+      expect(problem(price, wrong, named)).toBe(
+        'agents.programs.codex.prices.m.input is a number of dollars a million tokens, none below nothing',
+      );
+    }
   });
 });
