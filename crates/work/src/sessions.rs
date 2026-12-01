@@ -276,6 +276,7 @@ mod tests {
             work.records.returned.push(Returned {
                 at: Seq(at + 1),
                 run: RunId(1),
+                calls_line: None,
             });
             let spent = Spent {
                 uncached_tokens: *tokens,
@@ -379,7 +380,11 @@ mod tests {
             w.records.rounds.push(Round { at: Seq(at), run });
         }
         for (at, run) in [(3, one), (7, one), (13, two)] {
-            w.records.returned.push(Returned { at: Seq(at), run });
+            w.records.returned.push(Returned {
+                at: Seq(at),
+                run,
+                calls_line: None,
+            });
         }
         let tokens = Spent {
             uncached_tokens: 10,
