@@ -9,11 +9,21 @@ use super::*;
 /// A way a file is made to be refused: what it is called, and what is done to a new file to make it so.
 type Refusal = (&'static str, Box<dyn Fn(&Connection)>);
 
-/// What a directory holds, by file name: a refused file leaves nothing beside it that was not there.
+/// What a directory holds, every file and directory in it at any depth, by its path from the directory: a refused file
+/// leaves nothing beside it that was not there.
 fn listing(dir: &Path) -> BTreeSet<String> {
-    (std::fs::read_dir(dir).expect("the directory is listed"))
-        .map(|entry| entry.expect("an entry").file_name().to_string_lossy().into_owned())
-        .collect()
+    fn walk(dir: &Path, from: &Path, into: &mut BTreeSet<String>) {
+        for entry in std::fs::read_dir(dir).expect("the directory is listed") {
+            let path = entry.expect("an entry").path();
+            into.insert(path.strip_prefix(from).expect("inside").display().to_string());
+            if path.is_dir() {
+                walk(&path, from, into);
+            }
+        }
+    }
+    let mut found = BTreeSet::new();
+    walk(dir, dir, &mut found);
+    found
 }
 
 fn names_recorded(db: &Connection) -> Vec<String> {
