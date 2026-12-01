@@ -98,7 +98,11 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
     };
     // The one project of a script's items, named before what carries the works out is read.
     let scripted = script_projects(&with);
-    let Some((flows, with)) = read(dirs, &with) else {
+    let reading = read(dirs, &with, data);
+    for line in reading.faults.iter().chain(&reading.held) {
+        eprintln!("{line}");
+    }
+    let Some((flows, with)) = reading.ready() else {
         return ExitCode::FAILURE;
     };
     // Held until the process ends.
@@ -580,81 +584,100 @@ fn directory_refusal(data: &Path, new: bool) -> Option<String> {
     }
 }
 
-/// The flows compiled and what carries the works out, checked against them; or none, having said everything wrong
-/// with them. A script is checked only against flows that all compiled, so that it is not told of a flow missing for
-/// that.
-fn read(dirs: &[PathBuf], with: &With) -> Option<(Vec<Compiled>, Read)> {
-    let mut wrong = false;
+/// What reading the flows and what carries the works out gave: every fault found, and what was read.
+struct Reading {
+    /// The flows that compiled.
+    flows: Vec<Compiled>,
+    /// What carries the works out, read; none where it could not be, as a settings file that does not fit the settings'
+    /// shape. It is there beside faults of its values, so that the rest is checked in the same pass.
+    with: Option<Read>,
+    /// Everything that keeps the engine from starting, in the order it was found, each said with where it is.
+    faults: Vec<String>,
+    /// The projects the engine holds back, each said with its key and why: the engine starts without their works.
+    held: Vec<String>,
+}
+
+impl Reading {
+    /// What the engine starts with: the flows and what carries the works out, where nothing is wrong.
+    fn ready(self) -> Option<(Vec<Compiled>, Read)> {
+        match self.with {
+            Some(with) if self.faults.is_empty() => Some((self.flows, with)),
+            _ => None,
+        }
+    }
+}
+
+/// The flows compiled and what carries the works out, checked against them, every fault said at once. A script is
+/// checked only against flows that all compiled, so that it is not told of a flow missing for that. The settings are
+/// checked against the data directory `data` as far as that is read, never changing it.
+fn read(dirs: &[PathBuf], with: &With, data: &Path) -> Reading {
+    let mut faults = Vec::new();
+    let mut held = Vec::new();
     let mut flows = Vec::new();
-    let mut compiled_all = true;
     for dir in dirs {
         let source = match flow::read(dir) {
             Ok(source) => source,
             Err(e) => {
-                eprintln!("{}: {e}", dir.display());
-                compiled_all = false;
+                faults.push(format!("{}: {e}", dir.display()));
                 continue;
             }
         };
         match flow::compile(&source, &has(dir)) {
             Ok(compiled) => flows.push(compiled),
-            Err(faults) => {
-                for fault in &faults {
-                    eprintln!("{}/{}", dir.display(), crate::line(fault));
-                }
-                compiled_all = false;
-            }
+            Err(found) => faults.extend(
+                found
+                    .iter()
+                    .map(|fault| format!("{}/{}", dir.display(), crate::line(fault))),
+            ),
         }
     }
+    let compiled_all = faults.is_empty();
     // The engine keeps its flows, and the page finds them, by their names: a name given twice would leave one of them
     // unused.
     for (at, flow) in flows.iter().enumerate() {
         if flows[..at].iter().any(|earlier| earlier.name == flow.name) {
-            eprintln!(
+            faults.push(format!(
                 "{}: two of the flows given have this name, and the engine keeps its flows by their names",
                 flow.name
-            );
-            wrong = true;
+            ));
         }
     }
     // What the driver and the watch of main write of a flow, whatever carries its works out, checked once the flows
     // compiled: a text they fill that the flow does not give would be written empty.
-    for fault in (flows.iter()).flat_map(|flow| [driver::faults(flow), carry::main_faults(flow)].concat()) {
-        eprintln!("{fault}");
-        wrong = true;
-    }
+    faults.extend((flows.iter()).flat_map(|flow| [driver::faults(flow), carry::main_faults(flow)].concat()));
     let read = match with {
-        With::Script(script) => read_script(script, &flows, compiled_all, &mut wrong).map(Read::Script),
-        With::Settings(settings) => match (
-            carry::Settings::load(settings, &crate::programs()),
-            beside(dirs, &flows),
-        ) {
-            (Ok(settings), Ok(beside)) => {
-                // What the real acts need of a flow and of their words, checked once the flows compiled; what the
-                // system prompts of its lines are made of, its texts' settings with their values and its places
-                // filled. A project whose declaration cannot be used is no fault of the engine's: it is held, and each
-                // is said here.
-                let start = start(&settings, &beside, &flows);
-                for fault in start.faults {
-                    eprintln!("{fault}");
-                    wrong = true;
+        With::Script(script) => read_script(script, &flows, compiled_all, &mut faults).map(Read::Script),
+        With::Settings(file) => {
+            let programs = crate::programs();
+            let settings = carry::settings::Settings::load_reading(file, &programs);
+            let beside = beside(dirs, &flows);
+            faults.extend(settings.faults);
+            match (settings.settings, beside) {
+                (Some(settings), Ok(beside)) => {
+                    // What the real acts need of a flow and of their words, checked once the flows compiled; what the
+                    // system prompts of its lines are made of, its texts' settings with their values and its places
+                    // filled. A project whose declaration cannot be used is no fault of the engine's: it is held, and
+                    // each is said.
+                    let start = start(&settings, &beside, &flows);
+                    faults.extend(start.faults);
+                    held.extend(start.held);
+                    // What the start after this finds and this does not look at, the settings' files outside the
+                    // flows and declarations: the GitHub App's key and the agents' program's directory.
+                    faults.extend(carry::unmade(&settings, &programs, data));
+                    Some(Read::Settings(Box::new(settings), Box::new(beside)))
                 }
-                for line in start.held {
-                    eprintln!("{line}");
+                (_, beside) => {
+                    faults.extend(beside.err());
+                    None
                 }
-                Some(Read::Settings(Box::new(settings), Box::new(beside)))
             }
-            (settings, beside) => {
-                for why in [settings.err(), beside.err()].into_iter().flatten() {
-                    eprintln!("{why}");
-                }
-                None
-            }
-        },
+        }
     };
-    match read {
-        Some(read) if !wrong && compiled_all => Some((flows, read)),
-        _ => None,
+    Reading {
+        flows,
+        with: read,
+        faults,
+        held,
     }
 }
 
@@ -738,21 +761,22 @@ fn beside(dirs: &[PathBuf], flows: &[Compiled]) -> Result<flow::agents::Agents, 
 }
 
 /// The script, checked against the flows where they all compiled; or none, having said why it cannot be read.
-fn read_script(script: &Path, flows: &[Compiled], compiled_all: bool, wrong: &mut bool) -> Option<Script> {
+fn read_script(script: &Path, flows: &[Compiled], compiled_all: bool, faults: &mut Vec<String>) -> Option<Script> {
     match std::fs::read_to_string(script)
         .map_err(|e| e.to_string())
         .and_then(|t| Script::read(&t))
     {
         Ok(read) if !compiled_all => Some(read),
         Ok(read) => {
-            for fault in read.check(flows) {
-                eprintln!("{}: {fault}", script.display());
-                *wrong = true;
-            }
+            faults.extend(
+                read.check(flows)
+                    .into_iter()
+                    .map(|fault| format!("{}: {fault}", script.display())),
+            );
             Some(read)
         }
         Err(e) => {
-            eprintln!("{}: {e}", script.display());
+            faults.push(format!("{}: {e}", script.display()));
             None
         }
     }
@@ -907,6 +931,83 @@ mod tests {
             git(&project.repo, &["update-ref", &kept, "refs/heads/main"]);
         }
         settings.projects.insert(name.to_string(), project);
+    }
+
+    /// The sample's settings as a file in `dir`, its project on a repository of its own whose main holds the declaration,
+    /// with a second project, `lacking`, on one that holds none, with `edit` applied to the text: the engine's data
+    /// directory is `dir/data`. Gives the path of the file and of the data directory.
+    fn installation(dir: &Path, edit: impl Fn(String) -> String) -> (PathBuf, PathBuf) {
+        let (example, lacking) = (dir.join("example"), dir.join("lacking"));
+        repository(&example, Some(&declaration()));
+        repository(&lacking, None);
+        let text = SAMPLE.replace("/path/to/the/repository", &example.display().to_string());
+        let text = format!(
+            "{}\n[projects.lacking]\nrepo = \"{}\"\nmain = \"main\"\n",
+            edit(text),
+            lacking.display()
+        );
+        let file = dir.join("install.toml");
+        std::fs::write(&file, text).unwrap();
+        let data = dir.join("data");
+        std::fs::create_dir(&data).unwrap();
+        (file, data)
+    }
+
+    // What is wrong with the settings' values does not hide a project held for its declaration, and the other way
+    // round: both are said by one read, so that a check of the settings says every fault at once. Fails where a fault
+    // of the settings stops the read before the projects' declarations are looked at.
+    #[test]
+    fn a_fault_of_the_settings_and_a_project_held_for_its_declaration_are_said_by_one_read() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let (file, data) = installation(dir.path(), |text| text.replace("slots = 2", "slots = 0"));
+        let read = read(&[flows().join("engineer")], &With::Settings(file), &data);
+        assert!(
+            read.faults
+                .iter()
+                .any(|fault| fault.contains("agents.slots: at least one round")),
+            "{:?}",
+            read.faults
+        );
+        assert_eq!(read.held.len(), 1, "{:?}", read.held);
+        assert!(read.held[0].starts_with("projects.lacking: held"), "{:?}", read.held);
+        assert!(read.with.is_some(), "the settings are read beside their faults");
+        assert!(read.ready().is_none(), "the engine does not start with a fault");
+    }
+
+    // The settings that are right, on projects whose declarations are, are read with no fault and nothing held.
+    #[test]
+    fn settings_that_are_right_are_read_with_no_fault_and_no_project_held() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let (file, data) = installation(dir.path(), |text| text);
+        // The second project has its declaration too.
+        let lacking = dir.path().join("lacking");
+        std::fs::write(lacking.join(flow::agents::DECLARATION), declaration()).unwrap();
+        git(&lacking, &["add", "."]);
+        git(&lacking, &["commit", "-q", "-m", "Declaration"]);
+        let read = read(&[flows().join("engineer")], &With::Settings(file), &data);
+        assert_eq!(read.faults, Vec::<String>::new());
+        assert_eq!(read.held, Vec::<String>::new());
+        assert!(read.ready().is_some());
+    }
+
+    // An agents' program that names no table, with a project that is held, is said and does not stop the read: nothing
+    // after the settings' values is reached with a program the settings do not have. Fails with a panic where a step of
+    // the read takes the table of the program in use.
+    #[test]
+    fn a_program_in_use_with_no_table_is_said_beside_a_held_project_and_stops_nothing() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let (file, data) = installation(dir.path(), |text| {
+            text.replace("program = \"claude\"", "program = \"nothing\"")
+        });
+        let read = read(&[flows().join("engineer")], &With::Settings(file), &data);
+        assert!(
+            read.faults
+                .iter()
+                .any(|fault| fault.contains("agents.program: there is no agents' program named")),
+            "{:?}",
+            read.faults
+        );
+        assert_eq!(read.held.len(), 1, "{:?}", read.held);
     }
 
     // A variable the flows give every agent's program that the installation's settings also keep of the engine's

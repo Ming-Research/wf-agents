@@ -116,6 +116,27 @@ pub struct GitHubApp {
 }
 
 impl GitHubApp {
+    /// Why the App's private key cannot be read, in words with its key; none where it is a file that opens. The engine
+    /// refuses to start with a key that cannot be, and says so as the settings are checked, and as it starts.
+    pub fn key_fault(&self) -> Option<String> {
+        let key = &self.private_key;
+        let unreadable = |why: String| {
+            Some(format!(
+                "github_app.private_key: the private key of the engine's GitHub App cannot be read at {}: {why}",
+                key.display()
+            ))
+        };
+        match std::fs::metadata(key) {
+            Err(e) => return unreadable(e.to_string()),
+            Ok(found) if !found.is_file() => return unreadable("it is no file".to_string()),
+            Ok(_) => {}
+        }
+        match std::fs::File::open(key) {
+            Err(e) => unreadable(e.to_string()),
+            Ok(_) => None,
+        }
+    }
+
     /// What is wrong with these settings, each in words with its key.
     fn wrong(&self) -> Vec<String> {
         let mut wrong = Vec::new();
@@ -856,8 +877,13 @@ impl Settings {
         let table: Option<toml::Table> = toml::from_str(text).ok();
         let (mut faults, covered) = retired(table.as_ref(), programs);
         let read = flow::strict::text::<Settings>(text);
-        // A key the settings are told of is not said again as one they do not have.
-        let strays = (read.unknown.iter()).filter(|unknown| !covered.contains(&unknown.path));
+        // A key the settings are told of is not said again as one they do not have, nor a table of them that holds only
+        // such keys, as `[sessions]` of old settings, which the settings no longer have a table for.
+        let told = |path: &str| {
+            let within = format!("{path}.");
+            covered.iter().any(|key| key == path || key.starts_with(&within))
+        };
+        let strays = (read.unknown.iter()).filter(|unknown| !told(&unknown.path));
         faults.extend(strays.map(|unknown| format!("{}: {}", unknown.path, unknown.said())));
         faults.extend(read.error);
         if let Some(settings) = &read.value {
@@ -1781,14 +1807,130 @@ pub(crate) mod tests {
 
     #[test]
     fn the_removed_setting_of_the_branches_before_a_change_is_refused_in_words_that_say_it_can_go() {
-        let text =
-            format!("{SAMPLE}\n[projects.example.github]\nrepository = \"o/n\"\nruns_on_before_branches = true\n");
+        let text = format!(
+            "{SAMPLE}\n[projects.example.github]\nrepository = \"o/n\"\nruns_on_before_branches = true\n{}",
+            app()
+        );
         let refused = Settings::read(&text, &programs()).expect_err("refused");
         assert!(
             refused.starts_with("projects.example.github.runs_on_before_branches: this setting was removed")
                 && refused.ends_with("delete the line"),
             "{refused}"
         );
+    }
+
+    // Every key the file has that the settings do not is said in one reading, each with its path, and the faults of the
+    // values beside them: a new build that no longer knows several keys of an old file says them all, not one at a time.
+    // Fails where the reader stops at the first unknown key, or where the values are checked only of a file with none.
+    #[test]
+    fn every_unknown_key_of_the_file_is_said_at_once_with_the_faults_of_its_values() {
+        let text = format!("stray = 1\n{}", SAMPLE.replace("slots = 2", "slots = 0\nbogus = 3"));
+        let reading = Settings::reading(&text, &programs());
+        assert_eq!(
+            reading.faults,
+            [
+                "stray: unknown field `stray`",
+                "agents.bogus: unknown field `bogus`",
+                "agents.slots: at least one round must be able to run"
+            ]
+        );
+        assert!(reading.settings.is_some(), "the settings are read beside their faults");
+        let refused = Settings::read(&text, &programs()).expect_err("refused");
+        assert_eq!(refused.lines().count(), 3, "{refused}");
+    }
+
+    // Every retired key is told where it went, in one reading, each by its own key, and none is said again as a key the
+    // settings do not have, nor is the table of such keys that the settings no longer have. Fails where the reading stops
+    // at the first of them, or says one twice.
+    #[test]
+    fn every_retired_key_is_told_at_once_and_none_is_said_twice() {
+        let old = format!(
+            "{}\n[sessions]\ncache_minutes = 60\nkeep_warm = true\nwarm_while_paused = true\n",
+            SAMPLE.replace(
+                "slots = 2",
+                "slots = 2\nmodel = \"claude-haiku-5-5\"\nowner_language = \"Chinese\""
+            )
+        );
+        let reading = Settings::reading(&old, &programs());
+        let keys = [
+            "agents.model: ",
+            "agents.owner_language: ",
+            "sessions.keep_warm: ",
+            "sessions.warm_while_paused: ",
+            "sessions.cache_minutes: ",
+        ];
+        assert_eq!(reading.faults.len(), keys.len(), "{:?}", reading.faults);
+        for (fault, key) in reading.faults.iter().zip(keys) {
+            assert!(fault.starts_with(key), "{key}: {:?}", reading.faults);
+        }
+        assert!(reading.settings.is_some());
+    }
+
+    // A retired key and a table the settings lack are both said: the notice is no reason to leave the structure's fault
+    // unsaid. Fails where either is dropped.
+    #[test]
+    fn a_retired_key_and_a_missing_table_are_both_said() {
+        let text =
+            (SAMPLE.replace("slots = 2", "slots = 2\nmodel = \"claude-haiku-5-5\"")).replace("[items]", "[itemz]");
+        let reading = Settings::reading(&text, &programs());
+        assert!(reading.settings.is_none());
+        assert!(reading.faults[0].starts_with("agents.model: "), "{:?}", reading.faults);
+        assert!(
+            reading
+                .faults
+                .iter()
+                .any(|fault| fault == "itemz: unknown field `itemz`"),
+            "{:?}",
+            reading.faults
+        );
+        assert!(
+            reading
+                .faults
+                .last()
+                .is_some_and(|fault| fault.contains("missing field `items`")),
+            "{:?}",
+            reading.faults
+        );
+    }
+
+    // The settings' file is read with its path said on each fault, and one that cannot be read is one fault.
+    #[test]
+    fn a_settings_file_says_its_path_on_each_fault_and_one_that_is_not_there_is_one_fault() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let file = dir.path().join("install.toml");
+        std::fs::write(
+            &file,
+            format!("stray = 1\n{}", SAMPLE.replace("slots = 2", "slots = 0")),
+        )
+        .unwrap();
+        let reading = Settings::load_reading(&file, &programs());
+        assert_eq!(reading.faults.len(), 2, "{:?}", reading.faults);
+        for fault in &reading.faults {
+            assert!(fault.starts_with(&format!("{}: ", file.display())), "{fault}");
+        }
+        let missing = Settings::load_reading(&dir.path().join("none.toml"), &programs());
+        assert!(missing.settings.is_none());
+        assert_eq!(missing.faults.len(), 1, "{:?}", missing.faults);
+    }
+
+    // The App's private key is read as the engine starts: a key that is no file, or one that does not open, is said with
+    // its key and where it is; one that opens is none. Fails where a missing key or a directory passes.
+    #[test]
+    fn a_private_key_that_is_no_file_that_opens_is_said_and_one_that_does_is_not() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let app = |key: PathBuf| GitHubApp {
+            app_id: 1,
+            installation_id: 2,
+            private_key: key,
+        };
+        let missing = app(dir.path().join("none.pem")).key_fault().expect("a missing key");
+        assert!(missing.starts_with("github_app.private_key: "), "{missing}");
+        assert!(missing.contains("none.pem"), "{missing}");
+        let directory = app(dir.path().to_path_buf()).key_fault().expect("a directory");
+        assert!(directory.contains("it is no file"), "{directory}");
+        let key = dir.path().join("app.pem");
+        std::fs::write(&key, "key").unwrap();
+        assert_eq!(app(key).key_fault(), None);
     }
 
     #[test]
@@ -2137,12 +2279,17 @@ pub(crate) mod tests {
         );
         assert!(refused.contains("write [project] as [projects.<name>]"), "{refused}");
         let both = format!("{one}\n[github]\nrepository = \"owner/name\"\n");
+        // Both are told, the first two lines, before the faults of what the settings lack without them.
         let refused = Settings::read(&both, &programs()).expect_err("refused");
-        assert_eq!(refused.lines().count(), 2, "{refused}");
+        assert!(
+            refused.lines().next().is_some_and(|l| l.starts_with("project: ")),
+            "{refused}"
+        );
         assert!(
             refused.lines().nth(1).is_some_and(|l| l.starts_with("github: ")),
             "{refused}"
         );
+        assert!(!refused.contains("unknown field"), "{refused}");
         // Moved as it says, it reads, with the App it is reached as.
         let moved = both
             .replace("[project]", "[projects.example]")

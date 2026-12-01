@@ -3,6 +3,9 @@
 //! itself (decision unknown-keys-are-named-by-one-reader). This scans the code of every crate that is not a test for
 //! such a read.
 
+#[macro_use]
+extern crate test_support;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 

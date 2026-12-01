@@ -146,6 +146,24 @@ pub fn carry(
     carry_keeping(settings, programs, data, beside, flows, None)
 }
 
+/// What keeps the carriers from being made that is in files outside the flows and the declarations, which the settings
+/// name, found without making anything in the data directory: the GitHub App's private key, where a project or the
+/// copies are on GitHub, which is no file that opens; and the agents' program's directory, `profile` in the data
+/// directory, whose settings files the program in use finds a fault with. The carriers say the same of both as they are
+/// made, and the engine does not start for them; this says them before, with the rest of what is wrong with the
+/// settings.
+pub fn unmade(settings: &Settings, programs: &Registry, data: &Path) -> Vec<String> {
+    let mut faults = Vec::new();
+    let on_github = settings.projects.values().any(|project| project.github.is_some()) || settings.backup.is_some();
+    if on_github && let Some(fault) = settings.github_app.as_ref().and_then(settings::GitHubApp::key_fault) {
+        faults.push(fault);
+    }
+    if let Some(program) = programs.get(&settings.agents.program) {
+        faults.extend(program.directory_faults(&account::profile(data)));
+    }
+    faults
+}
+
 /// The carriers, the watches and the declarations [`carry`] gives, the tokens of the accounts kept by what is given,
 /// or, with none, in the login keychain under the installation's id; the agents' program's directory, `profile` in the
 /// data directory, made where it is missing, whose settings files there the program in use finds no fault with.
@@ -387,6 +405,55 @@ fn parts<H: Host>(
 #[cfg(test)]
 mod tests {
     use std::path::Path;
+
+    // What keeps the carriers from being made that is in files outside the flows is said without making anything: the
+    // App's key only where a project or the copies are on GitHub, and the program's directory where it is there. Fails
+    // where the key of an installation with no project on GitHub is asked for, where a missing key or a settings file
+    // that gives the program a credential is not said, or where the data directory gains a file.
+    #[test]
+    fn the_files_outside_the_flows_that_keep_the_carriers_from_being_made_are_said_and_nothing_is_made() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let programs = crate::Registry::new(vec![std::sync::Arc::new(claude::Claude)], "claude").expect("one program");
+        let mut settings =
+            crate::Settings::read(include_str!("../install.sample.toml"), &programs).expect("the sample reads");
+        let key = dir.path().join("app.pem");
+        settings.github_app = Some(settings::GitHubApp {
+            app_id: 1,
+            installation_id: 2,
+            private_key: key.clone(),
+        });
+        // No project is on GitHub: the key is not asked for.
+        assert_eq!(super::unmade(&settings, &programs, dir.path()), Vec::<String>::new());
+        let project = settings.projects.get_mut("example").expect("the sample's project");
+        project.github = Some(settings::GitHub {
+            repository: "owner/name".to_string(),
+            remote: "origin".to_string(),
+            start_minutes: 5,
+            gh: "gh".to_string(),
+            runners: vec!["github".to_string()],
+        });
+        let said = super::unmade(&settings, &programs, dir.path());
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(
+            said[0].starts_with("github_app.private_key: ") && said[0].contains("app.pem"),
+            "{said:?}"
+        );
+        std::fs::write(&key, "key").unwrap();
+        assert_eq!(super::unmade(&settings, &programs, dir.path()), Vec::<String>::new());
+        // A settings file of the program's that gives it a key to run a command for is the program's fault to say.
+        let profile = account::profile(dir.path());
+        std::fs::create_dir(&profile).unwrap();
+        std::fs::write(profile.join("settings.json"), r#"{"apiKeyHelper": "echo key"}"#).unwrap();
+        let said = super::unmade(&settings, &programs, dir.path());
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(said[0].contains("settings.json"), "{said:?}");
+        let mut files: Vec<String> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        files.sort();
+        assert_eq!(files, ["app.pem", "profile"], "nothing was made in the directory");
+    }
 
     #[test]
     fn what_a_request_that_cannot_be_read_is_told_is_what_the_repositorys_file_of_the_tool_says() {
