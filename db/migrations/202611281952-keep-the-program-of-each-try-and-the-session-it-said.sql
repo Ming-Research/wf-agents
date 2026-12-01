@@ -1,6 +1,5 @@
--- From version 43 of the schema to version 44: each try records the agents' program it ran with, every try kept before
--- having run with `claude`; and the store keeps the session id the program of a try said, in the new table
--- `said_sessions`. The version's one row is replaced last.
+-- Each try records the agents' program it ran with, every try kept before having run with `claude`; and the store keeps
+-- the session id the program of a try said, in the new table `said_sessions`.
 ALTER TABLE ran ADD COLUMN program TEXT NOT NULL DEFAULT 'claude';
 
 -- The agents' program of a try of a round of a run, the round's first being one and the try's first in its round
@@ -16,5 +15,3 @@ CREATE TABLE said_sessions (
     PRIMARY KEY (work, at),
     FOREIGN KEY (work, run) REFERENCES started (work, run)
 );
-
-UPDATE schema_version SET version = 44;

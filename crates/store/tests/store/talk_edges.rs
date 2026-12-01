@@ -1,6 +1,6 @@
-//! The talk between the owner and the architect at its edges: what the table itself refuses, a file of another version of
-//! the schema, what is unanswered against a model that shares no code with the store, the talks read while the engine's
-//! own connection writes, and a file of the version before messages had places, migrated.
+//! The talk between the owner and the architect at its edges: what the table itself refuses, a file that lacks a
+//! migration, what is unanswered against a model that shares no code with the store, the talks read while the engine's
+//! own connection writes, and a file made before messages had places, migrated.
 
 use store::{Fault, ItemNumber, Talks, Unanswered, Who};
 
@@ -71,24 +71,25 @@ fn the_table_of_the_talk_refuses_a_side_that_is_neither_a_repeated_number_or_pla
     assert_eq!(insert(1, 2, "Architect", Some(2)), Ok(1));
 }
 
-// Reference: the store's own rule that a file not at this version of the schema is refused (`Talks::open` says so): a
-// file made at an earlier version is not given talks, and its fault names the version it found. Fails where the talks
-// open on a file of another version, or fail without naming it.
+// Reference: the store's own rule that a file whose migrations are not the program's is refused (`Talks::open` says so):
+// a file that lacks a migration is not given talks, and its fault names it. Fails where the talks open on such a file,
+// or fail without naming it.
 #[test]
-fn the_talks_are_refused_a_file_of_another_version_of_the_schema() {
+fn the_talks_are_refused_a_file_that_lacks_a_migration() {
     let db = Db::new();
     drop(db.open());
     {
         let file = Connection::open(&db.path).expect("the file opens");
-        file.execute("UPDATE schema_version SET version = version - 1", [])
-            .expect("the version is lowered");
+        file.execute(
+            "DELETE FROM migrations WHERE name = (SELECT max(name) FROM migrations)",
+            [],
+        )
+        .expect("the last migration is taken out of the record");
     }
+    let last = store::migration_names().pop().expect("a migration").to_string();
     match Talks::open(&db.path) {
-        Err(Fault::Schema {
-            found: Some(found),
-            expected,
-        }) => assert_eq!(found + 1, expected),
-        other => panic!("a file of an earlier version was taken: {other:?}"),
+        Err(Fault::MigrationsNotDone(lacking)) => assert_eq!(lacking, [last]),
+        other => panic!("a file that lacks a migration was taken: {other:?}"),
     }
 }
 
@@ -235,16 +236,17 @@ fn the_talks_are_read_while_the_store_adds_items_and_keeps_messages() {
     );
 }
 
-// Reference: migration 43 as its file and its step say (db/migrations/202611281510-place-each-message-of-a-talk-in-the-
-// order-of-its-items-work.sql and `tables::place_the_talks_messages`): each message of a file of version 42 is carried
+// Reference: the migration that places each message of a talk, as its file and its step say (db/migrations/202611281510-place-each-message-of-a-talk-in-the-
+// order-of-its-items-work.sql and `tables::place_the_talks_messages`): each message of a file made before it is carried
 // across with its number, its time, its text and who said it as they were, placed after the latest entry of its item's
 // work, a merge outside the engine among them, one after another in the order of the numbers; the follows are carried
-// whole, and the migrated file holds what a new one does. A file of version 41 goes through migration 42 first and is
+// whole, and the migrated file holds what a new one does. A file made before the migration that keeps what merged outside the engine goes through that first and is
 // migrated the same. Fails where a message is lost or changed, is placed among the work's entries or out of the order
 // of its number, or where a follow is lost.
 #[test]
-fn a_file_of_version_41_or_42_is_migrated_with_each_message_placed_after_its_works_latest_entry() {
-    for version in [41, 42] {
+fn a_file_before_the_merges_outside_or_the_places_of_messages_is_migrated_with_each_message_placed_after_its_works_latest_entry()
+ {
+    for minute in ["202611281400", "202611281510"] {
         // The first work's messages are its last entries, so that placed after the rest they stand where they stood.
         let mut first = Driver::new();
         history(&mut first);
@@ -264,31 +266,31 @@ fn a_file_of_version_41_or_42_is_migrated_with_each_message_placed_after_its_wor
             batch: None,
         });
         let mut works = vec![&first.work, &second.work];
-        // Of version 42, a third's message stands before the merge outside the engine that ended it, so that it is
-        // placed after that merge; a file of version 41 keeps no such merge.
+        // Of a file that keeps merges outside the engine, a third's message stands before the merge that ended it, so
+        // that it is placed after that merge; a file made before them keeps none.
         let mut third = Driver::new();
         third.on(talk(Who::Architect, 0, "Was it merged?"));
         third.on(Event::MergedOutside {
             pull: 559,
             why: Some("Done in a session.".to_string()),
         });
-        if version == 42 {
+        if minute == "202611281510" {
             works.push(&third.work);
         }
-        let (old, new) = super::opening::kept_in_flows(version, &works, &[]);
+        let (old, new) = super::opening::kept_in_flows(minute, &works, &[]);
         let store = old.open();
-        assert_eq!(super::opening::versions(&old.path), [store::SCHEMA_VERSION]);
+        assert_eq!(super::opening::done(&old.path), super::opening::all_migrations());
         assert_eq!(
-            super::opening::columns(&old.path),
-            super::opening::columns(&new.path),
-            "the migrated file of version {version} has other tables than a new one"
+            super::opening::shape(&old.path),
+            super::opening::shape(&new.path),
+            "the migrated file made before {minute} has other tables than a new one"
         );
-        assert_eq!(store.load(WorkNumber(1)), Ok(first.work.clone()), "version {version}");
+        assert_eq!(store.load(WorkNumber(1)), Ok(first.work.clone()), "before {minute}");
         let pause = second.work.records.pauses.last().expect("the pause").at;
         let mut placed = second.work.clone();
         placed.talked[0].at = Seq(pause.0 + 1);
-        assert_eq!(store.load(WorkNumber(2)), Ok(placed), "version {version}");
-        if version == 42 {
+        assert_eq!(store.load(WorkNumber(2)), Ok(placed), "before {minute}");
+        if minute == "202611281510" {
             let merged = third.work.records.merged_outside().expect("the merge").at;
             let mut placed = third.work.clone();
             placed.talked[0].at = Seq(merged.0 + 1);
