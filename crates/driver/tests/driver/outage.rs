@@ -4,8 +4,9 @@
 //! work goes on once a check finds it well. The engine's own acts go on meanwhile, and no work is paused for it. An act
 //! that fails for want of the network to its host holds the acts of every work, and only those, until a look at the
 //! host reaches it and the host answers the act that goes first, or that act comes back. A usage limit is its account's
-//! own: it holds the rounds only while its account is in use, and taking another account has the outside checked at
-//! once under it.
+//! own: taking another account has the outside checked at once under it, and then one round goes first, as after any
+//! cause every account has; the limit holds the rounds again only if its own account is taken back. A check is of the
+//! outside as it was when it began.
 
 use std::collections::{BTreeMap, BTreeSet};
 
