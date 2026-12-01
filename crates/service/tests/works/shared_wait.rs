@@ -183,6 +183,7 @@ async fn taking_another_account_while_the_wait_stands_checks_the_outside_at_once
         let account = Message::Account {
             name: "work".to_string(),
             what,
+            kind: (what == store::AccountAct::Added).then_some(store::AccountKind::Token),
             reply,
         };
         trial.service.take(account).expect("the loop takes it");

@@ -1,29 +1,69 @@
 //! The account the agents' program makes its calls under, as the carrier gives it. The owner adds accounts, each a
-//! name and a long-lived token the program makes, kept in the login keychain ([`crate::keychain`]); the account in use
-//! is the engine's own state, handed out with every round, and the program is given the token of the account a call
-//! runs under in a variable of its environment that the program names ([`program::Program::token`]). The program runs
-//! under no credential but the owner's accounts (decision no-default-credential): a round and a keep-warm ping under
-//! the account in use, a fork under its session's account or the one in use, a look under each account added, and the
-//! check of a token under that token, before it is kept. With no account in use, a round, a ping or a fork is given no
-//! token, and nothing of the program's is run.
+//! name and a credential: a long-lived token the program makes, kept in the login keychain ([`crate::keychain`]), or,
+//! for a program whose sign-in has no such token, a login directory the engine makes in the data directory
+//! ([`LOGINS`]), in which the owner signs the program in and which the program renews the sign-in of itself. The
+//! account in use is the engine's own state, handed out with every round, and the program is given the credential of
+//! the account a call runs under: a token in a variable of its environment that the program names
+//! ([`program::Program::token`]), or its directory of settings and sessions in place of the engine's
+//! ([`program::Program::directory`]). The program runs under no credential but the owner's accounts (decision
+//! no-default-credential): a round and a keep-warm ping under the account in use, a fork under its session's account
+//! or the one in use, a look under each account added, and the check of a token under that token, before it is kept.
+//! With no account in use, a round, a ping or a fork is given no credential, and nothing of the program's is run.
 //!
 //! The program's directory of settings and sessions is the engine's, [`PROFILE`] in the data directory, which holds the
-//! program's sessions under every account; the program is given it in a variable of its own, and its settings there
+//! program's sessions under every account; a login directory links its `sessions` to that one, so that a session goes
+//! on under another account. The program is given the directory in a variable of its own, and its settings there
 //! may name no credential and no permission mode, as the program says ([`program::Program::directory_faults`]). What
 //! the service says of an account's usage the program's stream carries, as its reader says ([`program::Said::Usage`]).
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
-use service::{Token, Tokens};
+use program::{LoginWay, Program};
+use service::{Login, Token, Tokens};
 
 /// The program's directory of settings and sessions, in the data directory: the engine keeps it, and makes it where it
 /// is missing (decision the-programs-directory-is-the-engines).
 pub const PROFILE: &str = "profile";
 
+/// The directory in the data directory that holds the login directory of each account whose credential is one, under
+/// the account's name.
+pub const LOGINS: &str = "logins";
+
+/// The name of the directory of a program's sessions, in its own directory.
+const SESSIONS: &str = "sessions";
+
 /// The program's directory of settings and sessions in this data directory.
 pub fn profile(data: &Path) -> PathBuf {
     data.join(PROFILE)
+}
+
+/// What a start of the program is given to run under an account.
+pub enum Credential {
+    /// A token, in a variable of the program's environment, the program's directory being the engine's.
+    Token(Token),
+    /// The account's login directory, as the program's directory.
+    Login(Login),
+}
+
+impl Credential {
+    /// The token the start is given, where the credential is one.
+    pub fn token(&self) -> Option<&Token> {
+        match self {
+            Credential::Token(token) => Some(token),
+            Credential::Login(_) => None,
+        }
+    }
+
+    /// The program's directory of settings and sessions the start runs with: the engine's `profile` under a token, the
+    /// account's login directory under a login.
+    pub fn directory<'a>(&'a self, profile: &'a Path) -> &'a Path {
+        match self {
+            Credential::Token(_) => profile,
+            Credential::Login(login) => login.dir(),
+        }
+    }
 }
 
 /// The token of the account of this name, as what keeps the tokens gives it, off the threads that carry the rounds; or
@@ -39,6 +79,183 @@ pub async fn token_of(tokens: &Arc<dyn Tokens>, account: Option<&str>, none: &st
         Ok(Ok(token)) => Ok(token),
         Ok(Err(why)) => Err(format!("the token of the account {name} could not be read: {why}")),
         Err(e) => Err(format!("the token of the account {name} could not be read: {e}")),
+    }
+}
+
+/// What the account of this name is run under: its login directory, held while the start runs, where it is one with a
+/// login; else its token, as [`token_of`] gives it. Why it cannot be given, in the words of what keeps the credentials
+/// or, with no account named, in the words `none` beside the flows say that none is in use.
+pub async fn credential_of(tokens: &Arc<dyn Tokens>, account: Option<&str>, none: &str) -> Result<Credential, String> {
+    let Some(name) = account else {
+        return Err(none.to_string());
+    };
+    let (kept, named) = (tokens.clone(), name.to_string());
+    let login = tokio::task::spawn_blocking(move || kept.enter_login(&named)).await;
+    match login {
+        Ok(Some(Ok(login))) => return Ok(Credential::Login(login)),
+        Ok(Some(Err(why))) => return Err(format!("the login of the account {name} cannot be run in: {why}")),
+        Ok(None) => {}
+        Err(e) => return Err(format!("the login of the account {name} could not be read: {e}")),
+    }
+    token_of(tokens, account, none).await.map(Credential::Token)
+}
+
+/// The login directories of the accounts whose credential is one, in the data directory: where they are, how the
+/// owner signs in in one, which are run in at the moment, and what is wrong with one.
+pub struct Logins {
+    /// [`LOGINS`] in the data directory.
+    root: PathBuf,
+    /// The program's directory of settings and sessions, the engine's, where every login directory links its sessions.
+    profile: PathBuf,
+    /// How the program is signed in.
+    way: LoginWay,
+    /// The variable that names the program's directory to it.
+    variable: String,
+    /// The agents' program, which says what in a login directory is wrong.
+    program: Arc<dyn Program>,
+    /// How many starts run in the login directory of each account, by its name.
+    running: Arc<Mutex<BTreeMap<String, usize>>>,
+}
+
+/// What a start running in a login directory holds: the count of the account's starts, which it lowers as it ends.
+struct Running {
+    name: String,
+    running: Arc<Mutex<BTreeMap<String, usize>>>,
+}
+
+/// What the counts of the starts in login directories hold, whole whatever panicked while the lock was held: each change
+/// is one step up or down.
+fn counted(running: &Mutex<BTreeMap<String, usize>>) -> std::sync::MutexGuard<'_, BTreeMap<String, usize>> {
+    // default: a poisoned lock is taken as it stands because each change under it is one increment or decrement, so the
+    // counts are whole whatever panicked, as the doc says.
+    running.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let mut running = counted(&self.running);
+        if let Some(count) = running.get_mut(&self.name) {
+            *count -= 1;
+            if *count == 0 {
+                running.remove(&self.name);
+            }
+        }
+    }
+}
+
+impl Logins {
+    /// The login directories of this data directory for the program, `command` being the command it is started by;
+    /// none where the program has no accounts of that kind.
+    pub fn new(data: &Path, program: &Arc<dyn Program>, command: &str) -> Option<Arc<Logins>> {
+        let way = program.logins(command)?;
+        // default: a program that has logins and names no directory variable keeps its sign-in nowhere the engine can
+        // give it, which no program of the engine's does; the variable is then empty and the command says no directory.
+        let variable = program.directory().unwrap_or_default().to_string();
+        Some(Arc::new(Logins {
+            root: data.join(LOGINS),
+            profile: profile(data),
+            way,
+            variable,
+            program: program.clone(),
+            running: Arc::default(),
+        }))
+    }
+
+    /// The login directory of the account of this name.
+    pub fn dir(&self, name: &str) -> PathBuf {
+        self.root.join(name)
+    }
+
+    /// What the owner runs in a terminal to sign in in the login directory of an account, with `{name}` where its name
+    /// goes: the directory is made and the program's variable names it to the program. The directory is written as a
+    /// shell reads it.
+    pub fn command(&self) -> String {
+        let dir = shell_word(&self.root.join("{name}").to_string_lossy());
+        format!("mkdir -p {dir} && {}={dir} {}", self.variable, self.way.command)
+    }
+
+    /// Makes the login directory of the account, and in it the link of its sessions to the engine's, where they are not
+    /// made; what is in it is left as it is. A `sessions` that is a directory of its own is refused: it would hold
+    /// sessions no other account finds.
+    pub fn prepare(&self, name: &str) -> Result<(), String> {
+        let dir = self.dir(name);
+        let sessions = self.profile.join(SESSIONS);
+        std::fs::create_dir_all(&sessions).map_err(|e| format!("{}: {e}", sessions.display()))?;
+        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let link = dir.join(SESSIONS);
+        match std::fs::symlink_metadata(&link) {
+            Ok(found) if found.file_type().is_symlink() => Ok(()),
+            Ok(_) => Err(format!(
+                "{} is a directory of its own, which would hold sessions no other account finds: move it out of the \
+                 login directory",
+                link.display()
+            )),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                std::os::unix::fs::symlink(&sessions, &link).map_err(|e| format!("{}: {e}", link.display()))
+            }
+            Err(e) => Err(format!("{}: {e}", link.display())),
+        }
+    }
+
+    /// Every reason a start cannot run in the login directory of the account, each a sentence: what the program says is
+    /// wrong in it, and that the sign-in is not there.
+    pub fn faults(&self, name: &str) -> Vec<String> {
+        let dir = self.dir(name);
+        let mut faults = self.program.login_faults(&dir);
+        if !dir.join(self.way.file).is_file() {
+            faults.push(format!(
+                "{} holds no sign-in ({}): sign the program in again with the command on the Settings view",
+                dir.display(),
+                self.way.file
+            ));
+        }
+        faults
+    }
+
+    /// The login directory of the account, held while the start runs in it; none where the account has none; why the
+    /// start cannot run in it, where it has one that is wrong.
+    pub fn enter(&self, name: &str) -> Option<Result<Login, String>> {
+        // Held from the look at the directory to the count, so that a removal does not come between.
+        let mut running = counted(&self.running);
+        let dir = self.dir(name);
+        if !dir.is_dir() {
+            return None;
+        }
+        let faults = self.faults(name);
+        if !faults.is_empty() {
+            return Some(Err(faults.join("; ")));
+        }
+        *running.entry(name.to_string()).or_default() += 1;
+        let held = Running {
+            name: name.to_string(),
+            running: self.running.clone(),
+        };
+        Some(Ok(Login::new(dir, Box::new(held))))
+    }
+
+    /// Takes the login directory of the account away, the sessions its link names being left; nothing where it has
+    /// none. Refused while a start runs in it, which would fail for want of it.
+    pub fn remove(&self, name: &str) -> Result<(), String> {
+        let running = counted(&self.running);
+        let dir = self.dir(name);
+        if !dir.exists() {
+            return Ok(());
+        }
+        if running.contains_key(name) {
+            return Err(format!("the login directory of {name} is in use by a round"));
+        }
+        // The link is taken away and not followed: the sessions it names are the engine's.
+        std::fs::remove_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))
+    }
+}
+
+/// A word of a shell that is this text: as it is where it holds only what needs no quoting, else in single quotes.
+fn shell_word(text: &str) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "_./-{}".contains(c);
+    if !text.is_empty() && text.chars().all(plain) {
+        text.to_string()
+    } else {
+        format!("'{}'", text.replace('\'', "'\\''"))
     }
 }
 
@@ -74,6 +291,154 @@ mod tests {
             lacking,
             "the token of the account home could not be read: no token is kept under the name home"
         );
+    }
+
+    /// The login directories of Codex's command line under this data directory.
+    fn logins(data: &Path) -> Arc<Logins> {
+        let program: Arc<dyn Program> = Arc::new(codex::Codex);
+        Logins::new(data, &program, "codex").expect("codex has accounts of a login")
+    }
+
+    /// A login directory of `plan`, made and signed in: it holds the sign-in file the program writes.
+    fn signed_in(logins: &Logins) {
+        logins.prepare("plan").expect("the directory is made");
+        std::fs::write(logins.dir("plan").join("auth.json"), "{}").expect("the sign-in is written");
+    }
+
+    // Microseconds, nothing run: a program that has no accounts of a login has none, and one that has says the command
+    // that signs it in in the directory of an account, the path as a shell reads it. Fails where Claude is given
+    // logins, or the command does not make the directory first, names the program's directory variable, or leaves a
+    // path that holds a space unquoted.
+    #[test]
+    fn only_a_program_with_a_login_has_logins_and_its_command_makes_the_directory_and_names_it_to_the_program() {
+        let data = tempfile::tempdir().unwrap();
+        let claude: Arc<dyn Program> = Arc::new(claude::Claude);
+        assert!(Logins::new(data.path(), &claude, "claude").is_none());
+        let root = data.path().join(LOGINS).display().to_string();
+        assert_eq!(
+            logins(data.path()).command(),
+            format!("mkdir -p {root}/{{name}} && CODEX_HOME={root}/{{name}} codex login")
+        );
+        let spaced = data.path().join("my data");
+        let root = spaced.join(LOGINS).display().to_string();
+        assert_eq!(
+            logins(&spaced).command(),
+            format!("mkdir -p '{root}/{{name}}' && CODEX_HOME='{root}/{{name}}' codex login")
+        );
+    }
+
+    // A few filesystem calls: the directory of an account is made with a link of its sessions to the engine's, which is
+    // made too; what is in it and its mode are left as they are; a `sessions` that is a directory of its own is refused,
+    // since it would hold sessions no other account finds. Fails where the directory is made again over what it holds,
+    // its mode is changed, or sessions are kept apart.
+    #[test]
+    fn the_directory_of_an_account_links_its_sessions_to_the_engines_and_is_made_again_over_what_it_holds() {
+        use std::os::unix::fs::PermissionsExt;
+        let data = tempfile::tempdir().unwrap();
+        let logins = logins(data.path());
+        logins.prepare("plan").expect("made");
+        let dir = logins.dir("plan");
+        let sessions = profile(data.path()).join("sessions");
+        assert!(sessions.is_dir(), "the engine's sessions are made too");
+        assert_eq!(std::fs::read_link(dir.join("sessions")).unwrap(), sessions);
+        std::fs::write(dir.join("auth.json"), "{}").unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o750)).unwrap();
+        logins.prepare("plan").expect("made again");
+        assert_eq!(std::fs::read_to_string(dir.join("auth.json")).unwrap(), "{}");
+        assert_eq!(std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o750);
+        assert_eq!(std::fs::read_link(dir.join("sessions")).unwrap(), sessions);
+        std::fs::remove_file(dir.join("sessions")).unwrap();
+        std::fs::create_dir(dir.join("sessions")).unwrap();
+        let refused = logins.prepare("plan").expect_err("a sessions of its own");
+        assert!(refused.contains("is a directory of its own"), "{refused}");
+    }
+
+    // A few filesystem calls: a directory with no sign-in is refused with the file it lacks, one holding a guide the
+    // program would read is refused naming it, and one with the sign-in and nothing else is not. Fails where a missing
+    // sign-in or a guide is let through.
+    #[test]
+    fn a_directory_with_no_sign_in_or_a_guide_is_refused_and_one_with_only_the_sign_in_is_not() {
+        let data = tempfile::tempdir().unwrap();
+        let logins = logins(data.path());
+        logins.prepare("plan").unwrap();
+        assert!(logins.enter("other").is_none(), "no directory is none");
+        let lacking = logins
+            .enter("plan")
+            .expect("a directory")
+            .expect_err("no sign-in in it");
+        assert!(lacking.contains("holds no sign-in (auth.json)"), "{lacking}");
+        signed_in(&logins);
+        assert!(logins.faults("plan").is_empty());
+        std::fs::write(logins.dir("plan").join("AGENTS.md"), "x").unwrap();
+        let guide = logins.enter("plan").expect("a directory").expect_err("a guide");
+        assert!(guide.contains("AGENTS.md"), "{guide}");
+        assert!(!guide.contains("no sign-in"), "{guide}");
+    }
+
+    // A few filesystem calls: the directory of an account is taken away only while no start runs in it, said as in use
+    // by a round, and then with its sign-in and the link of its sessions, not the sessions the link names. Fails where a
+    // start's directory is taken away under it, or the sessions go with the account.
+    #[test]
+    fn the_directory_of_an_account_is_taken_away_when_no_start_runs_in_it_and_its_sessions_stay() {
+        let data = tempfile::tempdir().unwrap();
+        let logins = logins(data.path());
+        assert_eq!(logins.remove("plan"), Ok(()), "none is nothing to take away");
+        signed_in(&logins);
+        let sessions = profile(data.path()).join("sessions");
+        std::fs::write(sessions.join("one.jsonl"), "kept").unwrap();
+        let held = logins.enter("plan").expect("a directory").expect("a login");
+        assert_eq!(held.dir(), logins.dir("plan"));
+        let second = logins.enter("plan").expect("a directory").expect("a login");
+        assert_eq!(
+            logins.remove("plan"),
+            Err("the login directory of plan is in use by a round".to_string())
+        );
+        assert!(
+            logins.dir("plan").join("auth.json").exists(),
+            "the sign-in is still there"
+        );
+        drop(held);
+        assert!(logins.remove("plan").is_err(), "one start still runs");
+        drop(second);
+        assert_eq!(logins.remove("plan"), Ok(()));
+        assert!(!logins.dir("plan").exists());
+        assert_eq!(std::fs::read_to_string(sessions.join("one.jsonl")).unwrap(), "kept");
+    }
+
+    // A thread of the runtime's blocking pool: the credential of an account whose directory is made is its login, held
+    // and run in its directory, and that of one with none is its token; with none named, the words say so. Fails where a
+    // login account is run under a token or the reverse.
+    #[tokio::test]
+    async fn an_account_with_a_login_directory_is_run_under_it_and_one_without_under_its_token() {
+        let data = tempfile::tempdir().unwrap();
+        let logins = logins(data.path());
+        signed_in(&logins);
+        let keychain =
+            crate::keychain::Keychain::new(Path::new("/nowhere/security"), &uuid::Uuid::nil(), String::new(), None)
+                .with_logins(Some(logins.clone()));
+        let tokens: Arc<dyn Tokens> = Arc::new(keychain);
+        let under = credential_of(&tokens, Some("plan"), NONE).await.expect("a login");
+        assert!(under.token().is_none());
+        let profile_dir = profile(data.path());
+        assert_eq!(under.directory(&profile_dir), logins.dir("plan"));
+        assert!(logins.remove("plan").is_err(), "held while the credential is");
+        drop(under);
+        assert_eq!(logins.remove("plan"), Ok(()));
+        let lacking = credential_of(&tokens, Some("plan"), NONE)
+            .await
+            .err()
+            .expect("no login now");
+        assert!(
+            lacking.starts_with("the token of the account plan could not be read: "),
+            "{lacking}"
+        );
+        assert_eq!(credential_of(&tokens, None, NONE).await.err(), Some(NONE.to_string()));
+        let kept = service::KeptTokens::new();
+        kept.keep("key", &Token::new("sk-proj-secret".to_string())).unwrap();
+        let tokens: Arc<dyn Tokens> = Arc::new(kept);
+        let key = credential_of(&tokens, Some("key"), NONE).await.expect("a token");
+        assert_eq!(key.token().map(Token::secret), Some("sk-proj-secret"));
+        assert_eq!(key.directory(&profile_dir), profile_dir);
     }
 
     // Microseconds, nothing run: the only reading of the service's word on an account's usage.

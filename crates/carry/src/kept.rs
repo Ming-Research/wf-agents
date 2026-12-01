@@ -348,10 +348,7 @@ fn back(program: &dyn Program, printed: &[u8], words: &ProgramWords) -> Back {
         Ok(Shown::Returned {
             text,
             structured,
-            turns,
-            duration_ms,
-            models,
-            written,
+            printed,
         }) => {
             let structured = match structured.map(|value| serde_json::to_string_pretty(&value)).transpose() {
                 Ok(structured) => structured,
@@ -360,10 +357,7 @@ fn back(program: &dyn Program, printed: &[u8], words: &ProgramWords) -> Back {
             Back::Returned(Returned {
                 text,
                 structured,
-                turns,
-                duration_ms,
-                models,
-                cache_creation_input_tokens: written,
+                printed,
             })
         }
     }
@@ -506,6 +500,13 @@ mod tests {
         told(dir.path(), WorkNumber(3), RunId(7), 2, &program(), &programs()).unwrap()
     }
 
+    /// What a program printed under these keys, as a try gives it.
+    fn printed(keys: &[(&str, serde_json::Value)]) -> Vec<(String, serde_json::Value)> {
+        keys.iter()
+            .map(|(key, value)| (key.to_string(), value.clone()))
+            .collect()
+    }
+
     /// What came back of [`RESULT`]: its structured return pretty-printed, its closing words, which are the same,
     /// left out, and none of the ids beside them.
     fn greeted() -> Back {
@@ -513,10 +514,12 @@ mod tests {
         Back::Returned(Returned {
             text: None,
             structured: Some(serde_json::to_string_pretty(&structured).unwrap()),
-            turns: Some(2),
-            duration_ms: Some(1781),
-            models: vec!["claude-haiku-5-5".to_string()],
-            cache_creation_input_tokens: Some(4839),
+            printed: printed(&[
+                ("num_turns", 2.into()),
+                ("duration_ms", 1781.into()),
+                ("modelUsage", "claude-haiku-5-5".into()),
+                ("cache_creation_input_tokens", 4839.into()),
+            ]),
         })
     }
 
@@ -566,10 +569,12 @@ mod tests {
         let streamed = Back::Returned(Returned {
             text: None,
             structured: Some(serde_json::to_string_pretty(&structured).unwrap()),
-            turns: Some(3),
-            duration_ms: Some(2658),
-            models: vec!["claude-haiku-5-5".to_string()],
-            cache_creation_input_tokens: Some(9090),
+            printed: printed(&[
+                ("num_turns", 3.into()),
+                ("duration_ms", 2658.into()),
+                ("modelUsage", "claude-haiku-5-5".into()),
+                ("cache_creation_input_tokens", 9090.into()),
+            ]),
         });
         assert_eq!(
             told_at(&dir).tries,
@@ -761,7 +766,7 @@ mod tests {
         keep(&base, 3, "third", Some(RESULT));
         let second = Back::Returned(Returned {
             text: Some("Done.".to_string()),
-            turns: Some(1),
+            printed: printed(&[("num_turns", 1.into())]),
             ..Returned::default()
         });
         assert_eq!(

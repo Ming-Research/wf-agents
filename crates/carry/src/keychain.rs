@@ -1,16 +1,21 @@
 //! The login keychain of macOS, where the tokens of the accounts the agents' program may run under are kept, each a
 //! generic password under a service of the installation's own and an account that is the account's name (decision
-//! an-account-is-a-name-and-a-token-in-the-keychain). It is reached through `/usr/bin/security`, which an item made by
+//! an-account-is-a-name-and-a-token-or-a-login). It is reached through `/usr/bin/security`, which an item made by
 //! it trusts, and not through the Security framework from the engine, whose binary changes with every install. A token
 //! is given to the program on its standard input, never in its arguments, and read from its standard output; what the
-//! program says is passed on only with any token taken out of it. A token is kept nowhere else.
+//! program says is passed on only with any token taken out of it. A token is kept nowhere else. The accounts of a
+//! program whose sign-in is a file, the program's own, are not here: each is a login directory ([`crate::account::Logins`]),
+//! and it is let go of with the account through the same [`Tokens`].
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use service::{Token, Tokens};
+use service::{Login, Token, Tokens};
+
+use crate::account::Logins;
 
 /// The program that keeps the items of the login keychain.
 pub const SECURITY: &str = "/usr/bin/security";
@@ -32,6 +37,11 @@ pub struct Keychain {
     adding: String,
     /// How long a token lasts from when it is added, in milliseconds, as the program says; none where it has no end.
     life_ms: Option<u64>,
+    /// The login directories of the accounts the program is signed in in, where it has accounts of that kind; they are
+    /// let go of with the account, as a token is.
+    logins: Option<Arc<Logins>>,
+    /// Whether the program says the usage of an account.
+    usage_reported: bool,
 }
 
 impl Keychain {
@@ -43,7 +53,26 @@ impl Keychain {
             service: format!("wf-agents.{installation}"),
             adding,
             life_ms,
+            logins: None,
+            usage_reported: true,
         }
+    }
+
+    /// This keychain, the accounts also being the login directories these keep.
+    pub fn with_logins(mut self, logins: Option<Arc<Logins>>) -> Keychain {
+        self.logins = logins;
+        self
+    }
+
+    /// This keychain, the program saying nothing of the usage of an account.
+    pub fn without_usage(mut self) -> Keychain {
+        self.usage_reported = false;
+        self
+    }
+
+    /// Whether the account of this name is a login directory's.
+    fn is_login(&self, name: &str) -> bool {
+        self.logins.as_ref().is_some_and(|logins| logins.dir(name).exists())
     }
 
     /// The program run with these arguments, given this on its standard input, as it ended; or why it could not be
@@ -163,6 +192,13 @@ impl Tokens for Keychain {
                     .to_string(),
             );
         }
+        if let Some(logins) = self.logins.as_ref().filter(|logins| logins.dir(name).exists()) {
+            return Err(format!(
+                "{} is a login directory the engine made for an account of this name, which holds no token: add the \
+                 account as a login, or take the directory away to add a token under the name",
+                logins.dir(name).display()
+            ));
+        }
         // The token on the program's standard input, so that no list of processes shows it; an item kept under the name
         // before is changed to it.
         let line = format!(
@@ -196,6 +232,11 @@ impl Tokens for Keychain {
     }
 
     fn let_go(&self, name: &str) -> Result<(), String> {
+        // An account of a login directory has no item in the keychain: its directory is what is let go of, which is
+        // refused while a round runs in it.
+        if let (true, Some(logins)) = (self.is_login(name), &self.logins) {
+            return logins.remove(name);
+        }
         let output = self.run(&["delete-generic-password", "-s", &self.service, "-a", name], None)?;
         match output.status.code() {
             Some(0) | Some(NOT_FOUND) => Ok(()),
@@ -218,6 +259,27 @@ impl Tokens for Keychain {
 
     fn life_ms(&self) -> Option<u64> {
         self.life_ms
+    }
+
+    fn login_command(&self) -> Option<String> {
+        self.logins.as_ref().map(|logins| logins.command())
+    }
+
+    fn prepare_login(&self, name: &str) -> Result<(), String> {
+        match &self.logins {
+            Some(logins) => logins.prepare(name),
+            None => Err(format!(
+                "the agents' program has no login accounts, so {name} cannot be one"
+            )),
+        }
+    }
+
+    fn enter_login(&self, name: &str) -> Option<Result<Login, String>> {
+        self.logins.as_ref()?.enter(name)
+    }
+
+    fn usage_reported(&self) -> bool {
+        self.usage_reported
     }
 }
 
@@ -448,5 +510,36 @@ esac
         let refused = keychain.let_go("empty").unwrap_err();
         assert!(refused.contains("User interaction is not allowed"), "{refused}");
         assert!(dir.path().join("item-empty").exists(), "the item is still kept");
+    }
+
+    // Each takes a few milliseconds: a shell script that is not run. An account of a login directory has no item in the
+    // keychain: it is made and let go of through its directory, the keychain never asked, and no token is kept under
+    // the name of a directory made; a keychain without logins has none of it. Fails where the keychain is asked for an
+    // account that holds none, or a directory stays after its account is let go of.
+    #[test]
+    fn an_account_of_a_login_directory_is_made_and_let_go_of_by_its_directory_and_keeps_no_token() {
+        let (dir, data) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let codex: std::sync::Arc<dyn program::Program> = std::sync::Arc::new(codex::Codex);
+        let logins = Logins::new(data.path(), &codex, "codex").expect("codex has logins");
+        let keychain = Keychain::new(&stand_in(dir.path()), &uuid::Uuid::nil(), "make".into(), None)
+            .with_logins(Some(logins.clone()))
+            .without_usage();
+        assert_eq!(keychain.login_command(), Some(logins.command()));
+        assert!(!keychain.usage_reported());
+        keychain.prepare_login("plan").expect("its directory is made");
+        assert!(logins.dir("plan").is_dir());
+        let refused = keychain.keep("plan", &Token::new("sk-proj-1".to_string())).unwrap_err();
+        assert!(refused.contains("holds no token"), "{refused}");
+        assert!(!refused.contains("sk-proj"), "{refused}");
+        std::fs::write(logins.dir("plan").join("auth.json"), "{}").unwrap();
+        assert!(keychain.enter_login("plan").is_some_and(|entered| entered.is_ok()));
+        keychain.let_go("plan").expect("let go of");
+        assert!(!logins.dir("plan").exists());
+        assert_eq!(read(dir.path(), "args"), "", "the keychain was not asked");
+        let plain = Keychain::new(&stand_in(dir.path()), &uuid::Uuid::nil(), "make".into(), None);
+        assert_eq!(plain.login_command(), None);
+        assert!(plain.usage_reported());
+        assert!(plain.enter_login("plan").is_none());
+        assert!(plain.prepare_login("plan").is_err());
     }
 }

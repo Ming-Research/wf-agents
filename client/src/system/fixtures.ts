@@ -451,6 +451,7 @@ export function fixtureAccounts(): AccountsPage {
   ) => ({
     name,
     added: now - addedDaysAgo * day,
+    login: false,
     lasts: now - addedDaysAgo * day + 365 * day,
     limit,
     usage,
@@ -483,6 +484,8 @@ export function fixtureAccounts(): AccountsPage {
     movingOn: false,
     moves: [],
     adding: 'Run `claude setup-token` while the browser is signed in to that account, and paste the token it prints.',
+    login: null,
+    usageReported: true,
     closed: null,
   };
 }

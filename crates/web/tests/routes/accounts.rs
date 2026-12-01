@@ -36,7 +36,8 @@ fn week(utilization: f64, allowed: bool) -> Said {
 /// The outside of these tests: every check under an account finds it well, and says a third of its week used; and a
 /// token is refused by the service, at its usage limit, saying its week used up, or not checked for want of the
 /// network, as its text says, else taken, saying a tenth of its week used; at the limit, one whose text says `silent`
-/// names no window. A refusal's words hold no token, as the
+/// names no window. A login is refused, at its usage limit, or taken as its account's name says `refused` or `limited`,
+/// and says no usage, as a program does that reports none. A refusal's words hold no token, as the
 /// check gives them. It counts the checks taken under an account, each of which would spend a short request.
 #[derive(Default)]
 struct ByToken {
@@ -60,6 +61,25 @@ impl Outside for ByToken {
                 .into(),
             }
         })
+    }
+
+    fn check_login(&self, account: String) -> Pin<Box<dyn Future<Output = Heard> + Send + '_>> {
+        let found = if account.contains("refused") {
+            Found::Down {
+                failure: Failure::CannotRun,
+                why: "the login of the account cannot be run in: no sign-in (auth.json)".to_string(),
+                resets: None,
+            }
+        } else if account.contains("limited") {
+            Found::Down {
+                failure: Failure::UsageLimit,
+                why: "You've hit your usage limit".to_string(),
+                resets: Some(work::Time(START + 3_600_000)),
+            }
+        } else {
+            Found::Well
+        };
+        Box::pin(async move { Heard { found, usage: None } })
     }
 
     fn check_token(&self, token: Token) -> Pin<Box<dyn Future<Output = Heard> + Send + '_>> {
@@ -174,7 +194,9 @@ fn nothing() -> Value {
 // a body that cannot be read is refused in words that hold nothing of it. No answer holds a token.
 #[tokio::test(start_paused = true)]
 async fn an_account_is_added_once_its_token_is_checked_and_no_answer_holds_a_token() {
-    let tokens = Arc::new(KeptTokens::new());
+    let tokens = Arc::new(KeptTokens::new().with_adding(
+        "Run `claude setup-token` while the browser is signed in to that account, and paste the token it prints.",
+    ));
     let (router, _dir) = serving(tokens.clone());
     let mut answers: Vec<String> = Vec::new();
     let page = get_json(&router, PATH).await;
@@ -186,6 +208,8 @@ async fn an_account_is_added_once_its_token_is_checked_and_no_answer_holds_a_tok
         "Run `claude setup-token` while the browser is signed in to that account, and paste the token it prints."
     );
     assert_eq!(page["closed"], Value::Null);
+    assert_eq!(page["login"], Value::Null, "the program has no accounts of a login");
+    assert_eq!(page["usageReported"], true);
     let (status, said) = post(&router, PATH, &add("home", "sk-ant-oat01-refused")).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     let error = said["error"].as_str().expect("why").to_string();
@@ -253,6 +277,78 @@ async fn an_account_is_added_once_its_token_is_checked_and_no_answer_holds_a_tok
     for answer in &answers {
         assert!(!answer.contains("sk-ant"), "an answer holds a token: {answer}");
     }
+}
+
+// An account of a login directory is added once the check under its directory passes, with no token kept: a sign-in
+// the program cannot run in is refused with its words and records nothing, one at its usage limit is added saying its
+// reset, one well is added; it is listed as a login, lasting until no time since the program renews it, beside a token's
+// account that lasts a year; the page gives the command that signs the program in and says that the program reports
+// no usage; and the account can be taken and removed as any. Fails where a login is given a token's end, or is
+// listed as a token, or is added though its check fails.
+#[tokio::test(start_paused = true)]
+async fn an_account_of_a_login_is_added_once_its_directory_is_checked_and_listed_without_an_end() {
+    let command = "mkdir -p /data/logins/{name} && CODEX_HOME=/data/logins/{name} codex login";
+    let tokens = Arc::new(KeptTokens::new().with_login(command).without_usage());
+    let (router, _dir) = serving(tokens.clone());
+    let page = get_json(&router, PATH).await;
+    assert_eq!(page["login"], command);
+    assert_eq!(page["usageReported"], false);
+    let login = |name: &str| json!({ "kind": "addLogin", "name": name });
+    let (status, said) = post(&router, PATH, &login("refused")).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        said["error"],
+        "No account was added: the login was refused: the login of the account cannot be run in: no sign-in \
+         (auth.json)"
+    );
+    assert_eq!(
+        names(&get_json(&router, PATH).await),
+        Vec::<String>::new(),
+        "nothing was recorded"
+    );
+    assert_eq!(post(&router, PATH, &login("plan")).await, (StatusCode::OK, nothing()));
+    let (status, said) = post(&router, PATH, &login("limited")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        said,
+        json!({ "atLimit": true, "resets": START + 3_600_000, "notLetGo": null })
+    );
+    assert_eq!(
+        post(&router, PATH, &add("key", "sk-ant-oat01-good")).await,
+        (StatusCode::OK, nothing())
+    );
+    let (status, said) = post(&router, PATH, &login("plan")).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(
+        said["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("account named plan is added already")),
+        "{said}"
+    );
+    let page = get_json(&router, PATH).await;
+    assert_eq!(names(&page), ["plan", "limited", "key"]);
+    let kinds: Vec<(Value, Value)> = (page["accounts"].as_array().expect("the accounts"))
+        .iter()
+        .map(|a| (a["login"].clone(), a["lasts"].clone()))
+        .collect();
+    assert_eq!(
+        kinds[0],
+        (json!(true), Value::Null),
+        "a login has no end the engine knows"
+    );
+    assert_eq!(kinds[1], (json!(true), Value::Null));
+    assert_eq!(kinds[2].0, json!(false));
+    assert!(kinds[2].1.is_u64(), "a token lasts a year");
+    assert_eq!(tokens.names(), ["key"], "no token was kept for a login");
+    assert_eq!(
+        post(&router, PATH, &act("take", "plan")).await,
+        (StatusCode::OK, nothing())
+    );
+    assert_eq!(
+        post(&router, PATH, &act("remove", "limited")).await,
+        (StatusCode::OK, nothing())
+    );
+    assert_eq!(names(&get_json(&router, PATH).await), ["plan", "key"]);
 }
 
 // A token that has no end, as an API key has none, is listed with no time it lasts until, never one made up from a
@@ -465,6 +561,7 @@ async fn the_page_lists_the_latest_five_moves_of_the_engine_newest_first_each_wi
     let record = |name: &str, what, taker, left_resets: Option<u64>, at: u64| AccountRecord {
         name: name.to_string(),
         what,
+        kind: (what == AccountAct::Added).then_some(store::AccountKind::Token),
         at: work::Time(START + at),
         taker,
         left_resets: left_resets.map(|t| work::Time(START + t)),

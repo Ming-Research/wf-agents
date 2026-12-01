@@ -61,13 +61,29 @@ pub fn shown(printed: &[u8]) -> Result<Shown, String> {
     // simply not the same, so it is kept.
     let same = |text: &String| serde_json::from_str::<Value>(text).ok() == structured;
     let text = printed.result.filter(|text| structured.is_none() || !same(text));
+    let models: Vec<String> = printed.model_usage.into_keys().collect();
+    let keys = [
+        ("num_turns", printed.num_turns.map(Value::from)),
+        ("duration_ms", printed.duration_ms.map(Value::from)),
+        (
+            "modelUsage",
+            (!models.is_empty()).then(|| Value::from(models.join(", "))),
+        ),
+        (
+            "cache_creation_input_tokens",
+            printed
+                .usage
+                .and_then(|usage| usage.cache_creation_input_tokens)
+                .map(Value::from),
+        ),
+    ];
     Ok(Shown::Returned {
         text,
         structured,
-        turns: printed.num_turns,
-        duration_ms: printed.duration_ms,
-        models: printed.model_usage.into_keys().collect(),
-        written: printed.usage.and_then(|usage| usage.cache_creation_input_tokens),
+        printed: keys
+            .into_iter()
+            .filter_map(|(key, value)| Some((key.to_string(), value?)))
+            .collect(),
     })
 }
 
@@ -129,5 +145,32 @@ mod tests {
         assert_eq!(ending(br#"{"type":"result","is_error":false}"#), Ending::Result);
         assert_eq!(ending(br#"{"type":"system","subtype":"task_summary"}"#), Ending::After);
         assert_eq!(ending(br#"{"type":"assistant","message":{}}"#), Ending::Other);
+    }
+
+    // The result of a turn is shown by the keys the program prints it under: the turns, the time, the models, and what
+    // was written to the cache, each only where the result says it. Fails where a key is named otherwise or one the
+    // result does not hold is shown.
+    #[test]
+    fn a_result_is_shown_by_the_keys_the_program_printed_and_a_missing_one_is_not_shown() {
+        let result = br#"{"type":"result","is_error":false,"num_turns":3,"duration_ms":1500,"modelUsage":{"claude-opus-5-5":{},"claude-haiku-5-5":{}},"usage":{"cache_creation_input_tokens":9090}}"#;
+        let Ok(Shown::Returned { printed, .. }) = shown(result) else {
+            panic!("a result is shown");
+        };
+        assert_eq!(
+            printed,
+            vec![
+                ("num_turns".to_string(), Value::from(3)),
+                ("duration_ms".to_string(), Value::from(1500)),
+                (
+                    "modelUsage".to_string(),
+                    Value::from("claude-haiku-5-5, claude-opus-5-5")
+                ),
+                ("cache_creation_input_tokens".to_string(), Value::from(9090)),
+            ]
+        );
+        let Ok(Shown::Returned { printed, .. }) = shown(br#"{"type":"result","is_error":false,"num_turns":1}"#) else {
+            panic!("a result is shown");
+        };
+        assert_eq!(printed, vec![("num_turns".to_string(), Value::from(1))]);
     }
 }

@@ -201,18 +201,20 @@ pub const KEPT: [&str; 7] = ["PATH", "HOME", "USER", "LANG", "TMPDIR", "TERM", "
 
 /// The environment a start of the program is given, in place of the engine's own: of the engine's variables, those
 /// [`KEPT`], every `LC_*`, and those the settings name; then the program's own ([`Program::variables`]); the variables
-/// the project's declaration names, `declared`; the program's directory of settings and sessions, the engine's
-/// `profile`, where the program reads one; the token of the account the start runs under, which is given nowhere else;
-/// and last, the variables every agent's program has beside the flows, `refused` (`agents/refused.toml`), which nothing
-/// before it can change. Every start of every program is given its environment here, so that each has them.
+/// the project's declaration names, `declared`; the program's directory of settings and sessions, `directory`, where
+/// the program reads one: the engine's `profile`, or, for an account of a login directory, that directory, in which
+/// the program reads its sign-in itself; the token of the account the start runs under, where its credential is one,
+/// which is given nowhere else; and last, the variables every agent's program has beside the flows, `refused`
+/// (`agents/refused.toml`), which nothing before it can change. Every start of every program is given its environment
+/// here, so that each has them.
 pub fn environment(
     agents: &Agents,
     program: &dyn Program,
-    profile: &Path,
     engine: impl IntoIterator<Item = (String, String)>,
     declared: &BTreeMap<String, String>,
     refused: &BTreeMap<String, String>,
-    token: &Token,
+    directory: &Path,
+    token: Option<&Token>,
 ) -> Vec<(String, String)> {
     let kept =
         |name: &str| KEPT.contains(&name) || name.starts_with("LC_") || agents.env.iter().any(|named| named == name);
@@ -221,9 +223,11 @@ pub fn environment(
     env.extend(program.variables());
     env.extend(declared.iter().map(|(name, value)| (name.clone(), value.clone())));
     if let Some(variable) = program.directory() {
-        env.push((variable.to_string(), profile.to_string_lossy().into_owned()));
+        env.push((variable.to_string(), directory.to_string_lossy().into_owned()));
     }
-    env.push((program.token().to_string(), token.secret().to_string()));
+    if let Some(token) = token {
+        env.push((program.token().to_string(), token.secret().to_string()));
+    }
     env.extend(refused.iter().map(|(name, value)| (name.clone(), value.clone())));
     env
 }
@@ -242,7 +246,16 @@ pub fn environment_faults(
     programs: &[Arc<dyn Program>],
 ) -> Vec<String> {
     let at = format!("{} [environment]", flow::agents::DECLARATION);
-    let own: Vec<(String, String)> = programs.iter().flat_map(|program| program.variables()).collect();
+    // The variables the engine gives every start of a program: its own, the one that names its directory and the one
+    // that gives it a token, which `owns` of the program may forget.
+    let own: Vec<(String, String)> = (programs.iter())
+        .flat_map(|program| {
+            let mut given = program.variables();
+            given.extend(program.directory().map(|name| (name.to_string(), String::new())));
+            given.push((program.token().to_string(), String::new()));
+            given
+        })
+        .collect();
     let mut faults = Vec::new();
     for (name, value) in declared {
         if value.contains('\0') {
@@ -418,12 +431,13 @@ pub struct Stream {
     usage: Option<Said>,
     /// How many lines said anything of the usage.
     usages: usize,
-    /// What the tokens of each model cost, by the model's name as prices know it ([`Program::model_of`]): as the
+    /// What the tokens of each model cost, by the program's name and the model's name as prices know it
+    /// ([`Program::model_of`]): as the
     /// program's earlier reports of the work's calls on it tell them ([`driver::prices::learned_all`]), or, for a
     /// program that reports no cost, as the installation's settings give them. A call of one of them that the program
     /// reports no cost of is priced at them ([`Stream::cost`]). A call of a model not here has a cost that is not known
     /// ([`Stream::unpriced`]).
-    pub learned: BTreeMap<String, driver::prices::Prices>,
+    pub learned: BTreeMap<driver::prices::Priced, driver::prices::Prices>,
     /// Why the program is to be stopped, as a line of its stream said, with what the line said: the round is failed as
     /// of that kind of cause ([`program::Said::Stop`]).
     stopped: Option<(decide::run::Failure, String)>,
@@ -639,7 +653,11 @@ impl Stream {
     /// What the call cost at its model's prices as the program's earlier reports tell them, or the settings give them;
     /// none where they do not price its model, or it has none.
     fn price(&self, call: &program::Call) -> Option<u64> {
-        let prices = self.learned.get(self.program.model_of(&call.model))?;
+        let priced = (
+            self.program.name().to_string(),
+            self.program.model_of(&call.model).to_string(),
+        );
+        let prices = self.learned.get(&priced)?;
         cost::at(prices, &cost::Tokens::from(call.tokens), self.program.price_shape())
     }
 
@@ -744,7 +762,11 @@ impl Stream {
 
 /// What a whole stream says the round took, as [`Stream::what_it_took`] does, a call the program reported no cost of
 /// priced at what the program's earlier reports tell of its model ([`Stream::learned`]).
-pub fn took(program: &Arc<dyn Program>, stream: &[u8], learned: BTreeMap<String, driver::prices::Prices>) -> Spent {
+pub fn took(
+    program: &Arc<dyn Program>,
+    stream: &[u8],
+    learned: BTreeMap<driver::prices::Priced, driver::prices::Prices>,
+) -> Spent {
     let mut read = Stream {
         learned,
         ..Stream::of(program)
@@ -843,7 +865,7 @@ mod tests {
         refused: &BTreeMap<String, String>,
         token: &Token,
     ) -> Vec<(String, String)> {
-        super::environment(agents, &Claude, profile, engine, declared, refused, token)
+        super::environment(agents, &Claude, engine, declared, refused, profile, Some(token))
     }
 
     /// What is wrong with a declaration's variables for Claude's command line, as [`super::environment_faults`] says.
@@ -1548,9 +1570,9 @@ mod tests {
 
     /// What the program's earlier reports of a work's calls on the model tell of its prices: a token sent fresh and one
     /// read from the cache, in millionths of a dollar.
-    fn learned(model: &str, input: f64, read: f64) -> BTreeMap<String, driver::prices::Prices> {
+    fn learned(model: &str, input: f64, read: f64) -> BTreeMap<driver::prices::Priced, driver::prices::Prices> {
         [(
-            model.to_string(),
+            ("claude".to_string(), model.to_string()),
             driver::prices::Prices {
                 input,
                 read,
@@ -1561,7 +1583,7 @@ mod tests {
     }
 
     /// What the reports tell of Haiku 5.5, whose calls the real stream holds: what its program's own count makes them.
-    fn haiku() -> BTreeMap<String, driver::prices::Prices> {
+    fn haiku() -> BTreeMap<driver::prices::Priced, driver::prices::Prices> {
         learned("claude-haiku-5-5", 0.1, 0.01)
     }
 
@@ -2111,6 +2133,47 @@ mod tests {
             given.iter().filter(|(_, v)| v.contains("sk-ant")).count(),
             1,
             "the token given once"
+        );
+    }
+
+    // A start under an account of a login runs in the account's own directory and is given no token variable, whose
+    // sign-in the program reads there itself; one under a token runs in the engine's directory, given the token. Fails
+    // where a login's start is given the engine's directory or a token variable. Microseconds.
+    #[test]
+    fn a_start_under_a_login_is_given_the_accounts_directory_and_no_token_and_one_under_a_token_both() {
+        let engine = || [("PATH", "/bin")].map(|(n, v)| (n.to_string(), v.to_string()));
+        let none = BTreeMap::new();
+        let login = super::environment(
+            &agents(),
+            &codex::Codex,
+            engine(),
+            &none,
+            &none,
+            Path::new("/data/logins/plan"),
+            None,
+        );
+        assert!(
+            login.contains(&("CODEX_HOME".to_string(), "/data/logins/plan".to_string())),
+            "{login:?}"
+        );
+        assert!(!login.iter().any(|(n, _)| n == "CODEX_API_KEY"), "{login:?}");
+        let token = Token::new("sk-proj-secret".to_string());
+        let key = super::environment(
+            &agents(),
+            &codex::Codex,
+            engine(),
+            &none,
+            &none,
+            Path::new("/data/profile"),
+            Some(&token),
+        );
+        assert!(
+            key.contains(&("CODEX_HOME".to_string(), "/data/profile".to_string())),
+            "{key:?}"
+        );
+        assert!(
+            key.contains(&("CODEX_API_KEY".to_string(), "sk-proj-secret".to_string())),
+            "{key:?}"
         );
     }
 

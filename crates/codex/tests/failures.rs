@@ -4,7 +4,9 @@
 //! The reference is Codex's own source at the version the crate runs, `rust-v0.172.0` of `openai/codex`:
 //! `codex-rs/protocol/src/error.rs` gives the words each error is printed in (its `#[error(...)]` attributes), which
 //! `codex exec --json` prints as the message of its `error` and `turn.failed` lines, as t6's runs show; and
-//! `to_codex_protocol_error` in the same file gives the class Codex itself puts each error in.
+//! `to_codex_protocol_error` in the same file gives the class Codex itself puts each error in. The words of a sign-in
+//! that cannot be renewed are those of `codex-rs/login/src/auth/manager.rs` at the same version
+//! (`REFRESH_TOKEN_EXPIRED_MESSAGE` and the others of its kind).
 
 #[macro_use]
 extern crate test_support;
@@ -68,4 +70,27 @@ fn the_words_codex_prints_for_a_spent_quota_an_overload_and_a_full_window_tell_t
     ] {
         assert_eq!(kind_of(message), Some(kind), "{message}");
     }
+}
+
+// A login whose sign-in the program cannot renew fails a turn in one of five sets of words, by why its refresh token
+// is no more: expired, used already, revoked, none known, or of an account the file no longer holds. Each is a command
+// line that cannot run: the owner signs in again, and every work waits on that once, as for a key the service
+// refuses. A renewal that failed for the service's own reason is no fault of the sign-in. Fails where one of the five
+// tells no kind, or another kind, so that each work's round is paused on its own.
+#[test]
+fn the_words_of_a_sign_in_the_program_cannot_renew_tell_a_command_line_that_cannot_run() {
+    for message in [
+        "Your access token could not be refreshed because your refresh token has expired. Please log out and sign in \
+         again.",
+        "Your access token could not be refreshed because your refresh token was already used. Please log out and \
+         sign in again.",
+        "Your access token could not be refreshed because your refresh token was revoked. Please log out and sign in \
+         again.",
+        "Your access token could not be refreshed. Please log out and sign in again.",
+        "Your access token could not be refreshed because you have since logged out or signed in to another account. \
+         Please sign in again.",
+    ] {
+        assert_eq!(kind_of(message), Some(Failure::CannotRun), "{message}");
+    }
+    assert_eq!(kind_of("Failed to refresh token: 503 Service Unavailable"), None);
 }

@@ -10,7 +10,7 @@
 
 use std::collections::BTreeMap;
 
-use store::{AccountAct, AccountRecord, AccountTaker};
+use store::{AccountAct, AccountKind, AccountRecord, AccountTaker};
 use work::Time;
 
 use crate::outage::Limit;
@@ -31,11 +31,12 @@ pub enum Instead {
     AtLimit(String),
 }
 
-/// An account that has been added and not removed since: its name, and when it was added.
+/// An account that has been added and not removed since: its name, when it was added, and what its credential is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Live {
     pub name: String,
     pub added: Time,
+    pub kind: AccountKind,
 }
 
 /// A move the engine made at a usage limit: when it took an account, which account it was running the agents under
@@ -123,6 +124,9 @@ impl Accounts {
                     live.push(Live {
                         name: record.name.clone(),
                         added: record.at,
+                        // default: the store keeps a kind on every row that adds an account (its CHECK), so a record
+                        // with none is only one built by hand, whose credential is a token as every earlier one was.
+                        kind: record.kind.unwrap_or(AccountKind::Token),
                     });
                 }
                 AccountAct::Removed => live.retain(|l| l.name != record.name),
@@ -193,6 +197,7 @@ mod tests {
         AccountRecord {
             name: name.to_string(),
             what,
+            kind: (what == AccountAct::Added).then_some(store::AccountKind::Token),
             at: Time(at),
             taker: store::AccountTaker::Owner,
             left_resets: None,
@@ -221,12 +226,46 @@ mod tests {
         assert_eq!(accounts.taken_at(), Some(Time(4)));
     }
 
+    // The accounts live say what each one's credential is as it was added, and an account added again under a name that
+    // was removed is the credential it was added with then. Fails where every account is a token, or the credential of
+    // an account removed is kept for the one that takes its name.
+    #[test]
+    fn each_account_live_says_what_its_credential_is_as_it_was_added() {
+        let mut accounts = Accounts::default();
+        let added = |name: &str, kind: store::AccountKind, at: u64| AccountRecord {
+            kind: Some(kind),
+            ..record(name, AccountAct::Added, at)
+        };
+        accounts.push(added("key", store::AccountKind::Token, 1));
+        accounts.push(added("plan", store::AccountKind::Login, 2));
+        let kinds = |accounts: &Accounts| -> Vec<(String, store::AccountKind)> {
+            (accounts.live().into_iter()).map(|l| (l.name, l.kind)).collect()
+        };
+        assert_eq!(
+            kinds(&accounts),
+            [
+                ("key".to_string(), store::AccountKind::Token),
+                ("plan".to_string(), store::AccountKind::Login)
+            ]
+        );
+        accounts.push(record("plan", AccountAct::Removed, 3));
+        accounts.push(added("plan", store::AccountKind::Token, 4));
+        assert_eq!(
+            kinds(&accounts),
+            [
+                ("key".to_string(), store::AccountKind::Token),
+                ("plan".to_string(), store::AccountKind::Token)
+            ]
+        );
+    }
+
     #[test]
     fn the_moves_are_the_accounts_the_engine_took_newest_first_each_with_the_account_it_left() {
         let mut accounts = Accounts::default();
         let by_engine = |name: &str, at: u64, left_resets: Option<u64>| AccountRecord {
             name: name.to_string(),
             what: AccountAct::Taken,
+            kind: None,
             at: Time(at),
             taker: AccountTaker::Engine,
             left_resets: left_resets.map(Time),

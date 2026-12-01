@@ -35,6 +35,7 @@ fn done(real: &mut Real, name: &str, what: AccountAct) {
     let account = Message::Account {
         name: name.to_string(),
         what,
+        kind: (what == AccountAct::Added).then_some(store::AccountKind::Token),
         reply,
     };
     real.service.take(account).expect("the loop takes it");

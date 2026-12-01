@@ -512,6 +512,87 @@ describe('the Settings view', () => {
     expect(adding.querySelector('code.mono')?.textContent).toBe('claude setup-token');
   });
 
+  it('offers a login only where the program has one: the command with the name typed in it, and the account added by it', async () => {
+    const plain = draw(settingsSource().source);
+    await settle();
+    expect(plain.querySelectorAll('.account-add').length).toBe(1);
+    expect(buttons(plain)).not.toContain('Add login');
+    const s = settingsSource();
+    const command = 'mkdir -p /data/logins/{name} && CODEX_HOME=/data/logins/{name} codex login';
+    s.accounts = { ...fixtureAccounts(), login: command };
+    const page = draw(s.source);
+    await settle();
+    const login = page.querySelectorAll('.account-add')[1] as HTMLElement;
+    // Until the name typed is a name, the command says where it goes; then the command is the one to copy.
+    expect(login.querySelector('code.mono')?.textContent).toBe(
+      'mkdir -p /data/logins/<name> && CODEX_HOME=/data/logins/<name> codex login',
+    );
+    const add = () => button(login, 'Add login');
+    expect(add().disabled).toBe(true);
+    type(accountBox(page, 'name'), 'Plan!');
+    expect(add().title).toBe('A name is small letters, digits and dashes, beginning with a letter or a digit');
+    expect(login.querySelector('code.mono')?.textContent).toContain('<name>');
+    type(accountBox(page, 'name'), 'home');
+    expect(add().title).toBe('An account named home is added already');
+    type(accountBox(page, 'name'), 'plan');
+    expect(login.querySelector('code.mono')?.textContent).toBe(
+      'mkdir -p /data/logins/plan && CODEX_HOME=/data/logins/plan codex login',
+    );
+    expect(add().disabled).toBe(false);
+    act(() => add().click());
+    expect(s.asked).toEqual([{ kind: 'addLogin', name: 'plan' }]);
+    expect(page.querySelector('.account-add ~ [role="status"]')?.textContent).toBe(
+      'Checking the login: this may take up to two minutes.',
+    );
+    await settle();
+    expect(page.querySelector('.said')?.textContent).toBe('Added plan.');
+    expect(accountBox(page, 'name').value).toBe('');
+  });
+
+  it('says of an account of a login that it is one, that its spend is counted at API prices and, once its look failed, how to sign it in again', async () => {
+    const s = settingsSource();
+    const command = 'mkdir -p /data/logins/{name} && CODEX_HOME=/data/logins/{name} codex login';
+    const base = fixtureAccounts();
+    const quiet = { seen: null, windows: [], atLimit: null, looking: false, failed: null };
+    const failed = 'Your access token could not be refreshed. Please log out and sign in again.';
+    const login = (name: string, usage = quiet) => ({ ...base.accounts[2], name, login: true, lasts: null, usage });
+    s.accounts = {
+      ...base,
+      login: command,
+      usageReported: false,
+      accounts: [base.accounts[0], login('plan'), login('lapsed', { ...quiet, failed })],
+      inUse: 'work',
+    };
+    const page = draw(s.source);
+    await settle();
+    const rows = accountRows(page);
+    // A token's row is as it was: no mark of a login, and its end on pointing.
+    expect(rows[0].children[0].textContent).toBe('work');
+    expect((rows[0].children[0] as HTMLElement).title).toMatch(/its token lasts until/);
+    // A login's row says it is one, and on pointing what it costs; it has no end of its own to warn of.
+    expect(rows[1].children[0].textContent).toBe('plan · login');
+    const title = (rows[1].children[0] as HTMLElement).title;
+    expect(title).toContain('counted at API prices');
+    expect(title).not.toContain('its token lasts');
+    expect(rows[1].children[0].querySelector('.warn-text')).toBeNull();
+    // Where the program says nothing of the usage, a row says so and not that none was seen.
+    expect(rows[1].children[1].textContent).toBe('no usage reported');
+    expect(rows[0].children[1].textContent).toContain('five_hour');
+    // Nothing to sign in again where its look found nothing wrong; where it failed, the command, for its name.
+    expect(rows[1].children[0].textContent).not.toContain('Sign it in again');
+    const again = rows[2].children[0].querySelector('.small') as HTMLElement;
+    expect(again.textContent).toBe(
+      'Sign it in again: mkdir -p /data/logins/lapsed && CODEX_HOME=/data/logins/lapsed codex login',
+    );
+    expect(again.querySelector('code.mono')?.textContent).toBe(
+      'mkdir -p /data/logins/lapsed && CODEX_HOME=/data/logins/lapsed codex login',
+    );
+    expect(rows[2].children[1].textContent).toBe('failed');
+    // Removing one says what goes with it.
+    act(() => button(rows[1] as HTMLElement, 'Remove').click());
+    expect(accountRows(page)[1].textContent).toContain('Remove plan and its sign-in?');
+  });
+
   it("says how to get a token in the words of the program in use, and of a token with no end, no end", async () => {
     const s = settingsSource();
     const sentence =

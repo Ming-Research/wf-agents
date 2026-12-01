@@ -129,10 +129,7 @@ impl program::Program for StandIn {
         Ok(Shown::Returned {
             text: None,
             structured: value["return"].get(REPLY).cloned(),
-            turns: None,
-            duration_ms: None,
-            models: Vec::new(),
-            written: None,
+            printed: Vec::new(),
         })
     }
 
@@ -177,7 +174,9 @@ impl program::Program for StandIn {
     }
 
     fn owns(&self, variable: &str) -> bool {
-        variable.starts_with("WF_TEST_PROGRAM_")
+        // The variable the program takes its token in is left out, as a program's list may leave one out: the engine
+        // holds a declaration off it all the same.
+        variable.starts_with("WF_TEST_PROGRAM_") && variable != TOKEN
     }
 
     fn credential(&self, variable: &str) -> bool {
@@ -977,6 +976,28 @@ async fn a_lines_next_round_its_fork_and_its_ping_go_on_in_the_session_the_progr
     }
 }
 
+// The variable a program takes the account's token in is the engine's own, which it gives every start itself, even
+// where the program's list of the variables it reads leaves it out: a declaration that names it is refused as one that
+// names any of the engine's own, and one that names a variable of no such kind is not. Fails where the list alone
+// decides. Microseconds.
+#[test]
+fn a_declaration_naming_the_variable_of_the_programs_token_is_refused_whether_or_not_the_program_lists_it() {
+    let programs: [Arc<dyn program::Program>; 1] = [Arc::new(STAND_IN)];
+    let faults = |name: &str| {
+        let declared = BTreeMap::from([(name.to_string(), "x".to_string())]);
+        carry::cli::environment_faults(&declared, &[], &BTreeMap::new(), &programs)
+    };
+    let own = faults(TOKEN);
+    assert_eq!(own.len(), 1, "{own:?}");
+    assert!(
+        own[0].contains(&format!(
+            "{TOKEN} is the engine's own, which it gives every round itself"
+        )),
+        "{own:?}"
+    );
+    assert_eq!(faults("RUSTUP_AUTO_INSTALL"), Vec::<String>::new());
+}
+
 // The environment of a start of the program, as the carriers build it for every program alike: the engine's own
 // variables, the program's, the project's declared ones, the token in the program's own variable, and last what every
 // agent's program has beside the flows, which a declared value cannot change. Fails where the program's environment
@@ -993,11 +1014,11 @@ fn a_declared_git_protocol_does_not_change_what_every_program_has_beside_the_flo
     let env = carry::cli::environment(
         &settings.agents,
         &STAND_IN,
-        Path::new("/the/profile"),
         [("PATH".to_string(), "/bin".to_string())],
         &declared,
         &refused,
-        &service::Token::new("a token".to_string()),
+        Path::new("/the/profile"),
+        Some(&service::Token::new("a token".to_string())),
     );
     let last = |name: &str| env.iter().rev().find(|(n, _)| n == name).map(|(_, v)| v.as_str());
     assert_eq!(last("GIT_ALLOW_PROTOCOL"), Some("none"));

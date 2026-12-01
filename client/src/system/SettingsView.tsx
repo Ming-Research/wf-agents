@@ -524,6 +524,17 @@ const DAY = 24 * 60 * 60 * 1000;
 /// From how long before its token ends a row says so.
 const ENDING = 30 * DAY;
 
+/// What the form says of signing in an account of a login: the command, with the name typed where the program's own
+/// command takes one (a placeholder until the name is one), each command between backticks to copy.
+function loginSaying(command: string, typed: string): string {
+  const named = NAME.test(typed) ? typed : '<name>';
+  return `To add an account signed in as you sign in to the program, run \`${command.replaceAll('{name}', named)}\` in a terminal, sign in there, then add it by the same name.`;
+}
+
+/// The words the row of an account of a login says of what it costs and how it stays signed in, on pointing.
+const LOGIN_WORDS =
+  "A login: the program keeps its own sign-in, which it renews itself. What its calls cost is counted at API prices, as for a token, not at what the subscription takes.";
+
 /// When a usage limit resets, from now: how long until it does and the time it does, `resets in 2d 5h (11-22 16:00)`,
 /// since the owner chooses the account by how soon its limit frees it; once the time has passed, the time it reset.
 function resetsWords(resets: number, now: number): string {
@@ -537,8 +548,10 @@ type AccountSaid = { ok: boolean; words: string } | null;
 /// chooses the account by ([`UsageCell`]), counted down to its resets as the view stays open; the one in use marked,
 /// each other with Use, which takes it at once, and Remove, asked once beside it. An account is added by its name and
 /// its token, which the engine checks before it keeps it; how to get a token is said under the form in the words of
-/// the agents' program in use, each command in them to copy. The name box keeps what was typed through a reload; the
-/// token box keeps nothing. With no account in use, one line says that no agent's round runs until one is. As the view opens, the
+/// the agents' program in use, each command in them to copy. Where the program has accounts that are a login (the
+/// program keeps its own sign-in in a directory of the account's own), the form also says the command that signs it in
+/// under the name typed, and adds the account once it is signed in. The name box keeps what was typed through a
+/// reload; the token box keeps nothing. With no account in use, one line says that no agent's round runs until one is. As the view opens, the
 /// engine looks under the accounts it has not heard of lately, and the view reads the accounts again each time the
 /// engine says they changed.
 function Accounts() {
@@ -599,7 +612,7 @@ function Accounts() {
       .then(
         (answer) => {
           setSaid(done(answer));
-          if (asked.kind === 'add') {
+          if (asked.kind === 'add' || asked.kind === 'addLogin') {
             setToken('');
             typeName('');
           }
@@ -619,18 +632,29 @@ function Accounts() {
       const resets = answer.resets === null ? '' : `, which ${resetsWords(answer.resets, now)}`;
       return { ok: true, words: `Added ${typed}: its token is at its usage limit${resets}.` };
     });
-  const why =
+  const addLogin = () =>
+    ask({ kind: 'addLogin', name: typed }, (answer) => {
+      if (!answer.atLimit) return { ok: true, words: `Added ${typed}.` };
+      const now = page.now + Date.now() - answered.at;
+      const resets = answer.resets === null ? '' : `, which ${resetsWords(answer.resets, now)}`;
+      return { ok: true, words: `Added ${typed}: its login is at its usage limit${resets}.` };
+    });
+  const nameWhy =
     page.closed !== null
       ? page.closed
       : !NAME.test(typed)
         ? 'A name is small letters, digits and dashes, beginning with a letter or a digit'
         : named
           ? `An account named ${typed} is added already`
-          : token.trim() === ''
-            ? "Paste the account's token"
-            : busy !== null
-              ? 'An act on an account is on its way'
-              : undefined;
+          : undefined;
+  const why =
+    nameWhy ??
+    (token.trim() === ''
+      ? "Paste the account's token"
+      : busy !== null
+        ? 'An act on an account is on its way'
+        : undefined);
+  const loginWhy = nameWhy ?? (busy !== null ? 'An act on an account is on its way' : undefined);
   const moving = page.movingOn;
   const setMoving = (on: boolean) =>
     ask({ kind: 'setMovingOn', on }, () => ({
@@ -686,8 +710,8 @@ function Accounts() {
                     : {
                         ok: false,
                         words:
-                          `Removed ${a.name}, but a token is still in the keychain, and is let go of again at the ` +
-                          `next removal and as the engine starts: ${answer.notLetGo}`,
+                          `Removed ${a.name}, but ${a.login ? 'its sign-in is still in its login directory' : 'a token is still in the keychain'}, ` +
+                          `and is let go of again at the next removal and as the engine starts: ${answer.notLetGo}`,
                       },
                 )
               }
@@ -734,6 +758,21 @@ function Accounts() {
       <p className="small">
         <Coded text={page.adding} />
       </p>
+      {page.login !== null && (
+        <div className="account-add">
+          <p className="small account-login">
+            <Coded text={loginSaying(page.login, typed)} />
+          </p>
+          {/* default: `loginWhy` is the hint of a button: with none, the button says what it does. */}
+          <Button
+            disabled={loginWhy !== undefined}
+            title={loginWhy ?? `Check the login signed in under ${typed} and add it`}
+            onClick={addLogin}
+          >
+            Add login
+          </Button>
+        </div>
+      )}
       {page.closed !== null && (
         <p className="failed small" role="alert">
           No account can be added or taken, and no agent runs: {page.closed}
@@ -742,6 +781,11 @@ function Accounts() {
       {busy?.kind === 'add' && (
         <p className="muted small" role="status">
           Checking the token: this may take up to two minutes.
+        </p>
+      )}
+      {busy?.kind === 'addLogin' && (
+        <p className="muted small" role="status">
+          Checking the login: this may take up to two minutes.
         </p>
       )}
       {said !== null && (
@@ -774,8 +818,9 @@ function MoveRow({ move: m, now }: { move: AccountMove; now: number }) {
 }
 
 /// An account's row: its name, with when it was added and until when its token lasts on pointing, and in the look of a
-/// warning from a month before the token ends, that it does, of a token that ends; its usage; and what may be done to
-/// it.
+/// warning from a month before the token ends, that it does, of a token that ends; of an account of a login, that it is
+/// one and what it costs on pointing, and, where its latest look failed, the command that signs it in again; its usage;
+/// and what may be done to it.
 function AccountRow({ account: a, page, now, asking, busy, onUse, onAsk, onRemove }: {
   account: AccountsPage['accounts'][number];
   page: AccountsPage;
@@ -788,6 +833,8 @@ function AccountRow({ account: a, page, now, asking, busy, onUse, onAsk, onRemov
 }) {
   const left = a.lasts === null ? null : a.lasts - now;
   const ending = left !== null && left <= ENDING;
+  // Signing in again is what mends a login whose look failed.
+  const signIn = a.login && page.login !== null && a.usage.failed !== null ? page.login : null;
   const busyWhy = busy ? 'An act on an account is on its way' : undefined;
   const cache = `${a.name}'s cache`;
   const use = `Run the agents under ${a.name} from now on: each line's next round writes its session to ${cache}`;
@@ -795,27 +842,40 @@ function AccountRow({ account: a, page, now, asking, busy, onUse, onAsk, onRemov
     <tr>
       <td
         title={
-          a.lasts === null
-            ? `Added ${fullTime(a.added)}.`
-            : `Added ${fullTime(a.added)}; its token lasts until ${fullTime(a.lasts)}.`
+          a.login
+            ? `Added ${fullTime(a.added)}. ${LOGIN_WORDS}`
+            : a.lasts === null
+              ? `Added ${fullTime(a.added)}.`
+              : `Added ${fullTime(a.added)}; its token lasts until ${fullTime(a.lasts)}.`
         }
       >
         <span className="mono">{a.name}</span>
+        {a.login && <span className="muted"> · login</span>}
         {ending && left !== null && (
           <span className="warn-text">{left > 0 ? ` · its token ends in ${duration(left)}` : ' · its token ended'}</span>
         )}
+        {signIn !== null && (
+          <div className="small">
+            Sign it in again: <Coded text={`\`${signIn.replaceAll('{name}', a.name)}\``} />
+          </div>
+        )}
       </td>
-      <UsageCell usage={a.usage} limit={a.limit} now={now} />
+      <UsageCell usage={a.usage} limit={a.limit} now={now} reported={page.usageReported} />
       <td>
         {page.inUse === a.name ? (
           <span className="tag account-in-use">in use</span>
         ) : asking ? (
           <span className="ask-line">
-            Remove {a.name} and its token?{' '}
+            Remove {a.name} and {a.login ? 'its sign-in' : 'its token'}?{' '}
             <Button
               disabled={busy}
               // default: `busyWhy` is the hint of a button: with none, the button says what it does.
-              title={busyWhy ?? `Remove ${a.name} and delete its token from the keychain`}
+              title={
+                busyWhy ??
+                (a.login
+                  ? `Remove ${a.name} and delete its login directory, which keeps the sign-in; its sessions stay`
+                  : `Remove ${a.name} and delete its token from the keychain`)
+              }
               onClick={onRemove}
             >
               Remove it
@@ -843,14 +903,16 @@ function AccountRow({ account: a, page, now, asking, busy, onUse, onAsk, onRemov
 /// rounds at, as its records say, until its reset has passed, since it is what holds the rounds, or else the limit the
 /// service said it met naming no window; each window the service last named under it, by the name the service gives
 /// it, with how much of it is used and how long until it resets and when, joined; then "looking" while a look under it is under way, or
-/// "not seen" where nothing was heard of it; and "failed" where its latest look failed. A limit, and a window the
+/// "not seen" where nothing was heard of it, or "no usage reported" where the program never says any; and "failed"
+/// where its latest look failed. A limit, and a window the
 /// service lets through only with a warning or not at all, are in the look of a warning, and a failed look in the look
 /// of a failure. On pointing, the cell says the whole line, when the service said it, what the warning's colour means,
 /// and why the look failed.
-function UsageCell({ usage, limit, now }: {
+function UsageCell({ usage, limit, now, reported }: {
   usage: AccountUsage;
   limit: AccountsPage['accounts'][number]['limit'];
   now: number;
+  reported: boolean;
 }) {
   const held = limit !== null && (limit.resets === null || limit.resets > now) ? limit : null;
   const atLimit =
@@ -871,7 +933,9 @@ function UsageCell({ usage, limit, now }: {
     parts.push({ text: `${w.name}${used}${resets}`, look: w.allowed ? undefined : 'warn-text' });
   }
   if (usage.looking) parts.push({ text: 'looking', look: 'muted' });
-  else if (parts.length === 0 && usage.failed === null) parts.push({ text: 'not seen', look: 'muted' });
+  else if (parts.length === 0 && usage.failed === null) {
+    parts.push({ text: reported ? 'not seen' : 'no usage reported', look: 'muted' });
+  }
   if (usage.failed !== null) parts.push({ text: 'failed', look: 'failed' });
   const title = [
     parts.map((p) => p.text).join(' · '),

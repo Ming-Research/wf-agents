@@ -11,8 +11,9 @@
 // - `POST /api/v1/settings`: the owner's change of a few keys (`SettingsChange`), answered with what changed (`Saved`).
 // - `GET  /api/v1/settings/accounts`: the accounts the agents' program may run under, as the engine holds them
 //   (`AccountsPage`).
-// - `POST /api/v1/settings/accounts`: the owner adds, takes or removes one (`AccountAsked`), answered with what came of
-//   it (`AccountDone`). A token is sent once, as an account is added, and no answer holds one.
+// - `POST /api/v1/settings/accounts`: the owner adds (with a token, or with a login directory signed in), takes or
+//   removes one (`AccountAsked`), answered with what came of it (`AccountDone`). A token is sent once, as an account is
+//   added, and no answer holds one.
 // - `POST /api/v1/settings/accounts/look`: the owner opens the accounts, and the engine looks under each whose usage it
 //   last heard of long enough ago, answering at once with their names (`Looking`); the stream of changes says the
 //   accounts changed as each look ends.
@@ -478,7 +479,9 @@ export interface Account {
   name: string;
   /// When it was added.
   added: number;
-  /// Until when its token lasts; none where a token has no end.
+  /// Whether its credential is a login directory, which the program renews the sign-in of itself, and not a token.
+  login: boolean;
+  /// Until when its token lasts; none where a token has no end, and for an account of a login directory.
   lasts: number | null;
   /// The usage limit the engine holds the account's rounds at, as its records say, where it stands: since when, and
   /// the reset it waits for, where one was said.
@@ -529,6 +532,11 @@ export interface AccountsPage {
   moves: AccountMove[];
   /// How the owner gets a token to add, as the agents' program in use says it, each command in it between backticks.
   adding: string;
+  /// The command that signs the agents' program in in the login directory of an account, with `{name}` where the
+  /// account's name goes; none where the program has no accounts of that kind.
+  login: string | null;
+  /// Whether the agents' program says the usage of an account; the page does not say "not seen" where it never does.
+  usageReported: boolean;
   /// Why no account can be added now, as where what keeps the tokens is missing; none where one can.
   closed: string | null;
 }
@@ -541,6 +549,7 @@ export interface Looking {
 /// What the owner does to an account, or lets the engine do at a usage limit.
 export type AccountAsked =
   | { kind: 'add'; name: string; token: string }
+  | { kind: 'addLogin'; name: string }
   | { kind: 'take'; name: string }
   | { kind: 'remove'; name: string }
   | { kind: 'setMovingOn'; on: boolean };

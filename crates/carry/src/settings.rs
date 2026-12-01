@@ -1002,7 +1002,8 @@ impl Settings {
 
     /// What a round of this cell, for an item at this level, runs on, under the account it was handed out with: the
     /// program in use, the level of its item, or above it as far as the cell's line says, with that level's model and the cell's effort,
-    /// the program's directory of settings and sessions, `profile`, the engine's, and the account by its name; or why
+    /// the program's directory of settings and sessions, `profile`, the engine's, and the account by its name (a round
+    /// under an account of a login directory is run in that one, which the round then records); or why
     /// it cannot run, in words. An item added before items had levels is at the default.
     pub fn ran_on(
         &self,

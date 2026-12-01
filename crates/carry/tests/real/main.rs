@@ -1114,6 +1114,7 @@ impl Real {
             let account = Message::Account {
                 name: ACCOUNT.to_string(),
                 what,
+                kind: (what == store::AccountAct::Added).then_some(store::AccountKind::Token),
                 reply,
             };
             real.service.take(account).expect("the loop takes it");

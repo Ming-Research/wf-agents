@@ -70,6 +70,7 @@ fn account(trial: &mut Trial, name: &str, what: AccountAct) {
     trial.take(Message::Account {
         name: name.to_string(),
         what,
+        kind: (what == AccountAct::Added).then_some(store::AccountKind::Token),
         reply,
     });
     (answer.try_recv())

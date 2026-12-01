@@ -41,7 +41,7 @@ An agent's program, like every program the engine runs, is stopped when the engi
 - replaced: Letting the agents' programs outlive the engine, with the next engine stopping them before it runs a round, was on main; the owner changed it, because a program left running spends and changes the worktree unseen: one ran eight seconds after the engine ended and committed.
 
 ### decision the-programs-directory-is-the-engines
-The agents' program keeps its settings and sessions in the engine's `profile/` in the data directory, and deletes none: Claude Code's is told to keep a session for a thousand years.
+The agents' program keeps its settings and sessions in the engine's `profile/`, and deletes none; an account of a login runs in its own directory in `logins/`, which links its sessions to `profile/`.
 - replaced: A directory for the program named by the installation's `agents.config_dir`, under the data directory's `agents/`, was on main; the owner changed it, because he did not want to keep that `agents` directory.
 - replaced: The program's own cleanup, deleting a session after thirty days, was on main; the owner changed it, because it deleted the agents' transcripts, which he wanted kept.
 

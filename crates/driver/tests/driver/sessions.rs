@@ -1538,7 +1538,7 @@ fn a_session_is_pinged_as_often_as_the_works_own_reports_of_its_model_make_worth
     });
     let held = s.driver.work(s.work).expect("the work");
     assert_eq!(
-        driver::prices::learned(held.flow, held.work, "opus", &as_recorded, &SHAPE),
+        driver::prices::learned(held.flow, held.work, "claude", "opus", &as_recorded, &SHAPE),
         None,
         "a round alone does not tell two prices"
     );
@@ -1551,10 +1551,16 @@ fn a_session_is_pinged_as_often_as_the_works_own_reports_of_its_model_make_worth
         s.driver.happened(Time(s.clock), s.work, pinged(read, None)).unwrap();
     }
     let held = s.driver.work(s.work).expect("the work");
-    let prices = driver::prices::learned(held.flow, held.work, "opus", &as_recorded, &SHAPE)
+    let prices = driver::prices::learned(held.flow, held.work, "claude", "opus", &as_recorded, &SHAPE)
         .expect("a ping and a round tell the prices");
     assert!((prices.input - 4.0).abs() < 1e-6, "{prices:?}");
     assert!((prices.read - 0.2).abs() < 1e-6, "{prices:?}");
+    // Another program that names a model alike is priced from its own reports, which are none here.
+    assert_eq!(
+        driver::prices::learned(held.flow, held.work, "other", "opus", &as_recorded, &SHAPE),
+        None,
+        "the reports of one program do not price another's model of the same name"
+    );
     assert_eq!(prices.pings_worth(&SHAPE), 39);
     assert!(
         !kept_warm(&s).is_empty(),

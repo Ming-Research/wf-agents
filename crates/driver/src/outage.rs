@@ -816,6 +816,7 @@ mod tests {
             .map(|name| AccountRecord {
                 name: name.to_string(),
                 what: AccountAct::Added,
+                kind: Some(store::AccountKind::Token),
                 at: Time(0),
                 taker: AccountTaker::Owner,
                 left_resets: None,
@@ -824,6 +825,7 @@ mod tests {
         records.push(AccountRecord {
             name: names[0].to_string(),
             what: AccountAct::Taken,
+            kind: None,
             at: Time(1),
             taker: AccountTaker::Owner,
             left_resets: None,

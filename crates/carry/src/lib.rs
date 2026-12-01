@@ -31,7 +31,7 @@
 //! - [`session`]: the sessions of each line of each work, worked out from the installation's id.
 //! - `held` and `process`: what a carrier holds while it carries something out, and the programs it runs to do so.
 //! - [`account`]: the account the agents' program makes its calls under: the variables it is given of it, the token
-//!   of the account in use, the program's directory, and the usage its stream says.
+//!   or the login directory of the account in use, the program's directory, and the usage its stream says.
 //! - [`keychain`]: the tokens of the accounts, kept in the login keychain.
 
 #[cfg(test)]
@@ -168,12 +168,18 @@ fn carry_keeping(
     // home directory to withhold from the agents' view.
     let tokens: Arc<dyn service::Tokens> = tokens.unwrap_or_else(|| {
         let adding = program.adding(&settings.program().command);
-        Arc::new(keychain::Keychain::new(
+        let keychain = keychain::Keychain::new(
             Path::new(keychain::SECURITY),
             &installation,
             adding,
             program.token_life_ms(),
-        ))
+        )
+        .with_logins(account::Logins::new(&data, &program, &settings.program().command));
+        Arc::new(if program.reports_usage() {
+            keychain
+        } else {
+            keychain.without_usage()
+        })
     });
     let profile = account::profile(&data);
     std::fs::create_dir_all(&profile).map_err(|e| format!("{}: {e}", profile.display()))?;

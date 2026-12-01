@@ -108,9 +108,7 @@ const returned = (over: Partial<TryBack & { kind: 'returned' }> = {}): TryBack =
   kind: 'returned',
   text: null,
   structured: null,
-  turns: null,
-  durationMs: null,
-  models: [],
+  printed: [],
   ...over,
 });
 
@@ -157,7 +155,7 @@ describe('what a round was told and returned', () => {
         {
           message: 'The third try.',
           cut: null,
-          back: returned({ text: 'Done.', structured: '{\n  "asks": []\n}', turns: 1 }),
+          back: returned({ text: 'Done.', structured: '{\n  "asks": []\n}', printed: [['num_turns', 1]] }),
           ran: null,
         },
       ],

@@ -97,8 +97,9 @@ pub struct RanOn {
     pub model: String,
     /// None where the cell sets none, and the program ran at its own.
     pub effort: Option<String>,
-    /// The engine's directory of the program's, as every try records it; none in a try recorded before tries recorded
-    /// it, or one that ran with the program's own default directory.
+    /// The directory of the program's settings and sessions the try ran with, as every try records it: the engine's,
+    /// or, for an account of a login directory, that directory; none in a try recorded before tries recorded it, or
+    /// one that ran with the program's own default directory.
     #[serde(default)]
     pub directory: Option<String>,
     /// The name of the account the round was handed out with; none in a try that ran before the program ran under no

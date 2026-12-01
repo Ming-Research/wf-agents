@@ -2,14 +2,16 @@
 //! round and in no work's session, under the account in use: an account to run under; the network to their service,
 //! by a look at its host; and, once both are well, one short request on the cheapest level's model, in a session that
 //! is not kept, with the agents' program in use, as it makes the request ([`program::Program::check`]), its directory
-//! and environment built as a round's is, with the account's token, at each check. What is down is said by the first of them that is, the short request's failure told
-//! apart as a round's is ([`failure`]). With no account in use, the check is down with nothing run, in the words beside
+//! and environment built as a round's is, with the account's credential, at each check. What is down is said by the
+//! first of them that is, the short request's failure told apart as a round's is ([`failure`]). With no account in use, the check is down with nothing run, in the words beside
 //! the flows (decision no-default-credential).
 //!
 //! Only the short request finds a token the service refuses, as a command line that cannot run. A token the keychain
 //! cannot give is that too, in the keychain's words. A token not yet kept is checked the same way before it is kept
 //! ([`Check::check_token`]). What the short request's stream says of the account's usage is heard with what was found:
-//! the owner's look at the accounts is this check, under each account looked under.
+//! the owner's look at the accounts is this check, under each account looked under. An account of a login directory is
+//! checked the same way before it is added ([`Check::check_login`]), its directory made and the program found with no
+//! sign-in in it, or with what would change the rounds, as a command line that cannot run.
 
 use std::collections::BTreeMap;
 use std::future::Future;
@@ -25,6 +27,7 @@ use work::Time;
 
 use program::{CheckStart, Program, Start};
 
+use crate::account::Credential;
 use crate::settings::{Agents, Settings};
 use crate::{account, cli, failure, process};
 
@@ -104,8 +107,9 @@ impl Check {
         })
     }
 
-    /// The agents' program's command line for this start of it, its environment, with the token, and its directory.
-    fn command(&self, start: &Start, token: &Token) -> Command {
+    /// The agents' program's command line for this start of it, its environment, with the credential, and its
+    /// directory.
+    fn command(&self, start: &Start, credential: &Credential) -> Command {
         let mut command = crate::programs::command(&self.command);
         command
             .args(&start.args)
@@ -113,36 +117,56 @@ impl Check {
             .envs(cli::environment(
                 &self.agents,
                 self.program.as_ref(),
-                &self.profile,
                 self.engine.iter().cloned(),
                 // The program is run for no project's command, so no project's variables are given it.
                 &BTreeMap::new(),
                 &self.refused,
-                token,
+                credential.directory(&self.profile),
+                credential.token(),
             ))
             .current_dir(&self.dir);
         command
     }
 
-    /// What is heard under the account of this name: with none, that none is in use, nothing run; its token not given,
-    /// a command line that cannot run; else as [`Check::found`] finds it.
+    /// What is heard where the command line cannot be run, for this reason.
+    fn cannot(why: String) -> Heard {
+        Heard::from(Found::Down {
+            failure: decide::run::Failure::CannotRun,
+            why,
+            resets: None,
+        })
+    }
+
+    /// What is heard under the account of this name: with none, that none is in use, nothing run; its credential not
+    /// given, a command line that cannot run; else as [`Check::found`] finds it.
     async fn under(&self, account: Option<String>) -> Heard {
-        let cannot = |why: String| {
-            Heard::from(Found::Down {
-                failure: decide::run::Failure::CannotRun,
-                why,
-                resets: None,
-            })
-        };
-        match account::token_of(&self.tokens, account.as_deref(), &self.said.no_account).await {
-            Ok(token) => self.found(&token).await,
-            Err(why) => cannot(why),
+        match account::credential_of(&self.tokens, account.as_deref(), &self.said.no_account).await {
+            Ok(credential) => self.found(&credential).await,
+            Err(why) => Check::cannot(why),
         }
     }
 
-    /// What is down, of the network and the service, in that order, under this token, with what the service said of
-    /// its usage; well where neither is.
-    async fn found(&self, token: &Token) -> Heard {
+    /// What is heard under the login directory of an account not yet added: its directory made where it is not, then
+    /// as [`Check::found`] finds it; why the directory cannot be made or run in, as a command line that cannot run.
+    async fn under_login(&self, account: String) -> Heard {
+        let (tokens, named) = (self.tokens.clone(), account.clone());
+        let entered = tokio::task::spawn_blocking(move || {
+            tokens.prepare_login(&named)?;
+            tokens
+                .enter_login(&named)
+                .unwrap_or_else(|| Err(format!("{named} has no login directory")))
+        })
+        .await;
+        match entered {
+            Ok(Ok(login)) => self.found(&Credential::Login(login)).await,
+            Ok(Err(why)) => Check::cannot(format!("the login of the account {account} cannot be run in: {why}")),
+            Err(e) => Check::cannot(format!("the login of the account {account} could not be read: {e}")),
+        }
+    }
+
+    /// What is down, of the network and the service, in that order, under this credential, with what the service said
+    /// of its usage; well where neither is.
+    async fn found(&self, credential: &Credential) -> Heard {
         let network = self.network.clone();
         let down = |why: String| {
             Heard::from(Found::Down {
@@ -153,7 +177,7 @@ impl Check {
         };
         // A look that panicked says so, and is not taken for a network that does not reach the service.
         match tokio::task::spawn_blocking(move || network.reached()).await {
-            Ok(true) => self.request(token).await,
+            Ok(true) => self.request(credential).await,
             Ok(false) => down(self.said.offline.clone()),
             Err(e) => down(format!("{} (the look at the network failed: {e})", self.said.offline)),
         }
@@ -162,15 +186,15 @@ impl Check {
     /// What the short request heard, as [`Check::asked`] finds it, said for every caller alike: words of the program's
     /// that hold the token hold it no more, and a request that met the usage limit, where the service named no window,
     /// says the account is at its limit, with its reset where it was said.
-    async fn request(&self, token: &Token) -> Heard {
-        let (found, said) = self.asked(token).await;
-        let found = match found {
-            Found::Down { failure, why, resets } if !token.secret().is_empty() => Found::Down {
+    async fn request(&self, credential: &Credential) -> Heard {
+        let (found, said) = self.asked(credential).await;
+        let found = match (found, credential.token()) {
+            (Found::Down { failure, why, resets }, Some(token)) if !token.secret().is_empty() => Found::Down {
                 failure,
                 why: why.replace(token.secret(), "…"),
                 resets,
             },
-            found => found,
+            (found, _) => found,
         };
         let usage = match (&found, said) {
             (_, Some(said)) => Some(said),
@@ -189,12 +213,12 @@ impl Check {
 
     /// What the short request found: well where the service answered it with a message that is no error, else what
     /// is down as its failure tells it; with what its stream said of the usage, where it said anything.
-    async fn asked(&self, token: &Token) -> (Found, Option<Said>) {
+    async fn asked(&self, credential: &Credential) -> (Found, Option<Said>) {
         let start = self.program.check(&CheckStart {
             model: &self.model,
             message: &self.said.request,
         });
-        let command = self.command(&start, token);
+        let command = self.command(&start, credential);
         let output = match process::output_given(command, &start.stdin, REQUEST_WAIT).await {
             Ok(output) => output,
             Err(unrun) => {
@@ -264,7 +288,11 @@ impl Outside for Check {
     }
 
     fn check_token(&self, token: Token) -> Pin<Box<dyn Future<Output = Heard> + Send + '_>> {
-        Box::pin(async move { self.found(&token).await })
+        Box::pin(async move { self.found(&Credential::Token(token)).await })
+    }
+
+    fn check_login(&self, account: String) -> Pin<Box<dyn Future<Output = Heard> + Send + '_>> {
+        Box::pin(self.under_login(account))
     }
 }
 

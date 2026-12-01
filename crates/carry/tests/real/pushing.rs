@@ -22,11 +22,11 @@ fn environment(home: &Path, refused: &BTreeMap<String, String>) -> Vec<(String, 
     carry::cli::environment(
         &settings.agents,
         &claude::Claude,
-        &home.join("profile"),
         engine,
         &BTreeMap::new(),
         refused,
-        &Token::new("sk-ant-oat01-secret".to_string()),
+        &home.join("profile"),
+        Some(&Token::new("sk-ant-oat01-secret".to_string())),
     )
 }
 

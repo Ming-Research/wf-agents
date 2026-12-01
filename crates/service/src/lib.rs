@@ -67,13 +67,13 @@ use decide::{BlockId, CallId, CellId, Outsider, Pauser, RunId, Seq};
 use driver::{Asked, Driver, Failed, Found, Lacks, NewItem, Source, Todo, Wake};
 use engine::{Effect, Event};
 use flow::{CellSpec, Compiled, Kind};
-use store::{AccountAct, ItemNumber, Storage, WorkNumber};
+use store::{AccountAct, AccountKind, ItemNumber, Storage, WorkNumber};
 use tokio::sync::{broadcast, mpsc, oneshot};
 use work::{Ask, Call, RanOn, Time};
 
 pub use carriers::{
     Back, CallReply, Carriers, Changes, Diff, Diffstat, Doing, Doings, FileChanged, Fork, ForkFailed, Forked, Heard,
-    Hosting, KeptTokens, Mark, Network, OfWork, OpenPull, Outside, Ping, PingReply, Pull, PullsSaid, Release,
+    Hosting, KeptTokens, Login, Mark, Network, OfWork, OpenPull, Outside, Ping, PingReply, Pull, PullsSaid, Release,
     ReleaseReply, Returned, Round, RoundReply, Rounds, Saying, Seen, Teller, Telling, Token, Tokens, Told, ToolCall,
     Tools, Try, YEAR_MS,
 };
@@ -175,6 +175,8 @@ pub enum Message {
     Account {
         name: String,
         what: AccountAct,
+        /// What the credential of the account is, of one added; none of an account removed or taken.
+        kind: Option<AccountKind>,
         reply: oneshot::Sender<Result<(), Refusal>>,
     },
     /// An item is added, with its work; answered with their numbers, and each item it left with more open children
@@ -399,7 +401,8 @@ pub enum Refusal {
     AtItsLimit(CallId),
     /// The call is no run at its limit, which is all the owner lets go on.
     NotAtItsLimit(CallId),
-    /// The token of an account to be added was not kept, for this reason, in words: no account was added.
+    /// The token of an account to be added was not kept, or the login of one did not pass its check, for this reason, in
+    /// words: no account was added.
     NotKept(String),
     /// No token can be kept or given, for this reason, as what keeps the tokens says ([`Tokens::closed`]): no account
     /// is added or taken.
@@ -865,10 +868,19 @@ impl Service {
                     }
                 }
             }
-            Message::Account { name, what, reply } => {
+            Message::Account {
+                name,
+                what,
+                kind,
+                reply,
+            } => {
                 let now = self.now()?;
                 let done = match what {
-                    AccountAct::Added => self.driver.add_account(now, &name).map(|()| Vec::new()),
+                    AccountAct::Added => match kind {
+                        Some(AccountKind::Login) => self.driver.add_login_account(now, &name),
+                        _ => self.driver.add_account(now, &name),
+                    }
+                    .map(|()| Vec::new()),
                     AccountAct::Removed => self.driver.remove_account(now, &name).map(|()| Vec::new()),
                     AccountAct::Taken => self.driver.take_account(now, &name),
                 };
@@ -1766,10 +1778,64 @@ impl Handle {
             Ok(Err(why)) => return Err(Refusal::NotKept(why)),
             Err(e) => return Err(Refusal::NotKept(format!("the token could not be kept: {e}"))),
         }
-        self.account(name.clone(), AccountAct::Added).await?;
+        self.account(name.clone(), AccountAct::Added, Some(AccountKind::Token))
+            .await?;
         if let Some(said) = heard.usage {
             // default: the usage said by the check is sent to the loop, which fails only where the loop has ended; the
             // account is already kept.
+            let _ = (self.to).send(Message::Usage { account: name, said });
+        }
+        Ok(added)
+    }
+
+    /// Adds an account under this name whose credential is a login directory the owner has signed the program in in,
+    /// and says whether the account was at its usage limit as it was checked, and when that resets. The name is
+    /// refused as for a token's. The login is checked by the check of the outside under its directory, off the loop,
+    /// which may take as long as its short request: a login the program or the service refuses, or that is not there,
+    /// is not added, saying the words found; one at its usage limit is added, saying its reset; and one that could not
+    /// be checked, the network or the service not reached, is not added, saying why.
+    pub async fn add_login_account(&self, name: String) -> Result<AccountAdded, Refusal> {
+        if let Some(why) = driver::accounts::name_fault(&name) {
+            return Err(Refusal::Failed(Failed::AccountName(why)));
+        }
+        let _one = self.adding.lock().await;
+        let asked = name.clone();
+        let named = self.read(move |driver| driver.accounts().is_live(&asked)).await?;
+        if named {
+            return Err(Refusal::Failed(Failed::NameInUse(name)));
+        }
+        if let Some(why) = self.carriers.tokens.closed() {
+            return Err(Refusal::Closed(why));
+        }
+        let heard = self.carriers.outside.check_login(name.clone()).await;
+        let added = match heard.found {
+            Found::Well => AccountAdded {
+                at_limit: false,
+                resets: None,
+            },
+            Found::Down {
+                failure: decide::run::Failure::UsageLimit,
+                resets,
+                ..
+            } => AccountAdded { at_limit: true, resets },
+            Found::Down {
+                failure: decide::run::Failure::CannotRun,
+                why,
+                ..
+            } => {
+                return Err(Refusal::NotKept(format!("the login was refused: {why}")));
+            }
+            Found::Down { why, .. } => {
+                return Err(Refusal::NotKept(format!(
+                    "the login could not be checked, so it was not added: {why}; add it again"
+                )));
+            }
+        };
+        self.account(name.clone(), AccountAct::Added, Some(AccountKind::Login))
+            .await?;
+        if let Some(said) = heard.usage {
+            // default: the usage said by the check is sent to the loop, which fails only where the loop has ended; the
+            // account is already added.
             let _ = (self.to).send(Message::Usage { account: name, said });
         }
         Ok(added)
@@ -1790,14 +1856,14 @@ impl Handle {
         if let Some(why) = self.carriers.tokens.closed() {
             return Err(Refusal::Closed(why));
         }
-        self.account(name, AccountAct::Taken).await
+        self.account(name, AccountAct::Taken, None).await
     }
 
     /// Removes the account of this name, which is not the one in use, and then lets go of the token of every account
     /// removed, until it is: gives the tokens that could not be let go of, with why, the account being removed all the
     /// same and its token let go of again at the next removal and as the engine opens.
     pub async fn remove_account(&self, name: String) -> Result<Option<String>, Refusal> {
-        self.account(name, AccountAct::Removed).await?;
+        self.account(name, AccountAct::Removed, None).await?;
         let removed = self.read(|driver| driver.accounts().removed()).await?;
         let tokens = self.carriers.tokens.clone();
         let let_go = tokio::task::spawn_blocking(move || let_go_of(&*tokens, &removed)).await;
@@ -1807,10 +1873,15 @@ impl Handle {
     }
 
     /// The owner adds, removes or takes the account of this name, as the driver keeps it.
-    async fn account(&self, name: String, what: AccountAct) -> Result<(), Refusal> {
+    async fn account(&self, name: String, what: AccountAct, kind: Option<AccountKind>) -> Result<(), Refusal> {
         let (reply, answer) = oneshot::channel();
         (self.to)
-            .send(Message::Account { name, what, reply })
+            .send(Message::Account {
+                name,
+                what,
+                kind,
+                reply,
+            })
             .map_err(|_| Refusal::Gone)?;
         answer.await.map_err(|_| Refusal::Gone)?
     }
