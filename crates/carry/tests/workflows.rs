@@ -2129,7 +2129,7 @@ fn the_repositorys_groups_are_of_the_form_the_script_reads_and_name_what_exists(
 mod work_build {
     use std::fs::{File, create_dir_all, write};
     use std::os::unix::fs::MetadataExt;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::process::{Command, Stdio};
     use std::time::{Duration, Instant, SystemTime};
 
@@ -2150,7 +2150,7 @@ mod work_build {
             };
             create_dir_all(machine.repository()).unwrap();
             create_dir_all(machine.builds()).unwrap();
-            machine.git(machine.repository(), &["init", "-q"]);
+            machine.git(&machine.repository(), &["init", "-q"]);
             machine
         }
 
@@ -2167,7 +2167,7 @@ mod work_build {
             self.dir.path().join("jobs").join(job)
         }
 
-        fn git(&self, dir: PathBuf, args: &[&str]) -> String {
+        fn git(&self, dir: &Path, args: &[&str]) -> String {
             let done = Command::new("git")
                 .args(["-c", "user.name=Someone", "-c", "user.email=someone@example.com"])
                 .args(["-c", "commit.gpgsign=false"])
@@ -2185,9 +2185,9 @@ mod work_build {
             for (file, text) in files {
                 write(self.repository().join(file), text).unwrap();
             }
-            self.git(self.repository(), &["add", "."]);
-            self.git(self.repository(), &["commit", "-q", "-m", "A change"]);
-            self.git(self.repository(), &["rev-parse", "HEAD"])
+            self.git(&self.repository(), &["add", "."]);
+            self.git(&self.repository(), &["commit", "-q", "-m", "A change"]);
+            self.git(&self.repository(), &["rev-parse", "HEAD"])
         }
 
         /// The script with these arguments, in a job.
@@ -2222,9 +2222,17 @@ mod work_build {
         }
 
         /// The checkout the job's later steps find.
-        fn checkout(&self, job: &str) -> PathBuf {
+        fn taken(&self, job: &str) -> PathBuf {
             let env = read(&self.job(job).join("env"));
             PathBuf::from(env.trim().strip_prefix("CHECKOUT=").expect("the job's checkout"))
+        }
+
+        /// A directory for the tests, as a job left it at the repository's last commit.
+        fn checkout(&self, name: &str) -> PathBuf {
+            let dir = self.builds().join(name).join("test");
+            let (from, to) = (self.repository(), dir.display().to_string());
+            self.git(&self.builds(), &["clone", "-q", &from.display().to_string(), &to]);
+            dir
         }
 
         fn lock(&self, name: &str) -> PathBuf {
@@ -2275,14 +2283,14 @@ mod work_build {
         }
     }
 
-    // A new work's directory is at the commit, with what main's holds built in it, and its origin is the host; the one of
-    // the other role is another, which a job may take meanwhile. A tenth of a second.
+    // A new work's directory is at the commit, with what main's holds built in it, and its origin is the host. What cargo
+    // writes into is the work's own, or a build of one work would be taken for another's; and so is the lock a build
+    // takes, or a work would wait for another. A tenth of a second, most of it git's.
     #[test]
     fn a_new_work_starts_from_what_mains_holds_built() {
         let machine = Machine::new();
         let commit = machine.commit(&[("source", "one")]);
-        machine.run("upkeep", &["take", "main", "test", &commit]);
-        let main = machine.checkout("upkeep");
+        let main = machine.checkout("main");
         for (file, text) in [
             ("client/node_modules/package/index.js", "a package"),
             ("target/ci/deps/libdependency.rlib", "a dependency"),
@@ -2293,15 +2301,15 @@ mod work_build {
             create_dir_all(main.join(file).parent().unwrap()).unwrap();
             write(main.join(file), text).unwrap();
         }
-        machine.run("upkeep", &["release", "test"]);
-
         machine.run("tests", &["take", "205", "test", &commit]);
-        let work = machine.checkout("tests");
+        let work = machine.taken("tests");
         assert_eq!(work, machine.builds().join("205/test"));
+        assert_eq!(read(&work.join("source")), "one");
+        assert_eq!(read(&work.join(".git/HEAD")).trim(), commit);
+        let origin = format!("url = {}\n", machine.repository().display());
+        assert!(read(&work.join(".git/config")).contains(&origin));
         assert_eq!(read(&work.join("client/node_modules/package/index.js")), "a package");
         assert_eq!(read(&work.join("target/ci/deps/libdependency.rlib")), "a dependency");
-        // What cargo writes into is the work's own, or a build of one work would be taken for another's; and so is the
-        // lock a build takes, or a work would wait for another.
         for own in [
             "target/ci/.fingerprint/dependency/invoked.timestamp",
             "target/ci/build/dependency/output",
@@ -2311,35 +2319,25 @@ mod work_build {
             assert_eq!(read(&main.join(own)), "a record", "{own} is main's file");
         }
         assert!(!work.join("target/ci/.cargo-lock").exists());
-        assert_eq!(read(&work.join("source")), "one");
-        assert_eq!(machine.git(work.clone(), &["rev-parse", "HEAD"]), commit);
-        assert_eq!(
-            machine.git(work, &["remote", "get-url", "origin"]),
-            machine.repository().display().to_string()
-        );
-        machine.run("lints", &["take", "205", "lint", &commit]);
-        assert_eq!(machine.checkout("lints"), machine.builds().join("205/lint"));
     }
 
     // A later commit changes only the files that differ: one that does not keeps its time, by which cargo takes it for
     // unchanged, though its time is not what git recorded, and what the last job left goes, but for what it built. A
-    // tenth of a second.
+    // tenth of a second, most of it git's.
     #[test]
     fn a_checkout_moved_to_a_commit_writes_only_what_differs_and_keeps_what_was_built() {
         let machine = Machine::new();
-        let first = machine.commit(&[("kept", "one"), ("changed", "one"), (".gitignore", "target/\n")]);
-        machine.run("first", &["take", "205", "test", &first]);
-        let work = machine.checkout("first");
+        machine.commit(&[("kept", "one"), ("changed", "one"), (".gitignore", "target/\n")]);
+        let work = machine.checkout("205");
         let before = SystemTime::now() - Duration::from_secs(1000);
         let kept = File::options().write(true).open(work.join("kept")).unwrap();
         kept.set_modified(before).unwrap();
         create_dir_all(work.join("target")).unwrap();
         write(work.join("target/built"), "a test").unwrap();
         write(work.join("left"), "by the last job").unwrap();
-        machine.run("first", &["release", "test"]);
 
-        let second = machine.commit(&[("changed", "two")]);
-        machine.run("second", &["take", "205", "test", &second]);
+        let commit = machine.commit(&[("changed", "two")]);
+        machine.run("tests", &["take", "205", "test", &commit]);
         assert_eq!(read(&work.join("changed")), "two");
         let time = work.join("kept").metadata().unwrap().modified().unwrap();
         assert_eq!(time, before, "a file that does not differ is not written");
@@ -2347,20 +2345,21 @@ mod work_build {
         assert!(!work.join("left").exists());
     }
 
-    // Two jobs that take one directory take turns: the second waits until the first gives it back, and has it then. A
-    // tenth of a second.
+    // Two jobs that take one directory take turns: the second waits until the first gives it back, and has it then. The
+    // directory of the other role is not held. A tenth of a second, most of it git's.
     #[test]
     fn two_jobs_that_take_one_directory_take_turns() {
         let machine = Machine::new();
         let commit = machine.commit(&[("source", "one")]);
+        machine.checkout("205");
         machine.run("first", &["take", "205", "test", &commit]);
-        assert!(!machine.free("205.test"), "the first job holds it");
+        assert!(!machine.free("205.test") && machine.free("205.lint"));
         let mut second = (machine.script("second", &["take", "205", "test", &commit]).spawn()).expect("bash starts");
         until("the second job waits for the lock", || machine.waited_for("205.test"));
         assert!(!machine.job("second").join("env").exists(), "it went on");
         machine.run("first", &["release", "test"]);
         assert!(second.wait().expect("the second job's step ends").success());
-        assert_eq!(machine.checkout("second"), machine.builds().join("205/test"));
+        assert_eq!(machine.taken("second"), machine.builds().join("205/test"));
         assert!(!machine.free("205.test"), "the second job holds it");
         machine.run("second", &["release", "test"]);
         until("the lock is given back", || machine.free("205.test"));
@@ -2393,16 +2392,14 @@ mod work_build {
         let machine = Machine::new();
         let main = machine.builds().join("main/test");
         create_dir_all(&main).unwrap();
-        machine.git(main.clone(), &["init", "-q"]);
-        let merge = "Do a thing\n\nItem: 7\nWork: W104";
-        machine.git(main, &["commit", "-q", "--allow-empty", "-m", merge]);
+        machine.git(&main, &["init", "-q"]);
+        let merge = "Do a thing\n\nItem: 10\nWork: W104";
+        machine.git(&main, &["commit", "-q", "--allow-empty", "-m", merge]);
         let now = SystemTime::now();
         let long_ago = now - Duration::from_secs(25 * 60 * 60);
         for (name, at) in [
             ("main", long_ago),
-            ("7", now),
             ("10", now),
-            ("101", long_ago),
             ("102", long_ago),
             ("104", now),
             ("14900k-2", now),
@@ -2426,7 +2423,7 @@ mod work_build {
             .map(|e| e.file_name().into_string().unwrap())
             .collect();
         left.sort();
-        assert_eq!(left, ["10", "102", "14900k-2", "7", "main"], "{said}");
+        assert_eq!(left, ["10", "102", "14900k-2", "main"], "{said}");
         assert!(
             said.contains("/104, ") && said.contains(": its work has merged"),
             "{said}"
