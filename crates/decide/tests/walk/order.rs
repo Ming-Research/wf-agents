@@ -125,6 +125,12 @@ fn a_cancelled_work_abandons_even_a_run_with_a_round_under_way() {
     let a = w.start("a");
     w.cancel();
     assert_eq!(w.decide(), abandon("a", a, Abandoning::Cancelled));
+    // Its round is being stopped: the work has ended only once that round has.
+    w.abandon();
+    assert_eq!(w.decide(), busy("a", a));
+    assert_eq!(decide::ended(&"a".into(), &w.records), None);
+    w.stopped(a);
+    assert_eq!(w.decide(), Decision::Ended(End::Cancelled));
 }
 
 #[test]
@@ -142,6 +148,9 @@ fn a_cancelled_work_abandons_each_open_run_in_turn_in_the_order_they_started() {
     w.abandon();
     assert_eq!(w.decide(), abandon("a", a, Abandoning::Cancelled));
     w.abandon();
+    // The second run's round is still being stopped.
+    assert_eq!(w.decide(), busy("a", a));
+    w.stopped(a);
     assert_eq!(w.decide(), Decision::Ended(End::Cancelled));
 }
 

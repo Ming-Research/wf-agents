@@ -480,10 +480,8 @@ pub fn stuck_blocks(
     }
     let mut needed = all;
     for block in &plain {
-        let without: Vec<(&BlockId, Option<&str>)> = (needed.iter())
-            .filter(|(kept, _)| kept != block)
-            .copied()
-            .collect();
+        let without: Vec<(&BlockId, Option<&str>)> =
+            (needed.iter()).filter(|(kept, _)| kept != block).copied().collect();
         if !stalled(&without) {
             needed = without;
         }
@@ -1363,8 +1361,15 @@ impl<'a> Walk<'a> {
         for block in &end.runs_on {
             let mut by = self.makers(&[block]);
             by.retain(|maker| !matches!(maker, Maker::Cell { cell } if *cell == end.id));
-            if !by.is_empty() && !on.iter().any(|w| matches!(w, Waited::New { block: b, .. } if b == block)) {
-                on.push(Waited::New { block: block.clone(), by });
+            if !by.is_empty()
+                && !on
+                    .iter()
+                    .any(|w| matches!(w, Waited::New { block: b, .. } if b == block))
+            {
+                on.push(Waited::New {
+                    block: block.clone(),
+                    by,
+                });
             }
         }
         let people = (on.iter()).any(|waited| match waited {
@@ -1372,10 +1377,7 @@ impl<'a> Walk<'a> {
             _ => false,
         });
         if people {
-            return Decision::Wait {
-                at: end.id.clone(),
-                on,
-            };
+            return Decision::Wait { at: end.id.clone(), on };
         }
         let writers = (end.runs_on.iter())
             .flat_map(|block| self.flow.writers(block))

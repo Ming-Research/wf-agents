@@ -270,13 +270,96 @@ impl W {
     }
 }
 
+impl W {
+    /// The round under way, of this agent cell, hands in these blocks, its carrier having read the work's head as the
+    /// round ended, and names as dealt with everything its round was told ran it. Gives the blocks the return was sent
+    /// back to hand in because the work could not go on without them (`WouldStall`), by name and in order; none where
+    /// it was taken, or sent back for another reason.
+    fn hands_in_stalling(&mut self, cell: &str, blocks: &[(&str, Option<&str>)]) -> Vec<String> {
+        let (run, under_way) = self.round();
+        assert_eq!(under_way, cell, "the round under way is another cell's");
+        let names = self.told(run, cell);
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let mut came = self.read(cell, &names, blocks);
+        came.read = vec![Handed {
+            block: "head".into(),
+            content: "the head".to_string(),
+            matters: true,
+            value: None,
+        }];
+        let effects = self.on(Event::Returned {
+            run,
+            came,
+            spent: Spent::NOTHING,
+        });
+        (effects.iter())
+            .find_map(|effect| match effect {
+                Effect::Round {
+                    run: again,
+                    given: Given::SentBack(unmet),
+                    ..
+                } if *again == run => Some(unmet.iter().flat_map(stalled_for).collect()),
+                _ => None,
+            })
+            .unwrap_or_default()
+    }
+}
+
+/// The blocks a thing wrong with a return says the work could not go on without, by name.
+fn stalled_for(unmet: &Unmet) -> Vec<String> {
+    match unmet {
+        Unmet::WouldStall { blocks } => blocks.iter().map(|b| b.to_string()).collect(),
+        _ => Vec::new(),
+    }
+}
+
+// The work cannot go on past the implementation without the change it hands in, which the cell after it, the look at
+// whether the branch merges, waits for as a whole: the code, the title and the evidence. A return that hands in none of
+// it, as the one that ended a work with only the head the round committed did, is sent back naming the three together,
+// each of which the work needs.
+#[test]
+fn an_implementation_that_hands_in_the_head_alone_is_sent_back_for_the_code_the_title_and_the_evidence_together() {
+    let mut w = W::planned();
+    assert_eq!(w.hands_in_stalling("I1", &[]), ["code", "title", "evidence"]);
+    assert_eq!(w.round().1, "I1", "the return is sent back to the implementation");
+    // Handed in, the work goes on to the look at the branch.
+    assert!(
+        w.hands_in_stalling("I1", &[("code", None), ("title", None), ("evidence", None)])
+            .is_empty()
+    );
+}
+
+#[test]
+fn an_implementation_that_hands_in_all_but_the_title_is_sent_back_for_the_title_alone() {
+    let mut w = W::planned();
+    assert_eq!(
+        w.hands_in_stalling("I1", &[("code", None), ("evidence", None)]),
+        ["title"]
+    );
+    assert_eq!(w.round().1, "I1", "the return is sent back to the implementation");
+}
+
+// A doubt of the plan runs the research, which is the work going on: it is no reason to send the return back for the
+// change, and the doubt is no block the work needs the implementation to write.
+#[test]
+fn an_implementation_that_hands_in_its_doubt_of_the_plan_alone_is_taken_and_runs_the_research() {
+    let mut w = W::planned();
+    assert!(w.hands_in_stalling("I1", &[("plan_doubts", None)]).is_empty());
+    assert_eq!(w.round().1, "R1", "the research takes the doubt");
+}
+
 // What an agent writes in a dialogue is never handed in as changing nothing in meaning: the implementation's doubt of
 // the plan, so marked, is sent back, and so it does not stay unseen by the research it is meant for; the doubt handed in
 // as it is runs the research.
 #[test]
 fn the_implementations_doubt_handed_in_as_changing_nothing_is_sent_back_and_so_handed_in_runs_the_research() {
     let mut w = W::planned();
-    let evidence = [("code", None), ("title", None), ("evidence", None), ("plan_doubts", None)];
+    let evidence = [
+        ("code", None),
+        ("title", None),
+        ("evidence", None),
+        ("plan_doubts", None),
+    ];
     assert_eq!(
         w.hands_in_with("I1", &evidence, &["plan_doubts"]),
         ["unchanged_dialogue"]
@@ -291,7 +374,12 @@ fn the_implementations_doubt_handed_in_as_changing_nothing_is_sent_back_and_so_h
 #[test]
 fn the_research_s_answer_to_a_doubt_handed_in_as_changing_nothing_is_sent_back() {
     let mut w = W::planned();
-    let doubt = [("code", None), ("title", None), ("evidence", None), ("plan_doubts", None)];
+    let doubt = [
+        ("code", None),
+        ("title", None),
+        ("evidence", None),
+        ("plan_doubts", None),
+    ];
     assert!(w.hands_in_with("I1", &doubt, &[]).is_empty());
     assert_eq!(w.round().1, "R1", "the research takes the doubt");
     let answer = [("deep_needed", Some("no")), ("plan_doubts", None)];
@@ -725,7 +813,11 @@ fn a_better_way_runs_the_research_before_the_plans_reviews_judge_the_plan() {
 #[test]
 fn a_code_review_s_point_runs_the_implementation_before_the_test_review_which_then_judges_the_fix() {
     let mut w = W::planned();
-    w.commits("I1", &[("code", None), ("title", None), ("evidence", None)], &[("head", "c1")]);
+    w.commits(
+        "I1",
+        &[("code", None), ("title", None), ("evidence", None)],
+        &[("head", "c1")],
+    );
     w.hands_in("T1", &[("review_ok", Some("no")), ("review", None)], Vec::new());
     let (implementing, cell) = w.round();
     assert_eq!(

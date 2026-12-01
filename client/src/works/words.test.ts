@@ -390,6 +390,13 @@ describe('what a work does now, in words', () => {
     const main: Waited = { kind: 'outside', source: 'main', cell: 'M1', why: 'What fails also fails on main.' };
     expect(waitedWords(main)).toBe('main to move, before M1 runs again: What fails also fails on main.');
     expect(stateOf(doing({ kind: 'waits', at: 'M1', on: [main] })).word).toBe('Waiting for main');
+    // At its last cell nothing new runs, a new version of a block is what a work waits for, by whom can write it.
+    const fresh: Waited = { kind: 'new', block: 'words', by: [{ kind: 'owner' }, { kind: 'cell', cell: 'T1' }] };
+    expect(waitedWords(fresh)).toBe('a new version of words, which the owner or cell T1 can write');
+    const outside: Waited = { kind: 'new', block: 'dependencies', by: [{ kind: 'outside', source: 'dependencies' }] };
+    expect(waitedWords(outside)).toBe(
+      'a new version of dependencies, which the outside (dependencies) can write',
+    );
   });
 
   it('gives what waits on the owner and a halted work the one red tone of a stop, and the owner\'s pause a quiet one', () => {

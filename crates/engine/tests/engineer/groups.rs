@@ -222,7 +222,16 @@ fn a_return_of_the_implementation_that_writes_the_acceptance_is_sent_back() {
     assert_eq!(cell, "I1");
     let told = w.told(run, "I1");
     let told: Vec<&str> = told.iter().map(String::as_str).collect();
-    let effects = w.returns("I1", &told, &[("code", None), ("title", None), ("evidence", None), ("acceptance", None)]);
+    let effects = w.returns(
+        "I1",
+        &told,
+        &[
+            ("code", None),
+            ("title", None),
+            ("evidence", None),
+            ("acceptance", None),
+        ],
+    );
     let unmet = unmet_of(&effects, run).expect("the return is sent back");
     assert!(
         unmet.contains(&Unmet::NotAnOutput {

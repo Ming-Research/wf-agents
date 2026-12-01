@@ -501,6 +501,13 @@ impl History {
             let first = if items.chance(25) { "waiting" } else { "merged" };
             w.outside_sets(ITEMS, first);
         }
+        // In a quarter of the histories, drawn apart from the rest, "ready" and "flip" count as yes before anyone writes
+        // them, as a choice of a flow with a default does: what holds by it is read so by the walk and by the reading.
+        let mut defaulting = Rng::new(seed ^ 0x0DEF_A017_7E57_0001);
+        if defaulting.chance(25) {
+            let defaults = BTreeMap::from([("ready".into(), "yes".to_string()), ("flip".into(), "yes".to_string())]);
+            w.flow = w.flow.clone().with_defaults(defaults);
+        }
         w.person_writes(BRIEF);
         if rng.chance(40) || judged.is_some() {
             w.says(GATE, true);
@@ -1639,15 +1646,13 @@ fn one_history(seed: u64, drawn: Drawn, log: &mut Vec<String>, verdict: &mut Ver
         if h.failing.is_some() && h.paused && !h.cancelled {
             h.toggle_pause();
         }
-        if !h.cancelled {
-            let bound = h.bound();
-            let mut steps = 0;
-            while h.step(false) {
-                steps += 1;
-                assert!(steps <= bound, "the work has not come to rest within {bound} steps");
-            }
-            properties::reaches(&mut h.verdict, &h.w.flow, &h.w.records, &h.moments);
+        let bound = h.bound();
+        let mut steps = 0;
+        while h.step(false) {
+            steps += 1;
+            assert!(steps <= bound, "the work has not come to rest within {bound} steps");
         }
+        properties::reaches(&mut h.verdict, &h.w.flow, &h.w.records, &h.moments);
         properties::replay(&mut h.verdict, &h.w.flow, &h.w.records, &h.moments);
         h.count_blocks();
     }));

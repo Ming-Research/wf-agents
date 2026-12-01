@@ -114,7 +114,10 @@ pub const REACHED: &[&str] = &[
     RULED_ON,
     STALLED,
     HELD_BACK,
+    READ_BY_DEFAULT,
 ];
+
+const READ_BY_DEFAULT: &str = "a key of a cell reads a block that was never written, which has a default";
 
 pub const HELD_BACK: &str = "a work that has run waits where it stands for what only the outside makes hold";
 pub const PERSON_UNDER_WAY: &str = "a person writes while a round is under way";
@@ -629,6 +632,7 @@ pub fn decision(v: &mut Verdict, flow: &Flow, reading: &Reading, d: &Decision, r
 
     question_holds(v, flow, reading, d);
     rest_read(v, flow, reading, d);
+    read_by_default(v, flow, reading);
     let merge = flow.cells().len() - 1;
     match d {
         Decision::Wait { at, on } => {
@@ -720,6 +724,26 @@ pub fn decision(v: &mut Verdict, flow: &Flow, reading: &Reading, d: &Decision, r
     };
     if merge_begins {
         settled(v, flow, reading);
+    }
+}
+
+/// Counts the keys of the cells that read a block never written which has a default, so that the histories prove they
+/// reach the case in which a key holds or fails by a default (decision conditions-and-preconditions; the reading and the
+/// walk both read a block never written as its default).
+fn read_by_default(v: &mut Verdict, flow: &Flow, reading: &Reading) {
+    for cell in flow.cells() {
+        for key in cell.applies.iter().chain(&cell.requires) {
+            let blocks: Vec<&BlockId> = match key {
+                Condition::Is { block, .. } => vec![block],
+                Condition::Test(test) => flow.tests()[test].reads.iter().collect(),
+            };
+            if blocks
+                .iter()
+                .any(|b| reading.current(b).is_none() && flow.default_of(b).is_some())
+            {
+                v.count(READ_BY_DEFAULT);
+            }
+        }
     }
 }
 
@@ -1066,8 +1090,10 @@ fn stalled(
     }
     // At its last cell it waits, not stalls, where a person or a source outside the work writes a block that runs it.
     if on.is_empty()
-        && let Some(b) = (cell.runs_on.iter())
-            .find(|b| flow.outsiders(b).is_some_and(|o| o.people || o.by_owner || o.outside.is_some()))
+        && let Some(b) = (cell.runs_on.iter()).find(|b| {
+            flow.outsiders(b)
+                .is_some_and(|o| o.people || o.by_owner || o.outside.is_some())
+        })
     {
         v.fail(
             STALLED_RIGHT,

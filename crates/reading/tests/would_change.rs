@@ -78,7 +78,11 @@ fn a_write_that_changes_nothing_keeps_the_meaning_of_the_version_put_in_to_its_r
     let reading = Reading::new(&w.flow, &w.records);
     let meaning = |at| reading.of(&"b0".into()).iter().find(|v| v.at == at).map(|v| v.meaning);
     assert_eq!(meaning(version), Some(Some(version)));
-    assert_eq!(meaning(wrote), Some(Some(version)), "told of the version, it kept its meaning");
+    assert_eq!(
+        meaning(wrote),
+        Some(Some(version)),
+        "told of the version, it kept its meaning"
+    );
 
     // The same write of a round that was told of no such version has a meaning of its own.
     let mut w = World::with_gate(vec![cell("first", &["brief"], &["b0"])]);
@@ -87,6 +91,14 @@ fn a_write_that_changes_nothing_keeps_the_meaning_of_the_version_put_in_to_its_r
     w.person_writes("b0");
     let wrote = w.finish("first", &[("b0", DoesNotMatter)]);
     let reading = Reading::new(&w.flow, &w.records);
-    let meaning = reading.of(&"b0".into()).iter().find(|v| v.at == wrote).map(|v| v.meaning);
-    assert_eq!(meaning, Some(Some(wrote)), "not told of the version, it was not taken at its word");
+    let meaning = reading
+        .of(&"b0".into())
+        .iter()
+        .find(|v| v.at == wrote)
+        .map(|v| v.meaning);
+    assert_eq!(
+        meaning,
+        Some(Some(wrote)),
+        "not told of the version, it was not taken at its word"
+    );
 }

@@ -209,3 +209,81 @@ fn a_block_the_cell_itself_watches_is_no_block_it_is_told_to_write() {
     let mut w = research_to_merge(cell("research", &["background", "plan"], &["deep", "plan"]));
     assert!(stuck_after(&mut w, &[("deep", Value("no"))]).is_empty());
 }
+
+// A choice the return left out is a block it is told to write too: a value of it lets the work go on, as here where the
+// plan is handed in and the implementation waits to be told that no deeper look is needed.
+#[test]
+fn a_choice_the_return_leaves_out_is_named_where_a_value_of_it_lets_the_work_go_on() {
+    let mut w = research_to_merge(the_research());
+    assert_eq!(stuck_after(&mut w, &[("plan", Matters)]), ["deep".into()]);
+}
+
+/// The research, and an implementation that goes on only where the plan and the extra have each a version, as a named
+/// test of all the content of both says: one of them alone does not let the work go on, and both together do.
+fn research_whose_implementation_needs_both_the_plan_and_the_extra() -> World {
+    let both = Test {
+        kind: TestKind::AllContent,
+        reads: vec!["plan".into(), "extra".into()],
+        is: None,
+    };
+    let cells = vec![
+        cell("research", &["background"], &["deep", "plan", "extra"]),
+        when(
+            "deep",
+            "no",
+            requiring("both", cell("implement", &["plan", "extra"], &["code"])),
+        ),
+        cell("check", &["code"], &["checked"]),
+        requiring("checked", cell("merge", &["checked"], &[])),
+    ];
+    let checked = Test {
+        kind: TestKind::All,
+        reads: vec!["checked".into()],
+        is: Some("yes".to_string()),
+    };
+    let tests = BTreeMap::from([("both".into(), both), ("checked".into(), checked)]);
+    let mut w = World::with_tests(cells, tests);
+    w.written_by_cells("checked");
+    w.person_writes("background");
+    w
+}
+
+// Where the work needs several blocks of the cell and none alone is enough, all those it needs are named together, each
+// as one the work cannot do without.
+#[test]
+fn blocks_the_work_needs_together_are_named_together_and_only_those() {
+    let mut w = research_whose_implementation_needs_both_the_plan_and_the_extra();
+    assert_eq!(
+        stuck_after(&mut w, &[("deep", Value("no"))]),
+        ["plan".into(), "extra".into()]
+    );
+    // Where one of the two is handed in, the other alone is named.
+    let mut w = research_whose_implementation_needs_both_the_plan_and_the_extra();
+    assert_eq!(
+        stuck_after(&mut w, &[("deep", Value("no")), ("plan", Matters)]),
+        ["extra".into()]
+    );
+    let mut w = research_whose_implementation_needs_both_the_plan_and_the_extra();
+    assert!(stuck_after(&mut w, &[("deep", Value("no")), ("plan", Matters), ("extra", Matters)]).is_empty());
+}
+
+// A block that lets the work go on alone is named alone, whatever else the cell may write.
+#[test]
+fn a_block_that_lets_the_work_go_on_alone_is_named_alone_beside_one_that_would_not() {
+    let mut w = research_to_merge(cell("research", &["background"], &["deep", "plan", "extra"]));
+    assert_eq!(stuck_after(&mut w, &[("deep", Value("no"))]), ["plan".into()]);
+}
+
+// A work at its last cell for a block that a cell and the owner both write is named for that block as one that only
+// cells write is: the owner's word is no reason to leave out what the cell may write.
+#[test]
+fn a_block_that_runs_the_last_cell_and_the_owner_writes_too_is_named_where_the_cell_would_write_it() {
+    let cells = vec![
+        cell("research", &["background"], &["words"]),
+        cell("last", &["words"], &[]),
+    ];
+    let mut w = World::new(cells);
+    w.written_outside_by_owner("words", "words");
+    w.person_writes("background");
+    assert_eq!(stuck_after(&mut w, &[]), ["words".into()]);
+}

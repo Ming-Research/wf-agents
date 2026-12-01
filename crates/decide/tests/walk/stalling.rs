@@ -226,3 +226,92 @@ fn a_stalled_work_is_stalled_whether_or_not_it_is_paused() {
     w.engine_pauses("it can go on by itself no further");
     assert_eq!(w.decide(), stalled);
 }
+
+/// The work at its last cell, which only a new version of `words` would run: the first cell has run, and `words` has no
+/// version.
+fn at_the_last_cell_for_words() -> World {
+    let mut w = World::new(vec![cell("first", &["brief"], &["b0"]), cell("last", &["words"], &[])]);
+    w.person_writes("brief");
+    w
+}
+
+#[test]
+fn a_work_at_its_last_cell_waits_for_a_new_version_of_a_block_the_owner_writes_and_is_not_stalled() {
+    let mut w = at_the_last_cell_for_words();
+    w.written_outside_by_owner("words", "words");
+    w.run("first", &[("b0", Matters)]);
+    assert_eq!(
+        w.decide(),
+        wait(
+            "last",
+            vec![Waited::New {
+                block: "words".into(),
+                by: vec![Maker::Owner]
+            }]
+        )
+    );
+}
+
+#[test]
+fn a_work_at_its_last_cell_waits_for_a_source_outside_the_work_that_writes_the_block_that_runs_it() {
+    let mut w = at_the_last_cell_for_words();
+    w.written_outside("words", "dependencies");
+    w.run("first", &[("b0", Matters)]);
+    assert_eq!(
+        w.decide(),
+        wait(
+            "last",
+            vec![Waited::New {
+                block: "words".into(),
+                by: vec![Maker::Outside {
+                    source: "dependencies".into()
+                }]
+            }]
+        )
+    );
+}
+
+#[test]
+fn a_work_at_its_last_cell_names_each_block_that_runs_it_and_who_writes_it_cells_among_them() {
+    let mut w = World::new(vec![
+        cell("first", &["brief"], &["b0"]),
+        cell("second", &["b0"], &["b1"]),
+        cell("last", &["b1", "words"], &[]),
+    ]);
+    w.written_outside("words", "dependencies");
+    w.person_writes("brief");
+    w.run("first", &[("b0", Matters)]);
+    // The second cell hands in nothing, so b1 has no version and neither has `words`.
+    w.run("second", &[]);
+    assert_eq!(
+        w.decide(),
+        wait(
+            "last",
+            vec![
+                Waited::New {
+                    block: "b1".into(),
+                    by: vec![by_cell("second")]
+                },
+                Waited::New {
+                    block: "words".into(),
+                    by: vec![Maker::Outside {
+                        source: "dependencies".into()
+                    }]
+                }
+            ]
+        )
+    );
+}
+
+#[test]
+fn a_work_at_its_last_cell_whose_blocks_only_cells_write_is_stalled_and_names_each_cell_that_writes_them() {
+    let mut w = World::new(vec![
+        cell("first", &["brief"], &["b0"]),
+        cell("second", &["b0"], &["b1"]),
+        cell("last", &["b1"], &[]),
+    ]);
+    w.person_writes("brief");
+    w.run("first", &[("b0", Matters)]);
+    w.run("second", &[]);
+    assert_eq!(w.decide(), stalled("last", &[], &[("second", Unrun::NothingNew)]));
+}
