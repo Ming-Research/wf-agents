@@ -514,6 +514,9 @@ struct Checks {
     history: Arc<Vec<timed::Merge>>,
     /// What they say ([`timed::tested`]), with how many values a history was judged from at least.
     tested: Option<(usize, timed::Tested)>,
+    /// The suites of each machine that the check before a merge judges by ([`timed::suites`]), with how many values a
+    /// history was judged from at least.
+    suites: Option<(usize, timed::Suites)>,
 }
 
 #[cfg(test)]
@@ -521,6 +524,8 @@ thread_local! {
     /// How many times the merged checks of a project were worked out from the works' records on this thread
     /// ([`Driver::checks`]): what a test of what a read of the tests' times costs reads.
     static CHECKS_WORKED_OUT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many times the suites of a project's merged checks were worked out on this thread ([`Driver::suites`]).
+    static SUITES_WORKED_OUT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// The next revision of a work as the driver holds it ([`Held::revision`]): one never given before in this process.
@@ -1671,6 +1676,7 @@ impl Driver {
                     history: Arc::new(timed::history(merged)),
                     of,
                     tested: None,
+                    suites: None,
                 };
             }
             kept
@@ -2469,11 +2475,23 @@ impl Driver {
 
     /// The merged checks of the work's project by machine, which the check before a merge judges what the tests took by
     /// ([`timed::suites`]); none where the installation says no number of values to judge by, or the work is not held.
+    /// Worked out again only where the merged checks or the number of values changed since: every engine round asks.
     pub fn suites(&self, work: WorkNumber) -> timed::Suites {
         let Some(held) = self.works.get(&work) else {
             return timed::Suites::default();
         };
-        timed::suites(&self.merged_checks(held.item.project.as_deref()), self.samples())
+        let samples = self.samples();
+        let mut checks = self.checks(held.item.project.as_deref());
+        match &checks.suites {
+            Some((judged_by, suites)) if *judged_by == samples => suites.clone(),
+            _ => {
+                #[cfg(test)]
+                SUITES_WORKED_OUT.with(|worked_out| worked_out.set(worked_out.get() + 1));
+                let suites = timed::suites(&checks.history, samples);
+                checks.suites = Some((samples, suites.clone()));
+                suites
+            }
+        }
     }
 
     /// The median of each test's times in the earlier fast runs of the work's project, every work of it counted, by the
@@ -4775,5 +4793,21 @@ mod tests {
             "the times of its latest three checks, the earliest first"
         );
         assert_eq!(driver.suites(WorkNumber(999)), timed::Suites::default(), "no such work");
+
+        // Every engine round asks: they are worked out once for these merges, and again once another work merged.
+        let worked_out = || SUITES_WORKED_OUT.with(|worked_out| worked_out.replace(0));
+        worked_out();
+        assert_eq!(driver.suites(going), given);
+        assert_eq!(driver.suites(going), given);
+        assert_eq!(
+            worked_out(),
+            0,
+            "the same merged checks give the same suites, worked out before"
+        );
+        hands_in(&mut driver, &mut now, going, "merged");
+        let next = written(&mut driver, &mut now);
+        assert_ne!(driver.suites(next), given, "the merge of another work is in them");
+        assert_eq!(driver.suites(next), driver.suites(next));
+        assert_eq!(worked_out(), 1, "worked out once for the new merge, not for each ask");
     }
 }

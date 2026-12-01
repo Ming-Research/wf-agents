@@ -933,6 +933,67 @@ mod tests {
         assert_eq!(slower(&suites, &check(721)).slower.len(), 1);
     }
 
+    fn scale_history() -> Vec<Merge> {
+        (1..=80u64)
+            .map(|w| {
+                let names: Vec<String> = (0..4_000)
+                    .map(|i| format!("module::tests::a_test_of_a_long_name_{i:05}"))
+                    .collect();
+                let tests: Vec<(&str, u64)> = names.iter().map(|n| (n.as_str(), 100 + w % 7)).collect();
+                on("a 13th Gen Intel(R) Core(TM) i9-14900K, 14900k", w, &tests)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn scale_build_only() {
+        let history = scale_history();
+        assert_eq!(history.len(), 80);
+    }
+
+    #[test]
+    fn scale_suites() {
+        let history = scale_history();
+        let suites = suites(&history, 19);
+        assert_eq!(suites.of.len(), 1);
+    }
+
+    #[test]
+    fn scale_suites_ten_times() {
+        let history = scale_history();
+        for _ in 0..10 {
+            let suites = suites(&history, 19);
+            assert_eq!(suites.of.len(), 1);
+        }
+    }
+
+    // Of more tests than a verdict lists, it lists LISTED: those furthest above their own median, the most first, and
+    // where as far above, in the order of their unit and name. 25 tests of 100 ms in each of 20 checks, five
+    // of each excess of 100 to 500 ms in the work's check: the 20 of 200 to 500 are listed and the five of 100 are not.
+    #[test]
+    fn a_check_of_more_tests_than_are_listed_lists_those_furthest_above_their_own_median_by_name_where_as_far() {
+        let names: Vec<String> = (0..25).map(|i| format!("t{i:02}")).collect();
+        let on_m = |work: u64, excess: &dyn Fn(usize) -> u64| {
+            let tests: Vec<(&str, u64)> = (names.iter().enumerate())
+                .map(|(i, name)| (name.as_str(), 100 + excess(i)))
+                .collect();
+            on("m", work, &tests)
+        };
+        let history: Vec<Merge> = (1..=20).map(|w| on_m(w, &|_| 0)).collect();
+        let found = slower(&suites(&history, 19), &on_m(21, &|i| 100 * (i as u64 % 5 + 1)));
+        assert_eq!(found.slower.len(), 1, "{found:?}");
+        let one = &found.slower[0];
+        assert_eq!((one.tests, one.sum, one.median), (25, 10_000, 2_500));
+        let listed: Vec<&str> = one.slowest.iter().map(|s| s.name.as_str()).collect();
+        let mut expected: Vec<&str> = Vec::new();
+        for rest in [4, 3, 2, 1] {
+            expected.extend((0..25).filter(|i| i % 5 == rest).map(|i| names[i].as_str()));
+        }
+        assert_eq!(expected.len(), LISTED);
+        assert_eq!(listed, expected);
+        assert_eq!(one.slowest[0].millis - one.slowest[0].median, 500);
+    }
+
     // Only the tests that every one of the machine's checks has count, in the work's check and in each of them: a test
     // the check has that the history does not, as the work's new tests, and one missing from one check of the history,
     // move nothing.
