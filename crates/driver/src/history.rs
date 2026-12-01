@@ -28,7 +28,9 @@ pub const HISTORY_SAMPLES: usize = 19;
 const HISTORY_SET_ASIDE: usize = 20;
 
 /// The line of a history: past the largest value that is left once the top `ceil(n / 20)` values are set aside, by as
-/// much as that is past the median. None for an empty history.
+/// much as that is past the median. None for an empty history. From three values the line stands at the median or past
+/// it; of two, the largest left is the smaller, and the line may stand under their median: a history is asked for
+/// [`HISTORY_SAMPLES`] values before it is judged by.
 pub fn line(values: &[f64]) -> Option<f64> {
     line_of_sorted(sorted(values).as_slice())
 }

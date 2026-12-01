@@ -374,15 +374,20 @@ pub fn tested(project: Option<String>, history: &[Merge], samples: usize) -> Tes
 
 /// How long one test of the project's CI may run before it is stopped, in milliseconds: the line of the slowest passed
 /// test of each of the latest `samples` merged checks, one value to a check, since what is judged is how slow the
-/// slowest test of a check may be, not how slow a test is among the thousands each check runs. None with fewer merged
-/// checks than that, or none that read a test's time.
+/// slowest test of a check may be, not how slow a test is among the thousands each check runs. A merged check that read
+/// no passed test's time has no value and is passed over: the history is the latest `samples` checks that have one, and
+/// there is no line from fewer.
 pub fn test_time(history: &[Merge], samples: usize) -> Option<f64> {
-    if samples == 0 || history.len() < samples {
+    if samples == 0 {
         return None;
     }
-    let values: Vec<f64> = (history[history.len() - samples..].iter())
+    let values: Vec<f64> = (history.iter().rev())
         .filter_map(|merge| merge.tests.values().max().map(|millis| *millis as f64))
+        .take(samples)
         .collect();
+    if values.len() < samples {
+        return None;
+    }
     line(&values).filter(|line| *line > 0.0)
 }
 
