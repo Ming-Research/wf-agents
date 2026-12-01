@@ -14,8 +14,9 @@ fn items_and_their_works_are_numbered_from_one_in_the_order_they_are_added() {
     let (a, wa) = h.add(new_item("a", &[], "judged"));
     let (b, wb) = h.add(new_item("b", &[a], "short"));
     let (c, wc) = h.add(new_item("c", &[b, a], "plain"));
-    assert_eq!((a, b, c), (ItemNumber(1), ItemNumber(2), ItemNumber(3)));
-    assert_eq!((wa, wb, wc), (WorkNumber(1), WorkNumber(2), WorkNumber(3)));
+    // The home of the tests' items, which the first of them is added under, is the first item.
+    assert_eq!((a, b, c), (ItemNumber(2), ItemNumber(3), ItemNumber(4)));
+    assert_eq!((wa, wb, wc), (WorkNumber(2), WorkNumber(3), WorkNumber(4)));
     let shown: Vec<(WorkNumber, ItemNumber, &str, &str, Vec<ItemNumber>)> = (h.d().works())
         .map(|k| {
             let item = k.item;
@@ -31,6 +32,7 @@ fn items_and_their_works_are_numbered_from_one_in_the_order_they_are_added() {
     assert_eq!(
         shown,
         [
+            (WorkNumber(1), ItemNumber(1), "deliver", "home", vec![a, b, c]),
             (wa, a, "judged", "a", vec![]),
             (wb, b, "short", "b", vec![a]),
             (wc, c, "plain", "c", vec![a, b]),
@@ -38,8 +40,8 @@ fn items_and_their_works_are_numbered_from_one_in_the_order_they_are_added() {
     );
     let kept = h.d().work(wb).expect("the work is there");
     assert_eq!(kept.flow.name, "short");
-    assert!(h.d().work(WorkNumber(4)).is_none());
-    assert!(h.d().view(WorkNumber(4)).is_none());
+    assert!(h.d().work(WorkNumber(5)).is_none());
+    assert!(h.d().view(WorkNumber(5)).is_none());
 }
 
 #[test]
@@ -118,7 +120,7 @@ fn an_item_depending_on_one_the_driver_does_not_have_is_refused_and_nothing_chan
     let (a, _) = h.add(new_item("a", &[], "judged"));
     let why = h.refused(|d, now| d.add(now, new_item("b", &[a, ItemNumber(7)], "judged")).map(drop));
     assert_eq!(why, Failed::NoSuchItem(ItemNumber(7)));
-    assert_eq!(h.add(new_item("b", &[a], "judged")), (ItemNumber(2), WorkNumber(2)));
+    assert_eq!(h.add(new_item("b", &[a], "judged")), (ItemNumber(3), WorkNumber(3)));
 }
 
 #[test]
@@ -135,7 +137,7 @@ fn an_item_on_a_flow_the_driver_was_not_given_is_refused_and_nothing_changes() {
     let mut h = H::new();
     let why = h.refused(|d, now| d.add(now, new_item("a", &[], "nowhere")).map(drop));
     assert_eq!(why, Failed::NoSuchFlow("nowhere".into()));
-    assert_eq!(h.add(new_item("a", &[], "short")), (ItemNumber(1), WorkNumber(1)));
+    assert_eq!(h.add(new_item("a", &[], "short")), (ItemNumber(2), WorkNumber(2)));
 }
 
 #[test]
@@ -187,10 +189,11 @@ fn a_first_write_the_flow_does_not_allow_is_refused_and_nothing_changes() {
             writes,
             ..new_item("b", &[], "judged")
         };
+        let new = h.in_place(new);
         let why = h.refused(|d, now| d.add(now, new).map(drop));
         assert_eq!(refusal(why), refused);
     }
-    assert_eq!(h.add(new_item("b", &[], "judged")), (ItemNumber(2), WorkNumber(2)));
+    assert_eq!(h.add(new_item("b", &[], "judged")), (ItemNumber(3), WorkNumber(3)));
 }
 
 #[test]
@@ -338,17 +341,18 @@ fn an_add_cut_short_at_any_call_of_the_store_leaves_all_of_it_or_none_and_the_wo
                 continue;
             }
             wholes += 1;
+            // The home, a, and b: the home before a, which it was added for.
             assert_eq!(
                 after.0.len(),
-                2,
+                3,
                 "the item is there without its work, or the reverse: {after:?}"
             );
             assert_eq!(
                 after.1.len(),
-                2,
+                3,
                 "the item is there without its work, or the reverse: {after:?}"
             );
-            let w = WorkNumber(2);
+            let w = WorkNumber(3);
             assert_eq!(h.decision(w), waits_for_dependencies("write"));
             assert_eq!(h.dependencies(w).as_deref(), Some(WAITING));
             assert!(decide::paused(&h.d().work(w).expect("the work is there").work.records));
@@ -389,6 +393,7 @@ fn an_item_is_added_paused_with_its_reason_and_the_items_the_pause_waits_for() {
         waits_for: vec![ItemNumber(9)],
         ..new_item("d", &[], "plain")
     };
+    let nowhere = h.in_place(nowhere);
     let failed = h.refused(|d, now| d.add(now, nowhere).map(|_| ()));
     assert_eq!(failed, Failed::NoSuchItem(ItemNumber(9)));
 }

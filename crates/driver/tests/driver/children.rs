@@ -21,11 +21,43 @@ fn held() -> H {
     h
 }
 
-/// Items of these titles, each added depending on nothing.
+/// Items of these titles, each added depending on nothing, as roots of the tree: no item stands over one, so that the
+/// first item that depends on it is the one its main dependency is on.
 fn free(h: &mut H, titles: &[&str]) -> Vec<ItemNumber> {
     (titles.iter())
-        .map(|title| h.add(new_item(title, &[], "short")).0)
+        .map(|title| {
+            let root = NewItem {
+                root: true,
+                ..new_item(title, &[], "deliver")
+            };
+            h.add(root).0
+        })
         .collect()
+}
+
+/// The item, under a root of its own: the open children of the one root every item stands under would be counted too.
+fn up(h: &mut H, new: NewItem) -> NewItem {
+    let home = NewItem {
+        root: true,
+        why: Some("The home of an item of a test.".to_string()),
+        ..new_item("home", &[], "deliver")
+    };
+    NewItem {
+        under: vec![h.add(home).0],
+        ..new
+    }
+}
+
+/// Adds the item under a root of its own.
+fn add_up(h: &mut H, new: NewItem) -> (ItemNumber, WorkNumber) {
+    let new = up(h, new);
+    h.add(new)
+}
+
+/// Adds the item under a root of its own, and gives each item it left past the warning.
+fn add_crowding_up(h: &mut H, new: NewItem) -> (ItemNumber, WorkNumber, Vec<Crowded>) {
+    let new = up(h, new);
+    h.add_crowding(new)
 }
 
 /// An item left with this many open children, past this limit.
@@ -48,16 +80,17 @@ fn an_item_added_on_its_dependencies_is_warned_past_the_warning_and_refused_past
     let mut h = held();
     let a = free(&mut h, &["a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9"]);
     // Two children are no more than the warning.
-    let (_, _, warned) = h.add_crowding(new_item("two", &a[0..2], "short"));
+    let (_, _, warned) = add_crowding_up(&mut h, new_item("two", &a[0..2], "short"));
     assert_eq!(warned, []);
     // Three are, and the add names the item it made.
-    let (three, _, warned) = h.add_crowding(new_item("three", &a[2..5], "short"));
+    let (three, _, warned) = add_crowding_up(&mut h, new_item("three", &a[2..5], "short"));
     assert_eq!(warned, [crowded(Some(three), 3, LIMITS.warn)]);
     // Four are more than the most: refused, the item that was to be added named as new, and nothing kept.
-    let why = h.refused(|d, now| d.add(now, new_item("four", &a[5..9], "short")).map(drop));
+    let four = up(&mut h, new_item("four", &a[5..9], "short"));
+    let why = h.refused(|d, now| d.add(now, four).map(drop));
     assert_eq!(why, Failed::Crowded(vec![crowded(None, 4, LIMITS.most)]));
     // Items another item's main dependency is on already stay under it, and are no children of the new one.
-    let (_, _, warned) = h.add_crowding(new_item("shadows", &a[0..5], "short"));
+    let (_, _, warned) = add_crowding_up(&mut h, new_item("shadows", &a[0..5], "short"));
     assert_eq!(warned, [], "the items it depends on are drawn under the others");
 }
 
@@ -65,8 +98,8 @@ fn an_item_added_on_its_dependencies_is_warned_past_the_warning_and_refused_past
 fn a_dependency_added_or_made_the_main_one_is_held_to_the_children_it_leaves() {
     let mut h = held();
     let a = free(&mut h, &["a1", "a2", "a3", "b"]);
-    let (p, _, _) = h.add_crowding(new_item("p", &a[0..3], "short"));
-    let (q, _) = h.add(new_item("q", &[a[3]], "short"));
+    let (p, _, _) = add_crowding_up(&mut h, new_item("p", &a[0..3], "short"));
+    let (q, _) = add_up(&mut h, new_item("q", &[a[3]], "short"));
     // b's main dependency is q's, so p coming to depend on it gives p no child.
     assert_eq!(taken(&mut h, vec![(p, Asked::Item(ItemChange::DependsOn(a[3])))]), []);
     // Made p's main one, b would be p's fourth child.
@@ -100,10 +133,10 @@ fn a_dependency_added_or_made_the_main_one_is_held_to_the_children_it_leaves() {
 fn a_dependency_taken_away_or_a_cancel_that_moves_children_is_held_to_where_they_go() {
     let mut h = held();
     let b = free(&mut h, &["b1", "b2", "b3", "a"]);
-    let (q, _, warned) = h.add_crowding(new_item("q", &b[0..3], "short"));
+    let (q, _, warned) = add_crowding_up(&mut h, new_item("q", &b[0..3], "short"));
     assert_eq!(warned, [crowded(Some(q), 3, LIMITS.warn)]);
     // a is p's child; q depends on it too, under p.
-    let (p, _) = h.add(new_item("p", &[b[3]], "short"));
+    let (p, _) = add_up(&mut h, new_item("p", &[b[3]], "short"));
     assert_eq!(taken(&mut h, vec![(q, Asked::Item(ItemChange::DependsOn(b[3])))]), []);
     // Taken from p, or p cancelled, a would go to q, its fourth child.
     let to_q = Failed::Crowded(vec![crowded(Some(q), 4, LIMITS.most)]);
@@ -125,7 +158,7 @@ fn a_dependency_taken_away_or_a_cancel_that_moves_children_is_held_to_where_they
 fn a_reopen_is_held_to_the_children_it_opens_again() {
     let mut h = held();
     let b = free(&mut h, &["b1", "b2", "b3", "b4"]);
-    let (q, _, _) = h.add_crowding(new_item("q", &b[0..3], "short"));
+    let (q, _, _) = add_crowding_up(&mut h, new_item("q", &b[0..3], "short"));
     // A cancelled child is not open: q has two, and a fourth item makes three.
     let (_, todos) = h.changes(vec![(b[2], Asked::Cancel)]).expect("b3 is cancelled");
     h.released(todos);
@@ -149,7 +182,7 @@ fn a_reopen_is_held_to_the_children_it_opens_again() {
 fn a_child_ended_as_merged_outside_the_engine_is_open_no_more_and_stays_where_it_stands() {
     let mut h = held();
     let b = free(&mut h, &["b1", "b2", "b3", "b4", "b5"]);
-    let (q, _, _) = h.add_crowding(new_item("q", &b[0..3], "short"));
+    let (q, _, _) = add_crowding_up(&mut h, new_item("q", &b[0..3], "short"));
     // b1 ended, q has two open children, and b4 is its third.
     let (_, todos, warned) =
         (h.changes_crowding(vec![(b[0], Asked::MergedOutside(559))])).expect("b1 is ended as merged outside");
@@ -176,9 +209,12 @@ fn a_child_ended_as_merged_outside_the_engine_is_open_no_more_and_stays_where_it
 fn an_act_that_lowers_a_count_or_leaves_one_past_the_most_no_higher_is_never_refused() {
     let mut h = H::new();
     let b = free(&mut h, &["b1", "b2", "b3", "b4"]);
-    let (b5, wb5) = h.add(new_item("b5", &[], "short"));
+    let (b5, wb5) = add_up(&mut h, new_item("b5", &[], "short"));
     // Added before any act was held to a number, q has five open children, past the most.
-    let (q, _) = h.add(new_item("q", &[b[0], b[1], b[2], b[3], b5], "short"));
+    let (q, _) = add_up(&mut h, new_item("q", &[b[0], b[1], b[2], b[3], b5], "short"));
+    // b5 stands under the root it was added under, until q's dependency on it is made the main one.
+    h.changes(vec![(q, Asked::Item(ItemChange::Main(b5)))])
+        .expect("b5 comes to stand under q");
     h.hold_children(LIMITS);
     // A change that moves no child, and one of another item's, are done and warn of nothing.
     assert_eq!(

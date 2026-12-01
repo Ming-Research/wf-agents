@@ -89,7 +89,8 @@ fn a_store_holding_an_item_with_no_work_is_refused() {
     db.execute("INSERT INTO items (title, added) VALUES ('b', ?1)", params![START])
         .expect("an item is added behind the driver's back");
     let opened = open_with(&h.db, flows());
-    assert_eq!(opened.err(), Some(Fault::NotOneWork(ItemNumber(2))));
+    // The home of the tests' items is the first, a the second.
+    assert_eq!(opened.err(), Some(Fault::NotOneWork(ItemNumber(3))));
 }
 
 #[test]

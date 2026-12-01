@@ -281,6 +281,8 @@ struct S {
     usd: u64,
     /// How often the program compacted the session during each round of the work that ends.
     compactions: u32,
+    /// The root of the tree the items of the tests stand under.
+    home: ItemNumber,
 }
 
 impl S {
@@ -314,13 +316,23 @@ impl S {
         let db = Db::new();
         let (mut driver, _) = Driver::open(
             Box::new(db.open()),
-            vec![flow.clone()],
+            vec![flow.clone(), deliver()],
             SLOTS,
             Some(policy),
             None,
             Time(START),
         )
         .unwrap();
+        let home = NewItem {
+            title: "Home".to_string(),
+            level: "1".to_string(),
+            project: PROJECT.to_string(),
+            flow: "deliver".to_string(),
+            why: Some("The works of the tests stand under it.".to_string()),
+            root: true,
+            ..NewItem::default()
+        };
+        let (home, _, _, _) = driver.add(Time(START), home).unwrap();
         // A work before, whose one round, of the line `engineer`, said what its calls came to and failed with a
         // context of 500 tokens, pausing it: the line's history, whose one value gives a line of 500 tokens. It
         // took no tokens, so that its session is not kept warm. The rounds of the work the tests run
@@ -341,7 +353,7 @@ impl S {
             why: None,
             waits_for: Vec::new(),
             follow: false,
-            under: Vec::new(),
+            under: vec![home],
             root: false,
         };
         let (_, before, _, _) = driver.add(Time(START), earlier).unwrap();
@@ -398,7 +410,7 @@ impl S {
             why: None,
             waits_for: Vec::new(),
             follow: false,
-            under: Vec::new(),
+            under: vec![home],
             root: false,
         };
         let (_, work, _, _) = driver.add(Time(START), new).unwrap();
@@ -413,6 +425,7 @@ impl S {
             account: account.map(str::to_string),
             usd: 0,
             compactions: 0,
+            home,
         }
     }
 
@@ -438,7 +451,7 @@ impl S {
             why: None,
             waits_for: Vec::new(),
             follow: false,
-            under: Vec::new(),
+            under: vec![self.home],
             root: false,
         };
         self.clock += 1000;
@@ -1280,7 +1293,7 @@ fn a_model_the_service_does_not_have_pauses_every_work_whose_rounds_run_on_it() 
             why: None,
             waits_for: Vec::new(),
             follow: false,
-            under: Vec::new(),
+            under: vec![s.home],
             root: false,
         };
         let (_, work, _, _) = s.driver.add(Time(s.clock), new).expect("added");

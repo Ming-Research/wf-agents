@@ -1305,12 +1305,6 @@ impl Driver {
             return Err(Failed::NoSuchFlow(new.flow));
         };
         let flow = installed.flow.clone();
-        match (new.root, new.under.is_empty()) {
-            (true, false) => return Err(Failed::NoPlace(Placing::UnderAndRoot)),
-            (false, true) => return Err(Failed::NoPlace(Placing::Nowhere)),
-            (true, true) if !changes::delivers(&flow) => return Err(Failed::NoPlace(Placing::NotARoot(new.flow))),
-            _ => {}
-        }
         let waits_for = self.pause_waits(None, new.waits_for)?;
         if let Some(continues) = &new.continues {
             if changes::continues_fault(continues).is_some() {
@@ -1319,6 +1313,12 @@ impl Driver {
             if !changes::starts(&flow) {
                 return Err(Failed::NoStart(new.flow));
             }
+        }
+        match (new.root, new.under.is_empty()) {
+            (true, false) => return Err(Failed::NoPlace(Placing::UnderAndRoot)),
+            (false, true) => return Err(Failed::NoPlace(Placing::Nowhere)),
+            (true, true) if !changes::delivers(&flow) => return Err(Failed::NoPlace(Placing::NotARoot(new.flow))),
+            _ => {}
         }
         let mut depends_on = new.depends_on;
         depends_on.sort();

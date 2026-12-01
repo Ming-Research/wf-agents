@@ -19,10 +19,20 @@ fn refused(h: &mut H, asked: Vec<(ItemNumber, Asked)>) -> Failed {
     h.refused(|driver, now| driver.change(now, Some("why not"), asked).map(drop))
 }
 
+/// An item no item stands over yet, which others are to depend on: a root of the tree, so that the first item that
+/// depends on it is its main dependent and no home stands over it before.
+fn leaf(h: &mut H, title: &str) -> ItemNumber {
+    h.add(NewItem {
+        root: true,
+        ..new_item(title, &[], "deliver")
+    })
+    .0
+}
+
 /// An item `x`, an item `z` depending on it and an item `y` added after them depending on `x`, and on `z` too where
 /// `y_on_z`: `z` is the main dependency of `x`, being the first. Gives `(x, y, z)`.
 fn items(h: &mut H, y_on_z: bool) -> (ItemNumber, ItemNumber, ItemNumber) {
-    let (x, _) = h.add(new_item("x", &[], "short"));
+    let x = leaf(h, "x");
     let (z, _) = h.add(new_item("z", &[x], "short"));
     let on: Vec<ItemNumber> = if y_on_z { vec![x, z] } else { vec![x] };
     let (y, _) = h.add(new_item("y", &on, "short"));
@@ -47,7 +57,7 @@ fn a_dependency_made_the_main_one_is_refused_where_its_item_reaches_the_item_thr
 #[test]
 fn a_dependency_that_makes_the_main_one_go_round_is_refused_unless_the_main_one_is_moved_in_the_same_act() {
     let mut h = H::new();
-    let (x, _) = h.add(new_item("x", &[], "short"));
+    let x = leaf(&mut h, "x");
     let (z, _) = h.add(new_item("z", &[], "short"));
     // y depends on x and z, and is the main dependency of x, the only one that depends on it.
     let (y, _) = h.add(new_item("y", &[x, z], "short"));
@@ -74,8 +84,8 @@ fn a_dependency_that_makes_the_main_one_go_round_is_refused_unless_the_main_one_
 fn a_refusal_names_every_item_that_would_stand_wrong_and_the_driver_holds_no_limit_of_children() {
     let mut h = H::new();
     // Two items, each depended on by y, which depends on z, which comes to depend on both.
-    let (x1, _) = h.add(new_item("x1", &[], "short"));
-    let (x2, _) = h.add(new_item("x2", &[], "short"));
+    let x1 = leaf(&mut h, "x1");
+    let x2 = leaf(&mut h, "x2");
     let (z, _) = h.add(new_item("z", &[], "short"));
     let (y, _) = h.add(new_item("y", &[x1, x2, z], "short"));
     let asked = vec![
@@ -91,20 +101,21 @@ fn a_refusal_names_every_item_that_would_stand_wrong_and_the_driver_holds_no_lim
 #[test]
 fn a_cancel_and_a_reopen_move_a_main_dependency_by_the_same_rule_and_are_never_refused_for_it() {
     let mut h = H::new();
-    let (x, y, z) = items(&mut h, true);
+    let (x, _, z) = items(&mut h, true);
     // Cancelled, z is still the main dependency of x: y, the only other, goes round it.
     let (_, todos) = h.changes(vec![(z, Asked::Cancel)]).expect("z is cancelled");
     h.released(todos);
     assert_eq!(h.d().main_dependent(x), Some(z));
     h.changes(vec![(z, Asked::Reopen)]).expect("z is reopened");
     assert_eq!(h.d().main_dependent(x), Some(z));
-    assert_eq!(h.d().main_dependent(z), Some(y));
+    // z stands under the home of the tests' items, which it was added under before y depended on it.
+    assert_eq!(h.d().main_dependent(z), h.home);
 }
 
 #[test]
 fn an_item_that_ended_takes_the_main_dependency_that_another_item_goes_round_and_no_other_change() {
     let mut h = H::new();
-    let (x, _) = h.add(new_item("x", &[], "short"));
+    let x = leaf(&mut h, "x");
     let (z, _) = h.add(new_item("z", &[x], "short"));
     let (y, _) = h.add(new_item("y", &[x], "short"));
     // z ends, cancelled, and y is to depend on it: x is to stand under z, which can no more be changed.
@@ -223,7 +234,7 @@ fn a_dependency_taken_away_in_the_act_that_makes_the_main_one_leaves_nothing_goi
 #[test]
 fn a_dependency_made_the_main_one_of_a_cancelled_item_beside_an_open_one_is_refused_naming_the_one_that_stands() {
     let mut h = H::new();
-    let (x, _) = h.add(new_item("x", &[], "short"));
+    let x = leaf(&mut h, "x");
     let (a, _) = h.add(new_item("a", &[x], "short"));
     let (b, _) = h.add(new_item("b", &[x], "short"));
     let (e, _) = h.add(new_item("e", &[x], "short"));
@@ -251,7 +262,7 @@ fn a_dependency_made_the_main_one_of_a_cancelled_item_beside_an_open_one_is_refu
 #[test]
 fn a_dependency_made_the_main_one_of_a_cancelled_item_stands_where_the_act_reopens_it_or_every_other_is_cancelled() {
     let mut h = H::new();
-    let (x, _) = h.add(new_item("x", &[], "short"));
+    let x = leaf(&mut h, "x");
     let (a, _) = h.add(new_item("a", &[x], "short"));
     let (e, _) = h.add(new_item("e", &[x], "short"));
     let (_, todos) = h.changes(vec![(e, Asked::Cancel)]).expect("e is cancelled");

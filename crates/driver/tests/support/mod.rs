@@ -1097,6 +1097,12 @@ impl H {
         }
     }
 
+    /// The item as a test gives it to the driver itself, with the place [`H::add`] gives it where it has none.
+    pub fn in_place(&mut self, new: NewItem) -> NewItem {
+        let now = self.now();
+        self.placed(now, new)
+    }
+
     /// Adds an item at this time, which the driver must take unless its store stops it.
     pub fn try_add(&mut self, now: Time, new: NewItem) -> Outcome<(ItemNumber, WorkNumber)> {
         let new = self.placed(now, new);

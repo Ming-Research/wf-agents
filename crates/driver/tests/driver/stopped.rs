@@ -71,8 +71,9 @@ fn an_add_that_fails_stops_the_driver_and_keeps_nothing() {
         n: 1,
         on: false,
     });
+    let new = h.in_place(new_item("b", &[], "short"));
     let now = h.now();
-    let got = h.dm().add(now, new_item("b", &[], "short"));
+    let got = h.dm().add(now, new);
     assert_eq!(
         got,
         Err(Failed::Stopped {
@@ -82,7 +83,8 @@ fn an_add_that_fails_stops_the_driver_and_keeps_nothing() {
     );
     refuses_everything(&mut h, w);
     h.reopen();
-    assert_eq!(h.d().works().count(), 1);
+    // The home of the tests' items and a: b was not kept.
+    assert_eq!(h.d().works().count(), 2);
 }
 
 #[test]
