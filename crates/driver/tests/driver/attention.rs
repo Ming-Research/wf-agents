@@ -1372,8 +1372,9 @@ fn read_lint(h: &mut H, work: WorkNumber, asking: &str, source: work::Source, co
 // A check the project's fast workflow runs by name that failed on the commit of a check and on the head of main is a red
 // of main as a test is: the line says it, with the work that waits for it, `run_tests` is told it, and what the readings
 // say of that head is known to the checks of the works. A merge of a work whose full run passed the check on the commit
-// the check judged gives main's new head that pass, which ends the red: no line, nothing told, and the new head known
-// to pass. Under a second alone, a store on disk; no other test holds the driver to a check red on main.
+// the check judged gives main's new head that pass: the new head is known to pass, which is what the merge decides. No
+// line and nothing told hold without the merge too, as no reading of the new head says the check fails. Under a second
+// alone, a store on disk; no other test holds the driver to a check red on main.
 #[test]
 fn a_named_check_red_on_the_head_of_main_is_a_red_of_main_which_a_merge_of_a_passing_commit_ends() {
     use driver::red_main::{Known, RedCheck};
@@ -1431,7 +1432,7 @@ fn a_named_check_red_on_the_head_of_main_is_a_red_of_main_which_a_merge_of_a_pas
     assert_eq!(
         red_line(&h),
         vec![],
-        "the pass the merge gave main's new head ends the red"
+        "no line for a head no reading of which says the check fails, merge or none"
     );
     let on_m2 = Known {
         head: "m2".to_string(),
