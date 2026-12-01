@@ -4,8 +4,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use decide::{
-    Abandoned, Answered, BlockId, CallId, Called, CellId, Cleared, Done, Finished, Follow, FollowCause, Held, Hurried,
-    LetGo, OutsideMerge, Pause, PutIn, Questioned, Returned, Round, RunId, Seq, Started, Write, Written, holds_nothing,
+    Abandoned, Answered, BlockId, CallId, Called, CallsLine, CellId, Cleared, Done, Finished, Follow, FollowCause,
+    Held, Hurried, LetGo, OutsideMerge, Pause, PutIn, Questioned, Returned, Round, RunId, Seq, Started, Write, Written,
+    holds_nothing,
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::Serialize;
@@ -66,12 +67,24 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     })?;
     r.returned = rows(
         db,
-        "SELECT at, run FROM returned WHERE work = ?1 ORDER BY at",
+        "SELECT at, run, calls_allowed, calls_samples, calls_whole_flow FROM returned WHERE work = ?1 ORDER BY at",
         w,
         |row| {
+            let allowed: Option<u32> = row.get(2)?;
+            let samples: Option<u32> = row.get(3)?;
+            let whole_flow: Option<bool> = row.get(4)?;
             Ok(Returned {
                 at: Seq(row.get(0)?),
                 run: RunId(row.get(1)?),
+                calls_line: match (allowed, samples, whole_flow) {
+                    (Some(allowed), Some(samples), Some(whole_flow)) => Some(CallsLine {
+                        allowed,
+                        samples,
+                        whole_flow,
+                    }),
+                    // default: the schema holds the three null together, which no line is.
+                    _ => None,
+                },
             })
         },
     )?;
@@ -963,8 +976,16 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
     }
     for e in returned {
         db.execute(
-            "INSERT INTO returned (work, at, run) VALUES (?1, ?2, ?3)",
-            params![w, e.at.0, e.run.0],
+            "INSERT INTO returned (work, at, run, calls_allowed, calls_samples, calls_whole_flow) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                w,
+                e.at.0,
+                e.run.0,
+                e.calls_line.map(|l| l.allowed),
+                e.calls_line.map(|l| l.samples),
+                e.calls_line.map(|l| l.whole_flow)
+            ],
         )?;
     }
     for c in called {

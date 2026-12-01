@@ -98,3 +98,79 @@ fn a_cell_entered_again_and_again_only_to_ask_for_calls_waits_for_the_owner_at_i
     w.let_go("research");
     assert!(matches!(w.decide(), Decision::Run { cell, .. } if cell.as_str() == "research"));
 }
+
+#[test]
+fn the_line_the_history_gave_the_cells_latest_run_is_its_limit_of_calls_in_place_of_the_flows() {
+    let mut researching = cell("research", &["brief"], &["plan"]);
+    researching.calls = 1;
+    let mut w = World::with_gate(vec![researching]);
+    w.person_writes("brief");
+    w.start("research");
+    let first_call = w.asks("research", None);
+    w.gives_line(2, false);
+    w.done(first_call);
+    assert!(
+        matches!(w.decide(), Decision::Run { cell, .. } if cell.as_str() == "research"),
+        "one run is under the line of two, though the flow's limit is one"
+    );
+    w.start("research");
+    let second_call = w.asks("research", None);
+    w.gives_line(2, false);
+    w.done(second_call);
+    assert_eq!(w.decide(), wait("research", vec![Waited::Calls { runs: 2 }]));
+}
+
+#[test]
+fn where_the_history_gave_no_line_the_flows_limit_of_calls_stands_after_a_run_that_had_one() {
+    let mut researching = cell("research", &["brief"], &["plan"]);
+    researching.calls = 2;
+    let mut w = World::with_gate(vec![researching]);
+    w.person_writes("brief");
+    w.start("research");
+    let first_call = w.asks("research", None);
+    w.gives_line(9, false);
+    w.done(first_call);
+    w.start("research");
+    let second_call = w.asks("research", None);
+    w.done(second_call);
+    assert_eq!(
+        w.decide(),
+        wait("research", vec![Waited::Calls { runs: 2 }]),
+        "the cell's latest run was given none, and the flow's limit of two holds"
+    );
+}
+
+#[test]
+fn the_rows_of_runs_that_only_asked_for_calls_are_counted_as_the_limit_counts_them() {
+    let mut researching = cell("research", &["brief"], &["plan"]);
+    researching.calls = 9;
+    let mut w = World::with_gate(vec![researching]);
+    w.person_writes("brief");
+    // A row of two runs that asked for calls, ended by a run that dealt with something.
+    w.start("research");
+    let call = w.asks("research", None);
+    w.done(call);
+    w.start("research");
+    let call = w.asks("research", None);
+    w.done(call);
+    w.start("research");
+    let ended = w.finish("research", &[("plan", Says::Matters)]);
+    assert_eq!(
+        decide::streaks(&w.records),
+        vec![decide::Streak {
+            cell: "research".into(),
+            runs: 2,
+            at: ended
+        }]
+    );
+    // A row the owner let the cell go on after, and a row still going, are no history.
+    w.person_writes("brief");
+    w.start("research");
+    let call = w.asks("research", None);
+    w.done(call);
+    w.let_go("research");
+    w.start("research");
+    let call = w.asks("research", None);
+    w.done(call);
+    assert_eq!(decide::streaks(&w.records).len(), 1);
+}

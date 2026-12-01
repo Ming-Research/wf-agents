@@ -78,7 +78,7 @@ pub const SCHEMA: &str = include_str!("../../../db/schema.sql");
 
 /// The version of [`SCHEMA`]. A database made with an earlier one is migrated to it as it is opened; one made with
 /// any other is not opened.
-pub const SCHEMA_VERSION: u32 = 50;
+pub const SCHEMA_VERSION: u32 = 51;
 
 /// A step of the store after a migration's SQL.
 type Step = fn(&Connection) -> Result<(), Fault>;
@@ -252,6 +252,9 @@ const MIGRATIONS: &[Migration] = &[
     )),
     Migration::sql(include_str!(
         "../../../db/migrations/202611301400-keep-what-the-engine-read-of-the-nightly-workflows.sql"
+    )),
+    Migration::sql(include_str!(
+        "../../../db/migrations/202611302130-keep-the-line-of-calls-a-round-was-given.sql"
     )),
 ];
 

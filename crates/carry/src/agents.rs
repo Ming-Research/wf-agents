@@ -3433,7 +3433,11 @@ mod tests {
         for (k, back) in backs.iter().enumerate() {
             let at = 10 * k as u64 + 1;
             work.records.rounds.push(Began { run, at: Seq(at) });
-            work.records.returned.push(Returned { run, at: Seq(at + 1) });
+            work.records.returned.push(Returned {
+                run,
+                at: Seq(at + 1),
+                calls_line: None,
+            });
             let back = match back {
                 Some(failure) => Back::Failed {
                     why: "it failed".to_string(),
@@ -3653,6 +3657,7 @@ mod tests {
         work.records.returned.push(Returned {
             run: RunId(7),
             at: Seq(4),
+            calls_line: None,
         });
         work.ran.push(work::Ran {
             at: Seq(3),
@@ -4322,6 +4327,7 @@ mod tests {
         let ended = |run, at| Returned {
             run: RunId(run),
             at: Seq(at),
+            calls_line: None,
         };
         work.records.returned.extend([ended(7, 6), ended(8, 12)]);
         let spent = |usd_micros, context_tokens| Spent {
@@ -4967,6 +4973,7 @@ mod tests {
         work.records.returned.push(Returned {
             at: Seq(3),
             run: RunId(6),
+            calls_line: None,
         });
         let spent = Spent {
             usd_micros: 10_000,

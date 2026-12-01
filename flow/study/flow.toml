@@ -32,7 +32,8 @@ reads = ["{each}_questions", "{each}_words"]
 "{each}_questions" = "all"
 "{each}_words" = "all"
 
-# Chosen, not measured.
+# Chosen, not measured. `calls` stands only where too few rows of a cell's runs asking for calls and dealing with nothing
+# are history to draw a line from: the line of those rows, of the cell's own or of the flow's, is its limit otherwise.
 [limits]
 runs = 5
 returns = 3

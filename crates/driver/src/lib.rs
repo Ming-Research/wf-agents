@@ -369,6 +369,8 @@ pub fn faults(flow: &Compiled) -> Vec<String> {
         ("paused.batch_engine", &waits.paused.batch_engine),
         ("owner.limit", &waits.owner.limit),
         ("owner.calls", &waits.owner.calls),
+        ("owner.calls_own", &waits.owner.calls_own),
+        ("owner.calls_flow", &waits.owner.calls_flow),
         ("owner.returns", &waits.owner.returns),
         ("owner.made", &waits.owner.made),
         ("owner.ruling", &waits.owner.ruling),
@@ -712,6 +714,9 @@ struct Held {
     /// The work's rounds that are history, which later rounds of every work on its flow are judged by. Worked out
     /// again each time the work grows.
     samples: Vec<history::Sample>,
+    /// The work's rows of runs that each asked for calls and dealt with nothing, which the limit of calls of every work
+    /// on its flow is drawn from ([`history::calls_line`]). Worked out again each time the work grows.
+    streaks: Vec<history::Streaked>,
     /// How the work stands as to the turn of its project to check and merge. Worked out again each time the work grows.
     turned: Turned,
     /// The work's rounds as the waits every work shares read them, on the version it is on ([`outage::Rounds`]). Worked
@@ -1825,6 +1830,7 @@ impl Driver {
         if !self.works.contains_key(&work) {
             return Err(Failed::NoSuchWork(work));
         }
+        let event = self.with_calls_line(work, event);
         // A work whose round ends keeps the slot it held for the round it begins next.
         let room = self.room(Some(work), true, now);
         // A round that fails for a cause every work shares begins the wait as it is taken: its own work's next round
@@ -2424,6 +2430,33 @@ impl Driver {
             })
             .collect();
         judged::judged(&works, |number| work.is_none_or(|w| w == number), policy.samples, now)
+    }
+
+    /// How many runs in a row of the cell, in the work's flow, may each ask for calls and deal with nothing, by the
+    /// history of such rows of every work on the flow ([`history::calls_line`]): none without a policy, or where too
+    /// few rows are history, and the flow's own limit of calls stands.
+    pub fn calls_line(&self, work: WorkNumber, cell: &CellId) -> Option<decide::CallsLine> {
+        let (policy, held) = (self.policy.as_ref()?, self.works.get(&work)?);
+        let rows: Vec<&history::Streaked> = (self.works.values())
+            .filter(|other| other.head.flow == held.head.flow)
+            .flat_map(|other| other.streaks.iter())
+            .collect();
+        history::calls_line(&rows, cell, policy.samples)
+    }
+
+    /// The event with the line of calls of the cell its run is of, if it is the end of a round that came back: the
+    /// engine keeps it with the round's end, where the walk reads it. A work that has ended takes none, as no flow
+    /// decides it.
+    fn with_calls_line(&self, work: WorkNumber, event: Event) -> Event {
+        let Event::Returned { run, mut came, spent } = event else {
+            return event;
+        };
+        if let Some(held) = self.works.get(&work).filter(|held| held.on.installed())
+            && let Some(started) = held.work.records.started.iter().find(|s| s.run == run)
+        {
+            came.calls_line = self.calls_line(work, &started.cell);
+        }
+        Event::Returned { run, came, spent }
     }
 
     /// The lines a round of the cell of the work is judged by while it runs: from the history of the rounds of every
@@ -3817,6 +3850,7 @@ impl Held {
             work,
             standing: Standing::Going,
             samples: Vec::new(),
+            streaks: Vec::new(),
             turned: Turned::default(),
             rounds: outage::Rounds::default(),
             warm: Vec::new(),
@@ -3863,6 +3897,7 @@ impl Held {
             None => standing_of(&self.flow, &self.work),
         };
         self.samples = samples_of(&self.flow, &self.on, &self.work, model_of(policy));
+        self.streaks = history::streaks_read(&self.work, &|cell| cell_now(&self.flow, &self.on, cell));
         self.rounds = outage::Rounds::of(self.head.number, self.on.outline(), &self.work)?;
         if self.on.installed() {
             self.turned
@@ -4264,16 +4299,26 @@ fn as_recorded(_: &str, model: &str) -> String {
     model.to_string()
 }
 
+/// The cell as the flow installed names it, of a cell as the version the work is on names it: through the renumberings
+/// since, for a work on an earlier version; none where the flow installed has no such cell, and for a work on no
+/// version kept.
+fn cell_now(flow: &Compiled, on: &On, cell: &CellId) -> Option<CellId> {
+    match on {
+        On::Installed { .. } => Some(cell.clone()),
+        On::Earlier { reading, .. } => {
+            let now = reading.cell(cell);
+            flow.flow.place(&now).map(|_| now)
+        }
+        On::NotKept { .. } => None,
+    }
+}
+
 fn samples_of(flow: &Compiled, on: &On, work: &Work, model_of: prices::ModelOf<'_>) -> Vec<history::Sample> {
     match on {
         On::Installed { .. } => history::samples(flow, work, model_of),
-        On::Earlier { outline, reading, .. } => {
+        On::Earlier { outline, .. } => {
             let line_of = |cell: &CellId| outline.cell(cell).and_then(|c| c.line.clone());
-            let now = |cell: &CellId| {
-                let now = reading.cell(cell);
-                flow.flow.place(&now).map(|_| now)
-            };
-            history::samples_read(work, &line_of, &now, model_of)
+            history::samples_read(work, &line_of, &|cell| cell_now(flow, on, cell), model_of)
         }
         On::NotKept { .. } => history::samples_read(work, &|_| None, &|_| None, model_of),
     }

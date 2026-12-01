@@ -298,6 +298,25 @@ pub struct Round {
 pub struct Returned {
     pub run: RunId,
     pub at: Seq,
+    /// The line the history of the run's cell gave, as the round ended, for how many of its runs in a row may each ask
+    /// for calls and deal with nothing; none where the history gave none, and the flow's limit of calls stands. The
+    /// walk reads it from the cell's latest run, so that what it decides is read again the same from the records alone
+    /// (principle `the-past-as-it-ran`). Records kept before the engine kept it have none, and read so.
+    #[serde(default)]
+    pub calls_line: Option<CallsLine>,
+}
+
+/// How many of a cell's runs in a row may each ask for calls and deal with nothing, as the history of the cell, or of
+/// the flow where the cell's own is too short, gives it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CallsLine {
+    /// The most such runs in a row the cell may have: the whole number the line reaches. The next entering of the cell
+    /// for the results of its calls waits for the owner.
+    pub allowed: u32,
+    /// How many runs in a row of this kind the history that gave it has, each the length of one such row.
+    pub samples: u32,
+    /// Whether the history is the flow's, every cell's, and not the cell's own.
+    pub whole_flow: bool,
 }
 
 /// A call of a run: one its return asked for, made as the return was taken and before the run finished, whose result

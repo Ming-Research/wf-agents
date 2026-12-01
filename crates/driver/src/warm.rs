@@ -407,7 +407,11 @@ mod tests {
         );
         work.records.abandoned.push(Abandoned { run, at: Seq(3) });
         assert!(line_busy(&flow, &work, "main"), "its round is being stopped");
-        work.records.returned.push(Returned { run, at: Seq(4) });
+        work.records.returned.push(Returned {
+            run,
+            at: Seq(4),
+            calls_line: None,
+        });
         assert!(!line_busy(&flow, &work, "main"), "its round has ended");
     }
 }

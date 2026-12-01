@@ -29,13 +29,14 @@ pub mod walk;
 pub use flow::{BlockId, Cell, CellId, Condition, Flow, FlowFault, Outsiders, Test, TestKind, TestName, Verdict};
 pub use reading::Reading;
 pub use records::{
-    Abandoned, Answered, CallId, Called, Cause, Cleared, Done, Finished, Follow, FollowCause, Held, Hindrance, Hurried,
-    LetGo, Obstacle, OutsideMerge, Outsider, Pause, Pauser, PutIn, Questioned, RecordFault, Records, Retry, Returned,
-    Round, RunId, Seq, Started, Who, Write, Written, holds_nothing,
+    Abandoned, Answered, CallId, Called, CallsLine, Cause, Cleared, Done, Finished, Follow, FollowCause, Held,
+    Hindrance, Hurried, LetGo, Obstacle, OutsideMerge, Outsider, Pause, Pauser, PutIn, Questioned, RecordFault,
+    Records, Retry, Returned, Round, RunId, Seq, Started, Who, Write, Written, holds_nothing,
 };
 pub use room::{Holder, Room, TurnWait, begun, comes_to_turn, keeps_turn, taking_slot};
 pub use view::{CellView, InputView, OpenRun, VersionView, View, Writer, ruled_versions, versions, view, view_in};
 pub use walk::{
-    Abandoning, Decision, End, Judge, Maker, Stalling, Unrun, Waited, applies, decide, decide_in, ended, ended_at,
-    hold, hold_in, judges, keeping, lettings_on, new_to, owed, pause, paused, reached, skipped, stuck_blocks, told,
+    Abandoning, Decision, End, Judge, Maker, Stalling, Streak, Unrun, Waited, applies, calls_line, decide, decide_in,
+    ended, ended_at, hold, hold_in, judges, keeping, lettings_on, new_to, owed, pause, paused, reached, skipped,
+    streaks, stuck_blocks, told,
 };

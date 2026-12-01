@@ -36,7 +36,18 @@ fn every_kind() -> Records {
             },
         ],
         rounds: vec![Round { run: a, at: Seq(3) }, Round { run: a, at: Seq(7) }],
-        returned: vec![Returned { run: a, at: Seq(4) }, Returned { run: a, at: Seq(10) }],
+        returned: vec![
+            Returned {
+                run: a,
+                at: Seq(4),
+                calls_line: None,
+            },
+            Returned {
+                run: a,
+                at: Seq(10),
+                calls_line: None,
+            },
+        ],
         called: vec![
             Called {
                 call: CallId(3),

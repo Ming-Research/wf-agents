@@ -80,6 +80,27 @@ fn a_cell_entered_again_and_again_only_to_ask_waits_for_the_owner_at_its_limit_o
     assert_eq!(asking_until_it_waits(&mut w, run), 3);
 }
 
+#[test]
+fn the_line_a_return_came_with_is_kept_with_it_and_stands_in_place_of_the_flows_limit_of_calls() {
+    let (mut w, write, _) = W::requested();
+    let line = decide::CallsLine {
+        allowed: 1,
+        samples: 30,
+        whole_flow: false,
+    };
+    let mut came = Came::asks(vec![tool("a")]);
+    came.calls_line = Some(line);
+    let calls = calls_of(&w.returns(write, came));
+    assert_eq!(w.work.records.returned.last().map(|r| r.calls_line), Some(Some(line)));
+    // The flow lets a cell be entered again for results after up to three runs that only asked; the line allows one.
+    assert!(w.done(calls[0].0).is_empty(), "the cell is not entered for the results");
+    let waits = decide::Decision::Wait {
+        at: "write".into(),
+        on: vec![decide::Waited::Calls { runs: 1 }],
+    };
+    assert_eq!(w.decision(), waits);
+}
+
 /// The writer hands in and the judge writes an opinion for it, so that the writer goes round, this many times or until
 /// the work waits at the writer; the writer's run whose round is under way, where one is.
 fn going_round(w: &mut W, mut write: RunId, times: usize) -> Option<RunId> {

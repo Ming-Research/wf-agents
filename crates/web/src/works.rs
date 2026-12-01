@@ -5271,10 +5271,12 @@ pub(crate) mod tests {
         r.returned.push(decide::Returned {
             run: RunId(1),
             at: Seq(8),
+            calls_line: None,
         });
         r.returned.push(decide::Returned {
             run: RunId(2),
             at: Seq(9),
+            calls_line: None,
         });
         r.questions.push(asked("how", "design", 1, 10));
         r.questions.push(asked("which", "write", 2, 11));
@@ -5337,6 +5339,7 @@ pub(crate) mod tests {
         r.returned.push(decide::Returned {
             run: RunId(1),
             at: Seq(3),
+            calls_line: None,
         });
         r.questions.push(Questioned {
             name: "how".to_string(),
@@ -5528,6 +5531,7 @@ pub(crate) mod tests {
             r.returned.push(Returned {
                 run: RunId(run),
                 at: Seq(begun + 1),
+                calls_line: None,
             });
         }
         // The first round ran from 0 to 1 s, the second from 2 s to 3 s, and nothing ran between.
@@ -5601,7 +5605,11 @@ pub(crate) mod tests {
         });
         r.rounds.push(Round { run, at: Seq(3) });
         r.written.push(wrote("write_words", Outsider::Outside, 4));
-        r.returned.push(Returned { run, at: Seq(5) });
+        r.returned.push(Returned {
+            run,
+            at: Seq(5),
+            calls_line: None,
+        });
         r.questions.push(Questioned {
             name: "which".to_string(),
             cell: "write".into(),
