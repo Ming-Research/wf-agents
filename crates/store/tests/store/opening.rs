@@ -595,6 +595,72 @@ fn a_file_of_version_48_keeps_its_observations_none_of_them_the_engines_as_it_is
     );
 }
 
+/// The three columns of the line of calls of each return a file keeps, in the order the returns were taken.
+fn lines_of_calls(path: &Path) -> Vec<(Option<i64>, Option<i64>, Option<i64>)> {
+    let file = Connection::open(path).expect("the database opens");
+    let mut query = file
+        .prepare("SELECT calls_allowed, calls_samples, calls_whole_flow FROM returned ORDER BY at")
+        .expect("the lines are read");
+    let rows = query
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .expect("the lines are read");
+    rows.collect::<Result<_, _>>().expect("the lines are read")
+}
+
+// A file of version 50 is migrated: each return it kept came with no line of calls, so its three columns hold nothing
+// and it loads as it was kept, and a return written to the file afterwards with a line keeps the line. Fails where the
+// migration leaves a column out, fills one in, or makes an old row fail the checks of the new columns, or where the
+// line of a return is not written or read. Milliseconds.
+#[test]
+fn a_file_of_version_50_is_migrated_and_each_return_it_kept_reads_as_one_that_came_with_no_line_of_calls() {
+    let mut d = Driver::new();
+    d.wrote("request", Outsider::Person, None);
+    d.end(hands_in(&[("text", None)]));
+    d.end_recording_a_question(Came::asks(vec![tool("search")]));
+    let work = d.work;
+    let (old, new) = kept_in(50, &work);
+    assert!(
+        (Connection::open(&old.path).expect("the database opens"))
+            .prepare("SELECT calls_allowed FROM returned")
+            .is_err(),
+        "a file of version 50 has no column for the line"
+    );
+    let mut store = old.open();
+    assert_eq!(versions(&old.path), [SCHEMA_VERSION]);
+    assert_eq!(
+        columns(&old.path),
+        columns(&new.path),
+        "the migrated file has other tables than a new one"
+    );
+    let mut loaded = store.load(WorkNumber(1)).expect("the work loads");
+    assert_eq!(loaded, work, "the work is read as it was kept");
+    assert!(loaded.records.returned.len() >= 2, "the work kept more than one return");
+    assert_eq!(
+        lines_of_calls(&old.path),
+        vec![(None, None, None); loaded.records.returned.len()],
+        "an old return has no line"
+    );
+    // A return written afterwards keeps its line, and the old ones stay as they were.
+    let line = decide::CallsLine {
+        allowed: 3,
+        samples: 20,
+        whole_flow: false,
+    };
+    let run = loaded.records.returned.last().expect("a return").run;
+    let at = loaded.records.next_place();
+    loaded.records.returned.push(decide::Returned {
+        run,
+        at,
+        calls_line: Some(line),
+    });
+    store.save(WorkNumber(1), &loaded).expect("the work is saved");
+    assert_eq!(store.load(WorkNumber(1)), Ok(loaded.clone()));
+    let lines = lines_of_calls(&old.path);
+    assert_eq!(lines.len(), loaded.records.returned.len());
+    assert_eq!(lines.last(), Some(&(Some(3), Some(20), Some(0))));
+    assert!(lines[..lines.len() - 1].iter().all(|l| *l == (None, None, None)));
+}
+
 // The migrated file's foreign keys must name the tables as they are now, which a table made anew under another name and
 // renamed can get wrong. The reference is SQLite's own `PRAGMA foreign_key_check` and its enforcement of the keys.
 #[test]
