@@ -3,7 +3,7 @@
 What the engineer's flow is from its start to the merge: its cells and their order, and what is true of all of them.
 
 ### decision the-cells-are-laid-out-from-what-each-solves
-The flow's order is S1, R0, R1, R2, D1, D2, P1, P2, Q1, Q2, I1, T1, T2, T3, T4, M1, M2, and each agent cell's file opens with the problem it is there to solve.
+The flow's order is S1, R0, R1, R2, D1, D2, P1, P2, Q1, Q2, I1, I2, T1, T2, T3, T4, M1, M2, and each agent cell's file opens with the problem it is there to solve.
 - replaced: The old engineer's flow, of about twenty-five cells, was on main; the owner changed it, because in the new design the cells were to be laid out from the problem each one solves, since copying the old cells would bring their problems back.
 - rejected: an agent proposed mapping the old cells onto thirteen new ones; the owner rejected it, because what he wants is the problems solved, by a layout that follows the new design, not the old cells copied.
 

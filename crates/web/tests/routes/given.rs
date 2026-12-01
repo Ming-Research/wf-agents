@@ -103,7 +103,7 @@ pub(crate) fn the_engine_s(_: &flow::Source) -> flow::Has {
             "tree",
             "words",
         ]),
-        acts: names(&["start", "check", "merge", "deliver"]),
+        acts: names(&["start", "check", "mergeable", "merge", "deliver"]),
         tools: names(&["query", "run_tests"]),
         system: names(&["guide", "constitution", "tree_rules", "how_you_work_here"]),
         ..Default::default()

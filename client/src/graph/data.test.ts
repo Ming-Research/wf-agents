@@ -51,7 +51,7 @@ describe('the trunks of the arrows a write runs', () => {
       'D1 acceptance > T4',
       'Q1 acceptance > T4',
       'Q2 acceptance > T4',
-      'I1 change > T2 +test_review; T3 +design_review',
+      'I1 change > T1 +review; T2 +test_review; T3 +design_review',
       'I1 testing > T4',
       'T2 needs_testing > T4',
     ]);
