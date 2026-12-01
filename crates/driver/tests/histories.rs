@@ -730,9 +730,11 @@ impl History {
                 );
             }
             // The bar of the work, drawn at the latest time, says the work waits for the turn where the walk or what
-            // holds its next round back says it: sampled, for drawing a bar decides the walk at each place of the work.
-            if self.reads.chance(15) {
-                let turn_waited = told.is_some();
+            // holds its next round back says it: drawn for every work that waits for it, which the histories reach
+            // seldom, and for the others sampled, for drawing a bar decides the walk at each place of the work.
+            let sampled = self.reads.chance(15);
+            let turn_waited = told.is_some();
+            if sampled || turn_waited {
                 let at_once = d.at_once();
                 let shared_holds = at_once.stopping.is_some() || at_once.agents.is_some() || at_once.host.is_some();
                 let now = Time(self.h.clock + 1000);

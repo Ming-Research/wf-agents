@@ -96,15 +96,27 @@ impl Turned {
                 None
             };
             if open.map(|span| span.stand) != stand {
-                if let Some(last) = self.spans.last_mut().filter(|span| span.until.is_none()) {
+                // A stretch that began at this very time lasted no time and is taken back, so that no stretch is empty
+                // (the engine pauses the works going on as it opens and lets them on at the same time); the stretch
+                // before it, where it ended now and stood as the work does now, goes on.
+                if self
+                    .spans
+                    .last()
+                    .is_some_and(|span| span.until.is_none() && span.from == at)
+                {
+                    self.spans.pop();
+                } else if let Some(last) = self.spans.last_mut().filter(|span| span.until.is_none()) {
                     last.until = Some(at);
                 }
                 if let Some(stand) = stand {
-                    self.spans.push(TurnSpan {
-                        from: at,
-                        until: None,
-                        stand,
-                    });
+                    match (self.spans.last_mut()).filter(|span| span.until == Some(at) && span.stand == stand) {
+                        Some(before) => before.until = None,
+                        None => self.spans.push(TurnSpan {
+                            from: at,
+                            until: None,
+                            stand,
+                        }),
+                    }
                 }
             }
         }
