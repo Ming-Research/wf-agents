@@ -6,14 +6,14 @@ import { replyIsNew, sectionIsNew, shutAtFirst, talkIsNew } from './window';
 describe('what the window draws as new to the owner', () => {
   const news: Region[] = [
     { kind: 'section', block: 'plan', read: null },
-    { kind: 'reply', block: 'research_words', at: 12 },
+    { kind: 'reply', block: 'research_words', at: 12, version: 1 },
   ];
 
   it('is a section of the card the engine names among the areas new, by its block, and no other', () => {
     expect(sectionIsNew(news, 'plan')).toBe(true);
     expect(sectionIsNew(news, 'background')).toBe(false);
     // A reply in a block of the same name is no section.
-    expect(sectionIsNew([{ kind: 'reply', block: 'plan', at: 3 }], 'plan')).toBe(false);
+    expect(sectionIsNew([{ kind: 'reply', block: 'plan', at: 3, version: 1 }], 'plan')).toBe(false);
     expect(sectionIsNew([], 'plan')).toBe(false);
   });
 
@@ -43,7 +43,7 @@ describe('what the window folds as it opens an item', () => {
     const reply = shutAtFirst(
       [
         { kind: 'section', block: 'plan', read: null },
-        { kind: 'reply', block: 'research_words', at: 12 },
+        { kind: 'reply', block: 'research_words', at: 12, version: 1 },
       ],
       false,
     );

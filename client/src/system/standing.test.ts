@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import type { Spent, Summary, Wait } from '../works-api';
+import { keyed } from '../testing';
 import { fixtureItems } from '../works/fixtures';
 import { changeables, problem, unquoted } from './SettingsView';
 import { fixtureSettings } from './fixtures';
@@ -18,12 +19,13 @@ const spent = (usdMicros: number, inputTokens = 0, cachedTokens = 0, cacheWritte
 });
 
 /// A work doing this now, waiting on the owner for these, as the engine's list says.
-const work = (now: Summary['now'], waits: Wait[] = []): Summary => ({
-  ...fixtureItems().items[0].work,
-  now,
-  paused: null,
-  waits,
-});
+const work = (now: Summary['now'], waits: Wait[] = []): Summary =>
+  keyed({
+    ...fixtureItems().items[0].work,
+    now,
+    paused: null,
+    waits,
+  });
 
 const wait = (key: string): Wait => ({ key, why: `${key}.`, ends: { kind: 'resume' } });
 

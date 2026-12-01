@@ -5,6 +5,7 @@ import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { keyed } from '../testing';
 import type { Changed, Engine, Item, Items, Outage, Wait } from '../works-api';
 import { waitingCount } from '../works/waiting';
 import { fullTime, waitCount, waitCounted } from '../works/words';
@@ -399,7 +400,7 @@ describe('the System view', () => {
       ...items,
       items: items.items.map((i) =>
         i === first
-          ? { ...i, work: { ...i.work, waits: [], now: { kind: 'broken', words: 'the driver names no turn' } as const } }
+          ? { ...i, work: keyed({ ...i.work, waits: [], now: { kind: 'broken', words: 'the driver names no turn' } as const }) }
           : i,
       ),
     };
@@ -428,7 +429,7 @@ describe('the System view', () => {
     const extra: Wait = { key: 'limit', why: 'The cell ran 3 times in a row, its limit.', ends: { kind: 'letGo', cell: 'plan' } };
     const more: Items = {
       ...items,
-      items: items.items.map((i) => (i === first ? { ...i, work: { ...i.work, waits: [...(i.work.waits ?? []), extra] } } : i)),
+      items: items.items.map((i) => (i === first ? { ...i, work: keyed({ ...i.work, waits: [...(i.work.waits ?? []), extra] }) } : i)),
     };
     s.works.loadItems = async () => more;
     const { container } = draw(<SystemView period="week" />, s);

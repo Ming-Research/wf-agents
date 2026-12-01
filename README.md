@@ -45,7 +45,8 @@ wf-agents runs coding agents through a defined flow.
   `change-observations --why <sentence> <observation>:<kind>[=<value>]...`, all or none. Each item has a talk between
   the owner and the architect that no agent is given: `wf-agents talks` lists the items the owner follows that have
   one, the items whose owner's words are unanswered first (`--project`, `--from`, `--limit`), `wf-agents talk <item>`
-  reads one and `wf-agents talk-say <item> --after <message> --text <words>` says something in it as having read up to
+  reads one, each message cut at 2,000 characters unless given `--whole`, and
+  `wf-agents talk-say <item> --after <message> --text <words>` says something in it as having read up to
   that message, which is new to the owner in an item they follow; the owner's words follow the item, and
   `wf-agents wait` gives them until they are answered. On a question put to the owner, the architect writes a remark
   that the owner reads on the question's card and no agent is given, with
@@ -53,8 +54,11 @@ wf-agents runs coding agents through a defined flow.
   says each question's remark, and `wf-agents wait` names the questions whose latest version has none. They read the
   plan with `wf-agents changes --since <mark>`, `candidates`, `search <text>`, `graph <item>` (up to what it depends on
   and down to what depends on it; `--up` or `--down` for one), `tags` and `text <item> [<block>]`, `pulls` (the pull
-  requests open on each project's host, each with the work that keeps it) and `list`, which leaves out what merged or
-  was cancelled unless given `--all`; they change items with
+  requests open on each project's host, each with the work that keeps it) and `list`, which opens with how many items
+  of each project are in each state, leaves out what merged or was cancelled unless given `--all`, gives the items of
+  one project with `--project`, and gives of each line's free text only its first line, cut, and says where more is
+  (`wf-agents show` of the work, which gives up to 2,000 characters of each text and the whole with `--whole`); they
+  change items with
   `wf-agents change --why <sentence> <item>:<kind>[=<value>]...`, all or none, or one at a time with `set-title`,
   `set-level`, `add-dependency`, `remove-dependency`, `tag`, `untag`, `cancel` and `reopen`, each with `--why`.
   `wf-agents system` says how the system ran over the last days: what went past the lines of its history, and what is
