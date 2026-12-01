@@ -1242,7 +1242,8 @@ impl<A: Api> GitHub<A> {
         };
         // A test or a check that failed again and did not fail on main, passing there or not run there, as a test the
         // change adds, is no red of main's: it fails the commit.
-        let (mut here, mut also): (Vec<(bool, &str)>, Vec<(bool, &str)>) = (Vec::new(), Vec::new());
+        let mut here: Vec<(bool, &str)> = Vec::new();
+        let mut also: Vec<(bool, &str)> = Vec::new();
         for (is_check, names) in [(false, &red_tests), (true, &red_checks)] {
             for name in names {
                 match failed_there(&seen, known, name, !is_check) == Some(true) {
