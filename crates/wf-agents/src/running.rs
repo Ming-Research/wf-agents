@@ -605,6 +605,7 @@ fn checking(data: &Path, flows: &Flows, settings: &Path, account: Option<&str>) 
 /// directory is named as it was made and as the system names it, which differ where the system keeps it behind a link.
 fn without_temp(lines: Vec<String>, temp: &Path) -> Vec<String> {
     let mut roots = vec![temp.to_path_buf()];
+    // default: a directory the system cannot resolve has no second name, and only the one it was made by is replaced.
     roots.extend(std::fs::canonicalize(temp).ok().filter(|real| real != temp));
     let named = |root: &Path| root.display().to_string();
     lines
