@@ -22,10 +22,17 @@ machine that installs. The program says the commit it was built from in `wf-agen
    `gh run download <databaseId> -n "wf-agents-macos-arm64-$sha" -D <the directory>`, and unpack it there with
    `tar -xf wf-agents-macos-arm64.tar`.
 4. Check the program names the commit: `<the directory>/wf-agents --version` ends with `($sha)`.
-5. Remove the old program, then copy the new one in its place: `rm <the installed program>`,
+5. Check the installation with the new program, while the old one still runs: `<the directory>/wf-agents settings check
+   --data <the data directory> --program-flow <name>...`, with the flow names the engine is started with. It reads the
+   installation's settings, the flows and each project's declaration the way the engine does at its start, says every
+   fault at once, and reads what the engine reads of GitHub and of the agents' program. It writes nothing to the data
+   directory, to GitHub or to a project; its one short request to the agents' service spends a little of the account's
+   usage. Install only where it exits 0: a fault it names would keep the new engine from starting, hold a project's
+   works, or stop its calls.
+6. Remove the old program, then copy the new one in its place: `rm <the installed program>`,
    `cp <the directory>/wf-agents <the installed program>`. Copying over the old file makes macOS kill the program at its
    start (exit code 137), because it keeps a record of the old file's signature.
-6. Start the engine as the installation does, and check that it answers.
+7. Start the engine as the installation does, and check that it answers.
 
 The old program is not kept: to run an earlier one, install the build of its commit, while its artifact is still kept.
 

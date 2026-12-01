@@ -76,6 +76,50 @@ fn no_code_reads_a_toml_file_into_a_shape_but_the_one_reader() {
     );
 }
 
+/// The lines of a source file's code before its tests that set an attribute of a shape that refuses an unknown key
+/// itself, by their numbers.
+fn refusing_shapes(source: &str) -> Vec<usize> {
+    let code = source.split("#[cfg(test)]").next().unwrap_or_default();
+    code.lines()
+        .enumerate()
+        .filter(|(_, line)| !line.trim_start().starts_with("//"))
+        .filter(|(_, line)| line.contains("deny_unknown_fields"))
+        .map(|(n, _)| n + 1)
+        .collect()
+}
+
+#[test]
+fn no_shape_a_toml_file_is_read_into_refuses_an_unknown_key_itself() {
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("the crates' directory");
+    // The crates whose code reads TOML into shapes: the flow's, the settings' and the script's.
+    let mut files = Vec::new();
+    code_files(&crates.join("flow/src"), &mut files);
+    code_files(&crates.join("service/src"), &mut files);
+    files.push(crates.join("carry/src/settings.rs"));
+    let mut found = Vec::new();
+    for file in &files {
+        let source = fs::read_to_string(file).expect("the file reads");
+        for n in refusing_shapes(&source) {
+            found.push(format!("{}:{n}", file.display()));
+        }
+    }
+    assert!(
+        found.is_empty(),
+        "a shape read from TOML refuses an unknown key itself, which stops the read at the first and leaves the rest \
+         unsaid; `flow::strict` names them all:\n{}",
+        found.join("\n")
+    );
+}
+
+#[test]
+fn the_scan_finds_the_attribute_of_a_shape_that_refuses_a_key_and_not_a_word_about_it() {
+    let source = "// deny_unknown_fields is said in a comment\n#[serde(deny_unknown_fields)]\nstruct A;\n\
+                  #[cfg(test)]\nmod tests {\n    #[serde(deny_unknown_fields)]\n    struct B;\n}\n";
+    assert_eq!(refusing_shapes(source), [2]);
+}
+
 #[test]
 fn the_scan_finds_a_read_into_a_shape_and_lets_a_read_into_a_table_pass() {
     let source = "fn a(text: &str) {\n    let table: toml::Table = toml::from_str(text).unwrap();\n}\n\

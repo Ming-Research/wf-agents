@@ -56,6 +56,37 @@ fn every_unknown_key_of_the_settings_is_said_at_once_and_the_data_directory_is_l
     );
 }
 
+// The key `check` of a project, which an installation written for an earlier program holds and the program no longer
+// reads, is named with its place in the file, and the command fails: the fault that kept an engine from starting for
+// hours is found by running the new program on the old file. Fails where the key is passed, or said without its place.
+#[test]
+fn a_key_an_earlier_program_read_and_this_one_does_not_is_named_with_its_place_and_fails_the_check() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let data = dir.path().join("data");
+    std::fs::create_dir(&data).expect("the data directory");
+    let sample = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../carry/install.sample.toml");
+    let text = std::fs::read_to_string(sample).expect("the sample reads");
+    assert!(text.contains("main = \"main\""), "the sample's project has no main");
+    let settings = dir.path().join("install.toml");
+    std::fs::write(
+        &settings,
+        text.replacen("main = \"main\"", "main = \"main\"\ncheck = \"./test.sh\"", 1),
+    )
+    .expect("the settings are written");
+    let out = check(&data, &settings);
+    assert!(!out.status.success(), "{out:?}");
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(said.contains("projects.example.check: unknown field `check`"), "{said}");
+    // The project's repository is not there to read its declaration from, so the engine would hold it: said as held,
+    // beside the key, in the same run.
+    assert!(said.contains("projects.example: held"), "{said}");
+    assert_eq!(
+        names(&data),
+        Vec::<String>::new(),
+        "the check wrote to the data directory"
+    );
+}
+
 // A data directory that is none is said by its path, and the command fails with nothing made. Fails where the check goes
 // on in a directory that is not there, or makes it.
 #[test]

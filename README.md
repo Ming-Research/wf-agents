@@ -25,6 +25,15 @@ wf-agents runs coding agents through a defined flow.
   commands, the command that checks it where its repository is the host, and how its pull requests are merged) is its
   declaration, `wf-agents.toml` at the root of its repository, of which this repository's own is the example; a project
   whose declaration cannot be read is held, and the others go on. Given `--script`, they follow the script instead.
+  `wf-agents settings check --data <directory> --program-flow <name>...` (or `--flow <directory>...`) checks the
+  installation without starting the engine: it reads the settings, the flows and each project's declaration as `run`
+  does, says every fault at once, including each project the engine would hold, and then reads what the engine reads of
+  the outside with this program: of each project on GitHub that is not held, the runs and jobs of its workflows, its
+  nightly runs, its pull requests and its runners, and how many requests the GitHub App may still make; and whether the
+  agents' program starts and its service answers under the account in use (or `--account`), with that account's usage.
+  It fails where it finds a fault. It only reads: it writes nothing to the data directory, GitHub or a project, takes
+  no hold of the data directory, and so runs beside a running engine; the one short request to the agents' service
+  spends a little of the account's usage. It does not open the store to write, bind a port or serve a page.
   To try it on the trial flow with a script, in `crates/service/tests/trial`:
   `wf-agents run --data <an empty directory> --new --flow flow --script script.toml` (`--new` makes the
   directory's store, and is given only where it holds none); then
