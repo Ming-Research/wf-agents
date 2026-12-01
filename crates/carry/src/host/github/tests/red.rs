@@ -596,17 +596,48 @@ async fn two_checks_that_wait_on_one_head_of_main_run_what_failed_there_once() {
 }
 
 // The checks of two works that wait on the same head of main at the same time run what failed on it once: the one that
-// comes second waits for the one that began, and finds what it read. Well under a second alone; no other test gives two
-// checks one head at once.
+// comes second waits for the one that began, and finds what it read. Well under a second alone; no other test gives
+// two works one head of main at once.
 #[tokio::test]
-async fn two_checks_that_wait_on_one_head_of_main_at_once_run_what_failed_there_once() {
+async fn the_checks_of_two_works_that_wait_on_one_head_of_main_at_once_run_what_failed_there_once() {
     let hub = Hub::new();
     let (head, main) = hub.red_by_b().await;
-    hub.fast_on(&head, false, Outcome::Passed);
-    hub.fast_on(&main, false, Outcome::Passed);
-    let (first, second) = tokio::join!(hub.verdict(&head), hub.verdict(&head));
+    // A second work, on a branch of its own, whose commit fails the same test.
+    let other = hub.repo.place(WorkNumber(2));
+    let other_branch = Branch {
+        work: WorkNumber(2),
+        item: store::ItemNumber(37),
+        title: "Greet the user again",
+        about: "",
+        place: &other,
+        continues: None,
+    };
+    let started = crate::acts::start(&hub.repo.project, &hub.host, &other_branch, &Mutex::new(()))
+        .await
+        .expect("the second work starts");
+    let head_of_other = commit(&started.place.dir, "welcome.txt", "Hello.\n");
+    let jobs = vec![passed("lint"), check("test", red())];
+    hub.github()
+        .of_workflow("ci.yml", &head_of_other, jobs, Some(("test-results", fast::junit())));
+    for on in [&head, &head_of_other, &main] {
+        hub.fast_on(on, false, Outcome::Passed);
+    }
+    let (place, repository) = (hub.place(), Mutex::new(()));
+    let (mut first_stop, mut second_stop) = (Stop::never(), Stop::never());
+    let (first, second) = tokio::join!(
+        hub.host
+            .verdict(&branch(&place), &head, &main, hub.round(), &repository, &mut first_stop),
+        hub.host.verdict(
+            &other_branch,
+            &head_of_other,
+            &main,
+            hub.round(),
+            &repository,
+            &mut second_stop
+        ),
+    );
     for verdict in [first, second] {
-        let verdict = verdict.unwrap().expect("judged");
+        let verdict = verdict.map_err(String::from).unwrap().expect("judged");
         assert!(verdict.held.is_some() && verdict.failed.is_none(), "{verdict:?}");
     }
     let on_main = (runs(&hub).into_iter())
