@@ -611,8 +611,14 @@ impl Service {
                 let todos = match (&wake.candidate, heard) {
                     (Some(account), Some(heard)) => self.driver.tick_candidate(now, account, heard.found),
                     (_, heard) => {
-                        let found = heard.map(|heard| (under, heard.found));
-                        self.driver.tick(now, found, host_reached)
+                        // A check began at the time its wake names, never before, whatever came to the works while it
+                        // ran.
+                        let check = heard.map(|heard| driver::Check {
+                            under,
+                            began: wake.at,
+                            found: heard.found,
+                        });
+                        self.driver.tick(now, check, host_reached)
                     }
                 }
                 .map_err(Fault::Driver)?;
