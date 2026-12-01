@@ -22,6 +22,7 @@ mod forms;
 mod going;
 mod left;
 mod levels;
+mod login;
 mod looking;
 mod permissions;
 mod program;
@@ -643,6 +644,7 @@ echo $$ > "$log/$n.pid"
 printf '%s\n' "$@" > "$log/$n.args"
 printf '%s' "${{CLAUDE_CODE_OAUTH_TOKEN:-}}" > "$log/$n.token"
 printf '%s' "${{CLAUDE_CONFIG_DIR:-}}" > "$log/$n.profile"
+printf '%s' "${{HOME-unset}}" > "$log/$n.home"
 printf '%s' "${{CLAUDE_CODE_SUBPROCESS_ENV_SCRUB:-}}" > "$log/$n.scrub"
 printf '%s' "${{RUSTUP_AUTO_INSTALL-unset}}" > "$log/$n.rustup"
 printf '%s' "${{GIT_ALLOW_PROTOCOL-unset}}" > "$log/$n.protocol"
