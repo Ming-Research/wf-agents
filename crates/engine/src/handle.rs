@@ -17,8 +17,8 @@ use crate::handed_in;
 use crate::remark::{self, NoRemark};
 use crate::spoken;
 use work::{
-    Ask, Back, Call, Filled, Forked, Given, Left, LeftBehind, Measured, Moment, Pinged, Pulled, Ran, SaidSession,
-    Session, ShortOfTime, Talked, Time, Timed, Work,
+    Ask, Back, Call, Filled, Forked, Given, Left, LeftBehind, Measured, Merged, Moment, Pinged, Pulled, Ran,
+    SaidSession, Session, ShortOfTime, Talked, Time, Timed, Work,
 };
 
 /// Takes one thing that happened to the work, at the time the driver's clock gives, and gives what is to be done for
@@ -179,7 +179,11 @@ pub fn handle_ended(end: End, let_go: &str, work: &mut Work, now: Time, event: E
                 return Err(Refused::NotInstalled);
             }
             let at = work.tick();
-            work.records.returned.push(Returned { run, at });
+            work.records.returned.push(Returned {
+                run,
+                at,
+                calls_line: None,
+            });
             let number = ended(work, run);
             work.spent.insert((run, number), spent);
         }
@@ -336,6 +340,7 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
         | Event::SaidSession { .. }
         | Event::Forked { .. }
         | Event::Pulled { .. }
+        | Event::Merged { .. }
         | Event::Timed { .. }
         | Event::ShortOfTime { .. }
         | Event::NotReleased { .. }
@@ -520,7 +525,11 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
             // took is kept.
             let kept = open(work, run);
             let at = work.tick();
-            work.records.returned.push(Returned { run, at });
+            work.records.returned.push(Returned {
+                run,
+                at,
+                calls_line: came.calls_line,
+            });
             let number = ended(work, run);
             work.spent.insert((run, number), spent);
             if kept {
@@ -570,7 +579,11 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
             // answers a note. Of a run that was abandoned it is dropped, as what came back is.
             let kept = open(work, run);
             let at = work.tick();
-            work.records.returned.push(Returned { run, at });
+            work.records.returned.push(Returned {
+                run,
+                at,
+                calls_line: None,
+            });
             let number = ended(work, run);
             work.spent.insert((run, number), spent);
             if kept {
@@ -901,6 +914,14 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
             }
             let at = work.tick();
             work.pulls.push(Pulled { at, number, url });
+        }
+        Event::Merged { checked, commit } => {
+            // Said again where the merge is found made already, the same merge is kept once.
+            if work.merges.iter().any(|m| m.checked == checked && m.commit == commit) {
+                return Ok(());
+            }
+            let at = work.tick();
+            work.merges.push(Merged { at, checked, commit });
         }
         Event::Timed { reading } => {
             // Read again after the engine started again, the same run is kept once.
@@ -1839,7 +1860,11 @@ mod tests {
     #[test]
     fn a_run_whose_failed_round_ended_at_no_time_the_work_keeps_is_refused_and_makes_no_wait() {
         let mut work = failed_round_of("write");
-        work.records.returned.push(Returned { run: RUN, at: Seq(3) });
+        work.records.returned.push(Returned {
+            run: RUN,
+            at: Seq(3),
+            calls_line: None,
+        });
         let before = work.clone();
         let why = stepped(&flow(), &mut work).expect_err("the run is refused");
         assert_eq!(
@@ -1858,7 +1883,11 @@ mod tests {
     #[test]
     fn a_run_whose_failed_round_has_its_end_and_its_time_makes_its_wait() {
         let mut work = failed_round_of("write");
-        work.records.returned.push(Returned { run: RUN, at: Seq(3) });
+        work.records.returned.push(Returned {
+            run: RUN,
+            at: Seq(3),
+            calls_line: None,
+        });
         work.moments.push(Moment {
             from: Seq(0),
             at: Time(1_700_000_000_000),

@@ -27,6 +27,14 @@ describe('the words of a project whose main is red', () => {
     expect(redMainWords(red({ waiting: [7] }))).toContain('1 work waits for it to pass');
   });
 
+  it('name a check that fails beside the tests, and a check alone makes main red', () => {
+    const check = { name: 'lint', head: 'f4e3d6c0123456789' };
+    expect(redMainWords(red({ checks: [check] }))).toContain('firn_runs_scripts, lint fail on its head f4e3d6c01234,');
+    const alone = redMainWords(red({ tests: [], checks: [check] }));
+    expect(alone).toContain('lint fails on its head f4e3d6c01234,');
+    expect(alone).toContain('2 works wait for it to pass');
+  });
+
   it('count the tests past the first few', () => {
     const tests = Array.from({ length: 8 }, (_, n) => ({ unit: 'u', name: `t${n}`, head: 'abc' }));
     const said = redMainWords(red({ tests }));

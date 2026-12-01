@@ -180,7 +180,7 @@ impl Rounds for Scripted {
 /// Ends the round as the script plans it: what comes back, or its failure.
 fn end(reply: RoundReply, planned: Planned) {
     match planned.ends {
-        Ends::Came(came) => reply.ended(came, planned.spent),
+        Ends::Came(came) => reply.ended(*came, planned.spent),
         Ends::Fails { why, failure, resets } => reply.failed_as(failure, resets, None, why, planned.spent),
     }
 }

@@ -1299,7 +1299,11 @@ mod tests {
         /// The round of the run under way ends at this time, with what came back; none where its run was abandoned.
         fn end(&mut self, run: RunId, round: usize, back: Option<Back>, at: u64) {
             let place = self.place(at);
-            self.work.records.returned.push(decide::Returned { run, at: place });
+            self.work.records.returned.push(decide::Returned {
+                run,
+                at: place,
+                calls_line: None,
+            });
             if let Some(back) = back {
                 self.work.back.insert((run, round), back);
             }

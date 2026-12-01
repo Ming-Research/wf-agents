@@ -322,7 +322,21 @@ impl World {
         let run = self.open(cell);
         assert!(self.under_way(run), "no round of {cell} is under way");
         let at = self.tick();
-        self.records.returned.push(Returned { run, at });
+        self.records.returned.push(Returned {
+            run,
+            at,
+            calls_line: None,
+        });
+    }
+
+    /// The history gave the line, as the latest round that ended did: the walk reads it of the cell's latest run.
+    pub fn gives_line(&mut self, allowed: u32, whole_flow: bool) {
+        let latest = self.records.returned.last_mut().expect("a round ended");
+        latest.calls_line = Some(decide::CallsLine {
+            allowed,
+            samples: 30,
+            whole_flow,
+        });
     }
 
     /// The round under way of the cell's run ends, and its run rests at a call: one the engine makes (`None`), as a
@@ -388,7 +402,11 @@ impl World {
         let run = self.open(cell);
         if self.under_way(run) {
             let at = self.tick();
-            self.records.returned.push(Returned { run, at });
+            self.records.returned.push(Returned {
+                run,
+                at,
+                calls_line: None,
+            });
         }
         let at = self.tick();
         let writes = (writes.iter())
@@ -489,7 +507,11 @@ impl World {
     /// The round of the run, abandoned with its round under way, ends as it was stopped: nothing it returned is taken.
     pub fn stopped(&mut self, run: RunId) {
         let at = self.tick();
-        self.records.returned.push(Returned { run, at });
+        self.records.returned.push(Returned {
+            run,
+            at,
+            calls_line: None,
+        });
     }
 
     /// A person writes the block; the place of the entry names the version.

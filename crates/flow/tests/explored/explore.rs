@@ -376,7 +376,11 @@ impl Explorer<'_> {
                     let ended = r.returned.iter().filter(|e| e.run == run).count();
                     if began > ended {
                         let at = s.world.tick();
-                        s.world.records.returned.push(Returned { run, at });
+                        s.world.records.returned.push(Returned {
+                            run,
+                            at,
+                            calls_line: None,
+                        });
                     }
                     let at = s.world.tick();
                     s.world.records.abandoned.push(Abandoned { run, at });
@@ -758,7 +762,11 @@ impl Explorer<'_> {
         }
         c.trace = c.trace.then(c.spent, said);
         let at = c.world.tick();
-        c.world.records.returned.push(Returned { run, at });
+        c.world.records.returned.push(Returned {
+            run,
+            at,
+            calls_line: None,
+        });
         c.returning.insert(run, v);
         c
     }

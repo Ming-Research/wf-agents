@@ -2,7 +2,7 @@
 //! and with none named, run by nothing: a workflow run by hand on main's file with the commit given, whose JUnit
 //! results say each test's own result and time, and whose jobs' logs say why a job failed that no test of its own says.
 
-use driver::red_main::RedTest;
+use driver::red_main::{RedCheck, RedTest};
 
 use std::collections::BTreeMap;
 
@@ -335,6 +335,63 @@ async fn a_failed_test_that_is_red_on_main_is_said_to_have_failed_there_too_and_
     );
     let c = said.split("- tools::tests::c").nth(1).expect("the test is said");
     assert!(!c.contains("also failed on main"), "{said}");
+}
+
+// A check run by name that failed and is red on the head of main as the engine knows it is said so beneath its job's line,
+// before what its log says, with main's name and the head it failed on; one that failed and is not red there, and one that
+// passed, are not. The one test of what a result says of main for a check. Milliseconds alone, a repository on disk and
+// GitHub in memory.
+#[tokio::test]
+async fn a_check_that_failed_and_is_red_on_main_is_said_to_have_failed_there_too_and_no_other_is() {
+    let hub = Hub::new().with(|config| {
+        if let Some(ci) = &mut config.ci {
+            ci.fast.checks = ["lint", "docs", "page"].map(String::from).to_vec();
+        }
+    });
+    let head = hub.committed().await;
+    let red = || Outcome::Failed("failure".into());
+    let jobs = vec![job("lint", red(), 9), job("docs", red(), 10), passed("page")];
+    hub.github().fast(&head, jobs, None);
+    hub.github().logged(9, &clippy_log());
+    let known = vec![
+        RedCheck {
+            name: "lint".to_string(),
+            head: "9f8e7d6c5b4a".to_string(),
+        },
+        // A check that passed is never said to have failed, whatever the engine knows of main.
+        RedCheck {
+            name: "page".to_string(),
+            head: "9f8e7d6c5b4a".to_string(),
+        },
+    ];
+    let place = hub.place();
+    let mut stop = Stop::never().red_checks_on_main(known);
+    let said = (hub.host)
+        .run_tests(
+            &branch(&place),
+            &named(&[], &["lint", "docs", "page"]),
+            hub.call(),
+            &tokio::sync::Mutex::new(()),
+            &mut stop,
+        )
+        .await
+        .expect("run")
+        .expect("nothing stopped it");
+    let also = "  This check also failed on main, at its head 9f8e7d6c5b4a.";
+    assert!(
+        said.contains(&format!(
+            "- lint: failed (failure) in 60 s https://github.example/checks/lint\n{also}\n  The end of what its failed step printed:"
+        )),
+        "{said}"
+    );
+    let docs = said.split("- docs:").nth(1).expect("the job is said");
+    assert!(
+        !docs.split("- page:").next().unwrap().contains("also failed on main"),
+        "{said}"
+    );
+    let page = said.split("- page:").nth(1).expect("the job is said");
+    assert!(!page.contains("also failed on main"), "{said}");
+    assert_eq!(said.matches(also).count(), 1, "{said}");
 }
 
 // A run whose results hold more tests than the call named: the result lists each test named once with its time, and

@@ -174,6 +174,9 @@ pub enum Event {
     /// The host of the work's repository found the work checked through the pull request of this number, at this
     /// address, opening it where the work had none: kept with the work where it is another than the latest kept.
     Pulled { number: u64, url: String },
+    /// The engine merged the work's branch, landing `commit` on main, where the commit the check judged, `checked`, has
+    /// the same tree: kept with the work, once for each merge.
+    Merged { checked: String, commit: String },
     /// The host of the work's repository read a run of the project's CI, which a call of `run_tests` or a round of the
     /// check asked for, and says how long its tests and jobs took, or that it gives no time: kept with the work where
     /// the same run is not kept already.
@@ -226,6 +229,10 @@ pub struct Came {
     /// Why the return says the work changes each file the project protects, by the file's path, as the agent wrote it:
     /// kept with the return, so that a return after it that is sent back for something else need not say it again.
     pub protected: BTreeMap<String, String>,
+    /// The line the history of the run's cell gives, as the round ends, for how many of its runs in a row may each ask
+    /// for calls and deal with nothing: kept with the round's end, where the walk reads it. None where the history
+    /// gives none.
+    pub calls_line: Option<decide::CallsLine>,
 }
 
 impl Came {

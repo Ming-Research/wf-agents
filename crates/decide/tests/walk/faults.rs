@@ -87,7 +87,11 @@ fn more_rounds_ended_than_began_is_a_fault() {
     let run = w.start("a");
     w.returns("a");
     let at = w.tick();
-    w.records.returned.push(Returned { run, at });
+    w.records.returned.push(Returned {
+        run,
+        at,
+        calls_line: None,
+    });
     assert_eq!(w.decide(), Decision::Fault(RecordFault::ReturnedWithoutRound(run)));
 }
 
