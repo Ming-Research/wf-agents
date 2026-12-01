@@ -2423,8 +2423,10 @@ mod tests {
             let kept = (stream.cost(), stream.unpriced());
             assert_eq!(kept, priced_each_time(stream), "{what}: after {line}");
         };
-        let mut stream = Stream::default();
-        stream.learned = haiku();
+        let mut stream = Stream {
+            learned: haiku(),
+            ..Stream::default()
+        };
         for line in repeated(30) {
             check(&mut stream, &line, "a real stream");
         }
@@ -2456,8 +2458,10 @@ mod tests {
             end("msg_c", 9),
             message("msg_b", haiku_model),
         ];
-        let mut stream = Stream::default();
-        stream.learned = haiku();
+        let mut stream = Stream {
+            learned: haiku(),
+            ..Stream::default()
+        };
         for line in &lines {
             check(&mut stream, line, "calls changed after later ones began");
         }
