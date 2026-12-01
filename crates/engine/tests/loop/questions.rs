@@ -533,6 +533,39 @@ fn a_cell_that_withdraws_a_question_the_owner_answered_is_sent_back() {
     assert_eq!(w.version("which"), version, "the question was not written again");
 }
 
+// An answer to an earlier version does not protect a question the cell asked anew: with no answer to its latest version,
+// the cell withdraws it as any other.
+#[test]
+fn a_cell_may_withdraw_a_question_it_asked_anew_that_the_owner_answered_only_before() {
+    let (mut w, _) = researched(vec![asked("which", true)]);
+    let first = w.version("which");
+    w.answers("which", first, 2);
+    let research = (w.work.records.started.iter())
+        .rfind(|s| s.cell.as_str() == "research")
+        .expect("the research runs again")
+        .run;
+    let mut again = Came::works(vec!["research_questions".into()], Vec::new());
+    again.said.questions = vec![asked("which", false)];
+    let effects = w.returns(research, again);
+    assert!(w.version("which") > first, "the question was asked anew");
+    let (implementing, ..) = round(&effects);
+    w.on(wrote("request", Outsider::Person, true, None));
+    w.returns(implementing, hands_in(&[("code", None)]));
+    let research = (w.work.records.started.iter())
+        .rfind(|s| s.cell.as_str() == "research")
+        .expect("the research runs again")
+        .run;
+    let mut came = Came::works(vec!["request".into()], Vec::new());
+    came.said.questions = vec![Question::Withdrawn {
+        name: "which".to_string(),
+        why: "The request settles it.".to_string(),
+    }];
+    let effects = w.returns(research, came);
+    let (_, cell, ..) = round(&effects);
+    assert_eq!(cell, "merge");
+    assert_eq!(w.asked().map(|(value, _)| value), Some("answered".to_string()));
+}
+
 #[test]
 fn a_cell_may_withdraw_only_its_own_question_that_stands() {
     let (mut w, effects) = researched(vec![asked("which", false)]);
