@@ -57,6 +57,14 @@ paths = [
 ]
 expected = ["crates/carry/tests/fixtures/", "crates/flow/tests/project/"]
 
+# The longest one test run before every merge, by the fast and the full workflows, may take: a time of a millisecond or
+# more, such as `200ms`, `2s` or `1m`, which the engine reads from the declaration. A project that writes none has no
+# limit, and nothing is judged against one. This project writes none yet. It is written so, in the `[ci]` table itself,
+# before the tables of the fast and the full workflow:
+#
+# [ci]
+# test_too_long = "200ms"
+
 # The project's workflows, which the engine runs by hand on main's file with a commit given: the fast and the full, and
 # those of its measurements. The fast and the full report every test as JUnit XML, named as an agent asks for it, in
 # the artifact `test-results`.
