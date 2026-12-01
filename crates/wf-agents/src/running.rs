@@ -1277,8 +1277,9 @@ mod tests {
     }
 
     // The App's private key that cannot be read keeps the engine from starting, and is said once, in the words of the one
-    // function that says it, by the read the start goes by and by the check. Fails where either does not say it, says it
-    // twice, or says it in other words.
+    // function that says it, by the read the start goes by and by the check, whose project on GitHub is one that is not
+    // held, so that the read of its host would meet the key as well. Fails where either does not say it, says it twice,
+    // or says it in other words.
     #[test]
     fn a_private_key_that_cannot_be_read_is_said_once_by_the_read_of_the_start_and_by_the_check() {
         let dir = tempfile::tempdir().expect("a directory");
@@ -1290,6 +1291,11 @@ mod tests {
                 key.display()
             )
         });
+        // A project on GitHub branches from the main its host last gave, a reference of the remote's.
+        git(
+            &dir.path().join("example"),
+            &["update-ref", "refs/remotes/origin/main", "refs/heads/main"],
+        );
         let said = carry::settings::GitHubApp {
             app_id: 1,
             installation_id: 2,
@@ -1306,12 +1312,44 @@ mod tests {
             read.faults
         );
         let checked = checking(&data, &Flows::Directories(dirs), &file, None);
+        assert!(
+            !checked
+                .wrong
+                .iter()
+                .any(|line| line.starts_with("projects.example: held")),
+            "the project is held, so its host is not read: {:?}",
+            checked.wrong
+        );
         assert_eq!(
-            checked.wrong.iter().filter(|fault| **fault == said).count(),
+            checked.wrong.iter().filter(|fault| fault.contains(&said)).count(),
             1,
             "{:?}",
             checked.wrong
         );
+    }
+
+    // Accounts that cannot be read are said once, with how to name one, and the agents' program is not also said to be asked
+    // under no account, which would say that none is in use, as is not known. Fails where the accounts are said without how
+    // to name one, or where no account is said as well.
+    #[test]
+    fn accounts_that_cannot_be_read_are_said_with_how_to_name_one_and_no_account_is_said_besides() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let (file, data) = installation(dir.path(), |text| text);
+        std::fs::write(
+            data.join(carry::session::INSTALLATION),
+            "6a1f3c2e-8d4b-4e7a-9c5f-2b8e1d0a7f43\n",
+        )
+        .unwrap();
+        std::fs::write(data.join(store::FILE), "this is no database").unwrap();
+        let flows = Flows::Directories(vec![flows().join("engineer")]);
+        let checked = checking(&data, &flows, &file, None);
+        let said = checked.wrong.join("\n");
+        let unread: Vec<&String> = (checked.wrong.iter())
+            .filter(|line| line.contains("the accounts cannot be read"))
+            .collect();
+        assert_eq!(unread.len(), 1, "{said}");
+        assert!(unread[0].contains("--account"), "{said}");
+        assert!(!said.contains("under no account"), "{said}");
     }
 
     // The directory the check makes is gone when its lines are read, so that none names a place in it: the program's own
