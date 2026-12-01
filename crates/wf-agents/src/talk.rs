@@ -21,7 +21,8 @@ use web::observations::{
 use web::plan::{Candidates, Field, Graph, Hits, Node, PlanChange, PlanChanges, Row, Standing, Tags};
 use web::pulls::{OpenPull, Pulls};
 use web::system::{
-    Figure, Going, LeftOf, NightlyReason, NightlyRed, Past, RedTest, Rest, System, UnderWay, WaitReason, WaitedFor,
+    Figure, Going, LeftOf, NightlyReason, NightlyRed, Past, RedCheck, RedTest, Rest, System, UnderWay, WaitReason,
+    WaitedFor,
 };
 use web::talks::{NewTalkMessage, Side, TalkAdded, TalkPage, TalksPage};
 use web::works::{
@@ -2643,10 +2644,15 @@ fn heed(line: &Line, now: u64) -> String {
             since,
             project,
             tests,
+            checks,
             works,
             nightly,
         } => {
-            return main_red(project, (tests, works, nightly), duration(now.saturating_sub(*since)));
+            return main_red(
+                project,
+                (tests, checks, works, nightly),
+                duration(now.saturating_sub(*since)),
+            );
         }
         Line::NightlyUnknown {
             since,
@@ -2946,22 +2952,31 @@ fn heed(line: &Line, now: u64) -> String {
     )
 }
 
-/// How many of the tests that are red on main a line of `wait` names.
-const RED_TESTS: usize = 5;
+/// How many of the tests and checks that are red on main a line of `wait` names.
+const RED_NAMED: usize = 5;
 
-/// That the main branch of a project fails these tests on its head, and which works wait for it to pass, and that these
-/// nightly workflows failed on it, which no work waits for; since when it has been red, as the earliest of them.
-fn main_red(project: &str, (tests, works, nightly): (&[RedTest], &[Of], &[NightlyRed]), red_for: String) -> String {
+/// That the main branch of a project fails these tests and checks on its head, and which works wait for it to pass, and
+/// that these nightly workflows failed on it, which no work waits for; since when it has been red, as the earliest of
+/// them.
+fn main_red(
+    project: &str,
+    (tests, checks, works, nightly): (&[RedTest], &[RedCheck], &[Of], &[NightlyRed]),
+    red_for: String,
+) -> String {
     let mut said = String::new();
-    if !tests.is_empty() || nightly.is_empty() {
-        let named: Vec<String> = (tests.iter().take(RED_TESTS))
-            .map(|test| format!("`{}`", test.name))
+    if !tests.is_empty() || !checks.is_empty() || nightly.is_empty() {
+        // The tests, then the checks, each by its name.
+        let red: Vec<&str> = (tests.iter().map(|test| test.name.as_str()))
+            .chain(checks.iter().map(|check| check.name.as_str()))
             .collect();
-        let more = match tests.len().saturating_sub(RED_TESTS) {
+        let named: Vec<String> = (red.iter().take(RED_NAMED)).map(|name| format!("`{name}`")).collect();
+        let more = match red.len().saturating_sub(RED_NAMED) {
             0 => String::new(),
             left => format!(" and {left} more"),
         };
-        let mut heads: Vec<&str> = tests.iter().map(|test| test.head.as_str()).collect();
+        let mut heads: Vec<&str> = (tests.iter().map(|test| test.head.as_str()))
+            .chain(checks.iter().map(|check| check.head.as_str()))
+            .collect();
         heads.sort_unstable();
         heads.dedup();
         let heads: Vec<String> = heads.iter().map(|head| head.chars().take(12).collect()).collect();
@@ -2979,7 +2994,7 @@ fn main_red(project: &str, (tests, works, nightly): (&[RedTest], &[Of], &[Nightl
         said = format!(
             "The main branch of {project} is red: {}{more} fail{} on its head {}, for {red_for}. {waiting}",
             named.join(", "),
-            if tests.len() == 1 { "s" } else { "" },
+            if red.len() == 1 { "s" } else { "" },
             heads.join(", ")
         );
     }
@@ -3034,8 +3049,8 @@ fn nightly_red(red: &NightlyRed) -> String {
 /// The first few of these names, each in backquotes, and how many more there are: those the list leaves out, and the
 /// ones it holds beyond what a line of `wait` names.
 fn counted(names: &[&str], left_out: u64) -> String {
-    let shown: Vec<String> = names.iter().take(RED_TESTS).map(|name| format!("`{name}`")).collect();
-    match (names.len().saturating_sub(RED_TESTS) as u64).saturating_add(left_out) {
+    let shown: Vec<String> = names.iter().take(RED_NAMED).map(|name| format!("`{name}`")).collect();
+    match (names.len().saturating_sub(RED_NAMED) as u64).saturating_add(left_out) {
         0 => shown.join(", "),
         more => format!("{} and {more} more", shown.join(", ")),
     }
@@ -5280,6 +5295,7 @@ mod tests {
             since: hour,
             project: "Firn-wf".to_string(),
             tests,
+            checks: Vec::new(),
             works,
             nightly: Vec::new(),
         };
@@ -5300,6 +5316,35 @@ mod tests {
             heed(&line(many, vec![]), 2 * hour),
             "The main branch of Firn-wf is red: `t1`, `t2`, `t3`, `t4`, `t5` and 2 more fail on its head abc, for 1h \
              00m. No work waits for it."
+        );
+        // A check that fails on the head is named beside the tests, in the same sentence; a check alone is a red main.
+        let check = |name: &str, head: &str| RedCheck {
+            name: name.to_string(),
+            head: head.to_string(),
+        };
+        let with_checks = |tests: Vec<RedTest>, checks: Vec<RedCheck>| Line::MainRed {
+            since: hour,
+            project: "Firn-wf".to_string(),
+            tests,
+            checks,
+            works: vec![of(184, 90)],
+            nightly: Vec::new(),
+        };
+        assert_eq!(
+            heed(
+                &with_checks(vec![], vec![check("lint", "0123456789abcdef0123")]),
+                3 * hour
+            ),
+            "The main branch of Firn-wf is red: `lint` fails on its head 0123456789ab, for 2h 00m. Waiting for it to \
+             pass: W184 for item #90."
+        );
+        assert_eq!(
+            heed(
+                &with_checks(vec![test("tools::a", "abc")], vec![check("lint", "abc")]),
+                2 * hour
+            ),
+            "The main branch of Firn-wf is red: `tools::a`, `lint` fail on its head abc, for 1h 00m. Waiting for it to \
+             pass: W184 for item #90."
         );
     }
 
@@ -5335,6 +5380,7 @@ mod tests {
             since: hour,
             project: "Firn-wf".to_string(),
             tests,
+            checks: Vec::new(),
             works: Vec::new(),
             nightly,
         };
