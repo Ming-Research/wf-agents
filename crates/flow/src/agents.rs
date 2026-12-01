@@ -1741,6 +1741,7 @@ pub struct SentBackFaults {
     pub unchanged_not_written: String,
     pub question_taken: String,
     pub no_such_question: String,
+    pub question_answered: String,
     pub question_twice: String,
     pub not_an_option: String,
     /// Of a return read before a cell could ask only where it writes the work's questions.
