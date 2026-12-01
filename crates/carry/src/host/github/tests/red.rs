@@ -623,10 +623,11 @@ async fn the_checks_of_two_works_that_wait_on_one_head_of_main_at_once_run_what_
         hub.fast_on(on, false, Outcome::Passed);
     }
     let (place, repository) = (hub.place(), Mutex::new(()));
+    let first_branch = branch(&place);
     let (mut first_stop, mut second_stop) = (Stop::never(), Stop::never());
     let (first, second) = tokio::join!(
         hub.host
-            .verdict(&branch(&place), &head, &main, hub.round(), &repository, &mut first_stop),
+            .verdict(&first_branch, &head, &main, hub.round(), &repository, &mut first_stop),
         hub.host.verdict(
             &other_branch,
             &head_of_other,
