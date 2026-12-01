@@ -21,7 +21,6 @@ use work::RanOn;
 
 /// The settings as their file is written.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
 pub struct Settings {
     /// The owner, for whom the agents write what the owner reads.
     pub owner: Owner,
@@ -48,7 +47,6 @@ pub struct Settings {
 
 /// The owner of the installation.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
 pub struct Owner {
     /// The language the agents write in what the owner reads.
     pub language: String,
@@ -56,7 +54,6 @@ pub struct Owner {
 
 /// The engine's own part of the installation.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
 pub struct Engine {
     /// The project whose items may take in the observations the engine adds of itself, as for a work that ended and
     /// refused what happened to it. It names one of `projects`; there is no default, so that an installation does not
@@ -68,7 +65,6 @@ pub struct Engine {
 
 /// The copies of the database kept off the machine: in a private repository on GitHub, as assets of a release.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
 pub struct Backup {
     /// The private repository on github.com, as `owner/name`, which the engine reaches as its GitHub App
     /// (`github_app`). It is not the project's repository nor the data directory's remote: the database holds
@@ -110,7 +106,6 @@ impl Backup {
 /// The GitHub App the engine acts as on GitHub: every call it makes there, through `gh` and through git over HTTPS,
 /// is given a token of the App's installation, which the engine gets with the App's private key.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
 pub struct GitHubApp {
     /// The App's id, as GitHub shows it on the App's page (App ID).
     pub app_id: u64,
@@ -149,7 +144,6 @@ const MINUTE: u64 = 60_000;
 /// a runner before that is something to handle; and how long a measurement may wait for its turn on its machine before
 /// that is something to handle.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
 pub struct Wait {
     #[serde(default = "again_minutes")]
     pub again_minutes: u64,
@@ -205,7 +199,6 @@ impl Wait {
 /// A project whose works are done, as this machine has it: a local git repository, its main branch, and where it is
 /// hosted. What is the project's own, such as the command that checks it, is in its declaration.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
 pub struct Project {
     /// The repository's own checkout: works branch from its main branch, and are merged into it here.
     pub repo: PathBuf,
@@ -231,7 +224,6 @@ pub struct Project {
 /// The project's repository on GitHub: the works' branches are pushed there, checked by its CI, which the engine runs
 /// by hand on the commit to merge, and merged by GitHub through a pull request each.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
 pub struct GitHub {
     /// The repository on github.com, as `owner/name`; the project's `repo` is a clone of it.
     pub repository: String,
@@ -274,7 +266,6 @@ fn gh() -> String {
 
 /// How the agents are run.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
 pub struct Agents {
     /// The agents' program the rounds are run with, by the name the engine's binary registers it under.
     pub program: String,
@@ -316,7 +307,6 @@ fn let_on_allowance() -> f64 {
 /// The subagents an agent may start within its round for chores, such as reading documents or searching code, which
 /// the agent is told.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
 pub struct Subagents {
     /// How many at most in one round; 3 where none is given.
     #[serde(default = "most_subagents")]
@@ -400,7 +390,6 @@ impl Agents {
 /// is kept warm, and, for a program that reports no cost, what each model's tokens cost. Each is checked against what
 /// the program itself takes ([`program::Program`]), so that one program's numbers never stand for another's.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
 pub struct Program {
     /// The command that starts the program: its name, or a path to it.
     pub command: String,
@@ -428,7 +417,6 @@ pub struct Program {
 /// What a model's tokens cost, in dollars a million tokens: one sent fresh, one read from the prompt cache, and one
 /// that comes back, as the service's page of prices gives them.
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
 pub struct ModelPrices {
     pub input: f64,
     pub cached: f64,
@@ -527,7 +515,6 @@ impl Program {
 /// A level of work: what work it is for. The model its rounds are run with is each program's
 /// ([`Program::models`]).
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
 pub struct Level {
     /// What work the level is for, in words for whoever gives an item its level.
     pub desc: String,
@@ -535,7 +522,6 @@ pub struct Level {
 
 /// How items are given their level.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
 pub struct Items {
     /// The level an item is added at where it is given none, by its name among the levels.
     pub default_level: String,
@@ -692,6 +678,130 @@ const CONFIG_DIR_MOVED: &str = "agents.config_dir: the engine keeps the agents' 
 /// The settings file's name in the data directory.
 pub const FILE: &str = "install.toml";
 
+/// What reading the text of the settings gave: the settings where the text fits their shape, and every fault of it, in
+/// words, the settings' own values' faults beside the faults of the file's keys.
+#[derive(Debug)]
+pub struct Reading {
+    /// The settings; none where the text is no TOML or does not fit their shape.
+    pub settings: Option<Settings>,
+    /// Every fault, each in words with its key; none where the settings are right.
+    pub faults: Vec<String>,
+}
+
+/// What the settings are told of the keys an older installation wrote that they no longer have, each key present said
+/// once, in the order the checks go; and the path of each, so that it is not said again as a key the settings do not
+/// have.
+fn retired(table: Option<&toml::Table>, programs: &Registry) -> (Vec<String>, Vec<String>) {
+    fn has(table: Option<&toml::Table>, key: &str) -> bool {
+        table.is_some_and(|table| table.contains_key(key))
+    }
+    #[derive(Default)]
+    struct Told {
+        said: Vec<String>,
+        covered: Vec<String>,
+    }
+    impl Told {
+        fn of(&mut self, path: impl Into<String>, words: impl Into<String>) {
+            self.covered.push(path.into());
+            self.said.push(words.into());
+        }
+    }
+    let agents = table.and_then(|t| t.get("agents")).and_then(|a| a.as_table());
+    let sessions = table.and_then(|t| t.get("sessions")).and_then(|s| s.as_table());
+    let mut told = Told::default();
+    // Settings written when every round ran on one model would be refused for that key, then for each table they lack:
+    // what replaces it is said at once.
+    if has(agents, "model") {
+        told.of("agents.model", ONE_MODEL);
+    }
+    if has(agents, "owner_language") {
+        told.of("agents.owner_language", OWNER_LANGUAGE);
+    }
+    if has(agents, "config_dir") {
+        // The directory was the program's that ran every round then, as no other program was.
+        // default: the empty variable name only words a message.
+        let variable = programs.earlier().directory().unwrap_or_default();
+        told.of("agents.config_dir", CONFIG_DIR_MOVED.replace("{variable}", variable));
+    }
+    for key in ["keep_warm", "warm_while_paused"] {
+        if has(sessions, key) {
+            told.of(format!("sessions.{key}"), KEEPING_WARM.replace("{key}", key));
+        }
+    }
+    if has(sessions, "context_limit") {
+        told.of("sessions.context_limit", CONTEXT_LIMIT);
+    }
+    if has(sessions, "cache_minutes") {
+        told.of("sessions.cache_minutes", CACHE_GONE);
+    }
+    // A program's own keys, where settings written before each program had a table hold them.
+    let own = |told: &mut Told, key: String, place: &str| {
+        told.of(
+            key.clone(),
+            PROGRAMS_OWN.replace("{key}", &key).replace("{place}", place),
+        );
+    };
+    if has(agents, "command") {
+        own(&mut told, "agents.command".to_string(), "command");
+    }
+    let levels = agents.and_then(|a| a.get("levels")).and_then(|l| l.as_table());
+    for (name, level) in levels.into_iter().flatten() {
+        if level.as_table().is_some_and(|level| level.contains_key("model")) {
+            own(&mut told, format!("agents.levels.{name}.model"), "models.<level>");
+        }
+    }
+    if has(sessions, "compact_at") {
+        own(&mut told, "sessions.compact_at".to_string(), "compact_at.<level>");
+    }
+    if has(sessions, "warm_minutes") {
+        own(&mut told, "sessions.warm_minutes".to_string(), "warm_minutes");
+    }
+    // A program's one context to compact at, where settings written before each level had its own hold it.
+    let tables = agents.and_then(|a| a.get("programs")).and_then(|p| p.as_table());
+    for (name, program) in tables.into_iter().flatten() {
+        if program.get("compact_at").is_some_and(|at| at.is_integer()) {
+            told.of(
+                format!("agents.programs.{name}.compact_at"),
+                COMPACT_AT_BY_LEVEL.replace("{name}", name),
+            );
+        }
+    }
+    // Settings of the one project an installation once had are told where its tables went.
+    for key in ["project", "github"] {
+        if has(table, key) {
+            told.of(key, ONE_PROJECT.replace("{key}", key));
+        }
+    }
+    let projects = table.and_then(|t| t.get("projects")).and_then(|p| p.as_table());
+    for (name, project) in projects.into_iter().flatten() {
+        let github = project.get("github").and_then(|g| g.as_table());
+        for (key, words) in [
+            ("runs_on_before_branches", BEFORE_BRANCHES),
+            ("fast", FAST_MOVED),
+            ("log", LOG_GONE),
+            ("checks", CHECKS_MOVED),
+        ] {
+            if has(github, key) {
+                told.of(
+                    format!("projects.{name}.github.{key}"),
+                    format!("projects.{name}.{words}"),
+                );
+            }
+        }
+        if has(github, "token_env") {
+            told.of(
+                format!("projects.{name}.github.token_env"),
+                TOKEN_GONE.replace("{key}", &format!("projects.{name}.github")),
+            );
+        }
+    }
+    let backup = table.and_then(|t| t.get("backup")).and_then(|b| b.as_table());
+    if has(backup, "token_env") {
+        told.of("backup.token_env", TOKEN_GONE.replace("{key}", "backup"));
+    }
+    (told.said, told.covered)
+}
+
 impl GitHub {
     /// What is wrong with these settings of the project of this name, each in words with its key.
     fn wrong(&self, project: &str) -> Vec<String> {
@@ -729,155 +839,67 @@ impl Settings {
     /// Reads the settings from the text of their file, or says everything wrong with it, the agents' programs as the
     /// engine's binary registers them.
     pub fn read(text: &str, programs: &Registry) -> Result<Settings, String> {
-        // Settings written when every round ran on one model would be refused for that key, then for each table they
-        // lack: what replaces it is said at once.
-        // default: the `.ok()` of the first parse only feeds the checks for keys of older settings, and the full parse
-        // that follows returns its error; the empty variable name only words a message.
+        let reading = Settings::reading(text, programs);
+        match reading.settings {
+            Some(settings) if reading.faults.is_empty() => Ok(settings),
+            _ => Err(reading.faults.join("\n")),
+        }
+    }
+
+    /// Reads the settings from the text of their file, every fault of it said at once, in the order of the checks: what
+    /// the settings are told of a key they no longer have, each such key; each key the file has that the settings do
+    /// not; why the file does not fit the settings, where it does not; and, where it does, what is wrong with its
+    /// values. The settings are there whenever the file fits their shape, whatever else is wrong with it.
+    pub fn reading(text: &str, programs: &Registry) -> Reading {
+        // default: the `.ok()` of the first parse only feeds the checks for keys of older settings; the full parse that
+        // follows says why the text is no TOML.
         let table: Option<toml::Table> = toml::from_str(text).ok();
-        let agents = table.as_ref().and_then(|t| t.get("agents")).and_then(|a| a.as_table());
-        if agents.is_some_and(|agents| agents.contains_key("model")) {
-            return Err(ONE_MODEL.to_string());
+        let (mut faults, covered) = retired(table.as_ref(), programs);
+        let read = flow::strict::text::<Settings>(text);
+        // A key the settings are told of is not said again as one they do not have.
+        let strays = (read.unknown.iter()).filter(|unknown| !covered.contains(&unknown.path));
+        faults.extend(strays.map(|unknown| format!("{}: {}", unknown.path, unknown.said())));
+        faults.extend(read.error);
+        if let Some(settings) = &read.value {
+            faults.extend(settings.wrong(programs));
         }
-        if agents.is_some_and(|agents| agents.contains_key("owner_language")) {
-            return Err(OWNER_LANGUAGE.to_string());
+        Reading {
+            settings: read.value,
+            faults,
         }
-        if agents.is_some_and(|agents| agents.contains_key("config_dir")) {
-            // The directory was the program's that ran every round then, as no other program was.
-            // default: the `.ok()` of the first parse only feeds the checks for keys of older settings, and the full
-            // parse that follows returns its error; the empty variable name only words a message.
-            let variable = programs.earlier().directory().unwrap_or_default();
-            return Err(CONFIG_DIR_MOVED.replace("{variable}", variable));
-        }
-        let sessions = table
-            .as_ref()
-            .and_then(|t| t.get("sessions"))
-            .and_then(|s| s.as_table());
-        let warm: Vec<&str> = (["keep_warm", "warm_while_paused"].into_iter())
-            .filter(|key| sessions.is_some_and(|sessions| sessions.contains_key(*key)))
-            .collect();
-        if let Some(key) = warm.first() {
-            return Err(KEEPING_WARM.replace("{key}", key));
-        }
-        if sessions.is_some_and(|sessions| sessions.contains_key("context_limit")) {
-            return Err(CONTEXT_LIMIT.to_string());
-        }
-        if sessions.is_some_and(|sessions| sessions.contains_key("cache_minutes")) {
-            return Err(CACHE_GONE.to_string());
-        }
-        // A program's own keys, where settings written before each program had a table hold them.
-        let levels = agents
-            .and_then(|agents| agents.get("levels"))
-            .and_then(|l| l.as_table());
-        let modelled = (levels.into_iter().flatten())
-            .find(|(_, level)| level.as_table().is_some_and(|level| level.contains_key("model")));
-        let own = [
-            (
-                agents.is_some_and(|agents| agents.contains_key("command")),
-                "agents.command".to_string(),
-                "command",
-            ),
-            (
-                modelled.is_some(),
-                format!(
-                    "agents.levels.{}.model",
-                    // default: the name only words the message of a level with no model, which is refused.
-                    modelled.map(|(name, _)| name.as_str()).unwrap_or_default()
-                ),
-                "models.<level>",
-            ),
-            (
-                sessions.is_some_and(|sessions| sessions.contains_key("compact_at")),
-                "sessions.compact_at".to_string(),
-                "compact_at.<level>",
-            ),
-            (
-                sessions.is_some_and(|sessions| sessions.contains_key("warm_minutes")),
-                "sessions.warm_minutes".to_string(),
-                "warm_minutes",
-            ),
-        ];
-        let own: Vec<String> = (own.into_iter())
-            .filter(|(holds, _, _)| *holds)
-            .map(|(_, key, place)| PROGRAMS_OWN.replace("{key}", &key).replace("{place}", place))
-            .collect();
-        if !own.is_empty() {
-            return Err(own.join("\n"));
-        }
-        // A program's one context to compact at, where settings written before each level had its own hold it.
-        let tables = agents
-            .and_then(|agents| agents.get("programs"))
-            .and_then(|p| p.as_table());
-        let single: Vec<String> = (tables.into_iter().flatten())
-            .filter(|(_, table)| table.get("compact_at").is_some_and(|at| at.is_integer()))
-            .map(|(name, _)| COMPACT_AT_BY_LEVEL.replace("{name}", name))
-            .collect();
-        if !single.is_empty() {
-            return Err(single.join("\n"));
-        }
-        // Settings of the one project an installation once had are told where its tables went.
-        let moved: Vec<&str> = (["project", "github"].into_iter())
-            .filter(|key| table.as_ref().is_some_and(|t| t.contains_key(*key)))
-            .collect();
-        if !moved.is_empty() {
-            return Err(moved
-                .iter()
-                .map(|key| ONE_PROJECT.replace("{key}", key))
-                .collect::<Vec<_>>()
-                .join("\n"));
-        }
-        let projects = table
-            .as_ref()
-            .and_then(|t| t.get("projects"))
-            .and_then(|p| p.as_table());
-        for (name, project) in projects.into_iter().flatten() {
-            let github = project.get("github").and_then(|g| g.as_table());
-            for (key, words) in [
-                ("runs_on_before_branches", BEFORE_BRANCHES),
-                ("fast", FAST_MOVED),
-                ("log", LOG_GONE),
-                ("checks", CHECKS_MOVED),
-            ] {
-                if github.is_some_and(|github| github.contains_key(key)) {
-                    return Err(format!("projects.{name}.{words}"));
-                }
-            }
-            if github.is_some_and(|github| github.contains_key("token_env")) {
-                return Err(TOKEN_GONE.replace("{key}", &format!("projects.{name}.github")));
-            }
-        }
-        let backup = table.as_ref().and_then(|t| t.get("backup")).and_then(|b| b.as_table());
-        if backup.is_some_and(|backup| backup.contains_key("token_env")) {
-            return Err(TOKEN_GONE.replace("{key}", "backup"));
-        }
-        let settings: Settings = toml::from_str(text).map_err(|e| e.to_string().trim_end().to_string())?;
+    }
+
+    /// What is wrong with these settings' values, each in words with its key, the agents' programs as the engine's binary
+    /// registers them.
+    fn wrong(&self, programs: &Registry) -> Vec<String> {
         let mut wrong = Vec::new();
-        wrong.extend(settings.agents.wrong(programs));
-        if settings.agents.slots == 0 {
+        wrong.extend(self.agents.wrong(programs));
+        if self.agents.slots == 0 {
             wrong.push("agents.slots: at least one round must be able to run".to_string());
         }
-        if settings
+        if self
             .agents
             .work_budget_usd
             .is_some_and(|usd| !(usd.is_finite() && usd >= 0.0))
         {
             wrong.push("agents.work_budget_usd: a budget is a number of dollars, none below nothing".to_string());
         }
-        let allowance = settings.agents.let_on_allowance_usd;
+        let allowance = self.agents.let_on_allowance_usd;
         if !(allowance.is_finite() && allowance >= 0.0) {
             wrong.push(
                 "agents.let_on_allowance_usd: what a letting-on allows is a number of dollars, none below nothing"
                     .to_string(),
             );
         }
-        if settings.wait.again_minutes == 0 {
+        if self.wait.again_minutes == 0 {
             wrong.push("wait.again_minutes: what stands is given again at least a minute after it was".to_string());
         }
-        if settings.projects.is_empty() {
+        if self.projects.is_empty() {
             wrong.push(
                 "projects: the installation names at least one project, as a table [projects.<name>]".to_string(),
             );
         }
-        for (name, project) in &settings.projects {
+        for (name, project) in &self.projects {
             if name.trim() != name || name.is_empty() || name.chars().any(char::is_control) {
                 wrong.push(format!(
                     "projects.{name:?}: a project's name is some text, with no space around it and no control \
@@ -889,50 +911,64 @@ impl Settings {
             }
             if let Some(github) = &project.github {
                 wrong.extend(github.wrong(name));
-                if settings.github_app.is_none() {
+                if self.github_app.is_none() {
                     wrong.push(NO_APP.replace("{key}", &format!("projects.{name}.github")));
                 }
             }
         }
-        if settings.owner.language.trim().is_empty() {
+        if self.owner.language.trim().is_empty() {
             wrong.push("owner.language: the owner's language has a name".to_string());
         }
-        if settings.engine.project.is_empty() {
+        if self.engine.project.is_empty() {
             wrong.push(
                 "engine.project: missing. The engine adds observations of its own, and names the project they are of: \
                  write it in a table [engine] as project, one of the names in [projects.<name>], as install.sample.toml \
                  shows."
                     .to_string(),
             );
-        } else if !settings.projects.contains_key(&settings.engine.project) {
+        } else if !self.projects.contains_key(&self.engine.project) {
             wrong.push(format!(
                 "engine.project: {:?} is no project of the installation: it is one of the names in [projects.<name>]",
-                settings.engine.project
+                self.engine.project
             ));
         }
-        if let Err(why) = settings.levels() {
+        if let Err(why) = self.levels() {
             wrong.push(why);
         }
-        if settings.items.children_warn > settings.items.children_max {
+        if self.items.children_warn > self.items.children_max {
             wrong.push(
                 "items.children_warn: an act is warned of before it is refused: the number is no more than \
                  items.children_max"
                     .to_string(),
             );
         }
-        if let Some(backup) = &settings.backup {
+        if let Some(backup) = &self.backup {
             wrong.extend(backup.wrong());
-            if settings.github_app.is_none() {
+            if self.github_app.is_none() {
                 wrong.push(NO_APP.replace("{key}", "backup"));
             }
         }
-        if let Some(app) = &settings.github_app {
+        if let Some(app) = &self.github_app {
             wrong.extend(app.wrong());
         }
-        if wrong.is_empty() {
-            Ok(settings)
-        } else {
-            Err(wrong.join("\n"))
+        wrong
+    }
+
+    /// As [`Settings::reading`], from the settings' file: each fault is said with the file's path, and a file that
+    /// cannot be read is one fault.
+    pub fn load_reading(path: &Path, programs: &Registry) -> Reading {
+        match std::fs::read_to_string(path) {
+            Ok(text) => {
+                let mut reading = Settings::reading(&text, programs);
+                for fault in &mut reading.faults {
+                    *fault = format!("{}: {fault}", path.display());
+                }
+                reading
+            }
+            Err(e) => Reading {
+                settings: None,
+                faults: vec![format!("{}: {e}", path.display())],
+            },
         }
     }
 

@@ -98,7 +98,6 @@ pub const WAITS_FILE: &str = "waits.toml";
 
 /// `agents/waits.toml`: why a work waits on the owner, and why the engine paused a work as a round of it failed.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Waits {
     pub paused: PausedWords,
     /// Where what a work refused came from, said in [`PausedWords::refused`].
@@ -118,7 +117,6 @@ pub struct Waits {
 /// Where what a work refused came from: `{what}` of [`PausedWords::refused`]. The places each says are named in
 /// `waits.toml`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct RefusedFrom {
     pub look: String,
     pub dependencies: String,
@@ -138,7 +136,6 @@ pub struct RefusedFrom {
 /// [`PausedWords::refused`], and what the owner's page and the command line tell a person whose request the work
 /// refuses.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct RefusedWhy {
     pub no_such_block: String,
     pub not_theirs_person: String,
@@ -186,7 +183,6 @@ pub struct RefusedWhy {
 
 /// What the engine handed out for a work that the work lacks: `{todo}` of [`PausedWords::stray`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct StrayTodo {
     pub a_round: String,
     pub a_call: String,
@@ -199,7 +195,6 @@ pub struct StrayTodo {
 
 /// Why a work lacks what the engine handed out for it: `{why}` of [`PausedWords::stray`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct StrayWhy {
     pub no_flow: String,
     pub no_cell: String,
@@ -212,7 +207,6 @@ pub struct StrayWhy {
 /// out for it, or was not taken by the store as the engine held it: its title, and its text, with `{work}`, `{what}` and
 /// `{why}` as [`PausedWords::refused`] says them.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ObservedWords {
     pub title: String,
     pub text: String,
@@ -234,7 +228,6 @@ pub struct ObservedWords {
 /// Why a stalled work rests, made of these in one sentence: what it waits for and which cells could make it hold, then
 /// why each of them does not run.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct StalledWords {
     /// The cell it stands at waits for `{keys}`, which `{writers}` can make hold.
     pub waits: String,
@@ -262,7 +255,6 @@ pub struct StalledWords {
 /// Why the engine paused a work, each but the cache misses' with `{why}`, what carried the round out, or the act that
 /// lets go of what the work held, said.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct PausedWords {
     /// The prompt is too long for the model.
     pub too_long: String,
@@ -303,7 +295,6 @@ pub struct PausedWords {
 
 /// Why a work waits on the owner, a sentence for each thing it waits for; a question is said by what it asks.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct OwnerWords {
     pub limit: String,
     pub calls: String,
@@ -366,7 +357,6 @@ pub struct Agents {
 
 /// [`PULL_REQUEST_FILE`]: what the engine writes on a work's pull request where the project's host is GitHub.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct PullRequest {
     /// What opens the body where the work wrote of itself: `{about}` that, in a block of plain text.
     pub about: String,
@@ -387,7 +377,6 @@ pub struct PullRequest {
 
 /// What stands, in what is published, in place of each path of this machine.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Withheld {
     pub data: String,
     pub repository: String,
@@ -396,7 +385,6 @@ pub struct Withheld {
 
 /// [`CALLS_FILE`]: the result a call has where the engine ends it itself, kept as its result in the work's records.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Calls {
     /// Of a call withdrawn as its run was abandoned, before it had its result.
     pub withdrawn: String,
@@ -409,7 +397,6 @@ pub struct Calls {
 /// `agents/cost.toml`: what the engine says as it runs the agents' program, guards what its rounds cost and keeps their
 /// sessions' prompt caches.
 #[derive(Clone, Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Cost {
     pub program: ProgramWords,
     pub check: CheckWords,
@@ -422,7 +409,6 @@ pub struct Cost {
 /// Why a run of the agents' program failed where it ended with no result to read: a round's, a ping's or the check of
 /// the outside's.
 #[derive(Clone, Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ProgramWords {
     /// It exited with a code.
     pub exited: String,
@@ -462,7 +448,6 @@ pub struct ProgramWords {
 
 /// What the engine's check of the outside of the agents' rounds found down, where it says it itself.
 #[derive(Clone, Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct CheckWords {
     /// No account is in use, which the check is taken under: nothing is run.
     pub no_account: String,
@@ -474,7 +459,6 @@ pub struct CheckWords {
 
 /// What a keep-warm ping sends, and why one failed.
 #[derive(Clone, Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct PingWords {
     /// The whole message it sends.
     pub message: String,
@@ -486,7 +470,6 @@ pub struct PingWords {
 
 /// What a fork of a round's session is sent before its question.
 #[derive(Clone, Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ForkWords {
     /// The whole message it is sent first.
     pub first: String,
@@ -494,7 +477,6 @@ pub struct ForkWords {
 
 /// Where a line the run guard judges by comes from, by the scope of its history.
 #[derive(Clone, Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ScopeWords {
     pub cell: String,
     pub flow: String,
@@ -504,7 +486,6 @@ pub struct ScopeWords {
 
 /// Why the run guard stopped a round.
 #[derive(Clone, Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct GuardWords {
     /// That it stopped the round, a sentence before what it measured.
     pub stopped: String,
@@ -523,7 +504,6 @@ pub struct GuardWords {
 
 /// Why the engine paused a work whose spend or time is past the line of the flow's other works.
 #[derive(Clone, Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct WorkWords {
     pub spent: String,
     pub time: String,
@@ -553,7 +533,6 @@ impl Agents {
 /// needs to check and merge: the command that checks it where its repository is the host, and how its pull requests
 /// are merged where GitHub is.
 #[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Declaration {
     /// The directory of the project's checkout that holds its design tree, from the root of the checkout.
     pub tree: String,
@@ -595,7 +574,6 @@ pub struct Declaration {
 
 /// An entry of `[[lock]]` of the declaration: a command that brings lock files up to date, and the files it may change.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Lock {
     /// A shell command, run on a checkout of the work's head by the engine, which writes the lock files without
     /// building anything.
@@ -632,7 +610,6 @@ impl Lock {
 
 /// `[local]` of the declaration: how the project is checked where its own repository is the host.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Local {
     /// A shell command whose exit with 0 means the work passes: run on a checkout of the commit to merge by the check
     /// before the merge, and on a checkout of the commit it names, or else of the last commit of the work's branch, by the
@@ -646,7 +623,6 @@ pub const MERGE_METHODS: [&str; 3] = ["squash", "merge", "rebase"];
 /// `[pull_request]` of the declaration: how the project's pull requests are merged where GitHub is the host. The words
 /// the engine writes on a pull request are [`PullRequest`], beside the flows.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Merging {
     /// How a pull request is merged: one of [`MERGE_METHODS`].
     pub merge_method: String,
@@ -656,7 +632,6 @@ pub struct Merging {
 
 /// `[heavy]` of the declaration: the project's heavy commands.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Heavy {
     /// The heavy commands, each a command with the start of its arguments: no agent runs them.
     pub commands: Vec<String>,
@@ -664,15 +639,21 @@ pub struct Heavy {
 
 impl Declaration {
     /// The declaration, read from the text of its file, read at `at`, against what the session begins with: or why it
-    /// cannot be read, or lacks a file the session names, said with where it was read.
+    /// cannot be read, or lacks a file the session names, said with where it was read. Every fault is said in one
+    /// answer: each key the file has that a declaration does not, with its path, and, where the file fits the shape,
+    /// what is wrong with the values besides.
     pub fn read(text: &str, at: &str, beside: &Agents) -> Result<Declaration, String> {
-        let declaration: Declaration =
-            toml::from_str(text).map_err(|e| format!("{at}: {}", e.to_string().trim_end()))?;
-        let faults = declaration.faults(beside);
-        if faults.is_empty() {
-            Ok(declaration)
-        } else {
-            Err(format!("{at}: {}", faults.join("; ")))
+        let read = crate::strict::text::<Declaration>(text);
+        let mut said = read.lines(at);
+        if let Some(declaration) = &read.value {
+            let faults = declaration.faults(beside);
+            if !faults.is_empty() {
+                said.push(format!("{at}: {}", faults.join("; ")));
+            }
+        }
+        match read.value {
+            Some(declaration) if said.is_empty() => Ok(declaration),
+            _ => Err(said.join("; ")),
         }
     }
 
@@ -808,7 +789,6 @@ pub fn test_limit_of(text: &str) -> Result<u64, String> {
 /// lines at its end; a text refers to it in the form of `reference`. In both, `{kind}` stands for a kind's name and
 /// `{name}` for the entry's, which holds no white space.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct TreeFormat {
     /// Each kind of entry, in the order the tree's rules read them.
     pub kinds: Vec<EntryKind>,
@@ -820,7 +800,6 @@ pub struct TreeFormat {
 
 /// A kind of entry of the design tree, and the directory under the tree that holds its files.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct EntryKind {
     pub kind: String,
     pub dir: String,
@@ -880,7 +859,6 @@ pub const FORMED_KINDS: [&str; 2] = ["principle", "decision"];
 /// `agents/tree.toml`: the tree's rules as the engine carries them, the same for every project: how an entry is found
 /// and referred to, and the words of each fault found in the forms of the tree's files.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Tree {
     pub format: TreeFormat,
     pub faults: TreeFaults,
@@ -908,7 +886,6 @@ impl Tree {
 /// begins with, as the format writes it, `<name>` standing for its name; `{what}` the work, item or date a line names;
 /// `{data}` a path a line gives as its data; `{file}` and `{line}` where a name is taken; `{is}` the kind a name is of.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct TreeFaults {
     /// One fault as a line of what a round is told: `{path}` the file, `{line}` the number of its line, `{entry}` the
     /// words of `entry` where the fault is in an entry and nothing where it is in the file, `{text}` the fault's words.
@@ -956,7 +933,6 @@ pub struct TreeFaults {
 /// `protected-files-are-the-owners`): where a work's own change touches one, the check before the merge holds it until
 /// the owner lets it merge, asking in the words of [`Asks`].
 #[derive(Clone, Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Protected {
     /// Each path from the root of the checkout: a file, or a directory, ending in `/`, and everything in it.
     pub paths: Vec<String>,
@@ -985,7 +961,6 @@ impl Protected {
 
 /// What every agent is refused whatever its project ([`REFUSED_FILE`]).
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Refused {
     /// Each a command with the start of its arguments. An entry may hold [`PROGRAM_SLOT`], the command of each agents'
     /// program the installation names.
@@ -1000,7 +975,6 @@ pub struct Refused {
 /// engine's adapter for the agents' program turns each word into that program's own arguments. A word the file does
 /// not know is refused when it is read.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Allowed {
     /// The words, each once.
     pub may: Vec<Ability>,
@@ -1037,7 +1011,6 @@ impl Ability {
 
 /// `[tests]` of the declaration.
 #[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Tests {
     /// Where the project's tests are, as git pathspecs: the files a line that changes only the tests may change.
     pub paths: Vec<String>,
@@ -1052,7 +1025,6 @@ pub struct Tests {
 /// `run_tests` runs for the measurements it is asked for. The nightly workflows, which the project's schedule runs on
 /// main, are none of what the engine runs: it reads their results ([`CiNightly`]).
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Ci {
     pub fast: CiFast,
     pub full: CiFull,
@@ -1084,7 +1056,6 @@ impl Ci {
 /// failed one as it reports a red main; it never runs one. Each reports its tests as the fast and the full workflows
 /// do, as JUnit XML in an artifact, so that a failed test is said by its name.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct CiNightly {
     /// The workflows, by their files' names.
     pub workflows: Vec<String>,
@@ -1140,7 +1111,6 @@ pub const MEASURED_CALL: &str = "{call}";
 /// other column says what the row measured. On a machine of the project's own, one measurement runs at a time, and the
 /// step of its workflow that times takes the machine's gate first (`runner/measure-gate.sh`, `docs/installing.md`).
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Measurement {
     /// What it measures, which an agent is told beside its name.
     pub about: String,
@@ -1268,7 +1238,6 @@ pub fn is_a_name(text: &str) -> bool {
 
 /// The fast workflow: dispatched by hand on a commit with the tests and checks to run, builds and runs only those.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct CiFast {
     /// The workflow, by its file's name, always run by its file on the main branch.
     pub workflow: String,
@@ -1316,7 +1285,6 @@ pub struct CiFast {
 
 /// The full workflows: every job required to merge, dispatched on the exact commit, run once before the merge.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct CiFull {
     /// The workflows, by their files' names, always run by their files on the main branch.
     pub workflows: Vec<String>,
@@ -1368,7 +1336,6 @@ fn results() -> String {
 /// engine fills in from the installation, read once for every project; and what a tool's result says where a work's item
 /// belongs to no project the installation names.
 #[derive(Clone, Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Installation {
     pub names: Vec<String>,
     /// What a tool's result says where the work's item belongs to no project the installation names.
@@ -1380,7 +1347,6 @@ pub struct Installation {
 /// `unnamed` where it belongs to one the installation does not name, `{project}` its name; `none` where it belongs to
 /// none.
 #[derive(Clone, Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct NoProject {
     pub unnamed: String,
     pub none: String,
@@ -1388,7 +1354,6 @@ pub struct NoProject {
 
 /// A file of the project.
 #[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ProjectFile {
     /// Its path from the root of the project's checkout.
     pub path: String,
@@ -1396,7 +1361,6 @@ pub struct ProjectFile {
 
 /// `agents/session.toml`: what a line's session begins with, its system prompt.
 #[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Session {
     /// Its parts, in the order they stand in it.
     pub parts: Vec<SessionPart>,
@@ -1404,14 +1368,39 @@ pub struct Session {
     pub heading: String,
 }
 
-/// A part of the system prompt.
-#[derive(Clone, Debug, Deserialize)]
-#[serde(untagged)]
+/// A part of the system prompt: a table of the one key that names what it is, as the file writes it.
+#[derive(Clone, Debug)]
 pub enum SessionPart {
     Project(ProjectPart),
     Line(LinePart),
     Words(WordsPart),
     Returns(ReturnsPart),
+}
+
+/// What a part of the system prompt is written as: every key a part may have, of which exactly one is written. It is
+/// read as a table of its own, not as an untagged choice between the shapes of the parts, which no reader could name
+/// an unknown key of ([`crate::strict`]).
+#[derive(Deserialize)]
+struct SessionPartFile {
+    project: Option<String>,
+    line: Option<OfTheLine>,
+    words: Option<String>,
+    returns: Option<OfTheReturn>,
+}
+
+impl<'de> Deserialize<'de> for SessionPart {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let file = SessionPartFile::deserialize(deserializer)?;
+        match (file.project, file.line, file.words, file.returns) {
+            (Some(project), None, None, None) => Ok(SessionPart::Project(ProjectPart { project })),
+            (None, Some(line), None, None) => Ok(SessionPart::Line(LinePart { line })),
+            (None, None, Some(words), None) => Ok(SessionPart::Words(WordsPart { words })),
+            (None, None, None, Some(returns)) => Ok(SessionPart::Returns(ReturnsPart { returns })),
+            _ => Err(serde::de::Error::custom(
+                "a part of the system prompt names exactly one of `project`, `line`, `words` and `returns`",
+            )),
+        }
+    }
 }
 
 impl SessionPart {
@@ -1426,14 +1415,12 @@ impl SessionPart {
 
 /// A file of the project, by its name in the declaration.
 #[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ProjectPart {
     pub project: String,
 }
 
 /// What the line names for its own system prompt.
 #[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct LinePart {
     pub line: OfTheLine,
 }
@@ -1448,14 +1435,12 @@ pub enum OfTheLine {
 
 /// A text of the engine's, by its file in `agents/`.
 #[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct WordsPart {
     pub words: String,
 }
 
 /// How a cell returns, made from `return/`.
 #[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ReturnsPart {
     pub returns: OfTheReturn,
 }
@@ -1481,7 +1466,6 @@ impl OfTheReturn {
 /// [`YOUR_LINE_FILE`]: what the place `{your_line}` in the engine's words says the line may do in the worktree, as its
 /// file says whether it only reads or changes only the project's tests.
 #[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct YourLine {
     /// Of a line that only reads.
     pub reads_only: String,
@@ -1504,7 +1488,6 @@ pub struct YourLine {
 
 /// A set of rules for the agents as [`RULES_FILE`] names it, by its name.
 #[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct RuleSetFile {
     /// Its file, beside [`RULES_FILE`].
     pub file: String,
@@ -1522,7 +1505,6 @@ pub struct RuleSet {
 /// `agents/return/return.toml`: the form of a return, what the part on returning of a line's system prompt holds
 /// together, and what a cell is told it writes, with its task.
 #[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Return {
     pub form: Form,
     pub how_you_return: Told,
@@ -1532,7 +1514,6 @@ pub struct Return {
 
 /// `agents/asks.toml`: the questions the engine itself asks the owner, by what it found of a work.
 #[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Asks {
     pub protected: AskProtected,
 }
@@ -1546,7 +1527,6 @@ pub struct Asks {
 /// `{removed}` how many words the lines its change adds and those it removes hold, `{why}` why the work says the change
 /// is needed, or `no_reason` where it says nothing, and `{diff}` the file's change itself.
 #[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct AskProtected {
     pub name: String,
     pub ask: String,
@@ -1563,7 +1543,6 @@ pub struct AskProtected {
 
 /// An option of a question the engine asks: what the work does by it, and what follows from it.
 #[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct AskOption {
     pub does: String,
     pub follows: String,
@@ -1573,7 +1552,6 @@ pub struct AskOption {
 /// a line; the blocks of the line's cells go in the field [`OUTPUTS`]. The kind that asks for tools holds each tool
 /// the flow names, and nothing else.
 #[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Form {
     /// The engine's fields a return that does the cell's work holds, by name, in order.
     pub outcome: Vec<String>,
@@ -1581,7 +1559,6 @@ pub struct Form {
 
 /// What holds together the part on returning of a line's system prompt, the same for every cell of the flow.
 #[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Told {
     pub heading: String,
     pub first: String,
@@ -1602,7 +1579,6 @@ pub struct Told {
 
 /// What a cell is told it writes, with its task: its blocks, each on a line after the heading.
 #[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Outputs {
     pub heading: String,
     pub block: String,
@@ -1620,7 +1596,6 @@ pub struct Outputs {
 /// What each round of a cell is told of the rules its return is held to, as `[hands_in]` of `return.toml` words them:
 /// after the heading, a line for each, in `item`.
 #[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct HandsIn {
     pub heading: String,
     pub item: String,
@@ -1643,7 +1618,6 @@ pub struct HandsIn {
 /// A field of a return that is the engine's, which every agent cell has: `agents/return/fields/<name>.toml`. It is a
 /// field of the kind of return that does the cell's work.
 #[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Field {
     /// Every return of that kind holds it.
     #[serde(default)]
@@ -1677,7 +1651,6 @@ impl ReturnKind {
 /// `agents/return/sent_back.toml`: what a round is told of the return before it that was sent back, each thing wrong
 /// with it on a line of its own, and nothing else.
 #[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct SentBack {
     /// What comes before the list.
     pub heading: String,
@@ -1702,7 +1675,6 @@ pub struct SentBack {
 /// Why what came back could not be read as a return: `{error}` what the reading of its JSON says, `{name}` a tool's
 /// name.
 #[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Unread {
     /// It does not have the form's shape.
     pub not_of_its_form: String,
@@ -1715,7 +1687,6 @@ pub struct Unread {
 /// `{values}` the values of a choice, each between backticks, `{version}` a version's number, `{why}` why what came
 /// back could not be read and `{changes}` what git says the worktree holds that is not committed.
 #[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
 pub struct SentBackFaults {
     pub asks_nothing: String,
     pub not_an_output: String,
@@ -1804,7 +1775,6 @@ pub enum ToldAs {
 
 /// A tool of the engine's: `agents/tools/<name>.toml`.
 #[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Tool {
     pub words: String,
     /// The names its words use that the tool itself defines, such as the keys of what it gives and the SQL function it
@@ -1863,7 +1833,6 @@ impl Tool {
 /// `[fast]` of `agents/tools/run_tests.toml`: what every project's fast workflow is run with for a request of
 /// `run_tests`, where its declaration sets nothing else.
 #[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct FastRun {
     /// The time the tests a request names may take together, such as `10m`, as [`budget_of`] reads it; a project's
     /// `ci.fast.budget` takes its place.
@@ -1872,7 +1841,6 @@ pub struct FastRun {
 
 /// What a result of `run_tests` says of the tests and checks a run found. `{...}` are filled in a run.
 #[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ResultWords {
     /// What opens it: `{which}` the workflow's role (`which_fast`, `which_full`), `{commit}`, `{url}` of the run,
     /// `{came}` what it came to.
@@ -2029,7 +1997,6 @@ fn at_a_line_start(text: &str, words: &str) -> Option<usize> {
 /// What a result of `run_tests` says of a measurement it ran: its run, how its jobs ended, as `[result]` says jobs, and
 /// what it measured, as the file it uploaded holds it. `{...}` are filled in a run.
 #[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct MeasurementWords {
     /// What opens it: `{name}` the measurement, `{workflow}` its workflow, `{commit}` the commit measured, `{base}` the
     /// commit the work's change began from, `{url}` of the run, `{came}` how its jobs ended, one of the two following.
@@ -2049,7 +2016,6 @@ pub struct MeasurementWords {
 /// What `run_tests` says of the commit it runs, whichever host runs it: the commit is the one named, or else the last of
 /// the work's branch, and what the worktree holds besides it is not run.
 #[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct CommitWords {
     /// A merge is under way in the worktree, and no commit is named: `{changes}`.
     pub merge_under_way: String,
@@ -2064,7 +2030,6 @@ pub struct CommitWords {
 
 /// What `run_tests` says where the host is GitHub.
 #[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct GithubWords {
     /// Said after a refusal of `[commit]` and of the tool's other checks of a request, since a commit is pushed only once
     /// a request is run.
@@ -2102,7 +2067,6 @@ pub struct GithubWords {
 
 /// What `run_tests` says where the host is the local repository.
 #[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct LocalWords {
     /// What the project's command said: `{command}`, `{outcome}`, `{said}`.
     pub ran: String,
@@ -2121,7 +2085,6 @@ pub struct LocalWords {
 
 /// What `run_tests` says of a request for the lock files (`lock`), whatever the host. `{...}` are filled in a run.
 #[derive(Clone, Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct LockWords {
     /// The asking cell may not change the work's branch beyond its tests: nothing was run.
     pub not_its_to_change: String,
@@ -2149,7 +2112,6 @@ pub struct LockWords {
 
 /// How much of a tool's result a round is given: the result is kept whole, and given cut where it is longer.
 #[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ResultGiven {
     /// The most bytes of a result a round is given.
     pub bound: usize,
@@ -2180,7 +2142,6 @@ impl ResultGiven {
 
 /// `agents/message/message.toml`: what the engine sends a cell's agent as it enters the cell, its parts in order.
 #[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Message {
     pub parts: Vec<MessagePart>,
     /// What a session compacted during a round is told before the round's message is given again, whole.
@@ -2197,7 +2158,6 @@ pub struct Message {
 
 /// A part of a message.
 #[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct MessagePart {
     /// What the part is.
     pub part: Part,
@@ -2311,7 +2271,6 @@ impl Only {
 
 /// `agents/message/given.toml`: how a datum a cell is given is put into its session, by its kind.
 #[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Given {
     /// What a text says of a datum that is a choice.
     pub choice: String,
@@ -2335,7 +2294,6 @@ pub struct Given {
 /// How the entries a block names are given: each file's entries under `file`, `{path}` the file's path, and an entry
 /// named that the tree's latest version does not hold as `gone`, `{reference}` its line, after the files.
 #[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Entries {
     pub file: String,
     pub gone: String,
@@ -2350,7 +2308,6 @@ pub struct Entries {
 /// `{block}` the datum, `{number}` the version's number among the datum's, and, in `cut`, `{place}` the place of the
 /// version in the records, which is `contents.version`.
 #[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Bound {
     pub content_bytes: usize,
     pub readable_bytes: usize,
@@ -2363,7 +2320,6 @@ pub struct Bound {
 
 /// How a datum given in one kind is put in.
 #[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct GivenKind {
     pub text: String,
     /// What is sent in place of `text` where the session lacks what it needs, or `text` would be longer.
@@ -2376,7 +2332,6 @@ pub struct GivenKind {
 /// `agents/message/results.toml`: what a round is told of the results of the calls it is given. In a text, `{name}` is
 /// a tool's name, `{input}` what it was run on, `{call}` a call's number.
 #[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Results {
     pub heading: String,
     /// A tool run on an input.
@@ -2402,7 +2357,6 @@ pub struct Writes {
 
 /// `agents/commits.toml`: who the engine's commits are by, and the words of each.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Commits {
     pub name: String,
     pub email: String,
@@ -2495,7 +2449,6 @@ pub struct Acts {
 
 /// `agents/acts/start.toml`.
 #[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Start {
     pub text: String,
     /// What it writes where the work's item continues a branch or a pull request.
@@ -2504,7 +2457,6 @@ pub struct Start {
 
 /// `agents/acts/merge.toml`.
 #[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Merge {
     pub text: String,
     pub moved: String,
@@ -2514,7 +2466,6 @@ pub struct Merge {
 
 /// `agents/acts/deliver.toml`.
 #[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Deliver {
     pub none: String,
     pub one: String,
@@ -2524,14 +2475,12 @@ pub struct Deliver {
 
 /// `agents/acts/conclude.toml`.
 #[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Conclude {
     pub text: String,
 }
 
 /// `agents/acts/check.toml`.
 #[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Check {
     pub first: String,
     pub checked: String,
@@ -2571,7 +2520,6 @@ pub struct Check {
 
 /// The values the check writes in its choice.
 #[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct CheckValues {
     pub passed: String,
     pub failed: String,
@@ -2579,7 +2527,6 @@ pub struct CheckValues {
 
 /// What the check finds before the host is asked.
 #[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Found {
     pub conflict: String,
     /// The commit that would merge, main taken in, has these faults in the forms of the design tree's files, where the
@@ -2598,7 +2545,6 @@ pub struct Found {
 
 /// What the check says where it cannot go on: shown to the owner, whom the work waits for, and written into no block.
 #[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct CheckRefused {
     /// A merge begun in the worktree is not committed, and the engine takes back no merge it did not begin: `{main}` the
     /// main branch's name, `{changes}` what git says the worktree holds uncommitted.
@@ -2965,9 +2911,10 @@ fn text(path: &Path) -> Result<String, String> {
     fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// A file read into its shape.
+/// A file read into its shape, every fault of it said at once: each key it has that the shape does not, or why it does
+/// not fit.
 fn file<T: DeserializeOwned>(path: &Path) -> Result<T, String> {
-    toml::from_str(&text(path)?).map_err(|e| format!("{}: {}", path.display(), e.to_string().trim_end()))
+    crate::strict::text(&text(path)?).whole(&path.display().to_string())
 }
 
 /// Each `.toml` file directly in a directory, read into its shape, by its name without `.toml`.

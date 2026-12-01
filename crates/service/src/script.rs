@@ -136,7 +136,6 @@ pub const SLOTS: usize = 2;
 
 /// A script, as its file is written.
 #[derive(Clone, Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Script {
     /// How many rounds of agents go on at once; [`SLOTS`] where the script says none.
     #[serde(default)]
@@ -157,7 +156,6 @@ pub struct Script {
 
 /// A pull request open on the host of a project, as the script's host says it.
 #[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct PullScript {
     /// The project whose repository it is in.
     pub project: String,
@@ -171,7 +169,6 @@ pub struct PullScript {
 
 /// What a round takes; what is left out is taken from the script's own, or else from the defaults above.
 #[derive(Clone, Copy, Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Took {
     /// How long it is under way, in milliseconds.
     pub ms: Option<u64>,
@@ -184,7 +181,6 @@ pub struct Took {
 
 /// What a tool answers.
 #[derive(Clone, Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ToolScript {
     /// Its result; with none, one that says what it ran on.
     pub answer: Option<String>,
@@ -196,7 +192,6 @@ pub struct ToolScript {
 
 /// What the cells of one flow return.
 #[derive(Clone, Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct FlowScript {
     /// The value handed in for a choice where a round names none, by the block.
     #[serde(default)]
@@ -207,7 +202,6 @@ pub struct FlowScript {
 
 /// What one round returns.
 #[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct RoundScript {
     pub cell: String,
     /// The cell's nth run in its work.
@@ -248,7 +242,6 @@ fn yes() -> bool {
 
 /// A block a round hands in.
 #[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct HandIn {
     pub block: String,
     pub content: Option<String>,
@@ -261,7 +254,6 @@ pub struct HandIn {
 /// A block of the work's branch a round committed, a source outside the work writing it, with what its carrier reads
 /// it to say as the round ends.
 #[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Commit {
     pub block: String,
     pub content: String,
@@ -269,7 +261,6 @@ pub struct Commit {
 
 /// A tool to run.
 #[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ToolAsk {
     pub tool: String,
     /// What it is run on.
@@ -302,9 +293,10 @@ pub enum Ends {
 }
 
 impl Script {
-    /// Reads a script from the text of its file, or says why it cannot be read.
+    /// Reads a script from the text of its file, or says why it cannot be read: every key it has that a script does
+    /// not, each with its path, or what does not fit.
     pub fn read(text: &str) -> Result<Script, String> {
-        toml::from_str(text).map_err(|e| e.to_string().trim_end().to_string())
+        flow::strict::text(text).whole("")
     }
 
     /// Everything wrong with the script for these flows, each in words with where it is: a flow, a cell or a block
