@@ -277,7 +277,7 @@ pub trait Api: Send + Sync + 'static {
 
     /// The run of this number. Given the entity tag of an earlier answer, it is [`One::Unchanged`] where it is as that
     /// answer gave it; given none, it is never that. A run GitHub does not have is a refusal.
-    fn run(&self, id: u64, tag: Option<&str>) -> impl Future<Output = Result<One, Failed>> + Send;
+    fn one_run(&self, id: u64, tag: Option<&str>) -> impl Future<Output = Result<One, Failed>> + Send;
 
     /// The latest runs of the workflow on the branch, whatever started them, but for those of pull requests. Given the
     /// entity tag of an earlier answer, it is [`Latest::Unchanged`] where they are as that answer gave them; given none,

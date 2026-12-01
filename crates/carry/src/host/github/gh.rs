@@ -416,7 +416,7 @@ impl Api for Gh {
         Ok(Window { runs, complete: false })
     }
 
-    async fn run(&self, id: u64, tag: Option<&str>) -> Result<One, Failed> {
+    async fn one_run(&self, id: u64, tag: Option<&str>) -> Result<One, Failed> {
         let path = format!("repos/{}/actions/runs/{id}", self.repository);
         let condition = tag.map(|tag| format!("If-None-Match: {tag}"));
         let flags: Vec<&str> = condition.iter().flat_map(|header| ["-H", header.as_str()]).collect();

@@ -779,7 +779,7 @@ impl Api for Fake {
         })
     }
 
-    async fn run(&self, id: u64, tag: Option<&str>) -> Result<One, Failed> {
+    async fn one_run(&self, id: u64, tag: Option<&str>) -> Result<One, Failed> {
         let mut kept = self.kept();
         kept.asked.push(Asked::One(id));
         let run = (kept.runs.iter())

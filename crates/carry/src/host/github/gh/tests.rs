@@ -1802,14 +1802,14 @@ fn a_time_is_stamped_as_github_reads_it() {
 async fn a_run_is_read_by_its_number_and_a_304_to_its_tag_is_unchanged() {
     let dir = tempfile::tempdir().unwrap();
     let gh = gh_with_body(dir.path(), &run_11());
-    let One::Run { run, tag } = gh.run(11, None).await.expect("the run") else {
+    let One::Run { run, tag } = gh.one_run(11, None).await.expect("the run") else {
         panic!("the run is read");
     };
     assert_eq!(
         (run.id, run.created, tag.as_deref()),
         (11, 1_795_661_998_000, Some("W/\"7\""))
     );
-    assert_eq!(gh.run(11, tag.as_deref()).await.expect("an answer"), One::Unchanged);
+    assert_eq!(gh.one_run(11, tag.as_deref()).await.expect("an answer"), One::Unchanged);
     let asked = looks_asked(dir.path());
     assert!(
         asked
@@ -1819,11 +1819,11 @@ async fn a_run_is_read_by_its_number_and_a_304_to_its_tag_is_unchanged() {
     );
     let dir = tempfile::tempdir().unwrap();
     let gh = gh_answering(dir.path(), &answer("404 Not Found", r#"{"message":"Not Found"}"#));
-    assert!(gh.run(12, None).await.is_err());
+    assert!(gh.one_run(12, None).await.is_err());
     let dir = tempfile::tempdir().unwrap();
     let mut no_time = run_11();
     no_time.as_object_mut().unwrap().remove("created_at");
     let gh = gh_with_body(dir.path(), &no_time);
-    let refused = gh.run(11, None).await.expect_err("a run with no time it was made");
+    let refused = gh.one_run(11, None).await.expect_err("a run with no time it was made");
     assert!(refused.why.contains("time to read the run by"), "{}", refused.why);
 }
