@@ -250,6 +250,20 @@ pub(crate) fn trial_has_with_words(source: &Source) -> flow::Has {
     has
 }
 
+/// The flow of a deliverable item as the repository defines it (`flow/deliver`), which the home an item stands under runs
+/// on: an item added with no place stands under a root of its own, as the engine refuses an item left at a root.
+pub fn deliver_flow() -> flow::Compiled {
+    let source = flow::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/deliver"))
+        .expect("the deliver flow is read");
+    let has = flow::Has {
+        sources: BTreeSet::from([driver::DEPENDENCIES.to_string()]),
+        texts: driver::texts(),
+        acts: BTreeSet::from(["deliver".to_string()]),
+        ..Default::default()
+    };
+    flow::compile(&source, &has).expect("the deliver flow compiles")
+}
+
 /// A flow whose first cell is the act that starts a work, and whose second merges it: the files of the flow `placing`.
 pub fn placing_flow() -> Source {
     let flow = r#"
@@ -400,7 +414,7 @@ pub fn running_compiled(
     bound: u64,
 ) -> (Running, Arc<web::items_cache::ItemsCache>, service::Handle) {
     let clock = Arc::new(TokioClock::new(work::Time(START)));
-    let (service, inbox) = Service::open(store, vec![flow], carriers, clock).unwrap();
+    let (service, inbox) = Service::open(store, vec![flow, deliver_flow()], carriers, clock).unwrap();
     let handle = service.handle();
     tokio::spawn(service.run(inbox));
     let flows = Flows::dirs(trial_dir().join("flow"), Box::new(trial_has));
@@ -468,6 +482,77 @@ pub async fn post(router: &Router, path: &str, body: &Value) -> (StatusCode, Val
     post_text(router, path, &body.to_string()).await
 }
 
+/// A home for items to stand under, a root of the tree added as the page adds it, of this project: its number.
+pub async fn home(router: &Router, project: &str) -> u64 {
+    let home = json!({
+        "title": "Home",
+        "dependsOn": [],
+        "project": project,
+        "flow": "deliver",
+        "writes": [],
+        "root": true,
+        "why": "The home of an item a test adds.",
+    });
+    let (status, answer) = post(router, "/api/v1/items", &home).await;
+    assert_eq!(status, StatusCode::OK, "the home of the item is added: {answer}");
+    answer["item"].as_u64().expect("the home has a number")
+}
+
+/// The answer to the add of this item, as the page asks it. The item stands under a home of its own, a root of the tree
+/// added first, so that an item has the number of its home and one, and so has its work: the first item added is #2, the
+/// second #4. A home is added whatever the answer to the item is, so that a refused item leaves its home.
+pub async fn add_item(router: &Router, item: &Value) -> (StatusCode, Value) {
+    let project = match item.get("project").and_then(Value::as_str) {
+        Some("other") => "other",
+        _ => "trial",
+    };
+    let home = home(router, project).await;
+    let mut placed = item.clone();
+    placed["under"] = json!([home]);
+    post(router, "/api/v1/items", &placed).await
+}
+
+/// Adds this item through a driver as the owner's page does, under a home of its own added first, a root of the tree that
+/// runs the flow of what only delivers ([`deliver_flow`], which the driver must hold): the item has the number of its
+/// home and one, and so has its work. The home is as the one [`add_item`] adds.
+pub fn add_under_home(
+    driver: &mut driver::Driver,
+    at: work::Time,
+    new: driver::NewItem,
+) -> Result<
+    (
+        store::ItemNumber,
+        store::WorkNumber,
+        Vec<driver::Todo>,
+        Vec<driver::Crowded>,
+    ),
+    driver::Failed,
+> {
+    let home = driver::NewItem {
+        title: "Home".to_string(),
+        level: new.level.clone(),
+        project: new.project.clone(),
+        flow: "deliver".to_string(),
+        why: Some("The home of an item a test adds.".to_string()),
+        root: true,
+        ..driver::NewItem::default()
+    };
+    let (home, _, _, _) = driver.add(at, home)?;
+    driver.add(
+        at,
+        driver::NewItem {
+            under: vec![home],
+            ..new
+        },
+    )
+}
+
+/// The items of a read of them that are no home: each item a test adds with [`add_item`] stands under a home of its own.
+pub fn not_homes(read: &Value) -> Vec<&Value> {
+    let items = read["items"].as_array().expect("the items are given");
+    items.iter().filter(|item| item["title"] != "Home").collect()
+}
+
 /// The answer to a POST of this text: its status, and its body as JSON, or null where it has none.
 pub async fn post_text(router: &Router, path: &str, body: &str) -> (StatusCode, Value) {
     let request = Request::builder()
@@ -511,9 +596,9 @@ pub async fn next(body: &mut Body) -> String {
     }
 }
 
-/// The trial item, added held at the start and let on a second later: by 5.5 seconds its plan's run has had three
-/// returns sent back, each a second and a half, and reached its limit of returns, and the work waits for the owner to
-/// let it go on (call 2).
+/// The trial item, #2 standing under its home, #1, added held at the start and let on a second later: by 5.5 seconds its
+/// plan's run has had three returns sent back, each a second and a half, and reached its limit of returns, and the work
+/// waits for the owner to let it go on (call 2).
 pub async fn greeted(router: &Router) {
     let item = json!({
         "title": "Greet the user",
@@ -523,12 +608,12 @@ pub async fn greeted(router: &Router) {
         "writes": [{ "block": "request", "content": "Greet the user, please.", "value": null }],
     });
     assert_eq!(
-        post(router, "/api/v1/items", &item).await,
-        (StatusCode::OK, json!({ "item": 1, "work": 1 }))
+        add_item(router, &item).await,
+        (StatusCode::OK, json!({ "item": 2, "work": 2 }))
     );
     pass(1000).await;
     assert_eq!(
-        post(router, "/api/v1/works/1/acts", &json!({ "kind": "resume" })).await,
+        post(router, "/api/v1/works/2/acts", &json!({ "kind": "resume" })).await,
         (StatusCode::NO_CONTENT, Value::Null)
     );
     pass(5000).await;

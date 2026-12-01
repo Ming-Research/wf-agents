@@ -5,7 +5,9 @@
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 
-use crate::{START, get_json, pass, post, post_text, running, running_scripted, trial_script};
+use crate::{
+    START, add_item, add_under_home, get_json, pass, post, post_text, running, running_scripted, trial_script,
+};
 
 /// An item of the trial flow.
 fn item(title: &str) -> Value {
@@ -18,9 +20,9 @@ fn item(title: &str) -> Value {
     })
 }
 
-/// Adds an item of the trial flow, its work being the next by number, and has the owner let its work on.
+/// Adds an item of the trial flow under a home, its work being this by number, and has the owner let its work on.
 pub(crate) async fn add_let_on(router: &axum::Router, title: &str, work: u64) {
-    assert_eq!(post(router, "/api/v1/items", &item(title)).await.0, StatusCode::OK);
+    assert_eq!(add_item(router, &item(title)).await.0, StatusCode::OK);
     assert_eq!(
         post(
             router,
@@ -47,19 +49,19 @@ async fn the_engine_says_its_slots_and_how_many_works_go_on_and_stand_paused_tog
             "stopping": null,
         })
     );
-    assert_eq!(post(router, "/api/v1/items", &item("First")).await.0, StatusCode::OK);
+    assert_eq!(add_item(router, &item("First")).await.0, StatusCode::OK);
     let engine = get_json(router, "/api/v1/engine").await;
     assert_eq!(engine["taken"], 0, "a work added paused takes no slot: {engine}");
     assert_eq!(engine["going"], 0, "a work added paused is not going on: {engine}");
     assert_eq!(
-        post(router, "/api/v1/works/1/acts", &json!({ "kind": "resume" })).await,
+        post(router, "/api/v1/works/2/acts", &json!({ "kind": "resume" })).await,
         (StatusCode::NO_CONTENT, Value::Null)
     );
     let engine = get_json(router, "/api/v1/engine").await;
     assert_eq!(engine["taken"], 1, "a work let on goes on: {engine}");
     assert_eq!(engine["going"], 1, "{engine}");
     assert_eq!(
-        get_json(router, "/api/v1/works/1").await["summary"]["now"]["kind"],
+        get_json(router, "/api/v1/works/2").await["summary"]["now"]["kind"],
         "round"
     );
 }
@@ -68,7 +70,7 @@ async fn the_engine_says_its_slots_and_how_many_works_go_on_and_stand_paused_tog
 async fn pause_all_pauses_each_work_going_on_and_holds_no_work_added_after_it_and_start_all_lets_them_on() {
     let running = running();
     let router = &running.router;
-    add_let_on(router, "First", 1).await;
+    add_let_on(router, "First", 2).await;
     assert_eq!(
         post(router, "/api/v1/engine/acts", &json!({ "kind": "pause" })).await,
         (StatusCode::NO_CONTENT, Value::Null)
@@ -78,21 +80,21 @@ async fn pause_all_pauses_each_work_going_on_and_holds_no_work_added_after_it_an
     assert_eq!(engine["pausedTogether"]["byOwner"], 1, "{engine}");
     assert_eq!(engine["pausedTogether"]["byEngine"], 0, "{engine}");
     assert!(engine["pausedTogether"]["since"].as_u64() >= Some(START), "{engine}");
-    let summary = get_json(router, "/api/v1/works/1").await["summary"].clone();
+    let summary = get_json(router, "/api/v1/works/2").await["summary"].clone();
     assert_eq!(summary["paused"], "owner", "{summary}");
     assert_eq!(summary["batch"], 1, "{summary}");
     // The round under way ends, sent back, and the next is held by the work's own pause.
     pass(2000).await;
-    let now = get_json(router, "/api/v1/works/1").await["summary"]["now"].clone();
+    let now = get_json(router, "/api/v1/works/2").await["summary"]["now"].clone();
     assert_eq!(now["kind"], "paused", "{now}");
     assert_eq!(now["by"], "owner", "{now}");
     assert!(now["why"].as_str().is_some_and(|why| why.contains("batch 1")), "{now}");
     // The owner's own pause is the owner's to lift, and no wait of the installation's: it waits on the owner for nothing.
     assert_eq!(get_json(router, "/api/v1/items").await["waits"], json!([]));
     // A work added after it is no work paused together: let on, it goes on.
-    add_let_on(router, "Second", 2).await;
+    add_let_on(router, "Second", 4).await;
     assert_eq!(
-        get_json(router, "/api/v1/works/2").await["summary"]["now"]["kind"],
+        get_json(router, "/api/v1/works/4").await["summary"]["now"]["kind"],
         "round"
     );
     assert_eq!(get_json(router, "/api/v1/engine").await["going"], 1);
@@ -105,7 +107,7 @@ async fn pause_all_pauses_each_work_going_on_and_holds_no_work_added_after_it_an
     assert_eq!(engine["pausedTogether"]["byOwner"], 0, "{engine}");
     assert_eq!(engine["pausedTogether"]["since"], Value::Null, "{engine}");
     assert_eq!(
-        get_json(router, "/api/v1/works/1").await["summary"]["now"]["kind"],
+        get_json(router, "/api/v1/works/2").await["summary"]["now"]["kind"],
         "round"
     );
 }
@@ -117,8 +119,8 @@ async fn pause_all_pauses_each_work_going_on_and_holds_no_work_added_after_it_an
 async fn the_works_paused_together_are_no_candidates_to_let_on_and_a_work_added_paused_is() {
     let running = running();
     let router = &running.router;
-    add_let_on(router, "First", 1).await;
-    assert_eq!(post(router, "/api/v1/items", &item("Second")).await.0, StatusCode::OK);
+    add_let_on(router, "First", 2).await;
+    assert_eq!(add_item(router, &item("Second")).await.0, StatusCode::OK);
     let candidates = |answer: &Value| -> Vec<Value> {
         (answer["rows"].as_array().unwrap().iter())
             .map(|row| row["row"]["item"].clone())
@@ -126,7 +128,7 @@ async fn the_works_paused_together_are_no_candidates_to_let_on_and_a_work_added_
     };
     assert_eq!(
         candidates(&get_json(router, "/api/v1/plan/candidates").await),
-        vec![json!(2)]
+        vec![json!(4)]
     );
     assert_eq!(
         post(router, "/api/v1/engine/acts", &json!({ "kind": "pause" })).await,
@@ -135,7 +137,7 @@ async fn the_works_paused_together_are_no_candidates_to_let_on_and_a_work_added_
     assert_eq!(get_json(router, "/api/v1/engine").await["pausedTogether"]["byOwner"], 1);
     assert_eq!(
         candidates(&get_json(router, "/api/v1/plan/candidates").await),
-        vec![json!(2)],
+        vec![json!(4)],
         "the work paused together is no candidate"
     );
 }
@@ -148,10 +150,10 @@ async fn a_work_that_waits_for_a_slot_says_so() {
     script.slots = Some(1);
     let running = running_scripted(Box::new(store), dir, script);
     let router = &running.router;
-    add_let_on(router, "First", 1).await;
-    add_let_on(router, "Second", 2).await;
+    add_let_on(router, "First", 2).await;
+    add_let_on(router, "Second", 4).await;
     assert_eq!(
-        get_json(router, "/api/v1/works/2").await["summary"]["now"],
+        get_json(router, "/api/v1/works/4").await["summary"]["now"],
         json!({ "kind": "waits", "at": "plan", "on": [{ "kind": "slot" }] })
     );
 }
@@ -204,8 +206,15 @@ async fn started_on_a_work_going_on_the_engine_pauses_it_and_says_so_until_the_o
         )
         .unwrap();
         let store = store::Store::open(&path).unwrap();
-        let (mut driver, _) =
-            driver::Driver::open(Box::new(store), vec![flow], 2, None, None, work::Time(START)).unwrap();
+        let (mut driver, _) = driver::Driver::open(
+            Box::new(store),
+            vec![flow, crate::deliver_flow()],
+            2,
+            None,
+            None,
+            work::Time(START),
+        )
+        .unwrap();
         let new = driver::NewItem {
             title: "First".to_string(),
             level: "2".to_string(),
@@ -225,7 +234,7 @@ async fn started_on_a_work_going_on_the_engine_pauses_it_and_says_so_until_the_o
             under: Vec::new(),
             root: false,
         };
-        let (_, work, _, _) = driver.add(work::Time(START), new).unwrap();
+        let (_, work, _, _) = add_under_home(&mut driver, work::Time(START), new).unwrap();
         driver
             .happened(work::Time(START), work, engine::Event::Resumed)
             .unwrap();
@@ -246,7 +255,7 @@ async fn started_on_a_work_going_on_the_engine_pauses_it_and_says_so_until_the_o
     pass(2000).await;
     // Held by its own pause alone, the work says so in what it does now and waits on the owner for nothing: the batch
     // is one thing, counted and lifted where it is set and not work by work.
-    let work = &get_json(router, "/api/v1/items").await["items"][0]["work"];
+    let work = &get_json(router, "/api/v1/items").await["items"][1]["work"];
     assert_eq!(work["now"]["kind"], "paused", "{work}");
     assert_eq!(work["now"]["by"], "engine", "{work}");
     assert_eq!(work["now"]["ran"], true, "{work}");

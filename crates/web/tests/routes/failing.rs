@@ -27,13 +27,13 @@ async fn a_failed_round_and_the_engines_pause_are_given_with_the_reason() {
     greeted(router).await;
     let answer = json!({ "kind": "goOn", "call": 2 });
     assert_eq!(
-        post(router, "/api/v1/works/1/acts", &answer).await,
+        post(router, "/api/v1/works/2/acts", &answer).await,
         (StatusCode::NO_CONTENT, Value::Null)
     );
     // The plan's fourth round, begun as the owner let its run go on at 6 seconds, fails a second and a half later.
     pass(2000).await;
     let failed_at = START + 7500;
-    let page = get_json(router, "/api/v1/works/1").await;
+    let page = get_json(router, "/api/v1/works/2").await;
     let reason = format!("The round failed. The cause: {WHY}");
     let paused = json!({ "kind": "paused", "at": "plan", "by": "engine", "ran": true, "why": reason });
     assert_eq!(page["summary"]["now"], paused);
@@ -59,24 +59,24 @@ async fn a_failed_round_and_the_engines_pause_are_given_with_the_reason() {
     assert_eq!(pause["time"], failed_at);
     // The list of works says it as well.
     let items = get_json(router, "/api/v1/items").await;
-    assert_eq!(items["items"][0]["work"]["now"], paused);
+    assert_eq!(items["items"][1]["work"]["now"], paused);
     // The round's own page has nothing handed in.
     assert_eq!(
-        get_json(router, "/api/v1/works/1/runs/1/rounds/4").await["handed"],
+        get_json(router, "/api/v1/works/2/runs/1/rounds/4").await["handed"],
         json!([])
     );
 
     // Let on, the plan's next round is given what the one that failed was given, and hands in the plan.
     assert_eq!(
-        post(router, "/api/v1/works/1/acts", &json!({ "kind": "resume" })).await,
+        post(router, "/api/v1/works/2/acts", &json!({ "kind": "resume" })).await,
         (StatusCode::NO_CONTENT, Value::Null)
     );
-    let page = get_json(router, "/api/v1/works/1").await;
+    let page = get_json(router, "/api/v1/works/2").await;
     assert_eq!(page["summary"]["now"]["kind"], "round");
     assert_eq!(page["summary"]["now"]["round"], 5);
     assert_eq!(page["summary"]["cells"][0]["state"], "running");
     pass(1600).await;
-    let round = get_json(router, "/api/v1/works/1/runs/1/rounds/5").await;
+    let round = get_json(router, "/api/v1/works/2/runs/1/rounds/5").await;
     assert_eq!(round["handed"][0]["block"], "plan");
 }
 
@@ -99,13 +99,13 @@ async fn a_wait_every_work_shares_is_given_once_for_all_and_as_what_each_work_it
     let router = &running.router;
     greeted(router).await;
     let answer = json!({ "kind": "goOn", "call": 2 });
-    post(router, "/api/v1/works/1/acts", &answer).await;
+    post(router, "/api/v1/works/2/acts", &answer).await;
     pass(2000).await;
     let outage = json!({
         "service": "agents",
         "failure": "usageLimit",
         "why": "You've hit your limit",
-        "work": 1,
+        "work": 2,
         "run": 1,
         "round": 4,
         "since": START + 7500,
@@ -118,9 +118,9 @@ async fn a_wait_every_work_shares_is_given_once_for_all_and_as_what_each_work_it
     let items = get_json(router, "/api/v1/items").await;
     assert_eq!(items["outage"], outage);
     // A usage limit is no command line that cannot run: no work waits on the owner for it.
-    let waits = items["items"][0]["work"]["waits"].as_array().unwrap().clone();
+    let waits = items["items"][1]["work"]["waits"].as_array().unwrap().clone();
     assert!(!waits.iter().any(|w| w["key"] == "agents"), "{waits:?}");
-    let page = get_json(router, "/api/v1/works/1").await;
+    let page = get_json(router, "/api/v1/works/2").await;
     assert_eq!(
         page["summary"]["now"],
         json!({ "kind": "waits", "at": "plan", "on": [{ "kind": "agents", "outage": outage }] })
@@ -135,7 +135,7 @@ async fn a_wait_every_work_shares_is_given_once_for_all_and_as_what_each_work_it
         "{}",
         items["outage"]
     );
-    let page = get_json(router, "/api/v1/works/1").await;
+    let page = get_json(router, "/api/v1/works/2").await;
     let now = &page["summary"]["now"];
     let held = now["kind"] == "waits" && now["on"].as_array().unwrap().iter().any(|w| w["kind"] == "agents");
     assert!(!held, "{now}");
@@ -158,13 +158,13 @@ async fn a_command_line_that_cannot_run_is_what_each_work_waits_on_the_owner_for
     let router = &running.router;
     greeted(router).await;
     let answer = json!({ "kind": "goOn", "call": 2 });
-    post(router, "/api/v1/works/1/acts", &answer).await;
+    post(router, "/api/v1/works/2/acts", &answer).await;
     // Within the half minute before the engine's first check of the outside, the wait holds.
     pass(5000).await;
     let items = get_json(router, "/api/v1/items").await;
     assert_eq!(items["outage"]["failure"], "cannotRun", "{}", items["outage"]);
     assert_eq!(items["outage"]["holds"], true);
-    let work = &items["items"][0]["work"];
+    let work = &items["items"][1]["work"];
     let waits = work["waits"].as_array().unwrap();
     assert!(waits.iter().any(|w| w["key"] == "agents"), "{waits:?}");
     // The check finds the outside well: the wait no longer holds, and no work waits on the owner for it.
@@ -175,6 +175,6 @@ async fn a_command_line_that_cannot_run_is_what_each_work_waits_on_the_owner_for
         "{}",
         items["outage"]
     );
-    let waits = items["items"][0]["work"]["waits"].as_array().unwrap().clone();
+    let waits = items["items"][1]["work"]["waits"].as_array().unwrap().clone();
     assert!(!waits.iter().any(|w| w["key"] == "agents"), "{waits:?}");
 }

@@ -7,9 +7,9 @@ use serde_json::{Value, json};
 use service::Scripted;
 use store::Store;
 
-use crate::{post, running_carried, trial_script};
+use crate::{add_item, post, running_carried, trial_script};
 
-/// An item of the trial flow, held, depending on these.
+/// An item of the trial flow, held, depending on these. It stands under a home of its own, which has the number before it.
 fn item(title: &str, on: Value) -> Value {
     json!({
         "title": title,
@@ -17,6 +17,20 @@ fn item(title: &str, on: Value) -> Value {
         "project": "trial",
         "flow": "trial",
         "writes": [{ "block": "request", "content": "Please.", "value": null }],
+    })
+}
+
+/// A root of the tree that is a deliverable and has no home, which items come to depend on and have it for their main
+/// dependency: the first item that depends on it is the one it stands under.
+fn leaf(title: &str) -> Value {
+    json!({
+        "title": title,
+        "dependsOn": [],
+        "project": "trial",
+        "flow": "deliver",
+        "writes": [],
+        "root": true,
+        "why": "A root.",
     })
 }
 
@@ -50,53 +64,56 @@ async fn an_add_a_change_and_a_cancel_answer_with_their_warnings_and_are_refused
     carriers.children = Some(service::Children { warn: 1, most: 2 });
     let running = running_carried(Box::new(store), dir, carriers);
     let router = &running.router;
+    // The leaves are roots with no home, #1 to #3: the first item that depends on one is the one it stands under.
     for title in ["a1", "a2", "a3"] {
-        post(router, "/api/v1/items", &item(title, json!([]))).await;
+        post(router, "/api/v1/items", &leaf(title)).await;
     }
-    // p, #4, has one open child, and q, #5, two: q's add is warned of.
+    // p, #5 under its home, #4, has one open child, and q, #7 under #6, two: q's add is warned of.
     assert_eq!(
-        post(router, "/api/v1/items", &item("p", json!([1]))).await,
-        (StatusCode::OK, json!({ "item": 4, "work": 4 }))
+        add_item(router, &item("p", json!([1]))).await,
+        (StatusCode::OK, json!({ "item": 5, "work": 5 }))
     );
     assert_eq!(
-        post(router, "/api/v1/items", &item("q", json!([2, 3]))).await,
+        add_item(router, &item("q", json!([2, 3]))).await,
         (
             StatusCode::OK,
-            json!({ "item": 5, "work": 5, "warnings": [warning(5, 2)] })
+            json!({ "item": 7, "work": 7, "warnings": [warning(7, 2)] })
         )
     );
-    // An item on three free ones would have three: refused, and nothing added.
+    // An item on three free ones, #8 to #10, would have three: refused, and nothing added.
     for title in ["b1", "b2", "b3"] {
-        post(router, "/api/v1/items", &item(title, json!([]))).await;
+        post(router, "/api/v1/items", &leaf(title)).await;
     }
     assert_eq!(
-        post(router, "/api/v1/items", &item("r", json!([6, 7, 8]))).await,
+        add_item(router, &item("r", json!([8, 9, 10]))).await,
         refusal("The new item", 3)
     );
-    // p comes to depend on b1, its second: warned of. q depends on a1 too, which stays under p.
+    // p comes to depend on b1, its second: warned of. q depends on a1 too, which stays under p. Another item depends on
+    // b1 after p does, so that b1 has a parent left where p is cancelled.
     let depends = |item: u64, on: u64| changes(json!([{ "kind": "dependsOn", "item": item, "on": on }]));
     assert_eq!(
-        post(router, "/api/v1/items/changes", &depends(4, 6)).await,
+        post(router, "/api/v1/items/changes", &depends(5, 8)).await,
         (
             StatusCode::OK,
-            json!({ "changed": [true], "warnings": [warning(4, 2)] })
+            json!({ "changed": [true], "warnings": [warning(5, 2)] })
         )
     );
     assert_eq!(
-        post(router, "/api/v1/items/changes", &depends(5, 1)).await,
+        post(router, "/api/v1/items/changes", &depends(7, 1)).await,
         (StatusCode::OK, json!({ "changed": [true] }))
     );
+    assert_eq!(add_item(router, &item("spare", json!([8]))).await.0, StatusCode::OK);
     // Cancelled, p would leave a1 to q, its third: refused.
     let cancel = json!({ "kind": "cancel", "why": "Joined into q" });
-    assert_eq!(post(router, "/api/v1/works/4/acts", &cancel).await, refusal("#5", 3));
-    // With one child fewer, q takes a1 as its second, and the cancel answers with the warning.
-    let leave = changes(json!([{ "kind": "noLongerDependsOn", "item": 5, "on": 2 }]));
+    assert_eq!(post(router, "/api/v1/works/5/acts", &cancel).await, refusal("#7", 3));
+    // With one child fewer, a2 cancelled, q takes a1 as its second, and the cancel answers with the warning.
+    let leave = changes(json!([{ "kind": "cancel", "item": 2 }]));
     assert_eq!(
         post(router, "/api/v1/items/changes", &leave).await,
         (StatusCode::OK, json!({ "changed": [true] }))
     );
     assert_eq!(
-        post(router, "/api/v1/works/4/acts", &cancel).await,
-        (StatusCode::OK, json!({ "warnings": [warning(5, 2)] }))
+        post(router, "/api/v1/works/5/acts", &cancel).await,
+        (StatusCode::OK, json!({ "warnings": [warning(7, 2)] }))
     );
 }

@@ -20,7 +20,8 @@ use tower::ServiceExt;
 use web::items_cache::{BOUND_MS, ItemsCache};
 
 use crate::{
-    Running, edit, get_json, greeted, levels, next, pass, post, projects, running_kept, trial_flow, trial_script,
+    Running, add_item, edit, get_json, greeted, levels, next, pass, post, projects, running_kept, trial_flow,
+    trial_script,
 };
 
 /// The CI run a round is said to stand as, where the test has it said.
@@ -147,7 +148,8 @@ fn kept_on(
     (running, cache, handle, looking)
 }
 
-/// An item of the trial flow, added held.
+/// An item of the trial flow, added held. Added with [`add_item`], it stands under a home of its own, which has the
+/// number before it: the first item is #2, the second #4, and so on.
 fn item(title: &str, on: Value, project: &str) -> Value {
     json!({
         "title": title,
@@ -188,15 +190,16 @@ async fn an_item_nothing_happened_to_is_not_worked_out_again_and_not_given_again
     let router = &running.router;
     greeted(router).await;
     assert_eq!(
-        post(router, "/api/v1/items", &item("Second", json!([]), "trial"))
-            .await
-            .0,
+        add_item(router, &item("Second", json!([]), "trial")).await.0,
         StatusCode::OK
     );
     let first = read(router, None).await;
-    assert_eq!((first["full"].clone(), numbers(&first)), (json!(true), vec![1, 2]));
+    assert_eq!(
+        (first["full"].clone(), numbers(&first)),
+        (json!(true), vec![1, 2, 3, 4])
+    );
     let built = cache.built();
-    assert_eq!(built, 2, "each item was worked out once");
+    assert_eq!(built, 4, "each item was worked out once");
 
     pass(2000).await;
     let quiet = read(router, Some(&cursor(&first))).await;
@@ -207,11 +210,11 @@ async fn an_item_nothing_happened_to_is_not_worked_out_again_and_not_given_again
     // The owner lets the first work go on: it begins a round, which the second does not.
     let act: Value = serde_json::from_str(GO_ON).unwrap();
     assert_eq!(
-        post(router, "/api/v1/works/1/acts", &act).await.0,
+        post(router, "/api/v1/works/2/acts", &act).await.0,
         StatusCode::NO_CONTENT
     );
     let moved = read(router, Some(&cursor(&first))).await;
-    assert_eq!(numbers(&moved), vec![1]);
+    assert_eq!(numbers(&moved), vec![2]);
     assert_eq!(
         cache.built(),
         built + 1,
@@ -241,7 +244,7 @@ async fn a_cursor_of_another_process_or_unreadable_gives_every_item_and_says_so(
         let read = read(router, Some(&since)).await;
         assert_eq!(
             (read["full"].clone(), numbers(&read)),
-            (json!(true), vec![1]),
+            (json!(true), vec![1, 2]),
             "{since:?}"
         );
     }
@@ -255,20 +258,17 @@ async fn a_cursor_of_another_process_or_unreadable_gives_every_item_and_says_so(
 async fn a_change_to_one_item_reaches_the_page_and_no_other_item_is_given() {
     let (running, cache, _, _) = kept(trial_script(), BOUND_MS);
     let router = &running.router;
-    // The second depends on the first, by the first's main dependency.
-    for (title, on) in [("First", json!([])), ("Second", json!([1])), ("Third", json!([]))] {
-        assert_eq!(
-            post(router, "/api/v1/items", &item(title, on, "trial")).await.0,
-            StatusCode::OK
-        );
+    // The second depends on the first, which stands under its home as well.
+    for (title, on) in [("First", json!([])), ("Second", json!([2])), ("Third", json!([]))] {
+        assert_eq!(add_item(router, &item(title, on, "trial")).await.0, StatusCode::OK);
     }
     let first = read(router, None).await;
     let built = cache.built();
     let asked = json!({
         "why": "The third waits for the first",
         "changes": [
-            { "kind": "title", "item": 3, "title": "Third, narrowed" },
-            { "kind": "dependsOn", "item": 3, "on": 1 },
+            { "kind": "title", "item": 6, "title": "Third, narrowed" },
+            { "kind": "dependsOn", "item": 6, "on": 2 },
         ],
     });
     assert_eq!(
@@ -276,22 +276,23 @@ async fn a_change_to_one_item_reaches_the_page_and_no_other_item_is_given() {
         (StatusCode::OK, json!({ "changed": [true, true] }))
     );
     let moved = read(router, Some(&cursor(&first))).await;
-    assert_eq!(numbers(&moved), vec![3]);
+    assert_eq!(numbers(&moved), vec![6]);
     assert_eq!(moved["items"][0]["title"], "Third, narrowed");
-    assert_eq!(moved["items"][0]["dependsOn"], json!([1]));
+    assert_eq!(moved["items"][0]["dependsOn"], json!([2]));
     assert_eq!(cache.built(), built + 1);
-    // The third's dependency made the main one, the first stands under the third: the first is given as well.
+    // The third's dependency made the main one, the first stands under the third and not its home: the first is given
+    // as well.
     let main = json!({
         "why": "The first stands under the third",
-        "changes": [{ "kind": "main", "item": 3, "on": 1 }],
+        "changes": [{ "kind": "main", "item": 6, "on": 2 }],
     });
     assert_eq!(
         post(router, "/api/v1/items/changes", &main).await,
         (StatusCode::OK, json!({ "changed": [true] }))
     );
     let mained = read(router, Some(&cursor(&moved))).await;
-    assert_eq!(numbers(&mained), vec![1, 3]);
-    assert_eq!(mained["items"][0]["mainDependent"], json!(3));
+    assert_eq!(numbers(&mained), vec![2, 6]);
+    assert_eq!(mained["items"][0]["mainDependent"], json!(6));
     assert_eq!(cache.built(), built + 3);
 }
 
@@ -301,6 +302,11 @@ async fn a_change_to_one_item_reaches_the_page_and_no_other_item_is_given() {
 struct Page {
     items: BTreeMap<u64, Value>,
     cursor: Option<String>,
+}
+
+/// The items a page holds that are no home: the homes the items stand under are never let on.
+fn tested(page: &Page) -> impl Iterator<Item = &Value> {
+    page.items.values().filter(|item| item["title"] != "Home")
 }
 
 impl Page {
@@ -361,30 +367,27 @@ async fn the_items_a_page_holds_are_what_a_working_out_of_every_item_gives_after
     };
     for (title, on, project) in [
         ("First", json!([]), "trial"),
-        ("Second", json!([1]), "trial"),
+        ("Second", json!([2]), "trial"),
         ("Third", json!([]), "other"),
     ] {
-        assert_eq!(
-            post(router, "/api/v1/items", &item(title, on, project)).await.0,
-            StatusCode::OK
-        );
+        assert_eq!(add_item(router, &item(title, on, project)).await.0, StatusCode::OK);
     }
     page.is_whole(router, &handle, "the items added").await;
 
     // A work let on begins a round.
     let resume = json!({ "kind": "resume" });
     assert_eq!(
-        post(router, "/api/v1/works/1/acts", &resume).await.0,
+        post(router, "/api/v1/works/2/acts", &resume).await.0,
         StatusCode::NO_CONTENT
     );
     pass(500).await;
     page.is_whole(router, &handle, "a round under way").await;
-    assert_eq!(page.items[&1]["work"]["now"]["kind"], "round");
+    assert_eq!(page.items[&2]["work"]["now"]["kind"], "round");
 
     // Its run goes round to its limit, and the work waits for the owner.
     pass(6000).await;
     page.is_whole(router, &handle, "a work waiting for the owner").await;
-    assert_eq!(page.items[&1]["work"]["now"]["kind"], "waits");
+    assert_eq!(page.items[&2]["work"]["now"]["kind"], "waits");
 
     // Pause all pauses every work going on, and Start all lets them on.
     let pause = json!({ "kind": "pause" });
@@ -404,28 +407,28 @@ async fn the_items_a_page_holds_are_what_a_working_out_of_every_item_gives_after
     // An item is retitled.
     let asked = json!({
         "why": "Say what it is",
-        "changes": [{ "kind": "title", "item": 3, "title": "Third, narrowed" }],
+        "changes": [{ "kind": "title", "item": 6, "title": "Third, narrowed" }],
     });
     assert_eq!(post(router, "/api/v1/items/changes", &asked).await.0, StatusCode::OK);
     page.is_whole(router, &handle, "an item retitled").await;
-    assert_eq!(page.items[&3]["title"], "Third, narrowed");
+    assert_eq!(page.items[&6]["title"], "Third, narrowed");
 
     // The owner lets the first work go on to its merge, and the second, which waited for it, is let on by its end.
     let go_on: Value = serde_json::from_str(GO_ON).unwrap();
     assert_eq!(
-        post(router, "/api/v1/works/1/acts", &go_on).await.0,
+        post(router, "/api/v1/works/2/acts", &go_on).await.0,
         StatusCode::NO_CONTENT
     );
     for step in 0..240 {
         pass(250).await;
         page.is_whole(router, &handle, &format!("step {step} to the merge"))
             .await;
-        if page.items[&1]["work"]["now"]["kind"] == "merged" {
+        if page.items[&2]["work"]["now"]["kind"] == "merged" {
             break;
         }
     }
-    assert_eq!(page.items[&1]["work"]["now"]["kind"], "merged");
-    assert_eq!(page.items[&2]["work"]["now"]["kind"], "paused");
+    assert_eq!(page.items[&2]["work"]["now"]["kind"], "merged");
+    assert_eq!(page.items[&4]["work"]["now"]["kind"], "paused");
     page.is_whole(router, &handle, "the merge").await;
 }
 
@@ -450,9 +453,7 @@ async fn the_items_a_page_holds_are_what_a_working_out_of_every_item_gives_while
     };
     greeted(router).await;
     assert_eq!(
-        post(router, "/api/v1/items", &item("Second", json!([]), "trial"))
-            .await
-            .0,
+        add_item(router, &item("Second", json!([]), "trial")).await.0,
         StatusCode::OK
     );
     page.is_whole(router, &handle, "a work waiting for the owner").await;
@@ -461,23 +462,23 @@ async fn the_items_a_page_holds_are_what_a_working_out_of_every_item_gives_while
             .iter()
             .any(|wait| wait["key"] == "agents")
     };
-    assert!(!waits_for_agents(&page, 1));
+    assert!(!waits_for_agents(&page, 2));
 
     let go_on: Value = serde_json::from_str(GO_ON).unwrap();
     assert_eq!(
-        post(router, "/api/v1/works/1/acts", &go_on).await.0,
+        post(router, "/api/v1/works/2/acts", &go_on).await.0,
         StatusCode::NO_CONTENT
     );
     // Within the half minute before the engine's first check of the outside, the wait holds, and every work is told it.
     pass(5000).await;
     page.is_whole(router, &handle, "the agents' command line cannot run")
         .await;
-    assert!(waits_for_agents(&page, 1));
+    assert!(waits_for_agents(&page, 2));
 
     // The check finds it well: the wait no longer holds, with no record of either work.
     pass(40_000).await;
     page.is_whole(router, &handle, "the wait no longer holds").await;
-    assert!(!waits_for_agents(&page, 1));
+    assert!(!waits_for_agents(&page, 2));
 }
 
 // A round said to stand as a CI run, after it began: no record of the work tells it, and its summary says where it runs.
@@ -496,13 +497,11 @@ async fn the_items_a_page_holds_are_what_a_working_out_of_every_item_gives_when_
         cursor: None,
     };
     assert_eq!(
-        post(router, "/api/v1/items", &item("First", json!([]), "trial"))
-            .await
-            .0,
+        add_item(router, &item("First", json!([]), "trial")).await.0,
         StatusCode::OK
     );
     assert_eq!(
-        post(router, "/api/v1/works/1/acts", &json!({ "kind": "resume" }))
+        post(router, "/api/v1/works/2/acts", &json!({ "kind": "resume" }))
             .await
             .0,
         StatusCode::NO_CONTENT
@@ -510,13 +509,13 @@ async fn the_items_a_page_holds_are_what_a_working_out_of_every_item_gives_when_
     pass(1000).await;
     page.is_whole(router, &handle, "a round under way, not said to run as a CI run")
         .await;
-    assert_eq!(page.items[&1]["work"]["now"]["kind"], "round");
-    assert_eq!(page.items[&1]["work"]["now"]["at"], Value::Null);
+    assert_eq!(page.items[&2]["work"]["now"]["kind"], "round");
+    assert_eq!(page.items[&2]["work"]["now"]["at"], Value::Null);
 
     pass(2000).await;
     page.is_whole(router, &handle, "the round said to run as a CI run")
         .await;
-    assert_eq!(page.items[&1]["work"]["now"]["at"], RUN);
+    assert_eq!(page.items[&2]["work"]["now"]["at"], RUN);
 }
 
 // What holds every work at once changes what each says it waits for though no record of it grew: the engine is asked to
@@ -534,11 +533,11 @@ async fn the_items_a_page_holds_are_what_a_working_out_of_every_item_gives_when_
     };
     for title in ["First", "Second"] {
         assert_eq!(
-            post(router, "/api/v1/items", &item(title, json!([]), "trial")).await.0,
+            add_item(router, &item(title, json!([]), "trial")).await.0,
             StatusCode::OK
         );
     }
-    for work in [1, 2] {
+    for work in [2, 4] {
         assert_eq!(
             post(
                 router,
@@ -553,11 +552,11 @@ async fn the_items_a_page_holds_are_what_a_working_out_of_every_item_gives_when_
     }
     page.is_whole(router, &handle, "a work waiting for the slot the other takes")
         .await;
-    assert_eq!(page.items[&2]["work"]["now"]["on"][0]["kind"], "slot");
+    assert_eq!(page.items[&4]["work"]["now"]["on"][0]["kind"], "slot");
 
     handle.stop(false).await.unwrap();
     page.is_whole(router, &handle, "the engine asked to stop").await;
-    assert_eq!(page.items[&2]["work"]["now"]["on"][0]["kind"], "stopping");
+    assert_eq!(page.items[&4]["work"]["now"]["on"][0]["kind"], "stopping");
 }
 
 // The works of a project take turns at the merge, the one that waited longest first: a work that waits behind two others
@@ -579,11 +578,11 @@ async fn the_items_a_page_holds_are_what_a_working_out_of_every_item_gives_while
     };
     for title in ["First", "Second", "Third"] {
         assert_eq!(
-            post(router, "/api/v1/items", &item(title, json!([]), "trial")).await.0,
+            add_item(router, &item(title, json!([]), "trial")).await.0,
             StatusCode::OK
         );
     }
-    for work in 1..=3 {
+    for work in [2, 4, 6] {
         assert_eq!(
             post(
                 router,
@@ -598,7 +597,7 @@ async fn the_items_a_page_holds_are_what_a_working_out_of_every_item_gives_while
     pass(6000).await;
     page.is_whole(router, &handle, "each plan at its limit").await;
     // Each run at its limit waits for the owner to let it go on, as the call its wait names.
-    for work in 1..=3u64 {
+    for work in [2u64, 4, 6] {
         let call = page.items[&work]["work"]["waits"][0]["ends"]["call"].as_u64().unwrap();
         assert_eq!(
             post(
@@ -626,11 +625,11 @@ async fn the_items_a_page_holds_are_what_a_working_out_of_every_item_gives_while
                 }
             }
         }
-        if page.items.values().all(|item| item["work"]["now"]["kind"] == "merged") {
+        if tested(&page).all(|item| item["work"]["now"]["kind"] == "merged") {
             break;
         }
     }
-    let kinds: Vec<&Value> = page.items.values().map(|item| &item["work"]["now"]["kind"]).collect();
+    let kinds: Vec<&Value> = tested(&page).map(|item| &item["work"]["now"]["kind"]).collect();
     assert_eq!(kinds, vec!["merged"; 3], "{holders:?}");
     assert!(
         holders.values().any(|holders| holders.len() >= 2),
@@ -647,19 +646,19 @@ async fn a_work_under_way_is_worked_out_again_after_the_bound_and_not_before() {
     let router = &running.router;
     for title in ["First", "Second"] {
         assert_eq!(
-            post(router, "/api/v1/items", &item(title, json!([]), "trial")).await.0,
+            add_item(router, &item(title, json!([]), "trial")).await.0,
             StatusCode::OK
         );
     }
     assert_eq!(
-        post(router, "/api/v1/works/1/acts", &json!({ "kind": "resume" }))
+        post(router, "/api/v1/works/2/acts", &json!({ "kind": "resume" }))
             .await
             .0,
         StatusCode::NO_CONTENT
     );
     pass(1000).await;
     let first = read(router, None).await;
-    assert_eq!(first["items"][0]["work"]["now"]["kind"], "round", "{first}");
+    assert_eq!(first["items"][1]["work"]["now"]["kind"], "round", "{first}");
     let (built, asked) = (cache.built(), looking.asked());
 
     pass(3000).await;
@@ -681,7 +680,7 @@ async fn a_work_under_way_is_worked_out_again_after_the_bound_and_not_before() {
     // Whether the look ended before that read gave its answer or after it, what changed since the first read is the
     // work under way, with the lines the look found.
     let found = read(router, Some(&cursor(&first))).await;
-    assert_eq!(numbers(&found), vec![1]);
+    assert_eq!(numbers(&found), vec![2]);
     assert_eq!(found["items"][0]["work"]["changed"]["added"], 9);
 }
 
@@ -693,13 +692,11 @@ async fn a_work_under_way_is_looked_at_again_at_every_read_a_bound_apart_however
     let (running, _, _, looking) = kept(service::Script::read(&script).unwrap(), 10_000);
     let router = &running.router;
     assert_eq!(
-        post(router, "/api/v1/items", &item("First", json!([]), "trial"))
-            .await
-            .0,
+        add_item(router, &item("First", json!([]), "trial")).await.0,
         StatusCode::OK
     );
     assert_eq!(
-        post(router, "/api/v1/works/1/acts", &json!({ "kind": "resume" }))
+        post(router, "/api/v1/works/2/acts", &json!({ "kind": "resume" }))
             .await
             .0,
         StatusCode::NO_CONTENT
@@ -707,7 +704,7 @@ async fn a_work_under_way_is_looked_at_again_at_every_read_a_bound_apart_however
     pass(1000).await;
     looking.delay.store(400, Ordering::SeqCst);
     let first = read(router, None).await;
-    assert_eq!(first["items"][0]["work"]["now"]["kind"], "round", "{first}");
+    assert_eq!(first["items"][1]["work"]["now"]["kind"], "round", "{first}");
     let mut last = cursor(&first);
     for time in 1..=3 {
         let asked = looking.asked();
@@ -730,9 +727,7 @@ async fn a_read_the_page_gave_up_does_not_leave_a_work_waiting_for_a_look_that_n
     let (running, _, _, looking) = kept(trial_script(), BOUND_MS);
     let router = running.router.clone();
     assert_eq!(
-        post(&router, "/api/v1/items", &item("First", json!([]), "trial"))
-            .await
-            .0,
+        add_item(&router, &item("First", json!([]), "trial")).await.0,
         StatusCode::OK
     );
     // The request is polled once, which asks the loop, and given up before the loop answers: the loop still checks the
@@ -748,7 +743,7 @@ async fn a_read_the_page_gave_up_does_not_leave_a_work_waiting_for_a_look_that_n
     let next = tokio::time::timeout(Duration::from_secs(5), read(&router, None))
         .await
         .expect("the next read is given");
-    assert_eq!(next["items"][0]["work"]["changed"]["added"], 3);
+    assert_eq!(next["items"][1]["work"]["changed"]["added"], 3);
     assert_eq!(looking.asked(), 1, "one look was made, whoever asked");
 }
 
@@ -765,7 +760,7 @@ async fn a_read_does_not_wait_for_git_and_the_page_is_told_when_the_look_ends() 
     let router = &running.router;
     greeted(router).await;
     let first = read(router, None).await;
-    assert_eq!(first["items"][0]["work"]["changed"]["added"], 3);
+    assert_eq!(first["items"][1]["work"]["changed"]["added"], 3);
     assert_eq!(looking.asked(), 1);
     let request = Request::builder().uri("/api/v1/changes").body(Body::empty()).unwrap();
     let mut stream = router.clone().oneshot(request).await.unwrap().into_body();
@@ -776,7 +771,7 @@ async fn a_read_does_not_wait_for_git_and_the_page_is_told_when_the_look_ends() 
     looking.lines.store(7, Ordering::SeqCst);
     let pause = json!({ "kind": "pause" });
     assert_eq!(
-        post(router, "/api/v1/works/1/acts", &pause).await.0,
+        post(router, "/api/v1/works/2/acts", &pause).await.0,
         StatusCode::NO_CONTENT
     );
     let answered = tokio::time::timeout(Duration::from_secs(1), read(router, Some(&cursor(&first)))).await;
@@ -802,7 +797,7 @@ async fn a_read_does_not_wait_for_git_and_the_page_is_told_when_the_look_ends() 
         said = next(&mut stream).await;
     }
     let found = read(router, Some(&cursor(&again))).await;
-    assert_eq!(numbers(&found), vec![1]);
+    assert_eq!(numbers(&found), vec![2]);
     assert_eq!(found["items"][0]["work"]["changed"]["added"], 7);
 }
 
@@ -813,9 +808,7 @@ async fn a_read_waits_for_the_first_look_at_a_work_and_for_no_other() {
     let router = &running.router;
     looking.waits.store(true, Ordering::SeqCst);
     assert_eq!(
-        post(router, "/api/v1/items", &item("First", json!([]), "trial"))
-            .await
-            .0,
+        add_item(router, &item("First", json!([]), "trial")).await.0,
         StatusCode::OK
     );
     let waiting = tokio::time::timeout(Duration::from_secs(5), read(router, None)).await;
@@ -823,7 +816,7 @@ async fn a_read_waits_for_the_first_look_at_a_work_and_for_no_other() {
     looking.let_end.add_permits(1);
     pass(100).await;
     let read = read(router, None).await;
-    assert_eq!(read["items"][0]["work"]["changed"]["added"], 3);
+    assert_eq!(read["items"][1]["work"]["changed"]["added"], 3);
 }
 
 // A look that could not be made gives no lines, from the read on that follows it, and not those of what the work was:
@@ -834,19 +827,19 @@ async fn a_look_that_failed_gives_no_lines_and_is_made_again_after_the_bound() {
     let router = &running.router;
     greeted(router).await;
     let first = read(router, None).await;
-    assert_eq!(first["items"][0]["work"]["changed"]["added"], 3);
+    assert_eq!(first["items"][1]["work"]["changed"]["added"], 3);
 
     looking.waits.store(true, Ordering::SeqCst);
     looking.fails.store(true, Ordering::SeqCst);
     let pause = json!({ "kind": "pause" });
     assert_eq!(
-        post(router, "/api/v1/works/1/acts", &pause).await.0,
+        post(router, "/api/v1/works/2/acts", &pause).await.0,
         StatusCode::NO_CONTENT
     );
     let held = tokio::time::timeout(Duration::from_secs(1), read(router, Some(&cursor(&first))))
         .await
         .expect("the read does not wait for the look");
-    assert_eq!(numbers(&held), vec![1]);
+    assert_eq!(numbers(&held), vec![2]);
     assert_eq!(
         held["items"][0]["work"]["changed"]["added"], 3,
         "while the look runs, the lines as they were"
@@ -857,7 +850,7 @@ async fn a_look_that_failed_gives_no_lines_and_is_made_again_after_the_bound() {
     looking.let_end.add_permits(1);
     pass(100).await;
     let failed = read(router, Some(&cursor(&held))).await;
-    assert_eq!(numbers(&failed), vec![1]);
+    assert_eq!(numbers(&failed), vec![2]);
     assert_eq!(
         failed["items"][0]["work"]["changed"],
         Value::Null,
@@ -875,7 +868,7 @@ async fn a_look_that_failed_gives_no_lines_and_is_made_again_after_the_bound() {
     read(router, None).await;
     pass(100).await;
     let mended = read(router, None).await;
-    assert_eq!(mended["items"][0]["work"]["changed"]["added"], 3);
+    assert_eq!(mended["items"][1]["work"]["changed"]["added"], 3);
 }
 
 // The page of a work and the list give one summary of it, and the command line's list of pull requests reads the items
@@ -885,9 +878,9 @@ async fn the_page_of_a_work_and_the_list_give_the_same_summary() {
     let (running, cache, _, _) = kept(trial_script(), BOUND_MS);
     let router = &running.router;
     greeted(router).await;
-    let listed = read(router, None).await["items"][0]["work"].clone();
+    let listed = read(router, None).await["items"][1]["work"].clone();
     let built = cache.built();
-    let page = get_json(router, "/api/v1/works/1").await["summary"].clone();
+    let page = get_json(router, "/api/v1/works/2").await["summary"].clone();
     assert_eq!(page, listed);
     let (status, _, _) = crate::ask(router, axum::http::Method::GET, "/api/v1/pulls").await;
     assert_eq!(status, StatusCode::OK);
@@ -903,7 +896,7 @@ async fn a_look_that_ends_after_the_work_moved_again_leaves_no_old_lines_until_s
     let router = &running.router;
     greeted(router).await;
     let first = read(router, None).await;
-    assert_eq!(first["items"][0]["work"]["changed"]["added"], 3);
+    assert_eq!(first["items"][1]["work"]["changed"]["added"], 3);
     let request = Request::builder().uri("/api/v1/changes").body(Body::empty()).unwrap();
     let mut stream = router.clone().oneshot(request).await.unwrap().into_body();
     next(&mut stream).await;
@@ -912,7 +905,7 @@ async fn a_look_that_ends_after_the_work_moved_again_leaves_no_old_lines_until_s
     looking.waits.store(true, Ordering::SeqCst);
     let pause = json!({ "kind": "pause" });
     assert_eq!(
-        post(router, "/api/v1/works/1/acts", &pause).await.0,
+        post(router, "/api/v1/works/2/acts", &pause).await.0,
         StatusCode::NO_CONTENT
     );
     let held = read(router, Some(&cursor(&first))).await;
@@ -920,7 +913,7 @@ async fn a_look_that_ends_after_the_work_moved_again_leaves_no_old_lines_until_s
     assert_eq!(looking.asked(), 2);
     // It moves again while the look is held, and the read after that starts no second look.
     assert_eq!(
-        post(router, "/api/v1/works/1/acts", &json!({ "kind": "resume" }))
+        post(router, "/api/v1/works/2/acts", &json!({ "kind": "resume" }))
             .await
             .0,
         StatusCode::NO_CONTENT
@@ -957,16 +950,14 @@ async fn a_look_whose_carrier_broke_is_a_look_that_failed_and_no_read_waits_for_
     let router = &running.router;
     looking.panics.store(true, Ordering::SeqCst);
     assert_eq!(
-        post(router, "/api/v1/items", &item("First", json!([]), "trial"))
-            .await
-            .0,
+        add_item(router, &item("First", json!([]), "trial")).await.0,
         StatusCode::OK
     );
     let read = tokio::time::timeout(Duration::from_secs(5), read(router, None))
         .await
         .expect("the read is given though the look broke");
-    assert_eq!(numbers(&read), vec![1]);
-    assert_eq!(read["items"][0]["work"]["changed"], Value::Null);
+    assert_eq!(numbers(&read), vec![1, 2]);
+    assert_eq!(read["items"][1]["work"]["changed"], Value::Null);
     // Made again once the bound has passed, and then it gives the lines.
     looking.panics.store(false, Ordering::SeqCst);
     pass(10_000).await;
@@ -977,7 +968,7 @@ async fn a_look_whose_carrier_broke_is_a_look_that_failed_and_no_read_waits_for_
     let mended = tokio::time::timeout(Duration::from_secs(5), self::read(router, None))
         .await
         .expect("and the one after");
-    assert_eq!(mended["items"][0]["work"]["changed"]["added"], 3);
+    assert_eq!(mended["items"][1]["work"]["changed"]["added"], 3);
 }
 
 // A work nothing is under way for, and an item held, are what a whole working out gives however long they have stood
@@ -992,14 +983,12 @@ async fn the_items_of_works_waiting_or_held_are_what_a_working_out_gives_hours_a
     };
     greeted(router).await;
     assert_eq!(
-        post(router, "/api/v1/items", &item("Held", json!([1]), "trial"))
-            .await
-            .0,
+        add_item(router, &item("Held", json!([2]), "trial")).await.0,
         StatusCode::OK
     );
     page.is_whole(router, &handle, "a work waiting for the owner and one held")
         .await;
-    assert_eq!(page.items[&1]["work"]["now"]["kind"], "waits");
+    assert_eq!(page.items[&2]["work"]["now"]["kind"], "waits");
     let built = cache.built();
     for hour in 1..=3 {
         pass(3_600_000).await;
@@ -1016,40 +1005,40 @@ async fn pages_with_different_cursors_are_each_given_what_changed_since_their_ow
     let router = &running.router;
     for title in ["First", "Second", "Third"] {
         assert_eq!(
-            post(router, "/api/v1/items", &item(title, json!([]), "trial")).await.0,
+            add_item(router, &item(title, json!([]), "trial")).await.0,
             StatusCode::OK
         );
     }
     let c0 = read(router, None).await;
     let retitle = |item: u64, title: &str| json!({ "why": "Say what it is", "changes": [{ "kind": "title", "item": item, "title": title }] });
     assert_eq!(
-        post(router, "/api/v1/items/changes", &retitle(1, "First, narrowed"))
+        post(router, "/api/v1/items/changes", &retitle(2, "First, narrowed"))
             .await
             .0,
         StatusCode::OK
     );
     let c1 = read(router, Some(&cursor(&c0))).await;
-    assert_eq!(numbers(&c1), vec![1]);
+    assert_eq!(numbers(&c1), vec![2]);
     assert_eq!(
-        post(router, "/api/v1/items/changes", &retitle(3, "Third, narrowed"))
+        post(router, "/api/v1/items/changes", &retitle(6, "Third, narrowed"))
             .await
             .0,
         StatusCode::OK
     );
     let c2 = read(router, Some(&cursor(&c1))).await;
-    assert_eq!(numbers(&c2), vec![3]);
+    assert_eq!(numbers(&c2), vec![6]);
     // The page that stayed at the first cursor is given both, the one at the second only the second's.
-    assert_eq!(numbers(&read(router, Some(&cursor(&c0))).await), vec![1, 3]);
-    assert_eq!(numbers(&read(router, Some(&cursor(&c1))).await), vec![3]);
+    assert_eq!(numbers(&read(router, Some(&cursor(&c0))).await), vec![2, 6]);
+    assert_eq!(numbers(&read(router, Some(&cursor(&c1))).await), vec![6]);
     assert_eq!(numbers(&read(router, Some(&cursor(&c2))).await), Vec::<u64>::new());
     // Changing an item back to what it was is a change too.
     assert_eq!(
-        post(router, "/api/v1/items/changes", &retitle(1, "First")).await.0,
+        post(router, "/api/v1/items/changes", &retitle(2, "First")).await.0,
         StatusCode::OK
     );
     let back = read(router, Some(&cursor(&c2))).await;
     assert_eq!(
         (numbers(&back), back["items"][0]["title"].clone()),
-        (vec![1], json!("First"))
+        (vec![2], json!("First"))
     );
 }

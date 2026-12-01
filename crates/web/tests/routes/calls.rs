@@ -8,7 +8,7 @@ use store::Store;
 
 use crate::{START, get_json, greeted, pass, post, running, running_scripted, trial_script};
 
-const ACTS: &str = "/api/v1/works/1/acts";
+const ACTS: &str = "/api/v1/works/2/acts";
 /// The links of the CI runs the tool and the merge's act say they run as.
 const CI: &str = "https://github.example/actions/runs/11";
 const MERGE: &str = "https://github.example/actions/runs/12";
@@ -17,7 +17,7 @@ const MERGE: &str = "https://github.example/actions/runs/12";
 /// it does not hold within a minute.
 async fn until(router: &axum::Router, holds: impl Fn(&Value) -> bool) -> Value {
     for _ in 0..240 {
-        let summary = get_json(router, "/api/v1/works/1").await["summary"].clone();
+        let summary = get_json(router, "/api/v1/works/2").await["summary"].clone();
         if holds(&summary) {
             return summary;
         }
@@ -118,7 +118,7 @@ async fn a_stretch_of_the_bar_nothing_ran_in_says_what_the_work_waited_for() {
         StatusCode::NO_CONTENT
     );
     pass(1000).await;
-    let bar = get_json(router, "/api/v1/works/1").await["summary"]["bar"]
+    let bar = get_json(router, "/api/v1/works/2").await["summary"]["bar"]
         .as_str()
         .unwrap()
         .to_string();

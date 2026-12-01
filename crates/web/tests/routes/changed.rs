@@ -14,7 +14,7 @@ use store::Store;
 use crate::{Running, get_json, greeted, pass, post, refused, running, running_carried, trial_script};
 
 /// The trial's acts, whose repository says each work changed two files, ten lines added and three removed, gives the
-/// changes of work 1 and the diff of its `src/a.rs`, and names the pull request numbered 5 for each work it is told
+/// changes of work 2 and the diff of its `src/a.rs`, and names the pull request numbered 5 for each work it is told
 /// merged.
 struct Repository {
     acts: Arc<dyn Rounds>,
@@ -58,7 +58,7 @@ impl Rounds for Repository {
                 binary,
                 committed,
             };
-            Ok((of.work.0 == 1).then(|| Changes {
+            Ok((of.work.0 == 2).then(|| Changes {
                 base: "b0".to_string(),
                 head: "h1".to_string(),
                 worktree: true,
@@ -76,7 +76,7 @@ impl Rounds for Repository {
         path: String,
     ) -> Pin<Box<dyn Future<Output = Result<Option<Diff>, String>> + Send + '_>> {
         Box::pin(async move {
-            Ok((of.work.0 == 1 && path == "src/a.rs").then(|| Diff {
+            Ok((of.work.0 == 2 && path == "src/a.rs").then(|| Diff {
                 path,
                 text: "--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1 +1 @@\n-old\n+new".to_string(),
                 cut: None,
@@ -120,7 +120,7 @@ struct Pulling {
 
 impl Rounds for Pulling {
     fn give(&self, round: Round, reply: RoundReply) {
-        if (round.work.0, round.run.0, round.number) == (1, 1, 1) {
+        if (round.work.0, round.run.0, round.number) == (2, 1, 1) {
             reply.hosting().pulled(7, "https://github.com/o/r/pull/7".to_string());
         }
         self.agents.give(round, reply);
@@ -153,7 +153,7 @@ async fn a_works_summary_says_what_it_changed_and_the_pull_request_it_keeps() {
     let running = with_repository(true);
     let router = &running.router;
     greeted(router).await;
-    let summary = get_json(router, "/api/v1/works/1").await["summary"].clone();
+    let summary = get_json(router, "/api/v1/works/2").await["summary"].clone();
     let changed = json!({ "files": 2, "added": 10, "removed": 3 });
     let pull = json!({ "number": 7, "url": "https://github.com/o/r/pull/7" });
     assert_eq!((&summary["changed"], &summary["pull"]), (&changed, &pull));
@@ -162,7 +162,7 @@ async fn a_works_summary_says_what_it_changed_and_the_pull_request_it_keeps() {
         Value::Null,
         "a look that ended well says nothing: {summary}"
     );
-    let listed = get_json(router, "/api/v1/items").await["items"][0]["work"].clone();
+    let listed = get_json(router, "/api/v1/items").await["items"][1]["work"].clone();
     assert_eq!(listed, summary, "the list gives the same summary");
 }
 
@@ -174,12 +174,12 @@ async fn a_work_that_merged_keeping_no_pull_request_is_given_the_one_its_merge_n
     let router = &running.router;
     greeted(router).await;
     assert_eq!(
-        get_json(router, "/api/v1/works/1").await["summary"]["pull"],
+        get_json(router, "/api/v1/works/2").await["summary"]["pull"],
         Value::Null
     );
     let answer = json!({ "kind": "goOn", "call": 2 });
     assert_eq!(
-        post(router, "/api/v1/works/1/acts", &answer).await.0,
+        post(router, "/api/v1/works/2/acts", &answer).await.0,
         StatusCode::NO_CONTENT
     );
     // The read that finds the work merged does not wait for the look at its repository, which names the pull request:
@@ -187,7 +187,7 @@ async fn a_work_that_merged_keeping_no_pull_request_is_given_the_one_its_merge_n
     let pull = json!({ "number": 5, "url": "https://github.com/o/r/pull/5" });
     let mut summary = Value::Null;
     for _ in 0..240 {
-        summary = get_json(router, "/api/v1/works/1").await["summary"].clone();
+        summary = get_json(router, "/api/v1/works/2").await["summary"].clone();
         if summary["now"]["kind"] == "merged" && summary["pull"] == pull {
             break;
         }
@@ -205,10 +205,10 @@ async fn a_work_merged_outside_the_engine_is_given_the_pull_request_that_merged_
     let router = &running.router;
     greeted(router).await;
     let own = json!({ "number": 7, "url": "https://github.com/o/r/pull/7" });
-    assert_eq!(get_json(router, "/api/v1/works/1").await["summary"]["pull"], own);
+    assert_eq!(get_json(router, "/api/v1/works/2").await["summary"]["pull"], own);
     let asked = json!({
         "why": "Done in a session.",
-        "changes": [{ "kind": "mergedOutside", "item": 1, "pull": 9 }],
+        "changes": [{ "kind": "mergedOutside", "item": 2, "pull": 9 }],
     });
     assert_eq!(
         post(router, "/api/v1/items/changes", &asked).await,
@@ -217,7 +217,7 @@ async fn a_work_merged_outside_the_engine_is_given_the_pull_request_that_merged_
     let outside = json!({ "number": 9, "url": "https://github.com/o/r/pull/9" });
     let mut page = Value::Null;
     for _ in 0..240 {
-        page = get_json(router, "/api/v1/works/1").await;
+        page = get_json(router, "/api/v1/works/2").await;
         if page["summary"]["now"]["kind"] == "merged" && page["summary"]["pull"] == outside {
             break;
         }
@@ -240,7 +240,7 @@ async fn each_file_a_work_changed_and_the_diff_of_one_are_given_and_what_there_i
     let router = &repository.router;
     greeted(router).await;
     assert_eq!(
-        get_json(router, "/api/v1/works/1/changes").await,
+        get_json(router, "/api/v1/works/2/changes").await,
         json!({
             "base": "b0",
             "head": "h1",
@@ -252,7 +252,7 @@ async fn each_file_a_work_changed_and_the_diff_of_one_are_given_and_what_there_i
         })
     );
     assert_eq!(
-        get_json(router, "/api/v1/works/1/changes/diff?path=src%2Fa.rs").await,
+        get_json(router, "/api/v1/works/2/changes/diff?path=src%2Fa.rs").await,
         json!({
             "path": "src/a.rs",
             "diff": "--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1 +1 @@\n-old\n+new",
@@ -261,27 +261,27 @@ async fn each_file_a_work_changed_and_the_diff_of_one_are_given_and_what_there_i
     );
     let none = StatusCode::NOT_FOUND;
     assert_eq!(
-        refused(router, "/api/v1/works/1/changes/diff?path=src%2Fb.rs").await,
-        (none, "W1 changed no file src/b.rs.".to_string())
+        refused(router, "/api/v1/works/2/changes/diff?path=src%2Fb.rs").await,
+        (none, "W2 changed no file src/b.rs.".to_string())
     );
     assert_eq!(
         refused(router, "/api/v1/works/9/changes").await,
         (none, "There is no work W9.".to_string())
     );
-    let (status, words) = refused(router, "/api/v1/works/1/changes/diff").await;
+    let (status, words) = refused(router, "/api/v1/works/2/changes/diff").await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert!(words.starts_with("The file cannot be read: "), "{words}");
     // A carrier that keeps no repository has nothing to tell of a work.
     let scripted = running();
     greeted(&scripted.router).await;
     assert_eq!(
-        refused(&scripted.router, "/api/v1/works/1/changes").await,
+        refused(&scripted.router, "/api/v1/works/2/changes").await,
         (
             none,
-            "W1 has no change to tell yet: its branch is not made.".to_string()
+            "W2 has no change to tell yet: its branch is not made.".to_string()
         )
     );
-    let summary = get_json(&scripted.router, "/api/v1/works/1").await["summary"].clone();
+    let summary = get_json(&scripted.router, "/api/v1/works/2").await["summary"].clone();
     assert_eq!((&summary["changed"], &summary["pull"]), (&Value::Null, &Value::Null));
 }
 
@@ -298,16 +298,16 @@ async fn where_git_cannot_say_what_a_work_changed_its_routes_answer_500_and_its_
     let running = running_carried(Box::new(store), dir, carriers);
     let router = &running.router;
     greeted(router).await;
-    let summary = get_json(router, "/api/v1/works/1").await["summary"].clone();
+    let summary = get_json(router, "/api/v1/works/2").await["summary"].clone();
     assert_eq!((&summary["changed"], &summary["pull"]), (&Value::Null, &Value::Null));
-    assert_eq!(summary["number"], 1, "{summary}");
+    assert_eq!(summary["number"], 2, "{summary}");
     // Why git could not say is in the summary, for the page to say where git's account would stand.
     assert_eq!(summary["lookFailed"], "git is not there", "{summary}");
     let broken = StatusCode::INTERNAL_SERVER_ERROR;
     let said = "It cannot be shown: git is not there.".to_string();
-    assert_eq!(refused(router, "/api/v1/works/1/changes").await, (broken, said.clone()));
+    assert_eq!(refused(router, "/api/v1/works/2/changes").await, (broken, said.clone()));
     assert_eq!(
-        refused(router, "/api/v1/works/1/changes/diff?path=src%2Fa.rs").await,
+        refused(router, "/api/v1/works/2/changes/diff?path=src%2Fa.rs").await,
         (broken, said)
     );
 }

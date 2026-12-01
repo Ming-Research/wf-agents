@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use service::{OpenPull, Round, RoundReply, Rounds, Scripted};
 use store::Store;
 
-use crate::{Running, get_json, greeted, pass, post, refused, running_carried, trial_script};
+use crate::{Running, add_item, get_json, greeted, pass, post, refused, running_carried, trial_script};
 
 /// What a project's host says.
 type Said = Result<Option<Vec<OpenPull>>, String>;
@@ -51,7 +51,7 @@ impl Rounds for Hosts {
 }
 
 /// The trial's agents, whose first round of each work says the pull request #12 it is checked through, and whose second
-/// round of the first work says #14 in its place.
+/// round of the first work, W2, says #14 in its place.
 struct Pulling {
     agents: Arc<dyn Rounds>,
 }
@@ -61,7 +61,7 @@ impl Rounds for Pulling {
         let url = |number: u64| format!("https://github.com/o/r/pull/{number}");
         match (round.work.0, round.number) {
             (_, 1) => reply.hosting().pulled(12, url(12)),
-            (1, 2) => reply.hosting().pulled(14, url(14)),
+            (2, 2) => reply.hosting().pulled(14, url(14)),
             _ => {}
         }
         self.agents.give(round, reply);
@@ -72,7 +72,8 @@ impl Rounds for Pulling {
     }
 }
 
-/// Two items, one of each project, their works let on, and the hosts of the projects saying these.
+/// Two items, one of each project, #2 and #4, each under a home, their works let on, and the hosts of the projects saying
+/// these.
 async fn hosted(trial: Said, other: Said) -> Running {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path().join("store.sqlite")).unwrap();
@@ -96,11 +97,11 @@ async fn hosted(trial: Said, other: Said) -> Running {
         "writes": [{ "block": "request", "content": "Greet them, please.", "value": null }],
     });
     assert_eq!(
-        post(router, "/api/v1/items", &item).await,
-        (StatusCode::OK, json!({ "item": 2, "work": 2 }))
+        add_item(router, &item).await,
+        (StatusCode::OK, json!({ "item": 4, "work": 4 }))
     );
     assert_eq!(
-        post(router, "/api/v1/works/2/acts", &json!({ "kind": "resume" }))
+        post(router, "/api/v1/works/4/acts", &json!({ "kind": "resume" }))
             .await
             .0,
         StatusCode::NO_CONTENT
@@ -140,9 +141,9 @@ async fn each_open_pull_request_is_given_with_the_work_that_keeps_it_by_its_proj
     assert_eq!(
         kept(&pulls),
         [
-            ("other".to_string(), 12, Some(2)),
+            ("other".to_string(), 12, Some(4)),
             ("trial".to_string(), 12, None),
-            ("trial".to_string(), 14, Some(1)),
+            ("trial".to_string(), 14, Some(2)),
             ("trial".to_string(), 20, None),
         ]
     );
@@ -156,12 +157,12 @@ async fn each_open_pull_request_is_given_with_the_work_that_keeps_it_by_its_proj
         ),
         (Some("Greet the user"), Some(true), Some(crate::START - 3_600_000))
     );
-    assert_eq!(second["work"]["item"], 1);
+    assert_eq!(second["work"]["item"], 2);
     assert!(second["work"]["last"].as_u64().is_some(), "{second}");
     assert!(second["work"]["now"]["kind"].is_string(), "{second}");
     // One project alone.
     let other = get_json(router, "/api/v1/pulls?project=other").await;
-    assert_eq!(kept(&other), [("other".to_string(), 12, Some(2))]);
+    assert_eq!(kept(&other), [("other".to_string(), 12, Some(4))]);
     assert_eq!(
         refused(router, "/api/v1/pulls?project=nowhere").await,
         (
@@ -181,7 +182,7 @@ async fn a_project_whose_host_cannot_say_is_given_with_why_and_the_other_project
     )
     .await;
     let pulls = get_json(&running.router, "/api/v1/pulls").await;
-    assert_eq!(kept(&pulls), [("trial".to_string(), 14, Some(1))]);
+    assert_eq!(kept(&pulls), [("trial".to_string(), 14, Some(2))]);
     assert_eq!(
         pulls["failed"],
         json!([{ "project": "other", "why": "gh api GET repos/o/r/pulls failed: HTTP 403: API rate limit exceeded" }])

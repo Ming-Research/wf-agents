@@ -47,6 +47,9 @@ use tempfile::TempDir;
 /// The time of the first thing a test does.
 pub const START: u64 = 1_800_000_000_000;
 
+/// What a home added for an item a test adds with no place says of itself.
+const HOME_WHY: &str = "the home of an item a test adds with no place";
+
 /// What the engine has: the driver's own sources outside a work, and the act `merge`.
 pub fn has() -> Has {
     Has {
@@ -1093,7 +1096,7 @@ impl H {
     pub fn home_new() -> NewItem {
         NewItem {
             root: true,
-            why: Some("the home of an item a test adds with no place".to_string()),
+            why: Some(HOME_WHY.to_string()),
             ..new_item("home", &[], "deliver")
         }
     }
@@ -1166,14 +1169,17 @@ impl H {
     /// Adds an item at this time, which the driver must take unless its store stops it.
     pub fn try_add(&mut self, now: Time, new: NewItem) -> Outcome<(ItemNumber, WorkNumber)> {
         let (new, home) = self.placed(now, new);
-        let before = self.reader.items().expect("the items are read").len();
+        // The driver holds what the store does, which every act is checked to leave so.
+        let before = self.d().works().count();
+        // A home is added only to be stood under by the item added next, whose check holds the home to the same.
+        let is_home = new.root && new.why.as_deref() == Some(HOME_WHY);
         match self.dm().add(now, new) {
             Ok((item, work, todos, _)) => {
                 if let Some(home) = home {
                     self.homes.insert(item, home);
                 }
                 self.given(&todos);
-                if self.checking {
+                if self.checking && !is_home {
                     self.check();
                 }
                 Outcome::Done((item, work))
