@@ -1,5 +1,6 @@
 //! How each round and each call of a tool went against the lines of its history: worked out from the records whenever
-//! it is read, by the history as it stood when the thing began, and stopping nothing.
+//! it is read, by the history as it stood when the thing began, and stopping nothing; and the line of the runs that
+//! only ask for calls, which the walk stops at and each return of a round keeps.
 
 use driver::history::Scope;
 use driver::judged::Judged;
@@ -115,13 +116,13 @@ fn a_round_is_judged_by_the_rounds_that_had_ended_as_it_began_and_going_past_its
     assert_eq!(cost.value, 50_000.0);
     assert_eq!(
         (cost.line.value, cost.line.samples, cost.line.scope),
-        (2.0 * 2_000.0 - 1_500.0, 2, Scope::Cell),
-        "the two writers before it on its model"
+        (2.0 * 1_000.0 - 1_500.0, 2, Scope::Cell),
+        "the two writers before it on its model, the dearer of them set aside"
     );
     assert!(cost.past());
     let time = round.time.expect("its time is judged");
     assert_eq!(time.value, 100_000.0);
-    assert_eq!((time.line.value, time.line.samples), (25_000.0, 2));
+    assert_eq!((time.line.value, time.line.samples), (2.0 * 10_000.0 - 15_000.0, 2));
     assert!(time.past());
     // Its merge took as long as the two before it: within the line they give, by the merges' rounds alone.
     let merge = runs_of(&h, third, "merge")[0];
@@ -150,8 +151,10 @@ fn a_round_is_judged_by_the_rounds_that_had_ended_as_it_began_and_going_past_its
 #[test]
 fn a_round_under_way_is_judged_by_how_long_it_has_taken_so_far_against_the_line_the_run_guard_got_for_it() {
     let mut h = harness();
-    through(&mut h, 10_000, 1_000);
-    through(&mut h, 20_000, 2_000);
+    // Two writers before it, of forty and sixty seconds: the dearer of the two is set aside, and the line stands at
+    // forty seconds less the ten by which the median is past it.
+    through(&mut h, 40_000, 1_000);
+    through(&mut h, 60_000, 2_000);
     let (_, work) = h.add_let_on(new_item("a", &[], "plain"));
     let began = h.clock;
     let flow = plain();
@@ -173,7 +176,7 @@ fn a_round_under_way_is_judged_by_how_long_it_has_taken_so_far_against_the_line_
     let at = |ms: u64| h.d().judged(Some(work), Time(began + ms)).rounds[&(work, run, 1)].clone();
     let early = at(20_000);
     let time = early.time.expect("its time is judged");
-    assert_eq!((time.value, time.line.value), (20_000.0, 25_000.0));
+    assert_eq!((time.value, time.line.value), (20_000.0, 2.0 * 40_000.0 - 50_000.0));
     assert!(!time.past());
     assert_eq!(early.cost, None, "what it costs is not known until it ends");
     assert_eq!(
@@ -181,8 +184,8 @@ fn a_round_under_way_is_judged_by_how_long_it_has_taken_so_far_against_the_line_
         Some(time.line),
         "the line its time is judged by is the one the run guard was given as the round began"
     );
-    let late = at(30_000).time.expect("its time is judged");
-    assert!(late.past(), "thirty seconds is past the line of twenty-five");
+    let late = at(40_000).time.expect("its time is judged");
+    assert!(late.past(), "forty seconds is past the line of thirty");
 }
 
 /// The policy where no level has a model.
@@ -253,7 +256,7 @@ fn a_call_of_a_tool_is_judged_by_the_calls_of_its_tool_that_had_their_results_as
     assert_eq!(against.value, 60_000.0);
     assert_eq!(
         (against.line.value, against.line.samples, against.line.scope),
-        (2.0 * 10_000.0 - 7_500.0, 2, Scope::Tool)
+        (2.0 * 5_000.0 - 7_500.0, 2, Scope::Tool)
     );
     assert!(against.past());
     let size = judged.calls[&calls[2]].size.expect("its size is judged");
@@ -332,7 +335,7 @@ fn the_size_of_a_calls_result_is_judged_by_the_sizes_of_the_results_of_its_tool_
     assert_eq!(size.value, 60_000.0);
     assert_eq!(
         (size.line.value, size.line.samples, size.line.scope),
-        (2.0 * 10_000.0 - 7_500.0, 2, Scope::Tool)
+        (2.0 * 5_000.0 - 7_500.0, 2, Scope::Tool)
     );
     assert!(size.past());
     assert!(
@@ -360,7 +363,7 @@ fn the_size_of_a_result_is_counted_in_the_bytes_the_engine_keeps_and_not_in_char
     assert_eq!(size.value, 60_000.0);
     assert_eq!(
         (size.line.value, size.line.samples),
-        (2.0 * 10_000.0 - 7_500.0, 2),
+        (2.0 * 5_000.0 - 7_500.0, 2),
         "the line of the two results before it, of 5000 and 10000 bytes"
     );
     assert!(size.past());
@@ -395,9 +398,9 @@ fn a_call_withdrawn_with_its_work_is_neither_judged_nor_part_of_its_tool_s_histo
     assert!(!judged.calls.contains_key(&(cancelled, withdrawn)), "{judged:?}");
     let against = judged.calls[&last];
     let time = against.time.expect("its time is judged");
-    assert_eq!((time.line.value, time.line.samples), (2.0 * 10_000.0 - 7_500.0, 2));
+    assert_eq!((time.line.value, time.line.samples), (2.0 * 5_000.0 - 7_500.0, 2));
     let size = against.size.expect("its size is judged");
-    assert_eq!((size.line.value, size.line.samples), (2.0 * 10_000.0 - 7_500.0, 2));
+    assert_eq!((size.line.value, size.line.samples), (2.0 * 5_000.0 - 7_500.0, 2));
 }
 
 #[test]
@@ -437,4 +440,115 @@ fn nothing_is_judged_without_a_policy() {
         merges(&mut h, work, 4_000);
     }
     assert_eq!(h.d().judged(None, Time(h.clock)), Judged::default());
+}
+
+#[test]
+fn a_return_keeps_the_line_of_calls_the_history_of_the_rows_of_runs_that_only_asked_for_calls_gave() {
+    let mut h = harness();
+    let mut first = None;
+    // Two works whose writer asks for calls once and then hands in its text: two rows of one run each.
+    for _ in 0..2 {
+        let (work, _) = call(&mut h, Some((2_000, "result".to_string())));
+        first.get_or_insert(work);
+        ends(&mut h, work, 3_000, 10, hands_in(&[("text", None)]));
+        merges(&mut h, work, 4_000);
+        assert_eq!(h.decision(work), Decision::Ended(End::Merged));
+    }
+    let line_of = |h: &H, work: WorkNumber, nth: usize| {
+        let kept = h.d().work(work).expect("the work");
+        kept.work.records.returned[nth].calls_line
+    };
+    let first = first.expect("a work");
+    assert_eq!(
+        line_of(&h, first, 0),
+        None,
+        "the history had no row as the first return came"
+    );
+    // The third work asks for calls as two rows of one run are history: its return keeps the line they give, which
+    // is one run, drawn from the cell's own rows.
+    let (third, _) = call(&mut h, None);
+    assert_eq!(
+        line_of(&h, third, 0),
+        Some(decide::CallsLine {
+            allowed: 1,
+            samples: 2,
+            whole_flow: false
+        })
+    );
+}
+
+/// The call a round that came back asked for, from what the driver gave to be done.
+fn call_of(todos: &[Todo]) -> CallId {
+    (todos.iter())
+        .find_map(|todo| match &todo.effect {
+            Effect::Call { call, .. } => Some(*call),
+            _ => None,
+        })
+        .expect("the tool is called")
+}
+
+/// Two works whose writer asks for calls once and then hands in its text: two rows of one run each.
+fn two_rows_of_one_run(h: &mut H) {
+    for _ in 0..2 {
+        let (work, _) = call(h, Some((2_000, "result".to_string())));
+        ends(h, work, 3_000, 10, hands_in(&[("text", None)]));
+        merges(h, work, 4_000);
+        assert_eq!(h.decision(work), Decision::Ended(End::Merged));
+    }
+}
+
+// The line is the cell's limit in place of the flow's, which is 3 here: a row of two runs is past the line of one, and
+// the cell waits for the owner at the second run, with the count the line allows kept on the return that gave it. A
+// row the owner lets the cell go on after is no history: it was stopped by the line, and a line that its own stops
+// drew from would never reach past what it was, so the next work's return keeps the line of the two rows as before.
+#[test]
+fn a_cell_asking_for_calls_a_second_time_waits_at_the_line_of_the_history_and_the_row_let_go_on_is_no_value_of_it() {
+    let mut h = harness();
+    two_rows_of_one_run(&mut h);
+    let (third, first_call) = call(&mut h, None);
+    h.on(
+        third,
+        Event::Done {
+            call: first_call,
+            result: "result".to_string(),
+        },
+    );
+    assert!(
+        matches!(h.decision(third), Decision::Busy { ref cell, .. } if cell.as_str() == "write"),
+        "a row of one run is as long as the line, so the cell runs again: {:?}",
+        h.decision(third)
+    );
+    let todos = ends(&mut h, third, 3_000, 10, Came::asks(vec![tool("test")]));
+    h.on(
+        third,
+        Event::Done {
+            call: call_of(&todos),
+            result: "result".to_string(),
+        },
+    );
+    assert_eq!(
+        h.decision(third),
+        Decision::Wait {
+            at: "write".into(),
+            on: vec![Waited::Calls { runs: 2 }]
+        },
+        "two runs in a row are past the line of one, though the flow allows three"
+    );
+    let line = Some(decide::CallsLine {
+        allowed: 1,
+        samples: 2,
+        whole_flow: false,
+    });
+    let kept = h.d().work(third).expect("the work");
+    assert_eq!(kept.work.records.returned.last().expect("a return").calls_line, line);
+    h.on(third, Event::LetGo { cell: "write".into() });
+    ends(&mut h, third, 3_000, 10, hands_in(&[("text", None)]));
+    merges(&mut h, third, 4_000);
+    assert_eq!(h.decision(third), Decision::Ended(End::Merged));
+    let (fourth, _) = call(&mut h, None);
+    let kept = h.d().work(fourth).expect("the work");
+    assert_eq!(
+        kept.work.records.returned[0].calls_line, line,
+        "the row of two that was let go on is not a third row of the history"
+    );
 }

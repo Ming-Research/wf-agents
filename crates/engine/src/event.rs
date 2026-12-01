@@ -229,6 +229,10 @@ pub struct Came {
     /// Why the return says the work changes each file the project protects, by the file's path, as the agent wrote it:
     /// kept with the return, so that a return after it that is sent back for something else need not say it again.
     pub protected: BTreeMap<String, String>,
+    /// The line the history of the run's cell gives, as the round ends, for how many of its runs in a row may each ask
+    /// for calls and deal with nothing: kept with the round's end, where the walk reads it. None where the history
+    /// gives none.
+    pub calls_line: Option<decide::CallsLine>,
 }
 
 impl Came {

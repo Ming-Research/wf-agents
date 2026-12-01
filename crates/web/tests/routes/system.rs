@@ -440,8 +440,8 @@ fn what_went_past_the_lines_of_its_history_and_what_is_under_way_are_given_again
     assert_eq!(
         past[0]["judged"],
         json!({
-            "cost": { "value": 50_000, "line": line(2_500, 2, "cell"), "past": true },
-            "time": { "value": 100_000, "line": line(25_000, 2, "cell"), "past": true },
+            "cost": { "value": 50_000, "line": line(500, 2, "cell"), "past": true },
+            "time": { "value": 100_000, "line": line(5_000, 2, "cell"), "past": true },
         })
     );
     // The builds under way, the oldest first: the first began with one plan behind it, too few for any line; the last
@@ -461,7 +461,7 @@ fn what_went_past_the_lines_of_its_history_and_what_is_under_way_are_given_again
     );
     assert_eq!(
         last["time"],
-        json!({ "value": 380_000, "line": line(180_000, 3, "flow"), "past": true })
+        json!({ "value": 380_000, "line": line(20_000, 3, "flow"), "past": true })
     );
     // What the calls of the last round have come to, as its carrier says it: a prompt of 12,000 tokens after three calls
     // that grew it by 4,000, against lines of 3,000 and 1,500 for the growth over the round and for each call after the
@@ -799,7 +799,7 @@ fn a_call_past_its_line_by_the_size_of_its_result_alone_is_given_with_its_size_a
     );
     assert_eq!(
         past[0]["size"],
-        json!({ "value": 60_000, "line": line(12_500, 2), "past": true })
+        json!({ "value": 60_000, "line": line(2_500, 2), "past": true })
     );
     assert_eq!(
         past[0]["time"],

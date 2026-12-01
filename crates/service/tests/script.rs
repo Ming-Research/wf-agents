@@ -199,7 +199,7 @@ fn a_round_hands_in_beside_its_blocks_what_its_entry_says_it_committed() {
     };
     assert_eq!(
         script.round(&flow, cell(&flow, "I1"), 1, 1, &BTreeMap::new()).ends,
-        Ends::Came(came)
+        Ends::came(came)
     );
 }
 
@@ -236,7 +236,7 @@ fn a_round_the_script_says_nothing_of_hands_a_value_that_stands_alone_in_with_wh
         Script::default()
             .round(&flow, cell(&flow, "R1"), 1, 1, &BTreeMap::new())
             .ends,
-        Ends::Came(Came::hands_in(vec![
+        Ends::came(Came::hands_in(vec![
             handed("deep_needed", &words("deep_needed"), Some("yes")),
             handed("found", &words("found"), None),
         ]))
@@ -265,7 +265,7 @@ fn a_round_the_script_says_nothing_of_writes_what_only_a_cell_that_never_runs_be
         Script::default()
             .round(&flow, cell(&flow, "D1"), 1, 1, &BTreeMap::new())
             .ends,
-        Ends::Came(Came::hands_in(
+        Ends::came(Came::hands_in(
             blocks.iter().map(|b| handed(b, &words(b), None)).collect()
         ))
     );
@@ -296,7 +296,7 @@ fn a_round_the_script_says_nothing_of_hands_in_the_outputs_no_earlier_cell_reads
     let verdict = "The verdict as review wrote it in its run 2, round 3.";
     assert_eq!(
         planned.ends,
-        Ends::Came(Came::hands_in(vec![handed("verdict", verdict, Some("yes"))]))
+        Ends::came(Came::hands_in(vec![handed("verdict", verdict, Some("yes"))]))
     );
     assert_eq!(planned.ms, ROUND_MS);
     assert_eq!(
@@ -339,7 +339,7 @@ fn a_round_the_script_says_nothing_of_hands_in_too_every_block_its_cell_must_wri
         Script::default()
             .round(&flow, cell(&flow, "review"), 1, 1, &BTreeMap::new())
             .ends,
-        Ends::Came(Came::hands_in(vec![
+        Ends::came(Came::hands_in(vec![
             handed("opinions", &words("opinions", 1), None),
             handed("verdict", &words("verdict", 1), Some("yes")),
         ]))
@@ -351,7 +351,7 @@ fn a_round_the_script_says_nothing_of_hands_in_too_every_block_its_cell_must_wri
     ]);
     assert_eq!(
         Script::default().round(&flow, cell(&flow, "review"), 2, 1, &basis).ends,
-        Ends::Came(Came::hands_in(vec![
+        Ends::came(Came::hands_in(vec![
             Handed {
                 matters: false,
                 ..handed("opinions", &words("opinions", 2), None)
@@ -401,7 +401,7 @@ fn an_unscripted_trial_whose_review_must_write_its_opinions_reaches_the_merge() 
         };
         let returned = Event::Returned {
             run,
-            came,
+            came: *came,
             spent: planned.spent,
         };
         effects = take(&mut work, returned);
@@ -444,7 +444,7 @@ fn a_round_takes_what_its_entry_says_and_else_what_the_script_says() {
     assert_eq!(planned.spent.usd_micros, 40);
     assert_eq!(
         planned.ends,
-        Ends::Came(Came::hands_in(vec![Handed {
+        Ends::came(Came::hands_in(vec![Handed {
             matters: false,
             ..handed("code", "The code as build wrote it in its run 2, round 1.", None)
         }]))
@@ -519,7 +519,7 @@ fn a_round_asks_for_what_its_entry_says() {
     .unwrap();
     assert_eq!(
         script.round(&flow, cell(&flow, "plan"), 1, 1, &BTreeMap::new()).ends,
-        Ends::Came(Came::asks(vec![
+        Ends::came(Came::asks(vec![
             Ask::Tool {
                 name: "check".to_string(),
                 input: String::new()
@@ -533,7 +533,7 @@ fn a_round_asks_for_what_its_entry_says() {
     // A round that asks for nothing returns nothing, and is sent back.
     assert_eq!(
         script.round(&flow, cell(&flow, "plan"), 1, 2, &BTreeMap::new()).ends,
-        Ends::Came(Came::asks(vec![]))
+        Ends::came(Came::asks(vec![]))
     );
 }
 
@@ -563,7 +563,7 @@ fn a_round_fails_where_its_entry_says_and_takes_what_it_says() {
     // in.
     assert!(matches!(
         script.round(&flow, cell(&flow, "plan"), 1, 2, &BTreeMap::new()).ends,
-        Ends::Came(Came { ref asks, .. }) if asks.is_empty()
+        Ends::Came(ref came) if came.asks.is_empty()
     ));
 }
 
