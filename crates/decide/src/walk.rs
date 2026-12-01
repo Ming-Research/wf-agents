@@ -228,20 +228,30 @@ pub fn ended(last: &CellId, records: &Records) -> Option<End> {
     }
     let abandoned = |run| records.abandoned.iter().any(|a| a.run == run);
     let open = (records.started.iter()).any(|s| !finished(s.run) && !abandoned(s.run));
-    let under_way = (records.started.iter()).any(|s| {
-        let began = records.rounds.iter().filter(|r| r.run == s.run).count();
-        let ended = records.returned.iter().filter(|r| r.run == s.run).count();
-        began > ended
-    });
-    if open || under_way {
+    if open {
         return None;
     }
     // A cancel stands only where no merge outside the engine came after it, and none is made after one.
-    match (records.cancelled(), records.merged_outside()) {
+    let end = match (records.cancelled(), records.merged_outside()) {
         (_, Some(outside)) if records.cancelled().is_none_or(|cancel| cancel < outside.at) => Some(End::MergedOutside),
         (Some(_), _) => Some(End::Cancelled),
         _ => None,
+    };
+    // Only a work that was stopped is asked whether a round of it is still under way: it has ended once the round
+    // being stopped has.
+    end.filter(|_| !round_under_way(records))
+}
+
+/// Whether a round of any run of the records began and has not ended, in one pass over the rounds.
+fn round_under_way(records: &Records) -> bool {
+    let mut under_way: BTreeMap<RunId, isize> = BTreeMap::new();
+    for round in &records.rounds {
+        *under_way.entry(round.run).or_default() += 1;
     }
+    for returned in &records.returned {
+        *under_way.entry(returned.run).or_default() -= 1;
+    }
+    under_way.values().any(|rounds| *rounds > 0)
 }
 
 /// Where a work on these records that ended as `end` says ended: at its cancel that stands, at its end as merged by a
@@ -1761,17 +1771,22 @@ pub(crate) fn read_versions<'a>(
     for w in writes {
         let of_block = versions.entry(w.block).or_default();
         let over = of_block.last();
-        // The latest version the run was told of before it wrote: the one it started from, or one put in to its round.
-        let from = (w.by.and_then(|run| runs.get(&run))).and_then(|r| {
-            let began = r.started.basis.get(w.block).copied().flatten();
-            let put_in = (records.put_in.iter())
-                .filter(|p| p.run == r.started.run && &p.block == w.block && p.at < w.at)
-                .map(|p| p.version);
-            began.into_iter().chain(put_in).max()
-        });
-        // A run saw what it writes over when the version it was told of has the meaning of the version before.
-        let started = of_block.iter().find(|v| Some(v.at) == from).map(|v| v.meaning);
-        let saw = w.by.is_none() || (over.is_some() && started == over.map(|v| v.meaning));
+        // A run saw what it writes over when the version it was told of has the meaning of the version before; that
+        // matters only to a write that says it changes nothing in meaning, the others being read the same either way.
+        let saw = w.by.is_none()
+            || w.matters
+            || over.is_some_and(|over| {
+                // The latest version the run was told of before it wrote: the one it started from, or one put in to its
+                // round.
+                let from = (w.by.and_then(|run| runs.get(&run))).and_then(|r| {
+                    let began = r.started.basis.get(w.block).copied().flatten();
+                    let put_in = (records.put_in.iter())
+                        .filter(|p| p.run == r.started.run && &p.block == w.block && p.at < w.at)
+                        .map(|p| p.version);
+                    began.into_iter().chain(put_in).max()
+                });
+                of_block.iter().find(|v| Some(v.at) == from).map(|v| v.meaning) == Some(over.meaning)
+            });
         let nothing = says_nothing(
             w.empty,
             over.map(|v| v.empty),
