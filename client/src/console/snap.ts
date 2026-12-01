@@ -3581,7 +3581,7 @@ export class SnapScene {
   private mark(why: string) {
     this.dirty.add(why);
     // What the owner does is drawn at the screen's next frame, not at the next of the few drawn while nothing moves.
-    this.app.ticker.maxFPS = 0;
+    if (this.ready) this.app.ticker.maxFPS = 0;
   }
 
   /// Lights the items numbered `ids`, which the console's search finds while it is open, and dims every other, as
