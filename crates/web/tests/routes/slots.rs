@@ -111,11 +111,12 @@ async fn now(router: &Router, works: &[u64]) -> Vec<Value> {
 async fn the_slots_set_on_the_page_are_written_and_taken_by_the_engine_at_once() {
     let (router, handle, dir) = serving();
     let router = &router;
-    for (title, work) in [("First", 1), ("Second", 2), ("Third", 3)] {
+    // Each item stands under a home of its own, which is the work before it: the items are the works 2, 4 and 6.
+    for (title, work) in [("First", 2), ("Second", 4), ("Third", 6)] {
         add_let_on(router, title, work).await;
     }
     assert_eq!(engine(router).await, (json!(1), json!(1)));
-    assert_eq!(now(router, &[1, 2, 3]).await, ["round", "waits", "waits"]);
+    assert_eq!(now(router, &[2, 4, 6]).await, ["round", "waits", "waits"]);
     // Three slots: the file holds them, and the two works that waited for one go on at once.
     assert_eq!(
         set_slots(router, 3).await,
@@ -129,14 +130,14 @@ async fn the_slots_set_on_the_page_are_written_and_taken_by_the_engine_at_once()
         FILE.replace("slots = 1", "slots = 3")
     );
     assert_eq!(engine(router).await, (json!(3), json!(3)));
-    assert_eq!(now(router, &[1, 2, 3]).await, ["round", "round", "round"]);
+    assert_eq!(now(router, &[2, 4, 6]).await, ["round", "round", "round"]);
     assert_eq!(shown(router).await, (json!("3"), Value::Null));
     // One slot: no round under way is stopped, the engine says three are taken of one, and whoever listens is told,
     // though no work changed.
     let mut changes = handle.changes();
     assert_eq!(set_slots(router, 1).await.0, StatusCode::OK);
     assert_eq!(engine(router).await, (json!(1), json!(3)));
-    assert_eq!(now(router, &[1, 2, 3]).await, ["round", "round", "round"]);
+    assert_eq!(now(router, &[2, 4, 6]).await, ["round", "round", "round"]);
     let notices: Vec<Changed> = std::iter::from_fn(|| changes.try_recv().ok()).collect();
     let nothing = Changed {
         works: Vec::new(),
@@ -160,8 +161,8 @@ async fn the_slots_set_on_the_page_are_written_and_taken_by_the_engine_at_once()
 async fn the_slots_set_on_the_page_are_the_slots_the_system_view_counts_the_works_against() {
     let (router, _handle, _dir) = serving();
     let router = &router;
-    add_let_on(router, "First", 1).await;
-    add_let_on(router, "Second", 2).await;
+    add_let_on(router, "First", 2).await;
+    add_let_on(router, "Second", 4).await;
     crate::pass(1_000).await;
     assert_eq!(set_slots(router, 3).await.0, StatusCode::OK);
     crate::pass(60_000).await;
