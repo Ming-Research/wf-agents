@@ -391,7 +391,7 @@ impl Api for Gh {
             stamp(since / 1000)
         );
         let mut runs: Vec<Run> = Vec::new();
-        let mut seen: std::collections::HashSet<u64> = std::collections::HashSet::new();
+        let mut seen = std::collections::HashSet::new();
         for page in 1..=PAGES {
             let paged = format!("{path}&page={page}");
             let listed = self.json("GET", &paged, None, &[200]).await?;
