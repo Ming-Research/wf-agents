@@ -405,14 +405,14 @@ mod tests {
         let data = tempfile::tempdir().unwrap();
         let logins = logins(data.path());
         logins.prepare("plan").unwrap();
-        let gone = logins.enter("other").err().expect("no directory");
+        let gone = logins.enter("other").expect_err("no directory");
         assert!(gone.contains("the login directory of other is gone"), "{gone}");
-        let lacking = logins.enter("plan").err().expect("no sign-in in it");
+        let lacking = logins.enter("plan").expect_err("no sign-in in it");
         assert!(lacking.contains("holds no sign-in (auth.json)"), "{lacking}");
         signed_in(&logins);
         assert!(logins.faults("plan").is_empty());
         std::fs::write(logins.dir("plan").join("AGENTS.md"), "x").unwrap();
-        let guide = logins.enter("plan").err().expect("a guide");
+        let guide = logins.enter("plan").expect_err("a guide");
         assert!(guide.contains("AGENTS.md"), "{guide}");
         assert!(!guide.contains("no sign-in"), "{guide}");
     }
