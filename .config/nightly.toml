@@ -18,9 +18,12 @@
 #   page  files of the page's tests, from `client/`, all of whose tests are in the group.
 
 [group.situations]
-why = "A search of works of the engineer's flow, and `wf-agents flow situations` on it, take 25 to 64 s each (the means of the last 20 merges); no smaller case holds that the situations written are rounds the flow's works reach, and that they cover what the histories stood in. They read the flow files and the crates that carry a work through them, as `paths` lists."
+why = "A search of works of the engineer's flow, and `wf-agents flow situations` on it, take 25 to 64 s each (the means of the last 20 merges); no smaller case holds that the situations written are rounds the flow's works reach, and that they cover what the histories stood in. They read the flow files and the crates that carry a work through them, as `paths` lists: the crates context, decide, engine, flow and work, the command (wf-agents) and the helpers of the tests, and of the crate carry the one function the command calls (`carry::compared`) with what it reads (`branch.rs`, `head.rs`, `tree.rs`). The crate reading is a dev-dependency of flow and decide for their own tests only, and the other crates the command links (backup, claude, driver, program, service, store, web) are not called by it."
 paths = [
   "flow/",
+  "crates/carry/src/branch.rs",
+  "crates/carry/src/head.rs",
+  "crates/carry/src/tree.rs",
   "crates/context/",
   "crates/decide/",
   "crates/engine/",
