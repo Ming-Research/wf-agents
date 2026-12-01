@@ -47,15 +47,15 @@
 //!   twenty-five, handing in a block its cell may not
 //!   write beside the rest in one in twenty-five, and otherwise handing in what its cell may write: each choice in nine
 //!   of ten, its first value (yes) in a little over half of those; each other block in four of five, mattering in seven
-//!   of ten; but a block a cell before it reads, an opinion for that cell, in about a third, mattering; and beside a
-//!   value that stands with nothing but some blocks (`with_nothing_but`), those alone, and no question. A return that
-//!   hands in names as dealt with each thing its round was told ran it, by its name, as an agent writes it. Beside
+//!   of ten, and always where it is one the cell writes in a dialogue or has no version before, which may not be handed
+//!   in as changing nothing; but a block a cell before it reads, an opinion for that cell, in about a third, mattering;
+//!   and beside a value that stands with nothing but some blocks (`with_nothing_but`), those alone, and no question. A
+//!   return that hands in names as dealt with each thing its round was told ran it, by its name, as an agent writes it. Beside
 //!   such a hand-in, the agent of a cell an answer runs writes in the record of the questions a question of its own in
-//!   five of a hundred, which waits in one of two, the return then leaving out each block its cell must write in one
-//!   of two, as the decision a-return-hands-in-what-its-cell-must-every-time lets it; asks one of its own that stands
-//!   anew in two of a hundred, and withdraws one in two of a hundred. In one history of
-//!   five the agents are sloppy: half their returns ask for nothing and are sent back, so that runs reach their limit
-//!   of returns;
+//!   five of a hundred, which waits in one of two, the return then leaving out each block its cell must write in one of
+//!   two, as a return with a question the work waits for may; asks one of its own that stands anew in two of a hundred,
+//!   and withdraws one in two of a hundred. In one history of five the agents are sloppy: half their returns ask for
+//!   nothing and are sent back, so that runs reach their limit of returns;
 //! - an act of the engine's own hands in every block its cell may write: each choice with the value a precondition of
 //!   kind `all` looks for in three of five (the check passing), another otherwise; an opinion for a cell before it only
 //!   when a choice did not have that value (the check failing says why);
@@ -120,11 +120,16 @@
 //! batch after which each was reached in `FLOOR` is the last. A failing case prints its seed and its steps;
 //! `one_history(&flow, seed, ..)` replays it.
 
+#[macro_use]
+extern crate test_support;
+
 // The histories use only part of the driver the tests of histories share.
 #[allow(dead_code)]
 #[path = "../support/mod.rs"]
 mod support;
 
+mod asking;
+mod dialogue_marks;
 mod groups;
 mod merging;
 mod reading;
@@ -142,7 +147,7 @@ use std::io::Write;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::Path;
 use std::rc::Rc;
-use std::sync::{Mutex, PoisonError};
+use std::sync::Arc;
 
 use decide::questions::Standing;
 use decide::run::{Failure, Unmet};
@@ -350,7 +355,7 @@ fn compiled(source: &Source) -> Compiled {
             "test_runs",
             "tree",
         ]),
-        acts: names(&["start", "check", "merge"]),
+        acts: names(&["start", "check", "mergeable", "merge"]),
         // The tools the flow names for its agent cells, the fields of a return its data are written through, and the
         // place the engine fills with what changed of the tree.
         tools: names(&["query", "run_tests"]),
@@ -618,6 +623,14 @@ fn says_something(flow: &Flow, records: &Records, block: &BlockId) -> bool {
     (Reading::new(flow, records, None).current(block)).is_some_and(|v| v.meaning.is_some())
 }
 
+/// Whether the cell at this place may hand the block in as changing nothing in meaning: the block is none it writes in
+/// a dialogue and has a version before, which the check of a return holds to.
+fn may_stand(d: &Driver, i: usize, block: &BlockId) -> bool {
+    let cell = &d.flow.flow.cells()[i];
+    let in_dialogue = cell.dialogues.contains_key(block) || cell.judges.contains_key(block);
+    !in_dialogue && d.work.records.next_number([block]) > 1
+}
+
 fn wrote(block: &BlockId, by: Outsider, matters: bool, value: Option<String>) -> Event {
     Event::Wrote {
         block: block.clone(),
@@ -782,7 +795,7 @@ impl Random {
 
     /// A hand-in of everything the cell writes as it stands: each choice as it is, or its first value where it never
     /// was, a verdict as its refusal where `refuse` says so; each other block, no opinion for a cell before it among
-    /// them, as a change that does not matter.
+    /// them, as a change that does not matter where it may be so handed in (`may_stand`).
     fn as_it_stands(&self, d: &Driver, i: usize, cell: &str, refuse: bool) -> Vec<Handed> {
         let reading = Reading::new(&d.flow.flow, &d.work.records, None);
         let mut handed_in = Vec::new();
@@ -794,7 +807,7 @@ impl Random {
                 };
                 handed_in.push(handed(b, cell, true, Some(value)));
             } else if !opinion(&d.flow, b, i) || d.flow.cells[i].must_write.contains(b) {
-                handed_in.push(handed(b, cell, false, None));
+                handed_in.push(handed(b, cell, !may_stand(d, i, b), None));
             }
         }
         handed_in
@@ -832,6 +845,7 @@ impl Random {
                 by: Pauser::Owner,
                 why: None,
                 waits_for: Vec::new(),
+                batch: None,
             });
         }
         if !(d.paused && self.paused_it && !checking) {
@@ -900,7 +914,7 @@ impl Random {
                     handed_in.push(handed(b, cell, true, None));
                 }
             } else if d.rng.chance(80) {
-                let matters = d.rng.chance(70);
+                let matters = d.rng.chance(70) || !may_stand(d, i, b);
                 let mut h = handed(b, cell, matters, None);
                 // A block a test of content reads is at times handed in holding nothing.
                 if self.roles.contents.contains(b) && d.rng.chance(30) {
@@ -1150,9 +1164,8 @@ impl Random {
                     true => self.questions(d, i, cell, force),
                     false => Vec::new(),
                 };
-                // A return whose question waits hands in as much of what its cell must write as the draw gives
-                // (decision a-return-hands-in-what-its-cell-must-every-time): each such block is left out in one of
-                // two.
+                // A return whose question waits hands in as much of what its cell must write as the draw gives: each
+                // such block is left out in one of two.
                 if questions
                     .iter()
                     .any(|q| matches!(q, Question::Asked { waits: true, .. }))
@@ -1202,7 +1215,6 @@ impl Random {
         vec![Question::Asked {
             name,
             waits,
-            tree: None,
             recommends: Some(1),
             ask,
             options: vec![
@@ -1251,6 +1263,7 @@ impl Random {
                 by: Pauser::Owner,
                 why: None,
                 waits_for: Vec::new(),
+                batch: None,
             };
         }
         if paused && passed_before_merge(d, &self.roles) {
@@ -1357,6 +1370,7 @@ impl Random {
                     by: Pauser::Owner,
                     why: None,
                     waits_for: Vec::new(),
+                    batch: None,
                 }
             }),
             // A person commits on the work's branch, outside any round: nothing is written until a carrier reads it.
@@ -1490,11 +1504,12 @@ impl Content {
                     Some(handed(b, cell, true, Some(self.choices[b].clone())))
                 } else if opinion(&d.flow, b, i) && must.contains(b) {
                     // An opinion its cell must write each time is handed in as it stands.
-                    Some(handed(b, cell, false, None))
+                    Some(handed(b, cell, !may_stand(d, i, b), None))
                 } else if opinion(&d.flow, b, i) {
                     None
                 } else {
-                    let matters = act || answering || !says_something(&d.flow.flow, &d.work.records, b);
+                    let matters =
+                        act || answering || !says_something(&d.flow.flow, &d.work.records, b) || !may_stand(d, i, b);
                     Some(handed(b, cell, matters, None))
                 }
             })
@@ -2043,7 +2058,9 @@ impl History {
             Waited::Precondition { on, .. } => {
                 (make_hold(&self.d, on).map(|e| (e, false))).or_else(|| ask_a_cell(&self.d, on).map(|e| (e, true)))
             }
-            Waited::Call { .. } | Waited::Slot | Waited::Turn | Waited::Answer { .. } | Waited::Outside { .. } => None,
+            Waited::Call { .. } | Waited::Slot | Waited::Turn(_) | Waited::Answer { .. } | Waited::Outside { .. } => {
+                None
+            }
         })
     }
 
@@ -2258,13 +2275,6 @@ fn message(e: &(dyn std::any::Any + Send)) -> String {
         .unwrap_or_default()
 }
 
-/// A history that broke a property: its seed, the breach, and its steps.
-type Case = (u64, String, Vec<String>);
-
-/// Held while a test runs its histories: each silences the panic hook while its histories run and gives it back
-/// before it fails, and two tests side by side would each take the other's.
-static HOOK: Mutex<()> = Mutex::new(());
-
 /// Runs `f` on each seed from `from` to below `to` on as many threads as the machine has cores, and gives the results
 /// in seed order.
 fn in_parallel<T: Send>(from: u64, to: u64, f: impl Fn(u64) -> T + Sync) -> Vec<T> {
@@ -2295,15 +2305,13 @@ fn in_parallel<T: Send>(from: u64, to: u64, f: impl Fn(u64) -> T + Sync) -> Vec<
 /// [`FLOOR`] histories reached a situation the properties are about. A panic anywhere in a history, raised while the
 /// hook is silenced, is kept as a breach with its message, so that it is said when the test fails.
 fn histories() {
-    let _hook = HOOK.lock().unwrap_or_else(PoisonError::into_inner);
+    let panics = test_support::Panics::hold();
     let flow = engineer();
     let roles = Roles::new(&flow);
-    let hook = panic::take_hook();
-    panic::set_hook(Box::new(|_| {}));
     let must = required(&flow, &roles);
     let mut reached: BTreeMap<String, u64> = must.iter().map(|r| (r.clone(), 0)).collect();
     let mut runs: BTreeMap<CellId, (u64, u64)> = BTreeMap::new();
-    let mut broken: BTreeMap<&str, Vec<Case>> = BTreeMap::new();
+    let mut cases = test_support::Cases::default();
     let mut continued = 0;
     let mut most = (0, 1);
     let mut ran = 0;
@@ -2311,11 +2319,11 @@ fn histories() {
         let batch = ran..ran + SEEDS;
         let results = in_parallel(batch.start, batch.end, |seed| {
             let mut log = Vec::new();
-            let verdict = match panic::catch_unwind(AssertUnwindSafe(|| one_history(&flow, seed, &mut log))) {
+            let verdict = match panics.catch(|| one_history(&flow, seed, &mut log)) {
                 Ok(verdict) => verdict,
-                Err(e) => {
+                Err(panicked) => {
                     let mut verdict = Verdict::default();
-                    verdict.broken.insert(DRIVER, message(e.as_ref()));
+                    verdict.broken.insert(DRIVER, panicked.message);
                     verdict
                 }
             };
@@ -2336,16 +2344,17 @@ fn histories() {
                     most = (steps, bound);
                 }
             }
+            let log: Arc<[String]> = log.into();
             for (property, what) in verdict.broken {
-                broken.entry(property).or_default().push((seed, what, log.clone()));
+                cases.add(seed, property, &what, Arc::clone(&log));
             }
         }
         ran = batch.end;
-        if broken.values().any(|cases| !cases.is_empty()) || must.iter().all(|r| reached[r] >= FLOOR) {
+        if !cases.is_empty() || must.iter().all(|r| reached[r] >= FLOOR) {
             break;
         }
     }
-    panic::set_hook(hook);
+    drop(panics);
     // What the histories reached and counted, said whatever comes of the test: written to the standard error itself,
     // which the test harness does not hold back as it holds back what a test prints.
     let mut err = std::io::stderr();
@@ -2364,20 +2373,9 @@ fn histories() {
     for (cell, (all, nothing)) in &runs {
         let _ = writeln!(err, "  {cell}: {all} runs, {nothing} for nothing");
     }
-    let mut failures = Vec::new();
-    for (property, cases) in &broken {
-        let seeds: Vec<u64> = cases.iter().map(|(s, _, _)| *s).collect();
-        let _ = writeln!(err, "{property}: broken in {} histories: {seeds:?}", cases.len());
-        // The shortest failing history, to read first.
-        let (seed, what, log) = cases.iter().min_by_key(|(_, _, log)| log.len()).expect("a case");
-        failures.push(format!(
-            "{property}: broken in {} histories, the first {:?}; the shortest, seed {seed}: {what}\n\nits steps:\n{}",
-            cases.len(),
-            &seeds[..seeds.len().min(10)],
-            log.join("\n")
-        ));
+    if let Some(report) = cases.report(ran) {
+        panic!("{report}");
     }
-    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
     let unreached: Vec<String> = (must.iter())
         .filter(|r| reached[*r] < FLOOR)
         .map(|r| format!("{r}: {}", reached[r]))

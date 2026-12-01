@@ -65,8 +65,7 @@ fn a_hand_in_that_lacks_a_block_its_cell_must_write_is_sent_back_in_the_same_run
 }
 
 // What the return handed in and was not told was wrong stands, so the next gives only what was lacking, and the run
-// finishes with the blocks of both, each with the content of the return that handed it in
-// (decision a-sent-back-return-is-completed-by-what-is-missing).
+// finishes with the blocks of both, each with the content of the return that handed it in.
 #[test]
 fn a_hand_in_sent_back_for_what_it_lacks_is_completed_by_the_next_that_gives_only_that() {
     let (mut w, judge) = judging();

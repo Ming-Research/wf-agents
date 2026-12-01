@@ -54,6 +54,7 @@ fn serving() -> (Router, Handle, tempfile::TempDir) {
         running: read(FILE).unwrap(),
         declarations: Default::default(),
         git: &[],
+        priced: Vec::new(),
     };
     let flows = Flows::dirs(trial_dir().join("flow"), Box::new(trial_has));
     let router = web::with_works(
@@ -144,6 +145,7 @@ async fn the_slots_set_on_the_page_are_written_and_taken_by_the_engine_at_once()
         accounts: false,
         observations: false,
         going: false,
+        nightly: false,
     };
     assert_eq!(notices, [nothing]);
     assert_eq!(shown(router).await, (json!("1"), Value::Null));

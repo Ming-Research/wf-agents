@@ -312,7 +312,7 @@ async fn an_item_that_cannot_be_added_is_refused_with_why() {
     );
     assert_eq!(
         post(router, "/api/v1/items", &item("trial", json!([]), "plan")).await,
-        (unprocessable, error("People do not write the block plan."))
+        (unprocessable, error("People do not write the block `plan`."))
     );
     for body in [
         "not json",

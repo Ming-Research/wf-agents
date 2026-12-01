@@ -47,13 +47,15 @@ pub struct Words {
     pub given: PathBuf,
 }
 
-/// The files a round's hooks read and write, as the program is given them.
-pub fn hooks<'a>(compacted: &'a Compacted, words: &'a Words) -> program::Hooks<'a> {
+/// The files a round's hooks read and write, as the program is given them: `calls` the one a hook of a program whose
+/// stream tells no call appends a line to for each call ([`program::Hooks::calls`]).
+pub fn hooks<'a>(compacted: &'a Compacted, words: &'a Words, calls: &'a Path) -> program::Hooks<'a> {
     program::Hooks {
         marks: &compacted.marks,
         again: &compacted.again,
         waiting: &words.waiting,
         given: &words.given,
+        calls,
     }
 }
 
@@ -416,11 +418,15 @@ pub struct Stream {
     usage: Option<Said>,
     /// How many lines said anything of the usage.
     usages: usize,
-    /// What the tokens of each model cost, as the program's earlier reports of the work's calls on it tell them
-    /// ([`driver::prices::learned_all`]), by the model's name as prices know it ([`Program::model_of`]): a call of one
-    /// of them that the program reports no cost of is priced at them ([`Stream::cost`]). A call of a model not here
-    /// has a cost that is not known ([`Stream::unpriced`]).
+    /// What the tokens of each model cost, by the model's name as prices know it ([`Program::model_of`]): as the
+    /// program's earlier reports of the work's calls on it tell them ([`driver::prices::learned_all`]), or, for a
+    /// program that reports no cost, as the installation's settings give them. A call of one of them that the program
+    /// reports no cost of is priced at them ([`Stream::cost`]). A call of a model not here has a cost that is not known
+    /// ([`Stream::unpriced`]).
     pub learned: BTreeMap<String, driver::prices::Prices>,
+    /// Why the program is to be stopped, as a line of its stream said, with what the line said: the round is failed as
+    /// of that kind of cause ([`program::Said::Stop`]).
+    stopped: Option<(decide::run::Failure, String)>,
 }
 
 impl std::fmt::Debug for Stream {
@@ -444,6 +450,7 @@ impl Stream {
             usage: None,
             usages: 0,
             learned: BTreeMap::new(),
+            stopped: None,
         }
     }
 
@@ -459,9 +466,20 @@ impl Stream {
                     self.usage = Some(usage(said));
                     self.usages += 1;
                 }
+                program::Said::Stop(kind) => {
+                    if self.stopped.is_none() {
+                        self.stopped = Some((kind, String::from_utf8_lossy(line).into_owned()));
+                    }
+                }
             }
         }
         read.kept
+    }
+
+    /// Why the program is to be stopped, as the first line of its stream that said so said, with what that line said;
+    /// none where none did.
+    pub fn stopped(&self) -> Option<&(decide::run::Failure, String)> {
+        self.stopped.as_ref()
     }
 
     /// The program the stream is of.
@@ -525,6 +543,29 @@ impl Stream {
         self.reader.answered()
     }
 
+    /// What the stream took as the round's spend where no result says it: what its calls came to ([`Stream::took`]),
+    /// nothing where it made none, and not known where it made none but holds lines that could not be read, which may
+    /// have held calls.
+    pub fn spent(&self) -> Spent {
+        // default: `NOTHING` stands only for a stream every line of which was read, and a stream with a line that
+        // cannot be read is not known.
+        self.took_or_not_known().unwrap_or(Spent::NOTHING)
+    }
+
+    /// What the stream's calls came to ([`Stream::took`]), not all of it known where it holds lines that could not be
+    /// read, which may have held calls too, so that what is counted is at least what was spent; not known where it made
+    /// none but holds such lines; none where it made none and every line was read.
+    pub fn took_or_not_known(&self) -> Option<Spent> {
+        let unreadable = self.reader.unreadable() > 0;
+        match self.took() {
+            Some(took) => Some(Spent {
+                unpriced: took.unpriced || unreadable,
+                ..took
+            }),
+            None => unreadable.then(Spent::not_known),
+        }
+    }
+
     /// What the stream's calls came to: their tokens, the context of the last, and what they cost as [`Stream::cost`]
     /// says; none where it made none.
     pub fn took(&self) -> Option<Spent> {
@@ -535,7 +576,7 @@ impl Stream {
             unpriced: self.unpriced(),
             context_tokens: Some(cost::Tokens::from(last.tokens).prompt()),
             cache_written_tokens: Some(0),
-            ..Spent::default()
+            ..Spent::NOTHING
         };
         for call in calls {
             let tokens = cost::Tokens::from(call.tokens);
@@ -589,19 +630,17 @@ impl Stream {
             .map(|result| result.since.is_some())
             .collect();
         (self.reader.calls().iter())
+            // default: a call whose span has no result before it was not priced by a result, so `false` is the true
+            // answer for "told", and the unread or unpriced call is then flagged.
             .filter(|call| !told.get(call.span).copied().unwrap_or(false))
-            .any(|call| self.price(call).is_none())
+            .any(|call| call.unread || self.price(call).is_none())
     }
 
-    /// What the call cost at its model's prices as the program's earlier reports tell them; none where they do not
-    /// price its model, or it has none.
+    /// What the call cost at its model's prices as the program's earlier reports tell them, or the settings give them;
+    /// none where they do not price its model, or it has none.
     fn price(&self, call: &program::Call) -> Option<u64> {
         let prices = self.learned.get(self.program.model_of(&call.model))?;
-        Some(cost::at(
-            prices,
-            &cost::Tokens::from(call.tokens),
-            self.program.price_shape(),
-        ))
+        cost::at(prices, &cost::Tokens::from(call.tokens), self.program.price_shape())
     }
 
     /// What each result the stream holds says of cost, in the order the program printed them.
@@ -641,15 +680,17 @@ impl Stream {
     }
 
     /// What the round took, as the stream says: what its last result says where it printed one that can be read, else
-    /// what its calls came to ([`Stream::took`]); none where it made none. For where the words of why there is no
-    /// return are of no use.
-    pub fn what_it_took(&self) -> Option<Spent> {
+    /// what its calls came to ([`Stream::spent`]). For where the words of why there is no return are of no use.
+    pub fn what_it_took(&self) -> Spent {
         match self.last_and_earlier() {
-            (Some(last), earlier) if last.unreadable.is_none() => Some(Spent {
-                unpriced: self.unpriced(),
-                ..spent_of_result(&last, &earlier, self.cost().0)
-            }),
-            _ => self.took(),
+            (Some(last), earlier) if last.unreadable.is_none() => {
+                let spent = spent_of_result(&last, &earlier, self.cost().0);
+                Spent {
+                    unpriced: self.unpriced() || spent.unpriced,
+                    ..spent
+                }
+            }
+            _ => self.spent(),
         }
     }
 
@@ -660,7 +701,7 @@ impl Stream {
     pub fn read(self, words: &ProgramWords) -> std::result::Result<Read, Box<NoResult>> {
         let (usd_micros, _) = self.cost();
         let unpriced = self.unpriced();
-        let took = self.took();
+        let took = self.took_or_not_known();
         let fields = self.reader.fields();
         let (last, earlier) = self.last_and_earlier();
         let Some(last) = last else {
@@ -679,9 +720,10 @@ impl Stream {
                 said: fields,
             }));
         }
+        let spent = spent_of_result(&last, &earlier, usd_micros);
         let spent = Spent {
-            unpriced,
-            ..spent_of_result(&last, &earlier, usd_micros)
+            unpriced: unpriced || spent.unpriced,
+            ..spent
         };
         match self.reader.returned(words) {
             Ok(structured) => Ok(Read { structured, spent }),
@@ -702,11 +744,7 @@ impl Stream {
 
 /// What a whole stream says the round took, as [`Stream::what_it_took`] does, a call the program reported no cost of
 /// priced at what the program's earlier reports tell of its model ([`Stream::learned`]).
-pub fn took(
-    program: &Arc<dyn Program>,
-    stream: &[u8],
-    learned: BTreeMap<String, driver::prices::Prices>,
-) -> Option<Spent> {
+pub fn took(program: &Arc<dyn Program>, stream: &[u8], learned: BTreeMap<String, driver::prices::Prices>) -> Spent {
     let mut read = Stream {
         learned,
         ..Stream::of(program)
@@ -741,7 +779,8 @@ fn spent_of_result(result: &Reported, earlier: &[Reported], usd_micros: u64) -> 
     let usage = &result.usage;
     let mut spent = Spent {
         usd_micros,
-        unpriced: false,
+        // A result that does not say the tokens it took leaves what the round took not known, not nothing.
+        unpriced: result.uncounted || earlier.iter().any(|earlier| earlier.uncounted),
         uncached_tokens: usage.input + usage.written,
         cache_written_tokens: Some(usage.written),
         cached_tokens: usage.read,
@@ -823,7 +862,7 @@ mod tests {
                 marks: PathBuf::new(),
                 again: PathBuf::new(),
             };
-            claude::start::words_command(&hooks(&compacted, self))
+            claude::start::words_command(&hooks(&compacted, self, Path::new("")))
         }
     }
 
@@ -835,8 +874,9 @@ mod tests {
         let program = crate::settings::Program {
             command: "claude".to_string(),
             models: Default::default(),
-            compact_at: 500_000,
+            compact_at: Default::default(),
             warm_minutes: 55,
+            prices: Default::default(),
         };
         Agents {
             program: "claude".to_string(),
@@ -924,6 +964,54 @@ mod tests {
             }
         );
         assert_eq!(read.structured["hands_in"][0]["content"], "BANANA");
+    }
+
+    // A round of Codex's command line whose every request the service refused fails for its kind having taken nothing,
+    // known: t6's round whose key was refused, with a line of the hook before each notice of a refused request, as
+    // Codex 0.172.0 gives the hook a request that failed with no usage, and a round whose API key's quota was spent. A
+    // cause all works share then holds them in one wait and pauses none. Fails where such a round's cost is not known,
+    // which pauses each work on its own. Microseconds.
+    #[test]
+    fn a_round_of_codex_whose_every_request_the_service_refused_took_nothing_known() {
+        let codex: Arc<dyn Program> = Arc::new(codex::Codex);
+        let refused = |message: &Value| {
+            json!({ "hook_event_name": "PostModelRequest", "thread_id": "t", "model": "gpt-6.2-sol",
+                "status": "failed", "error": message, "token_usage": null, "response_id": null })
+        };
+        let record: Value = serde_json::from_str(include_str!(
+            "../../../research/codex-trials/results/t6/bad_api_key.json"
+        ))
+        .expect("t6's record of the refused key");
+        let mut bad_key = Vec::new();
+        for event in record["events"].as_array().expect("its events") {
+            if event["type"] == "error" {
+                bad_key.push(refused(&event["message"]));
+            }
+            bad_key.push(event.clone());
+        }
+        let quota = json!("Quota exceeded. Check your plan and billing details.");
+        let spent_quota = vec![
+            json!({ "thread_id": "t", "type": "thread.started" }),
+            json!({ "type": "turn.started" }),
+            refused(&quota),
+            json!({ "type": "error", "message": quota }),
+            json!({ "type": "turn.failed", "error": { "message": quota } }),
+        ];
+        for (events, kind) in [(bad_key, Failure::CannotRun), (spent_quota, Failure::UsageLimit)] {
+            let stream: Vec<String> = events.iter().map(Value::to_string).collect();
+            let no = super::read(&codex, stream.join("\n").as_bytes(), &program()).expect_err("no return");
+            let spent = no.spent.expect("what it took");
+            assert_eq!(
+                (spent.usd_micros, spent.unpriced),
+                (0, false),
+                "{kind:?}: nothing, known"
+            );
+            assert_eq!(spent.uncached_tokens + spent.cached_tokens + spent.output_tokens, 0);
+            assert_eq!(
+                crate::failure::of(&no.report, &no.said, Some(&spent), codex.as_ref()),
+                kind
+            );
+        }
     }
 
     // The carrier prices a stream's calls again only for a line the stream keeps ([`Stream::line`]), since pricing each
@@ -1314,7 +1402,12 @@ mod tests {
         let refused = read(error.as_bytes(), &program()).expect_err("an error is not taken");
         assert!(refused.why.contains("issue with the selected model"), "{}", refused.why);
         let nothing = read(b"Error: something", &program()).expect_err("what is no JSON is not taken");
-        assert_eq!(nothing.spent, None, "what the round took is not known");
+        // A line that is no JSON may hold a call, so what the round took is not known, and is said so, not nothing.
+        assert_eq!(
+            nothing.spent,
+            Some(Spent::not_known()),
+            "what the round took is not known"
+        );
         // Before its first call the round took nothing known; once a call began it took that call's prompt and what it had
         // written, priced (Haiku 5.5: 2 fresh, 27,199 read and 8,950 written for an hour, with 17 tokens out).
         let calls = |lines: usize| STREAM.lines().take(lines).collect::<Vec<_>>().join("\n");
@@ -1339,7 +1432,7 @@ mod tests {
             cache_written_tokens: Some(5),
             cached_tokens: 100,
             output_tokens: 20,
-            ..Default::default()
+            ..Spent::NOTHING
         };
         let refused = read(error.as_bytes(), &program()).expect_err("an error is not taken");
         assert_eq!(refused.spent, Some(spent));
@@ -1456,7 +1549,15 @@ mod tests {
     /// What the program's earlier reports of a work's calls on the model tell of its prices: a token sent fresh and one
     /// read from the cache, in millionths of a dollar.
     fn learned(model: &str, input: f64, read: f64) -> BTreeMap<String, driver::prices::Prices> {
-        [(model.to_string(), driver::prices::Prices { input, read })].into()
+        [(
+            model.to_string(),
+            driver::prices::Prices {
+                input,
+                read,
+                output: None,
+            },
+        )]
+        .into()
     }
 
     /// What the reports tell of Haiku 5.5, whose calls the real stream holds: what its program's own count makes them.
@@ -1657,6 +1758,70 @@ mod tests {
         assert_eq!(told.cost(), (2614, false));
         assert!(!told.estimated());
         assert!(!told.unpriced(), "the program told what it cost");
+    }
+
+    // A line of the stream that cannot be read may have held a call: what the round took is then not known, and is not
+    // said to be nothing. A stream that made no call and has every line read took nothing. Fails where a stream of
+    // lines nobody can read costs nothing.
+    #[test]
+    fn a_stream_with_a_line_that_cannot_be_read_took_what_is_not_known() {
+        let torn = feed(&["not json at all".to_string()]);
+        assert_eq!(torn.took(), None, "no call was read");
+        assert_eq!(torn.took_or_not_known(), Some(Spent::not_known()));
+        assert!(torn.spent().unpriced);
+        let mut bytes = Stream::default();
+        bytes.line(&[0xff, 0xfe]);
+        assert!(bytes.spent().unpriced, "a line that is no text is not read as nothing");
+        let silent = feed(&[]);
+        assert_eq!(silent.took_or_not_known(), None);
+        assert_eq!(
+            silent.spent(),
+            Spent::NOTHING,
+            "nothing was run, and nothing is said not known"
+        );
+        let whole = feed(&real_message());
+        assert!(
+            !whole.spent().unpriced,
+            "a stream read whole, whose result says what it cost"
+        );
+    }
+
+    // A line that cannot be read in a stream whose calls were read may have held a call too: what the calls came to is then
+    // at least what was spent, and is said not all known, where no result says it. Fails where the unreadable line is
+    // dropped and the calls' sum is taken as the whole.
+    #[test]
+    fn a_stream_with_calls_read_and_a_line_that_cannot_be_read_took_what_is_not_all_known() {
+        let mut cut: Vec<String> = real_message().into_iter().take(result_at(&real_message())).collect();
+        let mut whole = feed(&cut);
+        whole.learned = haiku();
+        let known = whole.took_or_not_known().expect("calls were read");
+        assert!(!known.unpriced, "every call is priced by what the model's reports say");
+        cut.push("a line torn in two {\"type\":".to_string());
+        let mut torn = feed(&cut);
+        torn.learned = haiku();
+        let took = torn.took_or_not_known().expect("calls were read");
+        assert!(took.unpriced, "a call may be in the line nobody can read");
+        assert_eq!(
+            (took.uncached_tokens, took.cached_tokens, took.output_tokens),
+            (known.uncached_tokens, known.cached_tokens, known.output_tokens),
+            "what was read is still counted"
+        );
+        assert!(torn.spent().unpriced);
+    }
+
+    // A result that does not give the tokens sent and returned is a result of a round whose tokens are not known, and
+    // its cost is said so, though it gives a cost. Fails where its tokens are read as zero.
+    #[test]
+    fn a_result_that_gives_no_count_of_tokens_says_the_cost_is_not_known() {
+        let mut lines = real_message();
+        let at = result_at(&lines);
+        let mut result: Value = serde_json::from_str(&lines[at]).expect("JSON");
+        result["usage"].as_object_mut().expect("usage").remove("output_tokens");
+        lines[at] = result.to_string();
+        let got = read(lines.join("\n").as_bytes(), &program()).expect("it reads");
+        assert!(got.spent.unpriced);
+        let whole = read(real_message().join("\n").as_bytes(), &program()).expect("it reads");
+        assert!(!whole.spent.unpriced);
     }
 
     // A stream cut off before its result prices each call by the tokens its `message_delta` says it wrote: the messages the

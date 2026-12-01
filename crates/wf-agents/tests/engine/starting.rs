@@ -186,7 +186,7 @@ fn a_command_with_no_engine_to_talk_to_says_so() {
 }
 
 #[test]
-fn started_again_on_a_work_going_on_the_engine_holds_everything_until_the_owner_lets_it_on() {
+fn started_again_on_a_work_going_on_the_engine_pauses_it_until_the_owner_lets_it_on() {
     let place = Place::new(SCRIPT);
     let engine = Engine::start(&place);
     engine.says(&[
@@ -207,27 +207,34 @@ fn started_again_on_a_work_going_on_the_engine_holds_everything_until_the_owner_
     drop(engine);
 
     let engine = Engine::start(&place);
-    let held = "The engine started with works going on and holds every work until the owner has looked: none begins \
-                a round but to answer a note, until `wf-agents resume --all`";
+    let held = "1 paused together by the engine as it started with works going on; none begins a round but to answer a \
+                note, until `wf-agents resume --all` or each is let on";
+    let waiting = "The engine started with works going on and paused them together until the owner has looked: 1 still \
+                   wait, and none begins a round but to answer a note, until `wf-agents resume --all` or each is let on. \
+                   For ";
     assert_eq!(
         plain(&engine.says(&["list"])),
         format!(
-            "{held}; 0 of 2 slots taken.\n#1 (project script) \"Greet the user\" at level 1, W1 on trial: waits at plan for the owner to \
+            "{held}; 0 of 2 slots taken.\nscript: 1 not ended (1 waiting for the owner).\n#1 (project script) \"Greet the user\" at level 1, W1 on trial: waits at plan for the owner to \
              answer call 2: its run reached its limit, 2 returns having been sent back\n"
         )
     );
     // `wait` says first, of what stands, that the engine waits for the owner.
     let said = engine.says(&["wait", "--for", "0"]);
     assert!(
-        (said.lines().nth(1)).is_some_and(|line| line.starts_with(&format!("{held}, for "))),
+        (said.lines().nth(1)).is_some_and(|line| line.starts_with(waiting)),
         "{said}"
     );
-    // The answer is taken, and the plan's next round waits for the owner to let everything on.
+    // The answer is taken, and the plan's next round waits for the owner to let the work on.
     engine.says(&["let-go", "1", "--call", "2"]);
     engine.until(&["list"], |line| {
-        plain_line(line).ends_with("held back at plan by the pause of everything")
+        plain_line(line).contains("paused at plan by the engine.")
     });
-    assert!(engine.says(&["resume", "--all"]).starts_with("Works go on; "));
+    assert!(
+        engine
+            .says(&["resume", "--all"])
+            .starts_with("Started 1 work.\nWorks go on; ")
+    );
     engine.until(&["list", "--all"], |line| plain_line(line).ends_with(": merged"));
 }
 
@@ -263,7 +270,7 @@ fn a_second_engine_on_a_data_directory_one_drives_does_not_start() {
     // The first goes on as it was.
     assert_eq!(
         plain(&engine.says(&["list"])),
-        "Works go on; 0 of 2 slots taken.\n#1 (project script) \"Greet the user\" at level 1, W1 on trial: paused at plan\n"
+        "Works go on; 0 of 2 slots taken.\nscript: 1 not ended (1 not started).\n#1 (project script) \"Greet the user\" at level 1, W1 on trial: not started, paused at plan\n"
     );
 }
 
@@ -509,4 +516,59 @@ fn the_version_the_program_says_is_its_own_and_there_is_no_version_command() {
         .output()
         .expect("the command runs");
     assert!(!other.status.success(), "a `version` command exists");
+}
+
+// The installation's sample, its Codex table taken in as the sample says (the first `#` of each of its lines taken
+// out, and each price written in place of `<dollars>`) and Codex named the program in use, reads under the
+// programs the binary registers, each level given the model and the context to compact at the sample gives it. The
+// reference is the sample's own word that its Codex table is there to be used, and `docs/installing.md`, which sends an
+// installation's settings to it. Fails where the sample's Codex numbers are outside what Codex takes, a model it names
+// is one Codex does not, or a model lacks the prices a program that reports no cost needs: an owner following the
+// sample would then have an engine that refuses to start, or where a line that says what a setting is reads as TOML
+// once its first `#` is taken out, as the sample's words say of every line. Microseconds.
+#[test]
+fn the_samples_codex_table_taken_in_reads_under_codex() {
+    let sample = include_str!("../../../carry/install.sample.toml");
+    let start = sample
+        .find("# [agents.programs.codex]\n")
+        .expect("the sample has a Codex table");
+    let end = start + sample[start..].find("\n\n").expect("the table ends");
+    let taken: Vec<String> = (sample[start..end].lines())
+        .map(|line| {
+            let uncommented = line
+                .strip_prefix('#')
+                .expect("every line of the table is commented out");
+            uncommented.replace("<dollars>", "1.25")
+        })
+        .collect();
+    let text = format!("{}{}{}", &sample[..start], taken.join("\n"), &sample[end..]).replacen(
+        "\nprogram = \"claude\"\n",
+        "\nprogram = \"codex\"\n",
+        1,
+    );
+    assert!(
+        text.contains("\nprogram = \"codex\"\n"),
+        "the sample names the program in use"
+    );
+    let programs = carry::Registry::new(
+        vec![std::sync::Arc::new(claude::Claude), std::sync::Arc::new(codex::Codex)],
+        claude::NAME,
+    )
+    .expect("two programs");
+    let settings = carry::Settings::read(&text, &programs).unwrap_or_else(|why| panic!("{why}"));
+    let codex = settings.program();
+    for (level, model, at) in [
+        ("1", "gpt-6-luna", 230_000),
+        ("2", "gpt-6.1-terra", 430_000),
+        ("3", "gpt-6.2-sol", 430_000),
+        ("4", "gpt-6.2-astra", 230_000),
+    ] {
+        assert_eq!(
+            codex.models.get(level).map(String::as_str),
+            Some(model),
+            "level {level}"
+        );
+        assert_eq!(settings.compact_at(level), Ok(at), "level {level}");
+        assert!(codex.prices.contains_key(model), "{model} is priced");
+    }
 }

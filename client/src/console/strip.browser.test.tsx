@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { pickAccent, PRESETS, tones } from '../accent';
 import { Strip } from '../works/marks';
+import { keyed } from '../testing';
 import type { CellNow, CellState, Summary } from '../works-api';
 import type { Shown } from './items';
 import { type DrawnStrip, SnapScene } from './snap';
@@ -40,11 +41,10 @@ const working = (id: number, cells: CellNow[]): Shown => ({
   fresh: 'none',
   areasNew: 0,
   followed: false,
-  begun: true,
   underWay: true,
   shadow: false,
   stands: null,
-  work: {
+  work: keyed({
     number: id,
     now: { kind: 'round', cell: 'c1', run: 1, round: 1, since: Date.now() },
     paused: null,
@@ -60,7 +60,7 @@ const working = (id: number, cells: CellNow[]): Shown => ({
     cellLevel: '2',
     held: null,
     lines: null,
-  },
+  }),
   children: [],
 });
 
@@ -97,7 +97,7 @@ describe("a card's strip", () => {
   function laidOut(cells: CellNow[]) {
     const root = createRoot(page);
     const now: Summary['now'] = { kind: 'round', cell: 'c1', run: 1, round: 1, since: 0 };
-    flushSync(() => root.render(<Strip work={{ now, cells, waits: [] }} />));
+    flushSync(() => root.render(<Strip work={keyed({ now, cells, waits: [] })} />));
     const strip = page.querySelector('.strip') as HTMLElement;
     const box = strip.getBoundingClientRect();
     const marks = [...strip.querySelectorAll('.state-mark')].map((m) => {
@@ -143,8 +143,7 @@ describe("a card's strip", () => {
     expect(drawn(light)).toEqual(laidOut(cells));
     // Only the marks of the cell running and of the cell with a call under way pulse.
     expect(light.marks.map((m) => m.pulses)).toEqual([false, true, true, false, false, false, false, false, false]);
-    // Under the number, the level the work's cell runs at, in the look of that level: the second in the text's colour
-    // (decision a-level-looks-as-the-level-it-runs-at).
+    // Under the number, the level the work's cell runs at, in the look of that level: the second in the text's colour.
     const text = getComputedStyle(document.documentElement).getPropertyValue('--text').trim();
     expect(light.level).toEqual({ text: 'L2', colour: text, strong: false });
     // A filled mark is not ringed in its own colour, which would show as a border on a dimmed card; a hollow one is.

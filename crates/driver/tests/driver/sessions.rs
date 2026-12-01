@@ -219,8 +219,8 @@ fn on(model: &str) -> RanOn {
     }
 }
 
-/// Opens the driver again on the store with this policy, and the owner lifts at once, at the time it opened, the pause
-/// of everything it made as it opened on the work going on: gives what both gave.
+/// Opens the driver again on the store with this policy, and the owner lets on at once, at the time it opened, the work
+/// it paused as it opened on the work going on: gives what both gave.
 fn reopened(s: &mut S, policy: Policy) -> Vec<Todo> {
     let now = Time(s.clock);
     let (mut driver, mut todos) = Driver::open(
@@ -232,11 +232,8 @@ fn reopened(s: &mut S, policy: Policy) -> Vec<Todo> {
         now,
     )
     .expect("the driver opens again");
-    if driver
-        .everything_paused()
-        .is_some_and(|paused| paused.by == Pauser::Engine)
-    {
-        todos.extend(driver.pause_everything(now, false).expect("the pause is lifted"));
+    if driver.paused_together().by_engine > 0 {
+        todos.extend(driver.start_all(now).expect("the works are let on"));
     }
     s.driver = driver;
     todos
@@ -246,7 +243,7 @@ fn reopened(s: &mut S, policy: Policy) -> Vec<Todo> {
 /// fresh, a token that comes back at five times, and a read at a tenth at the dearest.
 const SHAPE: driver::prices::Shape = driver::prices::Shape {
     written: 2.0,
-    output: 5.0,
+    output: Some(5.0),
     read_most: 0.1,
 };
 
@@ -376,7 +373,7 @@ impl S {
                 hindrance: None,
                 spent: Spent {
                     context_tokens: Some(500),
-                    ..Default::default()
+                    ..Spent::NOTHING
                 },
             },
         ];
@@ -472,16 +469,21 @@ impl S {
     /// The round under way ends: it hands in what its cell writes, or asks for a tool where `asks`, having ended with
     /// this context.
     fn ends(&mut self, context: u64, came: Came) {
-        let (run, _) = self.round();
-        // The round's one try began on the model, under the account, as its carrier says.
-        self.began();
         let spent = Spent {
             uncached_tokens: 10,
             context_tokens: Some(context),
             usd_micros: self.usd,
             compactions: self.compactions,
-            ..Default::default()
+            ..Spent::NOTHING
         };
+        self.ends_having(came, spent);
+    }
+
+    /// The round under way ends as `ends` says, having spent this.
+    fn ends_having(&mut self, came: Came, spent: Spent) {
+        let (run, _) = self.round();
+        // The round's one try began on the model, under the account, as its carrier says.
+        self.began();
         self.on(Event::Returned { run, came, spent });
     }
 
@@ -522,6 +524,27 @@ impl S {
             input: "request".to_string(),
         };
         self.ends(context, Came::asks(vec![ask]));
+    }
+
+    /// The round under way fails of this kind, having ended with this context.
+    fn fails(&mut self, failure: decide::run::Failure, context: u64) {
+        let (run, _) = self.round();
+        self.began();
+        let spent = Spent {
+            uncached_tokens: 10,
+            context_tokens: Some(context),
+            usd_micros: self.usd,
+            compactions: self.compactions,
+            ..Spent::NOTHING
+        };
+        self.on(Event::Failed {
+            run,
+            why: "the round failed".to_string(),
+            failure,
+            resets: None,
+            hindrance: None,
+            spent,
+        });
     }
 
     fn sessions(&self) -> Vec<(String, Why)> {
@@ -669,7 +692,7 @@ fn a_flagged_round_of_a_store_kept_before_sessions_were_recorded_has_its_line_be
     let spent = Spent {
         uncached_tokens: 10,
         context_tokens: Some(100),
-        ..Default::default()
+        ..Spent::NOTHING
     };
     s.on(Event::Failed {
         run: review,
@@ -722,7 +745,7 @@ fn a_round_under_way_as_a_store_kept_before_sessions_were_recorded_opens_goes_on
     let spent = Spent {
         uncached_tokens: 10,
         context_tokens: Some(100),
-        ..Default::default()
+        ..Spent::NOTHING
     };
     s.on(Event::Failed {
         run: review,
@@ -932,7 +955,7 @@ fn a_flagged_round_whose_line_began_a_new_session_as_it_took_main_in_is_tried_ag
     let spent = Spent {
         uncached_tokens: 10,
         context_tokens: Some(100),
-        ..Default::default()
+        ..Spent::NOTHING
     };
     s.on(Event::Failed {
         run: build,
@@ -980,9 +1003,8 @@ fn a_line_whose_session_began_with_what_a_new_one_would_begin_with_now_goes_on_i
 }
 
 // A line goes on in its session under another account: the session lives in the one directory of the agents' program,
-// and the service takes a session made under another account (decision
-// a-line-goes-on-in-its-session-under-another-account). Taken while a round waits, as the engine opens, and once the
-// line goes on, the account begins no session.
+// and the service takes a session made under another account. Taken while a round waits, as the engine opens, and once
+// the line goes on, the account begins no session.
 #[test]
 fn a_line_goes_on_in_its_session_after_another_account_is_taken() {
     let mut s = S::new();
@@ -1264,7 +1286,7 @@ fn a_model_the_service_does_not_have_pauses_every_work_whose_rounds_run_on_it() 
         failure: decide::run::Failure::NoModel,
         resets: None,
         hindrance: None,
-        spent: Spent::default(),
+        spent: Spent::NOTHING,
     });
     let paused = |work: WorkNumber| decide::paused(&s.driver.work(work).expect("the work").work.records);
     assert!(paused(s.work), "the round's own work is paused");
@@ -1296,7 +1318,7 @@ fn a_round_the_run_guard_stopped_is_tried_again_in_a_new_session_and_a_second_pa
             failure: decide::run::Failure::Guarded,
             resets: None,
             hindrance: None,
-            spent: Spent::default(),
+            spent: Spent::NOTHING,
         });
     };
     guarded(&mut s, build);
@@ -1397,8 +1419,8 @@ fn waiting(policy: Policy) -> (S, u64) {
     (s, at)
 }
 
-/// The driver is opened again on the store, with this policy, while the work goes on: it holds everything itself,
-/// until the owner has seen how things stand.
+/// The driver is opened again on the store, with this policy, while the work goes on: it pauses the work itself, until
+/// the owner has seen how things stand.
 fn opened_again(s: &mut S, policy: Policy) {
     let (driver, _) = Driver::open(
         Box::new(s.db.open()),
@@ -1411,10 +1433,8 @@ fn opened_again(s: &mut S, policy: Policy) {
     .expect("the driver opens again");
     s.driver = driver;
     assert!(
-        s.driver
-            .everything_paused()
-            .is_some_and(|paused| paused.by == Pauser::Engine),
-        "the engine holds everything as it opened"
+        s.driver.paused_together().by_engine > 0,
+        "the engine paused the work as it opened"
     );
 }
 
@@ -1445,7 +1465,7 @@ fn a_line_that_waits_has_its_session_pinged_before_the_cache_lets_it_go_as_often
     let read = Spent {
         cached_tokens: 100,
         context_tokens: Some(120),
-        ..Default::default()
+        ..Spent::NOTHING
     };
     s.driver.happened(Time(s.clock), s.work, pinged(read, None)).unwrap();
     assert_eq!(s.kept().pinged.len(), 1);
@@ -1457,6 +1477,22 @@ fn a_line_that_waits_has_its_session_pinged_before_the_cache_lets_it_go_as_often
     s.driver.happened(Time(s.clock), s.work, pinged(read, None)).unwrap();
     // Two pings were sent in the wait, as many as it is worth: the line's session is pinged no more.
     assert!(kept_warm(&s).is_empty(), "no more pings in this wait");
+}
+
+// A round whose program left no readable report of what it took may have called the model, so its session is kept warm
+// as one that called it; read as a round that never called the model, the session would lose its cache unpinged with
+// nobody told. Fails where a cost that is not known counts as no call.
+#[test]
+fn a_session_whose_last_round_has_a_cost_not_known_is_kept_warm_as_one_that_called_the_model() {
+    let mut s = S::warmed(warm("opus"));
+    s.hands_in(100, true);
+    let ask = Ask::Tool {
+        name: "read".to_string(),
+        input: "request".to_string(),
+    };
+    s.ends_having(Came::asks(vec![ask]), Spent::not_known());
+    let last = s.clock;
+    assert_eq!(woken(&s), last + 3_300_000, "55 minutes after the session's last call");
 }
 
 // How many pings a wait is worth is worked out from what the work's own calls on the session's model cost, as the
@@ -1475,7 +1511,7 @@ fn a_session_is_pinged_as_often_as_the_works_own_reports_of_its_model_make_worth
         cached_tokens: read,
         output_tokens: output,
         context_tokens: Some(1_000),
-        ..Spent::default()
+        ..Spent::NOTHING
     };
     s.hands_in(100, true);
     // The build's round reports what it cost, and waits on a tool's result.
@@ -1534,7 +1570,7 @@ fn a_ping_that_failed_is_tried_again_a_minute_after_and_none_past_the_caches_lif
     let at = woken(&s);
     s.driver.tick(Time(at), None, None).unwrap();
     s.clock = at + 1_000;
-    let failed = pinged(Spent::default(), Some("no network"));
+    let failed = pinged(Spent::NOTHING, Some("no network"));
     s.driver.happened(Time(s.clock), s.work, failed).unwrap();
     let kept = kept_warm(&s);
     assert_eq!(kept.len(), 1);
@@ -1569,7 +1605,7 @@ fn a_session_a_ping_compacted_counts_as_reopened() {
     s.clock = at + 1_000;
     let compacted = Spent {
         compactions: 1,
-        ..Default::default()
+        ..Spent::NOTHING
     };
     s.driver
         .happened(Time(s.clock), s.work, pinged(compacted, None))
@@ -1627,7 +1663,7 @@ fn a_wake_goes_through_no_works_sessions_again_while_nothing_changed() {
     s.clock = at + 1_000;
     let read = Spent {
         cached_tokens: 100,
-        ..Default::default()
+        ..Spent::NOTHING
     };
     s.driver.happened(Time(s.clock), s.work, pinged(read, None)).unwrap();
     let asked_then = asked.load(SeqCst);
@@ -1732,7 +1768,9 @@ fn a_round_that_went_on_in_its_session_within_the_caches_life_and_read_less_than
     assert_eq!(miss.written(), 900);
     assert!(!miss.expected(), "nothing before the messages differed");
     assert!(miss.fault(), "both rounds hold the program's report: a fault");
-    // After the cache's life, its next round writes the session again by design: no miss.
+    // After the cache's life, its next round writes the session again by design: no miss. The miss paused the work, which
+    // the owner lets on.
+    s.on(Event::Resumed);
     s.clock += 2 * 3_600_000;
     let call = s.kept().records.called.last().expect("the build's call").call;
     s.on(Event::Done {
@@ -1822,13 +1860,19 @@ fn measured_under(s: &mut S, read: u64, account: Option<&str>) {
 /// this of its first call and this of what the round spent, so that what the second round's miss is told by is the
 /// first call's alone.
 fn goes_on(first: &[(&str, &str)], then: &[(&str, &str)], read: u64, context: u64, compactions: u32) -> Vec<Miss> {
+    let s = goes_on_in(first, then, read, context, compactions);
+    s.driver.misses(s.work)
+}
+
+/// The driver as the second round has ended, as [`goes_on`] has it.
+fn goes_on_in(first: &[(&str, &str)], then: &[(&str, &str)], read: u64, context: u64, compactions: u32) -> S {
     let mut s = S::with(warm("opus"), None);
     measured_as(&mut s, 0, 2_000, first);
     s.hands_in(1_000, true);
     measured_as(&mut s, read, context, then);
     s.compactions = compactions;
     s.asks(1_000);
-    s.driver.misses(s.work)
+    s
 }
 
 // The shape of work 35 run 36: the program compacted the session before the round's first call, which went on in the
@@ -1904,11 +1948,293 @@ fn a_miss_where_the_call_before_holds_no_report_of_the_program_is_of_unknown_cau
     assert_eq!(misses[0].cause, Cause::Unknown);
 }
 
+/// Why the engine paused the work, where it did, as the work's records keep it.
+fn engine_pause(s: &S) -> Option<String> {
+    decide::pause(&s.kept().records)
+        .filter(|pause| pause.by == Pauser::Engine)
+        .and_then(|pause| pause.why.clone())
+}
+
+/// Why the engine paused the work each time it did for a reason of its own, in order: not the pause it writes in a batch
+/// as it opens on works going on.
+fn engine_pauses(s: &S) -> Vec<String> {
+    (s.kept().records.pauses.iter())
+        .filter(|pause| pause.paused && pause.by == Pauser::Engine && pause.batch.is_none())
+        .filter_map(|pause| pause.why.clone())
+        .collect()
+}
+
+/// Whether a round of the work is under way or to begin.
+fn a_round_is_pending(s: &S) -> bool {
+    (s.driver.pending().iter()).any(|todo| todo.work == s.work && matches!(todo.effect, Effect::Round { .. }))
+}
+
+/// The words the engine pauses a work with for a miss of the cache that read this of the tokens the session held: a
+/// fault of wf-agents, or of a cause the records do not say.
+fn miss_said(s: &S, fault: bool, read: u64, held: u64) -> String {
+    let words = &s.flow.waits.paused;
+    let text = if fault {
+        &words.cache_miss_fault
+    } else {
+        &words.cache_miss_unknown
+    };
+    let said = flow::agents::fill(text, &[("read", &read.to_string()), ("held", &held.to_string())]);
+    assert!(!said.contains('{'), "a place of the words was left unfilled: {said}");
+    said
+}
+
+// A round whose first call read under half of what its session held, within the cache's life, with nothing that comes
+// before the session's messages changed and both calls holding the program's report, is a fault of wf-agents: it wrote
+// the whole session into the cache again, and the work does not go on before the owner has seen it. The round's return
+// is taken as from any round, and the owner lets the work on as from any pause. Red before the change: nothing paused
+// the work, and the review's round began.
 #[test]
-fn a_session_is_pinged_while_the_engine_holds_everything_as_it_opened() {
+fn a_round_that_missed_the_cache_for_a_fault_of_wf_agents_pauses_its_work_as_it_ends() {
+    let mut s = S::with(warm("opus"), None);
+    measured(&mut s, 0, "a");
+    s.hands_in(1_000, true);
+    assert_eq!(engine_pause(&s), None, "the load missed nothing: it began its session");
+    let (build, _) = s.round();
+    measured(&mut s, 100, "a");
+    s.hands_in(1_000, true);
+    let said = miss_said(&s, true, 100, 1_000);
+    assert!(said.contains("100 tokens") && said.contains("1000 tokens"), "{said}");
+    assert_eq!(engine_pause(&s), Some(said));
+    let kept = s.kept();
+    assert!(
+        kept.records.finished.iter().any(|f| f.run == build),
+        "its return was taken"
+    );
+    assert!(kept.back.contains_key(&(build, 1)));
+    assert!(!a_round_is_pending(&s), "a round begins after the miss");
+    s.on(Event::Resumed);
+    assert_eq!(s.round().1, "review", "the work goes on once the owner lets it on");
+}
+
+// The same where the records do not say why the cache was missed: the call before holds none of the program's report.
+#[test]
+fn a_round_that_missed_the_cache_for_a_cause_the_records_do_not_say_pauses_its_work_as_it_ends() {
+    let model = [("model", "a"), REPORT[0], REPORT[1]];
+    let kept_earlier = [("model", "a"), ("effort", "high"), ("tools", "x")];
+    let mut s = S::with(warm("opus"), None);
+    measured_as(&mut s, 0, 2_000, &kept_earlier);
+    s.hands_in(1_000, true);
+    measured_as(&mut s, 400, 2_000, &model);
+    s.hands_in(1_000, true);
+    assert_eq!(engine_pause(&s), Some(miss_said(&s, false, 400, 1_000)));
+    assert!(!a_round_is_pending(&s));
+}
+
+// Each of these is no miss or one the program makes by design, and pauses nothing: what comes before the session's
+// messages changed (the model), a first call that read the session whole, a session the program compacted before the
+// first call. The control, which is a fault, pauses, so that no case passes for being unobserved.
+#[test]
+fn a_round_that_hit_the_cache_or_missed_it_by_the_programs_design_pauses_nothing() {
+    let a = [("model", "a"), REPORT[0], REPORT[1]];
+    let b = [("model", "b"), REPORT[0], REPORT[1]];
+    let control = goes_on_in(&a, &a, 100, 2_000, 0);
+    assert!(engine_pause(&control).is_some(), "the control, a fault, pauses");
+    let cases = [
+        ("the model changed", goes_on_in(&a, &b, 0, 2_000, 0)),
+        ("a hit", goes_on_in(&a, &a, 990, 2_000, 0)),
+        ("compacted before the first call", goes_on_in(&a, &a, 100, 500, 1)),
+    ];
+    for (name, s) in cases {
+        assert!(
+            !decide::paused(&s.kept().records),
+            "{name}: paused: {:?}",
+            engine_pause(&s)
+        );
+    }
+}
+
+// A round whose first call came after the cache's life wrote the session again by design, though the round began within
+// it, and a driver whose program keeps no cache has no miss: neither pauses its work.
+#[test]
+fn a_round_after_the_caches_life_and_a_program_that_keeps_no_cache_pause_nothing() {
+    let mut s = S::with(warm("opus"), None);
+    measured(&mut s, 0, "a");
+    s.hands_in(1_000, true);
+    measured(&mut s, 100, "a");
+    s.clock += 2 * 3_600_000;
+    s.asks(1_000);
+    assert!(!decide::paused(&s.kept().records), "a round after the cache's life");
+    let mut s = S::with(policy("opus"), None);
+    measured(&mut s, 0, "a");
+    s.hands_in(1_000, true);
+    measured(&mut s, 100, "a");
+    s.hands_in(1_000, true);
+    assert!(!decide::paused(&s.kept().records), "a program that keeps no cache");
+    assert_eq!(s.round().1, "review");
+}
+
+// A miss in the work's records pauses it only as its round ends: the owner let the work on, and neither the events that
+// follow, nor the call's result, nor the engine's opening again, pause it for what was already seen.
+#[test]
+fn a_miss_in_the_records_pauses_the_work_as_its_round_ends_and_never_again() {
+    let a = [("model", "a"), REPORT[0], REPORT[1]];
+    let mut s = goes_on_in(&a, &a, 100, 2_000, 0);
+    assert!(decide::paused(&s.kept().records), "the miss paused the work");
+    s.on(Event::Resumed);
+    let call = s.kept().records.called.last().expect("the build's call").call;
+    s.on(Event::Look);
+    s.on(pinged(Spent::NOTHING, None));
+    s.on(Event::Done {
+        call,
+        result: "the request".to_string(),
+    });
+    s.on(Event::Look);
+    s.on(pinged(Spent::NOTHING, None));
+    assert!(
+        !decide::paused(&s.kept().records),
+        "an event that is no round's end paused the work"
+    );
+    assert_eq!(engine_pauses(&s).len(), 1);
+    reopened(&mut s, warm("opus"));
+    assert!(!decide::paused(&s.kept().records), "opening again paused the work");
+    assert_eq!(engine_pauses(&s).len(), 1);
+}
+
+// A round that failed is judged as one that came back: what it missed it paid for. One that failed in passing, which no
+// failure pauses the work for, is paused for the miss alone, and one that did not miss is not paused.
+#[test]
+fn a_round_that_failed_in_passing_after_a_miss_pauses_its_work_for_the_miss() {
+    let mut s = S::with(warm("opus"), None);
+    measured(&mut s, 0, "a");
+    s.hands_in(1_000, true);
+    measured(&mut s, 100, "a");
+    s.fails(decide::run::Failure::Passing, 1_000);
+    assert_eq!(engine_pause(&s), Some(miss_said(&s, true, 100, 1_000)));
+    let mut s = S::with(warm("opus"), None);
+    measured(&mut s, 0, "a");
+    s.hands_in(1_000, true);
+    measured(&mut s, 990, "a");
+    s.fails(decide::run::Failure::Passing, 1_000);
+    assert!(
+        !decide::paused(&s.kept().records),
+        "a failure in passing that missed nothing"
+    );
+}
+
+// A round that failed for a cause the engine pauses the work for, and missed the cache, has one latest pause that says
+// both, the failure's sentence first and the miss's after it, joined by the words beside the flows.
+#[test]
+fn a_round_that_failed_for_a_pausing_cause_and_missed_the_cache_has_one_pause_that_says_both() {
+    let mut s = S::with(warm("opus"), None);
+    measured(&mut s, 0, "a");
+    s.hands_in(1_000, true);
+    measured(&mut s, 100, "a");
+    s.fails(decide::run::Failure::PromptTooLong, 1_000);
+    let pauses = engine_pauses(&s);
+    assert_eq!(pauses.len(), 2, "{pauses:?}");
+    assert!(
+        pauses[0].starts_with("Running the round again cannot help."),
+        "{pauses:?}"
+    );
+    let between = &s.flow.waits.paused.between;
+    assert_eq!(
+        pauses[1],
+        format!("{}{between}{}", pauses[0], miss_said(&s, true, 100, 1_000))
+    );
+    assert_eq!(engine_pause(&s), Some(pauses[1].clone()), "the latest pause says both");
+}
+
+// A round that took its work over its budget, which its carrier says before the round's end, and missed the cache has
+// one latest pause that says both, in the same words.
+#[test]
+fn a_round_that_took_its_work_over_budget_and_missed_the_cache_has_one_pause_that_says_both() {
+    let mut s = S::with(warm("opus"), None);
+    measured(&mut s, 0, "a");
+    s.hands_in(1_000, true);
+    measured(&mut s, 100, "a");
+    let spending = "It has spent $1.20, over its budget of $1.00.";
+    s.on(Event::Paused {
+        by: Pauser::Engine,
+        why: Some(spending.to_string()),
+        waits_for: Vec::new(),
+        batch: None,
+    });
+    s.hands_in(1_000, true);
+    let between = &s.flow.waits.paused.between;
+    let both = format!("{spending}{between}{}", miss_said(&s, true, 100, 1_000));
+    assert_eq!(engine_pause(&s), Some(both));
+}
+
+// The engine's pause of the works going on as it started, laid over a round under way, is no reason of that round's: the
+// miss's sentence stands alone. Fails where a pause in a batch is joined to it.
+#[test]
+fn the_engines_pause_in_a_batch_is_not_joined_to_the_miss_of_a_round_that_ended_under_it() {
+    let mut s = S::with(warm("opus"), None);
+    measured(&mut s, 0, "a");
+    s.hands_in(1_000, true);
+    measured(&mut s, 100, "a");
+    let batch = store::Storage::keep_pause_batch(&mut s.db.open(), Time(s.clock)).expect("a batch is kept");
+    s.on(Event::Paused {
+        by: Pauser::Engine,
+        why: Some("The engine paused every work.".to_string()),
+        waits_for: Vec::new(),
+        batch: Some(batch),
+    });
+    s.hands_in(1_000, true);
+    assert_eq!(engine_pause(&s), Some(miss_said(&s, true, 100, 1_000)));
+}
+
+// A pause of the engine that the owner has lifted is no reason of this round's: the miss's sentence stands alone.
+#[test]
+fn a_pause_of_the_engine_the_owner_lifted_is_not_joined_to_the_miss_of_a_later_round() {
+    let mut s = S::with(warm("opus"), None);
+    measured(&mut s, 0, "a");
+    s.hands_in(1_000, true);
+    s.on(Event::Paused {
+        by: Pauser::Engine,
+        why: Some("An earlier reason.".to_string()),
+        waits_for: Vec::new(),
+        batch: None,
+    });
+    s.on(Event::Resumed);
+    measured(&mut s, 100, "a");
+    s.hands_in(1_000, true);
+    assert_eq!(engine_pause(&s), Some(miss_said(&s, true, 100, 1_000)));
+}
+
+// The round of a work cancelled while it ran, whose run was abandoned, has come back after the work ended: a work that
+// ended takes no pause of the engine, and the round's end is taken all the same.
+#[test]
+fn a_miss_of_a_round_whose_work_was_cancelled_pauses_nothing() {
+    let mut s = S::with(warm("opus"), None);
+    measured(&mut s, 0, "a");
+    s.hands_in(1_000, true);
+    let (run, _) = s.round();
+    measured(&mut s, 100, "a");
+    s.began();
+    s.on(Event::Cancelled { why: None });
+    let spent = Spent {
+        context_tokens: Some(1_000),
+        ..Spent::NOTHING
+    };
+    s.on(Event::Returned {
+        run,
+        came: Came::hands_in(Vec::new()),
+        spent,
+    });
+    // The round did miss, for a cause that pauses a work that has not ended: only that the work ended keeps the pause.
+    let misses = s.driver.misses(s.work);
+    assert!(
+        matches!(misses.as_slice(), [miss] if miss.run == run && miss.fault()),
+        "{misses:?}"
+    );
+    assert!(engine_pauses(&s).is_empty(), "{:?}", engine_pauses(&s));
+    assert!(
+        s.kept().records.returned.iter().any(|r| r.run == run),
+        "the round's end was taken"
+    );
+}
+
+#[test]
+fn a_session_is_pinged_while_the_engine_holds_the_work_it_paused_as_it_opened() {
     let (mut s, at) = waiting(warm("opus"));
-    // The engine opens again on the work going on and holds everything until the owner has seen how things stand: the
-    // hold is on the work going on, and the session's cache is what the work has already paid for.
+    // The engine opens again on the work going on and pauses it until the owner has seen how things stand: the hold is
+    // on the work going on, and the session's cache is what the work has already paid for.
     opened_again(&mut s, warm("opus"));
     assert_eq!(
         s.driver.wake().map(|wake| wake.at.0),
@@ -2052,32 +2378,31 @@ fn a_round_of_another_line_begins_while_a_session_is_pinged() {
     let read = Spent {
         cached_tokens: 100,
         context_tokens: Some(120),
-        ..Default::default()
+        ..Spent::NOTHING
     };
     s.driver.happened(Time(s.clock), s.work, pinged(read, None)).unwrap();
     assert_eq!(s.round().1, "look");
 }
 
 #[test]
-fn a_session_is_pinged_while_the_owners_pause_holds_everything_or_the_work_alone() {
-    for everything in [true, false] {
+fn a_session_is_pinged_while_the_owners_pause_holds_the_work_in_a_batch_or_alone() {
+    for together in [true, false] {
         let (mut s, at) = waiting(warm("opus"));
-        if everything {
-            s.driver
-                .pause_everything(Time(s.clock), true)
-                .expect("everything is paused");
+        if together {
+            s.driver.pause_all(Time(s.clock)).expect("the works are paused");
         } else {
             s.on(Event::Paused {
                 by: Pauser::Owner,
                 why: None,
                 waits_for: Vec::new(),
+                batch: None,
             });
         }
         let todos = s.driver.tick(Time(at), None, None).unwrap();
         assert_eq!(
             pings(&s, &todos),
             [("engineer".to_string(), 0)],
-            "everything paused: {everything}"
+            "paused together: {together}"
         );
     }
 }
@@ -2106,12 +2431,99 @@ fn no_session_of_a_work_the_engine_paused_for_spending_more_than_it_may_is_pinge
         by: Pauser::Engine,
         why: Some("it spent $1.20 of the $1.00 a work may spend".to_string()),
         waits_for: Vec::new(),
+        batch: None,
     });
     let todos = s.driver.tick(Time(at), None, None).unwrap();
     assert!(pings(&s, &todos).is_empty(), "a ping of a work past its budget");
     assert!(s.driver.wake().is_none(), "nothing to wake for while it stands so");
     // Let on by the owner, who alone lets a work on, it is kept warm as any other.
     s.on(Event::Resumed);
+    let todos = s.driver.tick(Time(at), None, None).unwrap();
+    assert_eq!(pings(&s, &todos), [("engineer".to_string(), 0)]);
+}
+
+// A cost that is not known keeps no session from being pinged: the engine's pause of a work for a round whose cost is
+// not known is the owner's to let on, and the cache a session holds is paid for whatever a round cost. Fails where a
+// cost that is not known counts as being past the budget.
+#[test]
+fn a_session_of_a_work_the_engine_paused_is_pinged_where_a_round_of_it_has_a_cost_not_known() {
+    let budget = Some(BUDGET);
+    let mut s = S::warmed(warm_within("opus", budget));
+    s.usd = 300_000;
+    s.hands_in(100, true);
+    let ask = Ask::Tool {
+        name: "read".to_string(),
+        input: "request".to_string(),
+    };
+    s.ends_having(Came::asks(vec![ask]), Spent::not_known());
+    let at = kept_warm_on(&s, &warm_within("opus", budget))
+        .first()
+        .expect("a session kept warm")
+        .at
+        .0;
+    s.on(Event::Paused {
+        by: Pauser::Engine,
+        why: Some("a round of it failed".to_string()),
+        waits_for: Vec::new(),
+        batch: None,
+    });
+    let todos = s.driver.tick(Time(at), None, None).unwrap();
+    assert_eq!(
+        pings(&s, &todos),
+        [("engineer".to_string(), 0)],
+        "a work whose cost is not all known is kept warm as one whose cost is"
+    );
+}
+
+// A cost that is not known does not hide a total that is known to be past the bar: the work spent $1.20 of the $1.00 it
+// may, in rounds whose cost is read, and one more round of it has a cost that is not known; the engine's pause for the
+// budget still stops the pings. Fails where a cost not known makes the known total not count.
+#[test]
+fn no_session_of_a_work_past_its_budget_is_pinged_for_one_of_its_rounds_having_a_cost_not_known() {
+    let budget = Some(BUDGET);
+    let mut s = S::warmed(warm_within("opus", budget));
+    s.usd = 1_200_000;
+    s.hands_in(100, true);
+    let ask = Ask::Tool {
+        name: "read".to_string(),
+        input: "request".to_string(),
+    };
+    s.ends_having(Came::asks(vec![ask]), Spent::not_known());
+    let at = kept_warm_on(&s, &warm_within("opus", budget))
+        .first()
+        .expect("a session kept warm")
+        .at
+        .0;
+    s.on(Event::Paused {
+        by: Pauser::Engine,
+        why: Some("it spent $1.20 of the $1.00 a work may spend".to_string()),
+        waits_for: Vec::new(),
+        batch: None,
+    });
+    let todos = s.driver.tick(Time(at), None, None).unwrap();
+    assert!(
+        pings(&s, &todos).is_empty(),
+        "a ping of a work known to be past its budget"
+    );
+}
+
+// The engine's pause of the works going on as it started is no refusal to let the work spend more, though the work has
+// spent more than its budget while it went on: its session is kept warm. Fails where a pause in a batch is read as the
+// pause for the budget.
+#[test]
+fn a_session_of_a_work_the_engine_paused_in_a_batch_as_it_started_is_pinged_though_it_spent_past_its_budget() {
+    let budget = Some(BUDGET);
+    let mut s = S::warmed(warm_within("opus", budget));
+    s.usd = 600_000;
+    s.hands_in(100, true);
+    s.asks(100);
+    let at = kept_warm_on(&s, &warm_within("opus", budget))
+        .first()
+        .expect("a session kept warm")
+        .at
+        .0;
+    // The engine opens again on the work going on and pauses it in a batch, as it does at each start.
+    opened_again(&mut s, warm_within("opus", budget));
     let todos = s.driver.tick(Time(at), None, None).unwrap();
     assert_eq!(pings(&s, &todos), [("engineer".to_string(), 0)]);
 }
@@ -2134,6 +2546,7 @@ fn a_session_of_a_work_the_engine_paused_within_what_a_letting_on_allowed_is_pin
         by: Pauser::Engine,
         why: Some("it spent $1.20 of the $1.00 a work may spend".to_string()),
         waits_for: Vec::new(),
+        batch: None,
     });
     s.on(Event::Resumed);
     // Paused by the engine again, for a round of it that failed, it is under the $1.50 it may now spend: its session
@@ -2142,6 +2555,7 @@ fn a_session_of_a_work_the_engine_paused_within_what_a_letting_on_allowed_is_pin
         by: Pauser::Engine,
         why: Some("a round of it failed".to_string()),
         waits_for: Vec::new(),
+        batch: None,
     });
     let todos = s.driver.tick(Time(at), None, None).unwrap();
     assert_eq!(pings(&s, &todos), [("engineer".to_string(), 0)]);
@@ -2150,23 +2564,22 @@ fn a_session_of_a_work_the_engine_paused_within_what_a_letting_on_allowed_is_pin
 #[test]
 fn no_session_is_pinged_at_all_where_the_owner_switched_keeping_them_warm_off() {
     // Under each hold a waiting session is otherwise pinged under: none, the engine's as it opened, and the owner's
-    // over everything and over the work alone.
-    for hold in ["none", "the engine's as it opened", "everything", "the work"] {
+    // over every work and over the work alone.
+    for hold in ["none", "the engine's as it opened", "every work", "the work"] {
         let (mut s, at) = waiting(warm("opus"));
         s.driver
             .keep_warm(Time(s.clock), false)
             .expect("the owner switches it off");
         match hold {
             "the engine's as it opened" => opened_again(&mut s, warm("opus")),
-            "everything" => {
-                s.driver
-                    .pause_everything(Time(s.clock), true)
-                    .expect("everything is paused");
+            "every work" => {
+                s.driver.pause_all(Time(s.clock)).expect("the works are paused");
             }
             "the work" => s.on(Event::Paused {
                 by: Pauser::Owner,
                 why: None,
                 waits_for: Vec::new(),
+                batch: None,
             }),
             _ => {}
         }
@@ -2216,7 +2629,7 @@ fn the_wait_every_work_shares_stops_every_ping_until_a_check_finds_the_outside_w
         failure: decide::run::Failure::Offline,
         resets: None,
         hindrance: None,
-        spent: Spent::default(),
+        spent: Spent::NOTHING,
     };
     s.driver
         .happened(Time(s.clock), other, failed)
@@ -2242,6 +2655,7 @@ fn no_ping_of_a_line_the_work_passed_for_good_while_its_pause_holds_it_at_anothe
         by: Pauser::Owner,
         why: None,
         waits_for: Vec::new(),
+        batch: None,
     });
     s.hands_in(100, true);
     let shown = s.driver.view(s.work).expect("the work is shown").decision;
@@ -2273,7 +2687,7 @@ fn a_ping_that_compacted_the_session_while_the_work_rests_runs_no_cell() {
     s.clock = at + 1_000;
     let compacted = Spent {
         compactions: 1,
-        ..Default::default()
+        ..Spent::NOTHING
     };
     s.driver
         .happened(Time(s.clock), s.work, pinged(compacted, None))
@@ -2311,7 +2725,7 @@ fn a_round_due_while_its_lines_ping_is_under_way_begins_after_the_ping_and_what_
     s.clock += 1_000;
     let compacted = Spent {
         compactions: 1,
-        ..Default::default()
+        ..Spent::NOTHING
     };
     s.driver
         .happened(Time(s.clock), s.work, pinged(compacted, None))
@@ -2358,7 +2772,7 @@ fn read_the_session() -> Spent {
     Spent {
         cached_tokens: 100,
         context_tokens: Some(120),
-        ..Default::default()
+        ..Spent::NOTHING
     }
 }
 
@@ -2424,7 +2838,7 @@ fn a_ping_that_compacted_its_session_beside_a_round_of_another_line_leaves_that_
     let rounds = s.kept().records.rounds.len();
     let compacted = Spent {
         compactions: 1,
-        ..Default::default()
+        ..Spent::NOTHING
     };
     let todos = s
         .driver
@@ -2491,7 +2905,7 @@ fn a_stop_holds_neither_a_call_nor_a_ping() {
     assert!(!s.driver.may_end(), "a ping is under way");
     s.clock = at + 5_000;
     s.driver
-        .happened(Time(s.clock), s.work, pinged(Spent::default(), None))
+        .happened(Time(s.clock), s.work, pinged(Spent::NOTHING, None))
         .unwrap();
     assert!(s.driver.may_end(), "nothing is under way once the ping has ended");
 }

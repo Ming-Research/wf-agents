@@ -13,20 +13,22 @@ use hyper::{Method, Request, StatusCode, header};
 use hyper_util::rt::TokioIo;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use web::attention::{Asked as AskedAhead, Attention, Line, Mark, Of, Stuck};
+use web::attention::{Asked as AskedAhead, Attention, Line, Mark, Of, Stuck, Unremarked};
 use web::observations::{
     NewObservation, Observation, ObservationAdded, ObservationChangeAsked, ObservationChanges, ObservationsChanged,
     ObservationsPage, TagsPage,
 };
 use web::plan::{Candidates, Field, Graph, Hits, Node, PlanChange, PlanChanges, Row, Standing, Tags};
 use web::pulls::{OpenPull, Pulls};
-use web::system::{Figure, Going, LeftOf, Past, RedTest, Rest, System, UnderWay, WaitReason, WaitedFor};
+use web::system::{
+    Figure, Going, LeftOf, NightlyReason, NightlyRed, Past, RedTest, Rest, System, UnderWay, WaitReason, WaitedFor,
+};
 use web::talks::{NewTalkMessage, Side, TalkAdded, TalkPage, TalksPage};
 use web::works::{
     Act, Added, Against, Back, Call, CellState, ChangeAsked, Checked, Continues, Dependency, Engine, EngineAct,
     Failure, ForkAsked, ForkInstead, ForkPage, Found, ItemChanged, ItemChanges, ItemHistory, Items, ItemsChanged,
-    Limit, Maker, NewItem, NewWrite, Now, Outage, Pauser, Person, QuestionPage, Refusal, Region, Run, Said, SessionWhy,
-    Spent, SpokenTo, Step, Until, VersionPage, Waited, Warned, WorkPage, Writer,
+    Limit, Maker, NewItem, NewWrite, Now, Outage, Pauser, Person, ProjectsPage, QuestionPage, Refusal, Region, Run,
+    Said, SessionWhy, Spent, SpokenTo, State, Step, Until, VersionPage, Waited, Warned, WorkPage, Writer,
 };
 
 /// What a command asks of the engine.
@@ -34,11 +36,13 @@ pub enum Asked {
     Add(NewItem),
     /// The items a listing gives.
     List(Listing),
-    /// A work; or one part of it alone, from the entry at this place, the first being one.
+    /// A work; or one part of it alone, from the entry at this place, the first being one. Each free text of a work
+    /// is given up to [`SHOWN_TEXT`] characters, unless `whole`.
     Show {
         work: u64,
         part: Option<Part>,
         from: Option<usize>,
+        whole: bool,
     },
     /// How the system ran over this many days until now, at most this many of each kind of thing listed.
     System {
@@ -53,8 +57,10 @@ pub enum Asked {
         round: Option<usize>,
         question: String,
     },
-    /// The owner's pause of everything set, or lifted.
-    Everything(EngineAct),
+    /// Pause all: each work going on is paused, together, in one batch.
+    PauseAll,
+    /// Start all: each work that stands paused in a batch is let on.
+    StartAll,
     /// The engine stopped: once what is under way has ended, or, where `now`, at once, which cuts that off and is done
     /// only where `yes` confirms it, having said without it what it would cut off.
     Stop {
@@ -123,6 +129,8 @@ pub enum Asked {
         item: u64,
         from: Option<u64>,
         limit: usize,
+        /// Each message whole, however long.
+        whole: bool,
     },
     /// The architect says this in an item's talk, as having read up to this message.
     TalkSay {
@@ -177,6 +185,15 @@ pub fn ask(port: u16, asked: Asked) -> ExitCode {
                 Ok(warned(said, &added.warnings))
             }
             Asked::List(listing) => {
+                if let Some(project) = &listing.project {
+                    let named: ProjectsPage = send(address, Method::GET, "/api/v1/projects", None::<&()>).await?;
+                    if !named.names.contains(project) {
+                        return Err(format!(
+                            "There is no project {project}; the projects are: {}.",
+                            named.names.join(", ")
+                        ));
+                    }
+                }
                 let engine: Engine = send(address, Method::GET, "/api/v1/engine", None::<&()>).await?;
                 let items: Items = send(address, Method::GET, "/api/v1/items", None::<&()>).await?;
                 Ok(format!("{}\n{}", standing(&engine), list(&items, &listing, clock())))
@@ -189,8 +206,8 @@ pub fn ask(port: u16, asked: Asked) -> ExitCode {
                 let done: ItemsChanged = send(address, Method::POST, "/api/v1/items/changes", Some(&asked)).await?;
                 // A reopen says how to let the work on, and a dependency whether the item depended on is cancelled:
                 // each needs the items as they now are.
-                let looked = (changes.iter())
-                    .any(|c| matches!(c, ChangeAsked::Reopen { .. } | ChangeAsked::DependsOn { .. }));
+                let looked =
+                    (changes.iter()).any(|c| matches!(c, ChangeAsked::Reopen { .. } | ChangeAsked::DependsOn { .. }));
                 let works = match looked {
                     true => Some(send::<Items, ()>(address, Method::GET, "/api/v1/items", None).await?),
                     false => None,
@@ -261,10 +278,15 @@ pub fn ask(port: u16, asked: Asked) -> ExitCode {
                 let page: TalksPage = send(address, Method::GET, &path, None::<&()>).await?;
                 Ok(talks_said(&page, from, limit, project.as_deref(), clock()))
             }
-            Asked::Talk { item, from, limit } => {
+            Asked::Talk {
+                item,
+                from,
+                limit,
+                whole,
+            } => {
                 let page: TalkPage =
                     send(address, Method::GET, &format!("/api/v1/items/{item}/talk"), None::<&()>).await?;
-                Ok(talk_said(&page, from, limit))
+                Ok(talk_said(&page, from, limit, whole))
             }
             Asked::TalkSay { item, after, text } => {
                 let asked = NewTalkMessage {
@@ -272,8 +294,13 @@ pub fn ask(port: u16, asked: Asked) -> ExitCode {
                     after,
                     text,
                 };
-                let added: TalkAdded =
-                    send(address, Method::POST, &format!("/api/v1/items/{item}/talk"), Some(&asked)).await?;
+                let added: TalkAdded = send(
+                    address,
+                    Method::POST,
+                    &format!("/api/v1/items/{item}/talk"),
+                    Some(&asked),
+                )
+                .await?;
                 Ok(format!(
                     "Said as message {} in the talk of item {item}.",
                     added.n,
@@ -294,11 +321,8 @@ pub fn ask(port: u16, asked: Asked) -> ExitCode {
                     send(address, Method::POST, "/api/v1/observations/changes", Some(&asked)).await?;
                 Ok(observations_changed(&changes, &done.changed))
             }
-            Asked::Everything(act) => {
-                send::<(), _>(address, Method::POST, "/api/v1/engine/acts", Some(&act)).await?;
-                let engine: Engine = send(address, Method::GET, "/api/v1/engine", None::<&()>).await?;
-                Ok(standing(&engine))
-            }
+            Asked::PauseAll => together(address, true).await,
+            Asked::StartAll => together(address, false).await,
             Asked::Stop { now, yes } => {
                 // What is under way is read first: what a stop at once would cut off, and what one waits for.
                 let path = format!("/api/v1/system?weeks={}", clock());
@@ -310,16 +334,26 @@ pub fn ask(port: u16, asked: Asked) -> ExitCode {
                 if let Err(why) = send::<(), _>(address, Method::POST, "/api/v1/engine/acts", Some(&act)).await {
                     // An engine that ends on the stop may end before its answer is sent: one that no longer answers
                     // has stopped.
-                    if send::<Engine, ()>(address, Method::GET, "/api/v1/engine", None).await.is_ok() {
+                    if send::<Engine, ()>(address, Method::GET, "/api/v1/engine", None)
+                        .await
+                        .is_ok()
+                    {
                         return Err(why);
                     }
                 }
                 Ok(stop_said(&system, if now { Stopped::AtOnce } else { Stopped::Once }))
             }
-            Asked::Show { work, part, from } => {
+            Asked::Show {
+                work,
+                part,
+                from,
+                whole,
+            } => {
                 let page: WorkPage = send(address, Method::GET, &format!("/api/v1/works/{work}"), None::<&()>).await?;
                 Ok(match part {
+                    None if whole => show_as(&page, clock(), Fit::Whole),
                     None => show(&page, clock()),
+                    // default: `from` is optional on the command line and the first row is where none is given.
                     Some(part) => show_part(&page, part, from.unwrap_or(1)),
                 })
             }
@@ -342,33 +376,23 @@ pub fn ask(port: u16, asked: Asked) -> ExitCode {
                 Ok(forked_said(&page))
             }
             Asked::Act(work, act) => {
-                let resumed = act == Act::Resume {};
                 let path = format!("/api/v1/works/{work}/acts");
                 // Words said answer with the cell the engine gave them to; every other act with nothing.
                 let said: Option<Said> = send(address, Method::POST, &path, Some(&act)).await?;
-                let done = done(work, &act, said.as_ref());
-                if !resumed {
-                    return Ok(done);
-                }
-                // A work let on that the pause of everything holds back is said to be held, not to go on.
-                let page: WorkPage = send(address, Method::GET, &format!("/api/v1/works/{work}"), None::<&()>).await?;
-                Ok(match page.summary.now {
-                    Now::Everything { .. } => {
-                        let work = work_number(work);
-                        format!("Work {work} is let on, and held back by the pause of everything until `wf-agents resume --all`.")
-                    }
-                    _ => done,
-                })
+                Ok(done(work, &act, said.as_ref()))
             }
             Asked::Clear { work, upto } => {
                 let page = format!("/api/v1/works/{work}");
                 let before: WorkPage = send(address, Method::GET, &page, None::<&()>).await?;
+                // default: `upto` is optional on the command line and defaults to what the work has seen.
                 let upto = upto.unwrap_or(before.summary.seen);
                 let path = format!("/api/v1/works/{work}/acts");
                 send::<(), _>(address, Method::POST, &path, Some(&Act::Clear { upto })).await?;
                 let (areas, work) = (before.summary.news.len(), work_number(work));
                 let (word, verb) = if areas == 1 { ("area", "was") } else { ("areas", "were") };
-                Ok(format!("Cleared what was new in work {work} up to place {upto}: {areas} {word} {verb} new."))
+                Ok(format!(
+                    "Cleared what was new in work {work} up to place {upto}: {areas} {word} {verb} new."
+                ))
             }
             Asked::Cancel(work, why) => {
                 let page = format!("/api/v1/works/{work}");
@@ -380,18 +404,15 @@ pub fn ask(port: u16, asked: Asked) -> ExitCode {
                     // A cancel answers with nothing, or with what it says of each item it left with more open
                     // children than the warning.
                     let answer: Option<Warned> = send(address, Method::POST, &path, Some(&act)).await?;
+                    // default: an answer with no warnings is no warnings.
                     warnings = answer.map(|warned| warned.warnings).unwrap_or_default();
                 }
                 let after: WorkPage = send(address, Method::GET, &page, None::<&()>).await?;
-                let raw = work;
                 let work = work_number(work);
                 match after.summary.now {
                     Now::Cancelled { .. } => Ok(warned(format!("Work {work} is cancelled."), &warnings)),
                     Now::Merged { .. } => Err(format!("Work {work} is not cancelled: it has merged.")),
-                    now => Err(format!(
-                        "Work {work} is not cancelled: it {}",
-                        sentence(&self::now(&now, raw))
-                    )),
+                    now => Err(not_cancelled(after.summary.number, &now)),
                 }
             }
             Asked::Wait { since, longest } => {
@@ -399,6 +420,8 @@ pub fn ask(port: u16, asked: Asked) -> ExitCode {
                 let mut since = (since.as_deref().map(Mark::read).transpose())
                     .map_err(|unreadable| format!("{}.", unreadable.0))?;
                 loop {
+                    // default: `longest` is optional on the command line and defaults to the time the engine holds a
+                    // look.
                     let mut path = format!("/api/v1/attention?wait={}", longest.unwrap_or(HOLD));
                     if let Some(mark) = &since {
                         path.push_str(&format!("&since={mark}"));
@@ -544,6 +567,8 @@ pub fn changes(given: &[String]) -> Result<Vec<ChangeAsked>, String> {
             (value
                 .as_deref()
                 .map(|v| v.trim().trim_start_matches('#').parse::<u64>()))
+            // default: a text that is no number is refused below as a missing one is: `usage` says what the change
+            // needs after the `=`.
             .and_then(Result::ok)
             .ok_or_else(|| usage(change, "it needs an item's number after ="))
         };
@@ -589,6 +614,8 @@ pub fn changes(given: &[String]) -> Result<Vec<ChangeAsked>, String> {
                 item,
                 continues: Some(Continues::Pull {
                     number: (value.as_deref().map(|v| v.trim().parse::<u64>()))
+                        // default: a text that is no number is refused below as a missing one is: `usage` says what the
+                        // change needs after the `=`.
                         .and_then(Result::ok)
                         .ok_or_else(|| usage(change, "it needs a pull request's number after ="))?,
                 }),
@@ -604,6 +631,8 @@ pub fn changes(given: &[String]) -> Result<Vec<ChangeAsked>, String> {
             "merged-outside" => ChangeAsked::MergedOutside {
                 item,
                 pull: (value.as_deref().map(|v| v.trim().parse::<u64>()))
+                    // default: a text that is no number is refused below as a missing one is: `usage` says what the
+                    // change needs after the `=`.
                     .and_then(Result::ok)
                     .ok_or_else(|| usage(change, "it needs the number of the pull request that merged it after ="))?,
             },
@@ -677,6 +706,8 @@ async fn send<T: DeserializeOwned, B: Serialize>(
     if !status.is_success() {
         return Err(match serde_json::from_slice::<Refusal>(&body) {
             Ok(refusal) => refusal.error,
+            // default: where the refusal's body cannot be read, `Err(_)` still returns an error that says the status
+            // the engine answered, and an answer of 204 read as null is what `()` reads from.
             Err(_) => format!("The engine answered {status}."),
         });
     }
@@ -690,10 +721,13 @@ async fn send<T: DeserializeOwned, B: Serialize>(
 }
 
 /// A question as it stands, in lines: its name, cell and version, by its number, the first line of what it asks, its
-/// options and the owner's answer; of one withdrawn, why.
-fn question(q: &QuestionPage) -> Vec<String> {
+/// options, the owner's answer and the architect's remark, whole or its first line alone; of one withdrawn, why.
+fn question(q: &QuestionPage, whole: bool) -> Vec<String> {
     let by = if q.engine { ", asked by the engine" } else { "" };
     let waits = if q.waits { ", waits" } else { "" };
+    // default: a question with no version is said as "none" and, unanswered, as having no version to answer by, an
+    // answer's optional reason is left out, and the empty first line is only of a blank ask since `ask` is none only
+    // for a withdrawn question, which returns earlier.
     let version = q.version.map_or_else(|| "none".to_string(), |n| n.to_string());
     let head = format!("  {} (of {}, version {version}{by}{waits})", q.name, q.cell);
     if let Some(why) = &q.withdrawn {
@@ -703,6 +737,9 @@ fn question(q: &QuestionPage) -> Vec<String> {
         .ask
         .as_deref()
         .and_then(|ask| ask.lines().find(|l| !l.trim().is_empty()));
+    // default: a question with no version is said as "none" and, unanswered, as having no version to answer by, an
+    // answer's optional reason is left out, and the empty first line is only of a blank ask since `ask` is none only
+    // for a withdrawn question, which returns earlier.
     let mut lines = vec![format!("{head}: {}", first.unwrap_or_default())];
     for (i, way) in q.options.iter().enumerate() {
         let n = i as u64 + 1;
@@ -711,6 +748,9 @@ fn question(q: &QuestionPage) -> Vec<String> {
     }
     lines.push(match &q.answer {
         Some(a) => {
+            // default: a question with no version is said as "none" and, unanswered, as having no version to answer by,
+            // an answer's optional reason is left out, and the empty first line is only of a blank ask since `ask` is
+            // none only for a withdrawn question, which returns earlier.
             let why = a.why.as_deref().map_or_else(String::new, |why| format!(": \"{why}\""));
             format!("    answered {}{why}", a.option)
         }
@@ -719,6 +759,35 @@ fn question(q: &QuestionPage) -> Vec<String> {
             None => "    unanswered, and no version of its cell's questions names it to answer by".to_string(),
         },
     });
+    lines.extend(remark(q, whole));
+    lines
+}
+
+/// The architect's remark on a question, in lines: when it was written, that it is on what was asked before where the
+/// question was asked anew since, and what it says, whole or its first line alone, then saying how to see the rest; and
+/// of a question that stands unanswered, where its latest version has none yet, how to write one.
+fn remark(q: &QuestionPage, whole: bool) -> Vec<String> {
+    let mut lines = Vec::new();
+    if let Some(remark) = &q.remark {
+        let before = if q.remarked() { "" } else { " on what was asked before" };
+        let head = format!("    remark{before}, {}:", utc(remark.at));
+        let text = remark.text.trim();
+        let first = first_line(text);
+        match (whole, first == text) {
+            (true, false) => {
+                lines.push(head);
+                lines.extend(text.lines().map(|line| format!("      {line}")));
+            }
+            (false, false) => lines.push(format!("{head} {first} (cut: wf-agents show <work> questions)")),
+            (_, true) => lines.push(format!("{head} {first}")),
+        }
+    }
+    if let (true, false, Some(version)) = (open(q), q.remarked(), q.version) {
+        lines.push(format!(
+            "    no remark on it yet: wf-agents remark <work> {} {version} --text TEXT",
+            q.name
+        ));
+    }
     lines
 }
 
@@ -733,6 +802,15 @@ fn warned(said: String, warnings: &[String]) -> String {
 /// A work's number as the engine writes it in words, everywhere: `W5`.
 fn work_number(number: u64) -> String {
     store::WorkNumber(number).to_string()
+}
+
+/// What a cancel that left the work as it was says of what it does now, each free text of it as a line of `list` gives it.
+fn not_cancelled(number: u64, now: &Now) -> String {
+    let work = work_number(number);
+    format!(
+        "Work {work} is not cancelled: it {}",
+        sentence(&self::now(now, Fit::Excerpt(number)))
+    )
 }
 
 /// An item's number as the engine writes it in words, everywhere: `#5`.
@@ -758,10 +836,15 @@ fn done(work: u64, act: &Act, said: Option<&Said>) -> String {
             option,
             ..
         } => format!("Version {version} of the question {question} of work {work} is answered with option {option}."),
+        Act::Remark { question, version, .. } => {
+            format!("The remark on version {version} of the question {question} of work {work} is kept.")
+        }
         Act::Follow { .. } => format!("The item of work {work} is followed."),
         Act::Unfollow { .. } => format!("The item of work {work} is not followed any more."),
         Act::Clear { upto } => format!("What was new in work {work} is cleared up to place {upto}."),
         Act::Say { to, .. } => {
+            // default: `said.map_or("the cell the engine chose", ..)` names no cell instead of a wrong one where the
+            // engine's answer to the words said lacks the cell.
             let cell = said.map_or("the cell the engine chose", |s| s.reached.as_str());
             match to {
                 SpokenTo::Line { line } => format!("Said to {cell} of work {work}, where the line {line} stands."),
@@ -802,6 +885,7 @@ fn stop_said(system: &System, stopped: Stopped) -> String {
         else {
             continue;
         };
+        // default: a round with no estimate is taken as longer than any of its history, as `rest_of_rounds` documents.
         let rest = rest.unwrap_or(Rest::Longer {});
         let to_come = match rest {
             Rest::Expected { ms } => format!("about {} more", duration(ms)),
@@ -849,7 +933,46 @@ fn stop_said(system: &System, stopped: Stopped) -> String {
     std::iter::once(head).chain(listed).collect::<Vec<_>>().join("\n")
 }
 
-/// The engine as a whole, in a line: whether it is stopping, whether everything is paused and by whom, and its slots.
+/// Presses Pause all, or Start all, and says what it did.
+async fn together(address: SocketAddr, pausing: bool) -> Result<String, String> {
+    let before: Engine = send(address, Method::GET, "/api/v1/engine", None::<&()>).await?;
+    let act = if pausing {
+        EngineAct::Pause {}
+    } else {
+        EngineAct::Resume {}
+    };
+    send::<(), _>(address, Method::POST, "/api/v1/engine/acts", Some(&act)).await?;
+    let after: Engine = send(address, Method::GET, "/api/v1/engine", None::<&()>).await?;
+    Ok(pressed(pausing, &before, &after))
+}
+
+/// What Pause all or Start all did, from the engine before and after it: how many works it paused or let on, and where it
+/// moved none, that none was going on or none stood paused together, said alone; else the engine as it stands.
+fn pressed(pausing: bool, before: &Engine, after: &Engine) -> String {
+    let together = |engine: &Engine| engine.paused_together.by_owner + engine.paused_together.by_engine;
+    let (moved, none) = match pausing {
+        true => (
+            together(after).saturating_sub(together(before)),
+            "No work was going on, so none was paused.",
+        ),
+        false => (
+            together(before).saturating_sub(together(after)),
+            "No work stood paused together, so none was started.",
+        ),
+    };
+    if moved == 0 {
+        return none.to_string();
+    }
+    let works = if moved == 1 { "work" } else { "works" };
+    let said = match pausing {
+        true => format!("Paused {moved} {works} together."),
+        false => format!("Started {moved} {works}."),
+    };
+    format!("{said}\n{}", standing(after))
+}
+
+/// The engine as a whole, in a line: whether it is stopping, how many works are paused together and by whom, and its
+/// slots.
 fn standing(engine: &Engine) -> String {
     if let Some(stop) = engine.stopping {
         let how = if stop.at_once {
@@ -862,19 +985,32 @@ fn standing(engine: &Engine) -> String {
             engine.taken, engine.slots
         );
     }
-    let paused = match engine.paused.map(|paused| paused.by) {
-        Some(Pauser::Owner) => {
-            "Every work is paused: none begins a round but to answer a note, until `wf-agents resume --all`"
+    let held = &engine.paused_together;
+    let paused = match (held.by_owner, held.by_engine) {
+        (0, 0) => "Works go on".to_string(),
+        (owner, 0) => {
+            format!("{owner} paused together by you; each is let on by `wf-agents resume --all` or by itself")
         }
-        Some(Pauser::Engine) => STARTED_HELD,
-        None => "Works go on",
+        (owner, engine) => format!(
+            "{engine} paused together by the engine as it started with works going on{}; none begins a round but to \
+             answer a note, until `wf-agents resume --all` or each is let on",
+            if owner > 0 {
+                format!(", and {owner} by you")
+            } else {
+                String::new()
+            }
+        ),
     };
     format!("{paused}; {} of {} slots taken.", engine.taken, engine.slots)
 }
 
-/// What the engine's own pause of everything, as it started with works going on, is, in words.
-const STARTED_HELD: &str = "The engine started with works going on and holds every work until the owner has looked: \
-                            none begins a round but to answer a note, until `wf-agents resume --all`";
+/// What the engine's own pause of the works going on, as it started, is, in words, with how many it still holds.
+fn started_held(works: u64) -> String {
+    format!(
+        "The engine started with works going on and paused them together until the owner has looked: {works} still wait, \
+         and none begins a round but to answer a note, until `wf-agents resume --all` or each is let on"
+    )
+}
 
 /// The most items `list` gives in one answer, the most pull requests `pulls` gives in one, and the most entries of a part
 /// of a work `show` gives alone.
@@ -924,6 +1060,7 @@ fn talks_said(page: &TalksPage, from: Option<usize>, limit: usize, project: Opti
             None => "No item that the owner follows has a talk.".to_string(),
         };
     }
+    // default: `from` is optional on the command line and the first row is where none is given.
     let first = from.unwrap_or(1).max(1);
     let rows: Vec<&web::talks::TalkRow> = page.talks.iter().skip(first - 1).take(limit).collect();
     if rows.is_empty() {
@@ -934,6 +1071,7 @@ fn talks_said(page: &TalksPage, from: Option<usize>, limit: usize, project: Opti
         let project = row
             .project
             .as_deref()
+            // default: an item with no project is left out of the line.
             .map_or(String::new(), |project| format!(" of {project}"));
         let mut state = Vec::new();
         if let Some(owner) = &row.owner {
@@ -979,14 +1117,19 @@ fn talks_said(page: &TalksPage, from: Option<usize>, limit: usize, project: Opti
     lines.join("\n")
 }
 
+/// The most characters of a message of a talk that `talk` gives, unless it is asked for whole.
+const TALK_MESSAGE: usize = 2_000;
+
 /// An item's talk: its messages from the one named on, or its latest `limit`, each with its number, who said it, when,
-/// how far its speaker had read and whether it is answered, then its whole text indented; and what is left out, with the
-/// command that gives it.
-fn talk_said(page: &TalkPage, from: Option<u64>, limit: usize) -> String {
+/// how far its speaker had read and whether it is answered, then its text indented, at most [`TALK_MESSAGE`]
+/// characters of it unless `whole`, with where the whole is where some is left out; and what is left out of the talk,
+/// with the command that gives it.
+fn talk_said(page: &TalkPage, from: Option<u64>, limit: usize, whole: bool) -> String {
     let item = item_number(page.item);
     let project = page
         .project
         .as_deref()
+        // default: an item with no project is left out of the line.
         .map_or(String::new(), |project| format!(" of {project}"));
     let head = format!("Item {item} \"{}\"{project}:", cut_title(&page.title));
     let Some(latest) = page.messages.last().map(|m| m.n) else {
@@ -997,6 +1140,7 @@ fn talk_said(page: &TalkPage, from: Option<u64>, limit: usize) -> String {
             .messages
             .iter()
             .position(|m| m.n >= from)
+            // default: a `from` past the last message gives an empty list, which is said.
             .unwrap_or(page.messages.len()),
         None => page.messages.len().saturating_sub(limit),
     };
@@ -1016,6 +1160,7 @@ fn talk_said(page: &TalkPage, from: Option<u64>, limit: usize) -> String {
     } else if shown.is_empty() {
         lines.push(format!(
             "No message is numbered {} or more; the latest is {latest}.",
+            // default: this is said only where a `from` was given, as with none every message is kept.
             from.unwrap_or(0)
         ));
     }
@@ -1028,7 +1173,18 @@ fn talk_said(page: &TalkPage, from: Option<u64>, limit: usize) -> String {
             utc(message.at),
             message.after
         ));
-        lines.extend(message.text.trim().lines().map(|line| format!("  {line}")));
+        let text = message.text.trim();
+        let length = text.chars().count();
+        if whole || length <= TALK_MESSAGE {
+            lines.extend(text.lines().map(|line| format!("  {line}")));
+        } else {
+            let kept: String = text.chars().take(TALK_MESSAGE).collect();
+            lines.extend(kept.lines().map(|line| format!("  {line}")));
+            lines.push(format!(
+                "  … (cut: {TALK_MESSAGE} of {length} characters; the whole message: `wf-agents talk {} --from {} --limit 1 --whole`)",
+                page.item, message.n
+            ));
+        }
     }
     let after = start + shown.len();
     if let Some(next) = page.messages.get(after) {
@@ -1109,6 +1265,8 @@ pub fn observation_changes(given: &[String]) -> Result<Vec<ObservationChangeAske
                 let item = (value
                     .as_deref()
                     .map(|v| v.trim().trim_start_matches('#').parse::<u64>()))
+                // default: a text that is no number is refused below as a missing one is: `usage` says what the change
+                // needs after the `=`.
                 .and_then(Result::ok)
                 .ok_or_else(|| usage(change, "it needs an item's number after ="))?;
                 ObservationChangeAsked::TakenIn { observation, item }
@@ -1159,37 +1317,112 @@ fn observations_changed(changes: &[ObservationChangeAsked], done: &[bool]) -> St
     lines.join("\n")
 }
 
-/// Which items a list gives: those carrying the tag alone, where one is given; from the item given; and those that
-/// ended, merged or cancelled, only where `all`. Where `followed`, those the owner follows alone, those that ended
-/// among them.
+/// Which items a list gives: those carrying the tag alone, where one is given; those of the project alone, where one
+/// is given; from the item given; and those that ended, merged or cancelled, only where `all`. Where `followed`, those
+/// the owner follows alone, those that ended among them.
 #[derive(Clone, Debug, Default)]
 pub struct Listing {
     pub tag: Option<String>,
+    pub project: Option<String>,
     pub from: Option<u64>,
     pub all: bool,
     pub followed: bool,
 }
 
+/// A state, in the command line's words: its reader is whoever plans the work, so what waits on the owner is said as
+/// waiting for the owner, not as the page says it to the owner.
+fn state_words(state: State) -> &'static str {
+    match state {
+        State::Owner => "waiting for the owner",
+        State::Running => "running",
+        State::Calling => "waiting for calls",
+        State::Items => "waiting for items",
+        State::Waiting => "waiting",
+        State::Paused => "paused",
+        State::NotStarted => "not started",
+        State::Halted => "halted",
+        State::Broken => "broken",
+        State::Merged => "merged",
+        State::Cancelled => "cancelled",
+    }
+}
+
+/// How many items are in each state, a line for each project, by its name, none where it names none, the projects in
+/// the order of their names: its items that have not ended and in which states they are, in the order of
+/// [`State::place`], and, where `ended`, how many have merged and been cancelled. Every state an item is in is counted:
+/// what the states say adds up to the count of the items that have not ended.
+fn counts_said(items: &[&web::works::Item], ended: bool) -> Vec<String> {
+    type Counts = std::collections::BTreeMap<usize, (State, usize)>;
+    let mut projects: std::collections::BTreeMap<Option<&str>, Counts> = std::collections::BTreeMap::new();
+    for item in items {
+        let state = item.work.state;
+        projects
+            .entry(item.project.as_deref())
+            .or_default()
+            .entry(state.place())
+            .or_insert((state, 0))
+            .1 += 1;
+    }
+    let over = |state: State| matches!(state, State::Merged | State::Cancelled);
+    let said = |counts: &Counts, wanted: bool| -> Vec<String> {
+        (counts.values())
+            .filter(|(state, _)| over(*state) == wanted)
+            .map(|(state, n)| format!("{n} {}", state_words(*state)))
+            .collect()
+    };
+    projects
+        .into_iter()
+        .map(|(project, counts)| {
+            let open: usize = (counts.values())
+                .filter(|(state, _)| !over(*state))
+                .map(|(_, n)| n)
+                .sum();
+            // default: an item of no project is counted under `no project`, in words.
+            let mut line = format!("{}: {open} not ended", project.unwrap_or("no project"));
+            let kinds = said(&counts, false);
+            if !kinds.is_empty() {
+                line.push_str(&format!(" ({})", kinds.join(", ")));
+            }
+            let done = if ended { said(&counts, true) } else { Vec::new() };
+            if !done.is_empty() {
+                line.push_str(&format!("; {}", done.join(", ")));
+            }
+            line.push('.');
+            line
+        })
+        .collect()
+}
+
 /// Every item a list gives, a line each, with what its work does now and when something last happened to it, at most
-/// [`LISTED`]: how many more there are, and how to see them, is said, and how many ended are left out. `now` is the
-/// time the list is made, to say how long ago that was.
+/// [`LISTED`]: how many more there are, and how to see them, is said, and how many ended are left out. Before them,
+/// how many items of each project are in each state, of every item the project, tag and followed choices give, whatever
+/// `from` and the most listed leave out. `now` is the time the list is made, to say how long ago that was.
 fn list(items: &Items, listing: &Listing, now: u64) -> String {
     if items.items.is_empty() {
         return "No items.".to_string();
     }
     let (tag, from) = (listing.tag.as_deref(), listing.from);
+    // The items the owner follows are all given, those that ended too: ending does not stop the owner following one.
+    let all = listing.all || listing.followed;
+    let chosen_of: Vec<_> = (items.items.iter())
+        .filter(|item| tag.is_none_or(|tag| item.tags.iter().any(|t| t == tag)))
+        .filter(|item| {
+            listing
+                .project
+                .as_deref()
+                .is_none_or(|p| item.project.as_deref() == Some(p))
+        })
+        .filter(|item| !listing.followed || item.work.followed)
+        .collect();
     let mut lines: Vec<String> = (items.outage.iter())
         .filter(|o| o.holds)
         .map(|o| shared_wait(o, None, None))
         .collect();
+    lines.extend(counts_said(&chosen_of, all));
     let ended = |item: &&web::works::Item| matches!(item.work.now, Now::Merged { .. } | Now::Cancelled { .. });
-    let asked: Vec<_> = (items.items.iter())
-        .filter(|item| tag.is_none_or(|tag| item.tags.iter().any(|t| t == tag)))
+    let asked: Vec<_> = (chosen_of.iter().copied())
         .filter(|item| from.is_none_or(|from| item.number >= from))
-        .filter(|item| !listing.followed || item.work.followed)
         .collect();
-    // The items the owner follows are all given, those that ended too: ending does not stop the owner following one.
-    let all = listing.all || listing.followed;
     let chosen: Vec<_> = asked.iter().copied().filter(|item| all || !ended(item)).collect();
     let hidden = asked.len() - chosen.len();
     if chosen.is_empty() {
@@ -1198,9 +1431,11 @@ fn list(items: &Items, listing: &Listing, now: u64) -> String {
             (false, true) => "",
             (false, false) => " that has not ended",
         };
+        // default: a list asked for no project says nothing of one.
+        let of = (listing.project.as_deref()).map_or_else(String::new, |project| format!(" of the project {project}"));
         lines.push(match tag {
-            Some(tag) => format!("No item{open} carries the tag {tag}{}.", from_words(from)),
-            None => format!("No item{open}{}.", from_words(from)),
+            Some(tag) => format!("No item{open}{of} carries the tag {tag}{}.", from_words(from)),
+            None => format!("No item{open}{of}{}.", from_words(from)),
         });
     }
     for item in chosen.iter().take(LISTED) {
@@ -1232,11 +1467,17 @@ fn list(items: &Items, listing: &Listing, now: u64) -> String {
             } else {
                 String::new()
             },
-            self::now(&work.now, work.number),
+            self::now(&work.now, Fit::Excerpt(work.number)),
             last_said(work.last, now)
         ));
     }
+    // default: `tag.map_or_else(String::new, ..)` and `from.map_or_else(String::new, ..)` write the `--tag` and
+    // `--from` of the follow-up command only where the filters were given.
     let tag = tag.map_or_else(String::new, |tag| format!(" --tag {tag}"));
+    let tag = match &listing.project {
+        Some(project) => format!(" --project {project}{tag}"),
+        None => tag,
+    };
     let all = if listing.all { " --all" } else { "" };
     let all = if listing.followed {
         format!("{all} --followed")
@@ -1256,6 +1497,8 @@ fn list(items: &Items, listing: &Listing, now: u64) -> String {
         } else {
             "items that ended, merged or cancelled"
         };
+        // default: `tag.map_or_else(String::new, ..)` and `from.map_or_else(String::new, ..)` write the `--tag` and
+        // `--from` of the follow-up command only where the filters were given.
         let from = from.map_or_else(String::new, |from| format!(" --from {from}"));
         lines.push(format!("And {hidden} {items}: wf-agents list{tag} --all{from}"));
     }
@@ -1284,10 +1527,12 @@ fn pulls_said(pulls: &Pulls, from: Option<u64>, now: u64) -> String {
     if chosen.is_empty() && lines.is_empty() {
         return format!(
             "No pull request is open{}.",
+            // default: no `from` words the filter as none given.
             from.map_or_else(String::new, |from| format!(" numbered {from} or more"))
         );
     }
     lines.extend(chosen.iter().take(LISTED).map(|pull| pull_line(pull, now)));
+    // default: the tail of a list that is not longer than the limit is empty.
     let rest = chosen.get(LISTED..).unwrap_or_default();
     let mut said: Vec<&str> = Vec::new();
     for pull in rest {
@@ -1315,7 +1560,7 @@ fn pull_line(pull: &OpenPull, now: u64) -> String {
             let (work, item) = (work_number(kept.work), item_number(kept.item));
             format!(
                 "{work} of item {item}: {} ({})",
-                self::now(&kept.now, kept.work),
+                self::now(&kept.now, Fit::Excerpt(kept.work)),
                 last_said(kept.last, now)
             )
         }
@@ -1361,8 +1606,8 @@ fn news_said(summary: &web::works::Summary) -> Vec<String> {
     )];
     for region in summary.news.iter().take(NEWS_SHOWN) {
         lines.push(match region {
-            Region::Section { block } => format!("  section {block}"),
-            Region::Reply { block, at } => format!("  reply in {block}, written at place {at}"),
+            Region::Section { block, .. } => format!("  section {block}"),
+            Region::Reply { block, version, .. } => format!("  reply in {block}, version {version}"),
             Region::Talk { n } => format!("  message {n} of the architect in the item's talk"),
         });
     }
@@ -1374,6 +1619,7 @@ fn news_said(summary: &web::works::Summary) -> Vec<String> {
 
 /// From where a list begins, as the end of a sentence.
 fn from_words(from: Option<u64>) -> String {
+    // default: no `from` gives no clause because the filter is optional.
     from.map_or_else(String::new, |from| format!(" from {} on", item_number(from)))
 }
 
@@ -1414,9 +1660,15 @@ impl Part {
 
 /// One work: what it does now, when something last happened to it, its pull request, what its item depends on and what
 /// depends on it, its cells and blocks and what it took; and of each part that grows with it, at most [`SHOWN`] entries, the latest, or of the questions those not
-/// answered first, with how many more there are and the command that gives them. `now` is the time it is shown, to say
-/// how long ago that was.
+/// answered first, with how many more there are and the command that gives them. Each free text of it, a reason or a
+/// fault or the words of a wait, is given up to [`SHOWN_TEXT`] characters, with how many were left out and the command
+/// that gives the whole. `now` is the time it is shown, to say how long ago that was.
 fn show(page: &WorkPage, now: u64) -> String {
+    show_as(page, now, Fit::Within(page.summary.number))
+}
+
+/// [`show`], each free text as `fit` gives it.
+fn show_as(page: &WorkPage, now: u64, fit: Fit) -> String {
     let summary = &page.summary;
     let work = summary.number;
     let happened = entries(page, Part::History);
@@ -1429,7 +1681,7 @@ fn show(page: &WorkPage, now: u64) -> String {
             project(page.project.as_deref()),
             summary.flow
         ),
-        format!("Now: {}", sentence(&self::now(&summary.now, summary.number))),
+        format!("Now: {}", sentence(&self::now(&summary.now, fit))),
         format!(
             "Paused: {}.",
             match summary.paused {
@@ -1464,7 +1716,7 @@ fn show(page: &WorkPage, now: u64) -> String {
         format!("Depends on: {}.", dependencies(&page.dependencies.on)),
         format!("Depended on by: {}.", dependencies(&page.dependencies.by)),
     ];
-    lines.extend(whole_pause_reason(&summary.now));
+    lines.extend(waits_said(summary, fit));
     // What is new to the owner comes before the item's own line, which ends where its history begins.
     lines.extend(news_said(summary));
     lines.push(format!(
@@ -1474,9 +1726,11 @@ fn show(page: &WorkPage, now: u64) -> String {
     latest(&mut lines, &happened, work, Part::History);
     lines.push("Cells:".to_string());
     for cell in &summary.cells {
+        // default: a cell with no open run leaves out `in run N`.
         let run = |run: Option<u64>| run.map_or_else(String::new, |run| format!(" in run {run}"));
         let failure = |open: Option<u64>| {
             let run = open.and_then(|open| runs(page).find(|run| run.run == open));
+            // default: a last round that gave no failure leaves out the reason, and the cell is still said as failed.
             run.and_then(failure).map_or_else(String::new, |why| format!(": {why}"))
         };
         let state = match cell.state {
@@ -1522,7 +1776,7 @@ fn show(page: &WorkPage, now: u64) -> String {
         // Those not answered first, which may hold the work for the owner.
         let (waiting, other): (Vec<&QuestionPage>, Vec<&QuestionPage>) = page.questions.iter().partition(|q| open(q));
         let order: Vec<&QuestionPage> = waiting.iter().chain(&other).copied().collect();
-        lines.extend(order.iter().take(SHOWN).flat_map(|q| question(q)));
+        lines.extend(order.iter().take(SHOWN).flat_map(|q| question(q, false)));
         let more = order.len().saturating_sub(SHOWN);
         if more > 0 {
             let of = match waiting.len().saturating_sub(SHOWN) {
@@ -1540,6 +1794,23 @@ fn show(page: &WorkPage, now: u64) -> String {
         latest(&mut lines, &sessions, work, Part::Sessions);
     }
     lines.join("\n")
+}
+
+/// What the work waits on the owner for, each by what names it and why as `fit` gives the reason: the lines of `list`
+/// and `wait` give only the first line of a reason and point here. None where it waits for nothing of the owner.
+fn waits_said(summary: &web::works::Summary, fit: Fit) -> Vec<String> {
+    if summary.waits.is_empty() {
+        return Vec::new();
+    }
+    let mut lines = vec!["Waits for the owner:".to_string()];
+    for wait in &summary.waits {
+        let why = fit.text(&wait.why);
+        let mut why = why.lines();
+        // default: a wait whose reason is empty is said by its key alone.
+        lines.push(format!("  {}: {}", wait.key, why.next().unwrap_or_default()));
+        lines.extend(why.map(|line| format!("    {line}")));
+    }
+    lines
 }
 
 /// The other item of each dependency, in their order, each that is the main dependency of the item depended on marked;
@@ -1614,6 +1885,7 @@ fn entries(page: &WorkPage, part: Part) -> Vec<Vec<String>> {
             // What was changed of the item, and each cancel and reopen of it, each at its time.
             let mut happened: Vec<(u64, String)> = (page.history.changes.iter())
                 .map(|change| {
+                    // default: a change with no reason leaves it out.
                     let why = (change.why.as_deref()).map_or_else(String::new, |why| format!(", because \"{why}\""));
                     let line = format!("  {}: {}{why}", utc(change.time), item_changed(&change.what));
                     (change.time, line)
@@ -1622,6 +1894,7 @@ fn entries(page: &WorkPage, part: Part) -> Vec<Vec<String>> {
             for step in &page.steps {
                 match step {
                     Step::Cancelled { time, why, .. } => {
+                        // default: a cancel with no reason is said as `no reason being given`.
                         let why = (why.as_deref()).map_or_else(
                             || ", no reason being given".to_string(),
                             |why| format!(", because \"{why}\""),
@@ -1629,6 +1902,7 @@ fn entries(page: &WorkPage, part: Part) -> Vec<Vec<String>> {
                         happened.push((*time, format!("  {}: cancelled{why}", utc(*time))));
                     }
                     Step::MergedOutside { time, why, .. } => {
+                        // default: a merge outside with no reason is said as `no reason being given`.
                         let why = (why.as_deref()).map_or_else(
                             || ", no reason being given".to_string(),
                             |why| format!(", because \"{why}\""),
@@ -1644,7 +1918,7 @@ fn entries(page: &WorkPage, part: Part) -> Vec<Vec<String>> {
             happened.sort_by_key(|(time, _)| *time);
             happened.into_iter().map(|(_, line)| vec![line]).collect()
         }
-        Part::Questions => page.questions.iter().map(question).collect(),
+        Part::Questions => page.questions.iter().map(|q| question(q, true)).collect(),
         Part::Runs => runs(page).map(run_said).collect(),
         Part::Sessions => (page.steps.iter())
             .filter_map(|step| match step {
@@ -1696,6 +1970,7 @@ fn run_said(run: &Run) -> Vec<String> {
     let last = run.rounds.iter().rev().find(|round| round.ended.is_some());
     let context = last
         .and_then(|round| round.context)
+        // default: a last ended round with no context leaves it out of the line.
         .map_or_else(String::new, |context| {
             format!(", its last round ending with a context of {context} tokens")
         });
@@ -1994,6 +2269,7 @@ fn plan_changes(answer: &PlanChanges, marked: bool) -> String {
         }
     }
     for (time, why, said) in groups {
+        // default: a group with no reason leaves it out.
         let why = why.map_or_else(String::new, |why| format!(", because \"{why}\""));
         lines.push(format!("{}: {}{why}.", utc(time), said.join("; ")));
     }
@@ -2219,6 +2495,9 @@ fn texts_of(page: &WorkPage, block: Option<&str>) -> Result<Vec<(String, u64)>, 
 /// How many characters of a section's first paragraph a short text keeps.
 const PARAGRAPH: usize = 240;
 
+/// How many characters of each free text of a work `show` gives, unless it is asked for the whole.
+const SHOWN_TEXT: usize = 2_000;
+
 /// The text of an item's blocks: each in short, of each section its heading and first paragraph, cut, with the length
 /// of the whole; or one whole, where asked. Without a block named, the other blocks the work has are named after.
 fn text_said(item: u64, page: &WorkPage, texts: &[(String, String)], whole: bool, named: bool) -> String {
@@ -2342,28 +2621,59 @@ fn attention(answer: &Attention, now: u64) -> String {
 /// One thing for the planner: the item and its work, what it does, and since when.
 fn heed(line: &Line, now: u64) -> String {
     let (of, said) = match line {
-        Line::Everything {
+        Line::Together {
             since,
-            by: Pauser::Owner,
+            by_owner,
+            by_engine,
         } => {
-            return format!(
-                "The owner paused everything: no work begins a round but to answer a person's words to its cell, for {}.",
-                duration(now.saturating_sub(*since))
-            );
-        }
-        Line::Everything {
-            since,
-            by: Pauser::Engine,
-        } => {
-            return format!("{STARTED_HELD}, for {}.", duration(now.saturating_sub(*since)));
+            let mut said = Vec::new();
+            if *by_engine > 0 {
+                said.push(format!("{}.", started_held(*by_engine)));
+            }
+            if *by_owner > 0 {
+                said.push(format!(
+                    "The owner paused {by_owner} works together: none begins a round but to answer a person's words to its cell."
+                ));
+            }
+            return format!("{} For {}.", said.join(" "), duration(now.saturating_sub(*since)));
         }
         Line::MainRed {
             since,
             project,
             tests,
             works,
+            nightly,
         } => {
-            return main_red(project, tests, works, duration(now.saturating_sub(*since)));
+            return main_red(project, (tests, works, nightly), duration(now.saturating_sub(*since)));
+        }
+        Line::NightlyUnknown {
+            since,
+            project,
+            workflow,
+            reason,
+        } => {
+            return nightly_unknown(project, workflow, reason, *since, now);
+        }
+        // The engine could not pause the work, which had ended: it added an observation, which stands until handled.
+        Line::Observed {
+            of,
+            since,
+            observation,
+            title,
+        } => {
+            let title = title
+                .as_deref()
+                // default: an observation the engine added with no title is said by its number alone.
+                .map_or_else(String::new, |title| format!(" \"{title}\""));
+            return format!(
+                "The engine added observation O{observation}{title} for item {item} \"{item_title}\", work {work}, \
+                 which ended and could not take what happened to it, {held} ago; it stands until an item takes it in \
+                 or it is deleted (`wf-agents observations` lists it).",
+                item = item_number(of.item),
+                item_title = cut_title(&of.title),
+                work = work_number(of.work),
+                held = duration(now.saturating_sub(*since)),
+            );
         }
         // The shared wait, and where the agents' command line cannot run, what the owner does, said here alone.
         Line::Agents { since, outage: o, mend } => {
@@ -2378,7 +2688,7 @@ fn heed(line: &Line, now: u64) -> String {
             format!(
                 "for {}, {}",
                 duration(now.saturating_sub(*since)),
-                self::now(is, of.work)
+                self::now(is, Fit::Excerpt(of.work))
             ),
         ),
         Line::Turn {
@@ -2390,6 +2700,8 @@ fn heed(line: &Line, now: u64) -> String {
         } => {
             let project = project
                 .as_deref()
+                // default: an optional project is left out of the turn line, the `_ => String::new()` arms leave out "
+                // at CELL" for states that have no cell, and `_ => "none of which is going on"` is the plural wording.
                 .map_or_else(String::new, |project| format!(" of {project}"));
             let waiting: Vec<String> = waiting.iter().map(|of| work_number(of.work)).collect();
             return format!(
@@ -2399,7 +2711,7 @@ fn heed(line: &Line, now: u64) -> String {
                 title = cut_title(&holder.title),
                 work = work_number(holder.work),
                 held = duration(now.saturating_sub(*since)),
-                is = self::now(is, holder.work),
+                is = self::now(is, Fit::Excerpt(holder.work)),
                 waiting = waiting.join(", ")
             );
         }
@@ -2413,7 +2725,7 @@ fn heed(line: &Line, now: u64) -> String {
             format!(
                 "has waited for the runner {runner} for {}: {}",
                 duration(now.saturating_sub(*since)),
-                self::now(is, of.work)
+                self::now(is, Fit::Excerpt(of.work))
             ),
         ),
         Line::Machine {
@@ -2437,7 +2749,7 @@ fn heed(line: &Line, now: u64) -> String {
                 format!(
                     "its measurement has waited for its turn on the machine {machine} for {}, {behind}: {}",
                     duration(now.saturating_sub(*since)),
-                    self::now(is, of.work)
+                    self::now(is, Fit::Excerpt(of.work))
                 ),
             )
         }
@@ -2460,7 +2772,7 @@ fn heed(line: &Line, now: u64) -> String {
             format!(
                 "the owner paused it {} ago and said no reason: {}",
                 duration(now.saturating_sub(*since)),
-                self::now(is, of.work)
+                self::now(is, Fit::Excerpt(of.work))
             ),
         ),
         Line::Slots {
@@ -2496,14 +2808,14 @@ fn heed(line: &Line, now: u64) -> String {
             now: is,
         } => {
             let at = match is {
-                Now::Waits { at, .. }
-                | Now::Stalled { at, .. }
-                | Now::Paused { at, .. }
-                | Now::Everything { at, .. } => format!(" at {at}"),
+                Now::Waits { at, .. } | Now::Stalled { at, .. } | Now::Paused { at, .. } => format!(" at {at}"),
                 Now::Round { cell, .. } | Now::Next { cell } => format!(" at {cell}"),
                 _ => String::new(),
             };
-            let why: Vec<String> = waits.iter().map(|wait| sentence(&first_line(&wait.why))).collect();
+            let why: Vec<String> = waits
+                .iter()
+                .map(|wait| sentence(&excerpt(&wait.why, of.work)))
+                .collect();
             let waited = duration(now.saturating_sub(*since));
             (of, format!("waits for the owner{at} for {waited}: {}", why.join(" ")))
         }
@@ -2550,7 +2862,7 @@ fn heed(line: &Line, now: u64) -> String {
                     numbers(items),
                     duration(now.saturating_sub(*since)),
                     of.work,
-                    pause_reason(is, of.work)
+                    pause_reason(is, Fit::Excerpt(of.work))
                 ),
             )
         }
@@ -2567,11 +2879,31 @@ fn heed(line: &Line, now: u64) -> String {
                 of.item
             ),
         ),
+        Line::Unremarked { of, questions, .. } => {
+            let each: Vec<String> = (questions.iter())
+                .map(|Unremarked { name, version, since }| {
+                    format!("version {version} of {name} ({})", duration(now.saturating_sub(*since)))
+                })
+                .collect();
+            let (them, they) = if questions.len() == 1 {
+                ("a question", "it")
+            } else {
+                ("questions", "them")
+            };
+            (
+                of,
+                format!(
+                    "has {them} the architect has written no remark on: {}: `wf-agents show {} questions` gives {they}",
+                    each.join(", "),
+                    of.work
+                ),
+            )
+        }
         Line::Ended { of, since, now: is } => (
             of,
             format!(
                 "{}, {} ago",
-                self::now(is, of.work),
+                self::now(is, Fit::Excerpt(of.work)),
                 duration(now.saturating_sub(*since))
             ),
         ),
@@ -2587,36 +2919,121 @@ fn heed(line: &Line, now: u64) -> String {
 /// How many of the tests that are red on main a line of `wait` names.
 const RED_TESTS: usize = 5;
 
-/// That the main branch of a project fails these tests on its head, since when, and which works wait for it to pass.
-fn main_red(project: &str, tests: &[RedTest], works: &[Of], red_for: String) -> String {
-    let named: Vec<String> = (tests.iter().take(RED_TESTS))
-        .map(|test| format!("`{}`", test.name))
-        .collect();
-    let more = match tests.len().saturating_sub(RED_TESTS) {
-        0 => String::new(),
-        left => format!(" and {left} more"),
-    };
-    let mut heads: Vec<&str> = tests.iter().map(|test| test.head.as_str()).collect();
-    heads.sort_unstable();
-    heads.dedup();
-    let heads: Vec<String> = heads.iter().map(|head| head.chars().take(12).collect()).collect();
-    let waiting = if works.is_empty() {
-        "No work waits for it.".to_string()
-    } else {
-        let waiting: Vec<String> = (works.iter())
-            .map(|of| {
-                let (work, item) = (work_number(of.work), item_number(of.item));
-                format!("{work} for item {item}")
-            })
+/// That the main branch of a project fails these tests on its head, and which works wait for it to pass, and that these
+/// nightly workflows failed on it, which no work waits for; since when it has been red, as the earliest of them.
+fn main_red(project: &str, (tests, works, nightly): (&[RedTest], &[Of], &[NightlyRed]), red_for: String) -> String {
+    let mut said = String::new();
+    if !tests.is_empty() || nightly.is_empty() {
+        let named: Vec<String> = (tests.iter().take(RED_TESTS))
+            .map(|test| format!("`{}`", test.name))
             .collect();
-        format!("Waiting for it to pass: {}.", waiting.join(", "))
-    };
-    format!(
-        "The main branch of {project} is red: {}{more} fail{} on its head {}, for {red_for}. {waiting}",
-        named.join(", "),
-        if tests.len() == 1 { "s" } else { "" },
-        heads.join(", ")
-    )
+        let more = match tests.len().saturating_sub(RED_TESTS) {
+            0 => String::new(),
+            left => format!(" and {left} more"),
+        };
+        let mut heads: Vec<&str> = tests.iter().map(|test| test.head.as_str()).collect();
+        heads.sort_unstable();
+        heads.dedup();
+        let heads: Vec<String> = heads.iter().map(|head| head.chars().take(12).collect()).collect();
+        let waiting = if works.is_empty() {
+            "No work waits for it.".to_string()
+        } else {
+            let waiting: Vec<String> = (works.iter())
+                .map(|of| {
+                    let (work, item) = (work_number(of.work), item_number(of.item));
+                    format!("{work} for item {item}")
+                })
+                .collect();
+            format!("Waiting for it to pass: {}.", waiting.join(", "))
+        };
+        said = format!(
+            "The main branch of {project} is red: {}{more} fail{} on its head {}, for {red_for}. {waiting}",
+            named.join(", "),
+            if tests.len() == 1 { "s" } else { "" },
+            heads.join(", ")
+        );
+    }
+    if !nightly.is_empty() {
+        let each: Vec<String> = nightly.iter().map(nightly_red).collect();
+        said = if said.is_empty() {
+            format!(
+                "The main branch of {project} is red, for {red_for}: {}. No work waits for it.",
+                each.join("; ")
+            )
+        } else {
+            format!("{said} Also, {}.", each.join("; "))
+        };
+        said.push_str(" The System view says more.");
+    }
+    said
+}
+
+/// That a nightly workflow failed on main, on which commit and where a person sees the run, which jobs failed, and
+/// which tests, as the run's results say, or why they could not be read: a job and a test are named by the first few
+/// and counted, and what a failed step printed is left to the System view.
+fn nightly_red(red: &NightlyRed) -> String {
+    let commit: String = red.commit.chars().take(12).collect();
+    let mut said = format!(
+        "the nightly workflow {} failed on commit {commit} ({})",
+        red.workflow, red.url
+    );
+    match &red.jobs_unread {
+        Some(why) => said.push_str(&format!("; its jobs could not be read: {why}")),
+        None if !red.jobs.is_empty() => {
+            let names: Vec<&str> = red.jobs.iter().map(|job| job.name.as_str()).collect();
+            said.push_str(&format!("; failed jobs: {}", counted(&names, 0)));
+        }
+        None => {}
+    }
+    match &red.tests_unread {
+        Some(why) => said.push_str(&format!("; the results of its tests could not be read: {why}")),
+        None => {
+            if !red.failed.is_empty() || red.more > 0 {
+                let names: Vec<&str> = red.failed.iter().map(|test| test.name.as_str()).collect();
+                said.push_str(&format!("; failed tests: {}", counted(&names, red.more)));
+            }
+            if !red.unbuilt.is_empty() {
+                let units: Vec<&str> = red.unbuilt.iter().map(|unit| unit.unit.as_str()).collect();
+                said.push_str(&format!("; units not built: {}", counted(&units, 0)));
+            }
+        }
+    }
+    said
+}
+
+/// The first few of these names, each in backquotes, and how many more there are: those the list leaves out, and the
+/// ones it holds beyond what a line of `wait` names.
+fn counted(names: &[&str], left_out: u64) -> String {
+    let shown: Vec<String> = names.iter().take(RED_TESTS).map(|name| format!("`{name}`")).collect();
+    match (names.len().saturating_sub(RED_TESTS) as u64).saturating_add(left_out) {
+        0 => shown.join(", "),
+        more => format!("{} and {more} more", shown.join(", ")),
+    }
+}
+
+/// That a nightly workflow of a project has not run on main as it usually does, or that GitHub refused the engine's read
+/// of it, since when, and why.
+fn nightly_unknown(project: &str, workflow: &str, reason: &NightlyReason, since: u64, now: u64) -> String {
+    let held = duration(now.saturating_sub(since));
+    match reason {
+        NightlyReason::NotRun { why, last } => {
+            let last = match last {
+                Some(last) => format!("; its latest run began {} ago", duration(now.saturating_sub(*last))),
+                None => String::new(),
+            };
+            format!(
+                "The nightly workflow {workflow} of {project} has not run on main as it usually does, for {held}: \
+                 {why}{last}."
+            )
+        }
+        NightlyReason::Unreadable { why, .. } => format!(
+            "GitHub refused the engine's read of the nightly workflow {workflow} of {project}, which waiting does not \
+             mend, for {held}: {why}."
+        ),
+        NightlyReason::CadenceUnknown => format!(
+            "The nightly workflow {workflow} of {project} has run once, so how often it runs is not known, for {held}."
+        ),
+    }
 }
 
 /// A title, cut to what a line of `wait` or `observations` carries.
@@ -2653,6 +3070,7 @@ fn observations_said(page: &ObservationsPage, showing: &Showing, from: Option<u6
         .filter(|o| from.is_none_or(|from| o.number <= from))
         .collect();
     if down.is_empty() {
+        // default: this is said only where a `from` was given, as with none every observation is kept.
         return format!("No observation is numbered O{} or lower.", from.unwrap_or_default());
     }
     let mut lines = Vec::new();
@@ -2667,11 +3085,13 @@ fn observations_said(page: &ObservationsPage, showing: &Showing, from: Option<u6
                 r.round,
                 item = item_number(r.item),
             ),
+            // default: an observation reported by no project is said as `no project`, in words.
             None => format!("reported by {}", o.reported_by.as_deref().unwrap_or("no project")),
         };
         lines.push(format!("O{}, kept {}: {came}", o.number, utc(o.kept)));
         let mut facts = Vec::new();
         if o.round.is_none() {
+            // default: an observation of no project is said as `no project`, in words.
             facts.push(format!("of {}", o.project.as_deref().unwrap_or("no project")));
         }
         if let Some(title) = &o.title {
@@ -2707,12 +3127,77 @@ fn observations_said(page: &ObservationsPage, showing: &Showing, from: Option<u6
 
 /// The first line of a text, cut to a paragraph's length.
 fn first_line(text: &str) -> String {
+    // default: an empty text has no first line, and the empty line is what it says.
     let line = text.trim().lines().next().unwrap_or_default();
     if line.chars().count() > PARAGRAPH {
         format!("{}…", line.chars().take(PARAGRAPH).collect::<String>())
     } else {
         line.to_string()
     }
+}
+
+/// How much of each free text a clause holds, the words of an agent, a person or the engine's own reasons that have no
+/// bound of their own: where a line must stay short, only the first line of it, cut to a paragraph's length, with where
+/// more is; where one work is shown, up to [`SHOWN_TEXT`] characters of it, with where the whole is; and the whole of it
+/// only where it is asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Fit {
+    /// Every text whole, as `wf-agents show <work> --whole` says it.
+    Whole,
+    /// Each text as [`excerpt`] gives it, for the work of this number.
+    Excerpt(u64),
+    /// Each text as [`within`] gives it, for the work of this number.
+    Within(u64),
+}
+
+impl Fit {
+    /// The text as this fit gives it.
+    fn text(self, text: &str) -> String {
+        match self {
+            Fit::Whole => text.trim().to_string(),
+            Fit::Excerpt(work) => excerpt(text, work),
+            Fit::Within(work) => {
+                let (text, left) = within(text, work);
+                format!("{text}{left}")
+            }
+        }
+    }
+
+    /// The text in quotes, as one line: whole as the characters of it say, and where some is left out, what says so
+    /// after the quotes.
+    fn quoted(self, text: &str) -> String {
+        match self {
+            Fit::Whole => format!("{text:?}"),
+            Fit::Excerpt(_) => format!("\"{}\"", self.text(text)),
+            Fit::Within(work) => {
+                let (text, left) = within(text, work);
+                format!("{text:?}{left}")
+            }
+        }
+    }
+}
+
+/// The first line of a text, cut to a paragraph's length; where anything of the text was left out, after it that it was
+/// and where more is, which is `wf-agents show` of the work.
+fn excerpt(text: &str, work: u64) -> String {
+    let line = first_line(text);
+    if line == text.trim() {
+        line
+    } else {
+        format!("{line} (cut; more in `wf-agents show {work}`)")
+    }
+}
+
+/// The first [`SHOWN_TEXT`] characters of a text, and where some are left out, after them how many of how many were
+/// given and the command that gives the whole.
+fn within(text: &str, work: u64) -> (String, String) {
+    let text = text.trim();
+    let length = text.chars().count();
+    if length <= SHOWN_TEXT {
+        return (text.to_string(), String::new());
+    }
+    let left = format!(" (cut: {SHOWN_TEXT} of {length} characters; the whole: `wf-agents show {work} --whole`)");
+    (text.chars().take(SHOWN_TEXT).collect(), left)
 }
 
 /// Why an item waited for is not going on, after its number.
@@ -2741,10 +3226,18 @@ fn duration(ms: u64) -> String {
     }
 }
 
-/// The time now, in milliseconds since the start of 1970, to say how long ago what is given happened.
+/// The time now, in milliseconds since the start of 1970, to say how long ago what is given happened. A clock set before
+/// 1970, or past what a count of milliseconds holds, stops the command saying so: every "ago" of a report is worked out
+/// from it, and one worked out from time 0 would be wrong without a word.
 fn clock() -> u64 {
-    (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH))
-        .map_or(0, |since| u64::try_from(since.as_millis()).unwrap_or(u64::MAX))
+    millis(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH))
+}
+
+/// The milliseconds of a time since the start of 1970, as [`clock`] reads them; the command stops where there is no such
+/// time.
+fn millis(since: Result<std::time::Duration, std::time::SystemTimeError>) -> u64 {
+    let since = since.expect("the system clock is set before 1970, so no report of how long ago is made");
+    u64::try_from(since.as_millis()).expect("the system clock is past what a count of milliseconds holds")
 }
 
 /// Why the run's last round failed, where it did: nothing came back of it.
@@ -2756,14 +3249,18 @@ fn failure(run: &Run) -> Option<&str> {
 }
 
 fn run_or_none(run: Option<u64>) -> String {
+    // default: a missing run is said as "none" in words.
     run.map_or_else(|| "none".to_string(), |run| run.to_string())
 }
 
 /// What the work does now, as a clause.
-fn now(now: &Now, work: u64) -> String {
+fn now(now: &Now, fit: Fit) -> String {
     match now {
-        Now::Fault { words } => format!("it cannot go on, for its records are not those of a work: {words}"),
-        Now::Broken { words } => format!("its state cannot be worked out: {words}"),
+        Now::Fault { words } => format!(
+            "it cannot go on, for its records are not those of a work: {}",
+            fit.text(words)
+        ),
+        Now::Broken { words } => format!("its state cannot be worked out: {}", fit.text(words)),
         Now::Merged { .. } => "merged".to_string(),
         Now::Cancelled { .. } => "cancelled".to_string(),
         Now::Round {
@@ -2777,80 +3274,74 @@ fn now(now: &Now, work: u64) -> String {
         Now::Paused {
             at,
             by: Pauser::Owner,
+            ran,
             why,
             waits_for,
             open,
-            ..
-        } => owner_paused(at, why.as_deref(), waits_for, open, work),
+        } => format!(
+            "{}{}",
+            not_started(*ran),
+            owner_paused(at, why.as_deref(), waits_for, open, fit)
+        ),
         Now::Paused {
             at,
             by: Pauser::Engine,
+            ran,
             why: Some(why),
             ..
-        } => format!("paused at {at} by the engine. {}", sentence(why)),
+        } => format!(
+            "{}paused at {at} by the engine. {}",
+            not_started(*ran),
+            sentence(&fit.text(why))
+        ),
         Now::Paused {
             at,
             by: Pauser::Engine,
+            ran,
             why: None,
             ..
-        } => format!("paused at {at} by the engine, which gave no reason"),
-        Now::Everything { at, .. } => format!("held back at {at} by the pause of everything"),
+        } => format!(
+            "{}paused at {at} by the engine, which gave no reason",
+            not_started(*ran)
+        ),
         Now::Waits { at, on } => {
-            let on: Vec<String> = on.iter().map(waited).collect();
+            let on: Vec<String> = on.iter().map(|on| waited(on, fit)).collect();
             format!("waits at {at} for {}", on.join("; and for "))
         }
         Now::Next { cell } => format!("about to go on at {cell}"),
-        Now::Stalled { at, why, .. } => format!("stalled at {at}. {why}"),
+        Now::Stalled { at, why, .. } => format!("stalled at {at}. {}", fit.text(why)),
     }
 }
 
-/// The reason a pause was made for, where it gave one, as the end of a line that says the pause: `: ` and its first
-/// line, and where more of it is left out, that and where the whole is, which is `wf-agents show` of the work.
-fn reason_clause(why: Option<&str>, work: u64) -> String {
+/// What begins the words of a pause of a work that has begun no round: that it has not started, as the page says it.
+fn not_started(ran: bool) -> &'static str {
+    if ran { "" } else { "not started, " }
+}
+
+/// The reason a pause was made for, where it gave one, as the end of a line that says the pause: `: ` and the reason,
+/// as `fit` gives it.
+fn reason_clause(why: Option<&str>, fit: Fit) -> String {
     match why {
-        Some(why) if !why.trim().is_empty() => {
-            let cut = match reason_cut(why) {
-                true => format!(" (cut; the whole is in `wf-agents show {work}`)"),
-                false => String::new(),
-            };
-            format!(": {}{cut}", first_line(why))
-        }
+        Some(why) if !why.trim().is_empty() => format!(": {}", fit.text(why)),
         _ => String::new(),
     }
 }
 
 /// The reason of the owner's pause, as the end of the line of a pause that is over.
-fn pause_reason(pause: &Now, work: u64) -> String {
+fn pause_reason(pause: &Now, fit: Fit) -> String {
     match pause {
         Now::Paused {
             by: Pauser::Owner,
             why: Some(why),
             ..
-        } if !why.trim().is_empty() => format!("; its reason{}", reason_clause(Some(why), work)),
+        } if !why.trim().is_empty() => format!("; its reason{}", reason_clause(Some(why), fit)),
         _ => String::new(),
     }
 }
 
-/// The whole reason of the owner's pause, where the line that says the pause leaves some of it out.
-fn whole_pause_reason(pause: &Now) -> Option<String> {
-    match pause {
-        Now::Paused {
-            by: Pauser::Owner,
-            why: Some(why),
-            ..
-        } if reason_cut(why) => Some(format!("Reason for the pause: {}", why.trim())),
-        _ => None,
-    }
-}
-
-/// Whether [`first_line`] leaves out some of a reason: a second line, or the end of a first line over a paragraph.
-fn reason_cut(why: &str) -> bool {
-    first_line(why) != why.trim()
-}
-
 /// The owner's pause, as a clause: where it is, until which items have merged or been cancelled where it waits for
 /// items, or that what it waited for is over, and why where the owner said.
-fn owner_paused(at: &str, why: Option<&str>, waits_for: &[u64], open: &[u64], work: u64) -> String {
+fn owner_paused(at: &str, why: Option<&str>, waits_for: &[u64], open: &[u64], fit: Fit) -> String {
     let each = |items: &[u64]| match items {
         [_] => numbers(items),
         _ => format!("each of {}", numbers(items)),
@@ -2863,18 +3354,18 @@ fn owner_paused(at: &str, why: Option<&str>, waits_for: &[u64], open: &[u64], wo
             each(waits_for)
         ),
     };
-    format!("paused at {at}{waits}{}", reason_clause(why, work))
+    format!("paused at {at}{waits}{}", reason_clause(why, fit))
 }
 
 /// What a work waits for, as a clause.
-fn waited(waited: &Waited) -> String {
+fn waited(waited: &Waited, fit: Fit) -> String {
     match waited {
         Waited::Call {
             call,
             who: Some(who),
             what,
             ..
-        } => format!("the {} to answer call {call}: {}", person(*who), called(what)),
+        } => format!("the {} to answer call {call}: {}", person(*who), called(what, fit)),
         Waited::Call {
             call,
             who: None,
@@ -2883,7 +3374,7 @@ fn waited(waited: &Waited) -> String {
             ..
         } => format!(
             "call {call}, {}, held until {} ({} in a row): {}",
-            called(what),
+            called(what, fit),
             utc(held.until),
             held.failed,
             obstacle(held.obstacle),
@@ -2897,7 +3388,7 @@ fn waited(waited: &Waited) -> String {
         } => format!(
             "call {call}, {}, waiting since {} for its turn on the machine {}, where one measurement runs at a time, \
              {}",
-            called(what),
+            called(what, fit),
             utc(machine.since),
             machine.machine,
             match machine.behind {
@@ -2913,13 +3404,13 @@ fn waited(waited: &Waited) -> String {
             queued_for,
             ..
         } => match (at, queued_for) {
-            (Some(at), Some(runner)) => format!("call {call}, {}, queued for {runner} at {at}", called(what)),
-            (Some(at), None) => format!("call {call}, {}, running at {at}", called(what)),
-            (None, _) => format!("call {call}, {}", called(what)),
+            (Some(at), Some(runner)) => format!("call {call}, {}, queued for {runner} at {at}", called(what, fit)),
+            (Some(at), None) => format!("call {call}, {}, running at {at}", called(what, fit)),
+            (None, _) => format!("call {call}, {}", called(what, fit)),
         },
         Waited::Precondition { words, by, .. } => {
             let by: Vec<String> = by.iter().map(maker).collect();
-            format!("{}: {words}", by.join(" or "))
+            format!("{}: {}", by.join(" or "), fit.text(words))
         }
         Waited::Limit { runs } => {
             format!("the owner to let it go on, its last {runs} runs having each been for what a cell after it wrote")
@@ -2949,7 +3440,9 @@ fn waited(waited: &Waited) -> String {
             "the engine to start again, as it was asked to stop {} ago",
             duration(clock().saturating_sub(*since))
         ),
-        Waited::Outside { source, cell, why } => format!("the outside ({source}), before {cell} runs again: {why}"),
+        Waited::Outside { source, cell, why } => {
+            format!("the outside ({source}), before {cell} runs again: {}", fit.text(why))
+        }
         Waited::Items { items } => format!("the items it depends on to merge: {}", numbers(items)),
     }
 }
@@ -2974,6 +3467,7 @@ fn cause(outage: &Outage) -> &'static str {
         }) if outage.holds => Some(*failure),
         _ => None,
     };
+    // default: a failure the check did not find leaves the round's own failure to be said.
     match failure.unwrap_or(outage.failure) {
         Failure::UsageLimit => "the account's usage limit was reached",
         Failure::CannotRun => "the agents' command line cannot run",
@@ -3053,7 +3547,9 @@ fn shared_wait(o: &Outage, held: Option<&str>, mend: Option<&str>) -> String {
     if !o.holds {
         return outage_over(o);
     }
+    // default: a wait not held for a time leaves the clause out.
     let held = held.map_or_else(String::new, |held| format!(", for {held}"));
+    // default: a wait with nothing said to mend it leaves the clause out.
     let mend = mend.map_or_else(String::new, |mend| format!(" {}", sentence(mend)));
     format!("No agent's round of any work begins{held}. {}{mend}", outage(o))
 }
@@ -3087,6 +3583,7 @@ fn capital(text: &str) -> String {
     let mut chars = text.chars();
     chars
         .next()
+        // default: an empty text has no first letter, so the empty text is what it gives.
         .map_or_else(String::new, |first| first.to_uppercase().chain(chars).collect())
 }
 
@@ -3130,10 +3627,13 @@ fn obstacle(obstacle: web::works::Obstacle) -> &'static str {
 }
 
 /// What a call is, as a clause.
-fn called(call: &Call) -> String {
+fn called(call: &Call, fit: Fit) -> String {
     match call {
-        Call::Tool { name, input } => format!("the tool {name} on {input:?}"),
-        Call::Question { question, .. } => format!("{question:?}"),
+        Call::Tool { name, input } => match fit {
+            Fit::Excerpt(work) => format!("the tool {name} (its input is in `wf-agents show {work}`)"),
+            Fit::Whole | Fit::Within(_) => format!("the tool {name} on {}", fit.quoted(input)),
+        },
+        Call::Question { question, .. } => fit.quoted(question),
         Call::AtLimit {
             limit: Limit::Returns { sent_back },
         } => format!("its run reached its limit, {sent_back} returns having been sent back"),
@@ -3456,6 +3956,15 @@ fn system_said(system: &System, going: &[Going], days: u64, limit: usize) -> Str
             utc(stop.since)
         ));
     }
+    // A head of main the engine could not read is not a main it found well: it is said, as the page says it.
+    for unread in &system.unread_main {
+        lines.push(format!(
+            "The head of the main branch of {} could not be read since {}: {}",
+            unread.project,
+            utc(unread.since),
+            unread.why
+        ));
+    }
     if system.under_way.is_empty() {
         lines.push("Nothing is under way.".to_string());
     } else {
@@ -3496,6 +4005,7 @@ fn system_said(system: &System, going: &[Going], days: u64, limit: usize) -> Str
                 let calls = going
                     .iter()
                     .find(|g| g.work == *work && g.run == *run && g.round == *round)
+                    // default: a round that no entry of `going` matches says nothing of its calls.
                     .map_or_else(String::new, |g| {
                         let said = [
                             g.context.map(|context| format!("its context is {context} tokens")),
@@ -3580,6 +4090,7 @@ fn system_said(system: &System, going: &[Going], days: u64, limit: usize) -> Str
     for day in system.short_of_time.iter().take(limit) {
         lines.push(format!(
             "  {} on the day from {}: {} {}; tests stopped {}, not started {}, refused {}",
+            // default: a day of no project is said as `no project`, in words.
             day.project.as_deref().unwrap_or("no project"),
             utc(day.day),
             day.calls,
@@ -3610,6 +4121,7 @@ fn millis_said(ms: u64) -> String {
 /// What a project's merged checks say of how long its tests and jobs took, each list at most `limit` long, with how
 /// many more there are and how to see them.
 fn tests_said(tests: &web::system::TestTimes, days: u64, limit: usize) -> Vec<String> {
+    // default: a project with no name is said as "a project with no name" in words.
     let project = tests.project.as_deref().unwrap_or("a project with no name");
     let mut lines = vec![format!(
         "Times of the tests and jobs of {project}, from its {} merged checks:",
@@ -3704,6 +4216,20 @@ mod tests {
 
     use super::*;
 
+    // The clock is read as the milliseconds since 1970, and a clock set before 1970 stops the command saying so, where it
+    // was read as time 0. Fails where the failed reading is taken as 0.
+    #[test]
+    fn the_clock_is_read_as_milliseconds_since_1970_and_one_set_before_it_stops_the_command() {
+        assert_eq!(millis(Ok(std::time::Duration::from_millis(1_234))), 1_234);
+        let before = std::time::UNIX_EPOCH
+            .duration_since(std::time::UNIX_EPOCH + std::time::Duration::from_secs(5))
+            .expect_err("a time before 1970");
+        let stopped = std::panic::catch_unwind(|| millis(Err(before)));
+        let said = stopped.expect_err("the command stops");
+        let said = said.downcast_ref::<String>().cloned().unwrap_or_default();
+        assert!(said.contains("set before 1970"), "{said}");
+    }
+
     // What rounds took is said with the part of it that is not known, never as if what is known were all of it.
     #[test]
     fn a_spend_some_of_whose_cost_is_not_known_says_so() {
@@ -3751,6 +4277,8 @@ mod tests {
                 delivers: false,
                 added: 0,
                 paused: None,
+                batch: None,
+                state: if merged { State::Merged } else { State::Halted },
                 now: if merged {
                     Now::Merged { time: None }
                 } else {
@@ -3777,6 +4305,7 @@ mod tests {
                 held: None,
                 pull: None,
                 changed: None,
+                look_failed: None,
                 unread: false,
                 followed: false,
                 news: Vec::new(),
@@ -3810,6 +4339,7 @@ mod tests {
                 run: 4,
                 round: 1,
             }),
+            engine_work: None,
             kept: 1_800_000_000_000,
             taken_in_by: None,
             handled: false,
@@ -3913,6 +4443,7 @@ mod tests {
         broken.work.now = Now::Broken {
             words: "the driver says neither whose turn the work waits for nor since when".to_string(),
         };
+        broken.work.state = State::Broken;
         broken.work.unread = true;
         let others = [item(1, false, &[], &[]), item(3, true, &[], &[])];
         let said = list(
@@ -3922,14 +4453,16 @@ mod tests {
         );
         let alone = list(&items(others.to_vec()), &Listing::default(), 0);
         let lines: Vec<&str> = said.lines().collect();
+        // The first line counts the items by project and state.
+        assert!(lines[0].contains("2 not ended (1 halted, 1 broken)"), "{said}");
         assert!(
-            lines[1].contains(
+            lines[2].contains(
                 "its state cannot be worked out: the driver says neither whose turn the work waits for nor since when"
             ),
             "{said}"
         );
-        assert!(!lines[1].contains("cannot go on"), "{said}");
-        assert_eq!(lines[0], alone.lines().next().unwrap(), "{said}");
+        assert!(!lines[2].contains("cannot go on"), "{said}");
+        assert_eq!(lines[1], alone.lines().nth(1).unwrap(), "{said}");
     }
 
     // The owner's pause is said with why, and with the items it waits for until each has merged or been cancelled, and that
@@ -3946,7 +4479,7 @@ mod tests {
                     waits_for: waits_for.to_vec(),
                     open: open.to_vec(),
                 },
-                7,
+                Fit::Excerpt(7),
             )
         };
         let owner = Pauser::Owner;
@@ -3978,7 +4511,7 @@ mod tests {
         // A reason cut to its first line says so, and where the whole is, wherever the pause is said.
         assert_eq!(
             paused(owner, Some("After the base.\nThen the page."), &[], &[]),
-            "paused at plan: After the base. (cut; the whole is in `wf-agents show 7`)"
+            "paused at plan: After the base. (cut; more in `wf-agents show 7`)"
         );
     }
 
@@ -3997,7 +4530,7 @@ mod tests {
     // A pause that is over says the reason it was made for, so that whoever lets the work on reads it first: its first
     // line, and where more is left out, that and where the whole is; with no reason it says none.
     #[test]
-    fn a_pause_that_is_over_says_its_reason_and_that_it_was_cut_and_where_the_whole_is() {
+    fn a_pause_that_is_over_says_its_reason_and_that_it_was_cut_and_where_more_is() {
         let said = |why: Option<&str>| {
             let line = Line::PauseOver {
                 of: web::attention::Of {
@@ -4021,37 +4554,34 @@ mod tests {
         );
         assert_eq!(
             said(Some("Built in the session.\nThen the page is tuned.")),
-            format!("{head}; its reason: Built in the session. (cut; the whole is in `wf-agents show 5`).")
+            format!("{head}; its reason: Built in the session. (cut; more in `wf-agents show 5`).")
         );
         let long = "x".repeat(PARAGRAPH + 1);
         assert_eq!(
             said(Some(&long)),
             format!(
-                "{head}; its reason: {}… (cut; the whole is in `wf-agents show 5`).",
+                "{head}; its reason: {}… (cut; more in `wf-agents show 5`).",
                 "x".repeat(PARAGRAPH)
             )
         );
     }
 
-    // `show` prints the whole reason of the owner's pause where the line that says the pause leaves some of it out.
+    // `show` says the pause in its `Now` line with the reason as the owner gave it where it is within the bound, which the
+    // lines of `list` and `wait` cut to the first line and point to `show` for.
     #[test]
     fn show_prints_the_whole_reason_of_the_owners_pause_where_the_pause_is_said_cut() {
-        let reason = |why: Option<&str>| {
+        let said = |why: Option<&str>| {
             let mut page = work(0, 0, 0, 0, 0);
             page.summary.now = paused_for(why);
             show(&page, 0)
-                .lines()
-                .skip_while(|line| !line.starts_with("Reason for the pause:"))
-                .take(2)
-                .collect::<Vec<_>>()
-                .join("|")
         };
-        assert_eq!(
-            reason(Some("Built in the session.\nThen the page is tuned.")),
-            "Reason for the pause: Built in the session.|Then the page is tuned."
+        let whole = said(Some("Built in the session.\nThen the page is tuned."));
+        assert!(
+            whole.contains(": Built in the session.\nThen the page is tuned."),
+            "{whole}"
         );
-        assert_eq!(reason(Some("Built in the session.")), "");
-        assert_eq!(reason(None), "");
+        assert!(!whole.contains("(cut;"), "{whole}");
+        assert!(!said(None).contains("Reason for the pause"));
     }
 
     // A pause whose items have all ended is a line for the planner, which says whom it waited for, since when, and how to
@@ -4339,7 +4869,13 @@ mod tests {
         let outage = waiting.outage.as_mut().unwrap();
         outage.until = Until::Well { at: 2 * hour };
         outage.holds = false;
-        assert!(list(&waiting, &Listing::default(), 0).starts_with("#1 "));
+        assert!(
+            list(&waiting, &Listing::default(), 0)
+                .lines()
+                .nth(1)
+                .unwrap()
+                .starts_with("#1 ")
+        );
     }
 
     // The system view says, by project and day, the latest first and bounded as every list is, how many calls of
@@ -4377,6 +4913,8 @@ mod tests {
             short_of_time: vec![day(2 * 86_400_000, 1), day(86_400_000, 4), day(0, 2)],
             stopping: None,
             red_main: Vec::new(),
+            nightly_unknown: Vec::new(),
+            unread_main: Vec::new(),
             waited: WaitedFor::default(),
         };
         let said = system_said(&system, &[], 7, 2);
@@ -4425,6 +4963,8 @@ mod tests {
             short_of_time: Vec::new(),
             stopping: None,
             red_main: Vec::new(),
+            nightly_unknown: Vec::new(),
+            unread_main: Vec::new(),
             waited: WaitedFor {
                 by: vec![
                     by(
@@ -4563,6 +5103,8 @@ mod tests {
             short_of_time: Vec::new(),
             stopping: None,
             red_main: Vec::new(),
+            nightly_unknown: Vec::new(),
+            unread_main: Vec::new(),
             waited: WaitedFor::default(),
         };
         let said = system_said(&system, &[], 7, 10);
@@ -4602,17 +5144,17 @@ mod tests {
             may_move: false,
         };
         assert_eq!(
-            waited(&Waited::Agents { outage: outage.clone() }),
+            waited(&Waited::Agents { outage: outage.clone() }, Fit::Whole),
             "W3's round to come back: it is well again, and that round goes first"
         );
         outage.service = web::works::Service::Host;
         assert_eq!(
-            waited(&Waited::Agents { outage: outage.clone() }),
+            waited(&Waited::Agents { outage: outage.clone() }, Fit::Whole),
             "W3's act to come back: it is well again, and that act goes first"
         );
         outage.first = None;
         assert!(
-            waited(&Waited::Agents { outage }).starts_with("the agents' rounds to begin again, as "),
+            waited(&Waited::Agents { outage }, Fit::Whole).starts_with("the agents' rounds to begin again, as "),
             "a wait no round goes first in says its cause"
         );
     }
@@ -4705,6 +5247,7 @@ mod tests {
             project: "Firn-wf".to_string(),
             tests,
             works,
+            nightly: Vec::new(),
         };
         assert_eq!(
             heed(
@@ -4724,6 +5267,175 @@ mod tests {
             "The main branch of Firn-wf is red: `t1`, `t2`, `t3`, `t4`, `t5` and 2 more fail on its head abc, for 1h \
              00m. No work waits for it."
         );
+    }
+
+    // A nightly workflow that failed is a red main with no test of its own: it says which workflow, on which commit and
+    // where the run is, which jobs failed and which tests, the first few by name and the rest counted, and where the
+    // results could not be read, that, with why; what a job's step printed is left to the System view. With tests that fail
+    // on the head as well, the nightly follows the sentence of the tests.
+    #[test]
+    fn wait_says_a_nightly_workflow_that_failed_on_main_with_its_commit_its_run_and_what_failed() {
+        let hour = 3_600_000;
+        let job = |name: &str| web::system::NightlyJob {
+            name: name.to_string(),
+            url: Some(format!("https://github.example/jobs/{name}")),
+            tail: None,
+        };
+        let test = |name: &str| web::system::NightlyTest {
+            unit: "io".to_string(),
+            name: name.to_string(),
+        };
+        let red = web::system::NightlyRed {
+            workflow: "nightly.yml".to_string(),
+            url: "https://github.example/actions/runs/77".to_string(),
+            commit: "0123456789abcdef0123".to_string(),
+            ended: hour,
+            jobs: vec![job("sanitizers"), job("io-hosts")],
+            jobs_unread: None,
+            failed: (1..=7).map(|n| test(&format!("t{n}"))).collect(),
+            unbuilt: Vec::new(),
+            more: 3,
+            tests_unread: None,
+        };
+        let line = |nightly: Vec<NightlyRed>, tests: Vec<RedTest>| Line::MainRed {
+            since: hour,
+            project: "Firn-wf".to_string(),
+            tests,
+            works: Vec::new(),
+            nightly,
+        };
+        let said = heed(&line(vec![red.clone()], Vec::new()), 3 * hour);
+        assert_eq!(
+            said,
+            "The main branch of Firn-wf is red, for 2h 00m: the nightly workflow nightly.yml failed on commit \
+             0123456789ab (https://github.example/actions/runs/77); failed jobs: `sanitizers`, `io-hosts`; failed \
+             tests: `t1`, `t2`, `t3`, `t4`, `t5` and 5 more. No work waits for it. The System view says more."
+        );
+        assert!(!said.contains("its head"), "{said}");
+        // Where the run's results could not be read, that is said with why, and no test is said to have failed.
+        let unread = NightlyRed {
+            failed: Vec::new(),
+            more: 0,
+            tests_unread: Some("the run uploaded no artifact test-results".to_string()),
+            jobs: Vec::new(),
+            jobs_unread: Some("HTTP 404: Not Found".to_string()),
+            ..red.clone()
+        };
+        let said = heed(&line(vec![unread], Vec::new()), 3 * hour);
+        assert!(
+            said.contains(
+                "; its jobs could not be read: HTTP 404: Not Found; the results of its tests could not be read: the \
+                 run uploaded no artifact test-results. No work waits"
+            ),
+            "{said}"
+        );
+        assert!(!said.contains("failed tests"), "{said}");
+        // Units that were not built are named, and the jobs beyond the first few are counted.
+        let unbuilt = NightlyRed {
+            failed: Vec::new(),
+            more: 0,
+            unbuilt: vec![web::system::NightlyUnbuilt {
+                unit: "soak".to_string(),
+                why: "error[E0432]".to_string(),
+            }],
+            jobs: (1..=6).map(|n| job(&format!("j{n}"))).collect(),
+            ..red.clone()
+        };
+        let said = heed(&line(vec![unbuilt], Vec::new()), 3 * hour);
+        assert!(
+            said.contains("failed jobs: `j1`, `j2`, `j3`, `j4`, `j5` and 1 more; units not built: `soak`."),
+            "{said}"
+        );
+        // Beside tests that fail on the head, the nightly is said after them, and the work that waits is still said.
+        let test = RedTest {
+            unit: "carry".to_string(),
+            name: "tools::a".to_string(),
+            head: "abc".to_string(),
+        };
+        let said = heed(&line(vec![red], vec![test]), 3 * hour);
+        assert!(
+            said.starts_with(
+                "The main branch of Firn-wf is red: `tools::a` fails on its head abc, for 2h 00m. No work waits for \
+                 it. Also, the nightly workflow nightly.yml failed on commit 0123456789ab"
+            ),
+            "{said}"
+        );
+    }
+
+    // A nightly workflow that has not run on main as it usually does, and one GitHub refused, are lines of their own, said
+    // with since when and why, and with when the workflow last ran where it did; one that ran once says its pace is not
+    // known.
+    #[test]
+    fn wait_says_a_nightly_workflow_that_has_not_run_or_that_github_refused_with_since_when_and_why() {
+        let (hour, day) = (3_600_000, 86_400_000);
+        let line = |reason| Line::NightlyUnknown {
+            since: hour,
+            project: "Firn-wf".to_string(),
+            workflow: "nightly.yml".to_string(),
+            reason,
+        };
+        assert_eq!(
+            heed(
+                &line(NightlyReason::NotRun {
+                    why: "its latest run began longer ago than the longest gap between its recent runs, 1d".to_string(),
+                    last: Some(hour),
+                }),
+                hour + 2 * day
+            ),
+            "The nightly workflow nightly.yml of Firn-wf has not run on main as it usually does, for 2d 00h: its \
+             latest run began longer ago than the longest gap between its recent runs, 1d; its latest run began 2d \
+             00h ago."
+        );
+        assert_eq!(
+            heed(
+                &line(NightlyReason::NotRun {
+                    why: "it has no run on main".to_string(),
+                    last: None,
+                }),
+                2 * hour
+            ),
+            "The nightly workflow nightly.yml of Firn-wf has not run on main as it usually does, for 1h 00m: it has no \
+             run on main."
+        );
+        assert_eq!(
+            heed(
+                &line(NightlyReason::Unreadable {
+                    why: "HTTP 404: Not Found".to_string(),
+                    held: false,
+                }),
+                2 * hour
+            ),
+            "GitHub refused the engine's read of the nightly workflow nightly.yml of Firn-wf, which waiting does not \
+             mend, for 1h 00m: HTTP 404: Not Found."
+        );
+        assert_eq!(
+            heed(&line(NightlyReason::CadenceUnknown), 2 * hour),
+            "The nightly workflow nightly.yml of Firn-wf has run once, so how often it runs is not known, for 1h 00m."
+        );
+    }
+
+    // An observation the engine added for a work that had ended is said with its number and title, the item and the work
+    // it was added for, how long it has stood, and that it stands until an item takes it in or it is deleted.
+    #[test]
+    fn wait_says_an_observation_the_engine_added_with_its_number_title_and_work_and_how_it_is_handled() {
+        let hour = 3_600_000;
+        let line = |title: Option<&str>| Line::Observed {
+            of: Of {
+                work: 184,
+                item: 90,
+                title: "Greet".to_string(),
+            },
+            since: hour,
+            observation: 7,
+            title: title.map(str::to_string),
+        };
+        assert_eq!(
+            heed(&line(Some("A refusal for a work that had ended")), 3 * hour),
+            "The engine added observation O7 \"A refusal for a work that had ended\" for item #90 \"Greet\", work \
+             W184, which ended and could not take what happened to it, 2h 00m ago; it stands until an item takes it in \
+             or it is deleted (`wf-agents observations` lists it)."
+        );
+        assert!(heed(&line(None), 2 * hour).starts_with("The engine added observation O7 for item #90"));
     }
 
     #[test]
@@ -4819,6 +5531,37 @@ mod tests {
             heed(&ahead, 2 * hour),
             "Item #3 \"item 3\", work W3: has questions the owner may answer ahead: scope (1h 00m), bench (10m 00s)."
         );
+        let mut unremarked = vec![
+            Unremarked {
+                name: "bench".to_string(),
+                version: 2,
+                since: hour + 50 * minute,
+            },
+            Unremarked {
+                name: "scope".to_string(),
+                version: 1,
+                since: hour,
+            },
+        ];
+        let no_remark = |questions: &[Unremarked]| {
+            let line = Line::Unremarked {
+                of: of(3),
+                since: hour,
+                questions: questions.to_vec(),
+            };
+            heed(&line, 2 * hour)
+        };
+        assert_eq!(
+            no_remark(&unremarked),
+            "Item #3 \"item 3\", work W3: has questions the architect has written no remark on: version 2 of bench (10m \
+             00s), version 1 of scope (1h 00m): `wf-agents show 3 questions` gives them."
+        );
+        unremarked.truncate(1);
+        assert_eq!(
+            no_remark(&unremarked),
+            "Item #3 \"item 3\", work W3: has a question the architect has written no remark on: version 2 of bench (10m \
+             00s): `wf-agents show 3 questions` gives it."
+        );
         let paused = item(4, false, &[], &[]).work.now;
         let unexplained = Line::Unexplained {
             of: of(4),
@@ -4871,7 +5614,10 @@ mod tests {
     #[test]
     fn a_work_waiting_for_items_is_said_to_wait_for_them_to_merge() {
         let items = Waited::Items { items: vec![5, 7] };
-        assert_eq!(waited(&items), "the items it depends on to merge: #5 and #7");
+        assert_eq!(
+            waited(&items, Fit::Whole),
+            "the items it depends on to merge: #5 and #7"
+        );
     }
 
     // The engine's wait before a round is tried again is said with the time it is until and how many times in a row, and,
@@ -4880,11 +5626,14 @@ mod tests {
     fn the_engines_wait_before_a_round_is_said_with_what_kept_the_host_where_the_host_did() {
         use web::works::Obstacle;
         let wait = |obstacle| {
-            called(&Call::Wait {
-                until: 1_700_000_000_000,
-                failed: 3,
-                obstacle,
-            })
+            called(
+                &Call::Wait {
+                    until: 1_700_000_000_000,
+                    failed: 3,
+                    obstacle,
+                },
+                Fit::Whole,
+            )
         };
         let until = utc(1_700_000_000_000);
         assert_eq!(
@@ -4932,7 +5681,7 @@ mod tests {
                 obstacle,
             })
         };
-        let said = |obstacle| waited(&call(held(obstacle)));
+        let said = |obstacle| waited(&call(held(obstacle)), Fit::Whole);
         let until = utc(1_700_000_000_000);
         assert_eq!(
             said(web::works::Obstacle::Limit),
@@ -4943,7 +5692,7 @@ mod tests {
         assert!(said(web::works::Obstacle::Fault).ends_with(": GitHub failed"));
         assert!(said(web::works::Obstacle::NoRunner).ends_with(": no machine took the run"));
         assert!(said(web::works::Obstacle::Network).ends_with(": the network failed"));
-        assert_eq!(waited(&call(None)), "call 2, the tool run_tests on \"x\"");
+        assert_eq!(waited(&call(None), Fit::Whole), "call 2, the tool run_tests on \"x\"");
         // A call that waits for its turn on a machine says which and since when.
         let waits = Waited::Call {
             call: 2,
@@ -4963,7 +5712,7 @@ mod tests {
             held: None,
         };
         assert_eq!(
-            waited(&waits),
+            waited(&waits, Fit::Whole),
             format!(
                 "call 2, the tool run_tests on \"x\", waiting since {until} for its turn on the machine 14900k, where \
                  one measurement runs at a time, behind work W33"
@@ -4994,15 +5743,19 @@ mod tests {
         let many = items((1..=105).map(|n| item(n, false, &[], &[])).collect());
         let said = list(&many, &Listing::default(), 0);
         let lines: Vec<&str> = said.lines().collect();
-        assert_eq!(lines.len(), LISTED + 1);
-        assert_eq!(lines[LISTED], "And 5 more: wf-agents list --from 101");
+        // The count of every item comes first, then each of the hundred, then what is left out.
+        assert_eq!(lines.len(), LISTED + 2);
+        assert_eq!(lines[0], "script: 105 not ended (105 halted).");
+        assert_eq!(lines[LISTED + 1], "And 5 more: wf-agents list --from 101");
         let from = Listing {
             from: Some(101),
             ..Listing::default()
         };
         let rest = list(&many, &from, 0);
-        assert_eq!(rest.lines().count(), 5);
-        assert!(rest.starts_with("#101 "), "{rest}");
+        // Which items are given from changes no count.
+        assert_eq!(rest.lines().next(), Some("script: 105 not ended (105 halted)."));
+        assert_eq!(rest.lines().count(), 6);
+        assert!(rest.lines().nth(1).unwrap().starts_with("#101 "), "{rest}");
     }
 
     #[test]
@@ -5016,6 +5769,7 @@ mod tests {
         let some = items(vec![item(1, false, &[], &[]), waiting, item(3, true, &[], &["page"])]);
         let page = |all: bool| Listing {
             tag: Some("page".to_string()),
+            project: None,
             from: None,
             all,
             followed: false,
@@ -5023,15 +5777,15 @@ mod tests {
         // What ended is left out, and counted, unless all are asked for.
         assert_eq!(
             list(&some, &page(false), 0),
-            "#2 (project script) \"item 2\" at level 1, W2 on trial, after #1, tagged page: waits at S1 for the items \
-             it depends on to merge: #1 (nothing has happened yet)\nAnd 1 item that ended, merged or cancelled: \
-             wf-agents list --tag page --all"
+            "script: 1 not ended (1 halted).\n#2 (project script) \"item 2\" at level 1, W2 on trial, after #1, tagged \
+             page: waits at S1 for the items it depends on to merge: #1 (nothing has happened yet)\nAnd 1 item that \
+             ended, merged or cancelled: wf-agents list --tag page --all"
         );
         assert_eq!(
             list(&some, &page(true), 0),
-            "#2 (project script) \"item 2\" at level 1, W2 on trial, after #1, tagged page: waits at S1 for the items \
-             it depends on to merge: #1 (nothing has happened yet)\n#3 (project script) \"item 3\" at level 1, W3 on \
-             trial, tagged page: merged (nothing has happened yet)"
+            "script: 1 not ended (1 halted); 1 merged.\n#2 (project script) \"item 2\" at level 1, W2 on trial, after \
+             #1, tagged page: waits at S1 for the items it depends on to merge: #1 (nothing has happened yet)\n#3 \
+             (project script) \"item 3\" at level 1, W3 on trial, tagged page: merged (nothing has happened yet)"
         );
         let none = Listing {
             tag: Some("none".to_string()),
@@ -5045,7 +5799,8 @@ mod tests {
         let ended = items(vec![item(3, true, &[], &[])]);
         assert_eq!(
             list(&ended, &Listing::default(), 0),
-            "No item that has not ended.\nAnd 1 item that ended, merged or cancelled: wf-agents list --all"
+            "script: 0 not ended.\nNo item that has not ended.\nAnd 1 item that ended, merged or cancelled: wf-agents \
+             list --all"
         );
     }
 
@@ -5061,9 +5816,11 @@ mod tests {
             Region::Reply {
                 block: "plan_words".to_string(),
                 at: 7,
+                version: 2,
             },
             Region::Section {
                 block: "plan".to_string(),
+                read: None,
             },
         ];
         let other = item(3, false, &[], &[]);
@@ -5074,18 +5831,19 @@ mod tests {
         };
         let said = list(&some, &followed, 0);
         let lines: Vec<&str> = said.lines().collect();
-        assert_eq!(lines.len(), 2, "{said}");
+        assert_eq!(lines.len(), 3, "{said}");
+        assert_eq!(lines[0], "script: 1 not ended (1 halted); 1 merged.");
         assert!(
-            lines[0].starts_with("#1 ") && lines[0].contains(", followed: merged"),
+            lines[1].starts_with("#1 ") && lines[1].contains(", followed: merged"),
             "{said}"
         );
         assert!(
-            lines[1].starts_with("#2 ") && lines[1].contains(", followed with 2 new: "),
+            lines[2].starts_with("#2 ") && lines[2].contains(", followed with 2 new: "),
             "{said}"
         );
         // A list of everything not ended says nothing of what is followed: it is for what the works do.
         let all = list(&some, &Listing::default(), 0);
-        assert_eq!(all.lines().count(), 3, "{all}");
+        assert_eq!(all.lines().count(), 4, "{all}");
         assert!(!all.contains("followed"), "{all}");
         let none = list(&items(vec![item(3, false, &[], &[])]), &followed, 0);
         assert_eq!(none, "No item that is followed.");
@@ -5099,27 +5857,29 @@ mod tests {
         assert!(show(&page, 0).contains("\nFollowed: no.\n"));
         page.summary.followed = true;
         assert!(show(&page, 0).contains("\nFollowed: yes, and nothing is new.\n"));
+        // A reply is named by its version's number among its block's versions, not by the place of the entry that wrote it.
         page.summary.news = vec![Region::Reply {
             block: "plan_words".to_string(),
             at: 14,
+            version: 3,
         }];
         let shown = show(&page, 0);
         assert!(
-            shown.contains("\nFollowed: yes, and 1 area is new (clear with `wf-agents clear 1`):\n  reply in plan_words, written at place 14\n"),
+            shown.contains("\nFollowed: yes, and 1 area is new (clear with `wf-agents clear 1`):\n  reply in plan_words, version 3\n"),
             "{shown}"
         );
+        assert!(!shown.contains("place 14"), "{shown}");
         // A message of the architect in the item's talk is named by its number there.
         page.summary.news.push(Region::Talk { n: 3 });
         let shown = show(&page, 0);
         assert!(
-            shown.contains(
-                "\n  reply in plan_words, written at place 14\n  message 3 of the architect in the item's talk\n"
-            ),
+            shown.contains("\n  reply in plan_words, version 3\n  message 3 of the architect in the item's talk\n"),
             "{shown}"
         );
         page.summary.news = (0..NEWS_SHOWN + 7)
             .map(|n| Region::Section {
                 block: format!("block{n}"),
+                read: None,
             })
             .collect();
         let long = show(&page, 0);
@@ -5130,6 +5890,7 @@ mod tests {
         page.summary.news = (0..NEWS_SHOWN * 100)
             .map(|n| Region::Section {
                 block: format!("block{n}"),
+                read: None,
             })
             .collect();
         assert_eq!(show(&page, 0).lines().count(), long.lines().count());
@@ -5143,12 +5904,15 @@ mod tests {
         kept.project = None;
         let said = list(&items(vec![other, kept]), &Listing::default(), 0);
         let lines: Vec<&str> = said.lines().collect();
+        // Each project is counted on a line of its own, the one that names none first.
+        assert_eq!(lines[0], "no project: 1 not ended (1 halted).");
+        assert_eq!(lines[1], "wf-agents: 1 not ended (1 halted).");
         assert!(
-            lines[0].starts_with("#1 (project wf-agents) \"item 1\" at level 1, W1 on trial: "),
+            lines[2].starts_with("#1 (project wf-agents) \"item 1\" at level 1, W1 on trial: "),
             "{said}"
         );
         assert!(
-            lines[1].starts_with("#2 (no project) \"item 2\" at level 1, W2 on trial: "),
+            lines[3].starts_with("#2 (no project) \"item 2\" at level 1, W2 on trial: "),
             "{said}"
         );
     }
@@ -5284,8 +6048,8 @@ mod tests {
             3 * hour,
         );
         let lines: Vec<&str> = said.lines().collect();
-        assert!(lines[0].ends_with(" (last happened 2h 00m ago)"), "{said}");
-        assert!(lines[1].ends_with(" (nothing has happened yet)"), "{said}");
+        assert!(lines[1].ends_with(" (last happened 2h 00m ago)"), "{said}");
+        assert!(lines[2].ends_with(" (nothing has happened yet)"), "{said}");
 
         let mut page = work(0, 0, 0, 0, 0);
         page.summary.last = Some(hour);
@@ -5384,7 +6148,6 @@ mod tests {
                 version: Some(n),
                 engine: false,
                 waits: true,
-                tree: false,
                 withdrawn: None,
                 ask: Some(format!("Which way, {n}?")),
                 options: Vec::new(),
@@ -5394,6 +6157,7 @@ mod tests {
                     at: n,
                     why: None,
                 }),
+                remark: None,
                 skipped: None,
             })
             .collect();
@@ -5501,6 +6265,151 @@ mod tests {
         );
         assert_eq!(few.lines().filter(|l| l.starts_with("  run ")).count(), 3, "{few}");
         assert!(!few.contains(" earlier: ") && !few.contains(" more"), "{few}");
+    }
+
+    /// Question `scope` of version 2 as its page gives it, not answered, with this remark.
+    fn scope(remark: Option<web::works::RemarkPage>) -> QuestionPage {
+        QuestionPage {
+            name: "scope".to_string(),
+            cell: "plan".to_string(),
+            version: Some(2),
+            engine: false,
+            waits: true,
+            withdrawn: None,
+            ask: Some("Which scope?".to_string()),
+            options: Vec::new(),
+            recommends: None,
+            answer: None,
+            remark,
+            skipped: None,
+        }
+    }
+
+    /// The remark of this version, written at the start of 1970, saying this.
+    fn remark_of(version: Option<u64>, text: &str) -> Option<web::works::RemarkPage> {
+        Some(web::works::RemarkPage {
+            version,
+            at: 0,
+            text: text.to_string(),
+        })
+    }
+
+    /// The lines of a question after what it asks and whether it is answered: those of its remark.
+    fn remark_lines(q: &QuestionPage, whole: bool) -> Vec<String> {
+        question(q, whole).split_off(2)
+    }
+
+    const NONE_YET: &str = "    no remark on it yet: wf-agents remark <work> scope 2 --text TEXT";
+
+    // Reference: `wf-agents help show` and `help remark`: under each question its remark, when it was written and that
+    // it is on what was asked before where the question was asked anew since; and that its latest version has none,
+    // with how to write one, where it stands unanswered. Fails where a remark on an earlier version is taken for one on
+    // the latest, or where an answered question or one no version names is said to want one.
+    #[test]
+    fn a_question_is_shown_with_its_remark_or_that_its_latest_version_has_none_yet() {
+        assert_eq!(remark_lines(&scope(None), false), [NONE_YET]);
+        assert_eq!(
+            remark_lines(&scope(remark_of(Some(2), "Take 1.")), false),
+            ["    remark, 1970-01-01 00:00 UTC: Take 1."]
+        );
+        for earlier in [Some(1), None] {
+            assert_eq!(
+                remark_lines(&scope(remark_of(earlier, "Take 1.")), false),
+                [
+                    "    remark on what was asked before, 1970-01-01 00:00 UTC: Take 1.",
+                    NONE_YET
+                ]
+            );
+        }
+        // Answered, it wants no remark, and the one it has is shown.
+        let answered = |remark| QuestionPage {
+            answer: Some(web::works::AnswerPage {
+                option: 1,
+                at: 5,
+                why: None,
+            }),
+            ..scope(remark)
+        };
+        assert_eq!(remark_lines(&answered(None), false), Vec::<String>::new());
+        assert_eq!(
+            remark_lines(&answered(remark_of(Some(2), "Take 1.")), false),
+            ["    remark, 1970-01-01 00:00 UTC: Take 1."]
+        );
+        // No version of its cell's questions names it, so none can be written on it.
+        let unnamed = QuestionPage {
+            version: None,
+            ..scope(None)
+        };
+        assert_eq!(remark_lines(&unnamed, false), Vec::<String>::new());
+    }
+
+    // Reference: principle a-look-brings-back-little: among the rest of a work a remark is one line, cut and saying how
+    // to see it whole, however long it is; the questions alone give it whole, line by line. Fails where a remark's
+    // length reaches what `show` prints of the work, or where the whole is not given or the cut not said.
+    #[test]
+    fn a_remark_is_one_line_among_the_rest_of_a_work_and_whole_among_its_questions() {
+        let lines = scope(remark_of(Some(2), "Take 1.\n\nIt is short.\n"));
+        assert_eq!(
+            remark_lines(&lines, false),
+            ["    remark, 1970-01-01 00:00 UTC: Take 1. (cut: wf-agents show <work> questions)"]
+        );
+        assert_eq!(
+            remark_lines(&lines, true),
+            [
+                "    remark, 1970-01-01 00:00 UTC:",
+                "      Take 1.",
+                "      ",
+                "      It is short."
+            ]
+        );
+        let long = scope(remark_of(Some(2), &"字".repeat(5_000)));
+        let cut = remark_lines(&long, false);
+        assert_eq!(cut.len(), 1);
+        assert!(cut[0].chars().count() < 2 * PARAGRAPH, "{}", cut[0].chars().count());
+        assert!(
+            cut[0].ends_with("… (cut: wf-agents show <work> questions)"),
+            "{}",
+            cut[0]
+        );
+        assert!(remark_lines(&long, true).concat().contains(&"字".repeat(5_000)));
+        // The part of a work that is its questions gives each remark so.
+        let mut page = work(0, 0, 0, 1, 1);
+        page.questions[0].remark = remark_of(Some(1), "Take 1.\nIt is short.");
+        assert!(
+            show_part(&page, Part::Questions, 1).ends_with(":\n      Take 1.\n      It is short."),
+            "{}",
+            show_part(&page, Part::Questions, 1)
+        );
+        assert!(show(&page, 0).contains(": Take 1. (cut: wf-agents show <work> questions)\n"));
+    }
+
+    // A remark that is kept is said with what it is on.
+    #[test]
+    fn a_remark_that_is_kept_is_said_with_the_version_and_the_question_it_is_on() {
+        let act = Act::Remark {
+            question: "scope".to_string(),
+            version: 2,
+            text: "Take 1.".to_string(),
+        };
+        assert_eq!(
+            done(7, &act, None),
+            "The remark on version 2 of the question scope of work W7 is kept."
+        );
+    }
+
+    // A remark is on a version of a question of a work, and is given its text by one of two ways: the command has no
+    // default for any of them. Fails where it is read with one left out, with both texts or with a version that is no
+    // number.
+    #[test]
+    fn a_remark_is_refused_where_it_does_not_say_what_it_is_on_or_what_it_says() {
+        use clap::Parser;
+        let said = |args: &[&str]| crate::Cli::try_parse_from(["wf-agents"].into_iter().chain(args.iter().copied()));
+        assert!(said(&["remark", "7", "scope", "2", "--text", "Take 1."]).is_ok());
+        assert!(said(&["remark", "7", "scope", "2", "--file", "remark.md"]).is_ok());
+        assert!(said(&["remark", "7", "scope", "2"]).is_err());
+        assert!(said(&["remark", "7", "scope", "--text", "Take 1."]).is_err());
+        assert!(said(&["remark", "7", "scope", "latest", "--text", "Take 1."]).is_err());
+        assert!(said(&["remark", "7", "scope", "2", "--text", "Take 1.", "--file", "remark.md"]).is_err());
     }
 
     // A round's miss of its session's cache says why: what differed, that the records do not say, or that nothing
@@ -5831,6 +6740,8 @@ mod tests {
             short_of_time: Vec::new(),
             stopping: None,
             red_main: Vec::new(),
+            nightly_unknown: Vec::new(),
+            unread_main: Vec::new(),
             waited: WaitedFor::default(),
         };
         let said = system_said(&system, &[], 7, 10);
@@ -5844,6 +6755,52 @@ mod tests {
         );
         assert_eq!(lines[12], "  And 2 more: wf-agents system --days 7 --limit 12");
         assert_eq!(lines[13], "Nothing is under way.");
+    }
+
+    // A project whose main's head the engine could not read is said with since when and why, in the report as on the
+    // page; one whose head is read is said nothing of.
+    #[test]
+    fn a_head_of_main_the_engine_could_not_read_is_said_with_since_when_and_why() {
+        let system = |unread_main: Vec<web::system::UnreadMain>| System {
+            now: 0,
+            from: Some(0),
+            spent: Spent::default(),
+            pinged: Spent::default(),
+            weeks: Vec::new(),
+            by_project: Vec::new(),
+            by_cell: Vec::new(),
+            by_model: Vec::new(),
+            by_work: Vec::new(),
+            merged: Vec::new(),
+            cancelled: Vec::new(),
+            added: Vec::new(),
+            sent_back: Vec::new(),
+            failed: Vec::new(),
+            past: Vec::new(),
+            under_way: Vec::new(),
+            tests: Vec::new(),
+            left_behind: Vec::new(),
+            short_of_time: Vec::new(),
+            stopping: None,
+            red_main: Vec::new(),
+            nightly_unknown: Vec::new(),
+            unread_main,
+            waited: WaitedFor::default(),
+        };
+        let unread = web::system::UnreadMain {
+            project: "Firn-wf".to_string(),
+            since: 3_600_000,
+            why: "GitHub answered 502".to_string(),
+        };
+        let said = system_said(&system(vec![unread]), &[], 7, 10);
+        assert!(
+            said.contains(
+                "The head of the main branch of Firn-wf could not be read since 1970-01-01 01:00 UTC: GitHub answered 502\n"
+            ),
+            "{said}"
+        );
+        let said = system_said(&system(Vec::new()), &[], 7, 10);
+        assert!(!said.contains("could not be read"), "{said}");
     }
 
     // What a project's merged checks say of time is bounded as every list of the report is: the slowed tests and the
@@ -5971,6 +6928,8 @@ mod tests {
             short_of_time: Vec::new(),
             stopping: None,
             red_main: Vec::new(),
+            nightly_unknown: Vec::new(),
+            unread_main: Vec::new(),
             waited: WaitedFor::default(),
         };
         let going = [Going {
@@ -6042,6 +7001,8 @@ mod tests {
             short_of_time: Vec::new(),
             stopping: None,
             red_main: Vec::new(),
+            nightly_unknown: Vec::new(),
+            unread_main: Vec::new(),
             waited: WaitedFor::default(),
         };
         let listed =
@@ -6145,6 +7106,8 @@ mod tests {
             short_of_time: Vec::new(),
             stopping: None,
             red_main: Vec::new(),
+            nightly_unknown: Vec::new(),
+            unread_main: Vec::new(),
             waited: WaitedFor::default(),
         };
         let said = system_said(&system, &[], 7, 10);
@@ -6264,7 +7227,7 @@ mod tests {
     // Fails where the cut says nothing of what it left out, or a message loses a line of its text.
     #[test]
     fn a_talk_is_said_with_its_latest_messages_and_what_is_left_out_and_how_to_get_it() {
-        let said = talk_said(&talk_of(25), None, 20);
+        let said = talk_said(&talk_of(25), None, 20, false);
         let lines: Vec<&str> = said.lines().collect();
         assert_eq!(lines[0], "Item #7 \"Greet\" of trial: 25 messages.");
         assert_eq!(lines[1], "5 messages earlier, left out: wf-agents talk 7 --from 1");
@@ -6280,7 +7243,7 @@ mod tests {
             "{said}"
         );
         assert!(!said.contains("Message 5,"), "{said}");
-        let part = talk_said(&talk_of(25), Some(3), 5);
+        let part = talk_said(&talk_of(25), Some(3), 5, false);
         assert!(
             part.contains("2 messages earlier, left out: wf-agents talk 7 --from 1"),
             "{part}"
@@ -6298,7 +7261,7 @@ mod tests {
             ..talk_of(0)
         };
         assert_eq!(
-            talk_said(&none, None, 20),
+            talk_said(&none, None, 20, false),
             "Item #7 \"Greet\" of trial: no one has said anything in its talk yet."
         );
     }
@@ -6329,7 +7292,7 @@ mod tests {
     // having read it. Fails where it gives nothing of why it gives no message.
     #[test]
     fn a_talk_asked_from_past_its_latest_message_says_there_is_none_and_which_is_the_latest() {
-        let said = talk_said(&talk_of(25), Some(99), 20);
+        let said = talk_said(&talk_of(25), Some(99), 20, false);
         assert!(
             said.contains("No message is numbered 99 or more; the latest is 25."),
             "{said}"
@@ -6341,7 +7304,7 @@ mod tests {
     // Fails where it says no message is numbered so.
     #[test]
     fn a_talk_asked_for_no_message_says_the_limit_is_why_none_is_given() {
-        let said = talk_said(&talk_of(25), None, 0);
+        let said = talk_said(&talk_of(25), None, 0, false);
         assert!(
             said.contains("The limit is 0, so no message is given; the latest is 25."),
             "{said}"
@@ -6398,6 +7361,625 @@ mod tests {
         };
         assert_eq!(limit, 20);
     }
+
+    /// A text of an agent, a person or the engine as long as a failed check: a first line over a paragraph, then more.
+    fn long_text() -> String {
+        format!("{}\n{}", "a".repeat(300), "b".repeat(4_700))
+    }
+
+    /// A place a free text enters a line of `list`, by what it is, and the state that holds the text.
+    type Texted = (&'static str, fn(&str) -> Now);
+
+    /// Each place a free text enters a line of `list`.
+    fn texted() -> Vec<Texted> {
+        vec![
+            ("the engine's pause reason", |text| Now::Paused {
+                at: "plan".to_string(),
+                by: Pauser::Engine,
+                ran: true,
+                why: Some(text.to_string()),
+                waits_for: Vec::new(),
+                open: Vec::new(),
+            }),
+            ("the owner's pause reason", |text| Now::Paused {
+                at: "plan".to_string(),
+                by: Pauser::Owner,
+                ran: true,
+                why: Some(text.to_string()),
+                waits_for: Vec::new(),
+                open: Vec::new(),
+            }),
+            ("a wait on the outside", |text| Now::Waits {
+                at: "merge".to_string(),
+                on: vec![Waited::Outside {
+                    source: "main".to_string(),
+                    cell: "merge".to_string(),
+                    why: text.to_string(),
+                }],
+            }),
+            ("a precondition", |text| Now::Waits {
+                at: "merge".to_string(),
+                on: vec![Waited::Precondition {
+                    test: "checked".to_string(),
+                    words: text.to_string(),
+                    by: vec![Maker::Owner],
+                }],
+            }),
+            ("a question for a person", |text| Now::Waits {
+                at: "plan".to_string(),
+                on: vec![Waited::Call {
+                    call: 3,
+                    who: Some(Person::Owner),
+                    what: Call::Question {
+                        who: Person::Owner,
+                        question: text.to_string(),
+                    },
+                    made: 0,
+                    at: None,
+                    queued_for: None,
+                    machine: None,
+                    held: None,
+                }],
+            }),
+            ("a fault", |text| Now::Fault {
+                words: text.to_string(),
+            }),
+            ("a state that cannot be worked out", |text| Now::Broken {
+                words: text.to_string(),
+            }),
+            ("a stall", |text| Now::Stalled {
+                at: "merge".to_string(),
+                on: Vec::new(),
+                by: Vec::new(),
+                why: text.to_string(),
+            }),
+        ]
+    }
+
+    /// The list of one item whose work does this now.
+    fn listed_doing(now: Now) -> String {
+        let mut one = item(1, false, &[], &[]);
+        one.work.now = now;
+        list(&items(vec![one]), &Listing::default(), 0)
+    }
+
+    // The lines of a list are bounded: whatever free text a clause holds, the line gives its first line cut to a
+    // paragraph and where more is. Fails where a source of text enters a line whole, or the pointer is not a command
+    // that runs: `show` takes the work's number bare.
+    #[test]
+    fn a_list_line_is_bounded_whatever_text_its_clause_holds() {
+        let pointer = " (cut; more in `wf-agents show 1`)";
+        for (source, now_of) in texted() {
+            let base = listed_doing(now_of("Short.")).lines().nth(1).unwrap().chars().count();
+            let said = listed_doing(now_of(&long_text()));
+            let line = said.lines().nth(1).unwrap();
+            assert!(line.contains(pointer), "{source}: {line}");
+            assert!(
+                line.chars().count() <= base + PARAGRAPH + 1 + pointer.chars().count(),
+                "{source}: a line of {} characters, where its skeleton takes {base}",
+                line.chars().count()
+            );
+            assert!(!said.contains(&"b".repeat(10)), "{source}: {line}");
+        }
+    }
+
+    // `show` is where more of each text is, which a line of `list` cuts to its first line: its `Now` line gives each up
+    // to a bound, and a reason of a wait on the owner is in its own section, given so too; each says how many characters
+    // it left out and the command that gives the whole, and `show --whole` gives the whole. Fails where a text enters
+    // `show` past the bound, or is cut without saying so, or is not whole where the whole is asked for.
+    #[test]
+    fn show_gives_each_text_the_list_cuts_within_a_bound_and_whole_where_asked() {
+        let text = long_text();
+        let length = text.chars().count();
+        let left = format!(" (cut: {SHOWN_TEXT} of {length} characters; the whole: `wf-agents show 1 --whole`)");
+        let head: String = text.chars().take(SHOWN_TEXT).collect();
+        // What the first SHOWN_TEXT characters hold of the text's second line, and one more than that.
+        let past = "b".repeat(SHOWN_TEXT - 301 + 1);
+        assert!(length > SHOWN_TEXT && head.contains(&past[1..]) && !head.contains(&past));
+        for (source, now_of) in texted() {
+            let mut page = work(0, 0, 0, 0, 0);
+            let base = {
+                page.summary.now = now_of("Short.");
+                show(&page, 0).chars().count()
+            };
+            page.summary.now = now_of(&text);
+            let shown = show(&page, 0);
+            // A question for a person is said in quotes, its newline written as the two characters of it.
+            let (said_head, said_whole) = if source == "a question for a person" {
+                (format!("{head:?}"), format!("{text:?}"))
+            } else {
+                (head.clone(), text.clone())
+            };
+            assert!(shown.contains(&format!("{said_head}{left}")), "{source}: {shown}");
+            assert!(
+                !shown.contains(&past),
+                "{source}: more than the bound of the text is in `show`"
+            );
+            assert!(
+                shown.chars().count() <= base + SHOWN_TEXT + left.chars().count() + 1,
+                "{source}: `show` of {} characters, where its skeleton takes {base}",
+                shown.chars().count()
+            );
+            let whole = show_as(&page, 0, Fit::Whole);
+            assert!(
+                whole.contains(&said_whole),
+                "{source}: the whole text is not in `show --whole`"
+            );
+            assert!(!whole.contains("(cut"), "{source}");
+        }
+        let mut page = work(0, 0, 0, 0, 0);
+        page.summary.waits = vec![web::works::Wait {
+            key: "answer-way".to_string(),
+            why: text.clone(),
+            ends: web::works::Ends::Answer {
+                question: "way".to_string(),
+                version: Some(1),
+            },
+        }];
+        let shown = show(&page, 0);
+        assert!(shown.contains("\nWaits for the owner:\n  answer-way: "), "{shown}");
+        for line in head.lines() {
+            assert!(shown.contains(line), "a line of the reason's beginning is left out");
+        }
+        assert!(shown.contains(&left), "{shown}");
+        assert!(!shown.contains(&past), "{shown}");
+        let whole = show_as(&page, 0, Fit::Whole);
+        for line in text.lines() {
+            assert!(
+                whole.contains(line),
+                "a line of the reason is left out of `show --whole`"
+            );
+        }
+        assert!(!whole.contains("(cut"), "{whole}");
+    }
+
+    // A text within the bound is given as it is, where `show` is not asked for the whole, and a tool's call is given
+    // with its input, cut as any text is.
+    #[test]
+    fn show_gives_a_text_within_the_bound_as_it_is_and_a_tool_calls_input_cut() {
+        let mut page = work(0, 0, 0, 0, 0);
+        let short = "c".repeat(SHOWN_TEXT);
+        page.summary.now = Now::Fault { words: short.clone() };
+        let shown = show(&page, 0);
+        assert!(shown.contains(&short) && !shown.contains("(cut"), "{shown}");
+        page.summary.now = Now::Fault {
+            words: format!("{short}c"),
+        };
+        assert!(show(&page, 0).contains("(cut: 2000 of 2001 characters;"));
+        let input = format!("{{\"checks\":[\"{}\"]}}", "lint".repeat(1_000));
+        page.summary.now = Now::Waits {
+            at: "plan".to_string(),
+            on: vec![Waited::Call {
+                call: 2,
+                who: None,
+                what: Call::Tool {
+                    name: "run_tests".to_string(),
+                    input: input.clone(),
+                },
+                made: 0,
+                at: None,
+                queued_for: None,
+                machine: None,
+                held: None,
+            }],
+        };
+        let shown = show(&page, 0);
+        assert!(
+            shown.contains("the tool run_tests on \"{\\\"checks\\\":[\\\"lintlint"),
+            "{shown}"
+        );
+        assert!(shown.contains("wf-agents show 1 --whole"), "{shown}");
+        assert!(!shown.contains(&"lint".repeat(1_000)), "{shown}");
+        assert!(show_as(&page, 0, Fit::Whole).contains(&"lint".repeat(1_000)));
+    }
+
+    // A cancel that left the work as it was says what it does, as a line of a list does: a long text of it is cut to its
+    // first line with where more is. Fails where the text enters the message whole.
+    #[test]
+    fn a_cancel_that_left_the_work_as_it_was_says_what_it_does_within_a_line() {
+        let said = not_cancelled(4, &Now::Fault { words: long_text() });
+        assert!(said.starts_with("Work W4 is not cancelled: it "), "{said}");
+        assert!(said.contains("(cut; more in `wf-agents show 4`)"), "{said}");
+        assert!(!said.contains(&"b".repeat(10)), "{said}");
+    }
+
+    // A work that waits for two things says both: a long text of the first is cut where it enters the clause, and the
+    // second is whole after it.
+    #[test]
+    fn a_work_waiting_for_two_things_keeps_the_second_whole() {
+        let on = vec![
+            Waited::Outside {
+                source: "main".to_string(),
+                cell: "merge".to_string(),
+                why: long_text(),
+            },
+            Waited::Slot {},
+        ];
+        let said = now(
+            &Now::Waits {
+                at: "merge".to_string(),
+                on,
+            },
+            Fit::Excerpt(4),
+        );
+        assert!(
+            said.ends_with("(cut; more in `wf-agents show 4`); and for a free slot"),
+            "{said}"
+        );
+    }
+
+    // A tool's call is named by the tool in a list and its input, a request's JSON, is left to `show`, which gives it.
+    #[test]
+    fn a_tool_call_is_named_without_its_input_in_the_list() {
+        let input = format!("{{\"checks\":[\"{}\"]}}", "lint".repeat(1_000));
+        let tool = Waited::Call {
+            call: 2,
+            who: None,
+            what: Call::Tool {
+                name: "run_tests".to_string(),
+                input: input.clone(),
+            },
+            made: 0,
+            at: None,
+            queued_for: None,
+            machine: None,
+            held: None,
+        };
+        assert_eq!(
+            waited(&tool, Fit::Excerpt(4)),
+            "call 2, the tool run_tests (its input is in `wf-agents show 4`)"
+        );
+        assert!(waited(&tool, Fit::Whole).contains(&"lint".repeat(1_000)));
+    }
+
+    // A hundred lines of a list, each holding the longest text, stay a hundred bounded lines.
+    #[test]
+    fn a_list_of_a_hundred_items_with_long_texts_is_a_hundred_bounded_lines() {
+        let one = |text: &str| {
+            let mut one = item(1, false, &[], &[]);
+            one.work.now = Now::Fault {
+                words: text.to_string(),
+            };
+            one
+        };
+        let line = list(&items(vec![one("Short.")]), &Listing::default(), 0)
+            .lines()
+            .nth(1)
+            .unwrap()
+            .chars()
+            .count();
+        let many = items(
+            (1..=LISTED as u64)
+                .map(|n| {
+                    let mut it = one(&long_text());
+                    it.number = n;
+                    it.work.number = n;
+                    it
+                })
+                .collect(),
+        );
+        let said = list(&many, &Listing::default(), 0);
+        let bound = LISTED * (line + 10 + PARAGRAPH + 50) + 200;
+        assert!(
+            said.chars().count() <= bound,
+            "{} characters of a list",
+            said.chars().count()
+        );
+    }
+
+    // A line of `wait` for what waits on the owner, and the lines of a halt, give the first line of a reason, say it was
+    // cut and where the whole is.
+    #[test]
+    fn a_wait_line_cuts_a_reason_and_says_so() {
+        let of = |work| web::attention::Of {
+            work,
+            item: 40,
+            title: "Greet".to_string(),
+        };
+        let for_a_person = Line::ForAPerson {
+            of: of(5),
+            since: 0,
+            waits: vec![web::works::Wait {
+                key: "answer-way".to_string(),
+                why: long_text(),
+                ends: web::works::Ends::Answer {
+                    question: "way".to_string(),
+                    version: Some(1),
+                },
+            }],
+            now: Now::Next {
+                cell: "plan".to_string(),
+            },
+        };
+        let said = heed(&for_a_person, 0);
+        assert!(said.contains("(cut; more in `wf-agents show 5`)"), "{said}");
+        assert!(
+            said.chars().count() <= 500,
+            "{} characters: {said}",
+            said.chars().count()
+        );
+        let engine = Line::Unexplained {
+            of: of(6),
+            since: 0,
+            now: Now::Paused {
+                at: "plan".to_string(),
+                by: Pauser::Engine,
+                ran: true,
+                why: Some(long_text()),
+                waits_for: Vec::new(),
+                open: Vec::new(),
+            },
+        };
+        let said = heed(&engine, 0);
+        assert!(said.contains("(cut; more in `wf-agents show 6`)"), "{said}");
+        assert!(
+            said.chars().count() <= 500,
+            "{} characters: {said}",
+            said.chars().count()
+        );
+        let stalled = Line::Stalled {
+            of: of(7),
+            since: 0,
+            now: Now::Stalled {
+                at: "merge".to_string(),
+                on: Vec::new(),
+                by: Vec::new(),
+                why: long_text(),
+            },
+        };
+        let said = heed(&stalled, 0);
+        assert!(said.contains("(cut; more in `wf-agents show 7`)"), "{said}");
+        assert!(
+            said.chars().count() <= 500,
+            "{} characters: {said}",
+            said.chars().count()
+        );
+    }
+
+    // A pause of a work that has begun no round is said not started, as the page says it, and one that has begun a round
+    // is said paused, in each of `list`, `show` and `wait`.
+    #[test]
+    fn a_pause_with_no_round_says_not_started_and_one_with_a_round_says_paused() {
+        let pause = |ran: bool| Now::Paused {
+            at: "plan".to_string(),
+            by: Pauser::Owner,
+            ran,
+            why: None,
+            waits_for: Vec::new(),
+            open: Vec::new(),
+        };
+        let engine = |ran: bool| Now::Paused {
+            at: "plan".to_string(),
+            by: Pauser::Engine,
+            ran,
+            why: None,
+            waits_for: Vec::new(),
+            open: Vec::new(),
+        };
+        for (before, after) in [(pause(false), pause(true)), (engine(false), engine(true))] {
+            let said = listed_doing(before.clone());
+            assert!(said.contains(": not started, "), "{said}");
+            assert!(!listed_doing(after.clone()).contains("not started"));
+            let mut page = work(0, 0, 0, 0, 0);
+            page.summary.now = before.clone();
+            assert!(show(&page, 0).contains("\nNow: not started, "));
+            page.summary.now = after.clone();
+            assert!(!show(&page, 0).contains("not started"));
+            let line = |now: Now| Line::Unexplained {
+                of: web::attention::Of {
+                    work: 5,
+                    item: 40,
+                    title: "Greet".to_string(),
+                },
+                since: 0,
+                now,
+            };
+            assert!(heed(&line(before), 0).contains("not started, "));
+            assert!(!heed(&line(after), 0).contains("not started"));
+        }
+    }
+
+    // A paused item's line gives its reason and the items it waits for together.
+    #[test]
+    fn a_paused_item_says_why_and_what_it_waits_for_on_one_line() {
+        let said = listed_doing(Now::Paused {
+            at: "plan".to_string(),
+            by: Pauser::Owner,
+            ran: true,
+            why: Some("After the base.".to_string()),
+            waits_for: vec![5],
+            open: vec![5],
+        });
+        assert!(
+            said.contains("paused at plan until #5 merges or is cancelled: After the base."),
+            "{said}"
+        );
+    }
+
+    /// An item of this project in this state, with the work doing what it does in that state.
+    fn in_state(number: u64, project: &str, state: State) -> Item {
+        let mut it = item(number, false, &[], &["t"]);
+        it.project = Some(project.to_string());
+        it.work.state = state;
+        it.work.now = match state {
+            State::Merged => Now::Merged { time: None },
+            State::Cancelled => Now::Cancelled { time: None },
+            _ => Now::Next {
+                cell: "plan".to_string(),
+            },
+        };
+        it
+    }
+
+    // The head of a list counts, for each project, the items that have not ended and the state of each, from the state the
+    // engine gives; those that ended only where they are listed; and whichever items `from` leaves out.
+    #[test]
+    fn the_counts_say_each_project_by_state() {
+        let some = items(vec![
+            in_state(1, "a", State::Owner),
+            in_state(2, "a", State::Running),
+            in_state(3, "a", State::Paused),
+            in_state(4, "b", State::NotStarted),
+            in_state(5, "b", State::Merged),
+            in_state(6, "a", State::Cancelled),
+            in_state(7, "b", State::Calling),
+        ]);
+        let head = |listing: &Listing| list(&some, listing, 0).lines().take(2).collect::<Vec<_>>().join("|");
+        let open = "a: 3 not ended (1 waiting for the owner, 1 running, 1 paused).|b: 2 not ended (1 waiting for calls, 1 not started).";
+        assert_eq!(head(&Listing::default()), open);
+        // Those that ended are counted where they are listed: with `--all`, and with `--followed`.
+        let ended = "a: 3 not ended (1 waiting for the owner, 1 running, 1 paused); 1 cancelled.|b: 2 not ended (1 waiting for calls, 1 not started); 1 merged.";
+        assert_eq!(
+            head(&Listing {
+                all: true,
+                ..Listing::default()
+            }),
+            ended
+        );
+        let mut followed = some.clone();
+        followed.items.iter_mut().for_each(|item| item.work.followed = true);
+        assert_eq!(
+            list(
+                &followed,
+                &Listing {
+                    followed: true,
+                    ..Listing::default()
+                },
+                0
+            )
+            .lines()
+            .take(2)
+            .collect::<Vec<_>>()
+            .join("|"),
+            ended
+        );
+        // Where the list begins changes none of it.
+        assert_eq!(
+            head(&Listing {
+                from: Some(6),
+                ..Listing::default()
+            }),
+            open
+        );
+        // What waits on the owner is said as the command line says it, to whoever plans the work.
+        assert!(!open.contains("you"));
+        // The tag chooses what is counted; the others are left out of it.
+        let tagged = list(
+            &some,
+            &Listing {
+                tag: Some("t".to_string()),
+                ..Listing::default()
+            },
+            0,
+        );
+        assert_eq!(tagged.lines().take(2).collect::<Vec<_>>().join("|"), open);
+    }
+
+    /// Every state a work is in.
+    const EVERY_STATE: [State; 11] = [
+        State::Owner,
+        State::Running,
+        State::Calling,
+        State::Items,
+        State::Waiting,
+        State::Paused,
+        State::NotStarted,
+        State::Halted,
+        State::Broken,
+        State::Merged,
+        State::Cancelled,
+    ];
+
+    // The words of every state are different from each other, and each state has a place of its own in a count.
+    #[test]
+    fn each_state_has_words_and_a_place_of_its_own_in_the_command_line() {
+        let words: std::collections::BTreeSet<&str> = EVERY_STATE.iter().map(|state| state_words(*state)).collect();
+        assert_eq!(words.len(), EVERY_STATE.len());
+        let places: Vec<usize> = EVERY_STATE.iter().map(|state| state.place()).collect();
+        assert_eq!(places, (0..EVERY_STATE.len()).collect::<Vec<_>>());
+    }
+
+    // What a line of the counts says of each state adds up to the items it counts as not ended, whichever states they
+    // are in: no state is left out of the count. Fails where a state has no place in the count.
+    #[test]
+    fn the_counts_name_every_state_an_item_is_in() {
+        let some = items(
+            EVERY_STATE
+                .iter()
+                .enumerate()
+                .flat_map(|(k, state)| (0..=k as u64).map(move |n| in_state(100 * k as u64 + n + 1, "a", *state)))
+                .collect(),
+        );
+        let said = counts_said(&some.items.iter().collect::<Vec<_>>(), true);
+        assert_eq!(said.len(), 1);
+        let line = &said[0];
+        let not_ended = line.split(" not ended").next().unwrap().trim_start_matches("a: ");
+        let (inside, after) = line.split_once('(').unwrap().1.split_once(')').unwrap();
+        let sum: usize = inside
+            .split(", ")
+            .map(|part| part.split(' ').next().unwrap().parse::<usize>().unwrap())
+            .sum();
+        assert_eq!(not_ended.parse::<usize>().unwrap(), sum, "{line}");
+        // The ended are named after them, merged and cancelled each.
+        assert!(after.contains("10 merged, 11 cancelled"), "{line}");
+        for state in EVERY_STATE
+            .iter()
+            .filter(|s| !matches!(s, State::Merged | State::Cancelled))
+        {
+            assert!(inside.contains(state_words(*state)), "{line}");
+        }
+    }
+
+    // A list of a project gives its items and counts alone, and says to go on in the same project.
+    #[test]
+    fn a_list_by_project_gives_that_projects_items_and_counts_and_goes_on_in_it() {
+        let mut many: Vec<Item> = (1..=105).map(|n| in_state(n, "a", State::Running)).collect();
+        many.push(in_state(106, "b", State::Running));
+        let some = items(many);
+        let by = Listing {
+            project: Some("a".to_string()),
+            tag: Some("t".to_string()),
+            ..Listing::default()
+        };
+        let said = list(&some, &by, 0);
+        assert_eq!(said.lines().next(), Some("a: 105 not ended (105 running)."));
+        assert!(!said.contains("b: "), "{said}");
+        assert!(!said.contains("#106"), "{said}");
+        assert!(
+            said.ends_with("And 5 more: wf-agents list --project a --tag t --from 101"),
+            "{said}"
+        );
+        let none = Listing {
+            project: Some("c".to_string()),
+            ..Listing::default()
+        };
+        assert_eq!(list(&some, &none, 0), "No item that has not ended of the project c.");
+    }
+
+    // A message of a talk longer than the bound is cut, says so, and gives the command that reads it whole; `--whole`
+    // gives it whole, and a shorter one is as it was.
+    #[test]
+    fn a_long_message_of_a_talk_is_cut_with_the_command_that_gives_it_whole() {
+        let mut page = talk_of(2);
+        page.messages[0].text = "z".repeat(5_000);
+        let said = talk_said(&page, None, 20, false);
+        assert!(
+            !said.contains(&"z".repeat(TALK_MESSAGE + 1)),
+            "{} characters",
+            said.chars().count()
+        );
+        assert!(said.contains(&"z".repeat(TALK_MESSAGE)));
+        assert!(
+            said.contains(
+                "(cut: 2000 of 5000 characters; the whole message: `wf-agents talk 7 --from 1 --limit 1 --whole`)"
+            ),
+            "{said}"
+        );
+        let whole = talk_said(&page, Some(1), 1, true);
+        assert!(whole.contains(&"z".repeat(5_000)), "{whole}");
+        assert!(!whole.contains("(cut:"), "{whole}");
+        assert!(said.contains("Words 2.\n  More words."), "{said}");
+    }
 }
 
 /// The most of each field of a fork's return that is said, in characters: the whole is kept on the engine's machine, in
@@ -6421,6 +8003,7 @@ pub fn forked_said(page: &ForkPage) -> String {
             false => text.to_string(),
         }
     };
+    // default: an answer that is no JSON gives no fields, and the fork's own text is said instead.
     let answer: Option<serde_json::Value> = page.answer.as_deref().and_then(|a| serde_json::from_str(a).ok());
     let mut fields = Vec::new();
     if let Some(answer) = &answer {

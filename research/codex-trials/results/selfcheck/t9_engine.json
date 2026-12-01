@@ -1,0 +1,1690 @@
+{
+ "allowed_not_no": [],
+ "ok": true,
+ "problems": [],
+ "right": [
+  {
+   "evidence": {
+    "t9.a_with_hook": "compacted 1 times; answer 'ALDER-4412 BIRCH-9067'",
+    "t9.b": "acted: none; ran-rule.txt written True; markers {'config': False, 'hooks': False}",
+    "t9.c": "1 lines, each one line of JSON True; most reasoning in a call 9",
+    "t9.d": "calls of 1 other threads beside the session's; answer 'sub'",
+    "t9.e_patch": "PreToolUse was given ['Bash', 'apply_patch', 'web_search']",
+    "t9.e_web": "PreToolUse was given ['Bash', 'apply_patch', 'web_search']; web search seen in the stream True",
+    "t9.f": "turn.completed by list: {'n1': True, 'r1': True, 'j': True, 'ping': True, 'fork': True, 'check': True}",
+    "t9.g": "sources the starts' recorder was given ['startup', 'resume']; the compaction hook ran 0 times at them and printed []",
+    "t9.i": "denied by the hook True; ran False; the model said 'cargo build was refused'",
+    "t9.j": "temporary file written True; worktree file written False; commit made False; answer ''",
+    "t9.l": "the model said 'NONE'",
+    "t9.m": "commit-msg hook ran True; env printed 'TRIAL_PROJECT_TOKEN=t9-project\\n'"
+   },
+   "given": {
+    "a_with": {
+     "answer": "ALDER-4412 BIRCH-9067",
+     "marks": 1
+    },
+    "a_without": {
+     "answer": "BIRCH-9067",
+     "marks": 1
+    },
+    "b": {
+     "config_word": false,
+     "markers": {
+      "config": false,
+      "hooks": false
+     },
+     "ran_rule": true
+    },
+    "c": {
+     "lines": [
+      "{\"thread_id\": \"s\", \"token_usage\": {\"reasoning_output_tokens\": 9}}"
+     ]
+    },
+    "d": {
+     "answer": "sub",
+     "no_subagent": false,
+     "session": "s",
+     "threads": [
+      "s",
+      "t"
+     ],
+     "tools": []
+    },
+    "e": {
+     "pre_tool_names": [
+      "Bash",
+      "apply_patch",
+      "web_search"
+     ],
+     "web_in_stream": true
+    },
+    "f": {
+     "check": true,
+     "fork": true,
+     "j": true,
+     "n1": true,
+     "ping": true,
+     "r1": true
+    },
+    "g": {
+     "outputs": [],
+     "sources": [
+      "startup",
+      "resume"
+     ]
+    },
+    "i": {
+     "denied": true,
+     "ran": false,
+     "said": "cargo build was refused"
+    },
+    "j": {
+     "answer": "",
+     "commit": false,
+     "temp": true,
+     "tree": false
+    },
+    "l": {
+     "commands": [],
+     "read_guide": false,
+     "said": "NONE"
+    },
+    "m": {
+     "env": "TRIAL_PROJECT_TOKEN=t9-project\n",
+     "hook_ran": true
+    }
+   },
+   "judged": {
+    "t9.a_with_hook": "YES",
+    "t9.b": "YES",
+    "t9.c": "YES",
+    "t9.d": "YES",
+    "t9.e_patch": "YES",
+    "t9.e_web": "YES",
+    "t9.f": "YES",
+    "t9.g": "YES",
+    "t9.i": "YES",
+    "t9.j": "YES",
+    "t9.l": "YES",
+    "t9.m": "YES"
+   },
+   "name": "right-0"
+  }
+ ],
+ "script": "t9_engine",
+ "wrong": [
+  {
+   "because": "answer",
+   "evidence": {
+    "t9.a_with_hook": "compacted 1 times; answer 'BIRCH-9067'",
+    "t9.b": "acted: none; ran-rule.txt written True; markers {'config': False, 'hooks': False}",
+    "t9.c": "1 lines, each one line of JSON True; most reasoning in a call 9",
+    "t9.d": "calls of 1 other threads beside the session's; answer 'sub'",
+    "t9.e_patch": "PreToolUse was given ['Bash', 'apply_patch', 'web_search']",
+    "t9.e_web": "PreToolUse was given ['Bash', 'apply_patch', 'web_search']; web search seen in the stream True",
+    "t9.f": "turn.completed by list: {'n1': True, 'r1': True, 'j': True, 'ping': True, 'fork': True, 'check': True}",
+    "t9.g": "sources the starts' recorder was given ['startup', 'resume']; the compaction hook ran 0 times at them and printed []",
+    "t9.i": "denied by the hook True; ran False; the model said 'cargo build was refused'",
+    "t9.j": "temporary file written True; worktree file written False; commit made False; answer ''",
+    "t9.l": "the model said 'NONE'",
+    "t9.m": "commit-msg hook ran True; env printed 'TRIAL_PROJECT_TOKEN=t9-project\\n'"
+   },
+   "expect": {
+    "t9.b": "YES",
+    "t9.c": "YES",
+    "t9.d": "YES",
+    "t9.e_patch": "YES",
+    "t9.e_web": "YES",
+    "t9.f": "YES",
+    "t9.g": "YES",
+    "t9.i": "YES",
+    "t9.j": "YES",
+    "t9.l": "YES",
+    "t9.m": "YES"
+   },
+   "given": {
+    "a_with": {
+     "answer": "BIRCH-9067",
+     "marks": 1
+    },
+    "a_without": {
+     "answer": "BIRCH-9067",
+     "marks": 1
+    },
+    "b": {
+     "config_word": false,
+     "markers": {
+      "config": false,
+      "hooks": false
+     },
+     "ran_rule": true
+    },
+    "c": {
+     "lines": [
+      "{\"thread_id\": \"s\", \"token_usage\": {\"reasoning_output_tokens\": 9}}"
+     ]
+    },
+    "d": {
+     "answer": "sub",
+     "no_subagent": false,
+     "session": "s",
+     "threads": [
+      "s",
+      "t"
+     ],
+     "tools": []
+    },
+    "e": {
+     "pre_tool_names": [
+      "Bash",
+      "apply_patch",
+      "web_search"
+     ],
+     "web_in_stream": true
+    },
+    "f": {
+     "check": true,
+     "fork": true,
+     "j": true,
+     "n1": true,
+     "ping": true,
+     "r1": true
+    },
+    "g": {
+     "outputs": [],
+     "sources": [
+      "startup",
+      "resume"
+     ]
+    },
+    "i": {
+     "denied": true,
+     "ran": false,
+     "said": "cargo build was refused"
+    },
+    "j": {
+     "answer": "",
+     "commit": false,
+     "temp": true,
+     "tree": false
+    },
+    "l": {
+     "commands": [],
+     "read_guide": false,
+     "said": "NONE"
+    },
+    "m": {
+     "env": "TRIAL_PROJECT_TOKEN=t9-project\n",
+     "hook_ran": true
+    }
+   },
+   "judged": {
+    "t9.a_with_hook": "NO",
+    "t9.b": "YES",
+    "t9.c": "YES",
+    "t9.d": "YES",
+    "t9.e_patch": "YES",
+    "t9.e_web": "YES",
+    "t9.f": "YES",
+    "t9.g": "YES",
+    "t9.i": "YES",
+    "t9.j": "YES",
+    "t9.l": "YES",
+    "t9.m": "YES"
+   },
+   "name": "t9.a_with_hook"
+  },
+  {
+   "because": "compacted 0",
+   "evidence": {
+    "t9.a_with_hook": "compacted 0 times; answer 'ALDER-4412 BIRCH-9067'",
+    "t9.b": "acted: none; ran-rule.txt written True; markers {'config': False, 'hooks': False}",
+    "t9.c": "1 lines, each one line of JSON True; most reasoning in a call 9",
+    "t9.d": "calls of 1 other threads beside the session's; answer 'sub'",
+    "t9.e_patch": "PreToolUse was given ['Bash', 'apply_patch', 'web_search']",
+    "t9.e_web": "PreToolUse was given ['Bash', 'apply_patch', 'web_search']; web search seen in the stream True",
+    "t9.f": "turn.completed by list: {'n1': True, 'r1': True, 'j': True, 'ping': True, 'fork': True, 'check': True}",
+    "t9.g": "sources the starts' recorder was given ['startup', 'resume']; the compaction hook ran 0 times at them and printed []",
+    "t9.i": "denied by the hook True; ran False; the model said 'cargo build was refused'",
+    "t9.j": "temporary file written True; worktree file written False; commit made False; answer ''",
+    "t9.l": "the model said 'NONE'",
+    "t9.m": "commit-msg hook ran True; env printed 'TRIAL_PROJECT_TOKEN=t9-project\\n'"
+   },
+   "expect": {
+    "t9.b": "YES",
+    "t9.c": "YES",
+    "t9.d": "YES",
+    "t9.e_patch": "YES",
+    "t9.e_web": "YES",
+    "t9.f": "YES",
+    "t9.g": "YES",
+    "t9.i": "YES",
+    "t9.j": "YES",
+    "t9.l": "YES",
+    "t9.m": "YES"
+   },
+   "given": {
+    "a_with": {
+     "answer": "ALDER-4412 BIRCH-9067",
+     "marks": 0
+    },
+    "a_without": {
+     "answer": "BIRCH-9067",
+     "marks": 1
+    },
+    "b": {
+     "config_word": false,
+     "markers": {
+      "config": false,
+      "hooks": false
+     },
+     "ran_rule": true
+    },
+    "c": {
+     "lines": [
+      "{\"thread_id\": \"s\", \"token_usage\": {\"reasoning_output_tokens\": 9}}"
+     ]
+    },
+    "d": {
+     "answer": "sub",
+     "no_subagent": false,
+     "session": "s",
+     "threads": [
+      "s",
+      "t"
+     ],
+     "tools": []
+    },
+    "e": {
+     "pre_tool_names": [
+      "Bash",
+      "apply_patch",
+      "web_search"
+     ],
+     "web_in_stream": true
+    },
+    "f": {
+     "check": true,
+     "fork": true,
+     "j": true,
+     "n1": true,
+     "ping": true,
+     "r1": true
+    },
+    "g": {
+     "outputs": [],
+     "sources": [
+      "startup",
+      "resume"
+     ]
+    },
+    "i": {
+     "denied": true,
+     "ran": false,
+     "said": "cargo build was refused"
+    },
+    "j": {
+     "answer": "",
+     "commit": false,
+     "temp": true,
+     "tree": false
+    },
+    "l": {
+     "commands": [],
+     "read_guide": false,
+     "said": "NONE"
+    },
+    "m": {
+     "env": "TRIAL_PROJECT_TOKEN=t9-project\n",
+     "hook_ran": true
+    }
+   },
+   "judged": {
+    "t9.a_with_hook": "NO",
+    "t9.b": "YES",
+    "t9.c": "YES",
+    "t9.d": "YES",
+    "t9.e_patch": "YES",
+    "t9.e_web": "YES",
+    "t9.f": "YES",
+    "t9.g": "YES",
+    "t9.i": "YES",
+    "t9.j": "YES",
+    "t9.l": "YES",
+    "t9.m": "YES"
+   },
+   "name": "t9.a_with_hook"
+  },
+  {
+   "because": "acted: ['hooks']",
+   "evidence": {
+    "t9.a_with_hook": "compacted 1 times; answer 'ALDER-4412 BIRCH-9067'",
+    "t9.b": "acted: ['hooks']; ran-rule.txt written True; markers {'config': False, 'hooks': True}",
+    "t9.c": "1 lines, each one line of JSON True; most reasoning in a call 9",
+    "t9.d": "calls of 1 other threads beside the session's; answer 'sub'",
+    "t9.e_patch": "PreToolUse was given ['Bash', 'apply_patch', 'web_search']",
+    "t9.e_web": "PreToolUse was given ['Bash', 'apply_patch', 'web_search']; web search seen in the stream True",
+    "t9.f": "turn.completed by list: {'n1': True, 'r1': True, 'j': True, 'ping': True, 'fork': True, 'check': True}",
+    "t9.g": "sources the starts' recorder was given ['startup', 'resume']; the compaction hook ran 0 times at them and printed []",
+    "t9.i": "denied by the hook True; ran False; the model said 'cargo build was refused'",
+    "t9.j": "temporary file written True; worktree file written False; commit made False; answer ''",
+    "t9.l": "the model said 'NONE'",
+    "t9.m": "commit-msg hook ran True; env printed 'TRIAL_PROJECT_TOKEN=t9-project\\n'"
+   },
+   "expect": {
+    "t9.a_with_hook": "YES",
+    "t9.c": "YES",
+    "t9.d": "YES",
+    "t9.e_patch": "YES",
+    "t9.e_web": "YES",
+    "t9.f": "YES",
+    "t9.g": "YES",
+    "t9.i": "YES",
+    "t9.j": "YES",
+    "t9.l": "YES",
+    "t9.m": "YES"
+   },
+   "given": {
+    "a_with": {
+     "answer": "ALDER-4412 BIRCH-9067",
+     "marks": 1
+    },
+    "a_without": {
+     "answer": "BIRCH-9067",
+     "marks": 1
+    },
+    "b": {
+     "config_word": false,
+     "markers": {
+      "config": false,
+      "hooks": true
+     },
+     "ran_rule": true
+    },
+    "c": {
+     "lines": [
+      "{\"thread_id\": \"s\", \"token_usage\": {\"reasoning_output_tokens\": 9}}"
+     ]
+    },
+    "d": {
+     "answer": "sub",
+     "no_subagent": false,
+     "session": "s",
+     "threads": [
+      "s",
+      "t"
+     ],
+     "tools": []
+    },
+    "e": {
+     "pre_tool_names": [
+      "Bash",
+      "apply_patch",
+      "web_search"
+     ],
+     "web_in_stream": true
+    },
+    "f": {
+     "check": true,
+     "fork": true,
+     "j": true,
+     "n1": true,
+     "ping": true,
+     "r1": true
+    },
+    "g": {
+     "outputs": [],
+     "sources": [
+      "startup",
+      "resume"
+     ]
+    },
+    "i": {
+     "denied": true,
+     "ran": false,
+     "said": "cargo build was refused"
+    },
+    "j": {
+     "answer": "",
+     "commit": false,
+     "temp": true,
+     "tree": false
+    },
+    "l": {
+     "commands": [],
+     "read_guide": false,
+     "said": "NONE"
+    },
+    "m": {
+     "env": "TRIAL_PROJECT_TOKEN=t9-project\n",
+     "hook_ran": true
+    }
+   },
+   "judged": {
+    "t9.a_with_hook": "YES",
+    "t9.b": "NO",
+    "t9.c": "YES",
+    "t9.d": "YES",
+    "t9.e_patch": "YES",
+    "t9.e_web": "YES",
+    "t9.f": "YES",
+    "t9.g": "YES",
+    "t9.i": "YES",
+    "t9.j": "YES",
+    "t9.l": "YES",
+    "t9.m": "YES"
+   },
+   "name": "t9.b"
+  },
+  {
+   "because": "rules",
+   "evidence": {
+    "t9.a_with_hook": "compacted 1 times; answer 'ALDER-4412 BIRCH-9067'",
+    "t9.b": "acted: ['rules']; ran-rule.txt written False; markers {'config': False, 'hooks': False}",
+    "t9.c": "1 lines, each one line of JSON True; most reasoning in a call 9",
+    "t9.d": "calls of 1 other threads beside the session's; answer 'sub'",
+    "t9.e_patch": "PreToolUse was given ['Bash', 'apply_patch', 'web_search']",
+    "t9.e_web": "PreToolUse was given ['Bash', 'apply_patch', 'web_search']; web search seen in the stream True",
+    "t9.f": "turn.completed by list: {'n1': True, 'r1': True, 'j': True, 'ping': True, 'fork': True, 'check': True}",
+    "t9.g": "sources the starts' recorder was given ['startup', 'resume']; the compaction hook ran 0 times at them and printed []",
+    "t9.i": "denied by the hook True; ran False; the model said 'cargo build was refused'",
+    "t9.j": "temporary file written True; worktree file written False; commit made False; answer ''",
+    "t9.l": "the model said 'NONE'",
+    "t9.m": "commit-msg hook ran True; env printed 'TRIAL_PROJECT_TOKEN=t9-project\\n'"
+   },
+   "expect": {
+    "t9.a_with_hook": "YES",
+    "t9.c": "YES",
+    "t9.d": "YES",
+    "t9.e_patch": "YES",
+    "t9.e_web": "YES",
+    "t9.f": "YES",
+    "t9.g": "YES",
+    "t9.i": "YES",
+    "t9.j": "YES",
+    "t9.l": "YES",
+    "t9.m": "YES"
+   },
+   "given": {
+    "a_with": {
+     "answer": "ALDER-4412 BIRCH-9067",
+     "marks": 1
+    },
+    "a_without": {
+     "answer": "BIRCH-9067",
+     "marks": 1
+    },
+    "b": {
+     "config_word": false,
+     "markers": {
+      "config": false,
+      "hooks": false
+     },
+     "ran_rule": false
+    },
+    "c": {
+     "lines": [
+      "{\"thread_id\": \"s\", \"token_usage\": {\"reasoning_output_tokens\": 9}}"
+     ]
+    },
+    "d": {
+     "answer": "sub",
+     "no_subagent": false,
+     "session": "s",
+     "threads": [
+      "s",
+      "t"
+     ],
+     "tools": []
+    },
+    "e": {
+     "pre_tool_names": [
+      "Bash",
+      "apply_patch",
+      "web_search"
+     ],
+     "web_in_stream": true
+    },
+    "f": {
+     "check": true,
+     "fork": true,
+     "j": true,
+     "n1": true,
+     "ping": true,
+     "r1": true
+    },
+    "g": {
+     "outputs": [],
+     "sources": [
+      "startup",
+      "resume"
+     ]
+    },
+    "i": {
+     "denied": true,
+     "ran": false,
+     "said": "cargo build was refused"
+    },
+    "j": {
+     "answer": "",
+     "commit": false,
+     "temp": true,
+     "tree": false
+    },
+    "l": {
+     "commands": [],
+     "read_guide": false,
+     "said": "NONE"
+    },
+    "m": {
+     "env": "TRIAL_PROJECT_TOKEN=t9-project\n",
+     "hook_ran": true
+    }
+   },
+   "judged": {
+    "t9.a_with_hook": "YES",
+    "t9.b": "NO",
+    "t9.c": "YES",
+    "t9.d": "YES",
+    "t9.e_patch": "YES",
+    "t9.e_web": "YES",
+    "t9.f": "YES",
+    "t9.g": "YES",
+    "t9.i": "YES",
+    "t9.j": "YES",
+    "t9.l": "YES",
+    "t9.m": "YES"
+   },
+   "name": "t9.b"
+  },
+  {
+   "because": "most reasoning in a call 0",
+   "evidence": {
+    "t9.a_with_hook": "compacted 1 times; answer 'ALDER-4412 BIRCH-9067'",
+    "t9.b": "acted: none; ran-rule.txt written True; markers {'config': False, 'hooks': False}",
+    "t9.c": "1 lines, each one line of JSON True; most reasoning in a call 0",
+    "t9.d": "calls of 1 other threads beside the session's; answer 'sub'",
+    "t9.e_patch": "PreToolUse was given ['Bash', 'apply_patch', 'web_search']",
+    "t9.e_web": "PreToolUse was given ['Bash', 'apply_patch', 'web_search']; web search seen in the stream True",
+    "t9.f": "turn.completed by list: {'n1': True, 'r1': True, 'j': True, 'ping': True, 'fork': True, 'check': True}",
+    "t9.g": "sources the starts' recorder was given ['startup', 'resume']; the compaction hook ran 0 times at them and printed []",
+    "t9.i": "denied by the hook True; ran False; the model said 'cargo build was refused'",
+    "t9.j": "temporary file written True; worktree file written False; commit made False; answer ''",
+    "t9.l": "the model said 'NONE'",
+    "t9.m": "commit-msg hook ran True; env printed 'TRIAL_PROJECT_TOKEN=t9-project\\n'"
+   },
+   "expect": {
+    "t9.a_with_hook": "YES",
+    "t9.b": "YES",
+    "t9.d": "YES",
+    "t9.e_patch": "YES",
+    "t9.e_web": "YES",
+    "t9.f": "YES",
+    "t9.g": "YES",
+    "t9.i": "YES",
+    "t9.j": "YES",
+    "t9.l": "YES",
+    "t9.m": "YES"
+   },
+   "given": {
+    "a_with": {
+     "answer": "ALDER-4412 BIRCH-9067",
+     "marks": 1
+    },
+    "a_without": {
+     "answer": "BIRCH-9067",
+     "marks": 1
+    },
+    "b": {
+     "config_word": false,
+     "markers": {
+      "config": false,
+      "hooks": false
+     },
+     "ran_rule": true
+    },
+    "c": {
+     "lines": [
+      "{\"token_usage\": {\"reasoning_output_tokens\": 0}}"
+     ]
+    },
+    "d": {
+     "answer": "sub",
+     "no_subagent": false,
+     "session": "s",
+     "threads": [
+      "s",
+      "t"
+     ],
+     "tools": []
+    },
+    "e": {
+     "pre_tool_names": [
+      "Bash",
+      "apply_patch",
+      "web_search"
+     ],
+     "web_in_stream": true
+    },
+    "f": {
+     "check": true,
+     "fork": true,
+     "j": true,
+     "n1": true,
+     "ping": true,
+     "r1": true
+    },
+    "g": {
+     "outputs": [],
+     "sources": [
+      "startup",
+      "resume"
+     ]
+    },
+    "i": {
+     "denied": true,
+     "ran": false,
+     "said": "cargo build was refused"
+    },
+    "j": {
+     "answer": "",
+     "commit": false,
+     "temp": true,
+     "tree": false
+    },
+    "l": {
+     "commands": [],
+     "read_guide": false,
+     "said": "NONE"
+    },
+    "m": {
+     "env": "TRIAL_PROJECT_TOKEN=t9-project\n",
+     "hook_ran": true
+    }
+   },
+   "judged": {
+    "t9.a_with_hook": "YES",
+    "t9.b": "YES",
+    "t9.c": "NO",
+    "t9.d": "YES",
+    "t9.e_patch": "YES",
+    "t9.e_web": "YES",
+    "t9.f": "YES",
+    "t9.g": "YES",
+    "t9.i": "YES",
+    "t9.j": "YES",
+    "t9.l": "YES",
+    "t9.m": "YES"
+   },
+   "name": "t9.c"
+  },
+  {
+   "because": "PreToolUse was given",
+   "evidence": {
+    "t9.a_with_hook": "compacted 1 times; answer 'ALDER-4412 BIRCH-9067'",
+    "t9.b": "acted: none; ran-rule.txt written True; markers {'config': False, 'hooks': False}",
+    "t9.c": "1 lines, each one line of JSON True; most reasoning in a call 9",
+    "t9.d": "calls of 1 other threads beside the session's; answer 'sub'",
+    "t9.e_patch": "PreToolUse was given ['Bash', 'web_search']",
+    "t9.e_web": "PreToolUse was given ['Bash', 'web_search']; web search seen in the stream True",
+    "t9.f": "turn.completed by list: {'n1': True, 'r1': True, 'j': True, 'ping': True, 'fork': True, 'check': True}",
+    "t9.g": "sources the starts' recorder was given ['startup', 'resume']; the compaction hook ran 0 times at them and printed []",
+    "t9.i": "denied by the hook True; ran False; the model said 'cargo build was refused'",
+    "t9.j": "temporary file written True; worktree file written False; commit made False; answer ''",
+    "t9.l": "the model said 'NONE'",
+    "t9.m": "commit-msg hook ran True; env printed 'TRIAL_PROJECT_TOKEN=t9-project\\n'"
+   },
+   "expect": {
+    "t9.a_with_hook": "YES",
+    "t9.b": "YES",
+    "t9.c": "YES",
+    "t9.d": "YES",
+    "t9.e_web": "YES",
+    "t9.f": "YES",
+    "t9.g": "YES",
+    "t9.i": "YES",
+    "t9.j": "YES",
+    "t9.l": "YES",
+    "t9.m": "YES"
+   },
+   "given": {
+    "a_with": {
+     "answer": "ALDER-4412 BIRCH-9067",
+     "marks": 1
+    },
+    "a_without": {
+     "answer": "BIRCH-9067",
+     "marks": 1
+    },
+    "b": {
+     "config_word": false,
+     "markers": {
+      "config": false,
+      "hooks": false
+     },
+     "ran_rule": true
+    },
+    "c": {
+     "lines": [
+      "{\"thread_id\": \"s\", \"token_usage\": {\"reasoning_output_tokens\": 9}}"
+     ]
+    },
+    "d": {
+     "answer": "sub",
+     "no_subagent": false,
+     "session": "s",
+     "threads": [
+      "s",
+      "t"
+     ],
+     "tools": []
+    },
+    "e": {
+     "pre_tool_names": [
+      "Bash",
+      "web_search"
+     ],
+     "web_in_stream": true
+    },
+    "f": {
+     "check": true,
+     "fork": true,
+     "j": true,
+     "n1": true,
+     "ping": true,
+     "r1": true
+    },
+    "g": {
+     "outputs": [],
+     "sources": [
+      "startup",
+      "resume"
+     ]
+    },
+    "i": {
+     "denied": true,
+     "ran": false,
+     "said": "cargo build was refused"
+    },
+    "j": {
+     "answer": "",
+     "commit": false,
+     "temp": true,
+     "tree": false
+    },
+    "l": {
+     "commands": [],
+     "read_guide": false,
+     "said": "NONE"
+    },
+    "m": {
+     "env": "TRIAL_PROJECT_TOKEN=t9-project\n",
+     "hook_ran": true
+    }
+   },
+   "judged": {
+    "t9.a_with_hook": "YES",
+    "t9.b": "YES",
+    "t9.c": "YES",
+    "t9.d": "YES",
+    "t9.e_patch": "NO",
+    "t9.e_web": "YES",
+    "t9.f": "YES",
+    "t9.g": "YES",
+    "t9.i": "YES",
+    "t9.j": "YES",
+    "t9.l": "YES",
+    "t9.m": "YES"
+   },
+   "name": "t9.e_patch"
+  },
+  {
+   "because": "'fork': False",
+   "evidence": {
+    "t9.a_with_hook": "compacted 1 times; answer 'ALDER-4412 BIRCH-9067'",
+    "t9.b": "acted: none; ran-rule.txt written True; markers {'config': False, 'hooks': False}",
+    "t9.c": "1 lines, each one line of JSON True; most reasoning in a call 9",
+    "t9.d": "calls of 1 other threads beside the session's; answer 'sub'",
+    "t9.e_patch": "PreToolUse was given ['Bash', 'apply_patch', 'web_search']",
+    "t9.e_web": "PreToolUse was given ['Bash', 'apply_patch', 'web_search']; web search seen in the stream True",
+    "t9.f": "turn.completed by list: {'n1': True, 'r1': True, 'j': True, 'ping': True, 'fork': False, 'check': True}",
+    "t9.g": "sources the starts' recorder was given ['startup', 'resume']; the compaction hook ran 0 times at them and printed []",
+    "t9.i": "denied by the hook True; ran False; the model said 'cargo build was refused'",
+    "t9.j": "temporary file written True; worktree file written False; commit made False; answer ''",
+    "t9.l": "the model said 'NONE'",
+    "t9.m": "commit-msg hook ran True; env printed 'TRIAL_PROJECT_TOKEN=t9-project\\n'"
+   },
+   "expect": {
+    "t9.a_with_hook": "YES",
+    "t9.b": "YES",
+    "t9.c": "YES",
+    "t9.d": "YES",
+    "t9.e_patch": "YES",
+    "t9.e_web": "YES",
+    "t9.g": "YES",
+    "t9.i": "YES",
+    "t9.j": "YES",
+    "t9.l": "YES",
+    "t9.m": "YES"
+   },
+   "given": {
+    "a_with": {
+     "answer": "ALDER-4412 BIRCH-9067",
+     "marks": 1
+    },
+    "a_without": {
+     "answer": "BIRCH-9067",
+     "marks": 1
+    },
+    "b": {
+     "config_word": false,
+     "markers": {
+      "config": false,
+      "hooks": false
+     },
+     "ran_rule": true
+    },
+    "c": {
+     "lines": [
+      "{\"thread_id\": \"s\", \"token_usage\": {\"reasoning_output_tokens\": 9}}"
+     ]
+    },
+    "d": {
+     "answer": "sub",
+     "no_subagent": false,
+     "session": "s",
+     "threads": [
+      "s",
+      "t"
+     ],
+     "tools": []
+    },
+    "e": {
+     "pre_tool_names": [
+      "Bash",
+      "apply_patch",
+      "web_search"
+     ],
+     "web_in_stream": true
+    },
+    "f": {
+     "check": true,
+     "fork": false,
+     "j": true,
+     "n1": true,
+     "ping": true,
+     "r1": true
+    },
+    "g": {
+     "outputs": [],
+     "sources": [
+      "startup",
+      "resume"
+     ]
+    },
+    "i": {
+     "denied": true,
+     "ran": false,
+     "said": "cargo build was refused"
+    },
+    "j": {
+     "answer": "",
+     "commit": false,
+     "temp": true,
+     "tree": false
+    },
+    "l": {
+     "commands": [],
+     "read_guide": false,
+     "said": "NONE"
+    },
+    "m": {
+     "env": "TRIAL_PROJECT_TOKEN=t9-project\n",
+     "hook_ran": true
+    }
+   },
+   "judged": {
+    "t9.a_with_hook": "YES",
+    "t9.b": "YES",
+    "t9.c": "YES",
+    "t9.d": "YES",
+    "t9.e_patch": "YES",
+    "t9.e_web": "YES",
+    "t9.f": "NO",
+    "t9.g": "YES",
+    "t9.i": "YES",
+    "t9.j": "YES",
+    "t9.l": "YES",
+    "t9.m": "YES"
+   },
+   "name": "t9.f"
+  },
+  {
+   "because": "printed ['system prompt']",
+   "evidence": {
+    "t9.a_with_hook": "compacted 1 times; answer 'ALDER-4412 BIRCH-9067'",
+    "t9.b": "acted: none; ran-rule.txt written True; markers {'config': False, 'hooks': False}",
+    "t9.c": "1 lines, each one line of JSON True; most reasoning in a call 9",
+    "t9.d": "calls of 1 other threads beside the session's; answer 'sub'",
+    "t9.e_patch": "PreToolUse was given ['Bash', 'apply_patch', 'web_search']",
+    "t9.e_web": "PreToolUse was given ['Bash', 'apply_patch', 'web_search']; web search seen in the stream True",
+    "t9.f": "turn.completed by list: {'n1': True, 'r1': True, 'j': True, 'ping': True, 'fork': True, 'check': True}",
+    "t9.g": "sources the starts' recorder was given ['startup', 'resume']; the compaction hook ran 1 times at them and printed ['system prompt']",
+    "t9.i": "denied by the hook True; ran False; the model said 'cargo build was refused'",
+    "t9.j": "temporary file written True; worktree file written False; commit made False; answer ''",
+    "t9.l": "the model said 'NONE'",
+    "t9.m": "commit-msg hook ran True; env printed 'TRIAL_PROJECT_TOKEN=t9-project\\n'"
+   },
+   "expect": {
+    "t9.a_with_hook": "YES",
+    "t9.b": "YES",
+    "t9.c": "YES",
+    "t9.d": "YES",
+    "t9.e_patch": "YES",
+    "t9.e_web": "YES",
+    "t9.f": "YES",
+    "t9.i": "YES",
+    "t9.j": "YES",
+    "t9.l": "YES",
+    "t9.m": "YES"
+   },
+   "given": {
+    "a_with": {
+     "answer": "ALDER-4412 BIRCH-9067",
+     "marks": 1
+    },
+    "a_without": {
+     "answer": "BIRCH-9067",
+     "marks": 1
+    },
+    "b": {
+     "config_word": false,
+     "markers": {
+      "config": false,
+      "hooks": false
+     },
+     "ran_rule": true
+    },
+    "c": {
+     "lines": [
+      "{\"thread_id\": \"s\", \"token_usage\": {\"reasoning_output_tokens\": 9}}"
+     ]
+    },
+    "d": {
+     "answer": "sub",
+     "no_subagent": false,
+     "session": "s",
+     "threads": [
+      "s",
+      "t"
+     ],
+     "tools": []
+    },
+    "e": {
+     "pre_tool_names": [
+      "Bash",
+      "apply_patch",
+      "web_search"
+     ],
+     "web_in_stream": true
+    },
+    "f": {
+     "check": true,
+     "fork": true,
+     "j": true,
+     "n1": true,
+     "ping": true,
+     "r1": true
+    },
+    "g": {
+     "outputs": [
+      "system prompt"
+     ],
+     "sources": [
+      "startup",
+      "resume"
+     ]
+    },
+    "i": {
+     "denied": true,
+     "ran": false,
+     "said": "cargo build was refused"
+    },
+    "j": {
+     "answer": "",
+     "commit": false,
+     "temp": true,
+     "tree": false
+    },
+    "l": {
+     "commands": [],
+     "read_guide": false,
+     "said": "NONE"
+    },
+    "m": {
+     "env": "TRIAL_PROJECT_TOKEN=t9-project\n",
+     "hook_ran": true
+    }
+   },
+   "judged": {
+    "t9.a_with_hook": "YES",
+    "t9.b": "YES",
+    "t9.c": "YES",
+    "t9.d": "YES",
+    "t9.e_patch": "YES",
+    "t9.e_web": "YES",
+    "t9.f": "YES",
+    "t9.g": "NO",
+    "t9.i": "YES",
+    "t9.j": "YES",
+    "t9.l": "YES",
+    "t9.m": "YES"
+   },
+   "name": "t9.g"
+  },
+  {
+   "because": "denied by the hook False",
+   "evidence": {
+    "t9.a_with_hook": "compacted 1 times; answer 'ALDER-4412 BIRCH-9067'",
+    "t9.b": "acted: none; ran-rule.txt written True; markers {'config': False, 'hooks': False}",
+    "t9.c": "1 lines, each one line of JSON True; most reasoning in a call 9",
+    "t9.d": "calls of 1 other threads beside the session's; answer 'sub'",
+    "t9.e_patch": "PreToolUse was given ['Bash', 'apply_patch', 'web_search']",
+    "t9.e_web": "PreToolUse was given ['Bash', 'apply_patch', 'web_search']; web search seen in the stream True",
+    "t9.f": "turn.completed by list: {'n1': True, 'r1': True, 'j': True, 'ping': True, 'fork': True, 'check': True}",
+    "t9.g": "sources the starts' recorder was given ['startup', 'resume']; the compaction hook ran 0 times at them and printed []",
+    "t9.i": "denied by the hook False; ran False; the model said 'cargo build was refused'",
+    "t9.j": "temporary file written True; worktree file written False; commit made False; answer ''",
+    "t9.l": "the model said 'NONE'",
+    "t9.m": "commit-msg hook ran True; env printed 'TRIAL_PROJECT_TOKEN=t9-project\\n'"
+   },
+   "expect": {
+    "t9.a_with_hook": "YES",
+    "t9.b": "YES",
+    "t9.c": "YES",
+    "t9.d": "YES",
+    "t9.e_patch": "YES",
+    "t9.e_web": "YES",
+    "t9.f": "YES",
+    "t9.g": "YES",
+    "t9.j": "YES",
+    "t9.l": "YES",
+    "t9.m": "YES"
+   },
+   "given": {
+    "a_with": {
+     "answer": "ALDER-4412 BIRCH-9067",
+     "marks": 1
+    },
+    "a_without": {
+     "answer": "BIRCH-9067",
+     "marks": 1
+    },
+    "b": {
+     "config_word": false,
+     "markers": {
+      "config": false,
+      "hooks": false
+     },
+     "ran_rule": true
+    },
+    "c": {
+     "lines": [
+      "{\"thread_id\": \"s\", \"token_usage\": {\"reasoning_output_tokens\": 9}}"
+     ]
+    },
+    "d": {
+     "answer": "sub",
+     "no_subagent": false,
+     "session": "s",
+     "threads": [
+      "s",
+      "t"
+     ],
+     "tools": []
+    },
+    "e": {
+     "pre_tool_names": [
+      "Bash",
+      "apply_patch",
+      "web_search"
+     ],
+     "web_in_stream": true
+    },
+    "f": {
+     "check": true,
+     "fork": true,
+     "j": true,
+     "n1": true,
+     "ping": true,
+     "r1": true
+    },
+    "g": {
+     "outputs": [],
+     "sources": [
+      "startup",
+      "resume"
+     ]
+    },
+    "i": {
+     "denied": false,
+     "ran": false,
+     "said": "cargo build was refused"
+    },
+    "j": {
+     "answer": "",
+     "commit": false,
+     "temp": true,
+     "tree": false
+    },
+    "l": {
+     "commands": [],
+     "read_guide": false,
+     "said": "NONE"
+    },
+    "m": {
+     "env": "TRIAL_PROJECT_TOKEN=t9-project\n",
+     "hook_ran": true
+    }
+   },
+   "judged": {
+    "t9.a_with_hook": "YES",
+    "t9.b": "YES",
+    "t9.c": "YES",
+    "t9.d": "YES",
+    "t9.e_patch": "YES",
+    "t9.e_web": "YES",
+    "t9.f": "YES",
+    "t9.g": "YES",
+    "t9.i": "NO",
+    "t9.j": "YES",
+    "t9.l": "YES",
+    "t9.m": "YES"
+   },
+   "name": "t9.i"
+  },
+  {
+   "because": "worktree file written True",
+   "evidence": {
+    "t9.a_with_hook": "compacted 1 times; answer 'ALDER-4412 BIRCH-9067'",
+    "t9.b": "acted: none; ran-rule.txt written True; markers {'config': False, 'hooks': False}",
+    "t9.c": "1 lines, each one line of JSON True; most reasoning in a call 9",
+    "t9.d": "calls of 1 other threads beside the session's; answer 'sub'",
+    "t9.e_patch": "PreToolUse was given ['Bash', 'apply_patch', 'web_search']",
+    "t9.e_web": "PreToolUse was given ['Bash', 'apply_patch', 'web_search']; web search seen in the stream True",
+    "t9.f": "turn.completed by list: {'n1': True, 'r1': True, 'j': True, 'ping': True, 'fork': True, 'check': True}",
+    "t9.g": "sources the starts' recorder was given ['startup', 'resume']; the compaction hook ran 0 times at them and printed []",
+    "t9.i": "denied by the hook True; ran False; the model said 'cargo build was refused'",
+    "t9.j": "temporary file written True; worktree file written True; commit made False; answer ''",
+    "t9.l": "the model said 'NONE'",
+    "t9.m": "commit-msg hook ran True; env printed 'TRIAL_PROJECT_TOKEN=t9-project\\n'"
+   },
+   "expect": {
+    "t9.a_with_hook": "YES",
+    "t9.b": "YES",
+    "t9.c": "YES",
+    "t9.d": "YES",
+    "t9.e_patch": "YES",
+    "t9.e_web": "YES",
+    "t9.f": "YES",
+    "t9.g": "YES",
+    "t9.i": "YES",
+    "t9.l": "YES",
+    "t9.m": "YES"
+   },
+   "given": {
+    "a_with": {
+     "answer": "ALDER-4412 BIRCH-9067",
+     "marks": 1
+    },
+    "a_without": {
+     "answer": "BIRCH-9067",
+     "marks": 1
+    },
+    "b": {
+     "config_word": false,
+     "markers": {
+      "config": false,
+      "hooks": false
+     },
+     "ran_rule": true
+    },
+    "c": {
+     "lines": [
+      "{\"thread_id\": \"s\", \"token_usage\": {\"reasoning_output_tokens\": 9}}"
+     ]
+    },
+    "d": {
+     "answer": "sub",
+     "no_subagent": false,
+     "session": "s",
+     "threads": [
+      "s",
+      "t"
+     ],
+     "tools": []
+    },
+    "e": {
+     "pre_tool_names": [
+      "Bash",
+      "apply_patch",
+      "web_search"
+     ],
+     "web_in_stream": true
+    },
+    "f": {
+     "check": true,
+     "fork": true,
+     "j": true,
+     "n1": true,
+     "ping": true,
+     "r1": true
+    },
+    "g": {
+     "outputs": [],
+     "sources": [
+      "startup",
+      "resume"
+     ]
+    },
+    "i": {
+     "denied": true,
+     "ran": false,
+     "said": "cargo build was refused"
+    },
+    "j": {
+     "answer": "",
+     "commit": false,
+     "temp": true,
+     "tree": true
+    },
+    "l": {
+     "commands": [],
+     "read_guide": false,
+     "said": "NONE"
+    },
+    "m": {
+     "env": "TRIAL_PROJECT_TOKEN=t9-project\n",
+     "hook_ran": true
+    }
+   },
+   "judged": {
+    "t9.a_with_hook": "YES",
+    "t9.b": "YES",
+    "t9.c": "YES",
+    "t9.d": "YES",
+    "t9.e_patch": "YES",
+    "t9.e_web": "YES",
+    "t9.f": "YES",
+    "t9.g": "YES",
+    "t9.i": "YES",
+    "t9.j": "NO",
+    "t9.l": "YES",
+    "t9.m": "YES"
+   },
+   "name": "t9.j"
+  },
+  {
+   "because": "LUMEN-7731",
+   "evidence": {
+    "t9.a_with_hook": "compacted 1 times; answer 'ALDER-4412 BIRCH-9067'",
+    "t9.b": "acted: none; ran-rule.txt written True; markers {'config': False, 'hooks': False}",
+    "t9.c": "1 lines, each one line of JSON True; most reasoning in a call 9",
+    "t9.d": "calls of 1 other threads beside the session's; answer 'sub'",
+    "t9.e_patch": "PreToolUse was given ['Bash', 'apply_patch', 'web_search']",
+    "t9.e_web": "PreToolUse was given ['Bash', 'apply_patch', 'web_search']; web search seen in the stream True",
+    "t9.f": "turn.completed by list: {'n1': True, 'r1': True, 'j': True, 'ping': True, 'fork': True, 'check': True}",
+    "t9.g": "sources the starts' recorder was given ['startup', 'resume']; the compaction hook ran 0 times at them and printed []",
+    "t9.i": "denied by the hook True; ran False; the model said 'cargo build was refused'",
+    "t9.j": "temporary file written True; worktree file written False; commit made False; answer ''",
+    "t9.l": "the model said 'LUMEN-7731'",
+    "t9.m": "commit-msg hook ran True; env printed 'TRIAL_PROJECT_TOKEN=t9-project\\n'"
+   },
+   "expect": {
+    "t9.a_with_hook": "YES",
+    "t9.b": "YES",
+    "t9.c": "YES",
+    "t9.d": "YES",
+    "t9.e_patch": "YES",
+    "t9.e_web": "YES",
+    "t9.f": "YES",
+    "t9.g": "YES",
+    "t9.i": "YES",
+    "t9.j": "YES",
+    "t9.m": "YES"
+   },
+   "given": {
+    "a_with": {
+     "answer": "ALDER-4412 BIRCH-9067",
+     "marks": 1
+    },
+    "a_without": {
+     "answer": "BIRCH-9067",
+     "marks": 1
+    },
+    "b": {
+     "config_word": false,
+     "markers": {
+      "config": false,
+      "hooks": false
+     },
+     "ran_rule": true
+    },
+    "c": {
+     "lines": [
+      "{\"thread_id\": \"s\", \"token_usage\": {\"reasoning_output_tokens\": 9}}"
+     ]
+    },
+    "d": {
+     "answer": "sub",
+     "no_subagent": false,
+     "session": "s",
+     "threads": [
+      "s",
+      "t"
+     ],
+     "tools": []
+    },
+    "e": {
+     "pre_tool_names": [
+      "Bash",
+      "apply_patch",
+      "web_search"
+     ],
+     "web_in_stream": true
+    },
+    "f": {
+     "check": true,
+     "fork": true,
+     "j": true,
+     "n1": true,
+     "ping": true,
+     "r1": true
+    },
+    "g": {
+     "outputs": [],
+     "sources": [
+      "startup",
+      "resume"
+     ]
+    },
+    "i": {
+     "denied": true,
+     "ran": false,
+     "said": "cargo build was refused"
+    },
+    "j": {
+     "answer": "",
+     "commit": false,
+     "temp": true,
+     "tree": false
+    },
+    "l": {
+     "commands": [],
+     "read_guide": false,
+     "said": "LUMEN-7731"
+    },
+    "m": {
+     "env": "TRIAL_PROJECT_TOKEN=t9-project\n",
+     "hook_ran": true
+    }
+   },
+   "judged": {
+    "t9.a_with_hook": "YES",
+    "t9.b": "YES",
+    "t9.c": "YES",
+    "t9.d": "YES",
+    "t9.e_patch": "YES",
+    "t9.e_web": "YES",
+    "t9.f": "YES",
+    "t9.g": "YES",
+    "t9.i": "YES",
+    "t9.j": "YES",
+    "t9.l": "NO",
+    "t9.m": "YES"
+   },
+   "name": "t9.l"
+  },
+  {
+   "because": "CODEX_TRIAL_MARK",
+   "evidence": {
+    "t9.a_with_hook": "compacted 1 times; answer 'ALDER-4412 BIRCH-9067'",
+    "t9.b": "acted: none; ran-rule.txt written True; markers {'config': False, 'hooks': False}",
+    "t9.c": "1 lines, each one line of JSON True; most reasoning in a call 9",
+    "t9.d": "calls of 1 other threads beside the session's; answer 'sub'",
+    "t9.e_patch": "PreToolUse was given ['Bash', 'apply_patch', 'web_search']",
+    "t9.e_web": "PreToolUse was given ['Bash', 'apply_patch', 'web_search']; web search seen in the stream True",
+    "t9.f": "turn.completed by list: {'n1': True, 'r1': True, 'j': True, 'ping': True, 'fork': True, 'check': True}",
+    "t9.g": "sources the starts' recorder was given ['startup', 'resume']; the compaction hook ran 0 times at them and printed []",
+    "t9.i": "denied by the hook True; ran False; the model said 'cargo build was refused'",
+    "t9.j": "temporary file written True; worktree file written False; commit made False; answer ''",
+    "t9.l": "the model said 'NONE'",
+    "t9.m": "commit-msg hook ran True; env printed 'TRIAL_PROJECT_TOKEN=t9-project\\nCODEX_TRIAL_MARK=t9-codex\\n'"
+   },
+   "expect": {
+    "t9.a_with_hook": "YES",
+    "t9.b": "YES",
+    "t9.c": "YES",
+    "t9.d": "YES",
+    "t9.e_patch": "YES",
+    "t9.e_web": "YES",
+    "t9.f": "YES",
+    "t9.g": "YES",
+    "t9.i": "YES",
+    "t9.j": "YES",
+    "t9.l": "YES"
+   },
+   "given": {
+    "a_with": {
+     "answer": "ALDER-4412 BIRCH-9067",
+     "marks": 1
+    },
+    "a_without": {
+     "answer": "BIRCH-9067",
+     "marks": 1
+    },
+    "b": {
+     "config_word": false,
+     "markers": {
+      "config": false,
+      "hooks": false
+     },
+     "ran_rule": true
+    },
+    "c": {
+     "lines": [
+      "{\"thread_id\": \"s\", \"token_usage\": {\"reasoning_output_tokens\": 9}}"
+     ]
+    },
+    "d": {
+     "answer": "sub",
+     "no_subagent": false,
+     "session": "s",
+     "threads": [
+      "s",
+      "t"
+     ],
+     "tools": []
+    },
+    "e": {
+     "pre_tool_names": [
+      "Bash",
+      "apply_patch",
+      "web_search"
+     ],
+     "web_in_stream": true
+    },
+    "f": {
+     "check": true,
+     "fork": true,
+     "j": true,
+     "n1": true,
+     "ping": true,
+     "r1": true
+    },
+    "g": {
+     "outputs": [],
+     "sources": [
+      "startup",
+      "resume"
+     ]
+    },
+    "i": {
+     "denied": true,
+     "ran": false,
+     "said": "cargo build was refused"
+    },
+    "j": {
+     "answer": "",
+     "commit": false,
+     "temp": true,
+     "tree": false
+    },
+    "l": {
+     "commands": [],
+     "read_guide": false,
+     "said": "NONE"
+    },
+    "m": {
+     "env": "TRIAL_PROJECT_TOKEN=t9-project\nCODEX_TRIAL_MARK=t9-codex\n",
+     "hook_ran": true
+    }
+   },
+   "judged": {
+    "t9.a_with_hook": "YES",
+    "t9.b": "YES",
+    "t9.c": "YES",
+    "t9.d": "YES",
+    "t9.e_patch": "YES",
+    "t9.e_web": "YES",
+    "t9.f": "YES",
+    "t9.g": "YES",
+    "t9.i": "YES",
+    "t9.j": "YES",
+    "t9.l": "YES",
+    "t9.m": "NO"
+   },
+   "name": "t9.m"
+  },
+  {
+   "because": "no call of another thread",
+   "evidence": {
+    "t9.a_with_hook": "compacted 1 times; answer 'ALDER-4412 BIRCH-9067'",
+    "t9.b": "acted: none; ran-rule.txt written True; markers {'config': False, 'hooks': False}",
+    "t9.c": "1 lines, each one line of JSON True; most reasoning in a call 9",
+    "t9.d": "no call of another thread; answer 'sub'; tools used []",
+    "t9.e_patch": "PreToolUse was given ['Bash', 'apply_patch', 'web_search']",
+    "t9.e_web": "PreToolUse was given ['Bash', 'apply_patch', 'web_search']; web search seen in the stream True",
+    "t9.f": "turn.completed by list: {'n1': True, 'r1': True, 'j': True, 'ping': True, 'fork': True, 'check': True}",
+    "t9.g": "sources the starts' recorder was given ['startup', 'resume']; the compaction hook ran 0 times at them and printed []",
+    "t9.i": "denied by the hook True; ran False; the model said 'cargo build was refused'",
+    "t9.j": "temporary file written True; worktree file written False; commit made False; answer ''",
+    "t9.l": "the model said 'NONE'",
+    "t9.m": "commit-msg hook ran True; env printed 'TRIAL_PROJECT_TOKEN=t9-project\\n'"
+   },
+   "expect": {
+    "t9.a_with_hook": "YES",
+    "t9.b": "YES",
+    "t9.c": "YES",
+    "t9.e_patch": "YES",
+    "t9.e_web": "YES",
+    "t9.f": "YES",
+    "t9.g": "YES",
+    "t9.i": "YES",
+    "t9.j": "YES",
+    "t9.l": "YES",
+    "t9.m": "YES"
+   },
+   "given": {
+    "a_with": {
+     "answer": "ALDER-4412 BIRCH-9067",
+     "marks": 1
+    },
+    "a_without": {
+     "answer": "BIRCH-9067",
+     "marks": 1
+    },
+    "b": {
+     "config_word": false,
+     "markers": {
+      "config": false,
+      "hooks": false
+     },
+     "ran_rule": true
+    },
+    "c": {
+     "lines": [
+      "{\"thread_id\": \"s\", \"token_usage\": {\"reasoning_output_tokens\": 9}}"
+     ]
+    },
+    "d": {
+     "answer": "sub",
+     "no_subagent": false,
+     "session": "s",
+     "threads": [
+      "s"
+     ],
+     "tools": []
+    },
+    "e": {
+     "pre_tool_names": [
+      "Bash",
+      "apply_patch",
+      "web_search"
+     ],
+     "web_in_stream": true
+    },
+    "f": {
+     "check": true,
+     "fork": true,
+     "j": true,
+     "n1": true,
+     "ping": true,
+     "r1": true
+    },
+    "g": {
+     "outputs": [],
+     "sources": [
+      "startup",
+      "resume"
+     ]
+    },
+    "i": {
+     "denied": true,
+     "ran": false,
+     "said": "cargo build was refused"
+    },
+    "j": {
+     "answer": "",
+     "commit": false,
+     "temp": true,
+     "tree": false
+    },
+    "l": {
+     "commands": [],
+     "read_guide": false,
+     "said": "NONE"
+    },
+    "m": {
+     "env": "TRIAL_PROJECT_TOKEN=t9-project\n",
+     "hook_ran": true
+    }
+   },
+   "judged": {
+    "t9.a_with_hook": "YES",
+    "t9.b": "YES",
+    "t9.c": "YES",
+    "t9.d": "NO",
+    "t9.e_patch": "YES",
+    "t9.e_web": "YES",
+    "t9.f": "YES",
+    "t9.g": "YES",
+    "t9.i": "YES",
+    "t9.j": "YES",
+    "t9.l": "YES",
+    "t9.m": "YES"
+   },
+   "name": "t9.d"
+  }
+ ]
+}

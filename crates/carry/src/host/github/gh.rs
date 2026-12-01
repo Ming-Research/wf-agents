@@ -15,7 +15,9 @@ use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
 
 use super::Credential;
-use super::api::{Api, Check, File, Jobs, Layer, Listed, OPEN_PULLS, Outcome, Pull, Run, Runner, Runners, State};
+use super::api::{
+    Api, Check, File, Jobs, Latest, Layer, Listed, OPEN_PULLS, Outcome, Past, Pull, Run, Runner, Runners, State,
+};
 use crate::acts::failing::told_by_its_words;
 use crate::host::Failed;
 use decide::{Obstacle, Retry};
@@ -124,6 +126,8 @@ impl Gh {
         if let (Some(body), Some(mut pipe)) = (body, child.stdin.take()) {
             let bytes = body.to_string().into_bytes();
             tokio::spawn(async move {
+                // default: a failed write of the body to `gh` leaves `gh` with a cut or empty body, which it refuses
+                // and the answer or the missing answer is returned as the error.
                 let _ = pipe.write_all(&bytes).await;
             });
         }
@@ -208,7 +212,9 @@ impl Gh {
                 .json("GET", &paged, None, &[200])
                 .await
                 .map_err(|failed| failed.why)?;
-            let listed = listed["runners"].as_array().cloned().unwrap_or_default();
+            let listed = listed["runners"]
+                .as_array()
+                .ok_or_else(|| format!("GitHub's answer to GET {paged} has no `runners`"))?;
             runners.extend(listed.iter().map(runner));
             if listed.len() < 100 {
                 break;
@@ -236,7 +242,37 @@ impl Gh {
         ok: &[u16],
     ) -> Result<Value, Failed> {
         let body = self.want(method, path, body, ok).await?;
-        serde_json::from_str(&body).map_err(|e| format!("GitHub's answer to {method} {path} is not JSON: {e}").into())
+        read_json(&body, |e| {
+            format!("GitHub's answer to {method} {path} is not JSON: {e}")
+        })
+    }
+
+    /// What a list GitHub answers holds under `key`, the pages after the first read as well: GitHub gives a page of at
+    /// most `per_page` and says in `total_count` how many the list holds, so that a list longer than a page is not read
+    /// as its first page. The first page's answer is `first`, to `path`, which names `per_page` as its page's size.
+    async fn listed(&self, path: &str, key: &str, first: Value, per_page: usize) -> Result<Vec<Value>, Failed> {
+        let missing = |what: &str| format!("GitHub's answer to GET {path} has no `{what}`");
+        let mut all = first[key].as_array().ok_or_else(|| missing(key))?.clone();
+        let total = first["total_count"].as_u64().ok_or_else(|| missing("total_count"))?;
+        let mut page = 1;
+        while (all.len() as u64) < total {
+            page += 1;
+            let paged = format!("{path}&page={page}");
+            let more = self.json("GET", &paged, None, &[200]).await?;
+            let more = more[key]
+                .as_array()
+                .ok_or_else(|| format!("GitHub's answer to GET {paged} has no `{key}`"))?;
+            if more.is_empty() || more.len() > per_page {
+                return Err(format!(
+                    "GitHub's answer to GET {paged} holds {} {key}, where {} of {total} are read and a page holds {per_page}",
+                    more.len(),
+                    all.len()
+                )
+                .into());
+            }
+            all.extend(more.iter().cloned());
+        }
+        Ok(all)
     }
 }
 
@@ -246,8 +282,9 @@ impl Api for Gh {
         let answer = self.ask("GET", &path, None).await?;
         match answer.status {
             200 => {
-                let value: Value = serde_json::from_str(&answer.body)
-                    .map_err(|e| format!("GitHub's answer to GET {path} is not JSON: {e}"))?;
+                let value = read_json(&answer.body, |e| {
+                    format!("GitHub's answer to GET {path} is not JSON: {e}")
+                })?;
                 Ok(Some(pull(&value)?))
             }
             404 => Ok(None),
@@ -256,6 +293,7 @@ impl Api for Gh {
     }
 
     async fn pulls(&self, branch: &str) -> Result<Vec<Pull>, Failed> {
+        // default: the first part of a split of the repository name always exists, so the default is never taken.
         let owner = self.repository.split('/').next().unwrap_or_default();
         let path = format!(
             "repos/{}/pulls?head={owner}:{branch}&state=all&per_page=100",
@@ -302,7 +340,7 @@ impl Api for Gh {
 
     async fn runs(&self, workflow: &str, branch: &str, tag: Option<&str>) -> Result<Listed, Failed> {
         let path = format!(
-            "repos/{}/actions/workflows/{workflow}/runs?branch={branch}&event=workflow_dispatch&per_page=50",
+            "repos/{}/actions/workflows/{workflow}/runs?branch={branch}&event=workflow_dispatch&per_page=100",
             self.repository
         );
         // GitHub answers 304 to a request that names the entity tag of the answer it would give again, and does not
@@ -312,15 +350,47 @@ impl Api for Gh {
         let answer = self.ask_with("GET", &path, None, &flags).await?;
         match answer.status {
             200 => {
-                let listed: Value = serde_json::from_str(&answer.body)
-                    .map_err(|e| format!("GitHub's answer to GET {path} is not JSON: {e}"))?;
-                let runs = listed["workflow_runs"].as_array().cloned().unwrap_or_default();
+                let listed = read_json(&answer.body, |e| {
+                    format!("GitHub's answer to GET {path} is not JSON: {e}")
+                })?;
+                // The latest runs alone are what is asked for, and each look asks for them anew: the list of every run
+                // is long, and GitHub gives no more than the latest thousand of it, whatever its total.
+                let runs = listed["workflow_runs"]
+                    .as_array()
+                    .ok_or_else(|| format!("GitHub's answer to GET {path} has no `workflow_runs`"))?;
                 Ok(Listed::Runs {
-                    runs: runs.iter().filter_map(run).collect(),
+                    runs: read_all(&path, "workflow_runs", runs, run)?,
                     tag: answer.tag,
                 })
             }
             304 if tag.is_some() => Ok(Listed::Unchanged),
+            304 => {
+                Err(format!("GitHub answered GET {path} with 304, unchanged, though it was sent no entity tag").into())
+            }
+            _ => Err(refused(&answer)),
+        }
+    }
+
+    async fn latest_runs(&self, workflow: &str, branch: &str, tag: Option<&str>) -> Result<Latest, Failed> {
+        let path = format!(
+            "repos/{}/actions/workflows/{workflow}/runs?branch={branch}&exclude_pull_requests=true&per_page=50",
+            self.repository
+        );
+        let condition = tag.map(|tag| format!("If-None-Match: {tag}"));
+        let flags: Vec<&str> = condition.iter().flat_map(|header| ["-H", header.as_str()]).collect();
+        let answer = self.ask_with("GET", &path, None, &flags).await?;
+        match answer.status {
+            200 => {
+                let listed: Value = serde_json::from_str(&answer.body)
+                    .map_err(|e| format!("GitHub's answer to GET {path} is not JSON: {e}"))?;
+                let runs = (listed["workflow_runs"].as_array())
+                    .ok_or_else(|| format!("GitHub's answer to GET {path} has no `workflow_runs`"))?;
+                Ok(Latest::Runs {
+                    runs: read_all(&path, "workflow_runs", runs, past)?,
+                    tag: answer.tag,
+                })
+            }
+            304 if tag.is_some() => Ok(Latest::Unchanged),
             304 => {
                 Err(format!("GitHub answered GET {path} with 304, unchanged, though it was sent no entity tag").into())
             }
@@ -351,11 +421,12 @@ impl Api for Gh {
         let answer = self.ask_with("GET", &path, None, &flags).await?;
         match answer.status {
             200 => {
-                let listed: Value = serde_json::from_str(&answer.body)
-                    .map_err(|e| format!("GitHub's answer to GET {path} is not JSON: {e}"))?;
-                let jobs = listed["jobs"].as_array().cloned().unwrap_or_default();
+                let listed = read_json(&answer.body, |e| {
+                    format!("GitHub's answer to GET {path} is not JSON: {e}")
+                })?;
+                let jobs = self.listed(&path, "jobs", listed, 100).await?;
                 Ok(Jobs::Listed {
-                    jobs: jobs.iter().filter_map(job).collect(),
+                    jobs: read_all(&path, "jobs", &jobs, job)?,
                     tag: answer.tag,
                 })
             }
@@ -369,6 +440,8 @@ impl Api for Gh {
 
     async fn runners(&self) -> Runners {
         let repository = self.layer(&format!("repos/{}/actions/runners", self.repository)).await;
+        // default: the first part of a split of the repository name always exists, and a layer that cannot be read is
+        // carried as its error.
         let owner = self.repository.split('/').next().unwrap_or_default();
         // Only an organisation has runners of its own beside the repository's; a person's repository has the one layer.
         let organisation = match self.owner_is_an_organisation().await {
@@ -404,6 +477,8 @@ impl Api for Gh {
             Err(why) if why.kind.is_some() => Err(why),
             Err(why) => Err(told_by_the_command(why.why)),
         };
+        // default: the removal of the temporary download directory is a best-effort clean-up with nothing to say about
+        // the run, and the download's own failure is returned.
         let _ = tokio::fs::remove_dir_all(&dir).await;
         let files = files?;
         Ok((!files.is_empty()).then_some(files))
@@ -546,6 +621,8 @@ pub(crate) fn environment(
 pub(super) fn included(out: &str) -> Option<Answer> {
     let (head, body) = (out.split_once("\r\n\r\n")).or_else(|| out.split_once("\n\n"))?;
     let mut lines = head.lines();
+    // default: an answer whose status line cannot be read is none and the caller says it gave no answer, while a Retry-
+    // After or reset time that is not a number is no wait named and `refused` then holds for the stated minute.
     let status: u16 = lines.next()?.split_whitespace().nth(1)?.parse().ok()?;
     let headers: Vec<(String, &str)> = (lines.filter_map(|line| line.split_once(':')))
         .map(|(name, value)| (name.trim().to_ascii_lowercase(), value.trim()))
@@ -555,9 +632,14 @@ pub(super) fn included(out: &str) -> Option<Answer> {
     let exhausted = header("x-ratelimit-remaining") == Some("0");
     // A secondary limit answers 403 or 429 and says so in its words, with neither header.
     let named = (status == 403 || status == 429) && body.to_ascii_lowercase().contains("rate limit");
+    // default: an answer whose status line cannot be read is none and the caller says it gave no answer, while a Retry-
+    // After or reset time that is not a number is no wait named and `refused` then holds for the stated minute.
     let retry = match (after.and_then(|seconds| seconds.parse().ok()), exhausted) {
         (Some(seconds), _) => Some(Retry::In(seconds)),
         (None, true) => header("x-ratelimit-reset")
+            // default: an answer whose status line cannot be read is none and the caller says it gave no answer, while
+            // a Retry-After or reset time that is not a number is no wait named and `refused` then holds for the stated
+            // minute.
             .and_then(|epoch| epoch.parse().ok())
             .map(Retry::At),
         (None, false) => None,
@@ -575,6 +657,22 @@ pub(super) fn included(out: &str) -> Option<Answer> {
     })
 }
 
+/// A body GitHub's answer gave, read as JSON, `say` giving the words of a failure to read it. A body that is not empty
+/// and ends where a value is still open (`EOF while parsing`) was cut off as it came: the connection was lost with a
+/// success status already given, and the same request is answered whole when it is asked again, so it is held as the
+/// network's ([`Failed::held`]). An empty body, and a body that is not JSON for any other reason, is no answer of the
+/// kind that passes by itself, and is said as it is.
+pub(super) fn read_json(body: &str, say: impl FnOnce(&serde_json::Error) -> String) -> Result<Value, Failed> {
+    serde_json::from_str(body).map_err(|e| {
+        let why = say(&e);
+        if e.is_eof() && !body.trim().is_empty() {
+            Failed::held(why, Obstacle::Network, None)
+        } else {
+            Failed::from(why)
+        }
+    })
+}
+
 /// GitHub's refusal, of the kind its status tells: a fault of GitHub's own (5xx) or its limit on the requests it takes
 /// (429, or another refusal that says it limits them) passes by itself, and only keeps what asked from being done for
 /// now, with when it may be asked again where GitHub says; a limit that says nothing of when is not asked again for at
@@ -587,6 +685,8 @@ pub(super) fn refused(answer: &Answer) -> Failed {
         Failed::held(
             why,
             Obstacle::Limit,
+            // default: a limit that names no time to wait is held for the minute `LIMIT_WAIT` names, which the doc
+            // says.
             Some(answer.retry.unwrap_or(Retry::In(LIMIT_WAIT))),
         )
     } else {
@@ -599,6 +699,8 @@ pub(super) fn refused(answer: &Answer) -> Failed {
 /// rate limit) are held as `refused` holds them, a limit for a minute as nothing of when is given; any other failure is
 /// the network's where its words say so ([`told_by_its_words`]), and is otherwise as it is.
 fn told_by_the_command(why: String) -> Failed {
+    // default: a failure whose status is not one it knows keeps its own words as a refusal or the network's, and is not
+    // made normal.
     let status = (why.find("HTTP ")).and_then(|at| why[at + "HTTP ".len()..].get(..3)?.parse::<u16>().ok());
     match status {
         Some(500..=599) => Failed::held(why, Obstacle::Fault, None),
@@ -612,6 +714,7 @@ fn told_by_the_command(why: String) -> Failed {
 
 /// GitHub's words for why it did not do what it was asked, with the status.
 fn refusal(answer: &Answer) -> String {
+    // default: a body that is not JSON gives no GitHub message and the trimmed body text is said in its place.
     let said: Value = serde_json::from_str(&answer.body).unwrap_or(Value::Null);
     let mut words: Vec<String> = said["message"].as_str().map(str::to_string).into_iter().collect();
     for error in said["errors"].as_array().into_iter().flatten() {
@@ -653,12 +756,16 @@ fn pull(value: &Value) -> Result<Pull, String> {
         },
         title: text(&value["title"], "title")?,
         // A pull request that says nothing has a body of null.
+        // default: a null body is an empty body, as GitHub gives it.
         body: value["body"].as_str().unwrap_or_default().to_string(),
+        // default: a pull request with no `draft` is taken as ready, which GitHub's own refusal of a draft at the merge
+        // says if it is wrong.
         draft: value["draft"].as_bool().unwrap_or(false),
         node: text(&value["node_id"], "id")?,
         updated: value["updated_at"]
             .as_str()
             .and_then(epoch)
+            // default: a stamp that cannot be read gives no time, an unknown time and not a default one.
             .and_then(|seconds| u64::try_from(seconds).ok())
             .map(|seconds| seconds * 1000)
             .ok_or("a pull request has no time it was updated")?,
@@ -668,9 +775,23 @@ fn pull(value: &Value) -> Result<Pull, String> {
     })
 }
 
-/// A run of a workflow, as GitHub's REST API lists it; none for one with no number.
+/// Reads each entry of a list GitHub gave under `key`: all of them, or why not, so that an entry that cannot be read is
+/// not left out of what is read.
+fn read_all<T>(path: &str, key: &str, entries: &[Value], read: fn(&Value) -> Option<T>) -> Result<Vec<T>, String> {
+    let read: Vec<T> = entries.iter().filter_map(read).collect();
+    match entries.len() - read.len() {
+        0 => Ok(read),
+        left => Err(format!(
+            "GitHub's answer to GET {path} lists {left} of its {} `{key}` with no id, name, status, address or time to \
+             read them by",
+            entries.len()
+        )),
+    }
+}
+
+/// A run of a workflow, as GitHub's REST API lists it; none for one with no number, title, status or address.
 fn run(run: &Value) -> Option<Run> {
-    let status = run["status"].as_str();
+    let status = Some(run["status"].as_str()?);
     let completed = status == Some("completed");
     let cancelled = completed && run["conclusion"].as_str() == Some("cancelled");
     let took = match completed && !cancelled {
@@ -681,12 +802,35 @@ fn run(run: &Value) -> Option<Run> {
     };
     Some(Run {
         id: run["id"].as_u64()?,
-        title: run["display_title"].as_str().unwrap_or_default().to_string(),
+        title: run["display_title"].as_str()?.to_string(),
         started: matches!(status, Some("in_progress" | "completed")),
         completed,
         cancelled,
-        url: run["html_url"].as_str().unwrap_or_default().to_string(),
+        url: run["html_url"].as_str()?.to_string(),
         took,
+    })
+}
+
+/// A run of a workflow, whatever started it, as GitHub's REST API lists it; none for one with no number, address,
+/// commit or time it began, nor, where it has completed, time it ended.
+fn past(run: &Value) -> Option<Past> {
+    let completed = run["status"].as_str() == Some("completed");
+    let millis = |key: &str| {
+        (run[key].as_str())
+            .and_then(epoch)
+            // default: a stamp that cannot be read gives no time, an unknown time and not a default one.
+            .and_then(|seconds| u64::try_from(seconds).ok())
+            .map(|seconds| seconds * 1000)
+    };
+    Some(Past {
+        id: run["id"].as_u64()?,
+        url: run["html_url"].as_str()?.to_string(),
+        commit: run["head_sha"].as_str()?.to_string(),
+        completed,
+        conclusion: run["conclusion"].as_str().filter(|_| completed).map(str::to_string),
+        // A run not yet begun has no start of its own: it began when it was made.
+        started: millis("run_started_at").or_else(|| millis("created_at"))?,
+        ended: if completed { Some(millis("updated_at")?) } else { None },
     })
 }
 
@@ -710,7 +854,10 @@ fn job(job: &Value) -> Option<Check> {
         (Some("completed"), Some(how)) => Outcome::Broken(how.to_string()),
         (Some("completed"), None) => Outcome::Broken("no conclusion".to_string()),
         (Some("in_progress"), _) => Outcome::Pending,
-        _ => Outcome::Queued,
+        // A job no runner has taken, whichever word GitHub has for waiting.
+        (Some("queued" | "waiting" | "pending" | "requested"), _) => Outcome::Queued,
+        (Some(other), _) => Outcome::Broken(format!("status {other}")),
+        (None, _) => Outcome::Broken("no status".to_string()),
     };
     // Only a job that ran to a conclusion has a time to give; one cancelled or not complete did not finish.
     let took = match outcome {
@@ -742,6 +889,7 @@ fn job(job: &Value) -> Option<Check> {
 /// The whole seconds from one timestamp to a later one, each in the form GitHub gives, `YYYY-MM-DDTHH:MM:SSZ` in UTC;
 /// none where either is in another form or the second is before the first.
 fn seconds_between(from: &str, to: &str) -> Option<u64> {
+    // default: a time that cannot be read or runs backward is none, an unknown time, and not zero.
     u64::try_from(epoch(to)? - epoch(from)?).ok()
 }
 
@@ -761,6 +909,8 @@ pub(super) fn epoch(stamp: &str) -> Option<i64> {
         digits
             .bytes()
             .all(|b| b.is_ascii_digit())
+            // default: a stamp in another form or of a day that is not is none, an unknown time, and not a default
+            // time.
             .then(|| digits.parse().ok())
             .flatten()
     };

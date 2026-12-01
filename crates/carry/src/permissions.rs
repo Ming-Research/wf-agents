@@ -21,7 +21,7 @@
 //! program, which has git refuse every transport (`start::environment`, decision
 //! agents-cannot-push-however-it-is-written).
 
-use flow::agents::{Agents, Declaration, PROGRAM_SLOT, YourLine};
+use flow::agents::{Agents, Declaration, PROGRAM_SLOT, Protected, YourLine, fill};
 
 /// The commands a round of the project whose declaration this is is refused, each a command with the start of its
 /// arguments: what every agent is refused whatever its project, an entry that holds the slot that stands for the
@@ -91,17 +91,19 @@ pub use program::Permissions;
 pub trait Told {
     /// What the agent is told its line may do in the worktree, in one line of the system prompt, in the words beside
     /// the flows (`agents/your_line.toml`): that it changes no file there, or that it commits there and, of a line that
-    /// changes only the project's tests, the paths of those, `tests`; and the paths the project protects, these, to a
-    /// line that only reads as well, which judges a change of them.
-    fn told(&self, words: &YourLine, protected: &[String], tests: Option<&[String]>) -> String;
+    /// changes only the project's tests, the paths of those, `tests`; and the paths the project protects, to a line
+    /// that only reads as well, which judges a change of them, and to one that commits, what the project has a work say
+    /// of a change there.
+    fn told(&self, words: &YourLine, protected: &Protected, tests: Option<&[String]>) -> String;
 }
 
 impl Told for Permissions {
-    fn told(&self, words: &YourLine, protected: &[String], tests: Option<&[String]>) -> String {
+    fn told(&self, words: &YourLine, protected: &Protected, tests: Option<&[String]>) -> String {
+        let paths = &protected.paths;
         if self.reads_only {
             let mut out = words.reads_only.clone();
-            if !protected.is_empty() {
-                out.push_str(&words.protected_read.replace("{paths}", &listed(protected, &words.and)));
+            if !paths.is_empty() {
+                out.push_str(&words.protected_read.replace("{paths}", &listed(paths, &words.and)));
             }
             return out;
         }
@@ -109,8 +111,14 @@ impl Told for Permissions {
         if let Some(tests) = tests {
             out.push_str(&words.tests_only.replace("{paths}", &listed(tests, &words.or)));
         }
-        if !protected.is_empty() {
-            out.push_str(&words.protected.replace("{paths}", &listed(protected, &words.and)));
+        if !paths.is_empty() {
+            out.push_str(&words.protected.replace("{paths}", &listed(paths, &words.and)));
+        }
+        for path in paths {
+            if let Some(say) = protected.say.get(path) {
+                let path = format!("`{path}`");
+                out.push_str(&fill(&words.say, &[("path", &path), ("say", say.trim())]));
+            }
         }
         out
     }

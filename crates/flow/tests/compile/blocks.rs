@@ -7,21 +7,6 @@ use crate::support::{at, compiled, edit, faults, faults_with, has, unreadable, v
 
 const PLAN_WATCHES: &str = r#"watches = ["request", "opinions"]"#;
 
-// A block whose return is held to the owner's answers marked `tree` being in the design tree says so in its file
-// (`answers_in_the_tree`), and is compiled so; a block that says nothing of it is not held.
-#[test]
-fn a_block_handed_in_only_with_the_answers_in_the_tree_is_compiled_so() {
-    let source = edit(
-        valid(),
-        FLOW_FILE,
-        "[blocks.design]\n",
-        "[blocks.design]\nanswers_in_the_tree = true\n",
-    );
-    let compiled = compiled(&source);
-    assert!(compiled.blocks[&"design".into()].answers_in_the_tree);
-    assert!(!compiled.blocks[&"plan".into()].answers_in_the_tree);
-}
-
 // A block whose text is what the project's CI found of the tests says so in its file (`holds_test_results`), and is
 // compiled so; a block that says nothing of it does not.
 #[test]
@@ -241,6 +226,92 @@ fn a_block_the_outside_writes_names_a_source_the_engine_has() {
     assert!(!unreadable(&source, FLOW_FILE).is_empty());
 }
 
+// The texts the engine fills for the blocks of a source are given in the block's `writes`, which the compiler checks
+// against what the engine has: a block that lacks some is refused, naming them in the order the engine lists them, at
+// its `writes`, and one that gives them all compiles. A block of another source is not asked for them.
+#[test]
+fn a_block_of_a_source_the_engine_fills_texts_for_gives_each_text() {
+    let wanting = |source: &str, keys: &[&str]| Has {
+        texts: [(source.to_string(), keys.iter().map(|k| k.to_string()).collect())].into(),
+        ..has()
+    };
+    let lacking = |keys: &[&str]| MissingText {
+        block: "main".to_string(),
+        source: "main".to_string(),
+        keys: keys.iter().map(|k| k.to_string()).collect(),
+    };
+    let needs = wanting("main", &["text", "between"]);
+    // The flow gives `text` for `main` and not `between`; with its `writes` taken out it gives neither.
+    let none = edit(
+        valid(),
+        FLOW_FILE,
+        "\n[blocks.main.writes]\ntext = \"The main branch {main} is at {head}.\"\n",
+        "",
+    );
+    assert_eq!(
+        faults_with(&none, &needs),
+        [at(FLOW_FILE, "blocks.main.writes", lacking(&["text", "between"]))]
+    );
+    // One given leaves the other lacking; both given compile.
+    assert_eq!(
+        faults_with(&valid(), &needs),
+        [at(FLOW_FILE, "blocks.main.writes", lacking(&["between"]))]
+    );
+    let both = edit(
+        valid(),
+        FLOW_FILE,
+        "text = \"The main branch {main} is at {head}.\"\n",
+        "text = \"The main branch {main} is at {head}.\"\nbetween = \", \"\n",
+    );
+    assert!(flow::compile(&both, &needs).is_ok());
+    // A source whose blocks are not asked for texts is let be, and so is a text asked of a source no block has.
+    assert!(flow::compile(&valid(), &wanting("tree", &["text"])).is_ok());
+    // The texts asked only where a cell writes the block are not asked of a block no cell writes.
+    let with_cells = Has {
+        cell_texts: [("main".to_string(), vec!["text".to_string()])].into(),
+        ..has()
+    };
+    assert!(flow::compile(&valid(), &with_cells).is_ok());
+}
+
+// The values the engine writes into the blocks of a source are offered by the block as a choice, which the compiler
+// checks against what the engine has: a block that is no choice, or lacks some, is refused, naming them.
+#[test]
+fn a_block_of_a_source_the_engine_writes_values_into_offers_each_value() {
+    let writing = |values: &[&str]| Has {
+        values: [("main".to_string(), values.iter().map(|v| v.to_string()).collect())].into(),
+        ..has()
+    };
+    let lacking = |values: &[&str]| MissingValue {
+        block: "main".to_string(),
+        source: "main".to_string(),
+        values: values.iter().map(|v| v.to_string()).collect(),
+    };
+    // The block of main is a text, no choice: it offers none of them.
+    assert_eq!(
+        faults_with(&valid(), &writing(&["moved", "same"])),
+        [at(FLOW_FILE, "blocks.main.values", lacking(&["moved", "same"]))]
+    );
+    // As a choice it lacks the one it does not offer, and with both it compiles.
+    let one = edit(
+        valid(),
+        FLOW_FILE,
+        "outside = \"main\"",
+        "outside = \"main\"\nvalues = [\"moved\"]",
+    );
+    assert_eq!(
+        faults_with(&one, &writing(&["moved", "same"])),
+        [at(FLOW_FILE, "blocks.main.values", lacking(&["same"]))]
+    );
+    let both = edit(
+        valid(),
+        FLOW_FILE,
+        "outside = \"main\"",
+        "outside = \"main\"\nvalues = [\"moved\", \"same\"]",
+    );
+    assert!(flow::compile(&both, &writing(&["moved", "same"])).is_ok());
+}
+
 #[test]
 fn a_block_people_write_still_has_a_reader() {
     let source = edit(
@@ -355,7 +426,7 @@ fn the_blocks_entries_are_added_to_are_each_cell_s_own_questions_and_words() {
             "tree",
             "words",
         ]),
-        acts: names(&["start", "check", "merge"]),
+        acts: names(&["start", "check", "mergeable", "merge"]),
         tools: names(&["query", "run_tests"]),
         ..Default::default()
     };
@@ -371,15 +442,18 @@ fn the_blocks_entries_are_added_to_are_each_cell_s_own_questions_and_words() {
             "d1_words",
             "i1_questions",
             "i1_words",
+            "q1_questions",
+            "q1_words",
+            "q2_questions",
+            "q2_words",
             "r1_questions",
             "r1_words",
         ]
     );
 }
 
-// A datum of a cell's own that a cell names only in its condition is made for that cell (decision
-// a-datum-of-a-cell-s-own-is-made-where-a-cell-names-it): the better-way cells' `handed_in`, which the engine writes and
-// no cell watches, reads or writes, and of no other cell.
+// A datum of a cell's own that a cell names only in its condition is made for that cell: the better-way cells'
+// `handed_in`, which the engine writes and no cell watches, reads or writes, and of no other cell.
 #[test]
 fn a_datum_of_a_cell_s_own_named_only_in_a_condition_is_made_for_that_cell() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/engineer");
@@ -399,7 +473,7 @@ fn a_datum_of_a_cell_s_own_named_only_in_a_condition_is_made_for_that_cell() {
             "tree",
             "words",
         ]),
-        acts: names(&["start", "check", "merge"]),
+        acts: names(&["start", "check", "mergeable", "merge"]),
         tools: names(&["query", "run_tests"]),
         ..Default::default()
     };
@@ -438,7 +512,7 @@ fn the_engineers_flow_is_refused_where_a_cell_that_asks_cannot_be_spoken_to() {
             "tree",
             "words",
         ]),
-        acts: names(&["start", "check", "merge"]),
+        acts: names(&["start", "check", "mergeable", "merge"]),
         tools: names(&["query", "run_tests"]),
         ..Default::default()
     };

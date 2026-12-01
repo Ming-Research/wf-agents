@@ -20,7 +20,7 @@ export const WAIT_WORDS: Record<WaitReason, { name: string; title: string }> = {
     name: 'For its turn',
     title: "A work stopped for the turn of its project to check and merge, which another work of the project held",
   },
-  paused: { name: 'Paused', title: "A pause held the work: its own, the pause of everything, or a stop of the engine" },
+  paused: { name: 'Paused', title: "A pause held the work, by itself or together with others, or a stop of the engine" },
 };
 
 /// The words the part says besides: its tiles that are not a cause, its table's heads, and what it says where it does not
@@ -66,6 +66,7 @@ export function endedWords(stopped: Stopped): string | undefined {
 export function waitedBy(waited: Waited): WaitedBy[] {
   return WAIT_REASONS.map(
     (reason) =>
+      // default: the engine leaves out a cause with no stops, whose figures are then none, not nothing said.
       waited.by.find((by) => by.reason === reason) ?? { reason, stops: 0, totalMs: 0, medianMs: null, longestMs: null },
   );
 }
@@ -103,5 +104,6 @@ export function takingTitle(o: Occupancy): string {
 
 /// What a week's row of the table says of each cause, in the order of `WAIT_REASONS`, as how long, or none.
 export function weekCells(week: Week): string[] {
+  // default: the engine gives a total for every cause, a cause with no waits being 0; the 0 is for the indexing type.
   return WAIT_REASONS.map((_, i) => (week.waited === undefined ? '' : took(week.waited.totalMs[i] ?? 0)));
 }

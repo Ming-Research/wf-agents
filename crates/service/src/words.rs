@@ -3,10 +3,8 @@
 
 use std::fmt;
 
-use decide::{End, Outsider, RecordFault};
+use decide::{End, RecordFault};
 use driver::{Crowded, Failed, NotMade, Unchangeable};
-use engine::Refused;
-use engine::spoken::NoOne;
 use store::{Continues, ItemNumber};
 
 use crate::{Fault, Missing, Refusal};
@@ -116,6 +114,38 @@ fn failed_words(failed: &Failed) -> String {
                 .collect();
             format!("{}; so nothing was changed", said.join("; "))
         }
+        Failed::Detour(detours) => {
+            let said: Vec<String> = (detours.iter())
+                .map(|detour| {
+                    format!(
+                        "{of} would stand under {main} by its main dependency, but {main} reaches {of} through \
+                         {through}, which depends on {of} too: make the dependency of {through} on {of} the main one",
+                        of = detour.of,
+                        main = detour.main,
+                        through = detour.through
+                    )
+                })
+                .collect();
+            format!("{}; so nothing was changed", said.join("; "))
+        }
+        Failed::NotMain(not_main) => {
+            let said: Vec<String> = (not_main.iter())
+                .map(|not| {
+                    let instead = match not.instead {
+                        Some(instead) => format!("the dependency of {instead} on it"),
+                        None => "none, as no item would depend on it".to_string(),
+                    };
+                    format!(
+                        "the dependency of {asked} on {of} would not be its main one: {asked} would be cancelled \
+                         beside an item that depends on {of} and is not, or would no longer depend on {of}, and the \
+                         main one would be {instead}",
+                        of = not.of,
+                        asked = not.asked,
+                    )
+                })
+                .collect();
+            format!("{}; so nothing was changed", said.join("; "))
+        }
         Failed::BlankTitle => blank_title().to_string(),
         Failed::WaitsForItself(item) => {
             format!("a pause cannot wait for item {item} of its own work, which would wait for ever")
@@ -125,7 +155,12 @@ fn failed_words(failed: &Failed) -> String {
         Failed::NoStart(flow) => no_start(flow),
         Failed::NoSuchWork(work) => format!("there is no work {work}"),
         Failed::NoSuchFlow(flow) => format!("there is no flow named {flow}"),
-        Failed::Refused(refused) => refused_words(refused),
+        // Said in the words beside the flow, which the driver filled as it refused ([`driver::refused_clause`]).
+        Failed::Refused { said, .. } => said.clone(),
+        Failed::Unsaved(fault) => format!(
+            "the store did not take it: {}. What was asked was not kept",
+            store_fault_words(fault)
+        ),
         Failed::Stopped { fault, .. } => format!("the engine stopped: {}", driver_fault(fault)),
         Failed::AccountName(why) => why.clone(),
         Failed::NameInUse(name) => format!("an account named {name} is added already: give the new one another name"),
@@ -146,6 +181,8 @@ const CHILDREN_WARN: &str = "items.children_warn";
 pub fn crowded_words(crowded: &Crowded) -> String {
     let item = crowded
         .item
+        // default: `Crowded::item` is `None` only for the item an act adds, which has no number yet, so "The new item"
+        // is true.
         .map_or_else(|| "The new item".to_string(), |item| item.to_string());
     format!(
         "{item} has {} open children now, more than {} ({CHILDREN_WARN}): group some of them under a deliver item.",
@@ -269,78 +306,6 @@ fn unchangeable_words(item: ItemNumber, why: &Unchangeable) -> String {
     }
 }
 
-/// Why what happened cannot have happened to the work, as a clause.
-pub fn refused_words(refused: &Refused) -> String {
-    match refused {
-        Refused::NoSuchBlock(block) => format!("the flow has no block {block}"),
-        Refused::NotTheirs {
-            block,
-            by: Outsider::Person,
-        } => format!("people do not write the block {block}"),
-        Refused::NotTheirs {
-            block,
-            by: Outsider::Outside,
-        } => format!("nothing outside the work writes the block {block}"),
-        Refused::NoValue { block } => format!("the block {block} is a choice, and is written with no value"),
-        Refused::NotAValue { block, value } => format!("{value} is not one of the values of the block {block}"),
-        Refused::NotAChoice { block } => format!("the block {block} is no choice, and is written with a value"),
-        Refused::NoSuchCell(cell) => format!("the flow has no cell {cell}"),
-        Refused::NotAtItsLimit(cell) => format!(
-            "the cell {cell} is not at its limit: a cell is let go on only where the work waits at it for the owner \
-             past its limit"
-        ),
-        Refused::NoRoundUnderWay(run) => format!("no round of run {} is under way", run.0),
-        Refused::NoSuchRound { run, round } => format!("run {} has no round {round} that began", run.0),
-        Refused::NoSuchCall(call) => format!("the work has no call {}", call.0),
-        Refused::AlreadyDone(call) => format!("call {} has its result already", call.0),
-        Refused::NoSuchLine(line) => format!("the flow has no cell on the line {line}"),
-        Refused::NotToRelease => {
-            "the work has not ended, or something of it is under way: it has nothing to let go".to_string()
-        }
-        Refused::NoSuchQuestion(question) => format!("the work has no question {question}"),
-        Refused::NoSuchVersion { question, version } => {
-            format!("the question {question} has no version {version} that asks it")
-        }
-        Refused::NotAnOption { question, option } => {
-            format!("the version of the question {question} answered has no option {option}")
-        }
-        Refused::WithoutEnd(decision) => {
-            format!("what is decided on the work's records leads to deciding again without end, last {decision:?}")
-        }
-        Refused::NoSuchPlace { upto } => {
-            format!("the work has not reached place {upto}, so nothing can be cleared up to it")
-        }
-        Refused::SaysNothing => "a message of the talk says something: give it words".to_string(),
-        Refused::ReadTooFar { after, latest } => {
-            format!("the message says it read the talk up to message {after}, and the talk holds {latest}")
-        }
-        Refused::NotCancelled => "the work's item is not cancelled: there is no cancel to reopen".to_string(),
-        Refused::AlreadyStopped => {
-            "the work is stopped already, by a cancel or by a merge outside the engine, or has ended".to_string()
-        }
-        Refused::NoOneSpokenTo(why) => no_one_words(why),
-        Refused::NotInstalled => {
-            "the work ended on a version of its flow that is not installed, which decides nothing more of it"
-                .to_string()
-        }
-    }
-}
-
-/// Why no cell can take the owner's words, in words: the words go to no other cell.
-pub fn no_one_words(why: &NoOne) -> String {
-    match why {
-        NoOne::Ended => "the work has ended: no cell of it takes words now".to_string(),
-        NoOne::NoSuchLine(line) => format!("the flow has no cell on the line {line}"),
-        NoOne::NoSuchCell(cell) => format!("the flow has no cell {cell}"),
-        NoOne::NoneOfTheLine(line) => format!("no cell of the line {line} has words of its own"),
-        NoOne::NotReached(line) => {
-            format!("no cell of the line {line} that has words of its own has run, and the work stands at none of them")
-        }
-        NoOne::NotSpokenTo(cell) => format!("the words would reach {cell}, which has no words of its own"),
-        NoOne::Skipped(cell) => format!("the words would reach {cell}, which does not apply now"),
-    }
-}
-
 /// What is wrong with records that cannot be those of a work, as a clause.
 pub fn record_fault_words(fault: &RecordFault) -> String {
     match fault {
@@ -405,10 +370,6 @@ fn driver_fault(fault: &driver::Fault) -> String {
         ),
         F::NoSuchFlow { work, flow } => format!("{work} runs on the flow {flow}, which was not given"),
         F::NotOneWork(item) => format!("the store holds {item} without exactly one work"),
-        F::Refused { work, refused } => format!(
-            "what the driver itself gave the engine's loop for {work} was refused: {}",
-            refused_words(refused)
-        ),
         F::Outline { version, why } => format!("the outline kept of version {version} of a flow does not read: {why}"),
         F::NoSuchVersion { work, version } => {
             format!("{work} is on version {version} of its flow, which the store does not keep")
@@ -444,36 +405,7 @@ fn driver_fault(fault: &driver::Fault) -> String {
 
 /// Why the store failed, as a clause.
 pub fn store_fault_words(fault: &store::Fault) -> String {
-    use store::Fault as F;
-    match fault {
-        F::Database(words) => format!("the database failed: {words}"),
-        F::Schema {
-            found: Some(found),
-            expected,
-        } => format!(
-            "the database was made with version {found} of the schema, and this program keeps version {expected}"
-        ),
-        F::Schema { found: None, expected } => {
-            format!("the database has tables but no version of the schema, and this program keeps version {expected}")
-        }
-        F::NoSuchWork(work) => format!("it has no work {work}"),
-        F::NoSuchDependency(item) => format!("an item was to depend on {item}, which it does not have"),
-        F::NoSuchItem(item) => format!("it has no item {item}"),
-        F::Diverged { table, entry, how } => {
-            let how = match how {
-                store::Divergence::Changed => "holds something else",
-                store::Divergence::Missing => "lacks",
-            };
-            let entry = match entry {
-                store::Entry::At(at) => format!("place {}", at.0),
-                store::Entry::Version { block, at } => format!("the version of {block} at place {}", at.0),
-                store::Entry::Round { run, round } => format!("round {round} of run {}", run.0),
-                store::Entry::Call(call) => format!("call {}", call.0),
-            };
-            format!("the work given to be saved {how} {entry} in the table {table}, and nothing was saved")
-        }
-        F::Value { table, message } => format!("a value of the table {table} could not be read or written: {message}"),
-    }
+    fault.to_string()
 }
 
 /// A clause as a sentence: its first letter upper case, and a full stop at its end.
@@ -501,79 +433,6 @@ mod tests {
         for part in parts {
             assert!(words.contains(part), "{words:?} does not say {part:?}");
         }
-    }
-
-    #[test]
-    fn each_reason_no_cell_takes_the_owner_s_words_is_said_with_what_it_is_about() {
-        let cell = || CellId::from("R1");
-        let line = || "planner".to_string();
-        let cases: [(NoOne, &[&str]); 7] = [
-            (NoOne::Ended, &["ended"]),
-            (NoOne::NoSuchLine(line()), &["no cell on the line planner"]),
-            (NoOne::NoSuchCell(cell()), &["no cell R1"]),
-            (NoOne::NoneOfTheLine(line()), &["planner", "words of its own"]),
-            (NoOne::NotReached(line()), &["planner", "has run"]),
-            (NoOne::NotSpokenTo(cell()), &["R1", "no words of its own"]),
-            (NoOne::Skipped(cell()), &["R1", "does not apply"]),
-        ];
-        let mut all = BTreeSet::new();
-        for (why, parts) in cases {
-            let words = no_one_words(&why);
-            says(&words, parts);
-            // The refusal of the loop says it as its own reason says it.
-            assert_eq!(refused_words(&Refused::NoOneSpokenTo(why)), words);
-            all.insert(words);
-        }
-        assert_eq!(all.len(), 7, "two reasons are said alike: {all:?}");
-    }
-
-    #[test]
-    fn a_question_a_version_or_an_option_the_work_has_not_is_refused_naming_which_and_where_the_reopen_and_the_install_say_why()
-     {
-        let question = || "check".to_string();
-        let cases: [(Refused, &[&str]); 13] = [
-            (Refused::NoSuchQuestion(question()), &["no question check"]),
-            (
-                Refused::NoSuchVersion {
-                    question: question(),
-                    version: 3,
-                },
-                &["question check", "no version 3"],
-            ),
-            (
-                Refused::NotAnOption {
-                    question: question(),
-                    option: 4,
-                },
-                &["question check", "no option 4"],
-            ),
-            (Refused::NoSuchLine("planner".to_string()), &["line planner"]),
-            (Refused::NoSuchCell(CellId::from("R9")), &["no cell R9"]),
-            (
-                Refused::NotAtItsLimit(CellId::from("R9")),
-                &["cell R9 is not at its limit", "waits at it for the owner"],
-            ),
-            (Refused::NotCancelled, &["not cancelled", "no cancel to reopen"]),
-            (
-                Refused::AlreadyStopped,
-                &["stopped already", "merge outside the engine"],
-            ),
-            (Refused::NotInstalled, &["not installed"]),
-            (Refused::NotToRelease, &["has not ended"]),
-            (Refused::NoSuchPlace { upto: 9 }, &["place 9", "cleared up to it"]),
-            (Refused::SaysNothing, &["says something", "give it words"]),
-            (
-                Refused::ReadTooFar { after: 4, latest: 2 },
-                &["up to message 4", "holds 2"],
-            ),
-        ];
-        let mut all = BTreeSet::new();
-        for (refused, parts) in cases {
-            let words = refused_words(&refused);
-            says(&words, parts);
-            all.insert(words);
-        }
-        assert_eq!(all.len(), 13, "two refusals are said alike: {all:?}");
     }
 
     #[test]
@@ -732,6 +591,45 @@ mod tests {
             failed_words(&failed),
             "the work of #3 has made its branch, and what an item continues changes only until its work's branch is \
              made: the branch was made from it"
+        );
+    }
+
+    #[test]
+    fn an_act_that_leaves_a_main_dependency_going_round_names_the_item_to_stand_under() {
+        let detour = |of: u64, main: u64, through: u64| driver::Detour {
+            of: ItemNumber(of),
+            main: ItemNumber(main),
+            through: ItemNumber(through),
+        };
+        assert_eq!(
+            failed_words(&Failed::Detour(vec![detour(7, 9, 8)])),
+            "#7 would stand under #9 by its main dependency, but #9 reaches #7 through #8, which depends on #7 too: \
+             make the dependency of #8 on #7 the main one; so nothing was changed"
+        );
+        let two = failed_words(&Failed::Detour(vec![detour(7, 9, 8), detour(5, 6, 4)]));
+        assert!(
+            two.contains("#7 would stand under #9") && two.contains("; #5 would stand under #6"),
+            "{two}"
+        );
+    }
+
+    #[test]
+    fn an_act_that_asks_for_a_main_dependency_it_does_not_leave_names_the_one_it_leaves() {
+        let not = |of: u64, asked: u64, instead: Option<u64>| driver::NotMain {
+            of: ItemNumber(of),
+            asked: ItemNumber(asked),
+            instead: instead.map(ItemNumber),
+        };
+        assert_eq!(
+            failed_words(&Failed::NotMain(vec![not(7, 9, Some(4))])),
+            "the dependency of #9 on #7 would not be its main one: #9 would be cancelled beside an item that depends \
+             on #7 and is not, or would no longer depend on #7, and the main one would be the dependency of #4 on it; \
+             so nothing was changed"
+        );
+        let none = failed_words(&Failed::NotMain(vec![not(7, 9, None)]));
+        assert!(
+            none.contains("the main one would be none, as no item would depend on it"),
+            "{none}"
         );
     }
 

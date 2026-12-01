@@ -156,6 +156,7 @@ export function SwitchTaken({ value }: { value: string | undefined }) {
     seen.observe(group);
     return () => seen.disconnect();
   }, [value]);
+  // default: a null measurement hides the mark until a choice is measured.
   return <span ref={ref} className="switch-taken" aria-hidden="true" hidden={at === null} style={at ?? undefined} />;
 }
 
@@ -393,7 +394,7 @@ function keptWindow(key: string): number {
   try {
     const v = Number(localStorage.getItem(key));
     return Number.isFinite(v) && v >= WINDOW.least ? v : WINDOW.first;
-  } catch {
+  } catch { // default: a window width not kept or unreadable is the first width, a choice of this browser only
     return WINDOW.first;
   }
 }
@@ -440,7 +441,7 @@ export function Drawer({
       window.removeEventListener('pointerup', up);
       try {
         localStorage.setItem(widthKey, String(now));
-      } catch {
+      } catch { // default: a browser that refuses the width keeps it for this page only
         // Kept for this page only.
       }
     };
@@ -512,9 +513,10 @@ export function PanelPart({ label, count, last, children }: {
 const FOLDED = 'console-window-folded';
 function foldedNow(): string[] {
   try {
+    // default: no list kept is no section folded.
     const kept = JSON.parse(localStorage.getItem(FOLDED) ?? '[]') as unknown;
     return Array.isArray(kept) ? kept.filter((k): k is string => typeof k === 'string') : [];
-  } catch {
+  } catch { // default: a list kept that cannot be read is no section folded, a choice of this browser only
     return [];
   }
 }
@@ -536,7 +538,7 @@ export function RoundLink({ work, run, round }: { work: number; run: number; rou
 /// A section `chosen` is one the owner was brought to, as by a link: it is open whatever was kept, stands in the accent's
 /// soft light and says in these words, on pointing at it, what the light is; it keeps nothing of its being opened.
 /// `section` is the section's element, for the one that scrolls to it.
-export function Fold({ title, count, note, children, chosen, section, isNew = false, shut = false, onTurn }: {
+export function Fold({ title, count, note, children, chosen, section, isNew = false, edits = false, shut = false, onTurn }: {
   title: string;
   count?: number;
   note?: ReactNode;
@@ -546,6 +548,9 @@ export function Fold({ title, count, note, children, chosen, section, isNew = fa
   /// Whether what it holds is new to the owner, as the engine says: on the ground of what is new, the word New after
   /// its name (`NewMark`).
   isNew?: boolean;
+  /// Whether only some of what a new fold holds is lit as new, by the parts of it that changed, so that the ground is not
+  /// under all of it.
+  edits?: boolean;
   /// Whether it is drawn folded at first though the owner has not folded it, as the item's window folds what holds
   /// nothing new; a press opens it as any other, and keeps nothing more of it.
   shut?: boolean;
@@ -566,7 +571,7 @@ export function Fold({ title, count, note, children, chosen, section, isNew = fa
     try {
       const kept = foldedNow().filter((k) => k !== title);
       localStorage.setItem(FOLDED, JSON.stringify(now ? [...kept, title] : kept));
-    } catch {
+    } catch { // default: a browser that refuses the fold keeps it only where it lets it be
       // Kept only where the browser lets it be.
     }
     onTurn?.(!now);
@@ -578,6 +583,7 @@ export function Fold({ title, count, note, children, chosen, section, isNew = fa
         'cw-fold',
         ...(chosen === undefined ? [] : ['cw-fold-chosen']),
         ...(isNew ? ['cw-fold-new'] : []),
+        ...(isNew && edits ? ['cw-fold-edits'] : []),
       ].join(' ')}
       title={chosen}
       data-new={isNew ? '' : undefined}

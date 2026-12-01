@@ -123,6 +123,7 @@ dependencies = [
  "serde",
  "store",
  "tempfile",
+ "test_support",
  "tokio",
  "work",
 ]
@@ -151,11 +152,13 @@ version = "0.1.0"
 dependencies = [
  "backup",
  "claude",
+ "codex",
  "context",
  "decide",
  "driver",
  "engine",
  "flow",
+ "futures-util",
  "program",
  "roxmltree",
  "rusqlite",
@@ -164,6 +167,7 @@ dependencies = [
  "service",
  "store",
  "tempfile",
+ "test_support",
  "tokio",
  "toml",
  "uuid",
@@ -236,6 +240,20 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "test_support",
+]
+
+[[package]]
+name = "codex"
+version = "0.1.0"
+dependencies = [
+ "decide",
+ "flow",
+ "program",
+ "serde_json",
+ "tempfile",
+ "test_support",
+ "toml",
 ]
 
 [[package]]
@@ -252,6 +270,7 @@ dependencies = [
  "engine",
  "flow",
  "serde",
+ "test_support",
  "work",
 ]
 
@@ -270,6 +289,7 @@ version = "0.1.0"
 dependencies = [
  "reading",
  "serde",
+ "test_support",
 ]
 
 [[package]]
@@ -282,6 +302,7 @@ dependencies = [
  "rusqlite",
  "store",
  "tempfile",
+ "test_support",
  "toml",
  "work",
 ]
@@ -292,6 +313,7 @@ version = "0.1.0"
 dependencies = [
  "decide",
  "flow",
+ "test_support",
  "work",
 ]
 
@@ -354,6 +376,7 @@ dependencies = [
  "reading",
  "serde",
  "serde_json",
+ "test_support",
  "toml",
 ]
 
@@ -675,6 +698,7 @@ name = "reading"
 version = "0.1.0"
 dependencies = [
  "decide",
+ "test_support",
 ]
 
 [[package]]
@@ -821,6 +845,7 @@ dependencies = [
  "serde",
  "store",
  "tempfile",
+ "test_support",
  "tokio",
  "toml",
  "unicode-width",
@@ -898,6 +923,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "test_support",
  "work",
 ]
 
@@ -936,6 +962,10 @@ dependencies = [
  "rustix",
  "windows-sys",
 ]
+
+[[package]]
+name = "test_support"
+version = "0.1.0"
 
 [[package]]
 name = "thiserror"
@@ -1183,6 +1213,7 @@ dependencies = [
  "service",
  "store",
  "tempfile",
+ "test_support",
  "tokio",
  "toml",
  "toml_edit",
@@ -1198,19 +1229,24 @@ dependencies = [
  "carry",
  "clap",
  "claude",
+ "codex",
  "context",
  "driver",
  "flow",
  "http-body-util",
  "hyper",
  "hyper-util",
+ "proc-macro2",
  "program",
  "serde",
  "serde_json",
  "service",
  "store",
+ "syn",
  "tempfile",
+ "test_support",
  "tokio",
+ "toml",
  "web",
 ]
 
@@ -1245,6 +1281,7 @@ dependencies = [
  "decide",
  "serde",
  "sha1_smol",
+ "test_support",
 ]
 
 [[package]]

@@ -46,7 +46,7 @@ fn calls_the_owner(h: &mut H, work: WorkNumber) -> Time {
 }
 
 #[test]
-fn a_call_for_the_owner_comes_once_since_it_was_made_and_a_restart_adds_only_its_pause_of_everything() {
+fn a_call_for_the_owner_comes_once_since_it_was_made_and_a_restart_adds_only_its_batch_of_pauses() {
     let mut h = H::new();
     let (_, w) = h.add(new_item("a", &[], "plain"));
     h.let_on(w);
@@ -67,16 +67,19 @@ fn a_call_for_the_owner_comes_once_since_it_was_made_and_a_restart_adds_only_its
         vec![],
         "what was given is given again from the mark after it"
     );
-    // Opened again on a work going on, the driver paused everything until the owner lifts it: that is given first.
+    // Opened again on a work going on, the driver paused it until the owner lets it on: that is given first.
     h.reopen();
     let held = Line {
-        heed: Heed::Everything { by: Pauser::Engine },
+        heed: Heed::Together {
+            by_owner: 0,
+            by_engine: 1,
+        },
         since: Time(h.clock),
     };
     let mut lines = vec![held];
     lines.extend(answer.lines.clone());
     assert_eq!(since(&h, Some(&first.mark)).lines, lines);
-    // The lines are read from the records: once the pause is lifted, the driver gives the same lines to each mark.
+    // The lines are read from the records: once the work is let on, the driver gives the same lines to each mark.
     h.lift_the_starts_pause();
     assert_eq!(since(&h, Some(&first.mark)).lines, answer.lines);
     assert_eq!(heeds(&since(&h, Some(&answer.mark))), vec![]);
@@ -141,6 +144,7 @@ fn the_engine_pausing_a_work_for_its_reason_is_a_line_and_the_owner_pausing_one_
                 by,
                 why,
                 waits_for: Vec::new(),
+                batch: None,
             },
         );
         // Its round under way, the work goes on until the round ends.
@@ -264,6 +268,7 @@ fn a_work_waiting_for_an_item_nobody_lets_on_is_idle_and_again_when_that_item_st
             by: Pauser::Owner,
             why: None,
             waits_for: Vec::new(),
+            batch: None,
         },
     );
     // Its round under way, the item goes on until the round ends.
@@ -487,7 +492,7 @@ fn what_rests_for_a_person_comes_first_the_longest_waiting_first() {
 }
 
 /// Makes the records of the work faulty behind the driver's back, an entry at the place of its first, and opens the
-/// driver again on them, the owner lifting at once the pause of everything it makes as it opens.
+/// driver again on them, the owner letting on at once the works it pauses as it opens.
 fn at_fault(h: &mut H, work: WorkNumber) {
     let conn = Connection::open(&h.db.path).expect("the database opens");
     let changed = conn
@@ -835,6 +840,8 @@ fn a_red_main_is_a_line_once_for_each_time_it_came_to_be_and_a_pass_on_main_ends
                 project: PROJECT.to_string(),
                 tests: red_tests("m1"),
                 works: vec![w],
+                nightly: Vec::new(),
+                came: read,
             },
             since: read,
         }]
@@ -875,6 +882,8 @@ fn a_red_main_is_a_line_once_for_each_time_it_came_to_be_and_a_pass_on_main_ends
                 project: PROJECT.to_string(),
                 tests: red_tests("m4"),
                 works: vec![w],
+                nightly: Vec::new(),
+                came: began,
             },
             since: began,
         }]
@@ -891,7 +900,7 @@ fn a_work_that_depends_on_one_waiting_for_main_is_not_idle() {
     let (_, wb) = h.add(new_item("b", &[a], "checked"));
     h.outside("main", "Main is at m1.");
     comes_to_its_check(&mut h, wa);
-    finds_main_red(&mut h, wa, "run/1/round/1", "own1", "m1");
+    let read = finds_main_red(&mut h, wa, "run/1/round/1", "own1", "m1");
     h.let_on(wb);
     assert!(
         matches!(h.decision(wb), Decision::Wait { .. }),
@@ -904,6 +913,8 @@ fn a_work_that_depends_on_one_waiting_for_main_is_not_idle() {
             project: PROJECT.to_string(),
             tests: red_tests("m1"),
             works: vec![wa],
+            nightly: Vec::new(),
+            came: read,
         }],
         "no line says the work {wb:?} is idle, and it does not wait for main"
     );
@@ -922,18 +933,20 @@ fn a_red_main_is_the_projects_own() {
     h.outside("main", "Main is at m1.");
     h.outside_of("two", "main", "Main of two is at n1.");
     comes_to_its_check(&mut h, w);
-    finds_main_red(&mut h, w, "run/1/round/1", "own1", "m1");
+    let read = finds_main_red(&mut h, w, "run/1/round/1", "own1", "m1");
     assert_eq!(
         heeds(&since(&h, None)),
         vec![Heed::MainRed {
             project: PROJECT.to_string(),
             tests: red_tests("m1"),
             works: vec![w],
+            nightly: Vec::new(),
+            came: read,
         }],
         "the other project's work has read nothing"
     );
     comes_to_its_check(&mut h, other);
-    finds_main_red(&mut h, other, "run/2/round/1", "own2", "n1");
+    let read_other = finds_main_red(&mut h, other, "run/2/round/1", "own2", "n1");
     assert_eq!(
         heeds(&since(&h, None)),
         vec![
@@ -941,11 +954,15 @@ fn a_red_main_is_the_projects_own() {
                 project: PROJECT.to_string(),
                 tests: red_tests("m1"),
                 works: vec![w],
+                nightly: Vec::new(),
+                came: read,
             },
             Heed::MainRed {
                 project: "two".to_string(),
                 tests: red_tests("n1"),
                 works: vec![other],
+                nightly: Vec::new(),
+                came: read_other,
             },
         ]
     );
@@ -1021,6 +1038,7 @@ fn a_work_the_engine_paused_while_it_waits_for_a_tool_rests_for_a_person_from_th
             by: Pauser::Engine,
             why: Some("it spent more than it may".to_string()),
             waits_for: Vec::new(),
+            batch: None,
         },
     );
     assert!(matches!(h.decision(w), Decision::Wait { .. }), "{:?}", h.decision(w));
@@ -1034,31 +1052,37 @@ fn a_work_the_engine_paused_while_it_waits_for_a_tool_rests_for_a_person_from_th
 }
 
 #[test]
-fn the_owners_pause_of_everything_is_one_line_about_no_work_and_leaves_no_work_idle_for_another() {
+fn the_owners_pause_all_is_one_line_about_no_work_and_leaves_no_work_idle_for_another() {
     let mut h = H::new();
     let (a, wa) = h.add(new_item("a", &[], "short"));
     let (_, wb) = h.add(new_item("b", &[a], "judged"));
     h.let_on(wa);
     h.let_on(wb);
     let mark = since(&h, None).mark;
-    h.pause_everything(true);
+    h.pause_all();
     let paused = Time(h.clock);
-    // The item waited for ends its round under way, and is held back by the pause of everything alone.
+    // The item waited for ends its round under way, and is held back by the pause of its work in the batch alone.
     h.hands_in(wa, &[("plan", None)]);
     let answer = since(&h, Some(&mark));
     assert_eq!(
         answer.lines,
         vec![Line {
-            heed: Heed::Everything { by: Pauser::Owner },
+            heed: Heed::Together {
+                by_owner: 2,
+                by_engine: 0
+            },
             since: paused,
         }]
     );
     assert_eq!(heeds(&since(&h, Some(&answer.mark))), vec![], "the pause is new once");
-    h.pause_everything(false);
-    h.pause_everything(true);
+    h.start_all();
+    h.pause_all();
     assert_eq!(
         heeds(&since(&h, Some(&answer.mark))),
-        vec![Heed::Everything { by: Pauser::Owner }],
+        vec![Heed::Together {
+            by_owner: 2,
+            by_engine: 0
+        }],
         "a later pause is new again"
     );
 }
@@ -1085,6 +1109,7 @@ fn the_owners_pause_that_waited_for_items_is_a_line_once_each_has_ended_and_neve
             by: Pauser::Owner,
             why: Some("after a and b".to_string()),
             waits_for: vec![a.0, b.0],
+            batch: None,
         },
     );
     let first = since(&h, None);
@@ -1130,6 +1155,7 @@ fn the_owners_pause_that_waited_for_an_item_is_a_line_once_it_is_merged_outside_
             by: Pauser::Owner,
             why: Some("after a".to_string()),
             waits_for: vec![a.0],
+            batch: None,
         },
     );
     let first = since(&h, None);
@@ -1164,6 +1190,7 @@ fn a_pause_that_is_over_is_given_again_to_the_same_mark_after_a_restart() {
                     by: Pauser::Owner,
                     why: None,
                     waits_for: vec![a.0],
+                    batch: None,
                 },
             );
             work
@@ -1207,6 +1234,7 @@ fn a_pause_for_items_that_ended_already_is_a_line_at_once_and_one_that_waits_for
             by: Pauser::Owner,
             why: None,
             waits_for: vec![a.0],
+            batch: None,
         },
     );
     let paused = Time(h.clock);
@@ -1216,6 +1244,7 @@ fn a_pause_for_items_that_ended_already_is_a_line_at_once_and_one_that_waits_for
             by: Pauser::Owner,
             why: Some("for a reason alone".to_string()),
             waits_for: Vec::new(),
+            batch: None,
         },
     );
     let answer = since(&h, Some(&mark));
@@ -1337,6 +1366,7 @@ fn a_red_main_stands_when_the_work_waiting_for_it_is_paused_and_then_cancelled()
             by: Pauser::Owner,
             why: None,
             waits_for: Vec::new(),
+            batch: None,
         },
     );
     assert!(is_red(&h), "the work that waits for main is paused");
@@ -1432,4 +1462,306 @@ fn a_red_main_is_not_given_again_when_its_works_end_and_another_comes_to_the_sam
         0,
         "the same red, found again, is not new"
     );
+}
+
+/// A reading of the nightly workflow `nightly.yml` of the project, read at this time, of a run of this number that ended
+/// at the time given.
+fn nightly_read(state: store::NightlyState, read_at: u64, run: Option<(u64, u64)>) -> store::NightlyRead {
+    store::NightlyRead {
+        project: PROJECT.to_string(),
+        workflow: "nightly.yml".to_string(),
+        read_at: Time(read_at),
+        state,
+        run: run.map(|(id, ended)| store::NightlyRun {
+            id,
+            url: format!("https://github.example/runs/{id}"),
+            commit: format!("{id:040x}"),
+            at: Time(ended),
+        }),
+        why: None,
+        held: false,
+        found: None,
+    }
+}
+
+fn nightly_declared(h: &mut H) {
+    h.dm().declare_nightly(PROJECT, &["nightly.yml".to_string()]);
+}
+
+// A nightly workflow whose latest run failed makes main of the project red with no work going on: a line at rank 0, since
+// the end of the failed run, naming the run and no test, which no work waits for; a reading that says it passed ends it;
+// and it stands across a restart, which tells the driver what the project declares again. Reference: the plan's
+// acceptance 12 and 13 (a red of its own where no work goes on; it ends with the next pass). A store on disk; under a
+// second alone, no other test holds a nightly line.
+#[test]
+fn a_failed_nightly_run_is_a_red_main_with_no_work_going_on_which_the_next_pass_ends_and_a_restart_keeps() {
+    let mut h = H::with(vec![checked()]);
+    nightly_declared(&mut h);
+    assert_eq!(heeds(&since(&h, None)), vec![], "nothing is read yet");
+    let failed = nightly_read(store::NightlyState::Failed, 5_000, Some((7, 4_000)));
+    assert_eq!(h.dm().keep_nightly(failed.clone()), Ok(true));
+    let given = since(&h, None);
+    assert_eq!(given.lines.len(), 1, "{given:?}");
+    assert_eq!(given.lines[0].since, Time(4_000));
+    let Heed::MainRed {
+        project,
+        tests,
+        works,
+        nightly,
+        came,
+    } = &given.lines[0].heed
+    else {
+        panic!("a red main: {given:?}");
+    };
+    assert_eq!(project, PROJECT);
+    assert!(
+        tests.is_empty() && works.is_empty(),
+        "no test failed and no work waits for it"
+    );
+    assert_eq!(nightly.len(), 1);
+    assert_eq!(nightly[0].run.id, 7);
+    assert_eq!(nightly[0].heard, Time(5_000));
+    assert_eq!(
+        *came,
+        Time(5_000),
+        "the red is news when the engine reads it, not when the run ended"
+    );
+    // The same reading again, as the hourly read finds the same run, keeps nothing.
+    let mut again = failed.clone();
+    again.read_at = Time(9_000);
+    assert_eq!(h.dm().keep_nightly(again), Ok(false));
+    // A restart opens with what the store kept, and nothing is shown until the project's declaration is told again.
+    h.restart();
+    assert_eq!(
+        heeds(&since(&h, None)),
+        vec![],
+        "what the project declares is not known yet"
+    );
+    nightly_declared(&mut h);
+    assert_eq!(since(&h, None).lines, given.lines);
+    let passed = nightly_read(store::NightlyState::Passed, 99_000, Some((8, 98_000)));
+    assert_eq!(h.dm().keep_nightly(passed), Ok(true));
+    assert_eq!(heeds(&since(&h, None)), vec![]);
+}
+
+// A nightly workflow that has not run as it usually does, and one GitHub refused, are lines of their own for whoever plans
+// the work, and not a red; one that ran once and one GitHub could not be read for by a fault that passes are not lines.
+// The red of an earlier failed run stands beside them, and the line goes with the declaration that names the workflow.
+// Reference: the plan's acceptance 12 and 14.
+#[test]
+fn a_nightly_workflow_that_has_not_run_or_was_refused_is_a_line_and_one_that_ran_once_or_met_a_passing_fault_is_not() {
+    let mut h = H::with(vec![checked()]);
+    nightly_declared(&mut h);
+    let mut not_run = nightly_read(store::NightlyState::NotRun, 5_000, None);
+    not_run.why = Some("it never ran on main".to_string());
+    h.dm().keep_nightly(not_run).expect("it is kept");
+    let heeds_now = heeds(&since(&h, None));
+    assert_eq!(
+        heeds_now,
+        vec![Heed::NightlyUnknown {
+            project: PROJECT.to_string(),
+            workflow: "nightly.yml".to_string(),
+            reason: driver::nightly::Reason::NotRun {
+                why: "it never ran on main".to_string(),
+                last: None
+            },
+        }]
+    );
+    assert_eq!(since(&h, None).lines[0].since, Time(5_000));
+    let once = nightly_read(store::NightlyState::CadenceUnknown, 6_000, Some((1, 5_900)));
+    h.dm().keep_nightly(once).expect("it is kept");
+    assert_eq!(
+        heeds(&since(&h, None)),
+        vec![],
+        "one run says nothing of when the next is due"
+    );
+    let mut passing = nightly_read(store::NightlyState::Unreadable, 7_000, None);
+    passing.why = Some("HTTP 503".to_string());
+    passing.held = true;
+    h.dm().keep_nightly(passing).expect("it is kept");
+    assert_eq!(heeds(&since(&h, None)), vec![], "GitHub's own fault goes by itself");
+    let mut refused = nightly_read(store::NightlyState::Unreadable, 8_000, None);
+    refused.why = Some("HTTP 404: Not Found".to_string());
+    h.dm().keep_nightly(refused).expect("it is kept");
+    assert_eq!(
+        heeds(&since(&h, None)).len(),
+        1,
+        "a refusal no wait mends is for whoever plans"
+    );
+    h.dm().declare_nightly(PROJECT, &["other.yml".to_string()]);
+    assert_eq!(
+        heeds(&since(&h, None)),
+        vec![],
+        "the declaration no longer names the workflow"
+    );
+}
+
+// A nightly red and a test the checks found red on the head of main are one red of the project, since the earlier of
+// their times, with what each found; the works that wait for main wait only for the test. Reference: the plan's
+// acceptance 13.
+#[test]
+fn a_nightly_red_and_a_red_test_on_main_are_one_line_since_the_earlier_time() {
+    let mut h = H::with(vec![checked()]);
+    let (_, w) = h.add(new_item("a", &[], "checked"));
+    h.outside("main", "Main is at m1.");
+    nightly_declared(&mut h);
+    comes_to_its_check(&mut h, w);
+    let found = finds_main_red(&mut h, w, "run/1/round/1", "own1", "m1");
+    // The nightly run ended before the check found the test, and the engine read it after.
+    let ended = found.0 - 10;
+    h.dm()
+        .keep_nightly(nightly_read(
+            store::NightlyState::Failed,
+            found.0 + 50,
+            Some((3, ended)),
+        ))
+        .expect("it is kept");
+    let lines = since(&h, None).lines;
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert_eq!(lines[0].since, Time(ended));
+    let Heed::MainRed {
+        tests,
+        works,
+        nightly,
+        came,
+        ..
+    } = &lines[0].heed
+    else {
+        panic!("a red main: {lines:?}");
+    };
+    assert_eq!((tests, works, nightly.len()), (&red_tests("m1"), &vec![w], 1));
+    assert_eq!(
+        *came,
+        Time(found.0 + 50),
+        "the later of when the test came to fail and when the nightly red was read"
+    );
+}
+
+// A test the checks find failing on main joins a nightly red the planner has been given: the one line is news again, as
+// of the time the test came to fail, though it is red since the end of the nightly run. Reference: the testing of work
+// 577 (a request held open for `wait` is answered as a thing comes to need the planner); acceptance 14.
+#[test]
+fn a_test_red_that_joins_a_nightly_red_the_planner_has_is_news_when_the_test_came_to_fail() {
+    let mut h = H::with(vec![checked()]);
+    let (_, w) = h.add(new_item("a", &[], "checked"));
+    h.outside("main", "Main is at m1.");
+    nightly_declared(&mut h);
+    h.dm()
+        .keep_nightly(nightly_read(store::NightlyState::Failed, 1, Some((3, 0))))
+        .expect("it is kept");
+    let given = since(&h, None);
+    assert_eq!(given.lines.len(), 1, "{given:?}");
+    comes_to_its_check(&mut h, w);
+    let found = finds_main_red(&mut h, w, "run/1/round/1", "own1", "m1");
+    assert!(found.0 > 1, "the test came to fail after the nightly red was read");
+    let lines = since(&h, None).lines;
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert_eq!(lines[0].since, Time(0), "red since the nightly run ended");
+    let Heed::MainRed { came, .. } = &lines[0].heed else {
+        panic!("a red main: {lines:?}");
+    };
+    assert_eq!(
+        *came, found,
+        "news when the test came to fail, not when the nightly run ended"
+    );
+}
+
+// A work that had ended and could not take what happened to it cannot be paused to say so: the engine added an observation of
+// its own project, and it is a line, about the work, since it was kept, which stands until an item whose work is not
+// cancelled takes it in or it is deleted. One an architect added is no line, whatever it is tagged. Under a second
+// alone, a store on disk.
+#[test]
+fn an_observation_the_engine_added_is_a_line_until_it_is_handled_and_one_an_architect_added_never_is() {
+    use driver::{Lacks, Source};
+    use store::{NewObservation, ObservationChange, Observations};
+
+    const ENGINE_PROJECT: &str = "engine";
+    let mut h = H::new();
+    let (_, w) = h.add(new_item("a", &[], "plain"));
+    h.let_on(w);
+    h.on(w, Event::Cancelled { why: None });
+    // Nothing stands before the engine adds one.
+    assert_eq!(heeds(&since(&h, None)), vec![]);
+    let now = h.now();
+    let paused = h
+        .dm()
+        .pause_refused(
+            now,
+            w,
+            &Source::Call { call: CallId(4) },
+            &engine::Refused::AlreadyDone(CallId(4)),
+            ENGINE_PROJECT,
+        )
+        .expect("the driver goes on");
+    assert!(paused.observed);
+    let line = Line {
+        heed: Heed::Observed {
+            observation: 1,
+            title: Some("A refusal for a work that had ended".to_string()),
+            work: w,
+        },
+        since: now,
+    };
+    assert_eq!(since(&h, None).lines, vec![line.clone()]);
+    // It stands, given again, until it is handled.
+    let after = since(&h, Some(&Time(now.0 + 1)));
+    assert_eq!(heeds(&after), vec![], "what came to stand before the read is not new");
+    assert_eq!(
+        h.d().attention().expect("the driver answers").len(),
+        2,
+        "its work's end, and it"
+    );
+    // An observation an architect added, of the same project, tagged any way, is no line.
+    let observations = Observations::open(&h.db.path).expect("the observations open");
+    let added = NewObservation {
+        text: "An architect's.".to_string(),
+        title: None,
+        tags: vec!["engine".to_string()],
+        project: ENGINE_PROJECT.to_string(),
+        reported_by: PROJECT.to_string(),
+        engine_work: None,
+    };
+    let architect = observations.add(&added, h.now()).expect("it is added");
+    assert_eq!(architect, 2);
+    assert_eq!(since(&h, None).lines, vec![line.clone()]);
+    let change = |change, at: u64| {
+        observations
+            .change("The architect handled it.", &[(1, change)], Time(at))
+            .expect("the store answers")
+            .expect("the change is made")
+    };
+    // A tag put on the engine's own, and taken away, changes no line: it is the engine's by what it was added with, not
+    // by a tag, which anyone may give or take away. Fails where the engine's is told by a tag.
+    assert_eq!(
+        change(ObservationChange::Tagged("fault".to_string()), h.clock + 1),
+        vec![true]
+    );
+    assert_eq!(since(&h, None).lines, vec![line.clone()], "tagged");
+    assert_eq!(
+        change(ObservationChange::Untagged("fault".to_string()), h.clock + 1),
+        vec![true]
+    );
+    assert_eq!(since(&h, None).lines, vec![line.clone()], "untagged");
+    // An item of the project whose work is going on takes it in: it is handled, and no line.
+    let (taker, taking) = h.add(NewItem {
+        project: ENGINE_PROJECT.to_string(),
+        ..new_item("e", &[], "plain")
+    });
+    assert_eq!(change(ObservationChange::TakenIn(taker), h.clock + 1), vec![true]);
+    assert_eq!(since(&h, None).lines, vec![], "handled");
+    // Its work cancelled, the item has not handled it: the line stands again, since it was kept, not since it came back.
+    h.let_on(taking);
+    h.on(taking, Event::Cancelled { why: None });
+    assert_eq!(since(&h, None).lines, vec![line]);
+    // Deleted, it is none.
+    assert_eq!(change(ObservationChange::Deleted, h.clock + 1), vec![true]);
+    assert_eq!(since(&h, None).lines, vec![]);
+    // The same is said of what the engine handed out that its work lacks.
+    let now = h.now();
+    let lacks = Lacks::Call(CallId(4));
+    let stray = Effect::Withdraw { call: CallId(4) };
+    h.dm()
+        .pause_stray(now, w, &stray, &lacks, ENGINE_PROJECT)
+        .expect("the driver goes on");
+    assert_eq!(since(&h, None).lines.len(), 1);
 }

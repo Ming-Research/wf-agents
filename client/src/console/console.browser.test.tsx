@@ -30,6 +30,7 @@ import { apart, lchOf } from '../colour';
 import { MARKS } from '../marks';
 import { useBarItems } from '../Engine';
 import { MESSAGE_BOX, NO_LEVEL, STATE, WINDOW_SECTIONS, stateSaid } from '../works/words';
+import { keyed } from '../testing';
 import type { CellNow, Changed, Items, Now } from '../works-api';
 import { FIXTURES, type Source as PageSource, SourceContext } from '../works/source';
 import { fixtureSource } from './fixtures';
@@ -76,7 +77,6 @@ const card = (id: number, children: Shown[] = []): Shown => ({
   asks: 0,
   ahead: 0,
   deliver: false,
-  begun: false,
   underWay: false,
   shadow: false,
   stands: null,
@@ -84,19 +84,24 @@ const card = (id: number, children: Shown[] = []): Shown => ({
   children,
 });
 const shadow = (id: number): Shown => ({ ...card(id), shadow: true });
-/// An item whose work is `work`, standing as that work does, as the console makes it from the engine's items.
-const worked = (id: number, work: ShownWork): Shown => ({
-  ...card(id),
-  begun: true,
-  stands: { now: work.now, cells: work.cells, waits: work.waits },
-  work,
-});
+/// An item whose work is `made`, with the state the engine would give what it does, standing as that work does, as the
+/// console makes it from the engine's items. A work made from another with its `now` or its `waits` changed is given the
+/// state of what it does, not the one it was made with.
+const worked = (id: number, made: ShownWork): Shown => {
+  const work = keyed(made);
+  return {
+    ...card(id),
+    stands: { state: work.state, now: work.now, cells: work.cells, waits: work.waits },
+    work,
+  };
+};
 /// The work numbered `number`, running its implement cell since now.
 const running = (number: number): ShownWork => {
   const now = Date.now();
   return {
     number,
     now: { kind: 'round', cell: 'implement', run: 1, round: 1, since: now },
+    state: 'running',
     paused: null,
     cells: [{ cell: 'implement', state: 'running', finished: 0, record: null, open: 1 }],
     waits: [],
@@ -290,8 +295,8 @@ describe('the tree', () => {
     const waits: Now = { kind: 'waits', at: 'implement', on: [{ kind: 'items', items: [9] }] };
     const never: Now = { kind: 'paused', ran: false, at: 'plan', by: 'owner', why: null };
     const standing = (id: number, now: Now, cells: CellNow[]): Shown => {
-      const work = { ...running(id), now, cells, paused: now.kind === 'paused' ? ('owner' as const) : null };
-      return { ...card(id), begun: true, stands: { now, cells, waits: [] }, work };
+      const work = keyed({ ...running(id), now, cells, paused: now.kind === 'paused' ? ('owner' as const) : null });
+      return { ...card(id), stands: keyed({ now, cells, waits: [] }), work };
     };
     const left = () => scene.place().left;
     const said = (item: Shown) => {
@@ -307,7 +312,7 @@ describe('the tree', () => {
     expect(said(standing(2, paused, [resting]))).toBe('Paused · implement');
     expect(said(standing(3, waits, [resting]))).toBe(`${STATE.items} · implement`);
     // Never run, it is a plain card of one row with no work drawn, and says Not started as the engine does.
-    expect(said({ ...card(4), stands: { now: never, cells: [], waits: [] } })).toBe('Not started · plan');
+    expect(said({ ...card(4), stands: keyed({ now: never, cells: [], waits: [] }) })).toBe('Not started · plan');
     // A shadow, and an item with no work, say nothing.
     expect(said(shadow(5))).toBe('');
     expect(said(card(6))).toBe('');
@@ -685,8 +690,8 @@ describe('the tree', () => {
     ]);
     expect(scene.drawnMap().unread).toEqual([1, 2, 3]);
     // A card with a reply not read among the tags of what waits on the owner draws it after them.
-    const waits = { ...running(5), waits: [{ key: 'answer-which', why: 'Which?', ends: { kind: 'resume' as const } }] };
-    scene.show([{ ...unread(5, 'none', 3), begun: true, asks: 1, work: waits }]);
+    const waits = keyed({ ...running(5), waits: [{ key: 'answer-which', why: 'Which?', ends: { kind: 'resume' as const } }] });
+    scene.show([{ ...unread(5, 'none', 3), asks: 1, work: waits }]);
     settle(scene);
     expect(scene.drawnTags(5)).toEqual([
       { text: '1', fill: themed().red },
@@ -709,24 +714,38 @@ describe('the tree', () => {
     expect([scene.drawnTags(7), scene.drawnMap().unread]).toEqual([[], []]);
   });
 
-  it('writes on the card of an item whose work ended how long ago it merged or was cancelled, muted, where a running card writes its age in its colour', () => {
+  it('writes on a card how long its work has gone on, counting on only while a round is under way, muted once it ended', () => {
     const hour = 60 * 60 * 1000;
-    const ended = (id: number, standing: 'done' | 'cancelled', ago: number): Shown => ({
+    const ended = (id: number, standing: 'done' | 'cancelled', ms: number): Shown => ({
       ...card(id),
       standing,
-      endedTime: Date.now() - ago,
+      went: { ms, since: null },
     });
-    scene.show([ended(1, 'done', 2 * hour), ended(2, 'cancelled', 30 * hour), worked(3, running(3)), card(4)]);
+    const going = (id: number, since: number | null): Shown => ({
+      ...worked(id, running(id)),
+      went: { ms: 2 * hour, since },
+    });
+    scene.show([
+      ended(1, 'done', 2 * hour),
+      ended(2, 'cancelled', 30 * hour),
+      going(3, Date.now() - hour),
+      going(4, null),
+      card(5),
+      // Merged, its work drawn on its second row.
+      { ...worked(6, running(6)), standing: 'done', went: { ms: 2 * hour, since: null } },
+    ]);
     settle(scene);
-    expect([1, 2, 3, 4].map((id) => scene.drawnAge(id))).toEqual([
+    expect([1, 2, 3, 4, 5, 6].map((id) => scene.drawnAge(id))).toEqual([
       { text: '2h', muted: true },
       { text: '1.3d', muted: true },
-      { text: '1m', muted: false },
+      { text: '3h', muted: false },
+      { text: '2h', muted: false },
       null,
+      { text: '2h', muted: true },
     ]);
   });
 
-  it("draws a star at the top left corner of the card of each item the owner follows, and of no other, as large on the screen however small the tree is drawn", () => {
+  it("draws a star at the top left corner of the card of each item the owner follows, and of no other, which shrinks slower than its card as the tree is drawn smaller", () => {
     // Sixty roots, so that the tree can be drawn smaller, the middle one standing in the middle of the screen: 30 and
     // 32 followed, 31 not, and a shadow of 32 under 33.
     const roots = (follows: number[]) =>
@@ -742,12 +761,14 @@ describe('the tree', () => {
     // At the tree's full size, as far out as the star is on the screen.
     expect(scene.place().zoom).toBe(1);
     expect(stars().get(30)?.r).toBe(FOLLOW_STAR);
-    // Drawn at a third of its size, the star is as large on the screen: three times as large in the tree's own measure.
+    // Drawn at a third of its size, the star is smaller on the screen, and larger than a third of itself.
     scene.zoomAt(1 / 3, WIDTH / 2, line);
     settle(scene);
     const z = scene.place().zoom;
     expect(z).toBeLessThan(1);
-    expect((stars().get(30)?.r ?? 0) * z).toBeCloseTo(FOLLOW_STAR, 6);
+    const drawn = (stars().get(30)?.r ?? 0) * z;
+    expect(drawn).toBeLessThan(FOLLOW_STAR);
+    expect(drawn).toBeGreaterThan(FOLLOW_STAR * z);
     // Let go, the item's card has no star.
     scene.show(roots([32]));
     settle(scene);
@@ -1391,6 +1412,10 @@ describe('a scene destroyed', () => {
       await drew();
       kept.show(tree([card(5)]));
       await drew();
+      // What a card is drawn with moves with the scene's own clock, which each frame it draws moves on: a card read at two
+      // moments differs by a level in a channel, as the same card read after a step of the clock does (a step of 16 or
+      // 32 ms gave 250,251 then 250,250 then 249,250). So the scene stops drawing frames, and what is read is of one moment.
+      kept.setShown(false);
       /// The colour the kept scene draws, as it stands now, at the point (`x`, `y`) of its canvas.
       const pixel = (x: number, y: number) => {
         const picture = kept.picture() as HTMLCanvasElement;
@@ -1405,11 +1430,12 @@ describe('a scene destroyed', () => {
       expect(drawn).toHaveLength(4);
       expect(drawn).not.toEqual(ground);
       gone.destroy();
-      // The kept scene goes on drawing its frames, and draws its card as before.
+      // The same moment of the scene's own clock, drawn again with what the scenes share: the card is as it was.
+      expect(card2()).toEqual(drawn);
+      // The kept scene goes on drawing its frames.
+      kept.setShown(true);
       const frames = kept.stats.frames;
       await expect.poll(() => kept.stats.frames).toBeGreaterThan(frames + 2);
-      kept.drawNow();
-      expect(card2()).toEqual(drawn);
     } finally {
       kept.destroy();
       for (const h of hosts) h.remove();
@@ -2396,6 +2422,31 @@ describe('the console page, when a work cannot be read', () => {
     (reopened as (() => void) | null)?.();
     // The made-up flow has none of the engineer's cells the box offers, so no box is offered.
     await expect.poll(said).toBe("No cell of this flow takes the owner's words");
+    root.unmount();
+    container.remove();
+  });
+});
+
+describe('the console page, when the installation\'s projects cannot be read', () => {
+  it('says so, and that the list holds only the projects of the items', async () => {
+    const source = fixtureSource();
+    const container = document.createElement('div');
+    container.style.cssText = 'position: fixed; inset: 0; display: flex';
+    document.body.append(container);
+    delete (window as { consoleScene?: SnapScene }).consoleScene;
+    const root = createRoot(container);
+    root.render(
+      <ConsolePage
+        source={{ ...source, projects: () => Promise.reject(new Error('/api/v1/projects answered 500')) }}
+      />,
+    );
+    await expect.poll(() => (window as { consoleScene?: SnapScene }).consoleScene?.stats.items ?? 0).toBeGreaterThan(0);
+    const said = () => container.querySelector('.console-message')?.textContent ?? null;
+    await expect
+      .poll(said)
+      .toBe(
+        "The page could not read the installation's projects: /api/v1/projects answered 500. A project with no item yet is not listed.",
+      );
     root.unmount();
     container.remove();
   });

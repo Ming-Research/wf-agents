@@ -7,14 +7,9 @@ use super::super::fast::{Request, Role, usual};
 use super::fast::{junit_green, named};
 use super::*;
 
-/// Waits until the runs were looked at this many times, or for as long as a test may.
+/// Waits until the runs were looked at this many times.
 async fn looked_at(hub: &Hub, looks: usize) {
-    for _ in 0..5000 {
-        if hub.github().looked().len() >= looks {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(2)).await;
-    }
+    until("the looks at the runs", || hub.github().looked().len() >= looks).await;
 }
 
 /// How many of the looks at the runs GitHub counted against its limit.
@@ -76,18 +71,13 @@ async fn the_waits_on_a_workflow_share_one_look_each_poll_however_many_wait() {
                 commit,
                 asking,
             };
-            let mut stop = Stop::never();
-            host.run_role(Role::Fast(fast), request, asked, &mut stop).await
+            let stop = Stop::never();
+            host.run_role(Role::Fast(fast), request, asked, &stop).await
         }
     };
     let poll = hub.host.config.fast_poll;
     let watching = async {
-        for _ in 0..5000 {
-            if hub.dispatched().len() >= WAITS {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(1)).await;
-        }
+        until("each wait asked for its run", || hub.dispatched().len() >= WAITS).await;
         assert_eq!(hub.dispatched().len(), WAITS, "each asked for its run");
         // Each wait has looked for its run before it asked for it: what looks from now on only waits.
         let (from, began) = (hub.github().looked().len(), std::time::Instant::now());
@@ -176,27 +166,28 @@ async fn a_run_is_looked_at_often_only_from_half_the_time_its_workflow_usually_t
     let (branch, call, mut stop) = (branch(&place), hub.call(), Stop::never());
     let asked = named(&["tools::tests::a"], &[]);
     let watching = async {
-        for _ in 0..5000 {
-            if !hub.dispatched().is_empty() {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(1)).await;
-        }
-        assert_eq!(hub.dispatched().len(), 1, "the run was asked for");
-        tokio::time::sleep(Duration::from_millis(400)).await;
-        let early = hub.github().looked().len();
-        tokio::time::sleep(Duration::from_millis(600)).await;
-        let late = hub.github().looked().len() - early;
+        until("the run asked for", || !hub.dispatched().is_empty()).await;
+        // The wait begins with its first look; half the usual time of the workflow, half a second, is counted from it.
+        until("a first look", || !hub.github().looked().is_empty()).await;
+        let half = hub.github().looked()[0].at + Duration::from_millis(500);
+        // Ten looks from then on are enough to tell a fast poll from a slow one.
+        until("ten looks after half the usual time", || {
+            hub.github().looked().iter().filter(|look| look.at >= half).count() >= 10
+        })
+        .await;
         hub.github().finish_runs();
-        (early, late)
+        half
     };
     let repository = tokio::sync::Mutex::new(());
-    let (said, (early, late)) = tokio::join!(
+    let (said, half) = tokio::join!(
         hub.host.run_tests(&branch, &asked, call, &repository, &mut stop),
         watching
     );
     let said = said.unwrap().expect("nothing stopped it");
     assert!(said.contains("1 of the 1"), "{said}");
+    let looks = hub.github().looked();
+    let early = looks.iter().filter(|look| look.at < half).count();
+    let late = looks.len() - early;
     assert!(
         early <= 6,
         "{early} looks before half the usual time, at a slow poll of 200 ms"

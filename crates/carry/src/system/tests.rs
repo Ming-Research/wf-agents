@@ -47,7 +47,7 @@ fn engineer() -> Compiled {
             "tree",
             "words",
         ]),
-        acts: names(&["start", "check", "merge", "deliver"]),
+        acts: names(&["start", "check", "mergeable", "merge", "deliver"]),
         tools: names(&["query", "run_tests"]),
         ..Default::default()
     };
@@ -94,7 +94,7 @@ fn cell<'a>(flow: &'a Compiled, line: &str) -> &'a CellSpec {
 fn of(line: &str) -> String {
     let (settings, beside, declaration, flow) = (settings(), beside(), declaration(), engineer());
     let cell = cell(&flow, line);
-    let protected = &declaration.protected.paths;
+    let protected = &declaration.protected;
     let tests = cell.tests_only.then(|| crate::tests_only::paths(&declaration));
     let permissions = Permissions::of(
         cell.reads_only,
@@ -114,7 +114,11 @@ fn of(line: &str) -> String {
 #[test]
 fn a_lines_system_prompt_holds_its_parts_in_their_order_with_the_settings_they_name() {
     let engineer = of("engineer");
-    let at = |text: &str| engineer.find(text).unwrap_or_else(|| panic!("{text}:\n{engineer}"));
+    let at = |text: &str| {
+        engineer
+            .find(text)
+            .unwrap_or_else(|| panic!("{text}:\n{}", test_support::cut(&engineer, 2_000)))
+    };
     let order = [
         "# `AGENTS.md`\n\n# Working here\n\nThe guide.",
         "# `design/constitution.md`\n\n# The constitution",
@@ -137,9 +141,20 @@ fn a_lines_system_prompt_holds_its_parts_in_their_order_with_the_settings_they_n
     assert!(
         engineer.contains(
             "`.github/workflows/`, `wf-agents.toml` and `db/schema.sql`: change what is there only where the work needs \
-             it. Never"
+             it. Of a change to `AGENTS.md`, say also which of its words an agent is sent and in which cells, "
         ),
         "{engineer}"
+    );
+    assert!(
+        engineer.contains(
+            " Of a change to `design/principles/`, say also what shows that the rule must change. Of a change to \
+             `flow/`, say also "
+        ),
+        "{engineer}"
+    );
+    assert!(
+        engineer.contains("and how the new words were tried. Never"),
+        "what the project has a work say stands last: {engineer}"
     );
     assert!(
         engineer.contains("\n- `protected_changes`: for each file the project protects"),
@@ -847,7 +862,9 @@ fn the_real_store_opened_to_agents_is_listed_in_the_system_prompt_by_its_tables_
         let comment: String = table.comment.chars().take(40).collect();
         assert!(!comment.is_empty() && !listed.contains(&comment), "{}", table.name);
     }
-    assert!(!listed.contains("item_talk"), "{listed}");
+    for hidden in ["item_talk", "remarks"] {
+        assert!(!listed.contains(hidden), "{listed}");
+    }
     for (table, hidden) in HIDDEN_COLUMNS {
         let line = listed
             .lines()
@@ -871,5 +888,9 @@ fn the_words_of_what_a_cell_returns_naming_a_setting_with_no_value_are_refused_a
     let lacks = "flow engineer: flow/agents/return/return.toml, [outputs]: names the setting `project.research`, which \
                  has no value";
     let found = faults(&settings(), &beside, &declaration, &flow);
-    assert!(found.of_project.iter().any(|f| f == lacks), "{found:#?}");
+    assert!(
+        found.of_project.iter().any(|f| f == lacks),
+        "{}",
+        test_support::short(&found)
+    );
 }

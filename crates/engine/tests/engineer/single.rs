@@ -2,8 +2,9 @@
 //! with what it was told ran it, by their names, as an agent writes them, and its return is read as the agents' rounds
 //! read one (`CellSpec::dealt_with`); an act of the engine's names none.
 
-use decide::{BlockId, Decision, End, Outsider, Pauser, RunId};
-use engine::{Came, Effect, Event, Handed, Question, Spent, Time, Work, handle};
+use decide::run::Unmet;
+use decide::{BlockId, Decision, End, Outsider, Pauser, Room, RunId};
+use engine::{Came, Effect, Event, Given, Handed, Question, Spent, Time, Work, handle_in};
 use flow::{Compiled, Kind};
 
 use super::{compiled, engineer, engineer_source};
@@ -13,6 +14,11 @@ pub(super) struct W {
     pub(super) flow: Compiled,
     pub(super) work: Work,
     clock: u64,
+    /// Whether the look at whether the work merges finds nothing wherever the walk comes to it after the
+    /// implementation ([`W::looks`]); a test of that look turns it off.
+    pub(super) finds_nothing: bool,
+    /// What the engine leaves the work: where it is not the work's turn, the cell that takes the turn waits for it.
+    pub(super) room: Room,
 }
 
 impl W {
@@ -22,11 +28,13 @@ impl W {
     }
 
     /// A work started as [`W::started`] starts one, on this flow.
-    fn started_on(flow: Compiled) -> W {
+    pub(super) fn started_on(flow: Compiled) -> W {
         let mut w = W {
             flow,
             work: Work::default(),
             clock: 0,
+            finds_nothing: true,
+            room: Room::FREE,
         };
         w.on(wrote("dependencies", Outsider::Outside, Some("merged")));
         w.on(wrote("main", Outsider::Outside, None));
@@ -38,21 +46,34 @@ impl W {
 
     pub(super) fn on(&mut self, event: Event) -> Vec<Effect> {
         self.clock += 1000;
-        handle(&self.flow, &mut self.work, Time(self.clock), event).expect("the event is taken")
+        handle_in(&self.flow, &mut self.work, Time(self.clock), event, self.room).expect("the event is taken")
     }
 
     pub(super) fn decision(&self) -> Decision {
-        decide::decide(&self.flow.flow, &self.work.records)
+        decide::decide_in(&self.flow.flow, &self.work.records, self.room)
+    }
+
+    /// The round under way, by its run and cell, where one is.
+    fn round_under_way(&self) -> Option<(RunId, String)> {
+        (engine::pending(&self.flow, &self.work).into_iter()).find_map(|effect| match effect {
+            Effect::Round { run, cell, .. } => Some((run, cell.0)),
+            _ => None,
+        })
     }
 
     /// The round under way, by its run and cell.
     pub(super) fn round(&self) -> (RunId, String) {
-        (engine::pending(&self.flow, &self.work).into_iter())
-            .find_map(|effect| match effect {
-                Effect::Round { run, cell, .. } => Some((run, cell.0)),
-                _ => None,
-            })
+        self.round_under_way()
             .unwrap_or_else(|| panic!("no round is under way: {:?}", self.decision()))
+    }
+
+    /// The look at whether the work merges, where the walk comes to it after the implementation: its act finds nothing
+    /// of a branch that merges, and hands in nothing. The tests that are of what the implementation hands in, and not
+    /// of that look, go on from here to the cell after it.
+    pub(super) fn looks(&mut self) {
+        while self.finds_nothing && self.round_under_way().is_some_and(|(_, cell)| cell == "I2") {
+            self.hands_in("I2", &[], Vec::new());
+        }
     }
 
     /// The names of what the cell watches that the run's round was told ran it, as its agent is told them.
@@ -78,8 +99,30 @@ impl W {
         self.on(Event::Returned {
             run,
             came,
-            spent: Spent::default(),
+            spent: Spent::NOTHING,
         });
+        if cell == "I1" {
+            self.looks();
+        }
+    }
+
+    /// The round under way, of this agent cell, hands in these blocks and asks the owner these questions. Its return
+    /// names as dealt with everything its round was told ran it.
+    pub(super) fn asks(&mut self, cell: &str, blocks: &[(&str, Option<&str>)], questions: Vec<Question>) {
+        let (run, under_way) = self.round();
+        assert_eq!(under_way, cell, "the round under way is another cell's");
+        let names = self.told(run, cell);
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let mut came = self.read(cell, &names, blocks);
+        came.said.questions = questions;
+        self.on(Event::Returned {
+            run,
+            came,
+            spent: Spent::NOTHING,
+        });
+        if cell == "I1" {
+            self.looks();
+        }
     }
 
     /// The round under way, of this agent cell, hands in these blocks, its carrier having read these versions of the
@@ -102,8 +145,11 @@ impl W {
         self.on(Event::Returned {
             run,
             came,
-            spent: Spent::default(),
+            spent: Spent::NOTHING,
         });
+        if cell == "I1" {
+            self.looks();
+        }
     }
 
     /// The round under way, of this agent cell, hands in these blocks, naming these as dealt with, as its agent writes
@@ -112,11 +158,15 @@ impl W {
         let (run, under_way) = self.round();
         assert_eq!(under_way, cell, "the round under way is another cell's");
         let came = self.read(cell, dealt_with, blocks);
-        self.on(Event::Returned {
+        let effects = self.on(Event::Returned {
             run,
             came,
-            spent: Spent::default(),
-        })
+            spent: Spent::NOTHING,
+        });
+        if cell == "I1" {
+            self.looks();
+        }
+        effects
     }
 
     /// A return of the agent cell that names these as dealt with and hands in these blocks, read against the cell as
@@ -135,9 +185,9 @@ impl W {
             .expect("the cell is in the flow")
     }
 
-    /// The work from its start to the implementation's round: the research hands in a plan with no deeper look and no
-    /// change of the tree, and both reviews of the plan find nothing to change.
-    pub(super) fn planned() -> W {
+    /// The work from its start to the round that asks about the plan's choices: the research hands in a plan with no
+    /// deeper look, and both reviews of the plan find nothing to change.
+    pub(super) fn passed_plan() -> W {
         let mut w = W::started();
         w.hands_in("S1", &[("place", None)], Vec::new());
         w.hands_in("R0", &[("tree_entries", None)], Vec::new());
@@ -154,6 +204,15 @@ impl W {
         w.hands_in("R2", &[], Vec::new());
         w.hands_in("P1", &[("plan_ok", Some("yes"))], Vec::new());
         w.hands_in("P2", &[("tree_ok", Some("yes"))], Vec::new());
+        assert_eq!(w.round().1, "Q1");
+        w
+    }
+
+    /// The work from its start to the implementation's round: its reviews passed the plan ([`W::passed_plan`]), and
+    /// none of its choices is the owner's.
+    pub(super) fn planned() -> W {
+        let mut w = W::passed_plan();
+        w.hands_in("Q1", &[], Vec::new());
         assert_eq!(w.round().1, "I1");
         w
     }
@@ -178,6 +237,105 @@ impl W {
         );
         self.hands_in("T3", &[("design_ok", Some("yes"))], Vec::new());
     }
+}
+
+impl W {
+    /// The round under way, of this agent cell, hands in these blocks, those named among `unchanged` as changing nothing
+    /// in meaning, and names as dealt with everything its round was told ran it. Gives the reasons the return was sent
+    /// back for, by their keys, or none where it was taken.
+    fn hands_in_with(&mut self, cell: &str, blocks: &[(&str, Option<&str>)], unchanged: &[&str]) -> Vec<&'static str> {
+        let (run, under_way) = self.round();
+        assert_eq!(under_way, cell, "the round under way is another cell's");
+        let names = self.told(run, cell);
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let mut came = self.read(cell, &names, blocks);
+        for write in &mut came.writes {
+            write.matters = !unchanged.contains(&write.block.as_str());
+        }
+        let effects = self.on(Event::Returned {
+            run,
+            came,
+            spent: Spent::NOTHING,
+        });
+        (effects.iter())
+            .find_map(|effect| match effect {
+                Effect::Round {
+                    run: again,
+                    given: Given::SentBack(unmet),
+                    ..
+                } if *again == run => Some(unmet.iter().map(Unmet::key).collect()),
+                _ => None,
+            })
+            .unwrap_or_default()
+    }
+}
+
+// What an agent writes in a dialogue is never handed in as changing nothing in meaning: the implementation's doubt of
+// the plan, so marked, is sent back, and so it does not stay unseen by the research it is meant for; the doubt handed in
+// as it is runs the research.
+#[test]
+fn the_implementations_doubt_handed_in_as_changing_nothing_is_sent_back_and_so_handed_in_runs_the_research() {
+    let mut w = W::planned();
+    let evidence = [("code", None), ("evidence", None), ("plan_doubts", None)];
+    assert_eq!(
+        w.hands_in_with("I1", &evidence, &["plan_doubts"]),
+        ["unchanged_dialogue"]
+    );
+    assert_eq!(w.round().1, "I1", "the return is sent back to the implementation");
+    assert!(w.hands_in_with("I1", &evidence, &[]).is_empty());
+    assert_eq!(w.round().1, "R1", "the research takes the doubt");
+}
+
+// The same of the maker: the research's answer to the implementation's doubt, so marked, is sent back for that alone,
+// and the answer handed in as it is runs the implementation again.
+#[test]
+fn the_research_s_answer_to_a_doubt_handed_in_as_changing_nothing_is_sent_back() {
+    let mut w = W::planned();
+    let doubt = [("code", None), ("evidence", None), ("plan_doubts", None)];
+    assert!(w.hands_in_with("I1", &doubt, &[]).is_empty());
+    assert_eq!(w.round().1, "R1", "the research takes the doubt");
+    let answer = [("deep_needed", Some("no")), ("plan_doubts", None)];
+    assert_eq!(w.hands_in_with("R1", &answer, &["plan_doubts"]), ["unchanged_dialogue"]);
+    assert_eq!(w.round().1, "R1", "the return is sent back to the research");
+    assert!(w.hands_in_with("R1", &answer, &[]).is_empty());
+    assert_eq!(w.round().1, "I1", "the implementation takes the answer");
+}
+
+// The same of a judge: the points of the plan's review, handed in as changing nothing beside its fail, are sent back for
+// that alone.
+#[test]
+fn a_review_s_points_handed_in_as_changing_nothing_are_sent_back() {
+    let mut w = W::started();
+    w.hands_in("S1", &[("place", None)], Vec::new());
+    w.hands_in("R0", &[("tree_entries", None)], Vec::new());
+    w.hands_in(
+        "R1",
+        &[
+            ("deep_needed", Some("no")),
+            ("plan_owner", None),
+            ("plan_agent", None),
+            ("acceptance", None),
+        ],
+        Vec::new(),
+    );
+    w.hands_in("R2", &[], Vec::new());
+    let fail = [("plan_ok", Some("no")), ("plan_review", None)];
+    assert_eq!(w.hands_in_with("P1", &fail, &["plan_review"]), ["unchanged_dialogue"]);
+    assert!(w.hands_in_with("P1", &fail, &[]).is_empty());
+    assert_eq!(w.round().1, "R1", "the research takes the review's points");
+}
+
+// A block with no version before it, handed in as changing nothing in meaning, is sent back: the tree entries of the
+// first reading have none.
+#[test]
+fn a_first_version_handed_in_as_changing_nothing_is_sent_back() {
+    let mut w = W::started();
+    w.hands_in("S1", &[("place", None)], Vec::new());
+    assert_eq!(
+        w.hands_in_with("R0", &[("tree_entries", None)], &["tree_entries"]),
+        ["unchanged_first"]
+    );
+    assert!(w.hands_in_with("R0", &[("tree_entries", None)], &[]).is_empty());
 }
 
 /// The blocks handed in, each mattering, its content naming it.
@@ -205,7 +363,7 @@ pub(super) fn wrote(block: &str, by: Outsider, value: Option<&str>) -> Event {
 
 // Every plan is reviewed before it is built, for its design and against the tree (principle
 // every-plan-is-reviewed-before-it-is-built): a plan the research wrote, with no deep research, goes through the design
-// review and the review against the tree before the implementation.
+// review and the review against the tree before the owner is asked of its choices.
 #[test]
 fn both_reviews_of_the_plan_run_on_a_plan_the_research_wrote() {
     let mut w = W::started();
@@ -225,7 +383,7 @@ fn both_reviews_of_the_plan_run_on_a_plan_the_research_wrote() {
     w.on(Event::Returned {
         run,
         came,
-        spent: Spent::default(),
+        spent: Spent::NOTHING,
     });
     // The plan's second look finds no better way, and changes nothing.
     w.hands_in("R2", &[], Vec::new());
@@ -233,7 +391,7 @@ fn both_reviews_of_the_plan_run_on_a_plan_the_research_wrote() {
     w.hands_in("P1", &[("plan_ok", Some("yes"))], Vec::new());
     assert_eq!(w.round().1, "P2");
     w.hands_in("P2", &[("tree_ok", Some("yes"))], Vec::new());
-    assert_eq!(w.round().1, "I1");
+    assert_eq!(w.round().1, "Q1");
 }
 
 /// The engineer's flow with one more block in the plan, `tree_edits`, as an earlier flow had it. The research and the
@@ -278,14 +436,15 @@ fn with_tree_edits() -> Compiled {
 /// The blocks a cell hands in, each with its value where it has one.
 type Hands<'a> = &'a [(&'a str, Option<&'a str>)];
 
-/// Takes the work from the plan's second look to the merge, every cell finding nothing to change and the test review
-/// asking for no testing, as [`W::planned`] and [`W::reviewed`] do. Gives each round's cell, with the blocks it was
+/// Takes the work from the plan's second look to the merge, every cell finding nothing to change or to ask and the test
+/// review asking for no testing, as [`W::planned`] and [`W::reviewed`] do. Gives each round's cell, with the blocks it was
 /// told ran it.
 fn to_the_merge(w: &mut W) -> Vec<(String, Vec<BlockId>)> {
-    let steps: [(&str, Hands<'_>); 9] = [
+    let steps: [(&str, Hands<'_>); 10] = [
         ("R2", &[]),
         ("P1", &[("plan_ok", Some("yes"))]),
         ("P2", &[("tree_ok", Some("yes"))]),
+        ("Q1", &[]),
         ("I1", &[("code", None), ("evidence", None)]),
         ("T1", &[("review_ok", Some("yes"))]),
         ("T2", &[("test_ok", Some("yes")), ("needs_testing", Some("no"))]),
@@ -336,6 +495,7 @@ fn a_version_of_a_block_the_installed_flow_no_longer_has_is_passed_over_and_the_
             by: Pauser::Owner,
             why: None,
             waits_for: Vec::new(),
+            batch: None,
         });
     }
     let plan = [
@@ -423,7 +583,7 @@ fn a_write_of_a_cell_s_words_holds_nothing_by_the_answer_kept_not_by_the_words_h
     w.on(Event::Returned {
         run,
         came,
-        spent: Spent::default(),
+        spent: Spent::NOTHING,
     });
     let finished = (w.work.records.finished.iter())
         .find(|f| f.run == run)
@@ -463,7 +623,7 @@ fn written_by(w: &W, run: RunId, block: &str) -> Option<decide::Seq> {
 // Each review's point on the plan goes to the research before the next review judges the plan (decision
 // the-walk-goes-from-the-first-cell): the review against the tree first judges the plan the design review's point led
 // to, never the plan that point was about, and the design review judges again each plan the research changes. The
-// better-way cell, having handed in once, looks no more (decision the-better-way-is-looked-for-once).
+// better-way cell, having handed in once, looks no more.
 #[test]
 fn each_review_s_point_on_the_plan_goes_to_the_research_before_the_next_review_judges_it() {
     let mut w = W::started();
@@ -502,7 +662,7 @@ fn each_review_s_point_on_the_plan_goes_to_the_research_before_the_next_review_j
     step(&mut w, "P1", &[("plan_ok", Some("yes"))]);
     step(&mut w, "P2", &[("tree_ok", Some("yes"))]);
     assert_eq!(ran, ["R1", "R2", "P1", "R1", "P1", "P2", "R1", "P1", "P2"]);
-    assert_eq!(w.round().1, "I1");
+    assert_eq!(w.round().1, "Q1");
 }
 
 // A better way goes to the plan's writer before the plan's reviews judge the plan (decision
@@ -545,7 +705,7 @@ fn a_better_way_runs_the_research_before_the_plans_reviews_judge_the_plan() {
         );
         w.hands_in(review, &[(verdict, Some("yes"))], Vec::new());
     }
-    assert_eq!(w.round().1, "I1");
+    assert_eq!(w.round().1, "Q1");
     let started = |cell: &str| {
         (w.work.records.started.iter())
             .filter(|s| s.cell.as_str() == cell)
@@ -597,8 +757,8 @@ fn a_code_review_s_point_runs_the_implementation_before_the_test_review_which_th
 }
 
 // The better-way cell runs once a work: the engine writes that it handed in as its first run that dealt with something
-// finishes, and the cell is skipped from then on, though the plan changes (decision the-better-way-is-looked-for-once).
-// A round that failed and a run that only asked for a tool dealt with nothing, and do not count.
+// finishes, and the cell is skipped from then on, though the plan changes. A round that failed and a run that only
+// asked for a tool dealt with nothing, and do not count.
 #[test]
 fn the_better_way_cell_runs_until_it_has_handed_in_once() {
     let handed_in = |w: &W| {
@@ -624,7 +784,7 @@ fn the_better_way_cell_runs_until_it_has_handed_in_once() {
         failure: decide::run::Failure::Other,
         resets: None,
         hindrance: None,
-        spent: Spent::default(),
+        spent: Spent::NOTHING,
     });
     assert_eq!(handed_in(&w), 0, "a round that failed hands in nothing");
     w.on(Event::Resumed);
@@ -642,7 +802,7 @@ fn the_better_way_cell_runs_until_it_has_handed_in_once() {
     let effects = w.on(Event::Returned {
         run,
         came: asks,
-        spent: Spent::default(),
+        spent: Spent::NOTHING,
     });
     assert_eq!(handed_in(&w), 0, "a run that only asked for a tool hands in nothing");
     for effect in effects {

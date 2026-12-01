@@ -15,6 +15,8 @@ decide = { path = "../decide" }
 driver = { path = "../driver" }
 engine = { path = "../engine" }
 flow = { path = "../flow" }
+# The waits for the runs of the full workflows, which go on together.
+futures-util = { version = "0.3.34", default-features = false, features = ["alloc"] }
 # The agents' program, reached through its interface alone: no program's own crate is a dependency.
 program = { path = "../program" }
 # The JUnit XML a fast CI reports its tests' results in.
@@ -33,7 +35,10 @@ work = { path = "../work" }
 [dev-dependencies]
 # The tests of the rounds that `claude` runs, which the binary registers.
 claude = { path = "../claude" }
+# The tests of the streams of the rounds that `codex` runs, which the binary registers.
+codex = { path = "../codex" }
 tempfile.workspace = true
+test_support = { path = "../test_support" }
 tokio = { version = "1.53.1", features = ["fs", "io-util", "macros", "process", "rt", "rt-multi-thread", "sync", "time"] }
 
 [lints]

@@ -1,6 +1,7 @@
 //! A run is given back once its jobs have ended: what the wait for them does where a job never ends,
-//! where the wait is told to stop, and how a result is worded where the run came to nothing to count. Each wait here is
-//! real time, with the time a run may take shortened.
+//! where the wait is told to stop, and how a result is worded where the run came to nothing to count. The time a run may
+//! take is shortened, and is real time, which a slow machine only lengthens; what a test does to the fake GitHub after
+//! the engine has done something it waits for with `until`, never for a time.
 
 use super::super::api::Outcome;
 use super::fast::{junit_green, named};
@@ -25,9 +26,15 @@ async fn a_completed_run_whose_job_never_ends_is_given_back_after_the_time_it_ma
     );
     let asked = named(&["tools::tests::a"], &["lint"]);
     let (said, ()) = tokio::join!(hub.named_check(&asked), async {
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        // The run completes while its job reads in progress, and the engine reads that job once more before it reads it
+        // waiting for a runner.
+        until("a look at its jobs", || !hub.github().jobs_looked().is_empty()).await;
         hub.github().finish_runs();
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        let seen = hub.github().jobs_looked().len();
+        until("a look at its jobs after the run completed", || {
+            hub.github().jobs_looked().len() > seen
+        })
+        .await;
         hub.github().fast(
             &head,
             vec![check("lint", Outcome::Queued)],
@@ -39,14 +46,14 @@ async fn a_completed_run_whose_job_never_ends_is_given_back_after_the_time_it_ma
     assert!(!said.contains("did not complete within"), "{said}");
     // The jobs were waited for the time the run may take, not given back at the first read or when the job changed.
     assert!(began.elapsed() >= Duration::from_millis(900), "{:?}", began.elapsed());
-    assert!(began.elapsed() < Duration::from_secs(5), "{:?}", began.elapsed());
+    assert!(began.elapsed() < Duration::from_secs(30), "{:?}", began.elapsed());
 }
 
 // A call withdrawn while the jobs of a completed run are read again, to wait for them to end, stops at once and gives
-// nothing, not after the time the run may take: here five seconds, which the call must not wait out.
+// nothing, not after the time the run may take: here forty seconds, which the call must not wait out.
 #[tokio::test]
 async fn a_call_withdrawn_while_the_jobs_of_a_completed_run_are_waited_for_gives_nothing_at_once() {
-    let hub = Hub::new().with(|config| config.ci.as_mut().expect("a declaration").fast.too_long = "5s".to_string());
+    let hub = Hub::new().with(|config| config.ci.as_mut().expect("a declaration").fast.too_long = "40s".to_string());
     let head = hub.committed().await;
     hub.github().runs_go_on();
     hub.github().fast(
@@ -60,9 +67,13 @@ async fn a_call_withdrawn_while_the_jobs_of_a_completed_run_are_waited_for_gives
     let asked = named(&["tools::tests::a"], &["lint"]);
     let began = tokio::time::Instant::now();
     let withdrawing = async {
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        until("a look at its jobs", || !hub.github().jobs_looked().is_empty()).await;
         hub.github().finish_runs();
-        tokio::time::sleep(Duration::from_millis(250)).await;
+        let seen = hub.github().jobs_looked().len();
+        until("a look at its jobs after the run completed", || {
+            hub.github().jobs_looked().len() > seen
+        })
+        .await;
         held.stop(1, ());
     };
     let (on_branch, lock, call) = (branch(&place), Mutex::new(()), hub.call());
@@ -71,7 +82,7 @@ async fn a_call_withdrawn_while_the_jobs_of_a_completed_run_are_waited_for_gives
         withdrawing
     );
     assert_eq!(said.expect("no failure"), None);
-    assert!(began.elapsed() < Duration::from_secs(3), "{:?}", began.elapsed());
+    assert!(began.elapsed() < Duration::from_secs(30), "{:?}", began.elapsed());
 }
 
 // Of the full workflows, a run with no result that was read and no job that came to anything is said by a first line
@@ -84,4 +95,50 @@ async fn a_full_run_with_no_result_that_was_read_says_so_in_its_first_line() {
     let failed = hub.verdict(&head).await.unwrap().unwrap().failed.expect("it failed");
     assert!(failed.contains("no result was read"), "{failed}");
     assert!(!failed.contains("): ."), "{failed}");
+}
+
+// Each full run is timed from its own asking and cancelled alone: of three full workflows, one ends within the limit and
+// the other two never end, with a limit of one second; the check cancels the two at their limit and not the one that
+// ended, and cancels the two together, not a limit apart as a wait that began once the first run had ended would.
+// The same run with all three never ending would not tell a check that cancels every run at the limit from one that
+// cancels each that is over it. Reference: the time the project's declaration gives (`ci.full.too_long`). Real time:
+// about one second.
+#[tokio::test]
+async fn each_full_run_keeps_its_own_clock_so_the_check_is_over_after_one_limit_not_two() {
+    let hub = Hub::new().with(|config| {
+        super::again::two_full(config);
+        let ci = config.ci.as_mut().expect("a declaration");
+        ci.full.workflows.push("proof.yml".to_string());
+        ci.full.too_long = "1s".to_string();
+    });
+    let head = hub.committed().await;
+    hub.green(&head);
+    hub.github().runs_go_on();
+    let began = tokio::time::Instant::now();
+    let finishing = async {
+        super::again::asked_for(&hub, 3).await;
+        passed_and_looked_again(&hub, Duration::ZERO).await;
+        hub.github().finish_workflow("ci.yml");
+    };
+    let (verdict, ()) = tokio::join!(hub.verdict(&head), finishing);
+    let failed = verdict.unwrap().unwrap().failed;
+    assert!(failed.is_some(), "runs that went over their limit fail the check");
+    assert!(began.elapsed() >= Duration::from_millis(900), "{:?}", began.elapsed());
+    // Each run is timed from its own asking: the two over their limit were cancelled together, not a limit apart as they
+    // would be if the second's time began once the first was cancelled. A slow machine moves both cancels together.
+    let cancels = hub.github().cancels_at();
+    assert_eq!(cancels.len(), 2, "{cancels:?}");
+    let apart = cancels[1].1.saturating_duration_since(cancels[0].1);
+    assert!(
+        apart < Duration::from_millis(500),
+        "the two runs were cancelled {apart:?} apart"
+    );
+    let mut gone = super::cancelled(&hub);
+    gone.sort_unstable();
+    let ended = hub.run_of("ci.yml");
+    let over: Vec<u64> = (1000..1003).filter(|run| *run != ended).collect();
+    assert_eq!(
+        gone, over,
+        "each run over its limit was cancelled at its own, the one that ended was not"
+    );
 }

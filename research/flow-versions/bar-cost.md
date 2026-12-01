@@ -26,9 +26,9 @@ lowest and the highest:
 - head: `bar` as the branch has it;
 - main: main's `bar` and `waited` at 91994061f, copied into the test, given the runs as the page has them already.
 
-It runs in CI, which builds the project's own crates unoptimized (decision wf-agents-tests-build-dependencies-optimized),
-so the times overstate what the installed engine takes; both bars are built alike, so their ratio holds. The small flow
-has two cells and the engineer flow fifteen, so one decision costs more in the owner's store; again alike for both.
+It runs in CI, which builds the project's own crates unoptimized, so the times overstate what the installed engine
+takes; both bars are built alike, so their ratio holds. The small flow has two cells and the engineer flow fifteen, so
+one decision costs more in the owner's store; again alike for both.
 
 ## The first run: the exact stretches at each request (exploratory)
 

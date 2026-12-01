@@ -300,8 +300,8 @@ pub struct Standing {
 }
 
 /// The rules of which blocks a cell's return holds, as the flow defines them: the check of a return reads them
-/// ([`unmet`]), and each round of the cell is told them (decision the-rules-of-a-return-are-told-every-round), so that
-/// what a round is told and what its return is held to are one list.
+/// ([`unmet`]), and each round of the cell is told them, so that what a round is told and what its return is held to
+/// are one list.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ReturnRules {
     /// The blocks among those the cell may write that every return that asks for no call includes, but one with a
@@ -339,6 +339,9 @@ pub struct Requires<'a> {
     pub choices: &'a BTreeMap<BlockId, Vec<String>>,
     /// The cell's own questions, where it may ask: the block a return writes the questions it asks or withdraws in.
     pub questions: Option<&'a BlockId>,
+    /// Of each dialogue the cell judges or doubts in, the blocks it judges ([`crate::Cell::judges`]). With
+    /// `dialogues`, it says which blocks the cell writes in a dialogue.
+    pub judges: &'a BTreeMap<BlockId, Vec<BlockId>>,
     /// The cell's own words, its dialogue with the owner, where it has them. A return that deals with them alone,
     /// writes nothing but its answer in them and asks nothing answers the owner first, and goes on with the cell's work
     /// in later rounds (design document `data-and-context`, 35): it owes no block its cell must write.
@@ -463,6 +466,13 @@ pub enum Unmet {
     /// The block is a choice, written as changing nothing in meaning with another value than the one it has: a choice
     /// changes its meaning when its value does (decision `meaning-told-by-the-writer`).
     ChoiceChanged { block: BlockId },
+    /// The block is one the cell writes in a dialogue, as the maker or as the one that judges or doubts, and the return
+    /// names it as written with its meaning unchanged: what is written in a dialogue is meant for the other side, and
+    /// is always new to it.
+    UnchangedDialogue { block: BlockId },
+    /// The block has no version before the one the return writes, and the return names it as written with its meaning
+    /// unchanged: there is nothing for it to leave unchanged.
+    UnchangedFirst { block: BlockId },
     /// The return asks for calls and also does the cell's work, dealing with something or writing a block, or is of
     /// both kinds whatever each holds: a return that asks for calls asks for nothing else, and deals with nothing
     /// (design document `data-and-context`, 30).
@@ -519,13 +529,12 @@ pub enum Unmet {
     /// The round ended so, and a merge is under way in the worktree, begun and not committed, with these changes: as the
     /// engine found it, looking at the worktree as the round ended.
     Merging { changes: String },
-    /// The return writes a block handed in only with the owner's answers in the design tree (`answers_in_the_tree` of
-    /// its file), the question of this name is marked `tree` and has the owner's answer to its latest version, and the
-    /// work's change against main changes nothing in the project's design tree: as the engine found it, looking at the
-    /// branch as the round ended.
+    /// The return wrote the change while the question of this name, marked as one whose answer goes into the design
+    /// tree, had the owner's answer to its latest version, and the work's change against main changed nothing in the
+    /// tree. Nothing finds it any more, the tree having no gate: it stays so that a return kept as sent back for it is
+    /// read as it was, and the one after it as what completes it.
     ///
-    /// `blocks` are the blocks of the return that this says are wrong: those written with `answers_in_the_tree`. A
-    /// reason kept before they were named has none.
+    /// `blocks` are the blocks of the return that this says are wrong. A reason kept before they were named has none.
     TreeUnchanged {
         name: String,
         #[serde(default)]
@@ -586,6 +595,8 @@ impl Unmet {
             Unmet::DealtWithNothing => "dealt_with_nothing",
             Unmet::WrittenOver { .. } => "written_over",
             Unmet::ChoiceChanged { .. } => "choice_changed",
+            Unmet::UnchangedDialogue { .. } => "unchanged_dialogue",
+            Unmet::UnchangedFirst { .. } => "unchanged_first",
             Unmet::AsksAndWorks => "asks_and_works",
             Unmet::WordOwed { .. } => "word_owed",
             Unmet::NoPoint { .. } => "no_point",
@@ -626,6 +637,8 @@ impl Unmet {
             | Unmet::NotRunBy { block: b }
             | Unmet::DealtWithTwice { block: b }
             | Unmet::ChoiceChanged { block: b }
+            | Unmet::UnchangedDialogue { block: b }
+            | Unmet::UnchangedFirst { block: b }
             | Unmet::UnchangedNotWritten { block: b }
             | Unmet::Unanswered { block: b } => vec![block(b)],
             Unmet::NotAValue { block: b, value } => vec![block(b), text("value", value)],
@@ -719,11 +732,10 @@ fn standing_names(dealt_with: &[BlockId], requires: Requires) -> Vec<BlockId> {
     names
 }
 
-/// What the returns of a run that came back come to taken together (decision
-/// a-sent-back-return-is-completed-by-what-is-missing): the last return, and, before it, what the returns sent back
-/// earlier said and the round after each was not told was wrong, each part by its name replaced by a later return's of
-/// the same name. A return that asks for calls holds, of the blocks and the dealing with, only what stood before it:
-/// what it wrote itself is none of what it asks for, though [`next`] reads it as written.
+/// What the returns of a run that came back come to taken together: the last return, and, before it, what the returns
+/// sent back earlier said and the round after each was not told was wrong, each part by its name replaced by a later
+/// return's of the same name. A return that asks for calls holds, of the blocks and the dealing with, only what stood
+/// before it: what it wrote itself is none of what it asks for, though [`next`] reads it as written.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Together {
     pub dealt_with: Vec<BlockId>,
@@ -750,6 +762,8 @@ impl Unmet {
             | Unmet::NotAChoice { block }
             | Unmet::WrittenOver { block, .. }
             | Unmet::ChoiceChanged { block }
+            | Unmet::UnchangedDialogue { block }
+            | Unmet::UnchangedFirst { block }
             | Unmet::NotAnEntry { block: Some(block), .. } => (vec![block], Vec::new()),
             Unmet::NothingBut { block, besides, .. } => (std::iter::once(block).chain(besides).collect(), Vec::new()),
             Unmet::NoPoint { block, .. } => (Vec::new(), vec![block]),
@@ -1031,6 +1045,9 @@ pub fn next(log: &Log, requires: Requires, hold: Hold) -> Step {
         } => {
             // What the run has returned, taken together: the last round's return, with what the returns sent back
             // before it did not name as wrong.
+            // default: no rounds begin the run, a round not returned is under way, `together` is none only where no
+            // return came back, which the `Came` arm it is read in excludes, and `_ => Vec::new()` is a return with no
+            // stuck block.
             let taken = together(&log.rounds, requires.questions).unwrap_or_default();
             // A return that asks for calls holds, in `taken`, only what stood before it. It is read as it was written, so
             // that what is wrong with what it wrote beside its calls is said at once (principle report-all-at-once): what
@@ -1221,6 +1238,8 @@ fn unmet(came: &Came<'_>, requires: Requires) -> Vec<Unmet> {
     {
         unmet.push(Unmet::NotAnswered { name: own.to_string() });
     }
+    let in_dialogue = |b: &BlockId| requires.dialogues.contains_key(b) || requires.judges.contains_key(b);
+    let has_before = |b: &BlockId| told.outputs.get(b).is_some_and(|s| s.latest.is_some());
     for (i, write) in writes.iter().enumerate() {
         let block = || write.block.clone();
         if writes[..i].iter().any(|w| w.block == write.block) {
@@ -1254,10 +1273,19 @@ fn unmet(came: &Came<'_>, requires: Requires) -> Vec<Unmet> {
                 version: *latest,
             });
         }
-        let choice = requires.choices.contains_key(&write.block);
-        let value = standing.and_then(|s| s.value.as_ref());
-        if choice && write.meaning_unchanged && value != write.value.as_ref() {
-            unmet.push(Unmet::ChoiceChanged { block: block() });
+        // A write named as having its meaning unchanged says so of the version before it: it cannot be, of what is
+        // written in a dialogue, which is meant for the other side and always new to it, nor of a block with no version
+        // before. Only where there is one is a choice's value compared with it.
+        if write.meaning_unchanged {
+            if in_dialogue(&write.block) {
+                unmet.push(Unmet::UnchangedDialogue { block: block() });
+            } else if !has_before(&write.block) {
+                unmet.push(Unmet::UnchangedFirst { block: block() });
+            } else if requires.choices.contains_key(&write.block)
+                && standing.and_then(|s| s.value.as_ref()) != write.value.as_ref()
+            {
+                unmet.push(Unmet::ChoiceChanged { block: block() });
+            }
         }
     }
     // A choice written with a value that stands with nothing but some blocks: the return holds no other block its cell
@@ -1303,10 +1331,11 @@ fn unmet(came: &Came<'_>, requires: Requires) -> Vec<Unmet> {
     // point of the other side, an answer in the dialogue, a change of what the other side watches, the work's head
     // among it as the round committed it, or a question the work waits for; a judge woken by an answer or a change of
     // what it judges, a fail with its points. One woken by anything else owes nothing in the dialogue, but a judge's
-    // fail that is new brings its points: one handed in as it stands changes nothing and is taken (22). A version that changes nothing in
-    // meaning, as the walk reads it, is new to no cell (9): it answers nothing, changes nothing the other side watches
-    // and brings no point. The round saw what it writes over where it was told of the latest; one that did not is sent
-    // back for it, whatever it says.
+    // fail that is new brings its points: one handed in as it stands changes nothing and is taken (22). A version that
+    // changes nothing in meaning, as the walk reads it, is new to no cell (9): it answers nothing, changes nothing the
+    // other side watches and brings no point. What is written in a dialogue is never named so, nor is a block's first
+    // version, and the mark that is sent back for is not read as one. The round saw what it writes over where it was
+    // told of the latest; one that did not is sent back for it, whatever it says.
     if calls == 0 && !told.waits {
         let changes = |w: &Write| {
             let standing = told.outputs.get(&w.block).filter(|s| s.latest.is_some());
@@ -1314,7 +1343,9 @@ fn unmet(came: &Came<'_>, requires: Requires) -> Vec<Unmet> {
             let saw = standing.is_none_or(|s| s.added || s.told == s.latest);
             let nothing =
                 crate::walk::says_nothing(w.empty, standing.map(|s| s.empty), standing.is_some_and(|s| s.added));
-            crate::walk::gives_meaning(w.value.as_deref(), over, !w.meaning_unchanged, saw, nothing)
+            // A mark that is sent back for stands for nothing: the write is read as the version it is.
+            let marked = w.meaning_unchanged && !in_dialogue(&w.block) && has_before(&w.block);
+            crate::walk::gives_meaning(w.value.as_deref(), over, !marked, saw, nothing)
         };
         let said = || (writes.iter()).filter(|w| changes(w)).map(|w| &w.block);
         for (dialogue, watched) in requires.dialogues {

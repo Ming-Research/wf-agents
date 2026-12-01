@@ -10,15 +10,23 @@
 //              the keyboard are the browser's own, which happy-dom does not have. It runs after the unit project has
 //              finished (`sequence.groupOrder`): a browser test waits on frames drawn in software WebGL, which a runner
 //              busy with the unit tests stretches until a test nears its time limit, as the console's scroll test did
-//              (#231).
+//              (#231). Its files run one at a time (`browser.fileParallelism`), for the same reason.
+// Every test of the unit project goes through `src/no-unstubbed-fetch.ts` (`setupFiles`).
 import { playwright } from '@vitest/browser-playwright';
 import react from '@vitejs/plugin-react';
 import { configDefaults, defineConfig } from 'vitest/config';
+import { SKIPPED_VARIABLE, skippedTestFiles } from './build/skipped';
 import { sourceStampPlugin } from './build/stamp';
 
+// default: the development server reaches the engine at its own address where none is given; this is the tool's setting
+// and not data.
 const target = process.env.WF_AGENTS_URL ?? 'http://127.0.0.1:7490';
 
 const BROWSER_TESTS = 'src/**/*.browser.test.tsx';
+
+// The files of the tests that a run leaves out: those of the groups of `.config/nightly.toml` that its change does not
+// touch, which the full workflow names (`build/skipped.ts`). A run that names none leaves out none.
+const SKIPPED = skippedTestFiles(process.env[SKIPPED_VARIABLE]);
 
 export default defineConfig({
   plugins: [react(), sourceStampPlugin()],
@@ -33,13 +41,19 @@ export default defineConfig({
     projects: [
       {
         extends: true,
-        test: { name: 'unit', exclude: [...configDefaults.exclude, BROWSER_TESTS] },
+        test: {
+          name: 'unit',
+          exclude: [...configDefaults.exclude, BROWSER_TESTS, ...SKIPPED],
+          // A request a test did not stub fails it, naming the address (the file's own words say why).
+          setupFiles: ['./src/no-unstubbed-fetch.ts'],
+        },
       },
       {
         extends: true,
         test: {
           name: 'browser',
           include: [BROWSER_TESTS],
+          exclude: [...configDefaults.exclude, ...SKIPPED],
           // After the `unit` project, which has the default 0: the groups run from the lowest number to the highest,
           // and a project of a group starts when the one before has finished.
           sequence: { groupOrder: 1 },
@@ -49,7 +63,8 @@ export default defineConfig({
           // had not yet read its work and by a hover that had not yet tinted a choice; single tests took 13.5 s and
           // 12.7 s in one busy run (the page job of run 44449839225), against the 15 s a browser test is given by
           // default, which a poll of ten seconds would have met first. Only this project: the unit project polls
-          // nothing, and its tests are given five seconds.
+          // nothing, and its tests are given five seconds, except the scan of the page's sources, whose limit and
+          // reason stand beside it.
           expect: { poll: { timeout: 10_000 } },
           testTimeout: 60_000,
           browser: {
@@ -58,6 +73,10 @@ export default defineConfig({
             provider: playwright(),
             // The window of a desktop; the page lays out for one.
             viewport: { width: 1280, height: 800 },
+            // One file at a time. The files all draw in one Chromium, in software WebGL, and keep what the page keeps in
+            // the one `localStorage` of its address: run together, they share the processor, so that what a page waits
+            // for takes as long as the other files let it, and one file's keys are read by another's page.
+            fileParallelism: false,
             // A failure is told in the test's log; the screenshot would be a file in the repository's tree.
             screenshotFailures: false,
             instances: [{ browser: 'chromium' }],

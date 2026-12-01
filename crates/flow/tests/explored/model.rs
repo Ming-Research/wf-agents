@@ -28,6 +28,10 @@ pub const HEAD: &str = "head";
 /// The engine's act that checks the work before the merge.
 const CHECK: &str = "check";
 
+/// The engine's act that looks, as the work's branch or main moves, at whether the work merges: it writes what it finds
+/// where it finds something, and nothing where it finds nothing.
+const LOOK: &str = "mergeable";
+
 /// The source of the questions' standing, which the engine writes.
 pub const ASKED: &str = "asked";
 
@@ -62,6 +66,8 @@ pub enum Variant {
     /// The check's act, the work not passing: each choice a precondition waits on with another value, and every
     /// other block it writes.
     Fails(&'static str),
+    /// The look's act finding something: each block it writes. Its content, where it finds nothing, writes none.
+    Finds,
 }
 
 /// The check's act on a red check, and on a branch that does not merge into main.
@@ -86,6 +92,7 @@ impl fmt::Display for Variant {
                 write!(f, "its content{}, and a question it waits on", values.concat())
             }
             Variant::Fails(why) => write!(f, "{why}"),
+            Variant::Finds => write!(f, "what the look found"),
             Variant::Empty => write!(f, "its content, with what a test of content reads holding nothing"),
         }
     }
@@ -168,6 +175,8 @@ pub struct Model {
     pub sources: BTreeMap<&'static str, BlockId>,
     /// The place of the check's cell.
     pub check: usize,
+    /// The place of the cell of the look at whether the work merges, where the flow has one.
+    pub look: Option<usize>,
     /// Of each cell by its place, of each block that runs it and that an act of the engine's after it writes, what
     /// runs that act again, as the engine reads it of the graph.
     pub answered_by: Vec<BTreeMap<BlockId, Answer>>,
@@ -313,6 +322,7 @@ impl Model {
         let check = (compiled.cells.iter())
             .position(|c| c.act.as_deref() == Some(CHECK))
             .expect("the flow has a check");
+        let look = (compiled.cells.iter()).position(|c| c.act.as_deref() == Some(LOOK));
         let asked = (compiled.blocks.iter()).find(|(_, b)| b.writers.outside.as_deref() == Some(ASKED));
         let answered_by = (0..cells.len())
             .map(|i| {
@@ -357,6 +367,7 @@ impl Model {
             contradicting,
             sources,
             check,
+            look,
             answered_by,
             stray,
         }
@@ -461,6 +472,9 @@ impl Model {
         if spec.kind == Kind::Engine {
             if i == self.check {
                 return vec![(Variant::Fails(RED), true), (Variant::Fails(CONFLICT), false)];
+            }
+            if Some(i) == self.look {
+                return vec![(Variant::Finds, false)];
             }
             return Vec::new();
         }
@@ -584,7 +598,7 @@ impl Model {
                     }
                     prose.extend(self.backward[i].iter().cloned());
                 }
-                Variant::Content | Variant::Empty | Variant::SentBack | Variant::Fails(_) => {}
+                Variant::Content | Variant::Empty | Variant::SentBack | Variant::Fails(_) | Variant::Finds => {}
             }
             // A block the cell must write it writes in every return, whatever ran it, as an agent that does as its
             // task says: one that no cell runs on, such as the entries of the tree the reading names, too.
@@ -598,7 +612,14 @@ impl Model {
                     *value = other.expect("a choice has another value").clone();
                 }
             }
-            if i != self.check || fails {
+            // The check writes its blocks where it fails, and the look where it finds something; every other act writes
+            // each block it writes.
+            let writes = if Some(i) == self.look {
+                *variant == Variant::Finds
+            } else {
+                i != self.check || fails
+            };
+            if writes {
                 prose.extend(
                     (cell.outputs.iter())
                         .filter(|b| !self.choices.contains_key(*b))
@@ -671,14 +692,19 @@ impl Model {
     }
 
     /// Each dialogue of a judge or a doubter with the maker it judges or doubts (design document `data-and-context`,
-    /// 36): a block a cell writes that runs a cell before it, which writes it too, and which runs the first again.
+    /// 36): a block a cell writes that runs a cell before it, which writes it too, and which runs the first again, each
+    /// watching it by its own name. A block that runs a cell as one of a group, such as the plan, is no dialogue: cells
+    /// on its writer's line that bring it up to date watch it so and write it, and say nothing to each other in it.
     pub fn dialogues(&self) -> BTreeSet<BlockId> {
         let cells = self.cells();
+        let by_name = |i: usize, block: &BlockId| {
+            let watched = self.watched[i].get(block).map(String::as_str);
+            cells[i].runs_on.contains(block) && watched == Some(block.as_str())
+        };
         let mut dialogues = BTreeSet::new();
-        for (a, judge) in cells.iter().enumerate() {
-            for o in self.backward[a].iter().filter(|o| judge.runs_on.contains(*o)) {
-                let answered =
-                    (cells.iter().take(a)).any(|maker| maker.runs_on.contains(o) && maker.outputs.contains(o));
+        for (a, backward) in self.backward.iter().enumerate() {
+            for o in backward.iter().filter(|&o| by_name(a, o)) {
+                let answered = (0..a).any(|maker| by_name(maker, o) && cells[maker].outputs.contains(o));
                 if answered {
                     dialogues.insert(o.clone());
                 }

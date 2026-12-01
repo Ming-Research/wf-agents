@@ -1,5 +1,5 @@
 # Why this cell exists: so that every plan is judged, before it is built, by a session that did not write it: whether it
-# does what `background` asks, its design by the engineering rules, its acceptance and its questions. One judgment a
+# does what `background` asks, its design by the engineering rules, its acceptance and its choices. One judgment a
 # round, each point answered. It is given the entries of the design tree the plan was worked from, so that it knows
 # what the writer knew (principle the-reviewer-knows-no-less), and reads the code the plan changes.
 title = "Design review"
@@ -8,8 +8,7 @@ line = "plan_reviewer"
 effort = "high"
 task = '''
 You review the plan in a session of your own. You did not write it, so look for what its writer cannot see. Read the
-code the plan changes. The plan is `plan_owner`, `plan_agent` and `acceptance`,
-with the questions its writer asked the owner.
+code the plan changes. The plan is `plan_owner`, `plan_agent` and `acceptance`.
 
 Judge it only by what it was made for (what `background` asks) and by the repository's rules, on each of these points:
 1. Whether it does what `background` asks, no less and no more, and, if there was deep research, whether it settles
@@ -18,9 +17,8 @@ Judge it only by what it was made for (what `background` asks) and by the reposi
    for each thing, and nothing that no current work needs.
 3. The acceptance: whether each condition can be decided, whether a wrong result would fail it, and whether together
    they cover what `background` asks.
-4. The questions: a question that a fact could settle; a choice the design tree's rules say is the owner's that no
-   question asks; a question not marked in `plan_owner`; a question marked wrongly, `tree` yes for a choice that is not
-   the owner's by the tree's rules, or no for one that is.
+4. The choices between approaches that would each work, but for those the owner made: one taken wrongly; one that
+   matters and that `plan_owner` does not tell of; one told of that a fact settles.
 
 In the why of `plan_ok`, answer each point by its number: none, or what you found. Write everything the writer must deal
 with in `plan_review`, all at once. If `plan_ok` is yes, leave `plan_review` out of your return. Leave out anything you

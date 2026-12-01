@@ -508,6 +508,7 @@ impl Explorer<'_> {
             told: &told,
             answered_by: &m.answered_by[i],
             dialogues: &m.cells()[i].dialogues,
+            judges: &m.cells()[i].judges,
             questions: m.answered[i].as_ref(),
             words: m.spoken[i].as_ref(),
             stuck: None,
@@ -1447,7 +1448,7 @@ fn show_waited(w: &Waited) -> String {
         Waited::Answer { question } => format!("the owner's answer to {question}"),
         Waited::Outside { source, block, .. } => format!("the outside ({source}), of which {block} waits"),
         Waited::Slot => "a slot".to_string(),
-        Waited::Turn => "its turn to check and merge".to_string(),
+        Waited::Turn(_) => "its turn to check and merge".to_string(),
     }
 }
 

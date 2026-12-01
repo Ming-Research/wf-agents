@@ -11,6 +11,13 @@
 # The language the agents write in what the owner reads, technical terms in their English original.
 language = "Chinese"
 
+[engine]
+# The project the engine's own observations are of: where a work that had ended refuses what happened to it, there is
+# no pause to say it, and the engine adds an observation, which `wf-agents wait` reports until it is handled and which
+# an item of this project may take in. One of the names of [projects.<name>] below. There is no default: an installation
+# that does not write it is refused as the engine starts.
+project = "example"
+
 # The projects the works are done in, each a table named by the name the installation gives it, by which items and the
 # page know it: an item belongs to one project, and its works run in that project's repository, with what the project
 # declares in wf-agents.toml at the root of its repository, on its main branch (its design tree, its files the agents
@@ -140,13 +147,6 @@ desc = "The hardest work"
 # that no agent runs one itself, where nothing counts what it spends. What agents may do is not set here: it is
 # `allowed.toml` beside the flows, and the program is given the same on every machine.
 command = "claude"
-# A line of a work keeps one session of the program from round to round. The program is given this many tokens on every
-# round's command line as the context at which it compacts the session, so that the line goes on in it; no session is
-# begun anew for its size, nor for another account. A line still begins one where the model or the program is no
-# longer the one its session was begun with, and where its last round was flagged by the service's safety check,
-# stopped by the run guard, or had a prompt too long for the model. Between 100000 and 1000000, the range `claude`
-# takes. Left out, it is 500000.
-compact_at = 500000
 # A session whose line waits is sent a keep-warm ping this many minutes after its last call, so that the program's
 # prompt cache, which `claude` keeps an hour after a session's last call, does not let it go: five before it would,
 # time for the ping and four tries again a minute apart. A wait is sent as many as cost, each reading the session, no
@@ -161,6 +161,64 @@ warm_minutes = 55
 2 = "claude-sonnet-5-5"
 3 = "claude-opus-5-5"
 4 = "claude-fable-5-1"
+
+# A line of a work keeps one session of the program from round to round. A round is given the number of the level it
+# runs at, in tokens, as the context at which the program compacts the session, so that the line goes on in it; each
+# level has its own, since each level's model has a context window of its own. No session is begun anew for its size,
+# nor for another account. A line still begins one where the model or the program is no longer the one its session was
+# begun with, and where its last round was flagged by the service's safety check, stopped by the run guard, or had a
+# prompt too long for the model. Every level has one, between 100000 and 1000000, the range `claude` takes.
+[agents.programs.claude.compact_at]
+1 = 500000
+2 = 500000
+3 = 500000
+4 = 500000
+
+# Codex's command line, `codex`, which an installation runs its agents with where agents.program names it. Its rounds
+# run under accounts of OpenAI API keys, added on the Settings view. Take out the first `#` of each line below to use
+# it: a line that says what a setting is, written `##`, stays a comment.
+#
+# [agents.programs.codex]
+## The command that starts the program: `codex`, or a path to it.
+# command = "codex"
+#
+## The model of each level, as `codex exec -m` takes it.
+# [agents.programs.codex.models]
+# 1 = "gpt-6-luna"
+# 2 = "gpt-6.1-terra"
+# 3 = "gpt-6.2-sol"
+# 4 = "gpt-6.2-astra"
+#
+## The context at which a session of each level is compacted, between 50000 and 1000000, the range `codex` takes: below
+## each model's context window, which is 272000 tokens for gpt-6-luna and gpt-6.2-astra and 500000 for gpt-6.1-terra and
+## gpt-6.2-sol, with room for a round's message and the compaction itself.
+# [agents.programs.codex.compact_at]
+# 1 = 230000
+# 2 = 430000
+# 3 = 430000
+# 4 = 230000
+#
+## `codex` reports no cost of its rounds, so each level's model has its prices here, in dollars a million tokens, as
+## OpenAI's page of API prices gives them: a token sent fresh (`input`), one read from the prompt cache (`cached`) and
+## one that comes back, reasoning included (`output`). A round's cost is its calls' tokens at them, counted against the
+## work's budget. A level whose model has no prices is refused as the engine starts. Write each model's from that page
+## in place of each `<dollars>`.
+# [agents.programs.codex.prices."gpt-6-luna"]
+# input = <dollars>
+# cached = <dollars>
+# output = <dollars>
+# [agents.programs.codex.prices."gpt-6.1-terra"]
+# input = <dollars>
+# cached = <dollars>
+# output = <dollars>
+# [agents.programs.codex.prices."gpt-6.2-sol"]
+# input = <dollars>
+# cached = <dollars>
+# output = <dollars>
+# [agents.programs.codex.prices."gpt-6.2-astra"]
+# input = <dollars>
+# cached = <dollars>
+# output = <dollars>
 
 [items]
 # The level an item is added at where it is given none.

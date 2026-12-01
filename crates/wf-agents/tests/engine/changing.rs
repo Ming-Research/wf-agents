@@ -195,6 +195,12 @@ fn a_dependency_is_made_the_main_one_from_the_command_line_and_show_and_graph_sa
         engine.refuses(&["set-main", "1", "2", "--why", "Turned round."]),
         "#1 does not depend on #2.\n"
     );
+    // #3 is the main dependency of #1: coming to depend on #2, which depends on #1, it would reach #1 through #2.
+    assert_eq!(
+        engine.refuses(&["add-dependency", "3", "2", "--why", "It uses the greeting."]),
+        "#1 would stand under #3 by its main dependency, but #3 reaches #1 through #2, which depends on #1 too: make \
+         the dependency of #2 on #1 the main one; so nothing was changed.\n"
+    );
     let shown = engine.says(&["show", "1"]);
     assert!(
         shown.contains("\nDepends on: none.\nDepended on by: #2, #3 (by the main dependency).\n"),
@@ -417,4 +423,60 @@ fn the_plan_is_read_by_what_changed_the_candidates_a_search_a_walk_and_the_text_
         "{since}"
     );
     assert!(since.ends_with("Next: wf-agents changes --since 3,3.1.0\n"), "{since}");
+}
+
+// A list counts the items of each project by state, from the state the engine gives, and is asked of one project alone;
+// a project the installation does not name is refused with the names it knows. A work added and not let on has begun no
+// round: it is not started, as the page says it.
+#[test]
+fn a_list_counts_each_project_by_state_is_asked_by_project_and_refuses_an_unknown_one() {
+    let place = Place::new(SCRIPT);
+    let engine = Engine::start(&place);
+    engine.says(&add("A", "request=Please."));
+    engine.says(&add("B", "request=Please."));
+    let list = engine.says(&["list"]);
+    assert!(
+        list.lines().any(|line| line == "script: 2 not ended (2 not started)."),
+        "{list}"
+    );
+    let by = engine.says(&["list", "--project", "script"]);
+    assert!(by.contains("\nscript: 2 not ended (2 not started).\n"), "{by}");
+    assert!(by.contains("\n#1 (project script) \"A\""), "{by}");
+    let unknown = engine.refuses(&["list", "--project", "nowhere"]);
+    assert!(
+        unknown.starts_with("There is no project nowhere; the projects are: ") && unknown.contains("script"),
+        "{unknown}"
+    );
+    // What a paused work with no round says is the same in the other commands that say what it does now.
+    let shown = engine.says(&["show", "1"]);
+    assert!(shown.contains("\nNow: not started, paused at "), "{shown}");
+}
+
+// The reason of a pause that is 5,001 characters long is cut to its first line in `list`, which says where more is; `show`
+// gives 2,000 characters of it and says how many it left out and the command that gives the whole; and `show --whole`
+// gives the whole, which a part of the work does not take.
+#[test]
+fn show_gives_a_long_reason_within_a_bound_and_whole_where_asked_for_it() {
+    let place = Place::new(SCRIPT);
+    let engine = Engine::start(&place);
+    engine.says(&add("A", "request=Please."));
+    let why = format!("{}\n{}", "a".repeat(300), "b".repeat(4_700));
+    let mut waiting = add("B", "request=Please.");
+    waiting.extend(["--why", &why, "--waits-for", "1"]);
+    engine.says(&waiting);
+    let list = engine.says(&["list"]);
+    assert!(list.contains("(cut; more in `wf-agents show 2`)"), "{list}");
+    assert!(!list.contains(&"b".repeat(10)), "{list}");
+    let shown = engine.says(&["show", "2"]);
+    assert!(
+        shown.contains("(cut: 2000 of 5001 characters; the whole: `wf-agents show 2 --whole`)"),
+        "{shown}"
+    );
+    assert!(
+        shown.contains(&"b".repeat(1_699)) && !shown.contains(&"b".repeat(1_700)),
+        "{shown}"
+    );
+    let whole = engine.says(&["show", "2", "--whole"]);
+    assert!(whole.contains(&why) && !whole.contains("(cut"), "{whole}");
+    assert!(!engine.refuses(&["show", "2", "history", "--whole"]).is_empty());
 }

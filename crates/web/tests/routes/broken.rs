@@ -11,8 +11,8 @@ use engine::{Came, Effect, Event};
 use serde_json::{Value, json};
 use service::{OpenPull, Round, RoundReply, Rounds, Scripted};
 use store::{
-    AccountRecord, EverythingPaused, Fault, First, Item, ItemChange, ItemNumber, KeptFlow, KeptOutline,
-    PauseOfEverything, StopRecord, Storage, Store, WorkHead, WorkNumber,
+    AccountRecord, Fault, First, Item, ItemChange, ItemNumber, KeptFlow, KeptOutline, NewObservation, Observation,
+    PauseBatch, RetiredPause, StopRecord, Storage, Store, WorkHead, WorkNumber,
 };
 use work::{Time, Work};
 
@@ -71,16 +71,20 @@ impl Storage for Unreadable {
         self.store.save(work, given)
     }
 
-    fn everything_paused(&self) -> Result<Option<EverythingPaused>, Fault> {
-        self.store.everything_paused()
+    fn keep_pause_batch(&mut self, at: Time) -> Result<u64, Fault> {
+        self.store.keep_pause_batch(at)
     }
 
-    fn pause_everything(&mut self, paused: bool, by: Pauser, at: Time) -> Result<(), Fault> {
-        self.store.pause_everything(paused, by, at)
+    fn pause_batches(&self) -> Result<Vec<PauseBatch>, Fault> {
+        self.store.pause_batches()
     }
 
-    fn everything_pauses(&self) -> Result<Vec<PauseOfEverything>, Fault> {
-        self.store.everything_pauses()
+    fn retired_pauses(&self) -> Result<Vec<RetiredPause>, Fault> {
+        self.store.retired_pauses()
+    }
+
+    fn end_retired_pause(&mut self, at: Time) -> Result<(), Fault> {
+        self.store.end_retired_pause(at)
     }
 
     fn keeping_warm(&self) -> Result<bool, Fault> {
@@ -115,12 +119,28 @@ impl Storage for Unreadable {
         self.store.keep_stop(record)
     }
 
+    fn add_observation(&mut self, new: &NewObservation, at: Time) -> Result<u64, Fault> {
+        self.store.add_observation(new, at)
+    }
+
+    fn engine_observations(&self) -> Result<Vec<Observation>, Fault> {
+        self.store.engine_observations()
+    }
+
     fn slots_set(&self) -> Result<Vec<store::SlotsRecord>, Fault> {
         self.store.slots_set()
     }
 
     fn keep_slots(&mut self, record: &store::SlotsRecord) -> Result<(), Fault> {
         self.store.keep_slots(record)
+    }
+
+    fn nightly_reads(&self) -> Result<Vec<store::NightlyRead>, Fault> {
+        self.store.nightly_reads()
+    }
+
+    fn keep_nightly(&mut self, read: &store::NightlyRead) -> Result<(), Fault> {
+        self.store.keep_nightly(read)
     }
 }
 
@@ -163,6 +183,7 @@ fn kept(path: &Path) {
         by: Pauser::Engine,
         why: Some("The round failed.".to_string()),
         waits_for: Vec::new(),
+        batch: None,
     };
     driver.happened(at(1500), first, paused).unwrap();
     let handed = engine::Handed {
@@ -172,7 +193,7 @@ fn kept(path: &Path) {
         value: None,
     };
     let came = Came::hands_in(vec![handed]);
-    let spent = work::Spent::default();
+    let spent = work::Spent::NOTHING;
     driver
         .happened(at(2000), first, Event::Returned { run: plan, came, spent })
         .unwrap();

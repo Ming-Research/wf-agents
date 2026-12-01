@@ -153,7 +153,7 @@
 
 /* The panel fades in and out over the page's short time for what the pointer does (`--hover-time`). Fading out, it
    takes the pointer no more from its first moment, and once faded it is hidden. As every animation of the page, it
-   plays whatever the system asks of motion (decision the-page-moves-whatever-the-system-asks). */
+   plays whatever the system asks of motion. */
 .console-help-panel {
   position: absolute;
   bottom: 100%;
@@ -344,6 +344,30 @@
   font-size: var(--size-small);
 }
 
+/* A block of a text that changed since what the engine counts as read, in a section new to the owner: on the ground of what is
+   new, as wide as the section (`.cw-fold-edits`), where the rest of the text stands on the window's own ground. A list
+   item and a row of a table keep the ground inside their own box. */
+.cw-md .cw-md-edit {
+  margin-inline: calc(-1 * var(--space-8));
+  padding-inline: var(--space-8);
+  background: var(--new-ground);
+}
+
+.cw-md li.cw-md-edit {
+  margin-inline: 0;
+  padding-inline: 0;
+}
+
+.cw-md tr.cw-md-edit {
+  margin-inline: 0;
+  padding-inline: 0;
+  background: none;
+}
+
+.cw-md tr.cw-md-edit > :is(th, td) {
+  background: var(--new-ground);
+}
+
 /* A change of files (diff.tsx): in the look of code (`.content`), the text it changes as it reads after the change,
    each passage removed struck through in red on the red tint and each passage added on the green tint, so that the
    colour of its words stays their kind's; what the diff says of a file beside its lines, and its path where it changes
@@ -426,13 +450,6 @@
   margin-inline-start: var(--space-8);
   padding: 0 var(--space-4);
   font-size: var(--size-small);
-}
-
-/* A question whose answer goes into the design tree says so after who asked it: the key `tree` as the page's tag, in
-   the accent, so that such a question is told from the others at a glance. */
-.cw-choice-tree {
-  margin-inline-start: var(--space-8);
-  background: var(--accent);
 }
 
 /* A question folded shows the first lines of what it asks and nothing else, cut off into the card's ground so that the
@@ -565,6 +582,19 @@
   display: block;
   color: var(--muted);
   font-size: var(--size-small);
+}
+
+/* The architect's remark on a question, between its options and its buttons: a hairline above it and below it, in the
+   colour of the card's own frame, which the grey one is lost on. */
+.cw-remark {
+  margin: var(--space-12) 0;
+  padding: var(--space-12) 0;
+  border: solid var(--stop-colour);
+  border-width: var(--hairline) 0;
+}
+
+.cw-remark .status-line {
+  margin: 0;
 }
 
 /* The options of a question answered, settled: each in the box it had, edged in grey, with no radio mark and nothing under

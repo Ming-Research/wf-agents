@@ -3,6 +3,9 @@
 //! (`model_usage_since_last_result`, and the `usage` of each call's `message_delta`), or the shape of a result the
 //! program printed in a real round, as each test says; none is the engine's own earlier output.
 
+#[macro_use]
+extern crate test_support;
+
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -37,7 +40,11 @@ fn lines(text: &str) -> Vec<String> {
 fn haiku() -> BTreeMap<String, driver::prices::Prices> {
     [(
         "claude-haiku-5-5".to_string(),
-        driver::prices::Prices { input: 0.1, read: 0.01 },
+        driver::prices::Prices {
+            input: 0.1,
+            read: 0.01,
+            output: None,
+        },
     )]
     .into()
 }
@@ -246,7 +253,11 @@ fn a_call_no_report_prices_has_a_cost_that_is_not_known() {
     let mut known = claude();
     known.learned = [(
         "claude-never-seen-9".to_string(),
-        driver::prices::Prices { input: 4.0, read: 0.2 },
+        driver::prices::Prices {
+            input: 4.0,
+            read: 0.2,
+            output: None,
+        },
     )]
     .into();
     known.line(message.as_bytes());

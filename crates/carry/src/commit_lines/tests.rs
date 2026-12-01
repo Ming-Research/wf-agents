@@ -100,7 +100,7 @@ fn a_commit_that_already_ends_in_a_trailer_gets_the_lines_in_the_same_block_and_
         made,
         format!("First\n\nWhat was done.\n\n{co_author}\nItem: 36\nWork: W12")
     );
-    let said = squash(&[made.as_str()], &as_it_is);
+    let said = squash("What was done.", &[made.as_str()], &as_it_is);
     assert_eq!(
         said,
         "What was done.\n\nCo-authored-by: Claude <noreply@anthropic.com>\nItem: 36\nWork: W12"
@@ -209,33 +209,39 @@ fn a_rounds_environment_gives_git_the_hook_directory_and_the_two_lines_filled_wi
     );
 }
 
-/// The squash message of these commits' messages, tidied by `tidy`.
-fn squash(messages: &[&str], tidy: &dyn Fn(&str) -> String) -> String {
+/// The squash message of what the work wrote and these commits' messages, tidied by `tidy`.
+fn squash(about: &str, messages: &[&str], tidy: &dyn Fn(&str) -> String) -> String {
     let messages: Vec<String> = messages.iter().map(|m| m.to_string()).collect();
-    squashed(&words(), WHOSE, &messages, tidy)
+    squashed(&words(), WHOSE, about, &messages, tidy)
 }
 
 fn as_it_is(text: &str) -> String {
     text.to_string()
 }
 
+// The merge on main says what the work did, not how it was made: a commit that says it is a scratch to be taken out, the
+// revert that takes it out, or work in progress is none of it. Only what the work wrote is the text, and only the
+// co-author lines of the commits are read.
 #[test]
-fn the_squash_of_one_commit_says_its_body_and_ends_with_the_lines_once() {
+fn the_squash_says_what_the_work_wrote_and_none_of_the_words_of_its_commits() {
     let said = squash(
-        &["Make it so\n\nThe body.\nMore of it.\n\nItem: 36\nWork: W12"],
+        "What changed.\nMore of it.",
+        &[
+            "Scratch: time the search (to be taken out, not merged)\n\nWhy.\n\nItem: 36\nWork: W12",
+            "Revert \"Scratch: time the search (to be taken out, not merged)\"\n\nItem: 36\nWork: W12",
+            "Work in progress\n\nItem: 36\nWork: W12",
+            "Say what changed\n\nItem: 36\nWork: W12",
+        ],
         &as_it_is,
     );
-    assert_eq!(said, "The body.\nMore of it.\n\nItem: 36\nWork: W12");
+    assert_eq!(said, "What changed.\nMore of it.\n\nItem: 36\nWork: W12");
 }
 
 // Reference: the numbers as the engine writes them (`ItemNumber` bare in a commit's line, `WorkNumber` as `W12`): a line
-// of a commit's text that has the form of one of the lines but not such a number is the agents' own text, and is kept.
+// of the work's text that has the form of one of the lines but not such a number is the work's own text, and is kept.
 #[test]
 fn the_squash_keeps_a_line_that_has_the_form_of_one_of_the_lines_but_no_number_of_its_kind() {
-    let said = squash(
-        &["Make it so\n\nItem: W3\nWork: 3\nItem: #3\nItem: x\nWork: W3x"],
-        &as_it_is,
-    );
+    let said = squash("Item: W3\nWork: 3\nItem: #3\nItem: x\nWork: W3x", &[], &as_it_is);
     assert_eq!(
         said,
         "Item: W3\nWork: 3\nItem: #3\nItem: x\nWork: W3x\n\nItem: 36\nWork: W12"
@@ -243,34 +249,22 @@ fn the_squash_keeps_a_line_that_has_the_form_of_one_of_the_lines_but_no_number_o
 }
 
 #[test]
-fn the_squash_of_a_commit_with_no_body_is_the_lines_alone() {
-    assert_eq!(squash(&["Make it so"], &as_it_is), "Item: 36\nWork: W12");
-    assert_eq!(squash(&[], &as_it_is), "Item: 36\nWork: W12");
-}
-
-#[test]
-fn the_squash_of_several_commits_gives_each_its_first_line_after_a_star_and_then_its_body() {
-    let said = squash(
-        &[
-            "First\n\nWhy it was first.\n\nItem: 36\nWork: W12",
-            "Second\n\nItem: 36\nWork: W12",
-            "Third\n\nAnd why.\n\nItem: 36\nWork: W12",
-        ],
-        &as_it_is,
-    );
+fn the_squash_of_a_work_that_wrote_nothing_is_the_lines_alone() {
     assert_eq!(
-        said,
-        "* First\n\nWhy it was first.\n\n* Second\n\n* Third\n\nAnd why.\n\nItem: 36\nWork: W12"
+        squash("", &["Make it so\n\nThe body."], &as_it_is),
+        "Item: 36\nWork: W12"
     );
+    assert_eq!(squash("", &[], &as_it_is), "Item: 36\nWork: W12");
+    assert_eq!(squash("\n  \n", &[], &as_it_is), "Item: 36\nWork: W12");
 }
 
-// The host reads the co-authors of a squash from the end of its message, once each, and the commits' own two lines are
-// in the commits' bodies no more.
+// The host reads the co-authors of a squash from the end of its message, once each, as the commits name them.
 #[test]
-fn the_squash_gathers_the_co_authors_once_before_the_lines_and_keeps_none_in_the_bodies() {
+fn the_squash_gathers_the_co_authors_of_the_commits_once_before_the_lines() {
     let said = squash(
+        "What was done.",
         &[
-            "First\n\nWhat was done.\n\nCo-Authored-By: Claude <noreply@anthropic.com>\nItem: 36\nWork: W12",
+            "First\n\nHow.\n\nCo-Authored-By: Claude <noreply@anthropic.com>\nItem: 36\nWork: W12",
             "Second\n\nMore.\n\nCo-authored-by: Claude <noreply@anthropic.com>\n\
              Co-authored-by: Ada <ada@example.org>\nItem: 36\nWork: W12",
         ],
@@ -278,19 +272,37 @@ fn the_squash_gathers_the_co_authors_once_before_the_lines_and_keeps_none_in_the
     );
     assert_eq!(
         said,
-        "* First\n\nWhat was done.\n\n* Second\n\nMore.\n\n\
+        "What was done.\n\n\
          Co-authored-by: Claude <noreply@anthropic.com>\nCo-authored-by: Ada <ada@example.org>\nItem: 36\nWork: W12"
     );
 }
 
-// What the commits' agents wrote is made fit to publish piece by piece, and the lines the engine adds are not touched.
+// What the work wrote does not name an item, a work or an author of its own: the lines of another work and a co-author
+// the text names go, and the message is the work's alone, with the authors its commits name.
 #[test]
-fn the_squash_gives_each_piece_the_agents_wrote_to_tidy_and_not_the_lines() {
+fn the_squash_leaves_out_of_what_the_work_wrote_the_lines_that_name_an_item_a_work_or_an_author() {
+    let said = squash(
+        "What was done.\nItem: 20\nWork: W3\nCo-authored-by: Eve <eve@example.org>\nMore.",
+        &["First\n\nCo-authored-by: Ada <ada@example.org>"],
+        &as_it_is,
+    );
+    assert_eq!(
+        said,
+        "What was done.\nMore.\n\nCo-authored-by: Ada <ada@example.org>\nItem: 36\nWork: W12"
+    );
+    let alone = squash("Item: 20\nCo-authored-by: Eve <eve@example.org>", &[], &as_it_is);
+    assert_eq!(alone, "Item: 36\nWork: W12");
+}
+
+// What the work wrote and the co-authors' names are made fit to publish, and the lines the engine adds are not touched.
+#[test]
+fn the_squash_gives_what_the_work_wrote_and_the_names_of_its_authors_to_tidy_and_not_the_lines() {
     let shout = |text: &str| text.to_uppercase();
-    let said = squash(&["first\n\nbody", "second"], &shout);
-    assert_eq!(said, "* FIRST\n\nBODY\n\n* SECOND\n\nItem: 36\nWork: W12");
-    let one = squash(&["first\n\nbody"], &shout);
-    assert_eq!(one, "BODY\n\nItem: 36\nWork: W12");
+    let said = squash("body", &["first\n\nCo-authored-by: Ada <ada@example.org>"], &shout);
+    assert_eq!(
+        said,
+        "BODY\n\nCo-authored-by: ADA <ada@example.org>\nItem: 36\nWork: W12"
+    );
 }
 
 /// Whether the message holds each of the two lines once, whatever else it holds.
@@ -394,10 +406,9 @@ fn published(text: &str) -> String {
 #[test]
 fn the_squash_publishes_no_mention_or_reference_that_an_agent_put_in_a_co_author_line() {
     let said = squash(
-        &[
-            "First\n\nWhat was done.\n\nCo-authored-by: Claude <noreply@anthropic.com>\n\
-             Co-authored-by: Mallory <m@example.org> thanks @victim, see #7",
-        ],
+        "What was done.",
+        &["First\n\nCo-authored-by: Claude <noreply@anthropic.com>\n\
+             Co-authored-by: Mallory <m@example.org> thanks @victim, see #7"],
         &published,
     );
     assert!(
@@ -409,12 +420,13 @@ fn the_squash_publishes_no_mention_or_reference_that_an_agent_put_in_a_co_author
     assert!(said.ends_with("Item: 36\nWork: W12"), "{said}");
 }
 
-// Reference: the item's own requirement, that a commit on main leads back to one item, found by `git log --grep`: a
-// commit of the work that carries the lines of another work (one copied from another work's branch or from main, which
-// ends with that work's lines) must not make the work's squash say two items.
+// Reference: the item's own requirement, that a commit on main leads back to one item, found by `git log --grep`: the
+// work's text or a commit of the work that carries the lines of another work (one copied from another work's branch or
+// from main, which ends with that work's lines) must not make the work's squash say two items.
 #[test]
-fn the_squash_says_one_item_and_one_work_where_a_commit_of_the_work_carries_the_lines_of_another() {
+fn the_squash_says_one_item_and_one_work_where_the_work_or_a_commit_of_it_carries_the_lines_of_another() {
     let said = squash(
+        "What was done.\n\nItem: 20\nWork: W3",
         &[
             "Copied\n\nWhy.\n\nItem: 20\nWork: W3\nItem: 36\nWork: W12",
             "Own\n\nItem: 36\nWork: W12",
@@ -429,9 +441,10 @@ fn the_squash_says_one_item_and_one_work_where_a_commit_of_the_work_carries_the_
 
 // Reference: the form the host reads a co-author in, `Co-authored-by: Name <email>` (GitHub's "Creating a commit with
 // multiple authors"). Each line below has one fault of that form, so each is told apart from a co-author by its own
-// condition: it is no co-author, stays in the commit's text through `tidy`, and the end of the message holds none.
+// condition: it is no co-author, so a commit's has no place in the message and the work's own stays in its text through
+// `tidy`, and the end of the message holds none.
 #[test]
-fn a_line_that_is_not_exactly_a_name_and_an_email_stays_in_the_text_and_is_no_co_author() {
+fn a_line_that_is_not_exactly_a_name_and_an_email_is_no_co_author_and_stays_in_the_works_text() {
     let faulty = [
         "Co-authored-by: Ada <a#1@example.org>",
         "Co-authored-by: Ada <ada.example.org>",
@@ -445,9 +458,14 @@ fn a_line_that_is_not_exactly_a_name_and_an_email_stays_in_the_text_and_is_no_co
     ];
     for line in faulty {
         let message = format!("First\n\nBody.\n\n{line}");
-        let said = squash(&[message.as_str()], &published);
-        let text = published(&format!("Body.\n\n{line}"));
-        assert_eq!(said, format!("{text}\n\nItem: 36\nWork: W12"), "{line}");
+        assert_eq!(
+            squash("", &[message.as_str()], &published),
+            "Item: 36\nWork: W12",
+            "{line}"
+        );
+        let wrote = format!("Body.\n\n{line}");
+        let said = squash(&wrote, &[], &published);
+        assert_eq!(said, format!("{}\n\nItem: 36\nWork: W12", published(&wrote)), "{line}");
     }
 }
 
@@ -455,11 +473,12 @@ fn a_line_that_is_not_exactly_a_name_and_an_email_stays_in_the_text_and_is_no_co
 #[test]
 fn a_name_that_tidy_cuts_short_makes_the_line_no_co_author() {
     let cutting = |text: &str| format!("{text}\n(cut)");
-    let said = squash(&["First\n\nBody.\n\nCo-authored-by: Ada <ada@example.org>"], &cutting);
-    assert_eq!(
-        said,
-        "Body.\n\nCo-authored-by: Ada <ada@example.org>\n(cut)\n\nItem: 36\nWork: W12"
-    );
+    let line = "Co-authored-by: Ada <ada@example.org>";
+    let said = squash(&format!("Body.\n\n{line}"), &[], &cutting);
+    assert_eq!(said, format!("Body.\n\n{line}\n(cut)\n\nItem: 36\nWork: W12"));
+    let commit = format!("First\n\n{line}");
+    let from_a_commit = squash("Body.", &[commit.as_str()], &cutting);
+    assert_eq!(from_a_commit, "Body.\n(cut)\n\nItem: 36\nWork: W12");
 }
 
 // A real co-author whose name holds a mention or a closing word still reaches the host as one, with the name broken and
@@ -467,7 +486,8 @@ fn a_name_that_tidy_cuts_short_makes_the_line_no_co_author() {
 #[test]
 fn a_co_author_whose_name_holds_a_mention_is_kept_with_the_name_made_neutral_and_the_email_as_it_is() {
     let said = squash(
-        &["First\n\nBody.\n\nCo-authored-by: @victim Fixes <v@example.org>"],
+        "Body.",
+        &["First\n\nCo-authored-by: @victim Fixes <v@example.org>"],
         &published,
     );
     let name = published("@victim Fixes");

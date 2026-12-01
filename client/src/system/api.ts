@@ -212,6 +212,13 @@ export interface System {
   /// Each project whose main is red on a test, as the checks the engine ran on main's head say: the projects in the order
   /// of their names, none where none is. Absent from an engine that does not say.
   redMain?: RedMain[];
+  /// Each nightly workflow of a project the engine cannot say as it is: one that has not run on main as it usually does,
+  /// one that ran once, and one GitHub could not be read for, with why, in the order of the projects' names and the
+  /// workflows'. A nightly workflow that failed is in `redMain`. Absent from an engine that does not say.
+  nightlyUnknown?: NightlyUnknown[];
+  /// Each project whose main's head the engine could not read at its latest look: the projects in the order of their
+  /// names, none where none is. Absent from an engine that does not say.
+  unreadMain?: UnreadMain[];
   /// What the works waited for over the span, how long CI took them, and how many slots they held. Absent from an engine
   /// that does not say.
   waited?: Waited;
@@ -224,6 +231,73 @@ export interface RedMain {
   since: number;
   tests: RedTest[];
   waiting: number[];
+  /// The nightly workflows of the project that failed on main, which no work waits for. Left out where none did.
+  nightly?: NightlyRed[];
+}
+
+/// A nightly workflow of a project that failed on main: the run its latest result that judged anything is, and why it
+/// failed as far as the engine read it.
+export interface NightlyRed {
+  workflow: string;
+  /// Where a person sees the run.
+  url: string;
+  /// The commit of main the run ran on.
+  commit: string;
+  /// When the run ended.
+  ended: number;
+  jobs: NightlyJob[];
+  /// Why the jobs of the run could not be read, where they could not: `jobs` then says nothing of which failed.
+  jobsUnread?: string;
+  failed: NightlyTest[];
+  /// The units the run did not build, so that none of their tests ran.
+  unbuilt: NightlyUnbuilt[];
+  /// How many failed tests more the run had than `failed` names.
+  more?: number;
+  /// Why the run's results could not be read, where they could not: the tests that failed are then not known.
+  testsUnread?: string;
+}
+
+/// A job of a failed nightly run that failed, and the end of what the step that failed it printed, where it has no
+/// failed test of its own to say why.
+export interface NightlyJob {
+  name: string;
+  url?: string;
+  tail?: string;
+}
+
+export interface NightlyTest {
+  unit: string;
+  name: string;
+}
+
+export interface NightlyUnbuilt {
+  unit: string;
+  why: string;
+}
+
+/// Why the engine cannot say a nightly workflow as it is.
+export type NightlyReason =
+  /// It has not run on main as it usually does, and why; when it last ran, where it did.
+  | { kind: 'notRun'; why: string; last?: number }
+  /// It ran once and passed: with one run there is no gap to tell by whether it runs as it usually does.
+  | { kind: 'cadenceUnknown' }
+  /// GitHub could not be read for it, and why; whether the cause passes by itself, which the engine waits out.
+  | { kind: 'unreadable'; why: string; held: boolean };
+
+/// A nightly workflow of a project the engine cannot say as it is, since when.
+export interface NightlyUnknown {
+  project: string;
+  workflow: string;
+  since: number;
+  reason: NightlyReason;
+}
+
+/// The head of a project's main branch could not be read: since when the looks at it have failed (the time of the first
+/// of the run of looks that did), and why the latest did.
+export interface UnreadMain {
+  project: string;
+  since: number;
+  why: string;
 }
 
 /// A test that fails on the head of main: its unit and name, and the head it failed on.
@@ -330,9 +404,9 @@ export interface Going {
   cost: Figure | null;
 }
 
-/// What kind of value the page may change a key to: a name on one line, a whole number, one of the levels, or one of
-/// the agents' programs the file gives a table of.
-export type Change = { kind: 'name' } | { kind: 'count' } | { kind: 'level' } | { kind: 'program' };
+/// What kind of value the page may change a key to: a name on one line, a whole number, one of the levels, one of the
+/// agents' programs the file gives a table of, or a number of dollars a million tokens, none below nothing.
+export type Change = { kind: 'name' } | { kind: 'count' } | { kind: 'level' } | { kind: 'program' } | { kind: 'price' };
 
 export interface SettingsKey {
   /// The key within its table.
@@ -362,6 +436,9 @@ export interface SettingsPage {
   levels: string[];
   /// The agents' programs the file gives a table of, for the program the rounds run with.
   programs: string[];
+  /// The agents' programs that report no cost of their rounds, whose levels' models the file gives the prices of: a
+  /// level of one is changed to a model together with its prices, where the file gives none of it.
+  priced: string[];
   /// How the directory the file is in keeps it in git; none where it does not.
   git: { committed: boolean } | null;
   /// The file each project declares what is its own in, at the root of its repository.
@@ -401,8 +478,8 @@ export interface Account {
   name: string;
   /// When it was added.
   added: number;
-  /// Until when its token lasts.
-  lasts: number;
+  /// Until when its token lasts; none where a token has no end.
+  lasts: number | null;
   /// The usage limit the engine holds the account's rounds at, as its records say, where it stands: since when, and
   /// the reset it waits for, where one was said.
   limit: { since: number; resets: number | null } | null;
@@ -450,8 +527,8 @@ export interface AccountsPage {
   movingOn: boolean;
   /// The latest moves the engine made at a usage limit, newest first.
   moves: AccountMove[];
-  /// The command that makes a token.
-  command: string;
+  /// How the owner gets a token to add, as the agents' program in use says it, each command in it between backticks.
+  adding: string;
   /// Why no account can be added now, as where what keeps the tokens is missing; none where one can.
   closed: string | null;
 }
@@ -483,7 +560,9 @@ async function send<T>(path: string, body: unknown): Promise<T> {
     body: JSON.stringify(body),
   });
   if (!response.ok) {
+    // default: the error is thrown below either way, with the reason where there is one, else the path and the status.
     const refusal = (await response.json().catch(() => null)) as Refusal | null;
+    // default: the engine's reason where it gave one, else the path and the status; the error is thrown either way.
     throw new Error(refusal?.error ?? `${path} answered ${response.status}`);
   }
   return (await response.json()) as T;

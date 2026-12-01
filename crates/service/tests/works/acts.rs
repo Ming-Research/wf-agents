@@ -9,6 +9,15 @@ use tokio::sync::oneshot;
 
 use crate::{Trial, trial_flow, trial_script};
 
+/// A refusal of what happened to a work, as the words beside the trial flow say why: what the owner's page and the
+/// command line tell a person whose request the work refused.
+fn refusal(refused: Refused, said: &str) -> Refusal {
+    Refusal::Failed(Failed::Refused {
+        refused,
+        said: said.to_string(),
+    })
+}
+
 #[tokio::test(start_paused = true)]
 async fn an_answer_to_a_tools_call_is_refused() {
     let mut trial = Trial::open();
@@ -45,7 +54,10 @@ async fn a_write_of_a_block_people_do_not_write_is_refused() {
         block: "plan".into(),
         by: Outsider::Person,
     };
-    assert_eq!(trial.act(work, write), Err(Refusal::Failed(Failed::Refused(refused))));
+    assert_eq!(
+        trial.act(work, write),
+        Err(refusal(refused, "people do not write the block `plan`"))
+    );
     assert_eq!(
         trial.act(
             WorkNumber(9),
@@ -153,7 +165,10 @@ async fn a_run_let_go_on_is_not_let_go_on_a_second_time_and_a_call_there_is_none
     let done = trial.work(work).records.done.len();
     assert_eq!(
         trial.act(work, Act::GoOn { call }),
-        Err(Refusal::Failed(Failed::Refused(Refused::AlreadyDone(call))))
+        Err(refusal(
+            Refused::AlreadyDone(call),
+            &format!("call {} has its result already", call.0)
+        ))
     );
     let nowhere = CallId(9999);
     assert_eq!(
@@ -195,7 +210,15 @@ fn objecting() -> Script {
 async fn a_cell_is_let_go_on_only_where_the_work_waits_at_it_past_its_limit() {
     let mut trial = Trial::with(objecting());
     let (_, work) = trial.add("Greet the user", &[]);
-    let not_at_its_limit = |cell: &str| Refusal::Failed(Failed::Refused(Refused::NotAtItsLimit(cell.into())));
+    let not_at_its_limit = |cell: &str| {
+        refusal(
+            Refused::NotAtItsLimit(cell.into()),
+            &format!(
+                "the cell `{cell}` is not at its limit: a cell is let go on only where the work waits at it for the \
+                 owner past its limit"
+            ),
+        )
+    };
     assert_eq!(
         trial.act(work, Act::LetGo { cell: "build".into() }).unwrap_err(),
         not_at_its_limit("build")
@@ -219,4 +242,76 @@ async fn a_cell_is_let_go_on_only_where_the_work_waits_at_it_past_its_limit() {
     let kept = trial.work(work);
     let let_go: Vec<&str> = kept.records.let_go.iter().map(|l| l.cell.as_str()).collect();
     assert_eq!(let_go, ["build"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_letting_on_of_a_work_no_pause_holds_is_refused_and_keeps_nothing() {
+    let mut trial = Trial::open();
+    let (_, work) = trial.add("Greet the user", &[]);
+    trial.act(work, Act::Resume).unwrap();
+    let records = trial.work(work).records.clone();
+    assert_eq!(
+        trial.act(work, Act::Resume),
+        Err(refusal(
+            Refused::NotPaused,
+            "the work is not paused, so letting it on changes nothing"
+        ))
+    );
+    assert_eq!(trial.work(work).records, records, "a refused letting on keeps nothing");
+}
+
+#[tokio::test(start_paused = true)]
+async fn pause_all_and_start_all_pause_and_let_on_the_work_in_a_batch() {
+    let mut trial = Trial::open();
+    let (_, work) = trial.add("Greet the user", &[]);
+    trial.act(work, Act::Resume).unwrap();
+    trial.together(true);
+    let pause = decide::pause(&trial.work(work).records)
+        .cloned()
+        .expect("the work is paused");
+    assert_eq!((pause.by, pause.batch), (decide::Pauser::Owner, Some(1)));
+    assert_eq!(trial.service.driver().paused_together().by_owner, 1);
+    // Pressed again, it pauses nothing more: the work is paused already.
+    let paused = trial.work(work).records.pauses.len();
+    trial.together(true);
+    assert_eq!(trial.work(work).records.pauses.len(), paused);
+    trial.together(false);
+    assert!(decide::pause(&trial.work(work).records).is_none());
+    assert_eq!(
+        trial.service.driver().paused_together(),
+        driver::PausedTogether::default()
+    );
+    // The work a batch holds is let on by hand like any other.
+    trial.together(true);
+    trial.act(work, Act::Resume).unwrap();
+    assert!(decide::pause(&trial.work(work).records).is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_pause_of_a_cancelled_work_and_its_letting_on_are_refused_and_keep_nothing() {
+    let mut trial = Trial::open();
+    let (_, work) = trial.add("Greet the user", &[]);
+    trial.act(work, Act::Cancel { why: None }).unwrap();
+    assert_eq!(trial.decision(work), Decision::Ended(End::Cancelled));
+    let records = trial.work(work).records.clone();
+    let pause = Act::Pause {
+        why: None,
+        waits_for: Vec::new(),
+    };
+    assert_eq!(
+        trial.act(work, pause),
+        Err(refusal(
+            Refused::HasEnded(End::Cancelled),
+            "the work is cancelled, so a pause or a letting on of it changes nothing: reopening it pauses it again",
+        ))
+    );
+    // The pause the work had as it was added holds nothing back of it now, and letting it on changes nothing.
+    assert_eq!(
+        trial.act(work, Act::Resume),
+        Err(refusal(
+            Refused::HasEnded(End::Cancelled),
+            "the work is cancelled, so a pause or a letting on of it changes nothing: reopening it pauses it again",
+        ))
+    );
+    assert_eq!(trial.work(work).records, records);
 }
