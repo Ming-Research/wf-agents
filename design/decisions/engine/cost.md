@@ -17,7 +17,7 @@ A round that ends after a miss that is wf-agents' fault or of unknown cause, how
 - replaced: Telling a miss and its cause and pausing nothing was on main; the owner changed it, because a miss writes the whole session into the cache again at a high cost, the work runs on, and the owner sees it only afterwards.
 
 ### decision a-cost-not-reported-is-priced-from-reports-or-not-known
-A program that reports no cost has its calls priced at its table's API prices of their model, subscription accounts' too; another's call it reports no cost of is priced from its reports, else not known.
+A program that reports no cost has its calls priced at its table's API prices, subscription accounts' too; another's call it reports no cost of is priced from its reports, else not known.
 - replaced: Pricing such a call from a table of each model's list prices, by the model's name, and a model the table did not name at the dearest on it, was on main; the owner changed it, because models are upgraded and a table falls behind.
 - rejected: an agent proposed adding the new models to the table; the owner rejected it, because the table would fall behind again.
 - rejected: an agent proposed a table of OpenAI's prices by model name in Codex's crate; the owner rejected it, because that is the table this decision replaced: models are upgraded, it falls behind, and a new model it does not name is not known.
