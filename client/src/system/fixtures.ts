@@ -442,7 +442,7 @@ export function fixtureAccounts(): AccountsPage {
   const now = Date.UTC(2026, 10, 19, 12);
   const day = 24 * 60 * 60 * 1000;
   const hour = 60 * 60 * 1000;
-  const unknown: AccountUsage = { seen: null, windows: [], atLimit: null, looking: false, failed: null };
+  const unknown: AccountUsage = { seen: null, windows: [], atLimit: null, looking: false, failed: null, cannotRun: false };
   const account = (
     name: string,
     addedDaysAgo: number,
@@ -465,6 +465,7 @@ export function fixtureAccounts(): AccountsPage {
     atLimit: null,
     looking: false,
     failed: null,
+    cannotRun: false,
   };
   const home: AccountUsage = {
     seen: now - 2 * hour,
@@ -472,6 +473,7 @@ export function fixtureAccounts(): AccountsPage {
     atLimit: null,
     looking: false,
     failed: null,
+    cannotRun: false,
   };
   return {
     now,

@@ -561,14 +561,20 @@ describe('the Settings view', () => {
     const s = settingsSource();
     const command = 'mkdir -p /data/logins/{name} && CODEX_HOME=/data/logins/{name} codex login';
     const base = fixtureAccounts();
-    const quiet: AccountUsage = { seen: null, windows: [], atLimit: null, looking: false, failed: null };
+    const quiet: AccountUsage = { seen: null, windows: [], atLimit: null, looking: false, failed: null, cannotRun: false };
     const failed = 'Your access token could not be refreshed. Please log out and sign in again.';
+    const offline = "The network does not reach the agents' service.";
     const login = (name: string, usage = quiet) => ({ ...base.accounts[2], name, login: true, lasts: null, usage });
     s.accounts = {
       ...base,
       login: command,
       usageReported: false,
-      accounts: [base.accounts[0], login('plan'), login('lapsed', { ...quiet, failed })],
+      accounts: [
+        base.accounts[0],
+        login('plan'),
+        login('lapsed', { ...quiet, failed, cannotRun: true }),
+        login('away', { ...quiet, failed: offline }),
+      ],
       inUse: 'work',
     };
     const page = draw(s.source);
@@ -596,6 +602,11 @@ describe('the Settings view', () => {
       'mkdir -p /data/logins/lapsed && CODEX_HOME=/data/logins/lapsed codex login',
     );
     expect(rows[2].children[1].textContent).toBe('failed');
+    // A look that failed for a network that is down is said as failed, and holds no command: signing in again mends no
+    // network, and the next look finds the login well.
+    expect(rows[3].children[0].textContent).toBe('away · login');
+    expect(rows[3].children[1].textContent).toBe('failed');
+    expect((rows[3].children[1] as HTMLElement).title).toContain(offline);
     // Removing one says what goes with it.
     act(() => button(rows[1] as HTMLElement, 'Remove').click());
     expect(accountRows(page)[1].textContent).toContain('Remove plan and its sign-in?');
@@ -629,7 +640,7 @@ describe('the Settings view', () => {
     const s = settingsSource();
     const accounts = fixtureAccounts();
     const failed = 'The network does not reach the agents\' service.';
-    const looking = { seen: null, windows: [], atLimit: null, looking: true, failed: null };
+    const looking = { seen: null, windows: [], atLimit: null, looking: true, failed: null, cannotRun: false };
     accounts.accounts[1] = { ...accounts.accounts[1], limit: null, usage: looking };
     accounts.accounts[2] = { ...accounts.accounts[2], usage: { ...looking, looking: false, failed } };
     s.accounts = accounts;
@@ -774,6 +785,7 @@ describe('the Settings view', () => {
       atLimit: null,
       looking: false,
       failed: 'API Error: 401 Unauthorized',
+      cannotRun: true,
     };
     const row = (name: string, login: boolean) => ({ ...base.accounts[2], name, login, lasts: null, usage: failed });
     s.accounts = { ...base, login: null, accounts: [row('key', false), row('plan', true)], inUse: 'key' };

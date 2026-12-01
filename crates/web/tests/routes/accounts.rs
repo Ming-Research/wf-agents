@@ -49,6 +49,19 @@ impl Outside for ByToken {
         self.checks.fetch_add(1, Ordering::SeqCst);
         Box::pin(async move {
             match account {
+                Some(account) if account.name.contains("lapsed") => Found::Down {
+                    failure: Failure::CannotRun,
+                    why: "the login of the account lapsed cannot be run in: it holds no sign-in (auth.json)"
+                        .to_string(),
+                    resets: None,
+                }
+                .into(),
+                Some(account) if account.name.contains("away") => Found::Down {
+                    failure: Failure::Offline,
+                    why: "The network does not reach the agents' service.".to_string(),
+                    resets: None,
+                }
+                .into(),
                 Some(_) => Heard {
                     found: Found::Well,
                     usage: Some(week(0.3, true)),
@@ -503,8 +516,13 @@ async fn each_account_shows_the_services_latest_word_on_its_usage_and_an_opening
     let work = usage_of(&page, "work");
     assert_eq!(work["windows"], week_shown(0.1, true));
     assert_eq!(
-        (work["atLimit"].clone(), work["looking"].clone(), work["failed"].clone()),
-        (Value::Null, json!(false), Value::Null)
+        (
+            work["atLimit"].clone(),
+            work["looking"].clone(),
+            work["failed"].clone(),
+            work["cannotRun"].clone()
+        ),
+        (Value::Null, json!(false), Value::Null, json!(false))
     );
     assert!(work["seen"].is_u64(), "{work}");
     assert_eq!(
@@ -554,6 +572,49 @@ async fn each_account_shows_the_services_latest_word_on_its_usage_and_an_opening
             "{name} looked under"
         );
     }
+}
+
+// A look under an account that finds the program cannot run under it says so on the page, apart from its words: that is
+// what signing a login in again mends. One that finds the network down is a failure too, in its words, and is not that:
+// the page does not tell the owner to sign in again for a network that is down. Milliseconds of the paused clock,
+// nothing run. Fails where every failed look says the program could not run, or none does.
+#[tokio::test(start_paused = true)]
+async fn a_failed_look_says_whether_the_program_could_not_run_under_the_account() {
+    const LOOK: &str = "/api/v1/settings/accounts/look";
+    let (router, _dir, _outside) = serving_counted(Arc::new(KeptTokens::new()));
+    for (name, token) in [("lapsed", "sk-ant-oat01-good"), ("away", "sk-ant-oat01-good2")] {
+        assert_eq!(post(&router, PATH, &add(name, token)).await.0, StatusCode::OK);
+    }
+    tokio::time::advance(std::time::Duration::from_millis(LOOK_AFTER_MS + 1)).await;
+    assert_eq!(
+        post(&router, LOOK, &json!({})).await,
+        (StatusCode::OK, json!({ "looking": ["lapsed", "away"] }))
+    );
+    let mut page = get_json(&router, PATH).await;
+    for _ in 0..100 {
+        if !page["accounts"]
+            .as_array()
+            .expect("the accounts")
+            .iter()
+            .any(|a| a["usage"]["looking"] == true)
+        {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        page = get_json(&router, PATH).await;
+    }
+    let (lapsed, away) = (usage_of(&page, "lapsed"), usage_of(&page, "away"));
+    assert_eq!(
+        (lapsed["failed"].clone(), lapsed["cannotRun"].clone()),
+        (
+            json!("the login of the account lapsed cannot be run in: it holds no sign-in (auth.json)"),
+            json!(true)
+        )
+    );
+    assert_eq!(
+        (away["failed"].clone(), away["cannotRun"].clone()),
+        (json!("The network does not reach the agents' service."), json!(false))
+    );
 }
 
 // Whether the engine may move to another account at a usage limit is off until the owner switches it on, which the page

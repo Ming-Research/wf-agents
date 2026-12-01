@@ -217,24 +217,49 @@ impl Logins {
     }
 
     /// Makes the login directory of the account, and in it the link of its sessions to the engine's, where they are not
-    /// made; what is in it is left as it is. A `sessions` that is a directory of its own is refused: it would hold
-    /// sessions no other account finds.
+    /// made; what is in it is left as it is. A link of its sessions that goes elsewhere (a data directory that was moved
+    /// leaves one) is made to go to the engine's, as it is the engine's own, and taking it away takes only the link. A
+    /// `sessions` that is a directory of its own is refused: it would hold sessions no other account finds.
     pub fn prepare(&self, name: &str) -> Result<(), String> {
+        Logins::named(name)?;
+        // Held, so that no start of the account finds its link between its being taken away and its being made again.
+        let _starts = counted(&self.running);
+        self.make(name)
+    }
+
+    /// Why this is no name an account's login directory can have: the name is put in a path, which a name that is
+    /// absolute or goes up a directory would take out of the login directories.
+    fn named(name: &str) -> Result<(), String> {
+        match driver::accounts::name_fault(name) {
+            Some(why) => Err(why),
+            None => Ok(()),
+        }
+    }
+
+    /// Makes the directory and the link of its sessions as [`Logins::prepare`] says, with the count of starts held.
+    fn make(&self, name: &str) -> Result<(), String> {
         let dir = self.dir(name);
         let sessions = self.profile.join(SESSIONS);
         std::fs::create_dir_all(&sessions).map_err(|e| format!("{}: {e}", sessions.display()))?;
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let link = dir.join(SESSIONS);
+        let made =
+            |link: &Path| std::os::unix::fs::symlink(&sessions, link).map_err(|e| format!("{}: {e}", link.display()));
         match std::fs::symlink_metadata(&link) {
-            Ok(found) if found.file_type().is_symlink() => Ok(()),
+            Ok(found) if found.file_type().is_symlink() => match std::fs::read_link(&link) {
+                Ok(to) if to == sessions => Ok(()),
+                Ok(_) => {
+                    std::fs::remove_file(&link).map_err(|e| format!("{}: {e}", link.display()))?;
+                    made(&link)
+                }
+                Err(e) => Err(format!("{}: {e}", link.display())),
+            },
             Ok(_) => Err(format!(
                 "{} is a directory of its own, which would hold sessions no other account finds: move it out of the \
                  login directory",
                 link.display()
             )),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                std::os::unix::fs::symlink(&sessions, &link).map_err(|e| format!("{}: {e}", link.display()))
-            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => made(&link),
             Err(e) => Err(format!("{}: {e}", link.display())),
         }
     }
@@ -254,9 +279,10 @@ impl Logins {
         faults
     }
 
-    /// The login directory of the account, held while the start runs in it; or why the start cannot run in it: the
-    /// directory is gone, or it is wrong.
+    /// The login directory of the account, held while the start runs in it, its link of the sessions the engine's; or
+    /// why the start cannot run in it: the directory is gone, or it is wrong.
     pub fn enter(&self, name: &str) -> Result<Login, String> {
+        Logins::named(name)?;
         // Held from the look at the directory to the count, so that a removal does not come between.
         let mut running = counted(&self.running);
         let dir = self.dir(name);
@@ -265,6 +291,7 @@ impl Logins {
                 "the login directory of {name} is gone: sign the program in again with the command on the Settings view"
             ));
         }
+        self.make(name)?;
         let faults = self.faults(name);
         if !faults.is_empty() {
             return Err(faults.join("; "));
@@ -280,6 +307,7 @@ impl Logins {
     /// Takes the login directory of the account away, the sessions its link names being left; nothing where it has
     /// none. Refused while a start runs in it, which would fail for want of it.
     pub fn remove(&self, name: &str) -> Result<(), String> {
+        Logins::named(name)?;
         let running = counted(&self.running);
         let dir = self.dir(name);
         if !dir.exists() {
@@ -395,6 +423,77 @@ mod tests {
         std::fs::create_dir(dir.join("sessions")).unwrap();
         let refused = logins.prepare("plan").expect_err("a sessions of its own");
         assert!(refused.contains("is a directory of its own"), "{refused}");
+    }
+
+    // A few filesystem calls: a start finds the link of its sessions the engine's whatever became of it since the
+    // directory was made: one that goes to another place (a data directory that moved), one that goes nowhere, and one
+    // taken away are each made to go to the engine's sessions, with the sign-in beside it as it was; a `sessions` that
+    // became a directory of its own fails the start. Fails where a start runs with sessions that no other account finds.
+    #[test]
+    fn a_start_is_given_the_link_of_its_sessions_the_engines_whatever_became_of_it() {
+        use std::os::unix::fs::symlink;
+        let data = tempfile::tempdir().unwrap();
+        let logins = logins(data.path());
+        signed_in(&logins);
+        let (link, sessions) = (
+            logins.dir("plan").join("sessions"),
+            profile(data.path()).join("sessions"),
+        );
+        let elsewhere = tempfile::tempdir().unwrap();
+        let gone = data.path().join("no-longer-there");
+        for wrong in [Some(elsewhere.path().to_path_buf()), Some(gone), None] {
+            std::fs::remove_file(&link).unwrap();
+            if let Some(to) = &wrong {
+                symlink(to, &link).unwrap();
+            }
+            drop(logins.enter("plan").expect("a start is given the directory"));
+            assert_eq!(std::fs::read_link(&link).unwrap(), sessions, "{wrong:?}");
+            assert_eq!(
+                std::fs::read_to_string(logins.dir("plan").join("auth.json")).unwrap(),
+                "{}"
+            );
+        }
+        assert!(
+            std::fs::read_dir(elsewhere.path()).unwrap().next().is_none(),
+            "what the old link named is left as it is"
+        );
+        std::fs::remove_file(&link).unwrap();
+        std::fs::create_dir(&link).unwrap();
+        let refused = logins.enter("plan").expect_err("a sessions of its own");
+        assert!(refused.contains("is a directory of its own"), "{refused}");
+    }
+
+    // A few filesystem calls: a name that no account has is refused by the login directories before it is put in a
+    // path, whatever asks: `..` would be the data directory, an empty name the directory of every login, and an absolute
+    // name a place outside the data directory. Nothing is made or taken away. Fails where a removal under such a name
+    // takes away what is not a login directory.
+    #[test]
+    fn a_name_that_is_no_account_name_is_refused_before_it_is_put_in_a_path_and_nothing_is_taken_away() {
+        let data = tempfile::tempdir().unwrap();
+        let logins = logins(data.path());
+        signed_in(&logins);
+        std::fs::write(data.path().join("kept"), "the data directory").unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(outside.path().join("kept"), "a place outside").unwrap();
+        let absolute = outside.path().display().to_string();
+        for name in ["..", ".", "", "a/b", "../plan", absolute.as_str(), "Plan"] {
+            let refused = logins.remove(name).expect_err("no account's name");
+            assert!(refused.contains("is no account's name"), "{name:?}: {refused}");
+            assert!(logins.prepare(name).is_err(), "{name:?}");
+            assert!(logins.enter(name).is_err(), "{name:?}");
+        }
+        assert_eq!(
+            std::fs::read_to_string(data.path().join("kept")).unwrap(),
+            "the data directory"
+        );
+        assert_eq!(
+            std::fs::read_to_string(outside.path().join("kept")).unwrap(),
+            "a place outside"
+        );
+        assert!(
+            logins.dir("plan").join("auth.json").exists(),
+            "the login directories are left as they were"
+        );
     }
 
     // A few filesystem calls: a directory with no sign-in is refused with the file it lacks, one holding a guide the

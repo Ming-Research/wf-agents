@@ -500,13 +500,15 @@ export interface Account {
 
 /// What the agents' service last said of an account's usage, and when: each window it named, or, where it refused the
 /// account's calls naming none, that the account is at its limit, with its reset where it said; whether a look under
-/// it is under way; and why the latest look under it failed, where it did.
+/// it is under way; and why the latest look under it failed, where it did, and whether that was the program that could
+/// not run under the account (what a new sign-in of a login mends, which a network that is down is not).
 export interface AccountUsage {
   seen: number | null;
   windows: UsageWindow[];
   atLimit: { resets: number | null } | null;
   looking: boolean;
   failed: string | null;
+  cannotRun: boolean;
 }
 
 /// A window of an account's usage, by the name the service gives it: how much of it is used, from 0 to 1, and when it

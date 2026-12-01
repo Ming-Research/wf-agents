@@ -273,7 +273,7 @@ pub struct Account {
 
 /// What the agents' service last said of an account's usage, and when: each window it named, or, where it refused the
 /// account's calls naming none, that the account is at its limit; whether a look under it is under way; and why the
-/// latest look under it failed, where it did.
+/// latest look under it failed, where it did, and whether that was the program that could not run under the account.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AccountUsage {
@@ -282,6 +282,9 @@ pub struct AccountUsage {
     pub at_limit: Option<AtLimit>,
     pub looking: bool,
     pub failed: Option<String>,
+    /// Whether the latest look failed because the agents' program could not run under the account: the failure a new
+    /// sign-in of a login mends, and no other (a network that is down or a service that is busy mends itself).
+    pub cannot_run: bool,
 }
 
 /// That the service refused the account's calls and named no window: the account is at its limit, which resets then,
@@ -544,6 +547,7 @@ fn usage_of(usage: Option<&driver::Usage>) -> AccountUsage {
         at_limit,
         looking: usage.looking,
         failed: usage.failed,
+        cannot_run: usage.failure == Some(decide::run::Failure::CannotRun),
     }
 }
 

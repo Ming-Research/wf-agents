@@ -819,7 +819,8 @@ function MoveRow({ move: m, now }: { move: AccountMove; now: number }) {
 
 /// An account's row: its name, with when it was added and until when its token lasts on pointing, and in the look of a
 /// warning from a month before the token ends, that it does, of a token that ends; of an account of a login, that it is
-/// one and what it costs on pointing, and, where its latest look failed, the command that signs it in again; its usage;
+/// one and what it costs on pointing, and, where its latest look failed because the program could not run under it, the
+/// command that signs it in again; its usage;
 /// and what may be done to it.
 function AccountRow({ account: a, page, now, asking, busy, onUse, onAsk, onRemove }: {
   account: AccountsPage['accounts'][number];
@@ -833,8 +834,9 @@ function AccountRow({ account: a, page, now, asking, busy, onUse, onAsk, onRemov
 }) {
   const left = a.lasts === null ? null : a.lasts - now;
   const ending = left !== null && left <= ENDING;
-  // Signing in again is what mends a login whose look failed.
-  const signIn = a.login && page.login !== null && a.usage.failed !== null ? page.login : null;
+  // Signing in again is what mends a login that the program could not run under; a failed look of another kind (the
+  // network down, the service busy) mends itself, and is said by the usage's own word.
+  const signIn = a.login && page.login !== null && a.usage.cannotRun ? page.login : null;
   const busyWhy = busy ? 'An act on an account is on its way' : undefined;
   const cache = `${a.name}'s cache`;
   const use = `Run the agents under ${a.name} from now on: each line's next round writes its session to ${cache}`;
