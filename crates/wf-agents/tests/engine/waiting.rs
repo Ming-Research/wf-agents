@@ -60,19 +60,31 @@ fn wait_gives_what_stands_then_the_owners_call_once_the_plan_reaches_its_limit_t
     // With no time to wait, it waits from the mark until the plan's run has reached its limit of returns.
     let said = engine.says(&["wait", "--since", start]);
     let (lines, mark) = split(&said);
+    // The item's call, and the home above it, which waits for an item that is not going on while the owner is asked.
+    let mut said_now = lines.lines();
+    let call = said_now.next().unwrap_or_default();
     assert!(
-        lines.starts_with("Item #2 \"Greet the user\", work W2: waits for the owner at plan for ")
-            && lines.ends_with(": The cell's run had 2 returns sent back, its limit."),
+        call.starts_with("Item #2 \"Greet the user\", work W2: waits for the owner at plan for ")
+            && call.ends_with(": The cell's run had 2 returns sent back, its limit."),
         "{said}"
     );
-    assert_eq!(lines.lines().count(), 1, "{said}");
+    let home = said_now.next().unwrap_or_default();
+    assert!(
+        home.starts_with(
+            "Item #1 \"Home\", work W1: waits at V1 for #2, which is not going on (#2 waiting for the owner), for "
+        ),
+        "{said}"
+    );
+    assert_eq!(said_now.next(), None, "{said}");
     let said = engine.says(&["wait", "--since", mark, "--for", "0"]);
     assert_eq!(split(&said).0, "Nothing new since the mark.", "{said}");
     engine.says(&["let-go", "2", "--call", "2"]);
     let said = engine.says(&["wait", "--since", mark]);
     let (lines, _) = split(&said);
     assert!(
-        lines.starts_with("Item #2 \"Greet the user\", work W2: merged, ") && lines.ends_with(" ago."),
+        lines
+            .lines()
+            .any(|line| line.starts_with("Item #2 \"Greet the user\", work W2: merged, ") && line.ends_with(" ago.")),
         "{said}"
     );
 }

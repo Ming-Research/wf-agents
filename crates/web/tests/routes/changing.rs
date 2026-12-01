@@ -252,6 +252,55 @@ async fn a_change_says_why_and_what_the_engine_refuses_says_why_and_changes_noth
     );
 }
 
+// The page's acts are held to what they leave as the command line's are: a change that takes away the last parent of an
+// item that has not ended is refused, naming the item and the way to mend it, and is made where the same change gives
+// the item another parent; an item added with no place says where an item stands.
+#[tokio::test(start_paused = true)]
+async fn a_change_that_would_leave_an_item_at_a_root_and_an_item_added_with_no_place_are_refused_saying_how_to_mend_them()
+ {
+    let running = running();
+    let router = &running.router;
+    greeted(router).await;
+    // The greeted item is #2 under its home, #1; the second is #4 under its home, #3, and depends on the first.
+    add_item(router, &item("Second", json!([2]))).await;
+    let leave = |item: u64, on: u64| json!({ "kind": "noLongerDependsOn", "item": item, "on": on });
+    // The home lets go of the first, which the second still stands over.
+    assert_eq!(
+        post(router, CHANGES, &changes("why", json!([leave(1, 2)]))).await,
+        (StatusCode::OK, json!({ "changed": [true] }))
+    );
+    // The second's dependency taken away is the last parent of the first.
+    assert_eq!(
+        post(router, CHANGES, &changes("why", json!([leave(4, 2)]))).await,
+        refused(
+            "#2 would stand at a root of the tree, with no item that has not ended depending on it: in the same \
+             change, make an item depend on it (PARENT:depends-on=2); so nothing was changed."
+        )
+    );
+    // Moved to another parent in the same change, it is made.
+    let moved = json!([leave(4, 2), { "kind": "dependsOn", "item": 3, "on": 2 }]);
+    assert_eq!(
+        post(router, CHANGES, &changes("why", moved)).await,
+        (StatusCode::OK, json!({ "changed": [true, true] }))
+    );
+    // An item added with no place is refused, and none is added.
+    let before = get_json(router, "/api/v1/items").await["items"]
+        .as_array()
+        .unwrap()
+        .len();
+    let (status, answer) = post(router, "/api/v1/items", &item("Nowhere", json!([]))).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
+    let error = answer["error"].as_str().unwrap_or_default();
+    assert!(error.contains("--under") && error.contains("--root"), "{answer}");
+    assert_eq!(
+        get_json(router, "/api/v1/items").await["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        before
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn an_item_whose_work_has_started_comes_to_depend_on_another_item_and_gives_it_up_again() {
     let running = running();

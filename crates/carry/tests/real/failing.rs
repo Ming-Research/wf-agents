@@ -61,7 +61,7 @@ async fn a_failed_round_pauses_the_work_with_the_reason_and_the_next_round_runs_
     assert_eq!(too_long, 1, "{:?}", kept.sessions);
     // Each round is kept.
     for n in [1, 2] {
-        let base = real.data.join(format!("rounds/1/{}-{n}", plan_run.0));
+        let base = real.data.join(format!("rounds/{}/{}-{n}", work.0, plan_run.0));
         assert!(base.with_extension("message.md").is_file(), "{}", base.display());
         assert!(base.with_extension("stream.jsonl").is_file(), "{}", base.display());
     }
@@ -160,7 +160,7 @@ async fn begun_again(fake: Fake) {
         assert!(again.stdin.contains(part), "{part} is missing from:\n{}", again.stdin);
     }
     let build = real.run_of(work, "build");
-    let base = real.data.join(format!("rounds/1/{}-1", build.0));
+    let base = real.data.join(format!("rounds/{}/{}-1", work.0, build.0));
     assert_eq!(
         std::fs::read_to_string(base.with_extension("message.2.md")).unwrap(),
         again.stdin
@@ -302,7 +302,9 @@ async fn a_return_the_command_line_gave_up_on_is_rebuilt_from_its_stream_and_tak
     assert_eq!(handed, [("plan", "Greet by name.")]);
     assert_eq!(kept.spent[&(plan_run, 1)].usd_micros, 400_000, "what the call cost");
     // What is kept of the stream holds the pieces the return was rebuilt from.
-    let stream = real.data.join(format!("rounds/1/{}-1.stream.jsonl", plan_run.0));
+    let stream = real
+        .data
+        .join(format!("rounds/{}/{}-1.stream.jsonl", work.0, plan_run.0));
     let stream = std::fs::read_to_string(stream).expect("the stream is kept");
     assert_eq!(stream.matches("input_json_delta").count(), 4, "{stream}");
 }

@@ -78,7 +78,7 @@ async fn a_compaction_within_a_round_is_counted_and_given_the_rounds_whole_messa
     assert!(compactions > 0);
     assert_eq!(reopened, compactions as usize, "{:?}", kept.sessions);
     let build = real.run_of(work, "build");
-    let base = real.data.join(format!("rounds/1/{}-1", build.0));
+    let base = real.data.join(format!("rounds/{}/{}-1", work.0, build.0));
     assert!(
         !base.with_extension("again.md").exists(),
         "what was given again is not kept beside the round"

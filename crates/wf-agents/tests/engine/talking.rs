@@ -245,7 +245,7 @@ fn the_list_holds_only_followed_items_and_the_architects_message_is_new_until_cl
     engine.says(&["unfollow", "4", "--why", "Not mine to watch."]);
     engine.says(&[
         "talk-say",
-        "2",
+        "4",
         "--after",
         "0",
         "--text",

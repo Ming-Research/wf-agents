@@ -31,15 +31,19 @@ async fn a_work_goes_to_its_merge_with_the_command_line() {
     // What each round was told and returned is kept for reading.
     let kept = real.work(work);
     let plan_run = kept.records.started[0].run;
-    let told = std::fs::read_to_string(real.data.join(format!("rounds/1/{}-1.message.md", plan_run.0))).unwrap();
+    let told =
+        std::fs::read_to_string(real.data.join(format!("rounds/{}/{}-1.message.md", work.0, plan_run.0))).unwrap();
     assert_eq!(told, calls[0].stdin);
     assert!(
         real.data
-            .join(format!("rounds/1/{}-1.stream.jsonl", plan_run.0))
+            .join(format!("rounds/{}/{}-1.stream.jsonl", work.0, plan_run.0))
             .is_file()
     );
     assert!(
-        !real.data.join(format!("rounds/1/{}-1.pgid", plan_run.0)).exists(),
+        !real
+            .data
+            .join(format!("rounds/{}/{}-1.pgid", work.0, plan_run.0))
+            .exists(),
         "no program runs"
     );
 
@@ -66,11 +70,12 @@ async fn a_work_goes_to_its_merge_with_the_command_line() {
     // names it.
     let log = git_in(&real.repo, &["log", "main", "--format=%s"]);
     assert!(log.lines().any(|line| line == "Build the greeting"), "{log}");
-    assert_eq!(log.lines().next(), Some("Work W1"), "{log}");
+    // The item is #2 and its work W2, the home it stands under being #1.
+    assert_eq!(log.lines().next(), Some("Work W2"), "{log}");
 
     // Every commit of the work ends with the lines that name its item and its work: the build's, made by its git, from
     // the hook the engine hands each round's, and the merge's, from the engine's words.
-    let ends = "\n\nItem: 1\nWork: W1";
+    let ends = "\n\nItem: 2\nWork: W2";
     let said = |subject: &str| {
         git_in(
             &real.repo,
@@ -78,19 +83,19 @@ async fn a_work_goes_to_its_merge_with_the_command_line() {
         )
     };
     assert_eq!(said("Build the greeting"), format!("Build the greeting{ends}"));
-    assert_eq!(said("Work W1"), format!("Work W1{ends}"));
+    assert_eq!(said("Work W2"), format!("Work W2{ends}"));
     let found = git_in(
         &real.repo,
         &[
             "log",
             "main",
-            "--grep=^Item: 1$",
-            "--grep=^Work: W1$",
+            "--grep=^Item: 2$",
+            "--grep=^Work: W2$",
             "--all-match",
             "--format=%s",
         ],
     );
-    for subject in ["Work W1", "Build the greeting"] {
+    for subject in ["Work W2", "Build the greeting"] {
         assert!(found.lines().any(|line| line == subject), "{found}");
     }
 }
@@ -117,7 +122,7 @@ async fn a_work_is_started_checked_and_merged_at_the_commit_the_check_passed() {
     real.until(|real| ended(&real.decision(work))).await;
     assert_eq!(real.finished(work), ["start", "build", "check", "merge"]);
     let place = real.place(work);
-    assert!(place.branch.starts_with("work-1-"), "{}", place.branch);
+    assert!(place.branch.starts_with("work-2-"), "{}", place.branch);
     let head = git_in(&real.repo, &["rev-parse", &place.reference()]);
 
     // The check says the commit it checked first, and the merge merged that commit.

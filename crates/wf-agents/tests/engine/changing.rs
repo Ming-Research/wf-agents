@@ -218,8 +218,9 @@ fn a_dependency_is_made_the_main_one_from_the_command_line_and_show_and_graph_sa
     assert_eq!(
         engine.says(&["graph", "2", "--down"]),
         "#2 (project script) \"Greet the user\" at level 1, paused\nWhat depends on it:\n  #1 (project script) \"Home\" \
-         at level 1, paused\n  #4 (project script) \"Say goodbye\" at level 1, paused\n  #6 (project script) \"Wave\" \
-         at level 1, paused, by the main dependency\n"
+         at level 1, paused\n  #4 (project script) \"Say goodbye\" at level 1, paused\n    #3 (project script) \"Home\" \
+         at level 1, paused, by the main dependency\n  #6 (project script) \"Wave\" at level 1, paused, by the main \
+         dependency\n    #5 (project script) \"Home\" at level 1, paused, by the main dependency\n"
     );
     // Its item cancelled, the main one goes to the earliest made of those left, and `change` makes it the main one
     // again once the item is reopened.
@@ -379,7 +380,7 @@ fn the_plan_is_read_by_what_changed_the_candidates_a_search_a_walk_and_the_text_
         engine.says(&["graph", "2"]),
         "#2 (project script) \"Base\" at level 1, paused\nIt depends on no item.\nWhat depends on it:\n  #1 (project \
          script) \"Home\" at level 1, paused, by the main dependency\n  #4 (project script) \"On base\" at level 1, \
-         paused\n"
+         paused\n    #3 (project script) \"Home\" at level 1, paused, by the main dependency\n"
     );
     assert_eq!(
         engine.says(&["graph", "4", "--down"]),

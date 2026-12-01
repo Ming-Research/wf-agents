@@ -234,6 +234,68 @@ fn a_work_is_paused_written_and_cancelled_and_a_cell_not_at_its_limit_is_not_let
     );
 }
 
+// An item is added where it stands: under the item that waits for it, or as a root of the owner's naming, which only a
+// flow that does no work of an agent's may be. The first of the architect's changes that left an item at a root (an
+// item stood over by one alone, and that one's dependency taken away) is refused, saying which item and how to mend it,
+// and is made where the same change gives the item another parent.
+#[test]
+fn an_item_is_added_where_it_stands_and_a_change_that_leaves_an_item_at_a_root_is_refused_with_how_to_mend_it() {
+    let place = Place::new(SCRIPT);
+    let engine = Engine::start(&place);
+    let item = |title: &'static str| ["add", "--title", title, "--flow", "trial", "--project", "script"];
+    let nowhere = engine.refuses(&item("Greet the user"));
+    assert!(nowhere.contains("--under") && nowhere.contains("--root"), "{nowhere}");
+    let mut as_root = item("Greet the user").to_vec();
+    as_root.push("--root");
+    let works = engine.refuses(&as_root);
+    assert!(works.contains("flow trial has a cell of an agent's"), "{works}");
+    assert_eq!(engine.says(&["list"]), "Works go on; 0 of 2 slots taken.\nNo items.\n");
+
+    // The first item stands under #1, the second under #3, which waits for it, and depends on the first.
+    engine.add(&item("Stable"));
+    let second = engine.add(&[
+        "add",
+        "--title",
+        "Total",
+        "--flow",
+        "trial",
+        "--project",
+        "script",
+        "--depends-on",
+        "2",
+    ]);
+    assert_eq!(
+        second,
+        "Added item #4 with its work W4, paused: let it on with `wf-agents resume 4`.\n"
+    );
+    // The home of the first lets go of it: the second stands over it, so it has a parent.
+    assert_eq!(
+        engine.says(&["remove-dependency", "1", "2", "--why", "The second is its parent now."]),
+        "#1 no longer depends on #2.\n"
+    );
+    let refused = engine.refuses(&["change", "--why", "Apart.", "4:no-longer-depends-on=2"]);
+    assert_eq!(
+        refused,
+        "#2 would stand at a root of the tree, with no item that has not ended depending on it: in the same change, \
+         make an item depend on it (PARENT:depends-on=2); so nothing was changed.\n"
+    );
+    assert!(
+        engine.says(&["show", "2"]).contains("\nDepended on by: #4"),
+        "the refused change was not made"
+    );
+    // Given another parent in the same change, it is made.
+    assert_eq!(
+        engine.says(&[
+            "change",
+            "--why",
+            "Moved.",
+            "4:no-longer-depends-on=2",
+            "3:depends-on=2"
+        ]),
+        "#4 no longer depends on #2.\n#3 depends on #2: its work waits for it to merge.\n"
+    );
+}
+
 // An item added from the command line is followed, and follow, unfollow and clear are commands of their own: a clear
 // of an item with nothing new says so, an unfollow leaves nothing followed, and an item that merged stays followed in
 // the list of what is followed. What is new in an item and how `show` words it are held by the engine's and the command
