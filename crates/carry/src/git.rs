@@ -144,8 +144,16 @@ pub(crate) async fn said_with(dir: &Path, with: &With, args: &[&str]) -> Result<
 /// The git command [`said_with`] runs in the directory: git by its path ([`crate::programs`]), given of the engine's
 /// environment only what [`said`] says.
 fn command(dir: &Path, with: &With, args: &[&str]) -> Command {
+    Command::from(build(dir, with, args))
+}
+
+/// The one place the engine starts git from: every git command of the engine's, whether it is waited for in a task
+/// ([`said_with`], [`cat_file`]) or in a thread ([`blocking`]), is made here, so that each has [`SAFE`], an
+/// environment of only what [`said`] says, and no prompt and no input unless its caller gives one. A test of the
+/// repository (`git_sites` of the command crate) fails where git is started from any other place.
+fn build(dir: &Path, with: &With, args: &[&str]) -> std::process::Command {
     let settings = (with.settings.iter()).flat_map(|setting| ["-c", setting.as_str()]);
-    let mut command = crate::programs::command("git");
+    let mut command = crate::programs::command_std("git");
     command
         .arg("-C")
         .arg(dir)
@@ -158,6 +166,28 @@ fn command(dir: &Path, with: &With, args: &[&str]) -> Command {
         .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(std::process::Stdio::null());
     command
+}
+
+/// Runs git in the directory and waits for it in the thread that calls, for the places that are not tasks: what it
+/// printed and how it ended, or why it cannot be started. It is given no time to end in, as the reads of one object or
+/// one path of a commit that use it end at once.
+pub(crate) fn blocking(dir: &Path, args: &[&str]) -> std::io::Result<std::process::Output> {
+    build(dir, &With::default(), args).output()
+}
+
+/// Runs git in the directory as [`blocking`] does and gives its standard output as text; or says what git said where
+/// it failed. For the places that cannot take the engine's crates in, which are given it as a function.
+pub fn blocking_text(dir: &Path, args: &[&str]) -> Result<String, String> {
+    let out = blocking(dir, args).map_err(|e| format!("git cannot be run: {e}"))?;
+    if out.status.success() {
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    } else {
+        Err(format!(
+            "git {}: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&out.stderr).trim()
+        ))
+    }
 }
 
 /// Runs git in the directory and gives its standard output; or says what failed, with what git said.
@@ -228,20 +258,13 @@ async fn cat_file(dir: &Path, commit: &str, paths: &[&str], mode: &str) -> Resul
             "git cat-file cannot be given the path {path:?}, which holds a line break"
         ));
     }
-    let mut command = crate::programs::command("git");
-    command
-        .arg("-C")
-        .arg(dir)
-        .args(SAFE)
-        .args(["cat-file", mode])
-        .env_clear()
-        .envs(crate::programs::kept().iter().cloned())
-        .env("GIT_TERMINAL_PROMPT", "0")
+    let mut reading = command(dir, &With::default(), &["cat-file", mode]);
+    reading
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);
-    let mut child = command.spawn().map_err(|e| format!("git cannot be run: {e}"))?;
+    let mut child = reading.spawn().map_err(|e| format!("git cannot be run: {e}"))?;
     let mut stdin = child.stdin.take().ok_or("git cat-file was given no input")?;
     let input: String = paths.iter().map(|path| format!("{commit}:{path}\n")).collect();
     // The input is written while the output is read: git answers each line as it reads it, and would wait for its

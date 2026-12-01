@@ -21,6 +21,8 @@
 //! since prose and the code's own words use it for its meaning. A name with a digit or an `_` is no word, and is found
 //! wherever it stands, but in the path of a drawing, and a regular expression is no text at all.
 //!
+//! The scan of the Rust sources it makes is the one `git_sites` counts the starts of git by.
+//!
 //! It reads every source of the repository once and compiles the two flows, 0.9 s on CI. It is worth that: a name
 //! written in the code holds for one flow alone, and nothing else finds it until a flow renames the thing and the code
 //! silently stops finding it.
@@ -40,17 +42,17 @@ pub(crate) fn root() -> PathBuf {
 
 /// A string literal of a source: what stands between its quotes, and the line it begins on, counted from one.
 #[derive(Debug, PartialEq, Eq)]
-struct Literal {
-    text: String,
-    line: usize,
+pub(crate) struct Literal {
+    pub(crate) text: String,
+    pub(crate) line: usize,
 }
 
 /// What a source holds that the guard reads: its string literals outside its comments and, in Rust, outside each item
 /// marked `#[cfg(test)]`; in the page's code, each key of an object written without quotes; and the modules it declares
 /// as tests, each by its name, whose files are tests whole.
 #[derive(Debug, Default)]
-struct Scanned {
-    literals: Vec<Literal>,
+pub(crate) struct Scanned {
+    pub(crate) literals: Vec<Literal>,
     keys: Vec<Literal>,
     tests: Vec<String>,
 }
@@ -58,7 +60,7 @@ struct Scanned {
 /// Reads a source, Rust or the page's TypeScript. In Rust a literal stands between `"` (a raw string between its own
 /// marks), and `'` begins a character or a lifetime; in the page's code it stands between `'`, `"` or `` ` ``, and a
 /// `'` or `"` not closed on its line begins none, being an apostrophe of a text or a mark of a regular expression.
-struct Scanner {
+pub(crate) struct Scanner {
     chars: Vec<char>,
     at: usize,
     rust: bool,
@@ -78,7 +80,7 @@ fn ident(c: char) -> bool {
 }
 
 impl Scanner {
-    fn scan(text: &str, rust: bool) -> Scanned {
+    pub(crate) fn scan(text: &str, rust: bool) -> Scanned {
         let chars: Vec<char> = text.chars().collect();
         let lines = std::iter::once(0)
             .chain(
@@ -625,7 +627,7 @@ fn given(compiled: &flow::Compiled) -> BTreeSet<String> {
 
 /// The Rust files of the crates that are no tests, each read: each under a crate's `src`, but the file of a module
 /// marked `#[cfg(test)]` and every file under it.
-fn rust_sources() -> Vec<(PathBuf, Scanned)> {
+pub(crate) fn rust_sources() -> Vec<(PathBuf, Scanned)> {
     let mut all = Vec::new();
     for krate in entries(&root().join("crates")) {
         files(&krate.join("src"), &["rs"], &mut all);

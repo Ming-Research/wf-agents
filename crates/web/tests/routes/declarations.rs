@@ -105,7 +105,7 @@ fn serving() -> (Router, tempfile::TempDir) {
         read: Box::new(read),
         running,
         declarations,
-        git: &[],
+        git: Box::new(|_, _| Err("git is not used here".to_string())),
         priced: Vec::new(),
     };
     (web::settings::router(install, handle), dir)

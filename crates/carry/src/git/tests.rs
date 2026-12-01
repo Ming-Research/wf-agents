@@ -218,21 +218,23 @@ fn a_works_branch_is_named_by_a_number_and_an_installations_tag_of_any_installat
     }
 }
 
-// Git is started by its path, so that the standard library starts it with `posix_spawn`, not `fork`, and is given of
-// the engine's environment only what is kept, with what the command is given beside. It builds a command and starts
-// nothing.
+// Every git command is made by `build`: started by its path, so that the standard library starts it with
+// `posix_spawn`, not `fork`, given the settings of `SAFE` before its own arguments, and given of the engine's
+// environment only what is kept, with what the command is given beside. It builds a command and starts nothing. That
+// the environment is cleared first is not seen here (`get_envs` does not tell of `env_clear`): the test `git_sites`
+// of the command crate holds that git is started nowhere else, and `build` has the one `env_clear`.
 #[test]
-fn git_is_started_by_its_path_given_only_what_is_kept_of_the_environment() {
+fn git_is_started_by_its_path_with_safe_given_only_what_is_kept_of_the_environment() {
     let with = With {
         settings: Vec::new(),
         env: vec![("GIT_SSH_COMMAND".to_string(), "ssh".to_string())],
     };
-    let git = command(Path::new("/"), &with, &["status"]);
-    let program = Path::new(git.as_std().get_program());
+    let git = build(Path::new("/"), &with, &["status"]);
+    let program = Path::new(git.get_program());
     assert!(program.is_absolute(), "{}", program.display());
     assert_eq!(program.file_name(), Some(std::ffi::OsStr::new("git")));
     assert_eq!(crate::programs::named(program.as_os_str()), "git");
-    let given: Vec<String> = (git.as_std().get_envs())
+    let given: Vec<String> = (git.get_envs())
         .filter(|(_, value)| value.is_some())
         .map(|(name, _)| name.to_string_lossy().into_owned())
         .collect();
@@ -243,6 +245,22 @@ fn git_is_started_by_its_path_given_only_what_is_kept_of_the_environment() {
         "{given:?}"
     );
     assert!(given.iter().any(|name| name == "PATH"), "{given:?}");
+    let args: Vec<String> = git.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+    assert_eq!(args.last().map(String::as_str), Some("status"));
+    assert_eq!(args[2..2 + SAFE.len()], SAFE, "SAFE follows `-C <dir>`: {args:?}");
+}
+
+// The reads the engine makes in a thread are given the settings of `SAFE`, which stand over what the repository's own
+// configuration says: a repository whose configuration names a file-system monitor is read as if it named none.
+#[test]
+fn a_git_read_in_a_thread_is_given_safe_over_the_repositorys_configuration() {
+    let repo = Repo::new("true");
+    run(&repo.project.repo, &["config", "core.fsmonitor", "true"]);
+    assert_eq!(run(&repo.project.repo, &["config", "--get", "core.fsmonitor"]), "true");
+    let read = blocking_text(&repo.project.repo, &["config", "--get", "core.fsmonitor"]).unwrap();
+    assert_eq!(read.trim(), "false");
+    let missing = blocking_text(&repo.project.repo, &["rev-parse", "--verify", "refs/heads/none"]);
+    assert!(missing.is_err_and(|why| why.starts_with("git rev-parse --verify refs/heads/none: ")));
 }
 
 // A command run in a worktree may leave directories that do not let their owner take a file out, at any depth: the
