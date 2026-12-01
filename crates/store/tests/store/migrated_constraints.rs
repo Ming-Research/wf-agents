@@ -141,7 +141,8 @@ fn objects(path: &Path) -> BTreeSet<(String, String, String)> {
 // migration that makes a table anew without one leaves rows that a new file would refuse); how each table is stored,
 // with its rowid or without, strict or not (a migration that makes a table anew another way leaves its columns, indexes
 // and keys as they were); and every object that is not a table, by name and by the table it is on (a migration that
-// leaves a trigger or a view behind leaves every table as it was).
+// leaves a trigger behind leaves every table as it was; a view is told by the list of how tables are stored as well,
+// which holds views).
 #[test]
 fn a_migrated_file_holds_what_a_new_file_holds_beyond_the_columns_indexes_and_keys_of_its_tables() {
     let new = Db::new();
