@@ -248,6 +248,16 @@ fn git_is_started_by_its_path_with_safe_given_only_what_is_kept_of_the_environme
     let args: Vec<String> = git.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
     assert_eq!(args.last().map(String::as_str), Some("status"));
     assert_eq!(args[2..2 + SAFE.len()], SAFE, "SAFE follows `-C <dir>`: {args:?}");
+    // The engine's own git is given the engine's home, where the owner's git configuration is, and not the agents' empty
+    // one (decision agents-have-a-home-of-their-own).
+    let given_home = (git.get_envs())
+        .find(|(name, _)| *name == "HOME")
+        .and_then(|(_, value)| value)
+        .map(|value| value.to_string_lossy().into_owned());
+    let engine_home = (crate::programs::engine().iter())
+        .find(|(name, _)| name == "HOME")
+        .map(|(_, value)| value.clone());
+    assert_eq!(given_home, engine_home, "{given:?}");
 }
 
 // What the settings page does with the installation's file, in git as the engine runs it for the page: with only what is

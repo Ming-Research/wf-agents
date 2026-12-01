@@ -110,8 +110,9 @@ pub const SAFE: [&str; 14] = [
 ];
 
 /// Runs git in the directory; says why where it cannot be started. Git is given, of the engine's environment, only
-/// what the agents are given of it (`cli::KEPT` and every `LC_*`), so that no `GIT_*` variable of the engine's
-/// reaches it but the one set here.
+/// what the agents are given of it (`cli::KEPT` and every `LC_*`), with the engine's own `HOME`, which holds the git
+/// configuration of the owner and not the agents' empty home, so that no `GIT_*` variable of the engine's reaches it
+/// but the one set here.
 pub(crate) async fn said(dir: &Path, args: &[&str]) -> Result<Said, String> {
     said_with(dir, &With::default(), args).await
 }
