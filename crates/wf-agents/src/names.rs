@@ -57,6 +57,16 @@ pub(crate) struct Scanned {
     tests: Vec<String>,
 }
 
+/// What a `#[cfg(test)]` marks, as it is read: the number of brackets open where it began, and whether it is an item
+/// (`fn`, `struct`, `mod`, `static`, ..) or what else Rust lets the mark stand on, a variant, a field, a match arm or a
+/// statement. It ends at the first `;` or, for what is no item, `,` outside every bracket it opened, at the `}` that
+/// closes a brace it opened, and at the bracket that closes the one it stands in.
+#[derive(Clone, Copy)]
+struct Marked {
+    base: usize,
+    item: bool,
+}
+
 /// Reads a source, Rust or the page's TypeScript. In Rust a literal stands between `"` (a raw string between its own
 /// marks), and `'` begins a character or a lifetime; in the page's code it stands between `'`, `"` or `` ` ``, and a
 /// `'` or `"` not closed on its line begins none, being an apostrophe of a text or a mark of a regular expression.
@@ -66,12 +76,11 @@ pub(crate) struct Scanner {
     rust: bool,
     /// Where each line begins, by the index of its first character.
     lines: Vec<usize>,
-    /// The depth of braces now.
-    depth: usize,
     /// The brackets open now, innermost last: `(`, `[` or `{`.
     open: Vec<char>,
-    /// Of an item marked `#[cfg(test)]` being read: the depth of braces it began at, and whether its body opened.
-    test: Option<(usize, bool)>,
+    /// Of what `#[cfg(test)]` marks, while it is read: how many brackets were open where it began, and whether it is an
+    /// item. What is marked is no code of the sources that are read.
+    test: Option<Marked>,
     scanned: Scanned,
 }
 
@@ -96,7 +105,6 @@ impl Scanner {
             at: 0,
             rust,
             lines,
-            depth: 0,
             open: Vec::new(),
             test: None,
             scanned: Scanned::default(),
@@ -146,7 +154,10 @@ impl Scanner {
                 self.at += "#[cfg(test)]".len();
                 self.test_module();
                 if self.test.is_none() {
-                    self.test = Some((self.depth, false));
+                    self.test = Some(Marked {
+                        base: self.open.len(),
+                        item: self.item_begins(),
+                    });
                 }
             } else if c == '"' {
                 self.string('"');
@@ -167,14 +178,11 @@ impl Scanner {
                     '(' | '[' => self.open.push(c),
                     ')' | ']' => {
                         self.open.pop();
+                        self.ends_test_at_closer(false);
                     }
                     '{' => {
                         self.open.push(c);
                         open += 1;
-                        self.depth += 1;
-                        if let Some((at, _)) = self.test {
-                            self.test = Some((at, true));
-                        }
                     }
                     '}' => {
                         if in_template && open == 0 {
@@ -183,17 +191,86 @@ impl Scanner {
                         }
                         self.open.pop();
                         open = open.saturating_sub(1);
-                        self.depth = self.depth.saturating_sub(1);
-                        if self.test == Some((self.depth, true)) {
-                            self.test = None;
-                        }
+                        self.ends_test_at_closer(true);
                     }
-                    ';' if self.test == Some((self.depth, false)) => self.test = None,
+                    ';' if self.test.is_some_and(|marked| self.open.len() == marked.base) => self.test = None,
+                    ',' if self
+                        .test
+                        .is_some_and(|marked| !marked.item && self.open.len() == marked.base) =>
+                    {
+                        self.test = None;
+                    }
                     _ => {}
                 }
                 self.at += 1;
             }
         }
+    }
+
+    /// A bracket just closed: what `#[cfg(test)]` marks ends where the bracket it stands in closes, and where a brace
+    /// it opened closes.
+    fn ends_test_at_closer(&mut self, brace: bool) {
+        let Some(marked) = self.test else { return };
+        let left = self.open.len();
+        if left < marked.base || (brace && left == marked.base) {
+            self.test = None;
+        }
+    }
+
+    /// Whether what stands here, after attributes and `pub`, begins an item: one of the words that begin them.
+    fn item_begins(&self) -> bool {
+        let mut i = self.at;
+        loop {
+            while self.get(i).is_some_and(char::is_whitespace) {
+                i += 1;
+            }
+            if !self.starts_at(i, "#[") {
+                break;
+            }
+            let mut depth = 0usize;
+            while let Some(c) = self.get(i) {
+                i += 1;
+                match c {
+                    '[' => depth += 1,
+                    ']' => {
+                        depth = depth.saturating_sub(1);
+                        if depth == 0 {
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let word_at = |mut i: usize| {
+            let begins = i;
+            while self.get(i).is_some_and(ident) {
+                i += 1;
+            }
+            (self.chars[begins..i].iter().collect::<String>(), i)
+        };
+        let (mut word, end) = word_at(i);
+        if word == "pub" {
+            i = end;
+            while self.get(i).is_some_and(char::is_whitespace) {
+                i += 1;
+            }
+            if self.get(i) == Some('(') {
+                while self.get(i).is_some_and(|c| c != ')') {
+                    i += 1;
+                }
+                i += 1;
+                while self.get(i).is_some_and(char::is_whitespace) {
+                    i += 1;
+                }
+            }
+            word = word_at(i).0;
+        }
+        [
+            "fn", "struct", "enum", "mod", "impl", "trait", "use", "static", "const", "type", "extern", "unsafe",
+            "async",
+        ]
+        .contains(&word.as_str())
     }
 
     /// Whether a name here begins a key of an object written without quotes, in the page's code: the innermost bracket
@@ -273,7 +350,9 @@ impl Scanner {
         let mut text = String::new();
         let mut i = self.at + 1;
         while let Some(c) = self.get(i) {
-            if c == '\\' {
+            if c == '\\' && self.rust {
+                i = self.escape(i, &mut text);
+            } else if c == '\\' {
                 text.extend(self.get(i + 1));
                 i += 2;
             } else if c == quote {
@@ -289,6 +368,55 @@ impl Scanner {
             }
         }
         self.at = self.chars.len();
+    }
+
+    /// In a Rust string, the escape that begins at the `\` at `i`: the characters it stands for are added to the text,
+    /// and the index after it is given. A `\` before a line break takes the break and the blanks after it; one before a
+    /// character no escape names is left as it is, and a malformed `\x` or `\u{..}` is read as its characters, which
+    /// the compiler refuses before the text means anything.
+    fn escape(&self, i: usize, text: &mut String) -> usize {
+        let Some(next) = self.get(i + 1) else {
+            return i + 1;
+        };
+        match next {
+            'n' => text.push('\n'),
+            'r' => text.push('\r'),
+            't' => text.push('\t'),
+            '0' => text.push('\0'),
+            '\n' | '\r' => {
+                let mut j = i + 1;
+                while self.get(j).is_some_and(char::is_whitespace) {
+                    j += 1;
+                }
+                return j;
+            }
+            'x' => {
+                let digits: String = (i + 2..i + 4).filter_map(|k| self.get(k)).collect();
+                if let Some(c) = u32::from_str_radix(&digits, 16).ok().and_then(char::from_u32) {
+                    text.push(c);
+                    return i + 4;
+                }
+                text.push('x');
+            }
+            'u' if self.get(i + 2) == Some('{') => {
+                let mut j = i + 3;
+                let mut digits = String::new();
+                while let Some(c) = self.get(j).filter(|c| c.is_ascii_hexdigit() || *c == '_') {
+                    digits.push(c);
+                    j += 1;
+                }
+                digits.retain(|c| c != '_');
+                if self.get(j) == Some('}')
+                    && let Some(c) = u32::from_str_radix(&digits, 16).ok().and_then(char::from_u32)
+                {
+                    text.push(c);
+                    return j + 1;
+                }
+                text.push('u');
+            }
+            other => text.push(other),
+        }
+        i + 2
     }
 
     /// In Rust, `'`: a character, whose quotes are passed over whole, or a lifetime, whose mark alone is.
