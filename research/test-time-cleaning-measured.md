@@ -54,13 +54,22 @@ Before (mean, readings in full checks of other works), in seconds: `queued::a_st
 `queued::a_started_run_whose_jobs_wait_where_no_runner_is_online` 1.28, `a_full_run_past_its_time_is_cancelled`
 1.18 and 1.17 (two tests), and `gh::release` a_call_that_never_ends 1.83.
 
-Only `ended::each_full_run_keeps_its_own_clock` is paused now (0.19 to 0.28 s in two fast runs): its time is paused after
-`hub.committed()`, the last thing it does with git before the check. In the other tests the code under test runs git
-while it waits, and the runtime moves paused time on at once while it only waits for a real process, so the time limit
-of git (900 s) ran out: `git did not end within 900 seconds` in five of the six tests tried with the time paused after
-their set-up, in the run of commit c736c79b1, and in the loop test of queued.rs in the run of 3e674832c. A test of these
-that waits for a limit of the host's own cannot be made not to wait by the runtime's clock; it needs the host's wait loop
-(`fast.rs`, `looks.rs`) to read the time from an interface, about 55 places in the host and its fake and tests.
+None of them is paused or given a clock. The runtime's time was paused after the set-up of six of them (after
+`hub.committed()`, the last thing each does with git before the check) and the readings were:
+
+- Five of the six failed at once with `git did not end within 900 seconds` (run of commit `c736c79b1`), as did the loop
+  test of queued.rs in the run of `3e674832c`: the code under test runs git while it waits, and the runtime moves paused
+  time on at once while it only waits for a real process, so the time limit of git ran out.
+- `ended::each_full_run_keeps_its_own_clock`, in which the host seems to run no git after the pause, read 0.19, 0.28,
+  0.29 and 0.07 s in four runs, and failed in the fifth, 0.39 s, on the commit that merged main's change of how git is
+  started: `60s passed and still not: GitHub asked for 3 runs` from the helper `until`, which sleeps 5 ms at a time up
+  to a bound of 60 s: with git running, the paused time went on to the bound before the fake GitHub was asked. A test
+  that passes four times in five on the same code is a fault of the test (docs/testing.md, layer 9), so it was put back
+  as it was on main.
+
+A test of these that waits for a limit of the host's own cannot be made not to wait by the runtime's clock; it needs the
+host's wait loop (`fast.rs`, `looks.rs`) to read the time from an interface, about 55 places in the host, its fake and
+its tests.
 
 ## What the changes to the walk did
 

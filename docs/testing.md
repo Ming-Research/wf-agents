@@ -175,10 +175,9 @@ of each part.
    sets it short and a slow machine only lengthens it. A test never waits for time the engine itself waits: the loop
    waits through the `Clock` of `crates/service`, and the tests of `crates/carry/tests/real` give the loop a clock that
    passes at once the waits of the loop's own that are no longer than its first (`decide::run::FIRST_WAIT`), so that a
-   round tried again is tried at once. In the `host::github` tests that start no git once the work they start is done,
-   the runtime's time is paused and passes as the test waits; in the tests that run git it is not paused, because the
-   runtime moves paused time on at once while it only waits for a real process, and the time limit of git then runs
-   out. In the `host::github` tests no upper bound on elapsed time is
+   round tried again is tried at once. The runtime's time is not paused in a `host::github` test that has the host run
+   git while it waits: the runtime moves paused time on at once while it only waits for a real process, so the time
+   limit of git, or the bound of `until`, runs out before the process ends. In the `host::github` tests no upper bound on elapsed time is
    below 30 s, since such a bound measures the machine; two events that must come together are compared by the stamps
    the fake GitHub gives each of them.
 

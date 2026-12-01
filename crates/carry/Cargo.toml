@@ -39,7 +39,7 @@ claude = { path = "../claude" }
 codex = { path = "../codex" }
 tempfile.workspace = true
 test_support = { path = "../test_support" }
-tokio = { version = "1.53.1", features = ["fs", "io-util", "macros", "process", "rt", "rt-multi-thread", "sync", "test-util", "time"] }
+tokio = { version = "1.53.1", features = ["fs", "io-util", "macros", "process", "rt", "rt-multi-thread", "sync", "time"] }
 
 [lints]
 workspace = true
