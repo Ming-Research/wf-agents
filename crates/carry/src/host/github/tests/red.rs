@@ -595,6 +595,26 @@ async fn two_checks_that_wait_on_one_head_of_main_run_what_failed_there_once() {
     );
 }
 
+// The checks of two works that wait on the same head of main at the same time run what failed on it once: the one that
+// comes second waits for the one that began, and finds what it read. Well under a second alone; no other test gives two
+// checks one head at once.
+#[tokio::test]
+async fn two_checks_that_wait_on_one_head_of_main_at_once_run_what_failed_there_once() {
+    let hub = Hub::new();
+    let (head, main) = hub.red_by_b().await;
+    hub.fast_on(&head, false, Outcome::Passed);
+    hub.fast_on(&main, false, Outcome::Passed);
+    let (first, second) = tokio::join!(hub.verdict(&head), hub.verdict(&head));
+    for verdict in [first, second] {
+        let verdict = verdict.unwrap().expect("judged");
+        assert!(verdict.held.is_some() && verdict.failed.is_none(), "{verdict:?}");
+    }
+    let on_main = (runs(&hub).into_iter())
+        .filter(|(_, commit, _, _)| *commit == main)
+        .count();
+    assert_eq!(on_main, 1, "main's head is run once for both checks");
+}
+
 // A test the full workflows ran and failed, whose results give no time, and each job of the run with how it ended, are
 // said among the readings of the run, with the jobs that are checks the fast workflow runs by name told from those that
 // are not: a failed test with no time was not kept, and a red of main that showed in it alone was not seen. Well under a
