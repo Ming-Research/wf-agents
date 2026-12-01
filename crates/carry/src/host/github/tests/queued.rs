@@ -347,9 +347,6 @@ async fn a_run_queued_again_after_a_job_ran_is_not_cancelled_and_is_read_once_it
     for runners in [Ok(Vec::new()), refused()] {
         let hub = on_14900k(Hub::new());
         let head = hub.committed().await;
-        // What the test waits for is the runtime's time, and the work it started is done: from here the time is paused, and
-        // passes as the test waits for it.
-        tokio::time::pause();
         let results = || Some(("test-results", junit_green()));
         hub.github()
             .fast(&head, vec![check("test", Outcome::Pending)], results());
@@ -430,8 +427,7 @@ async fn a_queued_run_none_of_whose_jobs_started_is_cancelled_as_never_started()
 }
 
 // A run that waits and is then taken by a runner is timed from then on: a run queued for longer than the time a run may
-// take, and then started, is not cut for time at once, as one that had run all that time would be. The runtime's time
-// is paused once the work it starts is done, and passes as the test waits for it.
+// take, and then started, is not cut for time at once, as one that had run all that time would be.
 #[tokio::test]
 async fn a_run_queued_longer_than_the_time_it_may_take_is_not_cut_for_it_once_it_starts() {
     let hub = on_14900k(Hub::new()).with(|config| {

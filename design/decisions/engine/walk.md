@@ -30,3 +30,7 @@ Each of these has a limit at which the work waits for the owner: a cell's runs i
 ### decision dependencies-reach-the-walk-as-a-datum
 The walk learns whether the items a work depends on have merged or been cancelled only from versions of `dependencies`, which the engine writes from outside; no test of the flow reads another work.
 - rejected: an agent proposed a named test that reads in memory whether the items the work depends on merged; the owner rejected it, because then a replay of the work's records could not reach the same decision.
+
+### decision the-decision-reads-the-whole-records
+The decision reads a work's whole records each time it decides; it keeps no reading of them, and each repeated read inside a decision is removed where it is measured.
+- rejected: an agent proposed a reading of the records kept and added to as each record comes; the owner rejected it, because the decision stays a function of flow, configuration and records alone, and a kept reading is a second state that must agree with them.
