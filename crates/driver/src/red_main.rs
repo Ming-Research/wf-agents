@@ -1230,7 +1230,8 @@ mod tests {
 
     // What a merge gives its head: the tests and the named checks that passed in the runs of the full workflows of the
     // commit checked and failed in none of them. A test or check that failed in a run is not given, whatever another run
-    // of it found; a job that is no named check is not; a named check with no job of its name there is not.
+    // of it found; a job that is no named check is not; a named check with no job of its name there is not; a named check
+    // whose job was cancelled, having no conclusion, is not.
     #[test]
     fn a_merge_gives_its_head_only_what_passed_in_the_full_workflows_of_the_commit_checked_and_failed_in_none() {
         let block = BlockId(MAIN_BLOCK.to_string());
@@ -1243,6 +1244,10 @@ mod tests {
                 job("page", true, false),
                 job("format", false, true),
                 job("typecheck", true, true),
+                Job {
+                    passed: None,
+                    ..job("build", true, true)
+                },
             ],
         );
         // A second run of the same commit found `flaky` failing and `typecheck` failing.
@@ -1265,7 +1270,7 @@ mod tests {
         assert_eq!(
             known[0].checks,
             BTreeMap::from([("lint".to_string(), true)]),
-            "`page` is no named check, and `format` and `typecheck` failed in a run"
+            "`page` is no named check, `build` was cancelled, and `format` and `typecheck` failed in a run"
         );
     }
 
