@@ -27,7 +27,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use flow::Texts;
 use flow::agents::{Tool, fill};
 use store::WorkNumber;
-use work::timed::{Reading, Source};
+use work::timed::Source;
 use work::{Ask, Call, Time, Work};
 
 use crate::history::{line, median};
