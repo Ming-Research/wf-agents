@@ -75,4 +75,9 @@ fn a_child_is_given_of_the_engines_environment_only_what_is_kept() {
     );
     let path = engine().iter().find(|(name, _)| name == "PATH");
     assert_eq!(kept().iter().find(|(name, _)| name == "PATH"), path);
+    // The engine's own children are given the engine's home, which holds the owner's git configuration and the
+    // toolchain's cache; only the agents' program is given another (decision agents-have-a-home-of-their-own).
+    let home = engine().iter().find(|(name, _)| name == "HOME");
+    assert!(home.is_some(), "the engine of the test has a home");
+    assert_eq!(kept().iter().find(|(name, _)| name == "HOME"), home);
 }

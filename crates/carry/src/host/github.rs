@@ -21,10 +21,7 @@
 //! where the declaration puts it, one after the other and after the fast workflow where tests or checks are named too;
 //! on a machine of the project's own each waits for its turn, one measurement at a time there across the projects
 //! (`machines`). A workflow the project cannot run, or a measurement it does not declare as named, is refused before
-//! anything is pushed. A request may also ask to publish the commit: it is pushed to a branch of the work's own, one
-//! for each commit, which stays on GitHub until the work ends, so that a workflow the agent starts itself can be given
-//! it, and a request that asks for nothing else pushes nothing more and runs nothing. A request that names no test, no
-//! check, no measurement and no publishing runs nothing.
+//! anything is pushed. A request that names no test, no check and no measurement runs nothing.
 //!
 //! - `app`: the engine's GitHub App, as which every call of GitHub is made, pushes and fetches as well.
 //! - `api`: what is asked of GitHub besides pushing and fetching, and `gh`, which asks it with the `gh` command line.
@@ -486,8 +483,8 @@ impl<A: Api> GitHub<A> {
         Ok(())
     }
 
-    /// The branches on GitHub that calls of `run_tests` of the work pushed commits to, and those of the commits it
-    /// published, as their names there; the branches a call deleted already are not among them.
+    /// The branches on GitHub that calls of `run_tests` of the work pushed commits to, as their names there; the branches a
+    /// call deleted already are not among them.
     async fn trials(&self, branch: &Branch<'_>) -> Result<Vec<String>, String> {
         let pattern = format!("refs/heads/{}", trial_pattern(branch));
         let args = ["ls-remote", "--heads", &self.config.url, &pattern];
@@ -517,8 +514,7 @@ impl<A: Api> GitHub<A> {
     }
 
     /// Deletes the branches the work's calls of `run_tests` left on GitHub: those of calls the engine stopped before it
-    /// read the result, which it found no more to delete, and those of the commits the work published, which stay on
-    /// purpose until the work ends. They are the work's, whether or not it merged.
+    /// read the result, which it found no more to delete. They are the work's, whether or not it merged.
     async fn sweep_trials(&self, branch: &Branch<'_>) -> Result<(), String> {
         for left in self.trials(branch).await? {
             (self.api.delete(&left).await).map_err(|why| format!("GitHub did not delete the branch {left}: {why}"))?;
@@ -704,8 +700,7 @@ impl<A: Api> Host for GitHub<A> {
     }
 
     async fn end(&self, branch: &Branch<'_>, merged: bool) -> Result<(), String> {
-        // The pull request is closed first, and the branches the calls left and the work published are swept whether or
-        // not that went well: they are harmless leftovers, and what fails is said, not hidden by what comes before it.
+        // The pull request is closed first, and the branches the calls left are swept whether or not that went well: they are harmless leftovers, and what fails is said, not hidden by what comes before it.
         let closed = match merged {
             true => Ok(()),
             false => self.close_pulls(branch).await,
@@ -759,8 +754,7 @@ impl<A: Api> machines::Busy for GitHub<A> {
 }
 
 /// The pattern of git's that takes the name of every branch a call of `run_tests` of the work pushes a commit to, a place
-/// no work's own branch is in: `wf-try/<the work's branch>/` and anything after it, the branches of its calls and those
-/// of the commits it published.
+/// no work's own branch is in: `wf-try/<the work's branch>/` and anything after it, the branches of its calls.
 fn trial_pattern(branch: &Branch<'_>) -> String {
     format!("wf-try/{}/*", branch.place.branch)
 }
@@ -786,12 +780,6 @@ fn push_fault(words: &str) -> Option<decide::Obstacle> {
             || (line.starts_with("remote:") && line.contains("unable to write file"))
     });
     fails.then_some(decide::Obstacle::Fault)
-}
-
-/// The branch on GitHub that a commit the agent asked to publish is pushed to: one for each commit, which no push moves,
-/// so that a workflow started on it runs what was published, and which stays until the work ends.
-fn published_branch(branch: &Branch<'_>, commit: &str) -> String {
-    format!("wf-try/{}/commit/{commit}", branch.place.branch)
 }
 
 /// The reference that holds main's head as GitHub last gave it, fetched there from the remote of this name, main of
@@ -927,7 +915,7 @@ impl<A: Api> GitHub<A> {
             },
         };
         // Tests known by the project's earlier fast runs to take longer than the budget refuse the whole request
-        // before anything is pushed or run, measurements and the commit to publish included.
+        // before anything is pushed or run, measurements included.
         if fast.is_some()
             && let Some(refused) = self.refused_for_time(named, asking, stop)?
         {
@@ -947,18 +935,6 @@ impl<A: Api> GitHub<A> {
                     refused.said(commit_words),
                     words.nothing_pushed
                 )));
-            }
-        };
-        // A commit to publish is left on a branch of the work's own that no call deletes, for the agent to start a workflow
-        // on, whether or not the request runs anything: it stays until the work ends ([`Host::end`]). A commit that is
-        // there already is pushed as nothing.
-        let published = match named.publish {
-            false => None,
-            true => {
-                let kept = published_branch(branch, &commit);
-                (self.push_to(&commit, &format!("refs/heads/{kept}"), false).await)
-                    .map_err(crate::acts::failing::told)?;
-                Some(fill(&words.published, &[("commit", &commit), ("branch", &kept)]))
             }
         };
         let mut said: Vec<String> = Vec::new();
@@ -1002,7 +978,7 @@ impl<A: Api> GitHub<A> {
         }
         let untracked = (!untracked.is_empty()).then(|| fill(&commit_words.untracked, &[("files", &untracked)]));
         let said = (!said.is_empty()).then(|| said.join("\n\n"));
-        let parts: Vec<String> = [published, untracked, said].into_iter().flatten().collect();
+        let parts: Vec<String> = [untracked, said].into_iter().flatten().collect();
         Ok(Some(parts.join("\n\n")))
     }
 

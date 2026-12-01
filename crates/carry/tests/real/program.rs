@@ -993,7 +993,7 @@ fn a_declared_git_protocol_does_not_change_what_every_program_has_beside_the_flo
     let env = carry::cli::environment(
         &settings.agents,
         &STAND_IN,
-        Path::new("/the/profile"),
+        Path::new("/the"),
         [("PATH".to_string(), "/bin".to_string())],
         &declared,
         &refused,

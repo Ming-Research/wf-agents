@@ -2073,7 +2073,7 @@ pub struct GithubWords {
     /// Said after a refusal of `[commit]` and of the tool's other checks of a request, since a commit is pushed only once
     /// a request is run.
     pub nothing_pushed: String,
-    /// Neither a test, a check, a measurement nor the publishing of the commit is named, so nothing is run: `{measure}`
+    /// Neither a test, a check nor a measurement is named, so nothing is run: `{measure}`
     /// what `measure` of the tool's places says of naming measurements, where the project declares any.
     pub none_named: String,
     /// Tests or checks are named and the project declares no workflows to run them by.
@@ -2090,8 +2090,6 @@ pub struct GithubWords {
     /// lets an agent set, or `none_open` where it lets none.
     pub not_open: String,
     pub none_open: String,
-    /// The commit is left on GitHub: `{commit}`, and `{branch}` the branch it is on. Said before what the request ran.
-    pub published: String,
     /// The tests named are known by their earlier fast runs to take longer than the budget, so nothing is run:
     /// `{budget}` in seconds, `{tests}` each as a line of `test` of `[result]` with `{became}` one of the following.
     pub over_budget: String,
@@ -2119,8 +2117,6 @@ pub struct LocalWords {
     pub not_apart: String,
     /// Measurements are named, and the command runs the tests alone: nothing was run.
     pub no_measure: String,
-    /// A commit is to be published, and there is no host to leave it on: nothing was run.
-    pub no_publish: String,
 }
 
 /// What `run_tests` says of a request for the lock files (`lock`), whatever the host. `{...}` are filled in a run.
