@@ -50,7 +50,7 @@ page = [
 ]
 
 [group.histories]
-why = "Random histories of works through the decision, the loop, the driver, the store and the context manager, each step checked against the engine's properties and each test counting the cases it reached and failing where one went unreached. They take 4 to 86 s each in a fast run (many_works of the driver 86 s, the others 8 to 28 s once the repeated reads of the records were taken out of the walk), because every step reads a work's whole records; fewer seeds or steps reach fewer of the rare cases they count (a stop between two calls, a flow changed midway, a question answered after its cell moved on), and no example written by hand finds the interleavings they find. They read the crates the engine is made of and the flows' files, as `paths` lists."
+why = "Random histories of works through the decision, the loop, the driver, the store and the context manager, each step checked against the engine's properties and each test counting the cases it reached and failing where one went unreached. They take 4 to 91 s each in a fast run on a shared machine (many_works of the driver 86 to 91 s, the others 4 to 39 s, one test's readings differing by up to five times), because every step reads a work's whole records; fewer seeds or steps reach fewer of the rare cases they count (a stop between two calls, a flow changed midway, a question answered after its cell moved on), and no example written by hand finds the interleavings they find. They read the crates the engine is made of and the flows' files, as `paths` lists."
 paths = [
   "flow/",
   "crates/context/",
