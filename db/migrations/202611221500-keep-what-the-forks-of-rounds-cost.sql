@@ -1,5 +1,5 @@
--- From version 23 of the schema to version 24: each fork of a round's session asked a question is kept with what it
--- took, as a keep-warm ping is. A work kept before has none. The version's one row is replaced last.
+-- Each fork of a round's session asked a question is kept with what it took, as a keep-warm ping is. A work kept before
+-- has none.
 CREATE TABLE forked (
     work INTEGER NOT NULL REFERENCES works (number),
     at INTEGER NOT NULL,
@@ -11,4 +11,3 @@ CREATE TABLE forked (
     output_tokens INTEGER NOT NULL,
     PRIMARY KEY (work, at)
 );
-UPDATE schema_version SET version = 24;

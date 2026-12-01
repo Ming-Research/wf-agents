@@ -1,11 +1,10 @@
--- From version 34 of the schema to version 35: the engine keeps each call of `run_tests` whose tests the budget of the
--- project's fast workflow kept from their end, refused before it ran or stopped by the run, in a row of the new table
--- `short_of_time`, with each such test in a row of the new table `short_tests`. A call kept before had no budget, and
--- has no row. The version's one row is replaced last.
--- A call of `run_tests` whose tests the budget of the project's fast workflow kept from running to their end: the
--- engine refused it before anything ran, its tests known by the medians of their times in the project's earlier fast
--- runs to take longer than the budget, or the run stopped a test as the budget ran out and did not start those after
--- it. `budget` is the request's budget in whole seconds. Kept once for a call.
+-- The engine keeps each call of `run_tests` whose tests the budget of the project's fast workflow kept from their end,
+-- refused before it ran or stopped by the run, in a row of the new table `short_of_time`, with each such test in a row
+-- of the new table `short_tests`. A call kept before had no budget, and has no row. A call of `run_tests` whose tests
+-- the budget of the project's fast workflow kept from running to their end: the engine refused it before anything ran,
+-- its tests known by the medians of their times in the project's earlier fast runs to take longer than the budget, or
+-- the run stopped a test as the budget ran out and did not start those after it. `budget` is the request's budget in
+-- whole seconds. Kept once for a call.
 CREATE TABLE short_of_time (
     work INTEGER NOT NULL,
     at INTEGER NOT NULL,
@@ -30,4 +29,3 @@ CREATE TABLE short_tests (
     PRIMARY KEY (work, at, n),
     FOREIGN KEY (work, at) REFERENCES short_of_time (work, at)
 );
-UPDATE schema_version SET version = 35;

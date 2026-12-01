@@ -1,6 +1,5 @@
--- From version 12 of the schema to version 13: the questions put to the owner, each version of each, and the owner's
--- answers are kept as entries of their own. No work kept before had a question of its own, so both tables are made
--- empty. The version's one row is replaced last.
+-- The questions put to the owner, each version of each, and the owner's answers are kept as entries of their own. No
+-- work kept before had a question of its own, so both tables are made empty.
 CREATE TABLE questions (
     work INTEGER NOT NULL,
     at INTEGER NOT NULL,
@@ -23,4 +22,3 @@ CREATE TABLE answers (
     PRIMARY KEY (work, at),
     FOREIGN KEY (work, version) REFERENCES questions (work, at)
 );
-UPDATE schema_version SET version = 13;

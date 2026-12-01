@@ -4,7 +4,7 @@
 
 use rusqlite::params;
 
-use crate::{Fault, SCHEMA_VERSION, Store, before_migration};
+use crate::{Fault, Store, before_migration, migrate};
 
 /// The cost recorded of a round of a run, and where the round stands among the work's records.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,7 +47,8 @@ pub type ForkCorrection = (u64, u64, u64);
 impl Store {
     /// Takes the copy of the database that is taken before a migration, so that a repair that goes wrong loses nothing.
     pub fn copy_before_repair(&self) -> Result<(), Fault> {
-        before_migration::copy(&self.db, SCHEMA_VERSION)
+        let done = migrate::done_count(&self.db)?.ok_or(Fault::NoMigrationRecord)?;
+        before_migration::copy(&self.db, done)
     }
 
     /// The costs the store holds.
