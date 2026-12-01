@@ -1448,7 +1448,7 @@ fn show_waited(w: &Waited) -> String {
         Waited::Answer { question } => format!("the owner's answer to {question}"),
         Waited::Outside { source, block, .. } => format!("the outside ({source}), of which {block} waits"),
         Waited::Slot => "a slot".to_string(),
-        Waited::Turn => "its turn to check and merge".to_string(),
+        Waited::Turn(_) => "its turn to check and merge".to_string(),
     }
 }
 
