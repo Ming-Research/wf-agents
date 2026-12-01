@@ -744,7 +744,7 @@ impl Declaration {
     }
 }
 
-/// A time such as `200ms`, `90m`, `2h`, `30s` or `1d`; or why it is none: one whose milliseconds do not fit in a `u64` is
+/// A time such as `200ms`, `90m`, `2h`, `30s` or `1d`; or why it is none: one whose seconds do not fit in a `u64` is
 /// none, so that a declaration, which agents write, cannot make the engine overflow or wrap to a short time.
 pub fn span(text: &str) -> Result<std::time::Duration, String> {
     let text = text.trim();
@@ -752,16 +752,18 @@ pub fn span(text: &str) -> Result<std::time::Duration, String> {
     // default: a text with no character that is not a digit is all number, and its missing unit is refused just below.
     let (number, unit) = text.split_at(text.find(|c: char| !c.is_ascii_digit()).unwrap_or(text.len()));
     let number: u64 = number.parse().map_err(|_| none())?;
-    let millis: u64 = match unit {
-        "ms" => 1,
-        "s" => 1000,
-        "m" => 60_000,
-        "h" => 3_600_000,
-        "d" => 86_400_000,
+    if unit == "ms" {
+        return Ok(std::time::Duration::from_millis(number));
+    }
+    let seconds: u64 = match unit {
+        "s" => 1,
+        "m" => 60,
+        "h" => 3600,
+        "d" => 86_400,
         _ => return Err(none()),
     };
-    let millis = number.checked_mul(millis).ok_or_else(none)?;
-    Ok(std::time::Duration::from_millis(millis))
+    let seconds = number.checked_mul(seconds).ok_or_else(none)?;
+    Ok(std::time::Duration::from_secs(seconds))
 }
 
 /// The time the tests a request of `run_tests` names may take together in a run of the fast workflow, in whole

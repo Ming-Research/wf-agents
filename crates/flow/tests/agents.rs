@@ -693,6 +693,8 @@ fn a_declaration_may_name_the_longest_a_test_may_take_as_a_time_of_a_millisecond
         "-1ms",
         "18446744073709551615m",
         "18446744073709551616ms",
+        // Seconds that fit a `u64` but make more milliseconds than one does.
+        "213503982334601d",
     ] {
         match declared(&ci(&format!("test_too_long = \"{wrong}\""))) {
             Ok(_) => missed.push(format!("{wrong:?}: accepted")),
