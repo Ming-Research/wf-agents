@@ -1923,6 +1923,9 @@ fn full_job(name: &str, passed: Option<bool>, named_check: bool) -> work::timed:
     }
 }
 
+/// The workflows of a run of the full workflows, each with the jobs it found.
+type Runs<'a> = Vec<(&'a str, Vec<work::timed::Job>)>;
+
 /// The full workflows of the fixing work's check, `workflow` of them, find these jobs on the commit `fix1`.
 fn full_run(h: &mut H, work: WorkNumber, workflow: &str, jobs: Vec<work::timed::Job>) {
     let reading = work::timed::Reading {
@@ -1945,7 +1948,7 @@ fn full_run(h: &mut H, work: WorkNumber, workflow: &str, jobs: Vec<work::timed::
 // merge holds a job that passed, one that failed and a missing one, but not these.
 #[test]
 fn a_red_check_of_main_is_ended_by_a_merge_only_where_every_run_of_the_commit_checked_passed_it_as_a_check() {
-    let cases: [(&str, Vec<(&str, Vec<work::timed::Job>)>, bool); 6] = [
+    let cases: [(&str, Runs, bool); 6] = [
         (
             "passed",
             vec![("ci.yml", vec![full_job("lint", Some(true), true)])],
