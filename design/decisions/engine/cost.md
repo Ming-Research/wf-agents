@@ -13,7 +13,6 @@ Every threshold line a round, an act or a tool call is judged by is drawn from t
 
 ### decision a-tests-stop-is-the-line-of-the-slowest-test-of-each-check
 The longest a test may run in the project's CI is the line of the history of the merged checks' slowest passed tests, one value to a check, and not of every test's time together.
-- rejected: an agent proposed drawing it from the times of every test of the latest merged checks together; the owner rejected it, because it would stand at 0.84 seconds and stop 2.8% of the sound tests, the long ones being sound (data: `research/line-past-extremes-measured.md`).
 - replaced: A line drawn from the times of every test of the latest merged checks together, past the largest value by as much as that is past the median, was on main; the owner changed it, because it left two ways of drawing a line side by side, and one extreme test still lifted it.
 
 ### decision the-guard-stops-on-growth-alone
