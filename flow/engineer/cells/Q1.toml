@@ -16,7 +16,7 @@ outputs = ["plan_owner", "plan_agent", "acceptance", "tree_entries", "q1_questio
 
 # What the cell does when each datum it watches is new; a datum with none is the task's alone.
 [do]
-plan = """Look at what changed since the version you last worked from (all of it, if you have worked from none): ask about each new choice of the owner's that it makes, ask anew what changed, and withdraw what it no longer makes that the owner has not answered."""
+plan = """Look at what changed since the version you last worked from (all of it, if you have worked from none): ask about each new choice of the owner's that it makes, ask anew what changed, and withdraw what it no longer makes."""
 q1_questions = """The owner answered one of your questions with an option other than the one you recommended, or one you waited for: where the plan still makes that choice, bring it to the option taken, `tree_entries` included where it reaches further, and say in `plan_owner` what the option goes against in the design tree, if anything."""
 q1_words = """The owner has written to you in `q1_words`: deal with that first. Go through each point: change the plan or the questions only where it applies, or say why not, and answer in `q1_words`."""
 
