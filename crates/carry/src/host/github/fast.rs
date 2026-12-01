@@ -2073,6 +2073,7 @@ mod machines {
             cancelled: false,
             url: "https://github.example/actions/runs/1".to_string(),
             took: Some(90),
+            created: 0,
         };
         let ran = Ran {
             run,
