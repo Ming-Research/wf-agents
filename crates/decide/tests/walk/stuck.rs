@@ -69,14 +69,96 @@ fn stuck_after_pausing(w: &mut World, writes: &[(&str, Says)], pausing: bool) ->
             },
         })
         .collect();
-    stuck_blocks(
+    let blocks = stuck_blocks(
         &w.flow,
         &w.records,
         run,
         &["background".into()],
         &writes,
         &deep_is_a_choice(),
-    )
+    );
+    assert_eq!(
+        blocks,
+        one_copy_for_each_block(
+            &w.flow,
+            &w.records,
+            run,
+            &["background".into()],
+            &writes,
+            &deep_is_a_choice()
+        ),
+        "the blocks differ from those of a walk on its own copy of the records for each block"
+    );
+    blocks
+}
+
+/// What `stuck_blocks` says, worked out as its documentation says it: the walk is taken on a copy of the records with
+/// the finish added, and, where that leaves the work held for what cells write, once more on a copy of its own for each
+/// block of the cell that could be written in turn.
+fn one_copy_for_each_block(
+    flow: &Flow,
+    records: &decide::Records,
+    run: RunId,
+    dealt_with: &[BlockId],
+    writes: &[Write],
+    choices: &BTreeMap<BlockId, Vec<String>>,
+) -> Vec<BlockId> {
+    let cell = &flow.cells()[flow
+        .place(
+            &records
+                .started
+                .iter()
+                .find(|s| s.run == run)
+                .expect("the run started")
+                .cell,
+        )
+        .expect("the cell is in the flow")];
+    let leaves_to_cells = |decision: &Decision| match decision {
+        Decision::Stalled { by, .. } => !by.is_empty(),
+        Decision::Wait { on, .. } => {
+            !on.is_empty()
+                && on.iter().all(|waited| match waited {
+                    Waited::Precondition { by, .. } => {
+                        by.iter().any(|m| matches!(m, Maker::Cell { .. }))
+                            && !by.iter().any(|m| matches!(m, Maker::Outside { .. }))
+                    }
+                    _ => false,
+                })
+        }
+        _ => false,
+    };
+    let stalled = |extra: Option<&BlockId>| {
+        let mut with = records.clone();
+        let at = with.next_place();
+        let mut writes = writes.to_vec();
+        writes.extend(extra.map(|block| Write {
+            block: block.clone(),
+            meaning_unchanged: false,
+            value: None,
+            empty: false,
+        }));
+        with.finished.push(decide::Finished {
+            run,
+            at,
+            writes,
+            dealt_with: Some(dealt_with.to_vec()),
+            waits_for: None,
+        });
+        leaves_to_cells(&decide::decide_in(flow, &with, decide::Room::FREE))
+    };
+    if !stalled(None) {
+        return Vec::new();
+    }
+    let dialogues: Vec<&BlockId> = (cell.dialogues.keys())
+        .chain(cell.verdicts.values().map(|v| &v.dialogue))
+        .collect();
+    (cell.outputs.iter())
+        .filter(|block| !choices.contains_key(*block) && !dialogues.contains(block) && !cell.runs_on.contains(*block))
+        .filter(|block| !writes.iter().any(|w| &w.block == *block))
+        .filter(|block| records.next_number([*block]) == 1)
+        .filter(|block| !stalled(Some(*block)))
+        .cloned()
+        .collect()
 }
 
 // The item's case: the research says no deeper look is needed and hands in no plan, so nothing runs the implementation,

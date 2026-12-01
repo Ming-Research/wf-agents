@@ -410,23 +410,26 @@ pub fn stuck_blocks(
     else {
         return Vec::new();
     };
-    let stalled = |extra: Option<&BlockId>| {
-        let mut with = records.clone();
-        let at = with.next_place();
-        let mut writes = writes.to_vec();
-        writes.extend(extra.map(|block| Write {
+    // The records are copied once for the whole call: the finish is added to the copy, and each candidate block is added
+    // to its writes and taken off again, so that the walk is read on the same records every time but for that one write.
+    let mut with = records.clone();
+    let at = with.next_place();
+    with.finished.push(Finished {
+        run,
+        at,
+        writes: writes.to_vec(),
+        dealt_with: Some(dealt_with.to_vec()),
+        waits_for: None,
+    });
+    let mut stalled = |extra: Option<&BlockId>| {
+        let finish = with.finished.last_mut().expect("the finish added above");
+        finish.writes.truncate(writes.len());
+        finish.writes.extend(extra.map(|block| Write {
             block: block.clone(),
             meaning_unchanged: false,
             value: None,
             empty: false,
         }));
-        with.finished.push(Finished {
-            run,
-            at,
-            writes,
-            dealt_with: Some(dealt_with.to_vec()),
-            waits_for: None,
-        });
         leaves_to_cells(&decide_in(flow, &with, Room::FREE))
     };
     if !stalled(None) {
