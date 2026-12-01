@@ -36,7 +36,6 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::{Arc, Mutex};
 
 use axum::Router;
@@ -55,6 +54,10 @@ use crate::interface::{fail, refused};
 /// for them, as JSON writes it; or why the text does not read, in words with the keys.
 pub type ReadSettings = Box<dyn Fn(&str) -> Result<JsonValue, String> + Send + Sync>;
 
+/// Runs git in a directory with the arguments given and gives what it printed, or why it failed: how the engine runs
+/// git, which this crate does not hold.
+pub type RunGit = Box<dyn Fn(&Path, &[&str]) -> Result<String, String> + Send + Sync>;
+
 /// What the route is told of the installation's settings.
 pub struct Install {
     /// The settings' file.
@@ -66,9 +69,8 @@ pub struct Install {
     /// Each project's declaration as the engine read it as it started, by the project's name, or why the engine holds
     /// the project. A project the engine did not start with has none.
     pub declarations: BTreeMap<String, Result<DeclarationText, String>>,
-    /// What every git command is given before its own arguments, so that nothing the repository's configuration names
-    /// is run.
-    pub git: &'static [&'static str],
+    /// How git is run, as the engine runs its own, so that nothing the repository's configuration names is run.
+    pub git: RunGit,
     /// The agents' programs the engine's binary registers that report no cost of their rounds, by their names: the file
     /// gives the prices of each of their levels' models.
     pub priced: Vec<String>,
@@ -941,26 +943,9 @@ fn written_at(doc: &DocumentMut, path: &[String]) -> Option<Written> {
     })
 }
 
-/// Runs git in the directory, with the engine's settings for it; gives what it printed, or why it failed.
+/// Runs git in the directory as the engine runs it; gives what it printed, or why it failed.
 fn git(install: &Install, dir: &Path, args: &[&str]) -> Result<String, String> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(install.git)
-        .args(args)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .stdin(std::process::Stdio::null())
-        .output()
-        .map_err(|e| format!("git cannot be run: {e}"))?;
-    if out.status.success() {
-        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
-    } else {
-        Err(format!(
-            "git {}: {}",
-            args.join(" "),
-            String::from_utf8_lossy(&out.stderr).trim()
-        ))
-    }
+    (install.git)(dir, args)
 }
 
 /// The directory the file is in, and its name there.
