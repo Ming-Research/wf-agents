@@ -85,10 +85,24 @@ fn a_file_of_version_50_is_migrated_with_no_machine_for_its_tests_and_keeps_one_
     assert_eq!(versions(&old.path), [store::SCHEMA_VERSION]);
     assert_eq!(columns(&old.path), columns(&new.path));
     assert_eq!(store.load(WorkNumber(1)), Ok(d.work.clone()));
-    let mut again = Driver::new();
-    again.on(Event::Timed { reading: run() });
-    store.save(WorkNumber(1), &again.work).expect("the work is saved");
+    // A run read after the migration, whose tests name their machines, is kept beside the one read before it.
+    d.on(Event::Timed {
+        reading: Reading {
+            asking: "run/2/round/1".to_string(),
+            ..run()
+        },
+    });
+    store.save(WorkNumber(1), &d.work).expect("the work is saved");
     let kept = old.open().load(WorkNumber(1)).expect("the work loads");
-    assert_eq!(kept, again.work);
+    assert_eq!(kept, d.work);
+    assert_eq!(kept.timed.len(), 2);
+    assert!(
+        kept.timed[0].reading.tests.iter().all(|t| t.machine.is_none()),
+        "the run kept before has none"
+    );
+    assert!(
+        kept.timed[1].reading.tests.iter().any(|t| t.machine.is_some()),
+        "the run kept after has them"
+    );
     assert_eq!(count(&old.path, "SELECT count(*) FROM machines"), 2);
 }

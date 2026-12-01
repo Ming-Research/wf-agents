@@ -338,6 +338,7 @@ mod tests {
                     name: name.to_string(),
                     passed: *passed,
                     millis: 10,
+                    machine: None,
                 })
                 .collect(),
         }
