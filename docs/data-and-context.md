@@ -214,7 +214,8 @@ new session lacks it.
     owner's words or answer (35) and for the results of calls a round of it asked for. While the cell is skipped it
     does not run to take the answer, so its question holds nothing: it stays, can be answered ahead, and says why its
     cell does not run; once the cell applies again it holds the work again. A cell asks a question again, or withdraws
-    it, by writing its datum anew.
+    it, by writing its datum anew. It does not withdraw one the owner has answered at its latest version: a return that
+    does is sent back.
 
 33. Every agent's cell reads every cell's questions, all of them, so that what was asked and how it was answered is
     known to all. Whether a question stands with no answer to it as last asked is worked out by the engine from all of

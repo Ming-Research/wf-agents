@@ -26,7 +26,8 @@ A question says whether its cell waits for the answer, which holds the work at t
 - rejected: an agent proposed a field on the question for why it waits, `why` and then `because`; the owner rejected it, because nobody reads it on its own: the reason goes into what the question asks.
 
 ### decision a-question-is-written-under-its-name
-A cell names each question it asks: written again under that name, it is asked again; given by its name with a reason, it is withdrawn; a question the cell does not write stands, with its answer.
+A cell names each question it asks: written again under that name, it is asked again; given by its name with a reason, it is withdrawn unless the owner answered it; one it does not write stands.
+- replaced: A cell withdrawing a question the owner had answered, by its name and a reason, was on main; the owner changed it, because what the owner settled by answering must not be erased by a cell in one line.
 - rejected: an agent proposed handing in all of a cell's questions again each time, with an unchanged one kept by its number; the owner rejected it, because a question left out was then withdrawn, and a rewritten one lost its answer.
 - rejected: an agent proposed that the engine number each question and tell the cell the number in its next message; the owner rejected it, because nothing in the return that asks could then point to the question.
 - rejected: an agent proposed withdrawing a question by its name alone; the owner rejected it, because the page could then show neither that it was withdrawn nor why.
