@@ -14,7 +14,7 @@ use std::time::Duration;
 use rusqlite::{Connection, OptionalExtension};
 use work::Time;
 
-use crate::{Fault, SCHEMA_VERSION};
+use crate::Fault;
 
 /// How long a write waits for a lock another connection holds.
 const WAIT: Duration = Duration::from_secs(10);
@@ -64,22 +64,14 @@ pub struct Backups {
 }
 
 impl Backups {
-    /// Opens the store's file for the records of the copies. The file is the store's: one that is not at this version
-    /// of the schema is refused.
+    /// Opens the store's file for the records of the copies. The file is the store's: one whose migrations done are
+    /// not the program's is refused.
     pub fn open(path: impl AsRef<Path>) -> Result<Backups, Fault> {
         let backups = Backups {
             path: path.as_ref().to_path_buf(),
         };
         let db = backups.connect()?;
-        let found: Option<u32> = db
-            .query_row("SELECT version FROM schema_version", [], |row| row.get(0))
-            .optional()?;
-        if found != Some(SCHEMA_VERSION) {
-            return Err(Fault::Schema {
-                found,
-                expected: SCHEMA_VERSION,
-            });
-        }
+        crate::migrate::check_current(&db)?;
         Ok(backups)
     }
 

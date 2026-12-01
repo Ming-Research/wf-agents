@@ -3,10 +3,9 @@
 
 use store::{
     NightlyFound, NightlyJob, NightlyRead, NightlyRun, NightlyState, NightlyTest, NightlyTests, NightlyUnbuilt,
-    SCHEMA_VERSION,
 };
 
-use super::opening::{SCHEMA_1, versions};
+use super::opening::{SCHEMA_1, all_migrations, done, migrate_before};
 use super::*;
 
 fn read(project: &str, workflow: &str, at: u64, state: NightlyState) -> NightlyRead {
@@ -121,7 +120,7 @@ fn a_file_of_the_version_before_the_nightly_readings_opens_with_none_and_keeps_n
         file.execute_batch(SCHEMA_1).expect("the first schema is made");
         file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
             .expect("its version is written");
-        store::migrate(&file, 1, SCHEMA_VERSION - 1).expect("the migrations run up to the version before");
+        migrate_before(&file, "202611301400");
         let has: bool = file
             .query_row(
                 "SELECT count(*) > 0 FROM sqlite_master WHERE name = 'nightly_reads'",
@@ -132,7 +131,7 @@ fn a_file_of_the_version_before_the_nightly_readings_opens_with_none_and_keeps_n
         assert!(!has, "the table is not there before its version");
     }
     let mut store = db.open();
-    assert_eq!(versions(&db.path), [SCHEMA_VERSION]);
+    assert_eq!(done(&db.path), all_migrations());
     assert_eq!(store.nightly_reads(), Ok(Vec::new()));
     let reading = read("wf", "nightly.yml", 0, NightlyState::NotRun);
     store.keep_nightly(&reading).expect("it is kept");

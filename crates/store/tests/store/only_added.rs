@@ -1,8 +1,8 @@
 //! The tables are only inserted into: neither the crate's code nor its schema says anything that would change or
-//! take out a row. A migration replaces the one row of the schema's version, which no work's entries are, and nothing
-//! else: where it gives old rows a value, it makes the table anew and carries each row across whole. The one exception
-//! is the one-off repair of the costs recorded wrongly (decision `wrong-costs-are-rewritten-once-by-a-command`), which
-//! sets the cost of a round and of a fork in place, and is removed with its command.
+//! take out a row. A migration changes no row: where it gives old rows a value, it makes the table anew and carries each
+//! row across whole. The one exception is the one-off repair of the costs recorded wrongly (decision
+//! `wrong-costs-are-rewritten-once-by-a-command`), which sets the cost of a round and of a fork in place, and is removed
+//! with its command.
 
 use std::fs;
 
@@ -29,8 +29,6 @@ fn neither_the_code_nor_the_schema_changes_or_takes_out_a_row() {
     assert!(files.len() >= 4, "the sources were not found: {files:?}");
     for file in files {
         let text = fs::read_to_string(&file).expect("the source is read");
-        // The one change a migration makes to a row: its replacing the version's.
-        let text = text.replace("UPDATE schema_version SET version", "");
         let found: Vec<String> = (words(&text).into_iter())
             .filter(|w| CHANGING.contains(&w.as_str()))
             .collect();

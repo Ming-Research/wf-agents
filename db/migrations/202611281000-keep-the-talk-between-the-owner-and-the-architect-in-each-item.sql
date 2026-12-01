@@ -1,5 +1,5 @@
--- From version 39 of the schema to version 40: the talk between the owner and the architect in each item is kept, a
--- message at a time. A database kept before has none. The version's one row is changed last.
+-- The talk between the owner and the architect in each item is kept, a message at a time. A database kept before has
+-- none.
 CREATE TABLE item_talk (
     item INTEGER NOT NULL REFERENCES items (number),
     n INTEGER NOT NULL,
@@ -9,4 +9,3 @@ CREATE TABLE item_talk (
     text TEXT NOT NULL,
     PRIMARY KEY (item, n)
 );
-UPDATE schema_version SET version = 40;

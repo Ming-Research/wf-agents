@@ -19,12 +19,12 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, params};
 use work::Time;
 
 pub use work::talk::Who;
 
-use crate::{Fault, ItemNumber, SCHEMA_VERSION};
+use crate::{Fault, ItemNumber};
 
 /// How long a read waits for a lock another connection holds.
 const WAIT: Duration = Duration::from_secs(10);
@@ -174,22 +174,14 @@ fn rows(db: &Connection) -> Result<BTreeMap<u64, Vec<Row>>, Fault> {
 }
 
 impl Talks {
-    /// Opens the store's file for the talks. The file is the store's: one that is not at this version of the schema is
-    /// refused.
+    /// Opens the store's file for the talks. The file is the store's: one whose migrations done are not the
+    /// program's is refused.
     pub fn open(path: impl AsRef<Path>) -> Result<Talks, Fault> {
         let talks = Talks {
             path: path.as_ref().to_path_buf(),
         };
         let db = talks.connect()?;
-        let found: Option<u32> = db
-            .query_row("SELECT version FROM schema_version", [], |row| row.get(0))
-            .optional()?;
-        if found != Some(SCHEMA_VERSION) {
-            return Err(Fault::Schema {
-                found,
-                expected: SCHEMA_VERSION,
-            });
-        }
+        crate::migrate::check_current(&db)?;
         Ok(talks)
     }
 
