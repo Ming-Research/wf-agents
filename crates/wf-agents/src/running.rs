@@ -1125,43 +1125,6 @@ mod tests {
         (file, data)
     }
 
-    // What is wrong with the settings' values does not hide a project held for its declaration, and the other way
-    // round: both are said by one read, so that a check of the settings says every fault at once. Fails where a fault
-    // of the settings stops the read before the projects' declarations are looked at.
-    #[test]
-    fn a_fault_of_the_settings_and_a_project_held_for_its_declaration_are_said_by_one_read() {
-        let dir = tempfile::tempdir().expect("a directory");
-        let (file, data) = installation(dir.path(), |text| text.replace("slots = 2", "slots = 0"));
-        let read = read(&[flows().join("engineer")], &With::Settings(file), &data);
-        assert!(
-            read.faults
-                .iter()
-                .any(|fault| fault.contains("agents.slots: at least one round")),
-            "{:?}",
-            read.faults
-        );
-        assert_eq!(read.held.len(), 1, "{:?}", read.held);
-        assert!(read.held[0].starts_with("projects.lacking: held"), "{:?}", read.held);
-        assert!(read.with.is_some(), "the settings are read beside their faults");
-        assert!(read.ready().is_none(), "the engine does not start with a fault");
-    }
-
-    // The settings that are right, on projects whose declarations are, are read with no fault and nothing held.
-    #[test]
-    fn settings_that_are_right_are_read_with_no_fault_and_no_project_held() {
-        let dir = tempfile::tempdir().expect("a directory");
-        let (file, data) = installation(dir.path(), |text| text);
-        // The second project has its declaration too.
-        let lacking = dir.path().join("lacking");
-        std::fs::write(lacking.join(flow::agents::DECLARATION), declaration()).unwrap();
-        git(&lacking, &["add", "."]);
-        git(&lacking, &["commit", "-q", "-m", "Declaration"]);
-        let read = read(&[flows().join("engineer")], &With::Settings(file), &data);
-        assert_eq!(read.faults, Vec::<String>::new());
-        assert_eq!(read.held, Vec::<String>::new());
-        assert!(read.ready().is_some());
-    }
-
     // An agents' program that names no table, with a project that is held, is said and does not stop the read: nothing
     // after the settings' values is reached with a program the settings do not have. Fails with a panic where a step of
     // the read takes the table of the program in use.
@@ -1202,20 +1165,27 @@ mod tests {
         held
     }
 
-    // The settings that are right, on projects whose declarations are, say nothing wrong of themselves: what the check
-    // says is wrong is of the outside alone, which a data directory with no installation id cannot be read against, and
-    // that is said with why. Its flows are the program's own, taken out into a directory of the check's, and the data
-    // directory is as it was after the check. Fails where a fault of the settings, the flows or a declaration is said
-    // of right ones, where the program's flows are taken out into the data directory, or where the check writes to it.
+    // The settings that are right, on projects whose declarations are, are read with no fault and nothing held, and the
+    // engine is ready to start on them; and they say nothing wrong of themselves to the check: what it says is wrong is of
+    // the outside alone, which a data directory with no installation id cannot be read against, and that is said with
+    // why. Its flows are the program's own, taken out into a directory of the check's, and the data directory is as it was
+    // after the read and the check. Fails where a fault of the settings, the flows or a declaration is said of right ones,
+    // where the engine is not ready on them, where the program's flows are taken out into the data directory, or where
+    // either writes to it.
     #[test]
     fn settings_that_are_right_say_nothing_wrong_but_what_of_the_outside_cannot_be_read_and_write_nothing() {
         let dir = tempfile::tempdir().expect("a directory");
         let (file, data) = installation(dir.path(), |text| text);
+        // The second project has its declaration too.
         let lacking = dir.path().join("lacking");
         std::fs::write(lacking.join(flow::agents::DECLARATION), declaration()).unwrap();
         git(&lacking, &["add", "."]);
         git(&lacking, &["commit", "-q", "-m", "Declaration"]);
         let before = held_by(&data);
+        let read = read(&[flows().join("engineer")], &With::Settings(file.clone()), &data);
+        assert_eq!(read.faults, Vec::<String>::new());
+        assert_eq!(read.held, Vec::<String>::new());
+        assert!(read.ready().is_some());
         let checked = checking(&data, &Flows::Program(vec!["engineer".to_string()]), &file, None);
         assert!(
             checked.wrong.iter().all(|line| line.starts_with("agents: ")),
@@ -1228,17 +1198,37 @@ mod tests {
             "{:?}",
             checked.wrong
         );
-        assert_eq!(held_by(&data), before, "the check changed the data directory");
+        assert_eq!(
+            held_by(&data),
+            before,
+            "the read or the check changed the data directory"
+        );
         assert!(!data.join("flows").exists());
     }
 
-    // Every fault of the settings, every project held and what cannot be read of the outside are said by one check, each
-    // with where it is, and the check is then no success. Fails where one of them stops the others from being said.
+    // What is wrong with the settings' values does not hide a project held for its declaration, nor the other way round:
+    // both are said by one read, with the settings read beside their fault and the engine not ready to start; and the
+    // check says them with what cannot be read of the outside, each with where it is, and is then no success. Fails where
+    // one of them stops the others from being said, where the settings are not read for a fault of their values, or
+    // where the engine is ready to start on a fault.
     #[test]
-    fn a_fault_of_the_settings_a_held_project_and_the_outside_are_said_by_one_check() {
+    fn a_fault_of_the_settings_and_a_held_project_are_said_by_one_read_and_with_the_outside_by_one_check() {
         let dir = tempfile::tempdir().expect("a directory");
         let (file, data) = installation(dir.path(), |text| text.replace("slots = 2", "slots = 0"));
-        let checked = checking(&data, &Flows::Directories(vec![flows().join("engineer")]), &file, None);
+        let dirs = vec![flows().join("engineer")];
+        let read = read(&dirs, &With::Settings(file.clone()), &data);
+        assert!(
+            read.faults
+                .iter()
+                .any(|fault| fault.contains("agents.slots: at least one round")),
+            "{:?}",
+            read.faults
+        );
+        assert_eq!(read.held.len(), 1, "{:?}", read.held);
+        assert!(read.held[0].starts_with("projects.lacking: held"), "{:?}", read.held);
+        assert!(read.with.is_some(), "the settings are read beside their faults");
+        assert!(read.ready().is_none(), "the engine does not start with a fault");
+        let checked = checking(&data, &Flows::Directories(dirs), &file, None);
         let said = checked.wrong.join("\n");
         assert!(said.contains("agents.slots: at least one round"), "{said}");
         assert!(said.contains("projects.lacking: held"), "{said}");
@@ -1393,7 +1383,10 @@ mod tests {
     #[test]
     fn a_data_directory_that_is_none_and_a_flow_the_program_does_not_carry_stop_the_check() {
         let dir = tempfile::tempdir().expect("a directory");
-        let (file, data) = installation(dir.path(), |text| text);
+        // The settings file is not there: the check stops before it is read, and one that went on would say a fault more.
+        let file = dir.path().join("install.toml");
+        let data = dir.path().join("data");
+        std::fs::create_dir(&data).unwrap();
         let programs = Flows::Program(vec!["engineer".to_string()]);
         let none = dir.path().join("none");
         let checked = checking(&none, &programs, &file, None);

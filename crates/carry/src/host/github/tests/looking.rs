@@ -5,7 +5,7 @@
 use work::Time;
 
 use super::super::api::{Past, RateLimit, Runner};
-use super::super::{Looked, look_together};
+use super::super::{Credential, Gh, Looked, look_together};
 use super::*;
 
 /// When the reads are made, in milliseconds since 1970: some night in 2026.
@@ -248,4 +248,55 @@ async fn the_reads_of_several_projects_are_made_together_and_the_apps_requests_a
     // No host, no reads and nothing said of the requests.
     let none = look_together(Vec::<&GitHub<Fake>>::new(), Time(NOW)).await;
     assert_eq!(none, (Vec::<Vec<Looked>>::new(), None));
+}
+
+// A workflow with 2,500 runs on main, of which GitHub gives a page of a hundred and a link to the next, is read by the
+// check as that page with one request for each workflow: the check reads through the same `Gh` the engine does, so that
+// a read that follows the total, which on 2026-11-30 kept every test and every merge check from running, is seen before
+// the build is installed. A script stands in for `gh`. Fails where the check asks for a second page of either
+// workflow's runs, or says other than a hundred runs of it.
+#[tokio::test]
+async fn the_check_reads_a_workflow_with_2500_runs_as_the_page_of_a_hundred_with_one_request() {
+    let hub = Hub::new();
+    let dir = tempfile::tempdir().unwrap();
+    let runs: Vec<serde_json::Value> = (0..100u64)
+        .map(|n| {
+            let id = 5000 - n;
+            serde_json::json!({
+                "id": id, "display_title": "fast", "status": "completed", "conclusion": "success",
+                "html_url": format!("https://github.com/o/r/actions/runs/{id}"),
+            })
+        })
+        .collect();
+    let body = serde_json::json!({ "total_count": 2500, "workflow_runs": runs });
+    let more = "Link: <https://api.github.com/repositories/1/actions/workflows/2/runs?page=2>; rel=\"next\"";
+    std::fs::write(
+        dir.path().join("page"),
+        format!("HTTP/2.0 200 OK\r\n{more}\r\n\r\n{body}"),
+    )
+    .unwrap();
+    let script = dir.path().join("gh");
+    let text = "#!/bin/sh\necho \"$*\" >> '{dir}/asked'\ncat '{dir}/page'\n";
+    std::fs::write(&script, text.replace("{dir}", &dir.path().display().to_string())).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let gh = Gh::new(
+        &script.display().to_string(),
+        "o/r",
+        Credential::Given("the-token".to_string()),
+        dir.path(),
+    );
+    let github = GitHub::new(gh, hub.repo.project.clone(), hub.host.config.clone());
+    let looked = github.look(Time(NOW)).await;
+    let asked = std::fs::read_to_string(dir.path().join("asked")).unwrap();
+    for workflow in ["fast.yml", "ci.yml"] {
+        let what = format!("the runs of {workflow} on main");
+        let read = (looked.iter().find(|read| read.what == what)).unwrap_or_else(|| panic!("{what}: {looked:?}"));
+        assert_eq!(read.said, Ok("100 runs".to_string()), "{what}");
+        let asks = (asked.lines())
+            .filter(|ask| ask.contains(&format!("workflows/{workflow}/runs")))
+            .count();
+        assert_eq!(asks, 1, "{asked}");
+    }
+    assert!(!asked.contains("page=2"), "{asked}");
 }

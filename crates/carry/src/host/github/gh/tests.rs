@@ -1032,53 +1032,36 @@ async fn the_requests_the_app_may_still_make_are_read_from_the_core_resource_of_
     }
 }
 
-// A workflow with 2,500 runs on main, of which GitHub gives the latest thousand and a page of a hundred at a time, is read
-// as the hundred of its first page with one request, by the look at the runs a wait makes and by the one the nightly
-// watch makes: a read that follows `total_count` asks for pages GitHub will not give, which on 2026-11-30 kept every
-// test and every merge check from running. Fails where either look asks for a second page.
+// A workflow with 2,500 runs on main, of which GitHub gives the latest thousand and a page of a hundred at a time, has
+// the hundred of its first page read as the latest runs the nightly watch looks at, with one request: a read that follows
+// `total_count` asks for pages GitHub will not give, which on 2026-11-30 kept every test and every merge check from
+// running. The look at the runs a wait makes is held to the same by
+// `the_latest_runs_of_a_workflow_are_read_and_no_page_after_the_first`. Fails where a second page is asked for.
 #[tokio::test]
-async fn a_workflow_with_2500_runs_is_read_as_the_page_of_a_hundred_with_one_request() {
-    let runs = |scheduled: bool| -> Vec<Value> {
-        (0..100u64)
-            .map(|n| {
-                let id = 5000 - n;
-                if scheduled {
-                    json!({
-                        "id": id, "status": "completed", "conclusion": "success", "head_sha": "0f3a9c",
-                        "event": "schedule", "html_url": format!("https://github.com/o/r/actions/runs/{id}"),
-                        "run_started_at": "2026-11-26T03:00:00Z", "updated_at": "2026-11-26T03:41:20Z",
-                    })
-                } else {
-                    json!({
-                        "id": id, "display_title": "fast 0f3a", "status": "completed", "conclusion": "success",
-                        "html_url": format!("https://github.com/o/r/actions/runs/{id}"),
-                    })
-                }
+async fn the_latest_runs_of_a_workflow_with_2500_runs_are_the_page_of_a_hundred_with_one_request() {
+    let runs: Vec<Value> = (0..100u64)
+        .map(|n| {
+            let id = 5000 - n;
+            json!({
+                "id": id, "status": "completed", "conclusion": "success", "head_sha": "0f3a9c",
+                "event": "schedule", "html_url": format!("https://github.com/o/r/actions/runs/{id}"),
+                "run_started_at": "2026-11-26T03:00:00Z", "updated_at": "2026-11-26T03:41:20Z",
             })
-            .collect()
-    };
+        })
+        .collect();
     let more = "Link: <https://api.github.com/repositories/1/actions/workflows/2/runs?page=2>; rel=\"next\"";
-    for scheduled in [false, true] {
-        let dir = tempfile::tempdir().unwrap();
-        let body = json!({ "total_count": 2500, "workflow_runs": runs(scheduled) });
-        let page = format!("HTTP/2.0 200 OK\r\n{more}\r\n\r\n{body}");
-        let gh = gh_with_pages(dir.path(), &[page]);
-        let read = if scheduled {
-            match gh.latest_runs("nightly.yml", "main", None).await.expect("the runs") {
-                Latest::Runs { runs, .. } => runs.len(),
-                Latest::Unchanged => panic!("a look with no tag is given the runs"),
-            }
-        } else {
-            match gh.runs("fast.yml", "main", None).await.expect("the runs") {
-                Listed::Runs { runs, .. } => runs.len(),
-                Listed::Unchanged => panic!("a look with no tag is given the runs"),
-            }
-        };
-        assert_eq!(read, 100, "the page it was given, scheduled: {scheduled}");
-        let asked = std::fs::read_to_string(dir.path().join("asked")).unwrap();
-        assert_eq!(asked.lines().count(), 1, "a second page was asked for: {asked}");
-        assert!(!asked.contains("page=2"), "{asked}");
-    }
+    let dir = tempfile::tempdir().unwrap();
+    let body = json!({ "total_count": 2500, "workflow_runs": runs });
+    let page = format!("HTTP/2.0 200 OK\r\n{more}\r\n\r\n{body}");
+    let gh = gh_with_pages(dir.path(), &[page]);
+    let read = match gh.latest_runs("nightly.yml", "main", None).await.expect("the runs") {
+        Latest::Runs { runs, .. } => runs.len(),
+        Latest::Unchanged => panic!("a look with no tag is given the runs"),
+    };
+    assert_eq!(read, 100, "the page it was given");
+    let asked = std::fs::read_to_string(dir.path().join("asked")).unwrap();
+    assert_eq!(asked.lines().count(), 1, "a second page was asked for: {asked}");
+    assert!(!asked.contains("page=2"), "{asked}");
 }
 
 // A 304 to a look at the latest runs that sent no tag says nothing of the runs, and is refused, not read as no runs.
