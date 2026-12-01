@@ -77,7 +77,8 @@ fn a_dependency_that_makes_the_main_one_go_round_is_refused_unless_the_main_one_
         .expect("the dependency and the main one are made together");
     assert_eq!(changed, [true, true]);
     assert_eq!(h.d().main_dependent(x), Some(z));
-    assert_eq!(h.d().main_dependent(z), Some(y));
+    // z stands under its home, which it was added under before y depended on it.
+    assert_eq!(h.d().main_dependent(z), h.homes.get(&z).copied());
 }
 
 #[test]
@@ -108,8 +109,8 @@ fn a_cancel_and_a_reopen_move_a_main_dependency_by_the_same_rule_and_are_never_r
     assert_eq!(h.d().main_dependent(x), Some(z));
     h.changes(vec![(z, Asked::Reopen)]).expect("z is reopened");
     assert_eq!(h.d().main_dependent(x), Some(z));
-    // z stands under the home of the tests' items, which it was added under before y depended on it.
-    assert_eq!(h.d().main_dependent(z), h.home);
+    // z stands under its home, which it was added under before y depended on it.
+    assert_eq!(h.d().main_dependent(z), h.homes.get(&z).copied());
 }
 
 #[test]
@@ -273,10 +274,11 @@ fn a_dependency_made_the_main_one_of_a_cancelled_item_stands_where_the_act_reope
         .expect("e is made the main one and reopened");
     assert_eq!(changed, [true, true]);
     assert_eq!(h.d().main_dependent(x), Some(e));
-    // With a cancelled too, no item that depends on x stands beside e.
+    // With a cancelled too, and x, which no item that has not ended depends on then, no item that depends on x stands
+    // beside e.
     let (_, todos) = h
-        .changes(vec![(a, Asked::Cancel), (e, Asked::Cancel)])
-        .expect("both are cancelled");
+        .changes(vec![(a, Asked::Cancel), (e, Asked::Cancel), (x, Asked::Cancel)])
+        .expect("all three are cancelled");
     h.released(todos);
     let (changed, _) = h
         .changes(vec![(a, Asked::Item(ItemChange::Main(x)))])

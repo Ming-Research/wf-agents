@@ -14,9 +14,9 @@ fn items_and_their_works_are_numbered_from_one_in_the_order_they_are_added() {
     let (a, wa) = h.add(new_item("a", &[], "judged"));
     let (b, wb) = h.add(new_item("b", &[a], "short"));
     let (c, wc) = h.add(new_item("c", &[b, a], "plain"));
-    // The home of the tests' items, which the first of them is added under, is the first item.
-    assert_eq!((a, b, c), (ItemNumber(2), ItemNumber(3), ItemNumber(4)));
-    assert_eq!((wa, wb, wc), (WorkNumber(2), WorkNumber(3), WorkNumber(4)));
+    // Each of them is added under a home of its own, added before it.
+    assert_eq!((a, b, c), (ItemNumber(2), ItemNumber(4), ItemNumber(6)));
+    assert_eq!((wa, wb, wc), (WorkNumber(2), WorkNumber(4), WorkNumber(6)));
     let shown: Vec<(WorkNumber, ItemNumber, &str, &str, Vec<ItemNumber>)> = (h.d().works())
         .map(|k| {
             let item = k.item;
@@ -32,16 +32,18 @@ fn items_and_their_works_are_numbered_from_one_in_the_order_they_are_added() {
     assert_eq!(
         shown,
         [
-            (WorkNumber(1), ItemNumber(1), "deliver", "home", vec![a, b, c]),
+            (WorkNumber(1), ItemNumber(1), "deliver", "home", vec![a]),
             (wa, a, "judged", "a", vec![]),
+            (WorkNumber(3), ItemNumber(3), "deliver", "home", vec![b]),
             (wb, b, "short", "b", vec![a]),
+            (WorkNumber(5), ItemNumber(5), "deliver", "home", vec![c]),
             (wc, c, "plain", "c", vec![a, b]),
         ]
     );
     let kept = h.d().work(wb).expect("the work is there");
     assert_eq!(kept.flow.name, "short");
-    assert!(h.d().work(WorkNumber(5)).is_none());
-    assert!(h.d().view(WorkNumber(5)).is_none());
+    assert!(h.d().work(WorkNumber(7)).is_none());
+    assert!(h.d().view(WorkNumber(7)).is_none());
 }
 
 #[test]
@@ -118,9 +120,11 @@ fn an_item_put_at_another_level_keeps_it_when_the_driver_opens_again() {
 fn an_item_depending_on_one_the_driver_does_not_have_is_refused_and_nothing_changes() {
     let mut h = H::new();
     let (a, _) = h.add(new_item("a", &[], "judged"));
-    let why = h.refused(|d, now| d.add(now, new_item("b", &[a, ItemNumber(7)], "judged")).map(drop));
+    let new = h.in_place(new_item("b", &[a, ItemNumber(7)], "judged"));
+    let why = h.refused(|d, now| d.add(now, new).map(drop));
     assert_eq!(why, Failed::NoSuchItem(ItemNumber(7)));
-    assert_eq!(h.add(new_item("b", &[a], "judged")), (ItemNumber(3), WorkNumber(3)));
+    // The home the refused item was to stand under is item 3, and the home of the next is item 4.
+    assert_eq!(h.add(new_item("b", &[a], "judged")), (ItemNumber(5), WorkNumber(5)));
 }
 
 #[test]
@@ -184,16 +188,18 @@ fn a_first_write_the_flow_does_not_allow_is_refused_and_nothing_changes() {
             },
         ),
     ];
+    // The one home each of them is to stand under, item 3.
+    let under = h.in_place(new_item("b", &[], "judged")).under;
     for (writes, refused) in cases {
         let new = NewItem {
             writes,
+            under: under.clone(),
             ..new_item("b", &[], "judged")
         };
-        let new = h.in_place(new);
         let why = h.refused(|d, now| d.add(now, new).map(drop));
         assert_eq!(refusal(why), refused);
     }
-    assert_eq!(h.add(new_item("b", &[], "judged")), (ItemNumber(3), WorkNumber(3)));
+    assert_eq!(h.add(new_item("b", &[], "judged")), (ItemNumber(5), WorkNumber(5)));
 }
 
 #[test]
@@ -302,11 +308,13 @@ fn an_add_cut_short_at_any_call_of_the_store_leaves_all_of_it_or_none_and_the_wo
     // How many calls of the store an add makes.
     let mut h = H::new();
     let (a, _) = h.add(new_item("a", &[], "short"));
-    h.arm(Plan::Never);
-    let new = NewItem {
+    let unplaced = NewItem {
         writes: vec![first_write("request", None)],
         ..new_item("b", &[a], "judged")
     };
+    // The home of the item is added before the store is armed: the add of the item alone is cut short.
+    let new = h.in_place(unplaced.clone());
+    h.arm(Plan::Never);
     h.add(new.clone());
     let n = h.ops().len();
     assert!(n >= 1);
@@ -316,6 +324,7 @@ fn an_add_cut_short_at_any_call_of_the_store_leaves_all_of_it_or_none_and_the_wo
         for die in [false, true] {
             let mut h = H::new();
             h.add(new_item("a", &[], "short"));
+            let new = h.in_place(unplaced.clone());
             let before = held(&h.db);
             let plan = if die {
                 Plan::DieAfter { n: at }
@@ -341,18 +350,18 @@ fn an_add_cut_short_at_any_call_of_the_store_leaves_all_of_it_or_none_and_the_wo
                 continue;
             }
             wholes += 1;
-            // The home, a, and b: the home before a, which it was added for.
+            // The home of a, a, the home of b and b.
             assert_eq!(
                 after.0.len(),
-                3,
+                4,
                 "the item is there without its work, or the reverse: {after:?}"
             );
             assert_eq!(
                 after.1.len(),
-                3,
+                4,
                 "the item is there without its work, or the reverse: {after:?}"
             );
-            let w = WorkNumber(3);
+            let w = WorkNumber(4);
             assert_eq!(h.decision(w), waits_for_dependencies("write"));
             assert_eq!(h.dependencies(w).as_deref(), Some(WAITING));
             assert!(decide::paused(&h.d().work(w).expect("the work is there").work.records));

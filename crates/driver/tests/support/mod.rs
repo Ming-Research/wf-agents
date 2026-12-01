@@ -907,9 +907,11 @@ pub struct H {
     /// How many changes the driver refused for asking for a main dependency it does not leave, each checked by
     /// [`H::held_to_a_refusal_for_a_main_not_left`].
     pub not_main_refused: usize,
-    /// The item that every item a test adds with no place stands under: added as a root when the first of them is added,
-    /// and paused for good with a reason, so that its work, which waits for them all, never ends.
-    pub home: Option<ItemNumber>,
+    /// The home of each item a test adds with no place, by the item: a root of its own that only it stands under, paused
+    /// for good with a reason so that its work, which waits for the item, never ends. Its own, so that no item stands
+    /// under a home that another item of the test reaches it through, and no home is given more children than the
+    /// driver allows.
+    pub homes: BTreeMap<ItemNumber, ItemNumber>,
 }
 
 /// Each main dependency that goes round, by the item depended on and its main dependent: the main dependent is of the
@@ -1008,7 +1010,7 @@ impl H {
             going_round: std::cell::RefCell::new(BTreeSet::new()),
             detours_refused: 0,
             not_main_refused: 0,
-            home: None,
+            homes: BTreeMap::new(),
         }
     }
 
@@ -1069,46 +1071,48 @@ impl H {
         (item, work)
     }
 
-    /// The item that every item added with no place stands under: added as a root the first time it is asked for.
+    /// A root of its own for an item that a test adds with no place to stand under, added as a root of the tree.
     fn home(&mut self, now: Time) -> ItemNumber {
-        if let Some(home) = self.home {
-            return home;
-        }
         let new = NewItem {
             root: true,
-            why: Some("the home of the items a test adds with no place".to_string()),
+            why: Some("the home of an item a test adds with no place".to_string()),
             ..new_item("home", &[], "deliver")
         };
-        let (home, _, todos, _) = self.dm().add(now, new).expect("the home of the items is added");
+        let (home, _, todos, _) = self.dm().add(now, new).expect("the home of the item is added");
         self.given(&todos);
-        self.home = Some(home);
         home
     }
 
-    /// The item as it is added: a test that gives it no place, under an item or as a root, adds it under [`H::home`].
-    fn placed(&mut self, now: Time, new: NewItem) -> NewItem {
+    /// The item as it is added, with the home it stands under where the test gives it no place, under an item or as a root.
+    fn placed(&mut self, now: Time, new: NewItem) -> (NewItem, Option<ItemNumber>) {
         if new.root || !new.under.is_empty() {
-            return new;
+            return (new, None);
         }
         let home = self.home(now);
-        NewItem {
-            under: vec![home],
-            ..new
-        }
+        (
+            NewItem {
+                under: vec![home],
+                ..new
+            },
+            Some(home),
+        )
     }
 
     /// The item as a test gives it to the driver itself, with the place [`H::add`] gives it where it has none.
     pub fn in_place(&mut self, new: NewItem) -> NewItem {
         let now = self.now();
-        self.placed(now, new)
+        self.placed(now, new).0
     }
 
     /// Adds an item at this time, which the driver must take unless its store stops it.
     pub fn try_add(&mut self, now: Time, new: NewItem) -> Outcome<(ItemNumber, WorkNumber)> {
-        let new = self.placed(now, new);
+        let (new, home) = self.placed(now, new);
         let before = self.reader.items().expect("the items are read").len();
         match self.dm().add(now, new) {
             Ok((item, work, todos, _)) => {
+                if let Some(home) = home {
+                    self.homes.insert(item, home);
+                }
                 self.given(&todos);
                 if self.checking {
                     self.check();
@@ -2431,7 +2435,11 @@ impl H {
     /// warning of open children.
     pub fn add_crowding(&mut self, new: NewItem) -> (ItemNumber, WorkNumber, Vec<Crowded>) {
         let now = self.now();
+        let (new, home) = self.placed(now, new);
         let (item, work, todos, crowded) = self.dm().add(now, new).expect("the item is added");
+        if let Some(home) = home {
+            self.homes.insert(item, home);
+        }
         self.given(&todos);
         if self.checking {
             self.check();
