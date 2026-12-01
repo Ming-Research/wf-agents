@@ -408,10 +408,8 @@ impl Api for Gh {
             // A run made while the pages are read moves the later ones back: the run that ends a page begins the next.
             // Each is kept once, and the count of a page, not the total GitHub says, tells where the list ends.
             let read = read_all(&paged, "workflow_runs", entries, run)?;
-            let _ = &mut seen;
-            runs.extend(read);
-            let total = listed["total_count"].as_u64().unwrap_or(0);
-            if runs.len() as u64 >= total {
+            runs.extend(read.into_iter().filter(|r| seen.insert(r.id)));
+            if entries.len() < PAGE {
                 return Ok(Window { runs, complete: true });
             }
         }
