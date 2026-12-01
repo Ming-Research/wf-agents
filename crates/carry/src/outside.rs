@@ -808,9 +808,10 @@ mod tests {
         assert_eq!(calls(dir.path()).len(), 2, "nothing was run");
     }
 
-    // A few tens of milliseconds: a shell script that waits for a file. The login directory a check runs in is held
-    // while it runs, so that the account cannot be removed under it, and let go of once it ends. Fails where the
-    // directory is not held.
+    // A few tens of milliseconds: a shell script that waits for a file, run twice. The login directory a check runs in is
+    // held while it runs, so that the account cannot be removed under it, and let go of once it ends: by the check of a
+    // login not yet added (`check_login`, which the add flow makes) and by the check under an account added (`check`,
+    // which the engine makes in a wait). Fails where either lets the directory go before the program has ended.
     #[tokio::test]
     async fn the_login_directory_is_held_while_the_check_runs_in_it() {
         let dir = tempfile::tempdir().unwrap();
@@ -822,21 +823,36 @@ mod tests {
             answering(CODEX_ANSWERED)
         );
         let (check, logins) = check_codex(dir.path(), &script);
-        logins.prepare("plan").unwrap();
-        std::fs::write(logins.dir("plan").join("auth.json"), "{}").unwrap();
-        let (heard, refused) = tokio::join!(check.check(Some(login_account("plan"))), async {
-            while !started.exists() {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-            let refused = logins.remove("plan");
-            std::fs::write(&go, "").unwrap();
-            refused
-        });
-        assert_eq!(
-            refused,
-            Err("the login directory of plan is in use by a round".to_string())
-        );
-        assert_eq!(heard.found, Found::Well);
-        assert_eq!(logins.remove("plan"), Ok(()), "let go of once the check ended");
+        for added in [false, true] {
+            let way = if added {
+                "the check under an account added"
+            } else {
+                "the check of a login to add"
+            };
+            let _ = std::fs::remove_file(&started);
+            let _ = std::fs::remove_file(&go);
+            logins.prepare("plan").unwrap();
+            std::fs::write(logins.dir("plan").join("auth.json"), "{}").unwrap();
+            let checking = if added {
+                check.check(Some(login_account("plan")))
+            } else {
+                check.check_login("plan".to_string())
+            };
+            let (heard, refused) = tokio::join!(checking, async {
+                while !started.exists() {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                let refused = logins.remove("plan");
+                std::fs::write(&go, "").unwrap();
+                refused
+            });
+            assert_eq!(
+                refused,
+                Err("the login directory of plan is in use by a round".to_string()),
+                "{way}"
+            );
+            assert_eq!(heard.found, Found::Well, "{way}");
+            assert_eq!(logins.remove("plan"), Ok(()), "{way}: let go of once the check ended");
+        }
     }
 }
