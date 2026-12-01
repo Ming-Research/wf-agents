@@ -747,8 +747,17 @@ impl History {
             .collect();
         sent_back.dedup();
         let sent_back = sent_back.join(" | ");
+        // What the engine has to be done for the work, and the runs it abandoned: a round that never comes is one the
+        // work stands at while a run is being stopped, or one it never gave.
+        let short = |text: String| text.chars().take(100).collect::<String>();
+        let pending: Vec<String> = (engine::pending(&self.sim.flow, &self.sim.work).iter())
+            .map(|effect| short(format!("{effect:?}")))
+            .collect();
+        let abandoned: Vec<String> = (self.sim.work.records.abandoned.iter())
+            .map(|a| short(format!("{a:?}")))
+            .collect();
         Err(format!(
-            "no round of {cell} came: the work stands at {:.300}; the last return sent back was sent back for {sent_back:.400}; the last rounds carried: {:?}",
+            "no round of {cell} came: the work stands at {:.300}; the last return sent back was sent back for {sent_back:.400}; the last rounds carried: {:?}; to be done: {pending:?}; abandoned: {abandoned:?}",
             format!("{:?}", decide(&self.sim.flow.flow, &self.sim.work.records)),
             self.trace.iter().rev().take(4).collect::<Vec<_>>()
         ))
@@ -769,6 +778,17 @@ impl History {
             }
         }
         false
+    }
+
+    /// Carries the rounds of the engine's own cells that the work gives, until the round next is an agent's or there is
+    /// none.
+    fn carry_acts(&mut self, reached: &mut Reached) {
+        while let Some(round) = self.sim.round() {
+            if self.sim.cell(&round).line.is_some() {
+                return;
+            }
+            self.carry(&round, reached);
+        }
     }
 
     /// Carries the round of this cell that comes next.
@@ -2001,6 +2021,10 @@ fn the_check_failing_twice(reached: &mut Reached, mut history: History) -> Resul
         .says
         .insert("M1".to_string(), vec![Say::with(&["checked"], &["check"])]);
     history.put("head");
+    // The engine's own cells that the new head runs are carried before the owner speaks: a round of an act that is
+    // under way when the owner turns to the implementation before it cannot be told to hand in what it has, so it is
+    // stopped, and what stops it is for the carrier to end.
+    history.carry_acts(reached);
     history.say_to("I1");
     history.says.insert("I1".to_string(), answered());
     history.carry_next(reached, "I1")

@@ -46,13 +46,15 @@ tests_between = ", "
 passed = "yes"
 failed = "no"
 
-# What was found before the host was asked, and written into the check's blocks, which the agents read. Filled in a run:
-# `{files}` the files in conflict, `{kinds}` the kinds of their conflicts; in `protected`, the files the work's own
-# change touches under the paths the project protects and the owner has not let merge, one to a line, and `{question}`
-# the name of the question the engine asks the owner of them; `{why}` why that change could not be looked at; in
-# `empty`, `{main}` and `{head}` as above, where the commit checked holds nothing that main does not; in `tree_form`,
-# `{faults}` each fault in the forms of the design tree's files of the commit that would merge, main taken in, one to a
-# line, as `agents/tree.toml` words it, and `{main}` as above, where the work's change against main changes the tree.
+# What was found before the host was asked, and written into the check's blocks, which the agents read. The act
+# `mergeable`, which looks at the branch as main and the branch move, says `conflict` and `tree_form` in the same words,
+# into its own block. Filled in a run: `{files}` the files in conflict, `{kinds}` the kinds of their conflicts; in
+# `protected`, the files the work's own change touches under the paths the project protects and the owner has not let
+# merge, one to a line, and `{question}` the name of the question the engine asks the owner of them; `{why}` why that
+# change could not be looked at; in `empty`, `{main}` and `{head}` as above, where the commit checked holds nothing that
+# main does not; in `tree_form`, `{faults}` each fault in the forms of the design tree's files of the commit that would
+# merge, main taken in, one to a line, as `agents/tree.toml` words it, and `{main}` as above, where the work's change
+# against main changes the tree.
 [found]
 conflict = "The branch does not merge into {main} at {head} without a conflict:\n{files}\n{kinds}"
 tree_form = "The commit that would merge, with {main} taken in, has files of the design tree that are not in the forms the tree's rules give. Each is a file, a line and what is wrong:\n{faults}"

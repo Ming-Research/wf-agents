@@ -1,11 +1,13 @@
 //! The engine's own acts, as the rounds of the cells they carry out (`CellSpec.act`): `start` makes the work's branch
-//! and worktree, `check` checks the work before its merge, `merge` merges the commit the check passed, `deliver` says
-//! that a deliverable item, made of the items it depends on, is delivered, and `conclude` says that a study is
-//! concluded. An act hands in the cell's outputs with what it did, and only the check writes a choice ([`faults`] says
-//! what a flow needs for them, [`main_faults`] what the watch of main needs, [`word_faults`] what the merge needs of
-//! the check's words); where git or the host fails, or the act cannot be done, the round fails and hands in nothing. A
-//! stopped act ends its round with nothing handed in. An act takes no cost and no tokens. The first of an act's requests
-//! that the host answers without an error tells its round that the host answered it ([`Answering`]).
+//! and worktree, `check` checks the work before its merge, `mergeable` looks, as the work's branch or main moves, at
+//! what the check before the merge would find of the branch against main that needs no workflow of the host, `merge`
+//! merges the commit the check passed, `deliver` says that a deliverable item, made of the items it depends on, is
+//! delivered, and `conclude` says that a study is concluded. An act hands in the cell's outputs with what it did, and
+//! only the check writes a choice ([`faults`] says what a flow needs for them, [`main_faults`] what the watch of main
+//! needs, [`word_faults`] what the merge needs of the check's words); where git or the host fails, or the act cannot be
+//! done, the round fails and hands in nothing; `mergeable` hands in nothing too where it finds nothing. A stopped act
+//! ends its round with nothing handed in. An act takes no cost and no tokens. The first of an act's requests that the
+//! host answers without an error tells its round that the host answered it ([`Answering`]).
 //!
 //! What is done in the project's local repository is done the same whatever the host; the host gives the head of
 //! main, the verdict on the work's commit and the merge ([`Host`]).
@@ -454,6 +456,11 @@ impl<H: Host> Inner<H> {
                     Err(why) => Err(why),
                 }
             }
+            "mergeable" => {
+                let kept = self.host.kept_main();
+                let found = mergeable(project, &place, &kept, &self.repository, &words.check, &words.tree).await?;
+                Ok(Done::HandsIn(Box::new(Came::hands_in(found_in(&outputs, found)))))
+            }
             "merge" => {
                 // A commit made since the check passed moves the work's head: no round made it, and it is written from
                 // outside, so that the review and the check run on it before the merge is tried again. A read that
@@ -834,6 +841,63 @@ pub(crate) async fn check(
     Ok(Some(checked))
 }
 
+/// Looks at the work's branch against main as the host last gave it, as the branch or main moves: what the check before
+/// the merge finds of it without the host's workflows, the repository held. Whether the branch merges into main with
+/// no conflict, worked out without changing anything, and, where it merges, whether the tree that merge makes has the
+/// design tree's files in their forms ([`crate::tree::unformed`]). What it finds is said in the words of the check's
+/// `found`; none where the branch merges and the design tree is as it should be. It changes neither the branch, nor the
+/// worktree, nor main, and takes no turn of the project's: what is judged is the branch's head, whatever the worktree
+/// holds besides it, so that a merge begun and not committed there is no reason to refuse. `kept_main` is the reference
+/// that holds main's head as the host last gave it, which the watch of main and the check bring up to date.
+pub(crate) async fn mergeable(
+    project: &Project,
+    place: &git::Place,
+    kept_main: &str,
+    repository: &Mutex<()>,
+    words: &CheckWords,
+    rules: &flow::agents::Tree,
+) -> Result<Option<String>, Failed> {
+    let _held = repository.lock().await;
+    git::configuration(project, place).await?;
+    let main = git::git(
+        &project.repo,
+        &["rev-parse", "--verify", &format!("{kept_main}^{{commit}}")],
+    )
+    .await?;
+    let commit = git::git(&project.repo, &["rev-parse", &place.reference()]).await?;
+    match git::merge_of(project, &main, &commit).await? {
+        git::Merged::Conflict(conflict) => Ok(Some(fill(
+            &words.found.conflict,
+            &[
+                ("main", &project.main),
+                ("head", &main),
+                ("files", &conflict.files),
+                ("kinds", &conflict.kinds),
+            ],
+        ))),
+        git::Merged::Clean(merged) => {
+            let unformed = crate::tree::unformed(project, place, &main, &project.tree, rules, &merged).await?;
+            Ok((!unformed.is_empty()).then(|| {
+                let faults = unformed.join("\n");
+                fill(
+                    &words.found.tree_form,
+                    &[("main", project.main.as_str()), ("faults", faults.as_str())],
+                )
+            }))
+        }
+    }
+}
+
+/// What the look at whether the work merges hands in: what it found, in the cell's block; nothing where it found
+/// nothing. An empty text over a version that has content is a clearing, which is new to the cell that mended what that
+/// version said, and would run it again for nothing (decision meaning-told-by-the-writer).
+fn found_in(outputs: &[(BlockId, Option<Vec<String>>)], found: Option<String>) -> Vec<Handed> {
+    match found {
+        Some(found) => prose(outputs, &found),
+        None => Vec::new(),
+    }
+}
+
 /// The block of the flow the watch of main writes ([`MAIN`]); none where the flow has none.
 fn main_block(flow: &Compiled) -> Option<BlockId> {
     let block = (flow.blocks.iter()).find(|(_, block)| block.writers.outside.as_deref() == Some(MAIN));
@@ -867,9 +931,9 @@ pub fn main_faults(flow: &Compiled) -> Vec<String> {
 }
 
 /// What is wrong with the flow for the acts, each in words with the cell: the cell of `check` has one choice among its
-/// outputs, and it offers the values the check writes; the cells of `start`, `merge`, `deliver` and `conclude` have no
-/// choice among their outputs, since they have no outcome to choose. A flow with any of these is not run with the real
-/// carriers.
+/// outputs, and it offers the values the check writes; the cells of `start`, `mergeable`, `merge`, `deliver` and
+/// `conclude` have no choice among their outputs, since they have no outcome to choose. A flow with any of these is not
+/// run with the real carriers.
 pub fn faults(flow: &Compiled, values: &CheckValues) -> Vec<String> {
     let (passed, failed) = (&values.passed, &values.failed);
     let mut faults = Vec::new();
@@ -2131,6 +2195,198 @@ mod tests {
         let checked = check_held(&repo, &host, &Protecting::default(), &Work::default()).await;
         assert_eq!(checked.failed, None, "{checked:?}");
         assert_eq!(host.asked(), [Asked::Main, Asked::Verdict(checked.commit.clone())]);
+    }
+
+    /// What the look at whether the work merges finds of the work's branch against this main.
+    async fn what_the_look_finds(repo: &Repo, main: &str) -> Result<Option<String>, Failed> {
+        let place = repo.place(WORK);
+        let tree = words().tree;
+        mergeable(&repo.project, &place, main, &Mutex::new(()), &words().check, &tree).await
+    }
+
+    // The look finds what the check finds without the host: a conflict with the main it is given, worked out without
+    // changing the branch, its head or its worktree. Well under a second alone: a repository on disk; no other test
+    // holds the look to the conflict.
+    #[tokio::test]
+    async fn the_look_finds_a_conflict_with_main_and_changes_nothing() {
+        let repo = Repo::new("true");
+        let local = run(&repo.project.repo, &["rev-parse", "main"]);
+        let started = start_with(&repo, &Fake::new(&local)).await.unwrap();
+        let head = commit(&started.place.dir, "greeting.txt", "Hello, you.\n");
+        let main = aside(&repo, "greeting.txt", "Good day.\n");
+        let found = what_the_look_finds(&repo, &main).await.unwrap();
+        let found = found.expect("the look finds the conflict");
+        assert!(
+            found.starts_with("The branch does not merge into main at ") && found.contains("greeting.txt"),
+            "{found}"
+        );
+        assert!(found.contains(&main), "it says the head of main it looked at: {found}");
+        assert_eq!(
+            run(&repo.project.repo, &["rev-parse", &repo.place(WORK).reference()]),
+            head
+        );
+        assert_eq!(run(&started.place.dir, &["rev-parse", "HEAD"]), head);
+        assert_eq!(run(&started.place.dir, &["status", "--porcelain"]), "");
+    }
+
+    #[tokio::test]
+    async fn the_look_finds_nothing_of_a_branch_that_merges_and_of_one_that_changes_nothing() {
+        let repo = Repo::new("true");
+        let (_, main) = building(&repo).await;
+        assert_eq!(what_the_look_finds(&repo, &main).await, Ok(None));
+        let moved = commit(&repo.project.repo, "weather.txt", "Sunny.\n");
+        assert_eq!(
+            what_the_look_finds(&repo, &moved).await,
+            Ok(None),
+            "main moved on elsewhere"
+        );
+        let repo = Repo::new("true");
+        let main = run(&repo.project.repo, &["rev-parse", "main"]);
+        start_with(&repo, &Fake::new(&main)).await.unwrap();
+        assert_eq!(what_the_look_finds(&repo, &main).await, Ok(None), "no change at all");
+    }
+
+    // A merge begun in the worktree and not committed stands in the way of the check's own merge, which refuses; the
+    // look reads commits alone, so it looks as it would, and leaves the merge as it was.
+    #[tokio::test]
+    async fn a_merge_not_committed_in_the_worktree_is_no_reason_for_the_look_to_refuse() {
+        let repo = Repo::new("true");
+        let local = run(&repo.project.repo, &["rev-parse", "main"]);
+        let started = start_with(&repo, &Fake::new(&local)).await.unwrap();
+        commit(&started.place.dir, "farewell.txt", "Bye.\n");
+        let main = commit(&repo.project.repo, "weather.txt", "Sunny.\n");
+        run(&started.place.dir, &["merge", "--no-commit", "--no-ff", &main]);
+        let before = run(&started.place.dir, &["status", "--porcelain"]);
+        assert_eq!(what_the_look_finds(&repo, &main).await, Ok(None));
+        assert_eq!(run(&started.place.dir, &["status", "--porcelain"]), before);
+        run(&started.place.dir, &["rev-parse", "--verify", "MERGE_HEAD"]);
+    }
+
+    #[tokio::test]
+    async fn the_look_finds_files_of_the_design_tree_that_are_not_in_their_forms_in_the_merge_it_works_out() {
+        let repo = Repo::new("true");
+        let (place, main) = building(&repo).await;
+        std::fs::create_dir_all(place.dir.join("design/decisions")).unwrap();
+        commit(
+            &place.dir,
+            "design/decisions/x.md",
+            "# X\n\nCovers X.\n\n### decision keep-it\nIt holds.\n",
+        );
+        let fault = "design/decisions/x.md:6: decision keep-it: a decision has a `rejected` or a `replaced` line, or \
+                     more, under its first line";
+        assert_eq!(what_the_look_finds(&repo, &main).await, Ok(Some(not_in_form(&[fault]))));
+        commit(&place.dir, "design/decisions/x.md", &formed("X", "keep-it"));
+        assert_eq!(what_the_look_finds(&repo, &main).await, Ok(None));
+    }
+
+    // Main and the work each add an entry of one name, each file in its forms and each branch clean: the tree of the
+    // merge the look works out, with no commit made, holds two of the name.
+    #[tokio::test]
+    async fn the_look_finds_a_fault_only_main_and_the_work_together_make_in_the_design_tree() {
+        let repo = Repo::new("true");
+        let local = run(&repo.project.repo, &["rev-parse", "main"]);
+        let started = start_with(&repo, &Fake::new(&local)).await.unwrap();
+        std::fs::create_dir_all(started.place.dir.join("design/decisions")).unwrap();
+        commit(&started.place.dir, "design/decisions/b.md", &formed("B", "keep-it"));
+        std::fs::create_dir_all(repo.project.repo.join("design/decisions")).unwrap();
+        let main = aside(&repo, "design/decisions/a.md", &formed("A", "keep-it"));
+        let fault = "design/decisions/b.md:5: decision keep-it: the name is taken by design/decisions/a.md:5";
+        assert_eq!(what_the_look_finds(&repo, &main).await, Ok(Some(not_in_form(&[fault]))));
+        let head = run(&started.place.dir, &["rev-parse", "HEAD"]);
+        assert_eq!(
+            run(&repo.project.repo, &["rev-parse", &repo.place(WORK).reference()]),
+            head
+        );
+    }
+
+    // The look asks the owner nothing and is no part of what holds a protected change: a change to a protected file the
+    // owner has not let merge is the round's and the check's to ask.
+    #[tokio::test]
+    async fn the_look_finds_nothing_of_a_change_to_a_protected_file() {
+        let repo = Repo::new("true");
+        let (_, main) = changing_a_protected_file(&repo).await;
+        assert_eq!(what_the_look_finds(&repo, &main).await, Ok(None));
+    }
+
+    /// Copies a directory and all it holds.
+    fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for entry in std::fs::read_dir(from).unwrap() {
+            let entry = entry.unwrap();
+            let target = to.join(entry.file_name());
+            match entry.file_type().unwrap().is_dir() {
+                true => copy_dir(&entry.path(), &target),
+                false => {
+                    std::fs::copy(entry.path(), target).unwrap();
+                }
+            }
+        }
+    }
+
+    /// A repository whose main holds this repository's own design tree, and the research the tree names as its data, as
+    /// the checkout the tests run in has them, and a work started on it that adds an entry of its own to the tree: the
+    /// size, the nested directories and the rules of a real tree, which the small trees of the other tests have none of.
+    async fn adding_to_the_design_tree_of_this_repository(repo: &Repo) -> (Place, String) {
+        let dir = &repo.project.repo;
+        // The tree's rules want the files its entries name as their data to be in the repository too.
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        for part in ["design", "research"] {
+            copy_dir(&root.join(part), &dir.join(part));
+        }
+        run(dir, &["add", "design", "research"]);
+        run(dir, &["commit", "-q", "-m", "The design tree"]);
+        let main = run(dir, &["rev-parse", "main"]);
+        let started = start_with(repo, &Fake::new(&main)).await.unwrap();
+        commit(
+            &started.place.dir,
+            "design/decisions/a-new-entry.md",
+            &formed("A new entry", "a-new-entry"),
+        );
+        (started.place, main)
+    }
+
+    // The look at a tree of the size of this repository's own, the work adding one file to it. Where main moved
+    // elsewhere it finds nothing, the forms of the whole tree read from the tree of the merge it works out; where main
+    // moved into a conflict with the work it says so. Each look, without the making of the repository, takes under a
+    // second, as the acceptance asks of it.
+    #[tokio::test]
+    async fn the_look_at_a_work_adding_to_the_design_tree_of_this_repository_finds_what_is_there_in_under_a_second() {
+        let repo = Repo::new("true");
+        adding_to_the_design_tree_of_this_repository(&repo).await;
+        let conflicting = aside(
+            &repo,
+            "design/decisions/a-new-entry.md",
+            &formed("Another new entry", "another-new-entry"),
+        );
+        let elsewhere = commit(&repo.project.repo, "elsewhere.txt", "Elsewhere.\n");
+        let second = std::time::Duration::from_secs(1);
+        let began = std::time::Instant::now();
+        let clean = what_the_look_finds(&repo, &elsewhere).await;
+        let (clean_took, began) = (began.elapsed(), std::time::Instant::now());
+        let conflict = what_the_look_finds(&repo, &conflicting).await;
+        let conflict_took = began.elapsed();
+        assert_eq!(clean, Ok(None));
+        let found = conflict.unwrap().expect("the look finds the conflict");
+        assert!(
+            found.starts_with("The branch does not merge into main at ") && found.contains("a-new-entry.md"),
+            "{found}"
+        );
+        assert!(
+            clean_took < second,
+            "the look at a branch that merges took {clean_took:?}"
+        );
+        assert!(conflict_took < second, "the look at a conflict took {conflict_took:?}");
+    }
+
+    #[test]
+    fn the_look_hands_in_what_it_found_and_nothing_where_it_found_nothing() {
+        let outputs = vec![(BlockId::from("mergeable_found"), None)];
+        assert_eq!(found_in(&outputs, None), Vec::new());
+        let handed = found_in(&outputs, Some("It conflicts.".to_string()));
+        assert_eq!(handed.len(), 1);
+        assert_eq!(handed[0].block.as_str(), "mergeable_found");
+        assert_eq!(handed[0].content, "It conflicts.");
+        assert!(handed[0].matters && handed[0].value.is_none());
     }
 
     #[tokio::test]
