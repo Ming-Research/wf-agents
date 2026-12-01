@@ -1,7 +1,7 @@
-//! The looks at the runs of the project's workflows, at one run by its number, and at the jobs of a run, which every wait
-//! for a run of a workflow shares: one look at a workflow's latest runs, at a run, or at a run's jobs, at a time, each
-//! sent with the entity tag of the last answer, so that GitHub answers 304, which costs nothing against its limit on
-//! requests, where nothing changed since; and an answer younger than a wait asks for is given to it as it is. What
+//! The looks at the runs of the project's workflows, at one run by its number, and at the jobs of a run, which every
+//! wait for a run of a workflow shares: one look at a workflow's latest runs, at a run, or at a run's jobs, at a time,
+//! each sent with the entity tag of the last answer, so that GitHub answers 304, which costs nothing against its limit
+//! on requests, where nothing changed since; and an answer younger than a wait asks for is given to it as it is. What
 //! waiting costs GitHub's limit grows with how often the runs of the workflows waited on, and their jobs, change, and
 //! not with how many waits there are or how long they last.
 

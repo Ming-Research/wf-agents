@@ -1,7 +1,7 @@
 //! A call of `run_tests` finds the run it asked for however many runs were made after it: by its number once it has
 //! found it, and, where it has not found it, in the latest runs of the workflow, or in every run made since the call
-//! began where those do not reach back to it. Where GitHub's list cannot show whether the run was made, the call says so
-//! and asks for no other: a run not found is not a run not made.
+//! began where those do not reach back to it. Where GitHub's list cannot show whether the run was made, the call says
+//! so and asks for no other: a run not found is not a run not made.
 
 use super::super::api::WINDOW;
 use super::super::fake::CLOCK_START;
@@ -47,8 +47,9 @@ fn said_of(head: &str, run: u64) -> String {
 }
 
 // A call whose run was found and is then pushed off the latest runs by a hundred and fifty made after it still has its
-// run: it reads it by its number, ends with its result, asks for no other run, and reads no runs made since a time. Fails
-// where the run is looked for only among the latest runs: then it is not found, and it waits for a run it does not see.
+// run: it reads it by its number, ends with its result, asks for no other run, and reads no runs made since a time.
+// Fails where the run is looked for only among the latest runs: then it is not found, and it waits for a run it does
+// not see.
 #[tokio::test]
 async fn a_run_pushed_off_the_latest_runs_once_found_is_read_by_its_number() {
     let hub = Hub::new();
@@ -78,9 +79,9 @@ async fn a_run_pushed_off_the_latest_runs_once_found_is_read_by_its_number() {
     );
 }
 
-// A call given again after the engine started again, with a hundred and fifty runs made after the one it asked for, finds
-// that run among those made since the call began, as the latest runs no longer reach it nor back to the call: it asks for
-// no other run, and waits for that one. The time asked for is a minute before the call began.
+// A call given again after the engine started again, with a hundred and fifty runs made after the one it asked for,
+// finds that run among those made since the call began, as the latest runs no longer reach it nor back to the call: it
+// asks for no other run, and waits for that one. The time asked for is a minute before the call began.
 #[tokio::test]
 async fn a_call_given_again_with_its_run_pushed_off_the_latest_runs_finds_it_among_the_runs_made_since_it_began() {
     let hub = Hub::new();
@@ -108,8 +109,8 @@ async fn a_call_given_again_with_its_run_pushed_off_the_latest_runs_finds_it_amo
 }
 
 // Where the runs made since the call began are more than GitHub gives, a thousand, and the run asked for is not among
-// those it gives, the call fails saying GitHub's list cannot show whether the run was made, and asks for no other run: a
-// run that is not found is not a run that was not made.
+// those it gives, the call fails saying GitHub's list cannot show whether the run was made, and asks for no other run:
+// a run that is not found is not a run that was not made.
 #[tokio::test]
 async fn a_run_that_the_runs_since_the_call_began_cannot_show_is_not_taken_for_one_never_made() {
     let hub = Hub::new();
@@ -132,8 +133,8 @@ async fn a_run_that_the_runs_since_the_call_began_cannot_show_is_not_taken_for_o
     assert_eq!(hub.github().windows_read().len(), 1);
 }
 
-// Where the runs made since are more than a thousand but the run asked for is among the thousand GitHub gives, it is the
-// run waited for: GitHub's cut does not fail what it did not hide.
+// Where the runs made since are more than a thousand but the run asked for is among the thousand GitHub gives, it is
+// the run waited for: GitHub's cut does not fail what it did not hide.
 #[tokio::test]
 async fn a_run_among_the_thousand_runs_since_the_call_began_is_used_though_there_are_more() {
     let hub = Hub::new();

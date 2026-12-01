@@ -1,7 +1,8 @@
 //! What the GitHub host asks of GitHub, apart from what `git` pushes and fetches: the pull requests of a branch and
-//! their text, the merge and the closing of a pull request, and a workflow run by
-//! hand with its runs (the latest of them, those created since a time, and one by its number), their jobs, what they
-//! uploaded and the log of a job, and the runners the repository's workflows may run on. [`Gh`](super::gh::Gh) asks GitHub with the `gh` command line; the tests ask a fake.
+//! their text, the merge and the closing of a pull request, and a workflow run by hand with its runs (the latest of
+//! them, those created since a time, and one by its number), their jobs, what they uploaded and the log of a job, and
+//! the runners the repository's workflows may run on. [`Gh`](super::gh::Gh) asks GitHub with the `gh` command line;
+//! the tests ask a fake.
 
 use std::future::Future;
 
@@ -137,8 +138,8 @@ pub enum Listed {
 pub enum One {
     /// The run, and the entity tag GitHub gave this answer, which a later look sends back; none where it gave none.
     Run { run: Run, tag: Option<String> },
-    /// The run is as the answer whose entity tag the look sent gave it: GitHub answered 304, which costs nothing against
-    /// its limit on requests.
+    /// The run is as the answer whose entity tag the look sent gave it: GitHub answered 304, which costs nothing
+    /// against its limit on requests.
     Unchanged,
 }
 
@@ -256,8 +257,8 @@ pub trait Api: Send + Sync + 'static {
     fn delete(&self, branch: &str) -> impl Future<Output = Result<(), Failed>> + Send;
 
     /// The latest runs by hand of the workflow asked for on the branch, a hundred of them at most, and whether they are
-    /// every run there is. Given the entity tag of an earlier answer, it is [`Listed::Unchanged`] where they are as that
-    /// answer gave them; given none, it is never that.
+    /// every run there is. Given the entity tag of an earlier answer, it is [`Listed::Unchanged`] where they are as
+    /// that answer gave them; given none, it is never that.
     fn runs(
         &self,
         workflow: &str,

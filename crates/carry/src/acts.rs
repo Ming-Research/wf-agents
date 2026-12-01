@@ -223,9 +223,7 @@ impl<H: Host> Acts<H> {
 /// When the round began, as the work's records say it: the time of the entry that recorded it, the round being the
 /// run's `number`th. None where the records do not hold it, or have no time for its entry.
 fn began(round: &Round) -> Option<work::Time> {
-    let records = &round.kept.records;
-    let started = (records.rounds.iter().filter(|r| r.run == round.run)).nth(round.number.checked_sub(1)?)?;
-    round.kept.time_of(started.at)
+    work::sessions::began_at(&round.kept, round.run, round.number).and_then(|at| round.kept.time_of(at))
 }
 
 /// Forgets the rounds of the work the loop has taken the end of, as its records show them.

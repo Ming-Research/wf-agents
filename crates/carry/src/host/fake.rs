@@ -1,8 +1,8 @@
 //! A host for the tests of the acts: it gives the head of main it is set to and the verdicts it is given, in order,
 //! each once it is let go where it is told to hold them; merges by saying main is where it is; and keeps what it was
-//! asked, the title of each branch it was given, and what asked for each verdict and each run of the tests, and when each
-//! began. It runs no test for the agents' tool, and keeps what it was asked to run, giving the words it is set to. Its
-//! pull requests are at addresses of its own.
+//! asked, the title of each branch it was given, and what asked for each verdict and each run of the tests, and when
+//! each began. It runs no test for the agents' tool, and keeps what it was asked to run, giving the words it is set to.
+//! Its pull requests are at addresses of its own.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};

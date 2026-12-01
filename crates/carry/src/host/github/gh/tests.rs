@@ -694,10 +694,10 @@ async fn as_many_open_pull_requests_as_the_most_are_all_read_and_one_more_is_ref
     );
 }
 
-/// A `gh` in this directory that answers a look at the runs of `fast.yml`, or at one run, as GitHub does, the status line ending in a
-/// line feed and each header in a carriage return and a line feed: with the runs and the entity tag `W/"7"`, or, to a
-/// look that sends that tag, with 304 and no body, exiting with 1 and saying so as `gh` does. Each look's arguments are
-/// written to the file `asked`, one to a line, after a line `--`.
+/// A `gh` in this directory that answers a look at the runs of `fast.yml`, or at one run, as GitHub does, the status
+/// line ending in a line feed and each header in a carriage return and a line feed: with the runs and the entity tag
+/// `W/"7"`, or, to a look that sends that tag, with 304 and no body, exiting with 1 and saying so as `gh` does. Each
+/// look's arguments are written to the file `asked`, one to a line, after a line `--`.
 fn gh_with_runs(dir: &std::path::Path) -> Gh {
     let runs = json!({ "total_count": 1, "workflow_runs": [run_11()] });
     gh_with_body(dir, &runs)
@@ -1723,7 +1723,8 @@ async fn the_runs_made_since_a_time_are_read_to_the_page_that_is_not_full() {
         (1..=250).rev().collect::<Vec<_>>()
     );
     let paths = paths_asked(dir.path());
-    let base = "repos/o/r/actions/workflows/fast.yml/runs?branch=main&event=workflow_dispatch&created=%3E%3D2026-11-26T12:00:10Z&per_page=100";
+    let base = "repos/o/r/actions/workflows/fast.yml/runs?branch=main&event=workflow_dispatch\
+                &created=%3E%3D2026-11-26T12:00:10Z&per_page=100";
     assert_eq!(
         paths,
         [

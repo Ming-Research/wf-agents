@@ -362,8 +362,8 @@ impl Api for Gh {
                     format!("GitHub's answer to GET {path} is not JSON: {e}")
                 })?;
                 // The latest page alone is read, and each look asks for it anew: the list of every run is long, and
-                // GitHub gives no more than the latest thousand of it, whatever its total. Whether the page is the whole
-                // list, GitHub's total says.
+                // GitHub gives no more than the latest thousand of it, whatever its total. Whether the page is the
+                // whole list, GitHub's total says.
                 let runs = listed["workflow_runs"]
                     .as_array()
                     .ok_or_else(|| format!("GitHub's answer to GET {path} has no `workflow_runs`"))?;
@@ -386,7 +386,8 @@ impl Api for Gh {
     async fn runs_since(&self, workflow: &str, branch: &str, since: u64) -> Result<Window, Failed> {
         // The `>` is encoded; the time is taken down to the second, which GitHub's condition reads to the second.
         let path = format!(
-            "repos/{}/actions/workflows/{workflow}/runs?branch={branch}&event=workflow_dispatch&created=%3E%3D{}&per_page={PAGE}",
+            "repos/{}/actions/workflows/{workflow}/runs?branch={branch}&event=workflow_dispatch\
+             &created=%3E%3D{}&per_page={PAGE}",
             self.repository,
             stamp(since / 1000)
         );

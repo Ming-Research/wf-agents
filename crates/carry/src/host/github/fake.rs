@@ -2,10 +2,10 @@
 //! in memory the pull requests, the jobs and results each commit's runs by hand are given, the logs of the jobs, the
 //! merges and the closings, and the runners each layer lists. It keeps what it was asked, and each look at the runs of a
 //! workflow, and at the jobs of a run, with whether GitHub would count it against its limit on requests: an answer of
-//! the runs or the jobs counts, one that they are unchanged does not. Like GitHub, it lists the latest hundred runs of a
-//! workflow, says whether they are all there are, and gives the runs made since a time up to a thousand, and one run by
-//! its number. Its runs are made at times on a clock of its own, [`CLOCK_START`] and a second more for each run, which the
-//! tests give the host's calls as the time they began.
+//! the runs or the jobs counts, one that they are unchanged does not. Like GitHub, it lists the latest hundred runs of
+//! a workflow, says whether they are all there are, and gives the runs made since a time up to a thousand, and one run
+//! by its number. Its runs are made at times on a clock of its own, [`CLOCK_START`] and a second more for each run,
+//! which the tests give the host's calls as the time they began.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -128,7 +128,8 @@ struct Dispatched {
     taken: bool,
 }
 
-/// When the run of this number was made, on the clock of the fake: the runs are numbered from 1000 and made a second apart.
+/// When the run of this number was made, on the clock of the fake: the runs are numbered from 1000 and made a second
+/// apart.
 fn created(id: u64) -> u64 {
     CLOCK_START + (id - 1000) * 1000
 }
@@ -139,7 +140,8 @@ pub(crate) const ANOTHER_CALLS: &str = "cancelled by another call";
 /// How many runs a page of a list of runs holds.
 const PAGE: usize = 100;
 
-/// The time of the first run the fake makes, in milliseconds since 1970: 2026-11-30 at noon UTC. A second more for each.
+/// The time of the first run the fake makes, in milliseconds since 1970: 2026-11-30 at noon UTC. A second more for
+/// each.
 pub(crate) const CLOCK_START: u64 = 1_796_040_000_000;
 
 /// What GitHub was asked.

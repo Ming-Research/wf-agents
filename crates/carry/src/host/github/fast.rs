@@ -8,11 +8,11 @@
 //! finds the run it asked for before and waits for it, or reads it where it has ended, and asks for a run again only
 //! where it finds none but runs that were cancelled, which judged nothing.
 //!
-//! The run is looked for in the latest runs of the workflow, which are a hundred and say whether they are all there are;
-//! where it is not among them, and they are not all and do not reach back to the time its call began, in every run made
-//! since then, as GitHub gives them, a thousand at most. Once found it is followed by its number, so that runs made after
-//! it do not hide it. Where those cannot show whether the run was made, the request fails and says so: a run not found is
-//! not a run not made, and none is asked for again.
+//! The run is looked for in the latest runs of the workflow, which are a hundred and say whether they are all there
+//! are; where it is not among them, and they are not all and do not reach back to the time its call began, in every run
+//! made since then, as GitHub gives them, a thousand at most. Once found it is followed by its number, so that runs
+//! made after it do not hide it. Where those cannot show whether the run was made, the request fails and says so: a run
+//! not found is not a run not made, and none is asked for again.
 //!
 //! - fast: runs only the tests and checks a request names, and builds only what they need; every `run_tests` that names
 //!   a test or a check is run by it, and so is what the check before a merge runs again of what failed.
@@ -86,8 +86,8 @@ struct Plan<'a> {
 /// each run has a machine of its own.
 pub(super) const HOSTED: &str = "github";
 
-/// How much earlier than its call began a run of the call is looked for: the clock GitHub stamps a run with and the clock
-/// the work's records stamp the call with differ by seconds, and a wide bound costs only a few runs more read.
+/// How much earlier than its call began a run of the call is looked for: the clock GitHub stamps a run with and the
+/// clock the work's records stamp the call with differ by seconds, and a wide bound costs only a few runs more read.
 const RUN_CLOCK_MARGIN: Duration = Duration::from_secs(60);
 
 /// The fewest runs a workflow's usual time is worked out of: with fewer, the median is one or two runs' time, and the
@@ -1198,8 +1198,8 @@ impl<A: Api> GitHub<A> {
     /// than [`Config::fast_poll`](super::Config::fast_poll), and the wait sleeps until that one is that old, so that the
     /// waits on a workflow look at it together, once each time. The jobs of a run that has started are looked at in the
     /// same way, and so is a run the latest runs no longer hold, by its number ([`GitHub::runs_of`]). Once the run is
-    /// found, it is looked at so only near the time it is expected to end, from half the time the workflow's runs listed
-    /// with it usually take ([`usual`]) after the wait began; before that, every
+    /// found, it is looked at so only near the time it is expected to end, from half the time the workflow's runs
+    /// listed with it usually take ([`usual`]) after the wait began; before that, every
     /// [`Config::slow_poll`](super::Config::slow_poll). A workflow with no usual time is looked at often throughout. A
     /// run asked for before the engine started again is timed from the wait, which began later than the run.
     async fn execute<R: Reader>(
@@ -1500,11 +1500,11 @@ impl<A: Api> GitHub<A> {
     /// latest runs found them that was sent less than `within` ago, or else one sent now; when that look was sent; and
     /// how long the runs it lists usually take ([`usual`]). None where it was told to stop.
     ///
-    /// The runs of the plan's value are found where the latest runs do not hold them, so that a run is found however many
-    /// runs were made after it: the run `following` names, which the wait found before, is read by its number; and where
-    /// a run is not found, and the latest runs are not every run there is nor reach back to the time its call began, the
-    /// runs made since that time are read. Where those cannot show whether the run is there, it is an `Err`: a run that
-    /// is not found is not a run that was not made.
+    /// The runs of the plan's value are found where the latest runs do not hold them, so that a run is found however
+    /// many runs were made after it: the run `following` names, which the wait found before, is read by its number; and
+    /// where a run is not found, and the latest runs are not every run there is nor reach back to the time its call
+    /// began, the runs made since that time are read. Where those cannot show whether the run is there, it is an `Err`:
+    /// a run that is not found is not a run that was not made.
     async fn runs_of(
         &self,
         plan: &Plan<'_>,
@@ -1534,8 +1534,8 @@ impl<A: Api> GitHub<A> {
         if mine.is_empty() && !found.all {
             let Some(began) = stop.began_at() else {
                 return Err(Failed::refused(format!(
-                    "the runs of {} that GitHub lists first are not all of them, and the time the call began is not known, \
-                     so whether the run asked for on it was made cannot be told",
+                    "the runs of {} that GitHub lists first are not all of them, and the time the call began is not \
+                     known, so whether the run asked for on it was made cannot be told",
                     plan.workflow
                 )));
             };
@@ -1550,8 +1550,8 @@ impl<A: Api> GitHub<A> {
                     .collect();
                 if mine.is_empty() && !window.complete {
                     return Err(Failed::refused(format!(
-                        "GitHub lists at most the latest {WINDOW} runs of {} made since a time, and the call began before \
-                         the oldest of them ({}), so whether the run asked for on it was made cannot be told",
+                        "GitHub lists at most the latest {WINDOW} runs of {} made since a time, and the call began \
+                         before the oldest of them ({}), so whether the run asked for on it was made cannot be told",
                         plan.workflow,
                         super::gh::stamp(began.0 / 1000)
                     )));
