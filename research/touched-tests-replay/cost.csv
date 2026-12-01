@@ -1,0 +1,641 @@
+commit,subject,changed,level,tests,seconds
+373ed30c84,Read the nightly workflows of a project on main and report a,55,file,487,41.0
+373ed30c84,Read the nightly workflows of a project on main and report a,55,module,2725,398.8
+373ed30c84,Read the nightly workflows of a project on main and report a,55,unit,3273,575.4
+373ed30c84,Read the nightly workflows of a project on main and report a,55,package,3866,840.2
+373ed30c84,Read the nightly workflows of a project on main and report a,55,deps,4282,969.3
+373ed30c84,Read the nightly workflows of a project on main and report a,55,unit+reads,3434,716.2
+373ed30c84,Read the nightly workflows of a project on main and report a,55,package+reads,3866,840.2
+373ed30c84,Read the nightly workflows of a project on main and report a,55,deps+reads,4282,969.3
+d18430bdbc,"Bound the lines of list and wait, count items by project and",38,file,592,170.9
+d18430bdbc,"Bound the lines of list and wait, count items by project and",38,module,1107,222.0
+d18430bdbc,"Bound the lines of list and wait, count items by project and",38,unit,1548,249.3
+d18430bdbc,"Bound the lines of list and wait, count items by project and",38,package,2122,519.0
+d18430bdbc,"Bound the lines of list and wait, count items by project and",38,deps,3450,799.4
+d18430bdbc,"Bound the lines of list and wait, count items by project and",38,unit+reads,1556,256.9
+d18430bdbc,"Bound the lines of list and wait, count items by project and",38,package+reads,2122,519.0
+d18430bdbc,"Bound the lines of list and wait, count items by project and",38,deps+reads,3450,799.4
+cb1248c054,Look at whether a work merges as its branch or main moves (#,37,file,384,153.1
+cb1248c054,Look at whether a work merges as its branch or main moves (#,37,module,759,282.4
+cb1248c054,Look at whether a work merges as its branch or main moves (#,37,unit,2332,495.2
+cb1248c054,Look at whether a work merges as its branch or main moves (#,37,package,4068,944.1
+cb1248c054,Look at whether a work merges as its branch or main moves (#,37,deps,4282,969.3
+cb1248c054,Look at whether a work merges as its branch or main moves (#,37,unit+reads,3147,732.1
+cb1248c054,Look at whether a work merges as its branch or main moves (#,37,package+reads,4103,944.5
+cb1248c054,Look at whether a work merges as its branch or main moves (#,37,deps+reads,4282,969.3
+e0918e7f34,Read whose turn it is and since when a work has wanted it fr,29,file,166,83.7
+e0918e7f34,Read whose turn it is and since when a work has wanted it fr,29,module,341,111.3
+e0918e7f34,Read whose turn it is and since when a work has wanted it fr,29,unit,1361,249.6
+e0918e7f34,Read whose turn it is and since when a work has wanted it fr,29,package,2031,287.8
+e0918e7f34,Read whose turn it is and since when a work has wanted it fr,29,deps,3786,771.5
+e0918e7f34,Read whose turn it is and since when a work has wanted it fr,29,unit+reads,1361,249.6
+e0918e7f34,Read whose turn it is and since when a work has wanted it fr,29,package+reads,2031,287.8
+e0918e7f34,Read whose turn it is and since when a work has wanted it fr,29,deps+reads,3786,771.5
+1869214dce,"Say under a merge's title what the work wrote, and read only",8,file,92,11.4
+1869214dce,"Say under a merge's title what the work wrote, and read only",8,module,890,110.0
+1869214dce,"Say under a merge's title what the work wrote, and read only",8,unit,1049,129.7
+1869214dce,"Say under a merge's title what the work wrote, and read only",8,package,1202,262.8
+1869214dce,"Say under a merge's title what the work wrote, and read only",8,deps,1441,370.8
+1869214dce,"Say under a merge's title what the work wrote, and read only",8,unit+reads,1049,129.7
+1869214dce,"Say under a merge's title what the work wrote, and read only",8,package+reads,1202,262.8
+1869214dce,"Say under a merge's title what the work wrote, and read only",8,deps+reads,1441,370.8
+b438e3355c,"Make the flaky page and host tests wait for what they need, ",18,file,291,171.1
+b438e3355c,"Make the flaky page and host tests wait for what they need, ",18,module,447,190.4
+b438e3355c,"Make the flaky page and host tests wait for what they need, ",18,unit,1192,282.5
+b438e3355c,"Make the flaky page and host tests wait for what they need, ",18,package,2186,475.3
+b438e3355c,"Make the flaky page and host tests wait for what they need, ",18,deps,2425,583.3
+b438e3355c,"Make the flaky page and host tests wait for what they need, ",18,unit+reads,1662,422.7
+b438e3355c,"Make the flaky page and host tests wait for what they need, ",18,package+reads,2505,501.9
+b438e3355c,"Make the flaky page and host tests wait for what they need, ",18,deps+reads,2744,609.9
+a66afe9b2c,"Pause only the work that refused what happened to it, give a",61,file,465,58.1
+a66afe9b2c,"Pause only the work that refused what happened to it, give a",61,module,2386,557.6
+a66afe9b2c,"Pause only the work that refused what happened to it, give a",61,unit,3174,714.3
+a66afe9b2c,"Pause only the work that refused what happened to it, give a",61,package,3864,840.2
+a66afe9b2c,"Pause only the work that refused what happened to it, give a",61,deps,4280,969.3
+a66afe9b2c,"Pause only the work that refused what happened to it, give a",61,unit+reads,3588,936.7
+a66afe9b2c,"Pause only the work that refused what happened to it, give a",61,package+reads,4255,967.2
+a66afe9b2c,"Pause only the work that refused what happened to it, give a",61,deps+reads,4280,969.3
+0623fb3c92,Read the latest runs of a workflow alone (#595),3,file,43,5.3
+0623fb3c92,Read the latest runs of a workflow alone (#595),3,module,91,11.2
+0623fb3c92,Read the latest runs of a workflow alone (#595),3,unit,1049,129.7
+0623fb3c92,Read the latest runs of a workflow alone (#595),3,package,1202,262.8
+0623fb3c92,Read the latest runs of a workflow alone (#595),3,deps,1441,370.8
+0623fb3c92,Read the latest runs of a workflow alone (#595),3,unit+reads,1049,129.7
+0623fb3c92,Read the latest runs of a workflow alone (#595),3,package+reads,1202,262.8
+0623fb3c92,Read the latest runs of a workflow alone (#595),3,deps+reads,1441,370.8
+104829ad39,Work W616 (#592),2,file,24,3.3
+104829ad39,Work W616 (#592),2,module,24,3.3
+104829ad39,Work W616 (#592),2,unit,24,3.3
+104829ad39,Work W616 (#592),2,package,980,212.4
+104829ad39,Work W616 (#592),2,deps,980,212.4
+104829ad39,Work W616 (#592),2,unit+reads,343,29.9
+104829ad39,Work W616 (#592),2,package+reads,1299,239.1
+104829ad39,Work W616 (#592),2,deps+reads,1299,239.1
+8603af5fa1,Do not list the browser's tests for a name a Rust test ran (,3,file,24,7.2
+8603af5fa1,Do not list the browser's tests for a name a Rust test ran (,3,module,32,9.6
+8603af5fa1,Do not list the browser's tests for a name a Rust test ran (,3,unit,32,9.6
+8603af5fa1,Do not list the browser's tests for a name a Rust test ran (,3,package,1202,262.8
+8603af5fa1,Do not list the browser's tests for a name a Rust test ran (,3,deps,1441,370.8
+8603af5fa1,Do not list the browser's tests for a name a Rust test ran (,3,unit+reads,1202,262.8
+8603af5fa1,Do not list the browser's tests for a name a Rust test ran (,3,package+reads,1202,262.8
+8603af5fa1,Do not list the browser's tests for a name a Rust test ran (,3,deps+reads,1441,370.8
+e375ef959f,Show the architect's remark on a question's card (#589),42,file,364,21.2
+e375ef959f,Show the architect's remark on a question's card (#589),42,module,1836,277.7
+e375ef959f,Show the architect's remark on a question's card (#589),42,unit,3023,405.4
+e375ef959f,Show the architect's remark on a question's card (#589),42,package,3888,856.8
+e375ef959f,Show the architect's remark on a question's card (#589),42,deps,4004,951.0
+e375ef959f,Show the architect's remark on a question's card (#589),42,unit+reads,3184,546.2
+e375ef959f,Show the architect's remark on a question's card (#589),42,package+reads,3888,856.8
+e375ef959f,Show the architect's remark on a question's card (#589),42,deps+reads,4004,951.0
+f5fa2fb875,Merge pull request #590 from Ming-Research/page-principle-wi,3,file,0,0.0
+f5fa2fb875,Merge pull request #590 from Ming-Research/page-principle-wi,3,module,0,0.0
+f5fa2fb875,Merge pull request #590 from Ming-Research/page-principle-wi,3,unit,0,0.0
+f5fa2fb875,Merge pull request #590 from Ming-Research/page-principle-wi,3,package,0,0.0
+f5fa2fb875,Merge pull request #590 from Ming-Research/page-principle-wi,3,deps,0,0.0
+f5fa2fb875,Merge pull request #590 from Ming-Research/page-principle-wi,3,unit+reads,3119,732.0
+f5fa2fb875,Merge pull request #590 from Ming-Research/page-principle-wi,3,package+reads,3119,732.0
+f5fa2fb875,Merge pull request #590 from Ming-Research/page-principle-wi,3,deps+reads,3119,732.0
+dbc9abea70,"Send back a return that names a dialogue's block, or a block",26,file,134,183.2
+dbc9abea70,"Send back a return that names a dialogue's block, or a block",26,module,250,195.8
+dbc9abea70,"Send back a return that names a dialogue's block, or a block",26,unit,1595,343.9
+dbc9abea70,"Send back a return that names a dialogue's block, or a block",26,package,2954,610.8
+dbc9abea70,"Send back a return that names a dialogue's block, or a block",26,deps,3786,771.5
+dbc9abea70,"Send back a return that names a dialogue's block, or a block",26,unit+reads,3270,741.9
+dbc9abea70,"Send back a return that names a dialogue's block, or a block",26,package+reads,3547,745.9
+dbc9abea70,"Send back a return that names a dialogue's block, or a block",26,deps+reads,3786,771.5
+5e1d1dc7a8,Fail the check where a missing or failed value is taken for ,191,file,827,64.7
+5e1d1dc7a8,Fail the check where a missing or failed value is taken for ,191,module,2521,357.0
+5e1d1dc7a8,Fail the check where a missing or failed value is taken for ,191,unit,2848,482.1
+5e1d1dc7a8,Fail the check where a missing or failed value is taken for ,191,package,4803,985.0
+5e1d1dc7a8,Fail the check where a missing or failed value is taken for ,191,deps,4803,985.0
+5e1d1dc7a8,Fail the check where a missing or failed value is taken for ,191,unit+reads,3001,615.2
+5e1d1dc7a8,Fail the check where a missing or failed value is taken for ,191,package+reads,4803,985.0
+5e1d1dc7a8,Fail the check where a missing or failed value is taken for ,191,deps+reads,4803,985.0
+3785890e92,"Refuse or say the unknown, missing and failed values that th",173,file,1624,451.2
+3785890e92,"Refuse or say the unknown, missing and failed values that th",173,module,3359,704.1
+3785890e92,"Refuse or say the unknown, missing and failed values that th",173,unit,4056,917.0
+3785890e92,"Refuse or say the unknown, missing and failed values that th",173,package,4301,966.1
+3785890e92,"Refuse or say the unknown, missing and failed values that th",173,deps,4729,980.0
+3785890e92,"Refuse or say the unknown, missing and failed values that th",173,unit+reads,4056,917.0
+3785890e92,"Refuse or say the unknown, missing and failed values that th",173,package+reads,4301,966.1
+3785890e92,"Refuse or say the unknown, missing and failed values that th",173,deps+reads,4729,980.0
+ebf087ab10,Pause all and the engine's pause at start are one pause of e,134,file,1114,199.0
+ebf087ab10,Pause all and the engine's pause at start are one pause of e,134,module,2388,592.7
+ebf087ab10,Pause all and the engine's pause at start are one pause of e,134,unit,4464,758.4
+ebf087ab10,Pause all and the engine's pause at start are one pause of e,134,package,4664,978.0
+ebf087ab10,Pause all and the engine's pause at start are one pause of e,134,deps,4760,981.0
+ebf087ab10,Pause all and the engine's pause at start are one pause of e,134,unit+reads,4577,973.9
+ebf087ab10,Pause all and the engine's pause at start are one pause of e,134,package+reads,4699,978.5
+ebf087ab10,Pause all and the engine's pause at start are one pause of e,134,deps+reads,4760,981.0
+97bc85a2f3,Merge pull request #584 from Ming-Research/tree-lines-show-t,3,file,0,0.0
+97bc85a2f3,Merge pull request #584 from Ming-Research/tree-lines-show-t,3,module,28,0.1
+97bc85a2f3,Merge pull request #584 from Ming-Research/tree-lines-show-t,3,unit,28,0.1
+97bc85a2f3,Merge pull request #584 from Ming-Research/tree-lines-show-t,3,package,933,207.9
+97bc85a2f3,Merge pull request #584 from Ming-Research/tree-lines-show-t,3,deps,933,207.9
+97bc85a2f3,Merge pull request #584 from Ming-Research/tree-lines-show-t,3,unit+reads,3147,732.1
+97bc85a2f3,Merge pull request #584 from Ming-Research/tree-lines-show-t,3,package+reads,4052,939.9
+97bc85a2f3,Merge pull request #584 from Ming-Research/tree-lines-show-t,3,deps+reads,4052,939.9
+9333b85121,Merge pull request #583 from Ming-Research/cards-read-alike,10,file,183,128.9
+9333b85121,Merge pull request #583 from Ming-Research/cards-read-alike,10,module,702,201.6
+9333b85121,Merge pull request #583 from Ming-Research/cards-read-alike,10,unit,702,201.6
+9333b85121,Merge pull request #583 from Ming-Research/cards-read-alike,10,package,933,207.9
+9333b85121,Merge pull request #583 from Ming-Research/cards-read-alike,10,deps,933,207.9
+9333b85121,Merge pull request #583 from Ming-Research/cards-read-alike,10,unit+reads,1021,228.2
+9333b85121,Merge pull request #583 from Ming-Research/cards-read-alike,10,package+reads,1252,234.5
+9333b85121,Merge pull request #583 from Ming-Research/cards-read-alike,10,deps+reads,1252,234.5
+476d06f19b,Merge pull request #582 from Ming-Research/light-one-speed,2,file,27,0.1
+476d06f19b,Merge pull request #582 from Ming-Research/light-one-speed,2,module,233,183.7
+476d06f19b,Merge pull request #582 from Ming-Research/light-one-speed,2,unit,233,183.7
+476d06f19b,Merge pull request #582 from Ming-Research/light-one-speed,2,package,933,207.9
+476d06f19b,Merge pull request #582 from Ming-Research/light-one-speed,2,deps,933,207.9
+476d06f19b,Merge pull request #582 from Ming-Research/light-one-speed,2,unit+reads,552,210.3
+476d06f19b,Merge pull request #582 from Ming-Research/light-one-speed,2,package+reads,1252,234.5
+476d06f19b,Merge pull request #582 from Ming-Research/light-one-speed,2,deps+reads,1252,234.5
+9e6a24449f,Keep only the decisions that are costly to take back (#580),186,file,1075,156.5
+9e6a24449f,Keep only the decisions that are costly to take back (#580),186,module,2663,440.3
+9e6a24449f,Keep only the decisions that are costly to take back (#580),186,unit,4093,730.4
+9e6a24449f,Keep only the decisions that are costly to take back (#580),186,package,4532,959.1
+9e6a24449f,Keep only the decisions that are costly to take back (#580),186,deps,4718,979.3
+9e6a24449f,Keep only the decisions that are costly to take back (#580),186,unit+reads,4583,973.8
+9e6a24449f,Keep only the decisions that are costly to take back (#580),186,package+reads,4693,977.3
+9e6a24449f,Keep only the decisions that are costly to take back (#580),186,deps+reads,4718,979.3
+dd36749961,Tell a protected change by its lines and let a project say w,28,file,326,33.5
+dd36749961,Tell a protected change by its lines and let a project say w,28,module,676,222.8
+dd36749961,Tell a protected change by its lines and let a project say w,28,unit,1808,462.4
+dd36749961,Tell a protected change by its lines and let a project say w,28,package,2546,506.7
+dd36749961,Tell a protected change by its lines and let a project say w,28,deps,4254,965.0
+dd36749961,Tell a protected change by its lines and let a project say w,28,unit+reads,3432,913.1
+dd36749961,Tell a protected change by its lines and let a project say w,28,package+reads,4075,940.2
+dd36749961,Tell a protected change by its lines and let a project say w,28,deps+reads,4254,965.0
+c690524b56,Merge pull request #579 from Ming-Research/ask-after-the-rev,85,file,638,170.6
+c690524b56,Merge pull request #579 from Ming-Research/ask-after-the-rev,85,module,1769,515.9
+c690524b56,Merge pull request #579 from Ming-Research/ask-after-the-rev,85,unit,3607,719.6
+c690524b56,Merge pull request #579 from Ming-Research/ask-after-the-rev,85,package,4496,958.6
+c690524b56,Merge pull request #579 from Ming-Research/ask-after-the-rev,85,deps,4718,979.3
+c690524b56,Merge pull request #579 from Ming-Research/ask-after-the-rev,85,unit+reads,4127,959.5
+c690524b56,Merge pull request #579 from Ming-Research/ask-after-the-rev,85,package+reads,4657,976.8
+c690524b56,Merge pull request #579 from Ming-Research/ask-after-the-rev,85,deps+reads,4718,979.3
+92166ca384,Say only where two values first differ when a test fails (#5,86,file,552,283.9
+92166ca384,Say only where two values first differ when a test fails (#5,86,module,3819,753.4
+92166ca384,Say only where two values first differ when a test fails (#5,86,unit,3825,773.0
+92166ca384,Say only where two values first differ when a test fails (#5,86,package,3825,773.0
+92166ca384,Say only where two values first differ when a test fails (#5,86,deps,3825,773.0
+92166ca384,Say only where two values first differ when a test fails (#5,86,unit+reads,3825,773.0
+92166ca384,Say only where two values first differ when a test fails (#5,86,package+reads,3825,773.0
+92166ca384,Say only where two values first differ when a test fails (#5,86,deps+reads,3825,773.0
+85c0cef3ba,Pause a work whose round missed its session's cache for no c,12,file,122,24.6
+85c0cef3ba,Pause a work whose round missed its session's cache for no c,12,module,282,28.9
+85c0cef3ba,Pause a work whose round missed its session's cache for no c,12,unit,1985,271.4
+85c0cef3ba,Pause a work whose round missed its session's cache for no c,12,package,2170,470.4
+85c0cef3ba,Pause a work whose round missed its session's cache for no c,12,deps,3298,756.8
+85c0cef3ba,Pause a work whose round missed its session's cache for no c,12,unit+reads,3119,732.0
+85c0cef3ba,Pause a work whose round missed its session's cache for no c,12,package+reads,3119,732.0
+85c0cef3ba,Pause a work whose round missed its session's cache for no c,12,deps+reads,3298,756.8
+0391c9a8bb,"Refuse a resume, a pause, an answer and a person's write tha",19,file,78,164.9
+0391c9a8bb,"Refuse a resume, a pause, an answer and a person's write tha",19,module,244,167.2
+0391c9a8bb,"Refuse a resume, a pause, an answer and a person's write tha",19,unit,431,219.4
+0391c9a8bb,"Refuse a resume, a pause, an answer and a person's write tha",19,package,1301,424.1
+0391c9a8bb,"Refuse a resume, a pause, an answer and a person's write tha",19,deps,3001,738.2
+0391c9a8bb,"Refuse a resume, a pause, an answer and a person's write tha",19,unit+reads,1633,482.2
+0391c9a8bb,"Refuse a resume, a pause, an answer and a person's write tha",19,package+reads,2503,686.9
+0391c9a8bb,"Refuse a resume, a pause, an answer and a person's write tha",19,deps+reads,3001,738.2
+a9af852362,Merge pull request #575 from Ming-Research/light-chosen-edge,6,file,120,122.1
+a9af852362,Merge pull request #575 from Ming-Research/light-chosen-edge,6,module,700,201.6
+a9af852362,Merge pull request #575 from Ming-Research/light-chosen-edge,6,unit,700,201.6
+a9af852362,Merge pull request #575 from Ming-Research/light-chosen-edge,6,package,933,207.9
+a9af852362,Merge pull request #575 from Ming-Research/light-chosen-edge,6,deps,933,207.9
+a9af852362,Merge pull request #575 from Ming-Research/light-chosen-edge,6,unit+reads,1019,228.2
+a9af852362,Merge pull request #575 from Ming-Research/light-chosen-edge,6,package+reads,1252,234.5
+a9af852362,Merge pull request #575 from Ming-Research/light-chosen-edge,6,deps+reads,1252,234.5
+af296d9f04,Merge pull request #573 from Ming-Research/wait-reads-fast,4,file,7,65.5
+af296d9f04,Merge pull request #573 from Ming-Research/wait-reads-fast,4,module,168,69.9
+af296d9f04,Merge pull request #573 from Ming-Research/wait-reads-fast,4,unit,580,171.8
+af296d9f04,Merge pull request #573 from Ming-Research/wait-reads-fast,4,package,580,171.8
+af296d9f04,Merge pull request #573 from Ming-Research/wait-reads-fast,4,deps,2466,586.9
+af296d9f04,Merge pull request #573 from Ming-Research/wait-reads-fast,4,unit+reads,580,171.8
+af296d9f04,Merge pull request #573 from Ming-Research/wait-reads-fast,4,package+reads,580,171.8
+af296d9f04,Merge pull request #573 from Ming-Research/wait-reads-fast,4,deps+reads,2466,586.9
+00cbaad102,Hold a cut answer of GitHub's and a push GitHub fails on its,11,file,87,10.8
+00cbaad102,Hold a cut answer of GitHub's and a push GitHub fails on its,11,module,552,68.2
+00cbaad102,Hold a cut answer of GitHub's and a push GitHub fails on its,11,unit,1049,129.7
+00cbaad102,Hold a cut answer of GitHub's and a push GitHub fails on its,11,package,1202,262.8
+00cbaad102,Hold a cut answer of GitHub's and a push GitHub fails on its,11,deps,1441,370.8
+00cbaad102,Hold a cut answer of GitHub's and a push GitHub fails on its,11,unit+reads,1049,129.7
+00cbaad102,Hold a cut answer of GitHub's and a push GitHub fails on its,11,package+reads,1202,262.8
+00cbaad102,Hold a cut answer of GitHub's and a push GitHub fails on its,11,deps+reads,1441,370.8
+43d2d2a50c,Move a block the cell writes from beside outputs into output,4,file,47,5.8
+43d2d2a50c,Move a block the cell writes from beside outputs into output,4,module,130,16.1
+43d2d2a50c,Move a block the cell writes from beside outputs into output,4,unit,1049,129.7
+43d2d2a50c,Move a block the cell writes from beside outputs into output,4,package,1202,262.8
+43d2d2a50c,Move a block the cell writes from beside outputs into output,4,deps,1441,370.8
+43d2d2a50c,Move a block the cell writes from beside outputs into output,4,unit+reads,1049,129.7
+43d2d2a50c,Move a block the cell writes from beside outputs into output,4,package+reads,1202,262.8
+43d2d2a50c,Move a block the cell writes from beside outputs into output,4,deps+reads,1441,370.8
+38278d9718,Take whether a version holds nothing from the engine in the ,5,file,46,1.1
+38278d9718,Take whether a version holds nothing from the engine in the ,5,module,831,204.5
+38278d9718,Take whether a version holds nothing from the engine in the ,5,unit,831,204.5
+38278d9718,Take whether a version holds nothing from the engine in the ,5,package,933,207.9
+38278d9718,Take whether a version holds nothing from the engine in the ,5,deps,933,207.9
+38278d9718,Take whether a version holds nothing from the engine in the ,5,unit+reads,1150,231.1
+38278d9718,Take whether a version holds nothing from the engine in the ,5,package+reads,1252,234.5
+38278d9718,Take whether a version holds nothing from the engine in the ,5,deps+reads,1252,234.5
+c67723c55b,Light only the blocks that changed in a new section since th,25,file,284,7.8
+c67723c55b,Light only the blocks that changed in a new section since th,25,module,945,209.1
+c67723c55b,Light only the blocks that changed in a new section since th,25,unit,1665,320.9
+c67723c55b,Light only the blocks that changed in a new section since th,25,package,2071,514.3
+c67723c55b,Light only the blocks that changed in a new section since th,25,deps,3399,794.8
+c67723c55b,Light only the blocks that changed in a new section since th,25,unit+reads,1899,345.8
+c67723c55b,Light only the blocks that changed in a new section since th,25,package+reads,2071,514.3
+c67723c55b,Light only the blocks that changed in a new section since th,25,deps+reads,3399,794.8
+aa0d7cd3b7,Keep the main dependency of an item from going round another,13,file,65,71.5
+aa0d7cd3b7,Keep the main dependency of an item from going round another,13,module,604,174.7
+aa0d7cd3b7,Keep the main dependency of an item from going round another,13,unit,819,207.1
+aa0d7cd3b7,Keep the main dependency of an item from going round another,13,package,1099,320.2
+aa0d7cd3b7,Keep the main dependency of an item from going round another,13,deps,2645,611.7
+aa0d7cd3b7,Keep the main dependency of an item from going round another,13,unit+reads,819,207.1
+aa0d7cd3b7,Keep the main dependency of an item from going round another,13,package+reads,1099,320.2
+aa0d7cd3b7,Keep the main dependency of an item from going round another,13,deps+reads,2645,611.7
+b44f2e493a,Run the check's full workflows together (#568),15,file,118,14.6
+b44f2e493a,Run the check's full workflows together (#568),15,module,118,14.6
+b44f2e493a,Run the check's full workflows together (#568),15,unit,1202,262.8
+b44f2e493a,Run the check's full workflows together (#568),15,package,1202,262.8
+b44f2e493a,Run the check's full workflows together (#568),15,deps,3785,771.5
+b44f2e493a,Run the check's full workflows together (#568),15,unit+reads,1202,262.8
+b44f2e493a,Run the check's full workflows together (#568),15,package+reads,1202,262.8
+b44f2e493a,Run the check's full workflows together (#568),15,deps+reads,3785,771.5
+131924075c,Write the owner in the two lines of a decision's form in the,1,file,0,0.0
+131924075c,Write the owner in the two lines of a decision's form in the,1,module,0,0.0
+131924075c,Write the owner in the two lines of a decision's form in the,1,unit,0,0.0
+131924075c,Write the owner in the two lines of a decision's form in the,1,package,0,0.0
+131924075c,Write the owner in the two lines of a decision's form in the,1,deps,0,0.0
+131924075c,Write the owner in the two lines of a decision's form in the,1,unit+reads,3119,732.0
+131924075c,Write the owner in the two lines of a decision's form in the,1,package+reads,3119,732.0
+131924075c,Write the owner in the two lines of a decision's form in the,1,deps+reads,3119,732.0
+0fc96ba8eb,"Cut what a failed test said, and a block's version, as a rou",46,file,339,33.1
+0fc96ba8eb,"Cut what a failed test said, and a block's version, as a rou",46,module,1533,258.2
+0fc96ba8eb,"Cut what a failed test said, and a block's version, as a rou",46,unit,2154,441.7
+0fc96ba8eb,"Cut what a failed test said, and a block's version, as a rou",46,package,2261,562.5
+0fc96ba8eb,"Cut what a failed test said, and a block's version, as a rou",46,deps,3785,771.5
+0fc96ba8eb,"Cut what a failed test said, and a block's version, as a rou",46,unit+reads,3119,732.0
+0fc96ba8eb,"Cut what a failed test said, and a block's version, as a rou",46,package+reads,3119,732.0
+0fc96ba8eb,"Cut what a failed test said, and a block's version, as a rou",46,deps+reads,3785,771.5
+fdfb8a8255,Remove the Goal word and its made-up rule from the item wind,4,file,1,7.5
+fdfb8a8255,Remove the Goal word and its made-up rule from the item wind,4,module,423,194.1
+fdfb8a8255,Remove the Goal word and its made-up rule from the item wind,4,unit,423,194.1
+fdfb8a8255,Remove the Goal word and its made-up rule from the item wind,4,package,911,207.7
+fdfb8a8255,Remove the Goal word and its made-up rule from the item wind,4,deps,911,207.7
+fdfb8a8255,Remove the Goal word and its made-up rule from the item wind,4,unit+reads,742,220.7
+fdfb8a8255,Remove the Goal word and its made-up rule from the item wind,4,package+reads,1230,234.3
+fdfb8a8255,Remove the Goal word and its made-up rule from the item wind,4,deps+reads,1230,234.3
+a8db698957,Keep the three switches of the installation in one table (#5,9,file,69,13.4
+a8db698957,Keep the three switches of the installation in one table (#5,9,module,69,13.4
+a8db698957,Keep the three switches of the installation in one table (#5,9,unit,567,190.1
+a8db698957,Keep the three switches of the installation in one table (#5,9,package,734,194.6
+a8db698957,Keep the three switches of the installation in one table (#5,9,deps,2645,611.7
+a8db698957,Keep the three switches of the installation in one table (#5,9,unit+reads,567,190.1
+a8db698957,Keep the three switches of the installation in one table (#5,9,package+reads,734,194.6
+a8db698957,Keep the three switches of the installation in one table (#5,9,deps+reads,2645,611.7
+d123db4b13,"Drop the table of what the owner read of the observations, w",17,file,149,11.9
+d123db4b13,"Drop the table of what the owner read of the observations, w",17,module,413,30.1
+d123db4b13,"Drop the table of what the owner read of the observations, w",17,unit,792,74.4
+d123db4b13,"Drop the table of what the owner read of the observations, w",17,package,1622,357.6
+d123db4b13,"Drop the table of what the owner read of the observations, w",17,deps,3555,811.9
+d123db4b13,"Drop the table of what the owner read of the observations, w",17,unit+reads,800,82.1
+d123db4b13,"Drop the table of what the owner read of the observations, w",17,package+reads,1622,357.6
+d123db4b13,"Drop the table of what the owner read of the observations, w",17,deps+reads,3555,811.9
+dd9d6d7e76,Merge pull request #561 from Ming-Research/choice-taken-stan,1,file,0,0.0
+dd9d6d7e76,Merge pull request #561 from Ming-Research/choice-taken-stan,1,module,133,170.7
+dd9d6d7e76,Merge pull request #561 from Ming-Research/choice-taken-stan,1,unit,133,170.7
+dd9d6d7e76,Merge pull request #561 from Ming-Research/choice-taken-stan,1,package,910,200.3
+dd9d6d7e76,Merge pull request #561 from Ming-Research/choice-taken-stan,1,deps,910,200.3
+dd9d6d7e76,Merge pull request #561 from Ming-Research/choice-taken-stan,1,unit+reads,452,197.3
+dd9d6d7e76,Merge pull request #561 from Ming-Research/choice-taken-stan,1,package+reads,1229,226.9
+dd9d6d7e76,Merge pull request #561 from Ming-Research/choice-taken-stan,1,deps+reads,1229,226.9
+3c63fec2ea,"Drop the repeated ""and change no files"" from the three revie",4,file,0,0.0
+3c63fec2ea,"Drop the repeated ""and change no files"" from the three revie",4,module,28,0.1
+3c63fec2ea,"Drop the repeated ""and change no files"" from the three revie",4,unit,28,0.1
+3c63fec2ea,"Drop the repeated ""and change no files"" from the three revie",4,package,910,200.3
+3c63fec2ea,"Drop the repeated ""and change no files"" from the three revie",4,deps,910,200.3
+3c63fec2ea,"Drop the repeated ""and change no files"" from the three revie",4,unit+reads,3147,732.1
+3c63fec2ea,"Drop the repeated ""and change no files"" from the three revie",4,package+reads,4029,932.3
+3c63fec2ea,"Drop the repeated ""and change no files"" from the three revie",4,deps+reads,4029,932.3
+ec45b2c8ca,Merge pull request #527 from Ming-Research/children-limit,36,file,290,31.3
+ec45b2c8ca,Merge pull request #527 from Ming-Research/children-limit,36,module,2974,575.2
+ec45b2c8ca,Merge pull request #527 from Ming-Research/children-limit,36,unit,3175,676.0
+ec45b2c8ca,Merge pull request #527 from Ming-Research/children-limit,36,package,3530,809.9
+ec45b2c8ca,Merge pull request #527 from Ming-Research/children-limit,36,deps,3555,811.9
+ec45b2c8ca,Merge pull request #527 from Ming-Research/children-limit,36,unit+reads,3183,683.7
+ec45b2c8ca,Merge pull request #527 from Ming-Research/children-limit,36,package+reads,3530,809.9
+ec45b2c8ca,Merge pull request #527 from Ming-Research/children-limit,36,deps+reads,3555,811.9
+f781d28edb,Merge pull request #529 from Ming-Research/system-sent-back-,10,file,49,2.8
+f781d28edb,Merge pull request #529 from Ming-Research/system-sent-back-,10,module,347,184.0
+f781d28edb,Merge pull request #529 from Ming-Research/system-sent-back-,10,unit,637,201.8
+f781d28edb,Merge pull request #529 from Ming-Research/system-sent-back-,10,package,1229,226.9
+f781d28edb,Merge pull request #529 from Ming-Research/system-sent-back-,10,deps,1468,334.9
+f781d28edb,Merge pull request #529 from Ming-Research/system-sent-back-,10,unit+reads,645,209.5
+f781d28edb,Merge pull request #529 from Ming-Research/system-sent-back-,10,package+reads,1229,226.9
+f781d28edb,Merge pull request #529 from Ming-Research/system-sent-back-,10,deps+reads,1468,334.9
+8920a23cfc,Run codex exec for real and keep the measurements of the Cod,114,file,0,0.0
+8920a23cfc,Run codex exec for real and keep the measurements of the Cod,114,module,0,0.0
+8920a23cfc,Run codex exec for real and keep the measurements of the Cod,114,unit,0,0.0
+8920a23cfc,Run codex exec for real and keep the measurements of the Cod,114,package,0,0.0
+8920a23cfc,Run codex exec for real and keep the measurements of the Cod,114,deps,0,0.0
+8920a23cfc,Run codex exec for real and keep the measurements of the Cod,114,unit+reads,0,0.0
+8920a23cfc,Run codex exec for real and keep the measurements of the Cod,114,package+reads,0,0.0
+8920a23cfc,Run codex exec for real and keep the measurements of the Cod,114,deps+reads,0,0.0
+da3c3e8c32,"Protect db/schema.sql, the store's table definition, so the ",5,file,36,7.2
+da3c3e8c32,"Protect db/schema.sql, the store's table definition, so the ",5,module,36,7.2
+da3c3e8c32,"Protect db/schema.sql, the store's table definition, so the ",5,unit,1324,241.8
+da3c3e8c32,"Protect db/schema.sql, the store's table definition, so the ",5,package,1441,370.8
+da3c3e8c32,"Protect db/schema.sql, the store's table definition, so the ",5,deps,1441,370.8
+da3c3e8c32,"Protect db/schema.sql, the store's table definition, so the ",5,unit+reads,1372,271.1
+da3c3e8c32,"Protect db/schema.sql, the store's table definition, so the ",5,package+reads,1441,370.8
+da3c3e8c32,"Protect db/schema.sql, the store's table definition, so the ",5,deps+reads,1441,370.8
+d3e35bbba8,Give each session the store's tables and columns and read a ,12,file,94,12.5
+d3e35bbba8,Give each session the store's tables and columns and read a ,12,module,1050,130.7
+d3e35bbba8,Give each session the store's tables and columns and read a ,12,unit,1416,251.5
+d3e35bbba8,Give each session the store's tables and columns and read a ,12,package,1464,280.9
+d3e35bbba8,Give each session the store's tables and columns and read a ,12,deps,3298,756.8
+d3e35bbba8,Give each session the store's tables and columns and read a ,12,unit+reads,3119,732.0
+d3e35bbba8,Give each session the store's tables and columns and read a ,12,package+reads,3119,732.0
+d3e35bbba8,Give each session the store's tables and columns and read a ,12,deps+reads,3298,756.8
+8a41217bd1,Give run_tests results as they are: wait for a run's jobs to,27,file,292,36.1
+8a41217bd1,Give run_tests results as they are: wait for a run's jobs to,27,module,1049,129.7
+8a41217bd1,Give run_tests results as they are: wait for a run's jobs to,27,unit,1060,129.8
+8a41217bd1,Give run_tests results as they are: wait for a run's jobs to,27,package,1464,280.9
+8a41217bd1,Give run_tests results as they are: wait for a run's jobs to,27,deps,3298,756.8
+8a41217bd1,Give run_tests results as they are: wait for a run's jobs to,27,unit+reads,3119,732.0
+8a41217bd1,Give run_tests results as they are: wait for a run's jobs to,27,package+reads,3119,732.0
+8a41217bd1,Give run_tests results as they are: wait for a run's jobs to,27,deps+reads,3298,756.8
+fb6c60d4e4,Merge pull request #557 from Ming-Research/look-alike-button,12,file,71,4.4
+fb6c60d4e4,Merge pull request #557 from Ming-Research/look-alike-button,12,module,805,196.8
+fb6c60d4e4,Merge pull request #557 from Ming-Research/look-alike-button,12,unit,805,196.8
+fb6c60d4e4,Merge pull request #557 from Ming-Research/look-alike-button,12,package,910,200.3
+fb6c60d4e4,Merge pull request #557 from Ming-Research/look-alike-button,12,deps,910,200.3
+fb6c60d4e4,Merge pull request #557 from Ming-Research/look-alike-button,12,unit+reads,1124,223.5
+fb6c60d4e4,Merge pull request #557 from Ming-Research/look-alike-button,12,package+reads,1229,226.9
+fb6c60d4e4,Merge pull request #557 from Ming-Research/look-alike-button,12,deps+reads,1229,226.9
+c7be900cbb,"Draw each wait of a work's time bar by its cause, from the w",21,file,143,14.8
+c7be900cbb,"Draw each wait of a work's time bar by its cause, from the w",21,module,1067,215.0
+c7be900cbb,"Draw each wait of a work's time bar by its cause, from the w",21,unit,1495,305.3
+c7be900cbb,"Draw each wait of a work's time bar by its cause, from the w",21,package,1832,399.0
+c7be900cbb,"Draw each wait of a work's time bar by its cause, from the w",21,deps,3934,938.8
+c7be900cbb,"Draw each wait of a work's time bar by its cause, from the w",21,unit+reads,1729,330.2
+c7be900cbb,"Draw each wait of a work's time bar by its cause, from the w",21,package+reads,1832,399.0
+c7be900cbb,"Draw each wait of a work's time bar by its cause, from the w",21,deps+reads,3934,938.8
+7818009d81,Ask each protected change to say which of its words agents a,2,file,0,0.0
+7818009d81,Ask each protected change to say which of its words agents a,2,module,0,0.0
+7818009d81,Ask each protected change to say which of its words agents a,2,unit,0,0.0
+7818009d81,Ask each protected change to say which of its words agents a,2,package,0,0.0
+7818009d81,Ask each protected change to say which of its words agents a,2,deps,0,0.0
+7818009d81,Ask each protected change to say which of its words agents a,2,unit+reads,3119,732.0
+7818009d81,Ask each protected change to say which of its words agents a,2,package+reads,3119,732.0
+7818009d81,Ask each protected change to say which of its words agents a,2,deps+reads,3119,732.0
+6b1edd638d,"Tell each round the rules of what its return holds, from the",27,file,102,13.8
+6b1edd638d,"Tell each round the rules of what its return holds, from the",27,module,276,15.8
+6b1edd638d,"Tell each round the rules of what its return holds, from the",27,unit,886,164.0
+6b1edd638d,"Tell each round the rules of what its return holds, from the",27,package,2273,385.4
+6b1edd638d,"Tell each round the rules of what its return holds, from the",27,deps,4693,971.7
+6b1edd638d,"Tell each round the rules of what its return holds, from the",27,unit+reads,3298,742.0
+6b1edd638d,"Tell each round the rules of what its return holds, from the",27,package+reads,4455,946.2
+6b1edd638d,"Tell each round the rules of what its return holds, from the",27,deps+reads,4693,971.7
+90479d4ee7,"Reach the agents' program through one interface, with Claude",106,file,685,156.7
+90479d4ee7,"Reach the agents' program through one interface, with Claude",106,module,2809,573.6
+90479d4ee7,"Reach the agents' program through one interface, with Claude",106,unit,3940,820.3
+90479d4ee7,"Reach the agents' program through one interface, with Claude",106,package,4204,955.3
+90479d4ee7,"Reach the agents' program through one interface, with Claude",106,deps,4693,971.7
+90479d4ee7,"Reach the agents' program through one interface, with Claude",106,unit+reads,4102,951.9
+90479d4ee7,"Reach the agents' program through one interface, with Claude",106,package+reads,4204,955.3
+90479d4ee7,"Reach the agents' program through one interface, with Claude",106,deps+reads,4693,971.7
+371e0286ec,Merge pull request #552 from Ming-Research/answer-in-the-car,13,file,147,124.8
+371e0286ec,Merge pull request #552 from Ming-Research/answer-in-the-car,13,module,720,194.2
+371e0286ec,Merge pull request #552 from Ming-Research/answer-in-the-car,13,unit,720,194.2
+371e0286ec,Merge pull request #552 from Ming-Research/answer-in-the-car,13,package,908,200.2
+371e0286ec,Merge pull request #552 from Ming-Research/answer-in-the-car,13,deps,908,200.2
+371e0286ec,Merge pull request #552 from Ming-Research/answer-in-the-car,13,unit+reads,1039,220.9
+371e0286ec,Merge pull request #552 from Ming-Research/answer-in-the-car,13,package+reads,1227,226.9
+371e0286ec,Merge pull request #552 from Ming-Research/answer-in-the-car,13,deps+reads,1227,226.9
+85e0507e65,Merge pull request #550 from Ming-Research/unread-on-the-map,3,file,0,0.0
+85e0507e65,Merge pull request #550 from Ming-Research/unread-on-the-map,3,module,657,194.1
+85e0507e65,Merge pull request #550 from Ming-Research/unread-on-the-map,3,unit,657,194.1
+85e0507e65,Merge pull request #550 from Ming-Research/unread-on-the-map,3,package,908,200.2
+85e0507e65,Merge pull request #550 from Ming-Research/unread-on-the-map,3,deps,908,200.2
+85e0507e65,Merge pull request #550 from Ming-Research/unread-on-the-map,3,unit+reads,976,220.7
+85e0507e65,Merge pull request #550 from Ming-Research/unread-on-the-map,3,package+reads,1227,226.9
+85e0507e65,Merge pull request #550 from Ming-Research/unread-on-the-map,3,deps+reads,1227,226.9
+8ba777cf52,"Make the Flow view's line, legend and group titles the same ",17,file,118,11.2
+8ba777cf52,"Make the Flow view's line, legend and group titles the same ",17,module,669,194.1
+8ba777cf52,"Make the Flow view's line, legend and group titles the same ",17,unit,669,194.1
+8ba777cf52,"Make the Flow view's line, legend and group titles the same ",17,package,908,200.2
+8ba777cf52,"Make the Flow view's line, legend and group titles the same ",17,deps,908,200.2
+8ba777cf52,"Make the Flow view's line, legend and group titles the same ",17,unit+reads,988,220.8
+8ba777cf52,"Make the Flow view's line, legend and group titles the same ",17,package+reads,1227,226.9
+8ba777cf52,"Make the Flow view's line, legend and group titles the same ",17,deps+reads,1227,226.9
+276bc4cdb6,List every flow the engine runs on the Flow page and open ea,32,file,194,18.0
+276bc4cdb6,List every flow the engine runs on the Flow page and open ea,32,module,1317,226.2
+276bc4cdb6,List every flow the engine runs on the Flow page and open ea,32,unit,1354,234.4
+276bc4cdb6,List every flow the engine runs on the Flow page and open ea,32,package,1464,332.7
+276bc4cdb6,List every flow the engine runs on the Flow page and open ea,32,deps,1464,332.7
+276bc4cdb6,List every flow the engine runs on the Flow page and open ea,32,unit+reads,1362,242.1
+276bc4cdb6,List every flow the engine runs on the Flow page and open ea,32,package+reads,1464,332.7
+276bc4cdb6,List every flow the engine runs on the Flow page and open ea,32,deps+reads,1464,332.7
+0001541e5d,"Do not carry a dealt-with name a return was sent back for, a",5,file,21,0.3
+0001541e5d,"Do not carry a dealt-with name a return was sent back for, a",5,module,21,0.3
+0001541e5d,"Do not carry a dealt-with name a return was sent back for, a",5,unit,145,1.8
+0001541e5d,"Do not carry a dealt-with name a return was sent back for, a",5,package,428,13.9
+0001541e5d,"Do not carry a dealt-with name a return was sent back for, a",5,deps,3750,771.0
+0001541e5d,"Do not carry a dealt-with name a return was sent back for, a",5,unit+reads,3229,733.3
+0001541e5d,"Do not carry a dealt-with name a return was sent back for, a",5,package+reads,3512,745.4
+0001541e5d,"Do not carry a dealt-with name a return was sent back for, a",5,deps+reads,3750,771.0
+8159f9fe3b,Set aside the files git does not track that stand in the way,16,file,225,19.8
+8159f9fe3b,Set aside the files git does not track that stand in the way,16,module,314,28.6
+8159f9fe3b,Set aside the files git does not track that stand in the way,16,unit,1365,148.7
+8159f9fe3b,Set aside the files git does not track that stand in the way,16,package,1555,373.0
+8159f9fe3b,Set aside the files git does not track that stand in the way,16,deps,3263,756.3
+8159f9fe3b,Set aside the files git does not track that stand in the way,16,unit+reads,3084,731.6
+8159f9fe3b,Set aside the files git does not track that stand in the way,16,package+reads,3084,731.6
+8159f9fe3b,Set aside the files git does not track that stand in the way,16,deps+reads,3263,756.3
+242ee476cf,Have the engine update the lock files for an agent that asks,20,file,229,26.6
+242ee476cf,Have the engine update the lock files for an agent that asks,20,module,1112,134.9
+242ee476cf,Have the engine update the lock files for an agent that asks,20,unit,1416,251.5
+242ee476cf,Have the engine update the lock files for an agent that asks,20,package,1464,280.9
+242ee476cf,Have the engine update the lock files for an agent that asks,20,deps,3263,756.3
+242ee476cf,Have the engine update the lock files for an agent that asks,20,unit+reads,3084,731.6
+242ee476cf,Have the engine update the lock files for an agent that asks,20,package+reads,3084,731.6
+242ee476cf,Have the engine update the lock files for an agent that asks,20,deps+reads,3263,756.3
+e77ff164cd,Merge pull request #543 from Ming-Research/drop-the-new-stri,7,file,100,21.7
+e77ff164cd,Merge pull request #543 from Ming-Research/drop-the-new-stri,7,module,748,192.2
+e77ff164cd,Merge pull request #543 from Ming-Research/drop-the-new-stri,7,unit,748,192.2
+e77ff164cd,Merge pull request #543 from Ming-Research/drop-the-new-stri,7,package,899,195.7
+e77ff164cd,Merge pull request #543 from Ming-Research/drop-the-new-stri,7,deps,899,195.7
+e77ff164cd,Merge pull request #543 from Ming-Research/drop-the-new-stri,7,unit+reads,1067,218.8
+e77ff164cd,Merge pull request #543 from Ming-Research/drop-the-new-stri,7,package+reads,1218,222.3
+e77ff164cd,Merge pull request #543 from Ming-Research/drop-the-new-stri,7,deps+reads,1218,222.3
+36c495b23a,Merge pull request #542 from Ming-Research/send-keys-in-the-,6,file,69,2.7
+36c495b23a,Merge pull request #542 from Ming-Research/send-keys-in-the-,6,module,750,192.2
+36c495b23a,Merge pull request #542 from Ming-Research/send-keys-in-the-,6,unit,750,192.2
+36c495b23a,Merge pull request #542 from Ming-Research/send-keys-in-the-,6,package,899,195.7
+36c495b23a,Merge pull request #542 from Ming-Research/send-keys-in-the-,6,deps,899,195.7
+36c495b23a,Merge pull request #542 from Ming-Research/send-keys-in-the-,6,unit+reads,1069,218.8
+36c495b23a,Merge pull request #542 from Ming-Research/send-keys-in-the-,6,package+reads,1218,222.3
+36c495b23a,Merge pull request #542 from Ming-Research/send-keys-in-the-,6,deps+reads,1218,222.3
+679795604b,Merge pull request #541 from Ming-Research/read-clears-the-c,4,file,42,0.0
+679795604b,Merge pull request #541 from Ming-Research/read-clears-the-c,4,module,400,182.1
+679795604b,Merge pull request #541 from Ming-Research/read-clears-the-c,4,unit,400,182.1
+679795604b,Merge pull request #541 from Ming-Research/read-clears-the-c,4,package,899,195.7
+679795604b,Merge pull request #541 from Ming-Research/read-clears-the-c,4,deps,899,195.7
+679795604b,Merge pull request #541 from Ming-Research/read-clears-the-c,4,unit+reads,719,208.7
+679795604b,Merge pull request #541 from Ming-Research/read-clears-the-c,4,package+reads,1218,222.3
+679795604b,Merge pull request #541 from Ming-Research/read-clears-the-c,4,deps+reads,1218,222.3
+343ecc5688,Merge pull request #540 from Ming-Research/send-on-command-e,5,file,147,124.8
+343ecc5688,Merge pull request #540 from Ming-Research/send-on-command-e,5,module,748,192.2
+343ecc5688,Merge pull request #540 from Ming-Research/send-on-command-e,5,unit,748,192.2
+343ecc5688,Merge pull request #540 from Ming-Research/send-on-command-e,5,package,899,195.7
+343ecc5688,Merge pull request #540 from Ming-Research/send-on-command-e,5,deps,899,195.7
+343ecc5688,Merge pull request #540 from Ming-Research/send-on-command-e,5,unit+reads,1067,218.8
+343ecc5688,Merge pull request #540 from Ming-Research/send-on-command-e,5,package+reads,1218,222.3
+343ecc5688,Merge pull request #540 from Ming-Research/send-on-command-e,5,deps+reads,1218,222.3
+852984732c,Merge pull request #539 from Ming-Research/talk-in-the-windo,28,file,317,140.0
+852984732c,Merge pull request #539 from Ming-Research/talk-in-the-windo,28,module,797,192.3
+852984732c,Merge pull request #539 from Ming-Research/talk-in-the-windo,28,unit,797,192.3
+852984732c,Merge pull request #539 from Ming-Research/talk-in-the-windo,28,package,899,195.7
+852984732c,Merge pull request #539 from Ming-Research/talk-in-the-windo,28,deps,899,195.7
+852984732c,Merge pull request #539 from Ming-Research/talk-in-the-windo,28,unit+reads,1116,218.9
+852984732c,Merge pull request #539 from Ming-Research/talk-in-the-windo,28,package+reads,1218,222.3
+852984732c,Merge pull request #539 from Ming-Research/talk-in-the-windo,28,deps+reads,1218,222.3
+41fee63b79,Merge pull request #535 from Ming-Research/follow-on-the-pag,51,file,560,162.4
+41fee63b79,Merge pull request #535 from Ming-Research/follow-on-the-pag,51,module,966,200.2
+41fee63b79,Merge pull request #535 from Ming-Research/follow-on-the-pag,51,unit,1547,223.7
+41fee63b79,Merge pull request #535 from Ming-Research/follow-on-the-pag,51,package,2146,378.5
+41fee63b79,Merge pull request #535 from Ming-Research/follow-on-the-pag,51,deps,4645,966.6
+41fee63b79,Merge pull request #535 from Ming-Research/follow-on-the-pag,51,unit+reads,1555,231.4
+41fee63b79,Merge pull request #535 from Ming-Research/follow-on-the-pag,51,package+reads,2146,378.5
+41fee63b79,Merge pull request #535 from Ming-Research/follow-on-the-pag,51,deps+reads,4645,966.6
+9665279343,Merge pull request #536 from Ming-Research/talk-in-the-item,36,file,189,11.1
+9665279343,Merge pull request #536 from Ming-Research/talk-in-the-item,36,module,1324,211.3
+9665279343,Merge pull request #536 from Ming-Research/talk-in-the-item,36,unit,2343,372.1
+9665279343,Merge pull request #536 from Ming-Research/talk-in-the-item,36,package,3029,591.1
+9665279343,Merge pull request #536 from Ming-Research/talk-in-the-item,36,deps,4645,966.6
+9665279343,Merge pull request #536 from Ming-Research/talk-in-the-item,36,unit+reads,2343,372.1
+9665279343,Merge pull request #536 from Ming-Research/talk-in-the-item,36,package+reads,3029,591.1
+9665279343,Merge pull request #536 from Ming-Research/talk-in-the-item,36,deps+reads,4645,966.6
+e96ae2a03f,End an item as merged by a pull request outside the engine (,56,file,449,52.1
+e96ae2a03f,End an item as merged by a pull request outside the engine (,56,module,1669,254.0
+e96ae2a03f,End an item as merged by a pull request outside the engine (,56,unit,3816,586.8
+e96ae2a03f,End an item as merged by a pull request outside the engine (,56,package,4529,872.4
+e96ae2a03f,End an item as merged by a pull request outside the engine (,56,deps,4645,966.6
+e96ae2a03f,End an item as merged by a pull request outside the engine (,56,unit+reads,3977,727.6
+e96ae2a03f,End an item as merged by a pull request outside the engine (,56,package+reads,4529,872.4
+e96ae2a03f,End an item as merged by a pull request outside the engine (,56,deps+reads,4645,966.6
+8e079fc088,"Give the line of a pause that is over its reason, and the wh",6,file,99,9.3
+8e079fc088,"Give the line of a pause that is over its reason, and the wh",6,module,99,9.3
+8e079fc088,"Give the line of a pause that is over its reason, and the wh",6,unit,947,141.2
+8e079fc088,"Give the line of a pause that is over its reason, and the wh",6,package,1138,306.5
+8e079fc088,"Give the line of a pause that is over its reason, and the wh",6,deps,2466,586.9
+8e079fc088,"Give the line of a pause that is over its reason, and the wh",6,unit+reads,947,141.2
+8e079fc088,"Give the line of a pause that is over its reason, and the wh",6,package+reads,1138,306.5
+8e079fc088,"Give the line of a pause that is over its reason, and the wh",6,deps+reads,2466,586.9
+22b36e6c38,"Keep the items the owner follows and what is new in them, cl",76,file,614,252.3
+22b36e6c38,"Keep the items the owner follows and what is new in them, cl",76,module,2240,524.3
+22b36e6c38,"Keep the items the owner follows and what is new in them, cl",76,unit,2775,562.2
+22b36e6c38,"Keep the items the owner follows and what is new in them, cl",76,package,4231,853.9
+22b36e6c38,"Keep the items the owner follows and what is new in them, cl",76,deps,4645,966.6
+22b36e6c38,"Keep the items the owner follows and what is new in them, cl",76,unit+reads,2783,569.8
+22b36e6c38,"Keep the items the owner follows and what is new in them, cl",76,package+reads,4231,853.9
+22b36e6c38,"Keep the items the owner follows and what is new in them, cl",76,deps+reads,4645,966.6
+259bec390d,Keep the talk between the owner and the architect in each it,31,file,189,15.8
+259bec390d,Keep the talk between the owner and the architect in each it,31,module,711,64.7
+259bec390d,Keep the talk between the owner and the architect in each it,31,unit,1746,199.3
+259bec390d,Keep the talk between the owner and the architect in each it,31,package,1914,420.1
+259bec390d,Keep the talk between the owner and the architect in each it,31,deps,2645,611.7
+259bec390d,Keep the talk between the owner and the architect in each it,31,unit+reads,1746,199.3
+259bec390d,Keep the talk between the owner and the architect in each it,31,package+reads,1914,420.1
+259bec390d,Keep the talk between the owner and the architect in each it,31,deps+reads,2645,611.7
+f58aed7a6f,Merge pull request #532 from Ming-Research/background-rules,1,file,0,0.0
+f58aed7a6f,Merge pull request #532 from Ming-Research/background-rules,1,module,0,0.0
+f58aed7a6f,Merge pull request #532 from Ming-Research/background-rules,1,unit,0,0.0
+f58aed7a6f,Merge pull request #532 from Ming-Research/background-rules,1,package,0,0.0
+f58aed7a6f,Merge pull request #532 from Ming-Research/background-rules,1,deps,0,0.0
+f58aed7a6f,Merge pull request #532 from Ming-Research/background-rules,1,unit+reads,0,0.0
+f58aed7a6f,Merge pull request #532 from Ming-Research/background-rules,1,package+reads,0,0.0
+f58aed7a6f,Merge pull request #532 from Ming-Research/background-rules,1,deps+reads,0,0.0
+461df7af85,Merge pull request #531 from Ming-Research/console-colours,30,file,278,135.8
+461df7af85,Merge pull request #531 from Ming-Research/console-colours,30,module,756,192.7
+461df7af85,Merge pull request #531 from Ming-Research/console-colours,30,unit,756,192.7
+461df7af85,Merge pull request #531 from Ming-Research/console-colours,30,package,895,195.6
+461df7af85,Merge pull request #531 from Ming-Research/console-colours,30,deps,895,195.6
+461df7af85,Merge pull request #531 from Ming-Research/console-colours,30,unit+reads,1075,219.3
+461df7af85,Merge pull request #531 from Ming-Research/console-colours,30,package+reads,1214,222.2
+461df7af85,Merge pull request #531 from Ming-Research/console-colours,30,deps+reads,1214,222.2
+66488f338f,Merge pull request #530 from Ming-Research/console-tuning,13,file,145,125.8
+66488f338f,Merge pull request #530 from Ming-Research/console-tuning,13,module,506,190.3
+66488f338f,Merge pull request #530 from Ming-Research/console-tuning,13,unit,506,190.3
+66488f338f,Merge pull request #530 from Ming-Research/console-tuning,13,package,895,195.6
+66488f338f,Merge pull request #530 from Ming-Research/console-tuning,13,deps,895,195.6
+66488f338f,Merge pull request #530 from Ming-Research/console-tuning,13,unit+reads,825,216.9
+66488f338f,Merge pull request #530 from Ming-Research/console-tuning,13,package+reads,1214,222.2
+66488f338f,Merge pull request #530 from Ming-Research/console-tuning,13,deps+reads,1214,222.2
+d3796e906f,Merge pull request #528 from Ming-Research/console-fold-rece,4,file,78,122.0
+d3796e906f,Merge pull request #528 from Ming-Research/console-fold-rece,4,module,229,171.7
+d3796e906f,Merge pull request #528 from Ming-Research/console-fold-rece,4,unit,229,171.7
+d3796e906f,Merge pull request #528 from Ming-Research/console-fold-rece,4,package,895,195.6
+d3796e906f,Merge pull request #528 from Ming-Research/console-fold-rece,4,deps,895,195.6
+d3796e906f,Merge pull request #528 from Ming-Research/console-fold-rece,4,unit+reads,548,198.3
+d3796e906f,Merge pull request #528 from Ming-Research/console-fold-rece,4,package+reads,1214,222.2
+d3796e906f,Merge pull request #528 from Ming-Research/console-fold-rece,4,deps+reads,1214,222.2
+1abcf87961,Merge pull request #525 from Ming-Research/console-fold-keys,11,file,151,127.8
+1abcf87961,Merge pull request #525 from Ming-Research/console-fold-keys,11,module,674,192.3
+1abcf87961,Merge pull request #525 from Ming-Research/console-fold-keys,11,unit,674,192.3
+1abcf87961,Merge pull request #525 from Ming-Research/console-fold-keys,11,package,895,195.6
+1abcf87961,Merge pull request #525 from Ming-Research/console-fold-keys,11,deps,895,195.6
+1abcf87961,Merge pull request #525 from Ming-Research/console-fold-keys,11,unit+reads,993,218.9
+1abcf87961,Merge pull request #525 from Ming-Research/console-fold-keys,11,package+reads,1214,222.2
+1abcf87961,Merge pull request #525 from Ming-Research/console-fold-keys,11,deps+reads,1214,222.2
+e8cab26f62,"Have only the plan's writers change the acceptance, and take",9,file,37,107.2
+e8cab26f62,"Have only the plan's writers change the acceptance, and take",9,module,37,107.2
+e8cab26f62,"Have only the plan's writers change the acceptance, and take",9,unit,69,128.6
+e8cab26f62,"Have only the plan's writers change the acceptance, and take",9,package,1513,340.3
+e8cab26f62,"Have only the plan's writers change the acceptance, and take",9,deps,4158,952.0
+e8cab26f62,"Have only the plan's writers change the acceptance, and take",9,unit+reads,3112,731.6
+e8cab26f62,"Have only the plan's writers change the acceptance, and take",9,package+reads,3979,927.2
+e8cab26f62,"Have only the plan's writers change the acceptance, and take",9,deps+reads,4158,952.0
+657f43ace2,"Count what the works waited for, what CI took and the slots ",54,file,431,47.0
+657f43ace2,"Count what the works waited for, what CI took and the slots ",54,module,1321,275.5
+657f43ace2,"Count what the works waited for, what CI took and the slots ",54,unit,2886,558.8
+657f43ace2,"Count what the works waited for, what CI took and the slots ",54,package,3538,805.6
+657f43ace2,"Count what the works waited for, what CI took and the slots ",54,deps,3919,934.2
+657f43ace2,"Count what the works waited for, what CI took and the slots ",54,unit+reads,3047,699.6
+657f43ace2,"Count what the works waited for, what CI took and the slots ",54,package+reads,3538,805.6
+657f43ace2,"Count what the works waited for, what CI took and the slots ",54,deps+reads,3919,934.2
+d6af233bda,"Send the token for the GitHub App as Bearer, by curl from st",8,file,6,0.7
+d6af233bda,"Send the token for the GitHub App as Bearer, by curl from st",8,module,277,34.2
+d6af233bda,"Send the token for the GitHub App as Bearer, by curl from st",8,unit,1049,129.7
+d6af233bda,"Send the token for the GitHub App as Bearer, by curl from st",8,package,1202,262.8
+d6af233bda,"Send the token for the GitHub App as Bearer, by curl from st",8,deps,1441,370.8
+d6af233bda,"Send the token for the GitHub App as Bearer, by curl from st",8,unit+reads,1202,262.8
+d6af233bda,"Send the token for the GitHub App as Bearer, by curl from st",8,package+reads,1202,262.8
+d6af233bda,"Send the token for the GitHub App as Bearer, by curl from st",8,deps+reads,1441,370.8
+a81048fb05,Merge pull request #521 from Ming-Research/main-dependency,36,file,369,17.5
+a81048fb05,Merge pull request #521 from Ming-Research/main-dependency,36,module,1372,234.4
+a81048fb05,Merge pull request #521 from Ming-Research/main-dependency,36,unit,2127,442.8
+a81048fb05,Merge pull request #521 from Ming-Research/main-dependency,36,package,2305,542.4
+a81048fb05,Merge pull request #521 from Ming-Research/main-dependency,36,deps,3532,807.3
+a81048fb05,Merge pull request #521 from Ming-Research/main-dependency,36,unit+reads,2135,450.4
+a81048fb05,Merge pull request #521 from Ming-Research/main-dependency,36,package+reads,2305,542.4
+a81048fb05,Merge pull request #521 from Ming-Research/main-dependency,36,deps+reads,3532,807.3
+c637f83c05,Look at a run often only near the time its workflow's runs u,8,file,69,8.5
+c637f83c05,Look at a run often only near the time its workflow's runs u,8,module,454,56.1
+c637f83c05,Look at a run often only near the time its workflow's runs u,8,unit,1049,129.7
+c637f83c05,Look at a run often only near the time its workflow's runs u,8,package,1202,262.8
+c637f83c05,Look at a run often only near the time its workflow's runs u,8,deps,1441,370.8
+c637f83c05,Look at a run often only near the time its workflow's runs u,8,unit+reads,1049,129.7
+c637f83c05,Look at a run often only near the time its workflow's runs u,8,package+reads,1202,262.8
+c637f83c05,Look at a run often only near the time its workflow's runs u,8,deps+reads,1441,370.8
+414e0b65e5,"Act on GitHub as the engine's own GitHub App, not with the o",18,file,149,16.5
+414e0b65e5,"Act on GitHub as the engine's own GitHub App, not with the o",18,module,1351,246.1
+414e0b65e5,"Act on GitHub as the engine's own GitHub App, not with the o",18,unit,1559,283.3
+414e0b65e5,"Act on GitHub as the engine's own GitHub App, not with the o",18,package,2328,566.4
+414e0b65e5,"Act on GitHub as the engine's own GitHub App, not with the o",18,deps,2328,566.4
+414e0b65e5,"Act on GitHub as the engine's own GitHub App, not with the o",18,unit+reads,1878,309.9
+414e0b65e5,"Act on GitHub as the engine's own GitHub App, not with the o",18,package+reads,2647,593.0
+414e0b65e5,"Act on GitHub as the engine's own GitHub App, not with the o",18,deps+reads,2647,593.0
