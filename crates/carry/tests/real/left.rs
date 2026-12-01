@@ -49,8 +49,9 @@ async fn a_round_left_running_by_an_engine_that_stopped_is_stopped_before_it_run
 /// the flows word it (`message.toml`, the part `task`, `held`).
 const TASK_HELD: &str = "As given before in this session";
 
-/// Once the engine has waited the first wait before a round that failed in passing is tried again, ten seconds, the
-/// run's next round is given: what the run's first round was told, and what its second is.
+/// Once the engine has waited the first wait before a round that failed in passing is tried again, ten seconds of the
+/// clock the test passes at once, the run's next round is given: what the run's first round was told, and what its
+/// second is.
 async fn told_next(real: &mut Real, work: store::WorkNumber, run: decide::RunId) -> (String, String) {
     let calls = real.calls().len();
     real.until(|real| real.calls().len() > calls).await;
@@ -67,16 +68,15 @@ async fn told_next(real: &mut Real, work: store::WorkNumber, run: decide::RunId)
 // in its session: given again, the round reads what came of that try from its kept stream, a crash, and is not told
 // it again; the run's next round is told only what its session lacks, its task as held, never the whole message. The
 // first engine takes what the try's start says, its fill among it, as an engine does before its program can read its
-// message. About eleven seconds alone, ten of them the engine's wait before a round that failed in passing is tried
-// again, which the harness's clock cannot shorten; no other test holds a round its engine did not see end, nor the
-// round after it.
+// message. The engine's wait before a round that failed in passing is tried again passes at once, by the clock of the
+// test; no other test holds a round its engine did not see end, nor the round after it.
 #[tokio::test]
 async fn a_round_whose_program_took_its_message_in_before_its_engine_ended_fails_in_passing_and_is_not_told_it_again() {
     let fake = Fake {
         plan_sleeps_once_begun: 30,
         ..Fake::default()
     };
-    let mut real = Real::trial(fake);
+    let mut real = Real::open_with_waits_passed(On::Trial, fake, None, "true");
     let work = real.add().await;
     real.act(work, Act::Resume);
     real.until(|real| !real.work(work).filled.is_empty()).await;
@@ -205,8 +205,8 @@ async fn a_return_printed_before_its_engine_ended_is_taken_though_its_item_s_lev
 
 // A round whose program took its message in before its engine ended, and whose engine ended before it recorded what
 // the try filled into the session, has that told from what the try kept beside its message: the session is known to
-// hold the message, and the run's next round is told only what it lacks. About eleven seconds alone, ten of them the
-// engine's wait before a round that failed in passing is tried again; the test that holds such a round with its fill
+// hold the message, and the run's next round is told only what it lacks. The engine's wait before a round that failed
+// in passing is tried again passes at once, by the clock of the test; the test that holds such a round with its fill
 // recorded cannot tell a fill kept from one recorded.
 #[tokio::test]
 async fn a_left_try_whose_fill_its_engine_did_not_record_has_it_told_from_what_the_try_kept() {
@@ -214,7 +214,7 @@ async fn a_left_try_whose_fill_its_engine_did_not_record_has_it_told_from_what_t
         plan_sleeps_once_begun: 30,
         ..Fake::default()
     };
-    let mut real = Real::trial(fake);
+    let mut real = Real::open_with_waits_passed(On::Trial, fake, None, "true");
     let work = real.add().await;
     real.act(work, Act::Resume);
     // The first engine takes nothing more: what the try's start tells it is never recorded.
@@ -327,15 +327,15 @@ async fn words_the_hook_gave_a_try_whose_round_is_stopped_after_its_engine_ended
 // Pinned as it stands: a return the program wrote, which the command line took, before its engine ended and before the
 // program printed its result, is not taken, the stream holding no result. The round fails in passing, and the run's
 // next round is told only what its session lacks, its task as held; nothing tells the agent that its return was not
-// taken. About eleven seconds alone, ten of them the engine's wait before a round that failed in passing is tried
-// again; no other test holds a return written with no result.
+// taken. The engine's wait before a round that failed in passing is tried again passes at once, by the clock of the
+// test; no other test holds a return written with no result.
 #[tokio::test]
 async fn a_return_written_before_its_engine_ended_with_no_result_is_not_taken_and_the_next_round_told_what_it_lacks() {
     let fake = Fake {
         plan_sleeps_once_it_wrote_its_return: 30,
         ..Fake::default()
     };
-    let mut real = Real::trial(fake);
+    let mut real = Real::open_with_waits_passed(On::Trial, fake, None, "true");
     let work = real.add().await;
     real.act(work, Act::Resume);
     real.until(|real| !real.work(work).filled.is_empty()).await;

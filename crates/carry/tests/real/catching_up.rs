@@ -76,7 +76,7 @@ const PASSES_MOVING_MAIN_ONCE: &str = "test -f ../moved || { touch ../moved; \
 // watch of main writes main's new head, the check runs again on it, and the merge, tried again, merges.
 #[tokio::test]
 async fn a_merge_refused_for_a_main_that_moved_is_checked_again_on_its_new_head_and_merges_unpaused() {
-    let mut real = Real::open(On::Acts, Fake::default(), None, PASSES_MOVING_MAIN_ONCE);
+    let mut real = Real::open_with_waits_passed(On::Acts, Fake::default(), None, PASSES_MOVING_MAIN_ONCE);
     let work = real.add().await;
     real.act(work, Act::Resume);
     real.until(|real| real.failures == 1).await;

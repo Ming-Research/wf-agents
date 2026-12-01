@@ -1,6 +1,8 @@
 //! The clock the loop reads, the one thing of the process that reads one (principle `outside-behind-interfaces`).
 
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::future::Future;
+use std::pin::Pin;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use work::Time;
 
@@ -8,6 +10,12 @@ use work::Time;
 pub trait Clock: Send + Sync {
     /// The time now, or why it cannot be read.
     fn now(&self) -> Result<Time, String>;
+
+    /// Waits this long by this clock: the runtime's own timer, which a clock a test moves may pass at once, moving what
+    /// it reads on by the time it did not wait, so that what the loop waits for, and then reads, agrees.
+    fn sleep(&self, after: Duration) -> Pin<Box<dyn Future<Output = ()> + Send>> {
+        Box::pin(tokio::time::sleep(after))
+    }
 }
 
 /// The system's clock.

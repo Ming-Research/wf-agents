@@ -52,7 +52,9 @@ use decide::{CallId, Decision, Pauser, RunId, Who};
 use driver::{FirstWrite, NewItem};
 use engine::Event;
 use flow::{Compiled, Has};
-use service::{Act, CallReply, Inbox, Message, Round, RoundReply, Rounds, Service, SystemClock, ToolCall, Tools};
+use service::{
+    Act, CallReply, Clock, Inbox, Message, Round, RoundReply, Rounds, Service, SystemClock, ToolCall, Tools,
+};
 use store::{ItemNumber, Store, WorkNumber};
 use tokio::sync::oneshot;
 use work::Work;
@@ -431,6 +433,29 @@ pub struct Real {
     pub tokens: Arc<service::KeptTokens>,
     /// The agents' programs the carriers are made with, as the engine's binary registers its own.
     pub programs: carry::Registry,
+    /// The clock the loop reads, and waits by.
+    clock: Arc<dyn Clock>,
+}
+
+/// A clock that passes each wait of the loop at once and reads the time the waits would have taken as passed: what the
+/// loop waits for, such as the time before a round that failed in passing is tried again, comes as it is asked, and the
+/// work's times read as they would after it.
+struct Skipping {
+    /// How many milliseconds of waiting have been passed.
+    passed: std::sync::atomic::AtomicU64,
+}
+
+impl Clock for Skipping {
+    fn now(&self) -> Result<work::Time, String> {
+        let passed = self.passed.load(std::sync::atomic::Ordering::SeqCst);
+        SystemClock.now().map(|now| work::Time(now.0 + passed))
+    }
+
+    fn sleep(&self, after: Duration) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> {
+        let ms = u64::try_from(after.as_millis()).unwrap_or(u64::MAX);
+        self.passed.fetch_add(ms, std::sync::atomic::Ordering::SeqCst);
+        Box::pin(tokio::task::yield_now())
+    }
 }
 
 /// Runs git in the directory, which must pass, and gives its output.
@@ -1000,6 +1025,7 @@ fn open(
     flow: &Compiled,
     deaf: bool,
     tokens: &Arc<service::KeptTokens>,
+    clock: &Arc<dyn Clock>,
 ) -> (Service, Inbox) {
     let kept: Arc<dyn service::Tokens> = tokens.clone();
     let flows = std::slice::from_ref(flow);
@@ -1010,7 +1036,7 @@ fn open(
     }
     carriers.tools = Arc::new(Queries { real: carriers.tools });
     let store = Store::open(data.join("store.sqlite")).expect("the store opens");
-    Service::open(Box::new(store), vec![flow.clone()], carriers, Arc::new(SystemClock)).expect("the loop opens")
+    Service::open(Box::new(store), vec![flow.clone()], carriers, clock.clone()).expect("the loop opens")
 }
 
 /// The project the tests' items belong to where a test names none.
@@ -1106,7 +1132,12 @@ impl Real {
     /// check being `check`; the owner has added the account [`ACCOUNT`], its token kept, and taken it, as the agents
     /// run under none other.
     pub fn open(on: On, answers: Fake, budget: Option<f64>, check: &str) -> Real {
-        let mut real = Real::with_no_account(on, answers, budget, check);
+        Real::opened(on, answers, budget, check, Arc::new(SystemClock))
+    }
+
+    /// The loop as [`Real::open`] opens it, reading and waiting by this clock.
+    fn opened(on: On, answers: Fake, budget: Option<f64>, check: &str, clock: Arc<dyn Clock>) -> Real {
+        let mut real = Real::with_clock(on, answers, budget, check, clock);
         let token = service::Token::new(TOKEN.to_string());
         service::Tokens::keep(&*real.tokens, ACCOUNT, &token).expect("the token is kept");
         for what in [store::AccountAct::Added, store::AccountAct::Taken] {
@@ -1124,6 +1155,10 @@ impl Real {
 
     /// The loop as [`Real::open`] opens it, with no account added.
     pub fn with_no_account(on: On, answers: Fake, budget: Option<f64>, check: &str) -> Real {
+        Real::with_clock(on, answers, budget, check, Arc::new(SystemClock))
+    }
+
+    fn with_clock(on: On, answers: Fake, budget: Option<f64>, check: &str, clock: Arc<dyn Clock>) -> Real {
         let dir = tempfile::tempdir().expect("a directory");
         let root = std::fs::canonicalize(dir.path()).expect("the directory is there");
         let (repo, data, calls) = (root.join("repo"), root.join("data"), root.join("calls"));
@@ -1174,7 +1209,7 @@ impl Real {
         let flow = compiled(on);
         let tokens = Arc::new(service::KeptTokens::new());
         let programs = programs();
-        let (service, inbox) = open(&settings, &programs, &data, &flow, false, &tokens);
+        let (service, inbox) = open(&settings, &programs, &data, &flow, false, &tokens, &clock);
         Real {
             _dir: dir,
             data,
@@ -1192,6 +1227,7 @@ impl Real {
             title: "Greet the user".to_string(),
             tokens,
             programs,
+            clock,
         }
     }
 
@@ -1210,6 +1246,15 @@ impl Real {
         Real::open(On::Trial, answers, None, "true")
     }
 
+    /// The loop as [`Real::open`] opens it, with every wait of the loop passed at once, for a test that is about what the
+    /// loop does after a wait and not about how long it takes.
+    pub fn open_with_waits_passed(on: On, answers: Fake, budget: Option<f64>, check: &str) -> Real {
+        let clock = Arc::new(Skipping {
+            passed: std::sync::atomic::AtomicU64::new(0),
+        });
+        Real::opened(on, answers, budget, check, clock)
+    }
+
     /// Stops the loop and its carriers and starts them again on the same store, as a new process of the engine
     /// would, the owner lifting at once the pause of everything it makes as it starts on works going on. What the old
     /// carriers run goes on running.
@@ -1221,6 +1266,7 @@ impl Real {
             &self.flow,
             false,
             &self.tokens,
+            &self.clock,
         );
         self.service = service;
         self.inbox = inbox;
@@ -1237,6 +1283,7 @@ impl Real {
             &self.flow,
             true,
             &self.tokens,
+            &self.clock,
         );
         self.service = service;
         self.inbox = inbox;

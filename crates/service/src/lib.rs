@@ -978,8 +978,9 @@ impl Service {
         // set: taking another sets it anew.
         let under = (wake.candidate.clone()).or_else(|| self.driver.accounts().in_use().map(str::to_string));
         let set = wake.clone();
+        let clock = self.clock.clone();
         let timer = tokio::spawn(async move {
-            tokio::time::sleep(after).await;
+            clock.sleep(after).await;
             let heard = match wake.check {
                 true => Some(outside.check(under.clone()).await),
                 false => None,
@@ -1394,8 +1395,9 @@ impl Service {
                 ..
             } => {
                 let (after, to, call) = (self.until(*until), self.to.clone(), *call);
+                let clock = self.clock.clone();
                 tokio::spawn(async move {
-                    tokio::time::sleep(after).await;
+                    clock.sleep(after).await;
                     // default: the send fails only where the loop has ended, and the call is handed out again when the
                     // process starts again.
                     let _ = to.send(Message::Due { work, call });
