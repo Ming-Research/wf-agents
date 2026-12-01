@@ -251,10 +251,10 @@ async fn the_reads_of_several_projects_are_made_together_and_the_apps_requests_a
 }
 
 // A workflow with 2,500 runs on main, of which GitHub gives a page of a hundred and a link to the next, is read by the
-// check as that page with one request for each workflow: the check reads through the same `Gh` the engine does, so that
-// a read that follows the total, which on 2026-11-30 kept every test and every merge check from running, is seen before
-// the build is installed. A script stands in for `gh`. Fails where the check asks for a second page of either
-// workflow's runs, or says other than a hundred runs of it.
+// check as that page, said to be the latest of more, with one request for each workflow: the check reads through the
+// same `Gh` the engine does, so that a read that follows the total, which on 2026-11-30 kept every test and every merge
+// check from running, is seen before the build is installed. A script stands in for `gh`. Fails where the check asks for
+// a second page of either workflow's runs, or says other than a hundred runs, cut, of it.
 #[tokio::test]
 async fn the_check_reads_a_workflow_with_2500_runs_as_the_page_of_a_hundred_with_one_request() {
     let hub = Hub::new();
@@ -265,6 +265,7 @@ async fn the_check_reads_a_workflow_with_2500_runs_as_the_page_of_a_hundred_with
             serde_json::json!({
                 "id": id, "display_title": "fast", "status": "completed", "conclusion": "success",
                 "html_url": format!("https://github.com/o/r/actions/runs/{id}"),
+                "created_at": "2026-11-26T02:59:58Z",
             })
         })
         .collect();
@@ -292,7 +293,7 @@ async fn the_check_reads_a_workflow_with_2500_runs_as_the_page_of_a_hundred_with
     for workflow in ["fast.yml", "ci.yml"] {
         let what = format!("the runs of {workflow} on main");
         let read = (looked.iter().find(|read| read.what == what)).unwrap_or_else(|| panic!("{what}: {looked:?}"));
-        assert_eq!(read.said, Ok("100 runs".to_string()), "{what}");
+        assert_eq!(read.said, Ok("100 runs, the latest of more".to_string()), "{what}");
         let asks = (asked.lines())
             .filter(|ask| ask.contains(&format!("workflows/{workflow}/runs")))
             .count();

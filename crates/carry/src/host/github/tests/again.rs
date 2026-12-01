@@ -21,7 +21,7 @@ pub(super) async fn asked_for(hub: &Hub, runs: usize) {
 
 /// Drives what asks for a run until GitHub was asked for one more, and drops it there, as the engine that stops
 /// drops what it waits for: the run goes on on GitHub.
-async fn cut_off<T>(hub: &Hub, asking: impl Future<Output = T>) {
+pub(super) async fn cut_off<T>(hub: &Hub, asking: impl Future<Output = T>) {
     cut_off_after(hub, asking, 1).await;
 }
 

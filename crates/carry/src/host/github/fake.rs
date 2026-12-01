@@ -2,13 +2,18 @@
 //! in memory the pull requests, the jobs and results each commit's runs by hand are given, the logs of the jobs, the
 //! merges and the closings, and the runners each layer lists. It keeps what it was asked, and each look at the runs of a
 //! workflow, and at the jobs of a run, with whether GitHub would count it against its limit on requests: an answer of
-//! the runs or the jobs counts, one that they are unchanged does not.
+//! the runs or the jobs counts, one that they are unchanged does not. Like GitHub, it lists the latest hundred runs of
+//! a workflow, says whether they are all there are, and gives the runs made since a time up to a thousand, and one run
+//! by its number. Its runs are made at times on a clock of its own, [`CLOCK_START`] and a second more for each run,
+//! which the tests give the host's calls as the time they began.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use super::api::{Api, Check, File, Jobs, Latest, Layer, Listed, Past, Pull, RateLimit, Run, Runners, State};
+use super::api::{
+    Api, Check, File, Jobs, Latest, Layer, Listed, One, Past, Pull, RateLimit, Run, Runners, State, WINDOW, Window,
+};
 use crate::host::Failed;
 
 /// GitHub, as far as the host reaches it.
@@ -74,6 +79,8 @@ struct Kept {
     looked: Vec<Looked>,
     /// The looks at the jobs of a run, in order.
     jobs_looked: Vec<Looked>,
+    /// The looks at a run by its number, in order.
+    run_looked: Vec<Looked>,
     /// The runs a schedule or a person started, which the latest runs of a workflow list, in the order they began.
     scheduled: Vec<Scheduled>,
     /// Why the latest runs of a workflow are refused, where they are.
@@ -129,8 +136,21 @@ struct Dispatched {
     taken: bool,
 }
 
+/// When the run of this number was made, on the clock of the fake: the runs are numbered from 1000 and made a second
+/// apart.
+fn created(id: u64) -> u64 {
+    CLOCK_START + (id - 1000) * 1000
+}
+
 /// What the jobs of a run another request asked for come to, here: its tests cancelled.
 pub(crate) const ANOTHER_CALLS: &str = "cancelled by another call";
+
+/// How many runs a page of a list of runs holds.
+const PAGE: usize = 100;
+
+/// The time of the first run the fake makes, in milliseconds since 1970: 2026-11-30 at noon UTC. A second more for
+/// each.
+pub(crate) const CLOCK_START: u64 = 1_796_040_000_000;
 
 /// What GitHub was asked.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -175,6 +195,13 @@ pub(crate) enum Asked {
         branch: String,
         tagged: bool,
     },
+    /// The runs of the workflow made since the time, in milliseconds since 1970.
+    Since {
+        workflow: String,
+        since: u64,
+    },
+    /// The run of this number.
+    One(u64),
 }
 
 impl Fake {
@@ -365,8 +392,8 @@ impl Fake {
         self.kept().cancelled_at.clone()
     }
 
-    /// Lists, as runs by hand of the workflow on the branch that other requests asked for before, one that completed
-    /// for each of these times, in whole seconds.
+    /// Lists, as runs by hand of the workflow on the branch that other requests asked for, one that completed for each
+    /// of these times, in whole seconds, each made after the runs listed before it.
     pub(crate) fn ran_before(&self, workflow: &str, branch: &str, took: &[u64]) {
         let mut kept = self.kept();
         for took in took {
@@ -384,6 +411,7 @@ impl Fake {
                     cancelled: false,
                     url: format!("https://github.example/actions/runs/{id}"),
                     took: Some(*took),
+                    created: created(id),
                 },
                 taken: true,
             });
@@ -520,6 +548,21 @@ impl Fake {
     /// The looks at the jobs of a run, in order.
     pub(crate) fn jobs_looked(&self) -> Vec<Looked> {
         self.kept().jobs_looked.clone()
+    }
+
+    /// The looks at a run by its number, in order.
+    pub(crate) fn run_looked(&self) -> Vec<Looked> {
+        self.kept().run_looked.clone()
+    }
+
+    /// The times each read of the runs made since a time asked for, in order, in milliseconds since 1970.
+    pub(crate) fn windows_read(&self) -> Vec<u64> {
+        (self.kept().asked.iter())
+            .filter_map(|asked| match asked {
+                Asked::Since { since, .. } => Some(*since),
+                _ => None,
+            })
+            .collect()
     }
 
     /// Lists this run of the workflow on the branch among the latest runs of it, as one a schedule started, with these
@@ -752,10 +795,13 @@ impl Api for Fake {
             return Err(answered(why));
         }
         let hidden = kept.hides_runs;
-        let runs: Vec<Run> = (kept.runs.iter().rev())
+        let listed: Vec<Run> = (kept.runs.iter().rev())
             .filter(|d| !hidden && d.workflow == workflow && d.branch == branch)
             .map(|d| d.run.clone())
             .collect();
+        // As GitHub's, the page is the latest hundred, and its list says whether it holds more.
+        let all = listed.len() <= PAGE;
+        let runs: Vec<Run> = listed.into_iter().take(PAGE).collect();
         // As GitHub's, the entity tag is the same for the same answer, and differs for any other.
         let mut hasher = std::hash::DefaultHasher::new();
         std::hash::Hash::hash(&format!("{runs:?}"), &mut hasher);
@@ -766,8 +812,53 @@ impl Api for Fake {
             at: tokio::time::Instant::now(),
         });
         Ok(match counted {
-            true => Listed::Runs { runs, tag: Some(now) },
+            true => Listed::Runs {
+                runs,
+                all,
+                tag: Some(now),
+            },
             false => Listed::Unchanged,
+        })
+    }
+
+    async fn runs_since(&self, workflow: &str, branch: &str, since: u64) -> Result<Window, Failed> {
+        let mut kept = self.kept();
+        kept.asked.push(Asked::Since {
+            workflow: workflow.to_string(),
+            since,
+        });
+        let hidden = kept.hides_runs;
+        // As GitHub's, to the second, newest first, and no more than the first thousand.
+        let made: Vec<Run> = (kept.runs.iter().rev())
+            .filter(|d| !hidden && d.workflow == workflow && d.branch == branch && d.run.created >= since / 1000 * 1000)
+            .map(|d| d.run.clone())
+            .collect();
+        let complete = made.len() <= WINDOW;
+        Ok(Window {
+            runs: made.into_iter().take(WINDOW).collect(),
+            complete,
+        })
+    }
+
+    async fn one_run(&self, id: u64, tag: Option<&str>) -> Result<One, Failed> {
+        let mut kept = self.kept();
+        kept.asked.push(Asked::One(id));
+        let run = (kept.runs.iter())
+            .find(|d| d.run.id == id)
+            .map(|d| d.run.clone())
+            .ok_or_else(|| answered("HTTP 404: Not Found"))?;
+        // As GitHub's, the entity tag is the same for the same answer, and differs for any other.
+        let mut hasher = std::hash::DefaultHasher::new();
+        std::hash::Hash::hash(&format!("{run:?}"), &mut hasher);
+        let now = format!("W/\"{:016x}\"", std::hash::Hasher::finish(&hasher));
+        let counted = tag != Some(now.as_str());
+        kept.run_looked.push(Looked {
+            counted,
+            at: tokio::time::Instant::now(),
+        });
+        Ok(match counted {
+            true => One::Run { run, tag: Some(now) },
+            false => One::Unchanged,
         })
     }
 
@@ -843,6 +934,7 @@ impl Api for Fake {
                     cancelled: false,
                     url: format!("https://github.example/actions/runs/{id}"),
                     took: None,
+                    created: created(id),
                 },
                 taken: ran || requeued,
             });

@@ -72,7 +72,11 @@ impl<A: Api> GitHub<A> {
             match self.looks.runs(&self.api, workflow, main, Duration::ZERO).await {
                 Err(failed) => looked.push(Looked::unread(what, failed.why)),
                 Ok(found) => {
-                    looked.push(Looked::found(what, plural(found.runs.len(), "run", "runs")));
+                    // GitHub says whether the runs it listed are every run there is; the engine reads further only where
+                    // they are not, and a list that is cut is what 100 runs may not be all of.
+                    let cut = if found.all { "" } else { ", the latest of more" };
+                    let runs = plural(found.runs.len(), "run", "runs");
+                    looked.push(Looked::found(what, format!("{runs}{cut}")));
                     if let Some(newest) = found.runs.first() {
                         let what = format!("the jobs of the newest run of {workflow}, {}", newest.url);
                         looked.push(match self.looks.jobs(&self.api, newest.id, Duration::ZERO).await {

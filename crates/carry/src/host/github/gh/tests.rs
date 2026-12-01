@@ -288,6 +288,7 @@ fn a_run_is_read_by_its_status_and_one_that_completed_cancelled_is_said_so() {
             "status": status,
             "conclusion": conclusion,
             "html_url": "https://github.com/o/r/actions/runs/43658592831",
+            "created_at": "2026-11-26T02:59:58Z",
         }))
         .expect("a run")
     };
@@ -302,6 +303,7 @@ fn a_run_is_read_by_its_status_and_one_that_completed_cancelled_is_said_so() {
             cancelled: false,
             url: "https://github.com/o/r/actions/runs/43658592831".to_string(),
             took: None,
+            created: 1_795_661_998_000,
         }
     );
     let queued = run("queued", None);
@@ -321,7 +323,7 @@ fn a_run_that_completed_and_judged_took_from_its_start_to_its_last_change() {
     let run = |status: &str, conclusion: Option<&str>, updated: &str| {
         run(&json!({
             "id": 7, "display_title": "fast 0f3a", "status": status, "conclusion": conclusion,
-            "html_url": "https://github.com/o/r/actions/runs/7",
+            "html_url": "https://github.com/o/r/actions/runs/7", "created_at": "2026-11-26T11:59:58Z",
             "run_started_at": "2026-11-26T12:00:00Z", "updated_at": updated,
         }))
         .expect("a run")
@@ -698,16 +700,26 @@ async fn as_many_open_pull_requests_as_the_most_are_all_read_and_one_more_is_ref
     );
 }
 
-/// A `gh` in this directory that answers a look at the runs of `fast.yml` as GitHub does, the status line ending in a
-/// line feed and each header in a carriage return and a line feed: with the runs and the entity tag `W/"7"`, or, to a
-/// look that sends that tag, with 304 and no body, exiting with 1 and saying so as `gh` does. Each look's arguments are
-/// written to the file `asked`, one to a line, after a line `--`.
+/// A `gh` in this directory that answers a look at the runs of `fast.yml`, or at one run, as GitHub does, the status
+/// line ending in a line feed and each header in a carriage return and a line feed: with the runs and the entity tag
+/// `W/"7"`, or, to a look that sends that tag, with 304 and no body, exiting with 1 and saying so as `gh` does. Each
+/// look's arguments are written to the file `asked`, one to a line, after a line `--`.
 fn gh_with_runs(dir: &std::path::Path) -> Gh {
-    let runs = json!({ "total_count": 1, "workflow_runs": [{
+    let runs = json!({ "total_count": 1, "workflow_runs": [run_11()] });
+    gh_with_body(dir, &runs)
+}
+
+/// The run 11 of `fast.yml` as GitHub gives it, under way.
+fn run_11() -> Value {
+    json!({
         "id": 11, "display_title": "fast 0f3a", "status": "in_progress", "conclusion": null,
-        "html_url": "https://github.com/o/r/actions/runs/11",
-    }] });
-    std::fs::write(dir.join("runs.json"), runs.to_string()).unwrap();
+        "html_url": "https://github.com/o/r/actions/runs/11", "created_at": "2026-11-26T02:59:58Z",
+    })
+}
+
+/// As [`gh_with_runs`], answering each look with this body.
+fn gh_with_body(dir: &std::path::Path, body: &Value) -> Gh {
+    std::fs::write(dir.join("runs.json"), body.to_string()).unwrap();
     let text = r#"#!/bin/sh
 echo '--' >> '{dir}/asked'
 printf '%s\n' "$@" >> '{dir}/asked'
@@ -758,9 +770,11 @@ async fn a_look_at_the_runs_sends_the_tag_it_is_given_and_reads_githubs_304_as_u
         cancelled: false,
         url: "https://github.com/o/r/actions/runs/11".to_string(),
         took: None,
+        created: 1_795_661_998_000,
     };
     let tagged = Listed::Runs {
         runs: vec![run],
+        all: true,
         tag: Some("W/\"7\"".to_string()),
     };
     assert_eq!(listed, tagged);
@@ -1682,32 +1696,295 @@ async fn a_job_with_no_name_on_a_later_page_refuses_the_list() {
     );
 }
 
-// The latest runs of a workflow are all that is asked for: one page of them, whatever the total GitHub says, which is
-// the number of all that ever ran, more than it will give. Fails where a page after the first is asked for, which GitHub
-// answers empty past the thousandth run.
+// The latest runs of a workflow are one page of them, whatever the total GitHub says, which is the number of all that
+// ever ran, more than it will give: no page after the first is asked for, and the page is said not to be every run.
+// Where the total is no more than the page holds, it is every run.
 #[tokio::test]
-async fn the_latest_runs_of_a_workflow_are_read_and_no_page_after_the_first() {
+async fn the_latest_runs_of_a_workflow_are_one_page_and_say_whether_they_are_all_there_are() {
     let dir = tempfile::tempdir().unwrap();
-    let run = |id: u64| {
-        json!({ "id": id, "display_title": format!("fast {id}"), "status": "completed", "conclusion": "success",
-            "html_url": format!("https://github.com/o/r/actions/runs/{id}") })
-    };
-    let page = |from: u64, to: u64| {
-        let runs: Vec<Value> = (from..=to).map(run).collect();
+    let page = |from: u64, to: u64, total: u64| {
+        let runs: Vec<Value> = (from..=to).rev().map(listed_run).collect();
         answer(
             "200 OK",
-            &json!({ "total_count": 2500, "workflow_runs": runs }).to_string(),
+            &json!({ "total_count": total, "workflow_runs": runs }).to_string(),
         )
     };
     let empty = answer("200 OK", r#"{"total_count":2500,"workflow_runs":[]}"#);
-    let gh = gh_with_pages(dir.path(), &[page(1, 100), empty]);
-    let Listed::Runs { runs, .. } = gh.runs("fast.yml", "main", None).await.expect("the runs") else {
+    let gh = gh_with_pages(dir.path(), &[page(1, 100, 2500), empty]);
+    let Listed::Runs { runs, all, .. } = gh.runs("fast.yml", "main", None).await.expect("the runs") else {
         panic!("the runs are listed");
     };
     assert_eq!(
         runs.iter().map(|r| r.id).collect::<Vec<_>>(),
-        (1..=100).collect::<Vec<_>>()
+        (1..=100).rev().collect::<Vec<_>>()
     );
+    assert!(!all, "a page of 100 of 2,500 is not every run");
     let asked = std::fs::read_to_string(dir.path().join("asked")).unwrap();
     assert_eq!(asked.lines().count(), 1, "{asked}");
+    let dir = tempfile::tempdir().unwrap();
+    let gh = gh_with_pages(dir.path(), &[page(1, 100, 100)]);
+    let Listed::Runs { all, .. } = gh.runs("fast.yml", "main", None).await.expect("the runs") else {
+        panic!("the runs are listed");
+    };
+    assert!(all, "a page of 100 of 100 is every run");
+}
+
+/// A run of `fast.yml` as GitHub lists it, completed, made `id` seconds after 2026-11-26T12:00:00Z.
+fn listed_run(id: u64) -> Value {
+    json!({ "id": id, "display_title": format!("fast {id}"), "status": "completed", "conclusion": "success",
+        "html_url": format!("https://github.com/o/r/actions/runs/{id}"),
+        "created_at": stamp(THEN + id) })
+}
+
+/// 2026-11-26T12:00:00Z, in seconds since 1970.
+const THEN: u64 = 1_795_694_400;
+
+/// A `gh` in this directory that answers each look with the whole answer kept for the page the look names by its last
+/// words, `page=<n>`, and with a page with no run for any page it has none of, as GitHub's page past its thousandth run
+/// is; each look's arguments are written to the file `asked`, one to a line.
+fn gh_paging(dir: &std::path::Path, pages: &[String]) -> Gh {
+    let mut arms = String::new();
+    for (i, page) in pages.iter().enumerate() {
+        std::fs::write(dir.join(format!("{}.out", i + 1)), page).unwrap();
+        arms.push_str(&format!(
+            "*'page={}') cat '{}/{}.out' ;;\n",
+            i + 1,
+            dir.display(),
+            i + 1
+        ));
+    }
+    let empty = answer("200 OK", r#"{"total_count":0,"workflow_runs":[]}"#);
+    std::fs::write(dir.join("empty.out"), empty).unwrap();
+    let text = format!(
+        "#!/bin/sh\necho \"$*\" >> '{0}/asked'\ncase \"$*\" in\n{arms}*) cat '{0}/empty.out' ;;\nesac\n",
+        dir.display()
+    );
+    let script = dir.join("gh");
+    std::fs::write(&script, text).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    Gh::new(
+        &script.display().to_string(),
+        "o/r",
+        Credential::Given("the-token".to_string()),
+        dir,
+    )
+}
+
+/// The page of runs `from..=to`, newest first, of a list GitHub says holds `total`.
+fn page_of(from: u64, to: u64, total: u64) -> String {
+    let runs: Vec<Value> = (from..=to).rev().map(listed_run).collect();
+    answer(
+        "200 OK",
+        &json!({ "total_count": total, "workflow_runs": runs }).to_string(),
+    )
+}
+
+/// What each look of the `gh` of [`gh_paging`] asked, by the path it names.
+fn paths_asked(dir: &std::path::Path) -> Vec<String> {
+    let asked = std::fs::read_to_string(dir.join("asked")).unwrap_or_default();
+    (asked.lines())
+        .map(|line| line.split_whitespace().last().unwrap_or_default().to_string())
+        .collect()
+}
+
+// The runs made since a time are read page after page, and the page that holds fewer than a hundred ends them: 250 runs
+// are three pages, and no fourth is asked for. The time is in the condition, taken to the second, with its `>` encoded.
+#[tokio::test]
+async fn the_runs_made_since_a_time_are_read_to_the_page_that_is_not_full() {
+    let dir = tempfile::tempdir().unwrap();
+    let gh = gh_paging(
+        dir.path(),
+        &[page_of(151, 250, 250), page_of(51, 150, 250), page_of(1, 50, 250)],
+    );
+    let window = gh
+        .runs_since("fast.yml", "main", (THEN + 10) * 1000 + 999)
+        .await
+        .expect("the window");
+    assert!(window.complete);
+    assert_eq!(
+        window.runs.iter().map(|r| r.id).collect::<Vec<_>>(),
+        (1..=250).rev().collect::<Vec<_>>()
+    );
+    let paths = paths_asked(dir.path());
+    let base = "repos/o/r/actions/workflows/fast.yml/runs?branch=main&event=workflow_dispatch\
+                &created=%3E%3D2026-11-26T12:00:10Z&per_page=100";
+    assert_eq!(
+        paths,
+        [
+            format!("{base}&page=1"),
+            format!("{base}&page=2"),
+            format!("{base}&page=3")
+        ]
+    );
+}
+
+// GitHub gives no more than the first thousand runs of such a list and an empty page after: ten full pages are read
+// where the window holds more, the window is said not to be complete, and no eleventh page is asked for.
+#[tokio::test]
+async fn ten_full_pages_of_the_runs_made_since_a_time_are_not_the_whole_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let pages: Vec<String> = (0..10)
+        .map(|n| page_of(2000 - 100 * (n + 1) + 1, 2000 - 100 * n, 2000))
+        .collect();
+    let gh = gh_paging(dir.path(), &pages);
+    let window = gh
+        .runs_since("fast.yml", "main", THEN * 1000)
+        .await
+        .expect("the window");
+    assert!(!window.complete);
+    assert_eq!(window.runs.len(), 1000);
+    assert_eq!(paths_asked(dir.path()).len(), 10);
+}
+
+// Runs made while the pages are read move the later ones back: the second page begins with runs the first ended with.
+// Each run is read once, and the oldest of the window is read, which a count of the pages by the total the first page
+// gave would stop short of: it reads 300 entries of the 305 there are, and not the five oldest.
+#[tokio::test]
+async fn runs_made_while_the_window_is_read_do_not_hide_the_oldest_of_it() {
+    let dir = tempfile::tempdir().unwrap();
+    // The first page was read when the window held 300 runs; five came before the second page was read.
+    let gh = gh_paging(
+        dir.path(),
+        &[
+            page_of(201, 300, 300),
+            page_of(106, 205, 305),
+            page_of(6, 105, 305),
+            page_of(1, 5, 305),
+        ],
+    );
+    let window = gh
+        .runs_since("fast.yml", "main", THEN * 1000)
+        .await
+        .expect("the window");
+    assert!(window.complete);
+    let mut ids: Vec<u64> = window.runs.iter().map(|r| r.id).collect();
+    ids.sort_unstable();
+    assert_eq!(ids, (1..=300).collect::<Vec<_>>(), "each run once, the oldest included");
+}
+
+// A time is written the way GitHub reads it, and read back by the reader of GitHub's stamps: the two are inverse.
+#[test]
+fn a_time_is_stamped_as_github_reads_it() {
+    for seconds in [
+        0,
+        86_399,
+        951_782_400,
+        1_709_251_199,
+        1_709_251_200,
+        THEN,
+        4_102_444_799,
+    ] {
+        let said = stamp(seconds);
+        assert_eq!(epoch(&said), Some(seconds as i64), "{said}");
+    }
+    assert_eq!(stamp(THEN), "2026-11-26T12:00:00Z");
+}
+
+// A time is stamped as the instant it is in UTC, which a calendar fixes whatever the code's own reader says: the leap
+// day of 2000 (a year divisible by 400), that of 2024 and 2020, the day after the last of February 2100 (a year divisible
+// by 100 and not 400 has none), a year's last second and the first of the next. Reference: the Gregorian calendar and
+// POSIX time, the pairs written down from Python's `datetime.fromtimestamp(seconds, timezone.utc)`.
+#[test]
+fn a_time_is_stamped_as_the_calendar_dates_it() {
+    for (seconds, stamped) in [
+        (0, "1970-01-01T00:00:00Z"),
+        (86_399, "1970-01-01T23:59:59Z"),
+        (951_782_400, "2000-02-29T00:00:00Z"),
+        (951_827_999, "2000-02-29T12:39:59Z"),
+        (951_868_800, "2000-03-01T00:00:00Z"),
+        (1_000_000_000, "2001-09-09T01:46:40Z"),
+        (1_234_567_890, "2009-02-13T23:31:30Z"),
+        (1_583_020_799, "2020-02-29T23:59:59Z"),
+        (1_583_020_800, "2020-03-01T00:00:00Z"),
+        (1_709_251_199, "2024-02-29T23:59:59Z"),
+        (1_798_761_599, "2026-12-31T23:59:59Z"),
+        (1_798_761_600, "2027-01-01T00:00:00Z"),
+        (2_147_483_648, "2038-01-19T03:14:08Z"),
+        (4_107_542_399, "2100-02-28T23:59:59Z"),
+        (4_107_542_400, "2100-03-01T00:00:00Z"),
+    ] {
+        assert_eq!(stamp(seconds), stamped, "{seconds}");
+    }
+}
+
+// A window that holds no run is one page, and one that holds exactly a page is that page and the empty one after it:
+// GitHub's page past the last run is empty, and a page that is full does not say it is the last. Both are complete.
+#[tokio::test]
+async fn a_window_of_no_run_or_of_exactly_one_page_is_complete() {
+    let dir = tempfile::tempdir().unwrap();
+    let gh = gh_paging(dir.path(), &[]);
+    let window = gh
+        .runs_since("fast.yml", "main", THEN * 1000)
+        .await
+        .expect("the window");
+    assert!((window.complete, window.runs.len()) == (true, 0), "{window:?}");
+    assert_eq!(paths_asked(dir.path()).len(), 1);
+    let dir = tempfile::tempdir().unwrap();
+    let gh = gh_paging(dir.path(), &[page_of(1, 100, 100)]);
+    let window = gh
+        .runs_since("fast.yml", "main", THEN * 1000)
+        .await
+        .expect("the window");
+    assert!((window.complete, window.runs.len()) == (true, 100), "{window:?}");
+    assert_eq!(
+        paths_asked(dir.path()).len(),
+        2,
+        "the page after the full one tells it is the last"
+    );
+}
+
+// GitHub gives a page of at most `per_page` runs, and a hundred is the most that can be asked: a page that holds more is
+// not GitHub's answer and is refused, not read as if it were.
+#[tokio::test]
+async fn a_page_of_the_window_with_more_runs_than_a_page_holds_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let gh = gh_paging(dir.path(), &[page_of(1, 101, 101)]);
+    let refused = gh
+        .runs_since("fast.yml", "main", THEN * 1000)
+        .await
+        .expect_err("a page of 101 runs");
+    assert!(refused.why.contains("101"), "{}", refused.why);
+}
+
+// The latest runs say whether they are every run there is by GitHub's `total_count`: an answer with none cannot say, and
+// is refused, not read as the whole list.
+#[tokio::test]
+async fn a_list_of_the_latest_runs_with_no_total_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let gh = gh_with_body(dir.path(), &json!({ "workflow_runs": [run_11()] }));
+    let refused = gh.runs("fast.yml", "main", None).await.expect_err("no total");
+    assert!(refused.why.contains("total_count"), "{}", refused.why);
+}
+
+// One run is read by its number with the tag of the answer that gave it, as the runs of a workflow are: GitHub's 304 is
+// the run unchanged. One GitHub has not is refused, and one with no time it was made is not read.
+#[tokio::test]
+async fn a_run_is_read_by_its_number_and_a_304_to_its_tag_is_unchanged() {
+    let dir = tempfile::tempdir().unwrap();
+    let gh = gh_with_body(dir.path(), &run_11());
+    let One::Run { run, tag } = gh.one_run(11, None).await.expect("the run") else {
+        panic!("the run is read");
+    };
+    assert_eq!(
+        (run.id, run.created, tag.as_deref()),
+        (11, 1_795_661_998_000, Some("W/\"7\""))
+    );
+    assert_eq!(gh.one_run(11, tag.as_deref()).await.expect("an answer"), One::Unchanged);
+    let asked = looks_asked(dir.path());
+    assert!(
+        asked
+            .iter()
+            .all(|look| look.iter().any(|a| a == "repos/o/r/actions/runs/11")),
+        "{asked:?}"
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let gh = gh_answering(dir.path(), &answer("404 Not Found", r#"{"message":"Not Found"}"#));
+    assert!(gh.one_run(12, None).await.is_err());
+    let dir = tempfile::tempdir().unwrap();
+    let mut no_time = run_11();
+    no_time.as_object_mut().unwrap().remove("created_at");
+    let gh = gh_with_body(dir.path(), &no_time);
+    let refused = gh.one_run(11, None).await.expect_err("a run with no time it was made");
+    assert!(refused.why.contains("time to read the run by"), "{}", refused.why);
 }
