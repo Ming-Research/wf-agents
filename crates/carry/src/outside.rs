@@ -384,6 +384,56 @@ mod tests {
         }
     }
 
+    /// The check of a command line that is this shell script as Codex's, whose accounts are login directories under
+    /// `dir`: it keeps each call's arguments in `calls`, and the directory and the key it was given in `given`, a line
+    /// each, as `directory|key`; with the directories the check runs in, which hold no token.
+    fn check_codex(dir: &std::path::Path, script: &str) -> (Check, Arc<crate::account::Logins>) {
+        let command = dir.join("codex");
+        let body = format!(
+            "#!/bin/sh\necho \"$*\" >> '{}'\necho \"$CODEX_HOME|$CODEX_API_KEY\" >> '{}'\n{script}\n",
+            dir.join("calls").display(),
+            dir.join("given").display(),
+        );
+        std::fs::write(&command, body).unwrap();
+        std::fs::set_permissions(&command, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let programs = program::Registry::new(vec![Arc::new(claude::Claude)], "claude").expect("one program");
+        let settings = Settings::read(include_str!("../install.sample.toml"), &programs).expect("the sample reads");
+        let program: Arc<dyn Program> = Arc::new(codex::Codex);
+        let command = command.display().to_string();
+        let logins = crate::account::Logins::new(dir, &program, &command).expect("codex has accounts of a login");
+        let keychain =
+            crate::keychain::Keychain::new(Path::new("/nowhere/security"), &uuid::Uuid::nil(), String::new(), None)
+                .with_logins(Some(logins.clone()));
+        let check = Check {
+            program,
+            command,
+            agents: settings.agents,
+            data: dir.to_path_buf(),
+            engine: vec![("PATH".to_string(), std::env::var("PATH").unwrap_or_default())],
+            refused: beside().refused.environment,
+            tokens: Arc::new(keychain),
+            model: "gpt-6-luna".to_string(),
+            dir: dir.to_path_buf(),
+            network: Arc::new(Reached(true)),
+            clock: Arc::new(At),
+            words: words().program,
+            said: words().check,
+        };
+        (check, logins)
+    }
+
+    /// What Codex's stream says where the service answered the short request with a message.
+    const CODEX_ANSWERED: &str = r#"{"type":"thread.started","thread_id":"t"}
+{"type":"item.completed","item":{"type":"agent_message","text":"ok"}}"#;
+
+    /// The account of this name, whose credential is a login directory.
+    fn login_account(name: &str) -> Account {
+        Account {
+            name: name.to_string(),
+            kind: store::AccountKind::Login,
+        }
+    }
+
     /// What is written beside the repository's flows.
     fn beside() -> flow::agents::Agents {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
@@ -707,5 +757,86 @@ mod tests {
         assert_eq!(*failure, Failure::CannotRun);
         assert!(why.ends_with("what?"), "{why}");
         assert_eq!(calls(dir.path()).len(), 1);
+    }
+    // Each takes a few milliseconds: a shell script run once or twice. A login not yet added is checked in its own
+    // directory, made for the owner to sign in in: where it holds no sign-in, or holds a guide the program would read,
+    // nothing is run and the check says why as a command line that cannot run; signed in and with no guide, the program
+    // is run with its directory variable the account's directory and no key, and the account added is checked so too,
+    // by its kind. Fails where the directory is not the account's, a key is given, a missing sign-in or a guide is let
+    // through, or the check is run where the login cannot be.
+    #[tokio::test]
+    async fn a_login_is_checked_in_its_own_directory_and_not_run_where_it_has_no_sign_in_or_holds_a_guide() {
+        let dir = tempfile::tempdir().unwrap();
+        let (check, logins) = check_codex(dir.path(), &answering(CODEX_ANSWERED));
+        let cannot = |heard: Heard| match heard.found {
+            Found::Down {
+                failure: Failure::CannotRun,
+                why,
+                ..
+            } => why,
+            other => panic!("expected a command line that cannot run: {other:?}"),
+        };
+        let lacking = cannot(check.check_login("plan".to_string()).await);
+        assert!(
+            lacking.starts_with("the login of the account plan cannot be run in: "),
+            "{lacking}"
+        );
+        assert!(lacking.contains("holds no sign-in (auth.json)"), "{lacking}");
+        assert!(
+            logins.dir("plan").is_dir(),
+            "its directory was made for the owner to sign in in"
+        );
+        std::fs::write(logins.dir("plan").join("auth.json"), "{}").unwrap();
+        std::fs::write(logins.dir("plan").join("AGENTS.md"), "x").unwrap();
+        let guide = cannot(check.check_login("plan".to_string()).await);
+        assert!(guide.contains("AGENTS.md"), "{guide}");
+        assert_eq!(calls(dir.path()), Vec::<String>::new(), "nothing was run");
+        std::fs::remove_file(logins.dir("plan").join("AGENTS.md")).unwrap();
+        assert_eq!(check.check_login("plan".to_string()).await.found, Found::Well);
+        assert_eq!(check.check(Some(login_account("plan"))).await.found, Found::Well);
+        let own = format!("{}|", logins.dir("plan").display());
+        assert_eq!(
+            lines(dir.path(), "given"),
+            [own.clone(), own],
+            "each run was given the account's directory and no key"
+        );
+        assert_eq!(calls(dir.path()).len(), 2);
+        // An account whose directory is gone is a login to sign in again, and nothing is run for it.
+        logins.remove("plan").unwrap();
+        let gone = cannot(check.check(Some(login_account("plan"))).await);
+        assert!(gone.contains("the login directory of plan is gone"), "{gone}");
+        assert_eq!(calls(dir.path()).len(), 2, "nothing was run");
+    }
+
+    // A few tens of milliseconds: a shell script that waits for a file. The login directory a check runs in is held
+    // while it runs, so that the account cannot be removed under it, and let go of once it ends. Fails where the
+    // directory is not held.
+    #[tokio::test]
+    async fn the_login_directory_is_held_while_the_check_runs_in_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (started, go) = (dir.path().join("started"), dir.path().join("go"));
+        let script = format!(
+            "touch '{}'\nwhile [ ! -f '{}' ]; do sleep 0.01; done\n{}",
+            started.display(),
+            go.display(),
+            answering(CODEX_ANSWERED)
+        );
+        let (check, logins) = check_codex(dir.path(), &script);
+        logins.prepare("plan").unwrap();
+        std::fs::write(logins.dir("plan").join("auth.json"), "{}").unwrap();
+        let (heard, refused) = tokio::join!(check.check(Some(login_account("plan"))), async {
+            while !started.exists() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            let refused = logins.remove("plan");
+            std::fs::write(&go, "").unwrap();
+            refused
+        });
+        assert_eq!(
+            refused,
+            Err("the login directory of plan is in use by a round".to_string())
+        );
+        assert_eq!(heard.found, Found::Well);
+        assert_eq!(logins.remove("plan"), Ok(()), "let go of once the check ended");
     }
 }

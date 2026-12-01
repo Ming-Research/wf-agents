@@ -76,6 +76,12 @@ impl Outside for ByToken {
                 why: "You've hit your usage limit".to_string(),
                 resets: Some(work::Time(START + 3_600_000)),
             }
+        } else if account.contains("away") {
+            Found::Down {
+                failure: Failure::Offline,
+                why: "The network does not reach the agents' service.".to_string(),
+                resets: None,
+            }
         } else {
             Found::Well
         };
@@ -305,6 +311,20 @@ async fn an_account_of_a_login_is_added_once_its_directory_is_checked_and_listed
         names(&get_json(&router, PATH).await),
         Vec::<String>::new(),
         "nothing was recorded"
+    );
+    // A login whose check could not be made, the network not reaching the service, is not added either, saying why and
+    // that it is to be added again.
+    let (status, said) = post(&router, PATH, &login("away")).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        said["error"],
+        "No account was added: the login could not be checked, so it was not added: The network does not reach the \
+         agents' service.; add it again"
+    );
+    assert_eq!(
+        names(&get_json(&router, PATH).await),
+        Vec::<String>::new(),
+        "an unchecked login was not recorded"
     );
     assert_eq!(post(&router, PATH, &login("plan")).await, (StatusCode::OK, nothing()));
     let (status, said) = post(&router, PATH, &login("limited")).await;

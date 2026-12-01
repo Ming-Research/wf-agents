@@ -22,10 +22,11 @@ use program::{
     Reported, RoundStart, Said, Shown, Start, Tokens, Usage,
 };
 use serde_json::{Value, json};
-use service::Act;
+use service::{Act, Message};
 use store::WorkNumber;
+use tokio::sync::oneshot;
 
-use crate::{ACCOUNT, DECLARED_VARIABLE, Fake, On, Real, beside};
+use crate::{ACCOUNT, DECLARED_VARIABLE, Fake, On, Real, beside, ended};
 
 /// The name the settings and the records give the program.
 pub const NAME: &str = "stand-in";
@@ -33,21 +34,39 @@ pub const NAME: &str = "stand-in";
 /// The variable the program takes the account's token in.
 const TOKEN: &str = "WF_TEST_PROGRAM_TOKEN";
 
+/// The variable the program takes the directory of an account's own sign-in in, where it has accounts of a login.
+const HOME: &str = "WF_TEST_PROGRAM_HOME";
+
 /// The one field of the object the program's form of return is: the line's form, wrapped.
 const REPLY: &str = "reply";
 
 /// The program: one that reports its cost, though its rounds report none, and its calls are priced from the work's
-/// reports; or, where `reports` is false, one that reports no cost, its calls priced at what the settings give.
+/// reports; or, where `reports` is false, one that reports no cost, its calls priced at what the settings give; and,
+/// where `login` is true, one whose accounts are login directories, each the program's directory in [`HOME`], signed in
+/// by a file `auth.json` that the program writes.
 #[derive(Clone, Copy)]
 struct StandIn {
     reports: bool,
+    login: bool,
 }
 
 /// The program that says it reports its cost.
-const STAND_IN: StandIn = StandIn { reports: true };
+const STAND_IN: StandIn = StandIn {
+    reports: true,
+    login: false,
+};
 
 /// The program that reports no cost, priced from the settings.
-const PRICED: StandIn = StandIn { reports: false };
+const PRICED: StandIn = StandIn {
+    reports: false,
+    login: false,
+};
+
+/// The program whose accounts are login directories.
+const SIGNED: StandIn = StandIn {
+    reports: true,
+    login: true,
+};
 
 impl program::Program for StandIn {
     fn name(&self) -> &str {
@@ -166,11 +185,18 @@ impl program::Program for StandIn {
     }
 
     fn directory(&self) -> Option<&str> {
-        None
+        self.login.then_some(HOME)
     }
 
     fn token(&self) -> &str {
         TOKEN
+    }
+
+    fn logins(&self, command: &str) -> Option<program::LoginWay> {
+        self.login.then(|| program::LoginWay {
+            command: format!("{command} login"),
+            file: "auth.json",
+        })
     }
 
     fn owns(&self, variable: &str) -> bool {
@@ -1190,4 +1216,81 @@ async fn a_line_whose_session_claude_made_begins_a_new_one_under_the_program_tak
         refused.why
     );
     assert!(starts_with(&real, "--fork").is_empty(), "a refused fork runs nothing");
+}
+
+/// What the stand-in's start of this number was given in its environment, a line `NAME=value` each.
+fn environment(real: &Real, n: usize) -> Vec<String> {
+    let env = std::fs::read_to_string(real.calls_dir().join(format!("{n}.env"))).expect("the start's environment");
+    env.lines().map(str::to_string).collect()
+}
+
+// A round under an account of a login directory, through the loop and the carriers, with the keychain made with the
+// program's login directories: every start of the work is given the account's own directory as the program's directory
+// and none of the token's variable, each try records the directory it ran in, and the directory is let go of once the
+// work has ended, so that the account can be removed. The program's `sessions` are linked to the engine's. Fails where a
+// login account is run in the engine's directory or under a token, the try records the engine's directory, or the
+// directory is held after its rounds. Three rounds of the stand-in, with git: about a second.
+#[tokio::test]
+async fn a_round_under_an_account_of_a_login_runs_in_its_directory_records_it_and_lets_it_go_as_it_ends() {
+    let mut real = Real::with_no_account(On::Trial, Fake::default(), None, "true");
+    let command = beside_claude(&mut real);
+    real.programs =
+        carry::Registry::new(vec![Arc::new(claude::Claude), Arc::new(SIGNED)], claude::NAME).expect("two programs");
+    real.settings.agents.program = NAME.to_string();
+    let program: Arc<dyn program::Program> = Arc::new(SIGNED);
+    let logins = carry::account::Logins::new(&real.data, &program, &command).expect("the program has logins");
+    let keychain = carry::keychain::Keychain::new(Path::new("/bin/sh"), &uuid::Uuid::nil(), String::new(), None)
+        .with_logins(Some(logins.clone()));
+    real.keeper = Some(Arc::new(keychain));
+    real.restart();
+    // The owner has signed in in the directory the page's command makes, and adds the account and takes it.
+    logins.prepare("plan").expect("its directory is made");
+    std::fs::write(logins.dir("plan").join("auth.json"), "{}").expect("the sign-in is written");
+    for what in [store::AccountAct::Added, store::AccountAct::Taken] {
+        let (reply, mut answer) = oneshot::channel();
+        let account = Message::Account {
+            name: "plan".to_string(),
+            what,
+            kind: (what == store::AccountAct::Added).then_some(store::AccountKind::Login),
+            reply,
+        };
+        real.service.take(account).expect("the loop takes it");
+        answer.try_recv().expect("answered").expect("the account is changed");
+    }
+    let work = real.add().await;
+    real.act(work, Act::Resume);
+    real.until(|real| ended(&real.decision(work))).await;
+    let calls = real.calls();
+    assert_eq!(calls.len(), 3);
+    let login = logins.dir("plan").display().to_string();
+    for n in 1..=calls.len() {
+        let env = environment(&real, n);
+        assert!(
+            env.contains(&format!("{HOME}={login}")),
+            "call {n} runs in the account's directory: {env:?}"
+        );
+        assert!(
+            !env.iter().any(|line| line.starts_with(&format!("{TOKEN}="))),
+            "call {n} is given no token: {env:?}"
+        );
+    }
+    let kept = real.work(work);
+    assert!(!kept.ran.is_empty());
+    for ran in &kept.ran {
+        assert_eq!(
+            (ran.on.account.as_deref(), ran.on.directory.as_deref()),
+            (Some("plan"), Some(login.as_str())),
+            "the try records the account by its name and its own directory"
+        );
+    }
+    assert_eq!(
+        std::fs::read_link(logins.dir("plan").join("sessions")).expect("the sessions are linked"),
+        real.data.join("profile").join("sessions"),
+        "its sessions are the engine's"
+    );
+    assert_eq!(
+        logins.remove("plan"),
+        Ok(()),
+        "no start of the work holds the directory once it has ended"
+    );
 }

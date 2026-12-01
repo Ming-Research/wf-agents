@@ -430,6 +430,8 @@ pub struct Real {
     pub title: String,
     /// What keeps the tokens of the accounts, in place of the login keychain.
     pub tokens: Arc<service::KeptTokens>,
+    /// What keeps the accounts instead of `tokens`, where a test gives its own: the keychain made with login directories.
+    pub keeper: Option<Arc<dyn service::Tokens>>,
     /// The agents' programs the carriers are made with, as the engine's binary registers its own.
     pub programs: carry::Registry,
 }
@@ -993,17 +995,16 @@ impl Rounds for Deaf {
 }
 
 /// The loop with the real carriers of the settings and the programs registered, on an empty store or the one in the
-/// data directory, the calls of `query` answered by the tests, the tokens of the accounts kept by `tokens`; with
-/// agents whose stops are dropped where `deaf`.
+/// data directory, the calls of `query` answered by the tests, the accounts kept by `kept`; with agents whose stops
+/// are dropped where `deaf`.
 fn open(
     settings: &Settings,
     programs: &carry::Registry,
     data: &Path,
     flow: &Compiled,
     deaf: bool,
-    tokens: &Arc<service::KeptTokens>,
+    kept: Arc<dyn service::Tokens>,
 ) -> (Service, Inbox) {
-    let kept: Arc<dyn service::Tokens> = tokens.clone();
     let flows = std::slice::from_ref(flow);
     let mut carriers = carry::carriers_keeping(settings.clone(), programs.clone(), data, beside(), flows, kept)
         .expect("the carriers are made");
@@ -1177,7 +1178,7 @@ impl Real {
         let flow = compiled(on);
         let tokens = Arc::new(service::KeptTokens::new());
         let programs = programs();
-        let (service, inbox) = open(&settings, &programs, &data, &flow, false, &tokens);
+        let (service, inbox) = open(&settings, &programs, &data, &flow, false, tokens.clone());
         Real {
             _dir: dir,
             data,
@@ -1194,6 +1195,7 @@ impl Real {
             project: PROJECT.to_string(),
             title: "Greet the user".to_string(),
             tokens,
+            keeper: None,
             programs,
         }
     }
@@ -1213,6 +1215,14 @@ impl Real {
         Real::open(On::Trial, answers, None, "true")
     }
 
+    /// What keeps the accounts the carriers are made with: the keeper a test gave, else the tokens kept in memory.
+    fn kept(&self) -> Arc<dyn service::Tokens> {
+        match &self.keeper {
+            Some(keeper) => keeper.clone(),
+            None => self.tokens.clone(),
+        }
+    }
+
     /// Stops the loop and its carriers and starts them again on the same store, as a new process of the engine
     /// would, the owner lifting at once the pause of everything it makes as it starts on works going on. What the old
     /// carriers run goes on running.
@@ -1223,7 +1233,7 @@ impl Real {
             &self.data,
             &self.flow,
             false,
-            &self.tokens,
+            self.kept(),
         );
         self.service = service;
         self.inbox = inbox;
@@ -1239,7 +1249,7 @@ impl Real {
             &self.data,
             &self.flow,
             true,
-            &self.tokens,
+            self.kept(),
         );
         self.service = service;
         self.inbox = inbox;
