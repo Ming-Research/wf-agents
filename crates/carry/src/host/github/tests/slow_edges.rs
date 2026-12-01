@@ -8,30 +8,42 @@
 use super::slow::{Case, SLOW, asked, fast_in_turn, fast_on, full, junit_of, of_test, run_of};
 use super::*;
 
-// The last of three readings takes exactly the line: it is not over it, so the test is not too slow and the commit
-// passes, with the two runs again and none on main. One millisecond more is over it, and the commit fails.
+/// The full workflows and two runs again of a new test that took 300 ms, 280 ms and then `third` ms: the verdict and how
+/// many runs were asked for.
+async fn with_a_third_reading_of(third: u64) -> (Verdict, usize) {
+    let hub = Hub::limited();
+    let head = hub.committed().await;
+    let main = hub.main_on_github();
+    full(&hub, &head, &[("carry", SLOW, true, 300)]);
+    fast_in_turn(
+        &hub,
+        &head,
+        &[&[("carry", SLOW, true, 280)], &[("carry", SLOW, true, third)]],
+    );
+    fast_in_turn(&hub, &main, &[&[("carry", "tools::tests::a", true, 10)]]);
+    let (verdict, _) = hub.judged_with(&head, &[]).await;
+    (verdict, asked(&hub).len())
+}
+
+// The last of three readings takes exactly the line: it is not over it, so the test is not too slow and the commit passes,
+// with the two runs again and none on main.
 #[tokio::test]
-async fn a_third_reading_of_the_line_is_not_over_it_and_one_millisecond_more_is() {
-    for (third, passes) in [(200, true), (201, false)] {
-        let hub = Hub::limited();
-        let head = hub.committed().await;
-        let main = hub.main_on_github();
-        full(&hub, &head, &[("carry", SLOW, true, 300)]);
-        fast_in_turn(
-            &hub,
-            &head,
-            &[&[("carry", SLOW, true, 280)], &[("carry", SLOW, true, third)]],
-        );
-        fast_in_turn(&hub, &main, &[&[("carry", "tools::tests::a", true, 10)]]);
-        let (verdict, _) = hub.judged_with(&head, &[]).await;
-        assert_eq!(verdict.failed.is_none(), passes, "third reading {third}: {verdict:?}");
-        assert_eq!(verdict.held, None, "third reading {third}: {verdict:?}");
-        assert_eq!(
-            asked(&hub).len(),
-            if passes { 3 } else { 4 },
-            "third reading {third}: the full workflows, two runs again, and main's head only where it fails"
-        );
-    }
+async fn a_third_reading_of_the_line_is_not_over_it() {
+    let (verdict, runs) = with_a_third_reading_of(200).await;
+    assert_eq!((&verdict.failed, &verdict.held), (&None, &None), "{verdict:?}");
+    assert_eq!(
+        runs, 3,
+        "the full workflows and two runs again, and none on main's head"
+    );
+}
+
+// One millisecond more than the line in the last reading is over it: the commit fails, and main's head is run too.
+#[tokio::test]
+async fn a_third_reading_one_millisecond_over_the_line_fails_the_commit() {
+    let (verdict, runs) = with_a_third_reading_of(201).await;
+    assert!(verdict.failed.is_some(), "{verdict:?}");
+    assert_eq!(verdict.held, None, "{verdict:?}");
+    assert_eq!(runs, 4, "the full workflows, two runs again, and main's head");
 }
 
 // A test of another unit has the name of the new one and is known: it is not judged though it is slow in the run again, the
