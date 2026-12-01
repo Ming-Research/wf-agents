@@ -963,3 +963,110 @@ fn a_wait_on_the_outside_is_what_the_work_waited_for_and_is_read_alike_after_a_r
         assert_eq!(over(after), over(stretches), "{failure:?}");
     }
 }
+
+// A check that found the account taken well speaks of the outside as it was when it began: a round of the account left
+// that was under way, and meets its limit afterwards, makes the account taken unchecked again, so that the round that
+// began after the check does not end the wait and no other round begins until a check taken after the failure finds it
+// well. The reference is the account of the wait in crates/driver/src/outage.rs (a usage limit of an account not in use
+// ends only with a round that began after it and came back; a check counts only where taken after the latest failure).
+// Fails where the earlier check still holds the wait open, or where the round that went first ends it.
+#[test]
+fn a_late_limit_of_the_account_left_makes_the_account_taken_unchecked_again() {
+    let (mut h, a, b) = two_under_accounts();
+    let resets = Time(h.clock + 3_600_000);
+    fails(&mut h, a, Failure::UsageLimit, Some(resets));
+    h.take_account("second");
+    let todos = h.tick(next_check(&h), Some(Found::Well));
+    assert_eq!(agents_rounds(&todos), vec![(a, "write".to_string(), 2)]);
+    h.ran_under(a, "second");
+    // The other work's round, begun under the first account, meets the first's limit after the check.
+    fails(&mut h, b, Failure::UsageLimit, Some(resets));
+    let outage = h.d().outage().expect("the wait stands");
+    assert!(outage.holds() && outage.unchecked(), "{outage:?}");
+    // The round that went first began before that failure: it ends nothing, and no other round begins.
+    let todos = h.hands_in(a, &[("text", None)]);
+    assert_eq!(agents_rounds(&todos), vec![]);
+    assert!(h.d().outage().expect("the wait still stands").holds());
+    // A check taken after the failure finds the account taken well: one round goes first.
+    let todos = h.tick(next_check(&h), Some(Found::Well));
+    assert_eq!(agents_rounds(&todos), vec![(b, "write".to_string(), 2)]);
+}
+
+// The service answering a round under the account taken, begun after the limit of the account left, ends that limit as
+// a round that came back does: the held rounds go on. The reference is the module comment of
+// crates/driver/src/outage.rs ("any round that began after the limit and came back, or that the service answered").
+// Fails where the answer leaves the limit of the account left holding the rounds.
+#[test]
+fn the_service_answering_a_round_under_the_account_taken_ends_the_limit_of_the_account_left() {
+    let (mut h, a, b) = two_under_accounts();
+    let resets = Time(h.clock + 3_600_000);
+    fails(&mut h, a, Failure::UsageLimit, Some(resets));
+    h.take_account("second");
+    let todos = h.tick(next_check(&h), Some(Found::Well));
+    assert_eq!(agents_rounds(&todos), vec![(a, "write".to_string(), 2)]);
+    h.ran_under(a, "second");
+    assert!(h.d().outage().is_some(), "the round that goes first is under way");
+    let todos = h.service_answers(a);
+    assert_eq!(h.d().outage(), None);
+    assert_eq!(agents_rounds(&todos), vec![(b, "write".to_string(), 2)]);
+}
+
+// The round that went first under the account taken meets that account's own limit: the wait is then at the limit of
+// the account in use, held until its reset as any such wait is, and taking a third account has that one checked at
+// once. The reference is the module comment of crates/driver/src/outage.rs. Fails where the second's limit is read as
+// the first's (moved, its reset dropped) or where the third is not checked at once.
+#[test]
+fn the_limit_of_the_account_taken_holds_to_its_reset_and_a_third_taken_is_checked_at_once() {
+    let (mut h, a, _) = two_under_accounts();
+    h.add_account("third");
+    let first = Time(h.clock + 3_600_000);
+    fails(&mut h, a, Failure::UsageLimit, Some(first));
+    h.take_account("second");
+    h.tick(next_check(&h), Some(Found::Well));
+    h.ran_under(a, "second");
+    let second = Time(h.clock + 7_200_000);
+    fails(&mut h, a, Failure::UsageLimit, Some(second));
+    let outage = h.d().outage().expect("the wait stands");
+    assert!(outage.holds() && !outage.moved && !outage.unchecked(), "{outage:?}");
+    assert_eq!(outage.until(), Until::Checked { at: second });
+    let todos = h.take_account("third");
+    assert_eq!(agents_rounds(&todos), vec![]);
+    let outage = h.d().outage().expect("the wait stands");
+    assert!(outage.moved && outage.unchecked(), "{outage:?}");
+    let now = Time(h.clock);
+    assert_eq!(next_check(&h), now, "the third is checked at once, not at a reset");
+    let todos = h.tick(now, Some(Found::Well));
+    assert_eq!(agents_rounds(&todos), vec![(a, "write".to_string(), 3)]);
+    h.ran_under(a, "third");
+    h.hands_in(a, &[("text", None)]);
+    assert_eq!(h.d().outage(), None, "a round under the third came back");
+}
+
+// With the switch to move on off, the account the owner took is found at its own limit by its check: the rounds are
+// held to the reset that check said, and no account is checked to move to. The reference is the account of the wait in
+// crates/driver/src/outage.rs (once a check has spoken of the account in use, the wait reads as any wait at its limit).
+// Fails where the reset of the account left is the one waited for, or where the check is not asked for at that reset.
+#[test]
+fn a_check_of_the_account_taken_found_at_its_own_limit_holds_to_the_reset_it_said() {
+    let (mut h, a, _) = two_under_accounts();
+    let first = Time(h.clock + 3_600_000);
+    fails(&mut h, a, Failure::UsageLimit, Some(first));
+    h.take_account("second");
+    let now = next_check(&h);
+    let second = Time(now.0 + 10_800_000);
+    h.tick(
+        now,
+        Some(Found::Down {
+            failure: Failure::UsageLimit,
+            why: "the second is at its limit".to_string(),
+            resets: Some(second),
+        }),
+    );
+    let outage = h.d().outage().expect("the wait stands");
+    assert!(outage.holds() && !outage.unchecked(), "{outage:?}");
+    assert_eq!(outage.reset(), Some(second));
+    let wake = h.d().wake().expect("a check is asked for");
+    assert_eq!((wake.at, wake.check, wake.candidate), (second, true, None));
+    let todos = h.tick(second, Some(Found::Well));
+    assert_eq!(agents_rounds(&todos), vec![(a, "write".to_string(), 2)]);
+}
