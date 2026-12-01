@@ -146,7 +146,9 @@ held_text = "{what} was refused by the work {work}, so that the engine holds it 
 # check or its round found, after a colon, and `mend`, what the owner does about it, which the page has no control for.
 [owner]
 limit = "The cell ran {runs} times in a row for what a cell after it wrote, its limit."
-calls = "The cell ran {runs} times in a row asking for calls and dealing with nothing, its limit."
+calls = "The cell ran {runs} times in a row asking for calls and dealing with nothing, which is its limit: the flow's, since too few such rows of runs are history to draw a line."
+calls_own = "The cell ran {runs} times in a row asking for calls and dealing with nothing, which is its limit: the most that the line of its own {samples} such rows of runs allows."
+calls_flow = "The cell ran {runs} times in a row asking for calls and dealing with nothing, which is its limit: the most that the line of {samples} such rows of runs of every cell of the flow allows, the cell's own being too few."
 returns = "The cell's run had {sent_back} returns sent back, its limit."
 made = "The cell's run made {made} calls, its limit."
 ruling = "`{block}` keeps `{key}` from holding."
