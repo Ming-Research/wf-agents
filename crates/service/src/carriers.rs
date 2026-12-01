@@ -1083,7 +1083,7 @@ impl Hosting {
     /// the same tree; said again for the same merge, it is kept once.
     pub fn merged(&self, checked: String, commit: String) {
         let event = Event::Merged { checked, commit };
-        // Where the loop has ended, the process is stopping: what is given again finds the merge made already.
+        // default: where the loop has ended, the process is stopping: what is given again finds the merge made already.
         let _ = self.to.send(Message::Happened { work: self.work, event });
     }
 

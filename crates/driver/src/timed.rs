@@ -399,8 +399,8 @@ pub fn fast_medians<'a>(readings: impl Iterator<Item = &'a Reading>) -> BTreeMap
     for reading in readings.filter(|r| r.source == Source::Fast) {
         let mut took: BTreeMap<&str, u64> = BTreeMap::new();
         // A test the run gave no time for has no reading.
-        for test in reading.tests.iter().filter(|t| t.millis.is_some()) {
-            *took.entry(test.name.as_str()).or_default() += test.millis.unwrap_or_default();
+        for (test, millis) in reading.tests.iter().filter_map(|t| t.millis.map(|millis| (t, millis))) {
+            *took.entry(test.name.as_str()).or_default() += millis;
         }
         for (name, millis) in took {
             times.entry(name.to_string()).or_default().push(millis as f64);

@@ -315,6 +315,8 @@ fn failed_alone(ran: &[Ran], accounted: &[String], named: &[String]) -> Option<(
     let mut tests: Vec<String> = Vec::new();
     let mut checks: Vec<String> = Vec::new();
     for one in ran {
+        // default: a run whose results could not be read gives none (the commit is not judged as failing by tests and
+        // checks alone), and the caller then says the whole of what failed.
         let run = one.results.as_ref().ok()?;
         let judged = (one.jobs.iter())
             .filter(|j| red_job(j))
@@ -362,6 +364,7 @@ fn judged<'a>(ran: &'a [Ran], tests: &'a [String]) -> Option<Vec<results::Row<'a
     if tests.is_empty() {
         return Some(Vec::new());
     }
+    // default: unreadable results give none, so no test is said to have passed or failed from them.
     let run = one.results.as_ref().ok()?;
     Some(results::rows(tests, run))
 }
@@ -401,6 +404,8 @@ fn reading(ran: &Ran, source: Source, workflow: &str, request: Request<'_>, name
                 millis: case.millis,
             })
             .collect(),
+        // default: this builds the record of how long jobs and tests took, so a run with unreadable results keeps only
+        // its jobs, while the verdict says the results were unread elsewhere.
         Err(_) => Vec::new(),
     };
     Reading {
@@ -867,6 +872,8 @@ impl<A: Api> GitHub<A> {
     /// The readings of main's head `head` made by this process, shared by the checks of the works that wait on it at once:
     /// the entry of the head, made where there is none, and the oldest dropped where there are too many.
     fn flight(&self, head: &str) -> Arc<tokio::sync::Mutex<Seen>> {
+        // default: `unwrap_or_else(PoisonError::into_inner)` takes the lock of a mutex a panicking thread poisoned, whose
+        // data are readings that stay true whatever panicked, as each is one insertion.
         let mut flights = self.flights.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some((_, flight)) = flights.iter().find(|(kept, _)| kept == head) {
             return flight.clone();
