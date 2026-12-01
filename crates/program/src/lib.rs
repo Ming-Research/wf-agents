@@ -303,6 +303,10 @@ pub struct Line {
     /// included, and kept lines alone read again as all of them did.
     pub kept: bool,
     pub said: Vec<Said>,
+    /// The place in [`Reader::calls`] of the first call the line added or changed, where it did either: the calls
+    /// before it are as they were before the line, so that whoever works something out of each call needs to work out
+    /// only the calls from it on. None where the line changed no call.
+    pub calls_from: Option<usize>,
 }
 
 /// What the stream says of a round's failure in fields of its own rather than words, as the program's reader reads

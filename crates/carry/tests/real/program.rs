@@ -300,6 +300,7 @@ impl Reader for Read {
         self.lines += 1;
         self.begun.get_or_insert_with(Begun::default);
         let mut said = Vec::new();
+        let mut calls_from = None;
         if let Some(session) = value["session"].as_str() {
             self.session = Some(session.to_string());
         }
@@ -320,6 +321,7 @@ impl Reader for Read {
                 read: tokens.read,
                 written: tokens.written_long,
             });
+            calls_from = Some(self.calls.len());
             self.calls.push(Call {
                 model: call["model"].as_str().unwrap_or_default().to_string(),
                 tokens,
@@ -357,7 +359,11 @@ impl Reader for Read {
                 Err(error) => self.error = Some(error.as_str().unwrap_or_default().to_string()),
             }
         }
-        Line { kept: true, said }
+        Line {
+            kept: true,
+            said,
+            calls_from,
+        }
     }
 
     fn is_empty(&self) -> bool {
