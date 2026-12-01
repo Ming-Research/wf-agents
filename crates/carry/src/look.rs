@@ -19,7 +19,7 @@ use service::{Clock, Heard, Network, Outside, SystemClock, Tokens};
 use uuid::Uuid;
 use work::Time;
 
-use crate::host::github::{Looked as Read, Machines};
+use crate::host::github::{Looked as Read, Machines, look_together};
 use crate::settings::Settings;
 use crate::{Registry, keychain, outside, projects, session};
 
@@ -62,12 +62,23 @@ struct Against<'a> {
     now: Time,
 }
 
-/// What the look is made under: the account the agents' program is asked under, none where no account is in use; a
-/// directory that is there, in which what the reads must keep is made, and which is the caller's to remove; and what
-/// reaches the outside of the agents' program, which is the real one where it is not given: the login keychain, which
-/// keeps the tokens under the installation's id, and the look at the network to the service's host.
+/// The account the agents' program is asked under.
+pub enum Account {
+    /// This one: the owner named it, or the store says it is in use.
+    Named(String),
+    /// None is in use, which the check of the agents' program says, and it makes no request.
+    NoneInUse,
+    /// The accounts could not be read, which is said where they were read, with how to name one: nothing is asked of
+    /// the agents' service.
+    Unread,
+}
+
+/// What the look is made under: the account the agents' program is asked under; a directory that is there, in which
+/// what the reads must keep is made, and which is the caller's to remove; and what reaches the outside of the agents'
+/// program, which is the real one where it is not given: the login keychain, which keeps the tokens under the
+/// installation's id, and the look at the network to the service's host.
 pub struct Under<'a> {
-    pub account: Option<String>,
+    pub account: Account,
     pub temp: &'a Path,
     pub tokens: Option<Arc<dyn Tokens>>,
     pub network: Option<Arc<dyn Network>>,
@@ -118,7 +129,8 @@ pub async fn look(
     looked
 }
 
-/// What is read of GitHub for each project that is on it and not held.
+/// What is read of GitHub for each project that is on it and not held. The projects' reads are made together, and the
+/// App's requests, which they all share, are said once.
 async fn on_github(against: &Against<'_>, flows: &[flow::Compiled], clock: Arc<dyn Clock>) -> Looked {
     let Against {
         settings,
@@ -142,7 +154,10 @@ async fn on_github(against: &Against<'_>, flows: &[flow::Compiled], clock: Arc<d
     let machines = Arc::new(Machines::new(clock.clone()));
     // What is wrong with the declarations is said by the settings' own check, and a held project's, with it.
     let (declared, _) = projects::declared(settings, programs, beside, flows);
-    let mut rated = false;
+    // That the settings name no App, or that its key cannot be read, is said once by the settings' own check, and no
+    // project on GitHub can be read for it.
+    let app = settings.github_app.as_ref().filter(|app| app.key_fault().is_none());
+    let mut hosts = Vec::new();
     for (name, declared) in declared {
         // default: a project held for its declaration is said by the settings' own check, and none of it is read.
         let Ok(declared) = declared else { continue };
@@ -153,34 +168,33 @@ async fn on_github(against: &Against<'_>, flows: &[flow::Compiled], clock: Arc<d
             ));
             continue;
         };
+        // default: the settings' own check says why there is no App to read as, once and not for each project.
+        let Some(app) = app else { continue };
         // default: a data directory with no installation id has started no round, so no run was made by one for a
         // value to find, and the id only names the space that search is made in, which these reads make none in.
         let id = installation.unwrap_or_else(Uuid::nil);
         let ids = (id, machines.clone(), clock.clone());
         let project = (&declared.settings, &declared.declaration, &declared.beside);
-        let app = settings.github_app.as_ref();
-        let host = match crate::github_host(
+        match crate::github_host(
             &name,
-            (&github, app),
+            (&github, Some(app)),
             project,
             &beside.acts.check,
             (&data, &gh_dir),
             ids,
         ) {
-            Ok(host) => host,
-            Err(why) => {
-                looked.faults.push(why);
-                continue;
-            }
-        };
-        for read in host.look(now).await {
-            looked.said(&at, read);
+            Ok(host) => hosts.push((at, host)),
+            Err(why) => looked.faults.push(why),
         }
-        // The App's requests are shared by every project it serves: they are said once.
-        if !rated {
-            rated = true;
-            looked.said("github", host.rate(now).await);
+    }
+    let (reads, rate) = look_together(hosts.iter().map(|(_, host)| host), now).await;
+    for ((at, _), reads) in hosts.iter().zip(reads) {
+        for read in reads {
+            looked.said(at, read);
         }
+    }
+    if let Some(rate) = rate {
+        looked.said("github", rate);
     }
     looked
 }
@@ -188,7 +202,7 @@ async fn on_github(against: &Against<'_>, flows: &[flow::Compiled], clock: Arc<d
 /// What the agents' program in use says of the outside under the account: that it starts, that the network reaches its
 /// service and that the service answers a short request, or which of them does not, and what the service says of the
 /// account's usage.
-async fn of_the_agents(against: &Against<'_>, account: Option<String>) -> Looked {
+async fn of_the_agents(against: &Against<'_>, account: Account) -> Looked {
     let Against {
         settings,
         programs,
@@ -263,9 +277,14 @@ async fn of_the_agents(against: &Against<'_>, account: Option<String>) -> Looked
             return looked;
         }
     };
-    let under = match &account {
-        Some(name) => format!("the account {name}"),
-        None => "no account".to_string(),
+    let (account, under) = match account {
+        Account::Named(name) => {
+            let under = format!("the account {name}");
+            (Some(name), under)
+        }
+        Account::NoneInUse => (None, "no account".to_string()),
+        // The accounts were not read, which was said where it was tried, with how to name one: no request is made.
+        Account::Unread => return looked,
     };
     let heard = check.check(account).await;
     looked.join(heard_said(heard, &under, now));
@@ -452,7 +471,7 @@ mod tests {
         let before = listing(&data);
         let temp = tempfile::tempdir().expect("a directory");
         let under = Under {
-            account: None,
+            account: Account::NoneInUse,
             temp: temp.path(),
             tokens: None,
             network: None,
@@ -522,13 +541,13 @@ mod tests {
 
     async fn looked_under(
         (settings, programs, data, tokens): (Settings, Registry, std::path::PathBuf, Arc<dyn Tokens>),
-        account: Option<&str>,
+        account: Account,
         temp: &Path,
     ) -> Looked {
         let beside =
             flow::agents::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow")).expect("beside the flows");
         let under = Under {
-            account: account.map(str::to_string),
+            account,
             temp,
             tokens: Some(tokens),
             network: Some(Arc::new(Reached)),
@@ -548,7 +567,7 @@ mod tests {
         let data = installed.2.clone();
         let before = walk(&data);
         let temp = tempfile::tempdir().expect("a directory");
-        let looked = looked_under(installed, Some("work"), temp.path()).await;
+        let looked = looked_under(installed, Account::Named("work".to_string()), temp.path()).await;
         assert_eq!(looked.faults, Vec::<String>::new());
         assert!(
             looked
@@ -591,7 +610,12 @@ mod tests {
         let dir = tempfile::tempdir().expect("a directory");
         let command = dir.path().join("none");
         let temp = tempfile::tempdir().expect("a directory");
-        let looked = looked_under(installed(dir.path(), &command), Some("work"), temp.path()).await;
+        let looked = looked_under(
+            installed(dir.path(), &command),
+            Account::Named("work".to_string()),
+            temp.path(),
+        )
+        .await;
         assert_eq!(looked.faults.len(), 1, "{:?}", looked.faults);
         assert!(
             looked.faults[0].starts_with("agents: under the account work: "),
@@ -607,7 +631,12 @@ mod tests {
         let (settings, programs, data, _) = installed(dir.path(), &running);
         let empty: Arc<dyn Tokens> = Arc::new(service::KeptTokens::new());
         let temp = tempfile::tempdir().expect("a directory");
-        let looked = looked_under((settings, programs, data, empty), Some("work"), temp.path()).await;
+        let looked = looked_under(
+            (settings, programs, data, empty),
+            Account::Named("work".to_string()),
+            temp.path(),
+        )
+        .await;
         assert_eq!(looked.faults.len(), 1, "{:?}", looked.faults);
         assert!(
             looked.faults[0].starts_with("agents: under the account work: "),

@@ -144,6 +144,19 @@ impl<A: Api> GitHub<A> {
     }
 }
 
+/// The reads of each of these hosts, made together, each host's own in the order [`GitHub::look`] makes them, and how
+/// many requests the App may still make, read with them and said once, by the first host: every host's project is
+/// served by the same App, so its requests are the same for all of them. None is said where there is no host.
+pub async fn look_together<'a, A: Api + 'a>(
+    hosts: impl IntoIterator<Item = &'a GitHub<A>>,
+    now: Time,
+) -> (Vec<Vec<Looked>>, Option<Looked>) {
+    let hosts: Vec<&GitHub<A>> = hosts.into_iter().collect();
+    let reads = futures_util::future::join_all(hosts.iter().map(|host| host.look(now)));
+    let rate = futures_util::future::OptionFuture::from(hosts.first().map(|host| host.rate(now)));
+    tokio::join!(reads, rate)
+}
+
 /// What is read when the App's requests are counted.
 const LIMIT: &str = "the requests GitHub lets the App make";
 

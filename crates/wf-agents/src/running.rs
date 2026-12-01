@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
+use carry::look::Account;
 use flow::{Compiled, Has, Source};
 use service::{Carriers, Levels, Projects, Script, Scripted, Service, SystemClock};
 use store::Store;
@@ -644,12 +645,13 @@ fn checking_in(data: &Path, flows: &Flows, settings: &Path, account: Option<&str
         return checked;
     };
     let account = match account {
-        Some(name) => Some(name.to_string()),
+        Some(name) => Account::Named(name.to_string()),
         None => match account_in_use(data) {
-            Ok(account) => account,
+            Ok(Some(name)) => Account::Named(name),
+            Ok(None) => Account::NoneInUse,
             Err(why) => {
                 checked.wrong.push(why);
-                None
+                Account::Unread
             }
         },
     };
@@ -686,8 +688,12 @@ fn account_in_use(data: &Path) -> Result<Option<String>, String> {
     if !file.exists() {
         return Ok(None);
     }
-    let records =
-        Store::read_accounts(&file).map_err(|e| format!("{}: the accounts cannot be read: {e}", file.display()))?;
+    let records = Store::read_accounts(&file).map_err(|e| {
+        format!(
+            "{}: the accounts cannot be read: {e}; name the account the agents' program is asked under with --account",
+            file.display()
+        )
+    })?;
     Ok(driver::Accounts::new(records).in_use().map(str::to_string))
 }
 
@@ -1328,9 +1334,9 @@ mod tests {
         );
     }
 
-    // Accounts that cannot be read are said once, with how to name one, and the agents' program is not also said to be asked
-    // under no account, which would say that none is in use, as is not known. Fails where the accounts are said without how
-    // to name one, or where no account is said as well.
+    // Accounts that cannot be read are said once, with how to name one, and the agents' program is not also said to be
+    // asked under no account, which would say that none is in use, as is not known. Fails where the accounts are said
+    // without how to name one, or where no account is said as well.
     #[test]
     fn accounts_that_cannot_be_read_are_said_with_how_to_name_one_and_no_account_is_said_besides() {
         let dir = tempfile::tempdir().expect("a directory");

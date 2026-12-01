@@ -5,6 +5,7 @@
 use work::Time;
 
 use super::super::api::{Past, RateLimit, Runner};
+use super::super::{Looked, look_together};
 use super::*;
 
 /// When the reads are made, in milliseconds since 1970: some night in 2026.
@@ -188,4 +189,63 @@ async fn what_cannot_be_read_is_said_with_githubs_words_and_the_other_reads_are_
             .expect_err("refused")
             .contains("404")
     );
+}
+
+// The reads of several projects are made together, each host's own as they are made of one host, and the App's requests,
+// which every project shares, are read once, by the first. The question of the runners of each host is held until both
+// have asked it. Fails where a host's reads wait for the reads of another host, or where the App's requests are read
+// for each host.
+#[tokio::test]
+async fn the_reads_of_several_projects_are_made_together_and_the_apps_requests_are_read_once() {
+    let (first, second) = (hub(), hub());
+    for hub in [&first, &second] {
+        hub.github().lists_runners(Ok(vec![online("14900k")]), None);
+        hub.github().limits(Ok(RateLimit {
+            limit: 5000,
+            remaining: 4990,
+            resets: NOW + 600_000,
+        }));
+        hub.github().hold_runners();
+    }
+    let together = look_together([&*first.host, &*second.host], Time(NOW));
+    let both_asked = async {
+        let mut asked = false;
+        for _ in 0..400 {
+            if [&first, &second]
+                .iter()
+                .all(|hub| hub.github().calls().contains(&"runners"))
+            {
+                asked = true;
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        first.github().release_runners();
+        second.github().release_runners();
+        asked
+    };
+    let ((reads, rate), asked) = tokio::join!(together, both_asked);
+    assert!(asked, "the second host's reads waited for the first's");
+    assert_eq!(reads.len(), 2);
+    for read in &reads {
+        assert!(
+            read.iter()
+                .any(|read| read.what == "whether a runner labelled 14900k is online" && read.said.is_ok()),
+            "{read:?}"
+        );
+    }
+    let rate = rate.expect("the requests are said");
+    assert_eq!(rate.what, "the requests GitHub lets the App make");
+    assert!(rate.said.is_ok(), "{rate:?}");
+    let reads_of_rate = |hub: &Hub| {
+        hub.github()
+            .calls()
+            .iter()
+            .filter(|call| **call == "rate_limit")
+            .count()
+    };
+    assert_eq!((reads_of_rate(&first), reads_of_rate(&second)), (1, 0));
+    // No host, no reads and nothing said of the requests.
+    let none = look_together(Vec::<&GitHub<Fake>>::new(), Time(NOW)).await;
+    assert_eq!(none, (Vec::<Vec<Looked>>::new(), None));
 }
