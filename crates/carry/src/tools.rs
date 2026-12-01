@@ -1228,7 +1228,10 @@ pub(crate) mod tests {
         recorded.kept = Arc::new(held);
         tools.call(recorded, CallReply::new(WORK, CallId(2), to.clone()));
         said.recv().await.expect("the call is answered");
-        tools.call(run_tests_call(), CallReply::new(WORK, CallId(2), to));
+        // Another call, which the records do not hold.
+        let mut unrecorded = run_tests_call();
+        unrecorded.call = CallId(3);
+        tools.call(unrecorded, CallReply::new(WORK, CallId(3), to));
         said.recv().await.expect("the call is answered");
         assert_eq!(tools.inner.host.began(), [Some(work::Time(5_000)), None]);
     }

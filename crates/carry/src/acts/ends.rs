@@ -463,7 +463,7 @@ async fn a_held_check_writes_its_choice_alone_and_hands_in_what_the_host_observe
 
 // The host is told when the check's round began, as the work's records say it: the time of the entry that recorded the
 // round, the second of the run's two, so that it finds the runs it asked for before the engine started again, however
-// long ago they were made. The first round's time is not the second's; a round the records do not hold has none.
+// long ago they were made. A round the records do not hold has none.
 #[tokio::test]
 async fn the_host_is_given_the_time_the_works_records_say_the_checks_round_began() {
     let repo = Repo::new("true");
@@ -500,9 +500,12 @@ async fn the_host_is_given_the_time_the_works_records_say_the_checks_round_began
         run: RunId(run),
         at: decide::Seq(at),
     };
-    // The records of the run 4 hold two rounds, and one of another run between them.
+    // The records of the run 4 hold two rounds, and one of another run between them; a third round of the run, which
+    // they do not hold, has no time.
     let rounds = vec![of_run(4, 2), of_run(7, 6), of_run(4, 9)];
-    for round in [held(rounds), held(vec![of_run(4, 2)])] {
+    let mut third = held(rounds.clone());
+    third.number = 3;
+    for round in [held(rounds), third] {
         let (to, mut told) = tokio::sync::mpsc::unbounded_channel();
         acts.give(round, RoundReply::new(WORK, RunId(4), to));
         loop {
