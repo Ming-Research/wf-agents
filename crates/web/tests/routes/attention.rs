@@ -859,9 +859,9 @@ fn legacy_roots(dir: &Path, items: usize) -> Store {
     store
 }
 
-/// The items of the one line of those that stand at a root, as (item, ended), and how many more there are; none where
-/// the answer has no such line.
-fn roots_of(answer: &Value) -> Option<(Vec<(u64, bool)>, u64)> {
+/// The items of the one line of those that stand at a root, as (item, ended), how many more there are and which of
+/// them the line names by number; none where the answer has no such line.
+fn roots_of(answer: &Value) -> Option<(Vec<(u64, bool)>, u64, Vec<u64>)> {
     let lines: Vec<&Value> = (answer["lines"].as_array().unwrap().iter())
         .filter(|line| line["kind"] == "roots")
         .collect();
@@ -870,7 +870,10 @@ fn roots_of(answer: &Value) -> Option<(Vec<(u64, bool)>, u64)> {
     let items = (line["items"].as_array().unwrap().iter())
         .map(|root| (root["of"]["item"].as_u64().unwrap(), root["ended"].as_bool().unwrap()))
         .collect();
-    Some((items, line["more"].as_u64().unwrap()))
+    let others = (line["others"].as_array().unwrap().iter())
+        .map(|item| item.as_u64().unwrap())
+        .collect();
+    Some((items, line["more"].as_u64().unwrap(), others))
 }
 
 // The items that stand at a root, those that ended among them, are one line, those that have not ended first; no item the
@@ -884,7 +887,11 @@ async fn the_items_at_a_root_are_one_line_with_those_that_ended_among_them() {
     let router = &running.router;
     // The items are #2 and #3 under the home, #1, which stands at a root as a project's root does and is no line.
     let answer = get_json(router, "/api/v1/attention").await;
-    assert_eq!(roots_of(&answer), Some((vec![(2, false), (3, false)], 0)), "{answer}");
+    assert_eq!(
+        roots_of(&answer),
+        Some((vec![(2, false), (3, false)], 0, vec![])),
+        "{answer}"
+    );
     // One of them ends: it stands at the root all the same, after the one that has not.
     let cancel = json!({ "kind": "cancel", "why": "Not needed." });
     assert_eq!(
@@ -893,19 +900,48 @@ async fn the_items_at_a_root_are_one_line_with_those_that_ended_among_them() {
     );
     pass(100).await;
     let answer = get_json(router, "/api/v1/attention").await;
-    assert_eq!(roots_of(&answer), Some((vec![(3, false), (2, true)], 0)), "{answer}");
+    assert_eq!(
+        roots_of(&answer),
+        Some((vec![(3, false), (2, true)], 0, vec![])),
+        "{answer}"
+    );
 }
 
-// The line of the items at a root holds at most `ROOTS` of them, those that have not ended first, and says how many more
-// there are. Fails where the line grows with the items, or leaves some out without saying so.
+// The line of the items at a root holds at most `ROOTS` of them whole, those that have not ended first, names the next
+// by number, and says how many more there are. Fails where the line grows with the items, or leaves some out without
+// saying so.
 #[tokio::test(start_paused = true)]
 async fn the_line_of_the_items_at_a_root_holds_the_most_and_says_how_many_more_there_are() {
     let dir = tempfile::tempdir().unwrap();
     let store = legacy_roots(dir.path(), web::attention::ROOTS + 3);
     let running = running_on(Box::new(store), dir);
     let answer = get_json(&running.router, "/api/v1/attention").await;
-    let (items, more) = roots_of(&answer).expect("the items at a root are a line");
+    let (items, more, others) = roots_of(&answer).expect("the items at a root are a line");
     assert_eq!(items.len(), web::attention::ROOTS, "{answer}");
     assert_eq!(more, 3, "{answer}");
     assert!(items.iter().all(|(_, ended)| !ended));
+    // The home is #1 and each item stands under it: the three left out are the three after the twenty said whole.
+    let first_left_out = web::attention::ROOTS as u64 + 2;
+    assert_eq!(
+        others,
+        [first_left_out, first_left_out + 1, first_left_out + 2],
+        "{answer}"
+    );
+}
+
+// Past the items the line holds whole it names at most `ROOT_NUMBERS` more by number, and says how many there are; the
+// rest come as these are given a parent. Fails where the line names more than it may, or says too few are left out.
+#[tokio::test(start_paused = true)]
+async fn the_line_of_the_items_at_a_root_names_at_most_the_numbers_it_may_and_counts_all_that_it_leaves_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let items = web::attention::ROOTS + web::attention::ROOT_NUMBERS + 5;
+    let store = legacy_roots(dir.path(), items);
+    let running = running_on(Box::new(store), dir);
+    let answer = get_json(&running.router, "/api/v1/attention").await;
+    let (whole, more, others) = roots_of(&answer).expect("the items at a root are a line");
+    assert_eq!(whole.len(), web::attention::ROOTS, "{answer}");
+    assert_eq!(more, (web::attention::ROOT_NUMBERS + 5) as u64, "{answer}");
+    assert_eq!(others.len(), web::attention::ROOT_NUMBERS, "{answer}");
+    let first_left_out = web::attention::ROOTS as u64 + 2;
+    assert_eq!(others[0], first_left_out, "{answer}");
 }

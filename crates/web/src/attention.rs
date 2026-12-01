@@ -66,8 +66,12 @@ use crate::works::{Broken, Call, Item, ItemChanged, Now, Outage, Outages, Questi
 /// The most lines an answer holds; how many more there are is said, and they come at the next request.
 pub const LINES: usize = 20;
 
-/// The most items the line of those that stand at a root holds.
+/// The most items the line of those that stand at a root holds whole.
 pub const ROOTS: usize = 20;
+
+/// The most items the line of those that stand at a root names by their numbers alone, after the [`ROOTS`] it holds
+/// whole.
+pub const ROOT_NUMBERS: usize = 100;
 
 /// The times `wait` goes by, in milliseconds, as the installation's settings give them (`wait` in `install.toml`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -210,8 +214,15 @@ pub enum Line {
     },
     /// These items are no deliverable and stand at a root, with no parent ([`driver::parentless`]): of an item that
     /// has not ended, no item that depends on it has not ended. The line is as new as the newest of them, and holds at
-    /// most [`ROOTS`] of them, those that have not ended first, and then the newest to stand there; `more` are left out.
-    Roots { since: u64, items: Vec<Rooted>, more: u64 },
+    /// most [`ROOTS`] of them whole, those that have not ended first, and then the newest to stand there; `more` are
+    /// left out of those, and `others` names the first of these by their numbers, at most [`ROOT_NUMBERS`]: the rest
+    /// come as these are given a parent.
+    Roots {
+        since: u64,
+        items: Vec<Rooted>,
+        more: u64,
+        others: Vec<u64>,
+    },
     /// The work waits for these items, none of which is going on.
     Idle {
         of: Of,
@@ -897,12 +908,16 @@ pub(crate) fn gather(
         let since = roots.iter().fold(0, |latest, root| latest.max(root.since));
         roots.sort_by_key(|root| (root.ended, std::cmp::Reverse(root.since), root.of.item));
         let more = roots.len().saturating_sub(ROOTS) as u64;
+        let others = (roots.iter().skip(ROOTS).take(ROOT_NUMBERS))
+            .map(|root| root.of.item)
+            .collect();
         roots.truncate(ROOTS);
         things.push(thing(
             Line::Roots {
                 since,
                 items: roots,
                 more,
+                others,
             },
             7,
             Time(since),

@@ -323,7 +323,8 @@ pub trait Storage {
     /// of it are added in one transaction: all of them or none, with the main dependency of each item it depends on
     /// as the item leaves it ([`Storage::mains`]). Which version of the flow the work runs on is the work's first
     /// entry, a version the store keeps already. Each item `under` names, which must be in the store, comes to depend on
-    /// the item added, as a change of it made at the same time, in the same transaction.
+    /// the item added, as a change of it made at the same time, in the same transaction, and for the reason `why` says,
+    /// as the changes of items are kept with theirs ([`Storage::change`]).
     fn add(
         &mut self,
         item: &First,
@@ -331,6 +332,7 @@ pub trait Storage {
         at: Time,
         first: &Work,
         under: &[ItemNumber],
+        why: Option<&str>,
     ) -> Result<(ItemNumber, WorkNumber), Fault>;
 
     /// Keeps a version of a flow where it is not kept already, and each of its files where no version holds it.
@@ -501,12 +503,13 @@ impl Storage for Store {
         at: Time,
         first: &Work,
         under: &[ItemNumber],
+        why: Option<&str>,
     ) -> Result<(ItemNumber, WorkNumber), Fault> {
         let tx = self.db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let item = items::add_item(&tx, item, at)?;
         let depends: Vec<(ItemNumber, ItemChange)> =
             under.iter().map(|on| (*on, ItemChange::DependsOn(item))).collect();
-        items::change(&tx, at, None, &depends)?;
+        items::change(&tx, at, why, &depends)?;
         let work = items::add_work(&tx, item, flow, at)?;
         tables::save(&tx, work, first)?;
         mains::settle(&tx, Some(at), &[])?;

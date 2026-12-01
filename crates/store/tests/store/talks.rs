@@ -225,6 +225,7 @@ fn each_item_has_a_talk_of_its_own_and_the_listing_names_each_by_its_title_and_p
             Time(START + 1),
             &Work::default(),
             &[],
+            None,
         )
         .expect("the item is added");
     t.said(1, Who::Owner, 0, "First item.", 10);
@@ -255,6 +256,7 @@ fn each_item_has_a_talk_of_its_own_and_the_listing_names_each_by_its_title_and_p
             Time(START + 2),
             &Work::default(),
             &[],
+            None,
         )
         .expect("the item is added");
     t.store

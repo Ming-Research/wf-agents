@@ -182,6 +182,9 @@ pub const WAITING: &str = "waiting";
 /// depends on none.
 pub const MERGED: &str = "merged";
 
+/// Why each item an item is added under comes to depend on it, as the changes the add makes of them say.
+pub const ADDED_UNDER: &str = "It was added under this item.";
+
 /// The source of the block the driver writes as the owner starts a work: the work, added paused, is let on with nothing
 /// of it started. The block has no content to speak of; its version is what runs the cell that starts the work.
 pub const START: &str = "start";
@@ -1411,12 +1414,12 @@ impl Driver {
                 item.changed(Change {
                     at: now,
                     what: depends.clone(),
-                    why: None,
+                    why: Some(ADDED_UNDER.to_string()),
                 });
             }
         })?;
         let (item, number) = (self.store)
-            .add(&first, &new.flow, now, &work, &under)
+            .add(&first, &new.flow, now, &work, &under, Some(ADDED_UNDER))
             .map_err(|fault| self.stop(Fault::Store(fault), false))?;
         let crowded = (crowded.into_iter())
             .map(|crowded| Crowded {
@@ -1459,7 +1462,7 @@ impl Driver {
                 held.item.changed(Change {
                     at: now,
                     what: ItemChange::DependsOn(item),
-                    why: None,
+                    why: Some(ADDED_UNDER.to_string()),
                 });
                 held.revision = next_revision();
             }

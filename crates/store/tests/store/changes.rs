@@ -14,7 +14,7 @@ fn each_change_of_an_item_is_kept_in_order_with_why_and_the_item_is_read_as_they
     let mut store = Store::in_memory().expect("the store opens");
     let nothing = Work::default();
     store
-        .add(&first("first", "2", &[]), "judged", Time(10), &nothing, &[])
+        .add(&first("first", "2", &[]), "judged", Time(10), &nothing, &[], None)
         .unwrap();
     store
         .add(
@@ -23,10 +23,11 @@ fn each_change_of_an_item_is_kept_in_order_with_why_and_the_item_is_read_as_they
             Time(20),
             &nothing,
             &[],
+            None,
         )
         .unwrap();
     store
-        .add(&first("third", "1", &[]), "judged", Time(30), &nothing, &[])
+        .add(&first("third", "1", &[]), "judged", Time(30), &nothing, &[], None)
         .unwrap();
     let made = [
         (ItemNumber(2), ItemChange::Title("the second, narrowed".into()), 40),
@@ -72,7 +73,9 @@ fn an_item_is_added_with_its_tags_and_read_back_with_them_in_order() {
     let mut store = Store::in_memory().expect("the store opens");
     let mut tagged = first("tagged", "2", &[]);
     tagged.tags = vec!["page".into(), "engine".into()];
-    store.add(&tagged, "judged", Time(10), &Work::default(), &[]).unwrap();
+    store
+        .add(&tagged, "judged", Time(10), &Work::default(), &[], None)
+        .unwrap();
     let items = store.items().expect("the items are read");
     assert_eq!(items[0].tags, ["engine", "page"]);
     assert_eq!(items[0].first.tags, ["engine", "page"]);
@@ -84,7 +87,14 @@ fn changes_made_together_are_kept_with_the_works_they_grew_or_none_of_them() {
     let mut store = db.open();
     let work = first_work(&mut store);
     store
-        .add(&first("second", "2", &[]), "judged", Time(START), &Work::default(), &[])
+        .add(
+            &first("second", "2", &[]),
+            "judged",
+            Time(START),
+            &Work::default(),
+            &[],
+            None,
+        )
         .unwrap();
     let before = store.items().unwrap();
     let mut d = Driver::new();
@@ -113,7 +123,14 @@ fn changes_made_together_are_kept_with_the_works_they_grew_or_none_of_them() {
 fn a_change_of_an_item_or_onto_an_item_the_store_does_not_have_is_refused_and_nothing_is_kept() {
     let mut store = Store::in_memory().expect("the store opens");
     store
-        .add(&first("first", "2", &[]), "judged", Time(10), &Work::default(), &[])
+        .add(
+            &first("first", "2", &[]),
+            "judged",
+            Time(10),
+            &Work::default(),
+            &[],
+            None,
+        )
         .unwrap();
     let before = store.items().unwrap();
     let change = |item: u64, change: ItemChange| [(ItemNumber(item), change)];
@@ -296,7 +313,7 @@ fn what_an_item_continues_changes_as_each_change_leaves_it_and_each_is_kept_with
     let mut store = Store::in_memory().expect("the store opens");
     let nothing = Work::default();
     store
-        .add(&first("only", "2", &[]), "judged", Time(10), &nothing, &[])
+        .add(&first("only", "2", &[]), "judged", Time(10), &nothing, &[], None)
         .unwrap();
     let made = [
         (Some(Continues::Branch("old".to_string())), 20),

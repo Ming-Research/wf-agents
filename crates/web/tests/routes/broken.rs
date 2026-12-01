@@ -32,8 +32,9 @@ impl Storage for Unreadable {
         at: Time,
         first: &Work,
         under: &[ItemNumber],
+        why: Option<&str>,
     ) -> Result<(ItemNumber, WorkNumber), Fault> {
-        self.store.add(item, flow, at, first, under)
+        self.store.add(item, flow, at, first, under, why)
     }
 
     fn keep_flow(&mut self, kept: &KeptFlow) -> Result<(), Fault> {

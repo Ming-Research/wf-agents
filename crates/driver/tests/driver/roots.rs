@@ -184,7 +184,8 @@ fn an_act_that_makes_a_main_dependency_go_round_and_leaves_an_item_at_a_root_is_
     );
 }
 
-// An item is added where it stands: under an item, which then depends on it, or as a root of the owner's naming.
+// An item is added where it stands: under an item, which then depends on it and says why, or as a root of the owner's
+// naming.
 #[test]
 fn an_item_is_added_under_an_item_which_comes_to_depend_on_it_or_as_a_root_on_a_flow_that_only_delivers() {
     let mut h = H::new();
@@ -195,6 +196,16 @@ fn an_item_is_added_under_an_item_which_comes_to_depend_on_it_or_as_a_root_on_a_
     });
     assert_eq!(depends_on(&h, top), [item]);
     assert_eq!(h.d().main_dependent(item), Some(top));
+    // The dependency the add made of it is kept with a reason, as every change of an item is: it was added under it.
+    let reasons: Vec<Option<String>> = (h.d().works())
+        .find(|kept| kept.head.item == top)
+        .expect("the item is there")
+        .item
+        .changes
+        .iter()
+        .map(|change| change.why.clone())
+        .collect();
+    assert_eq!(reasons, [Some(driver::ADDED_UNDER.to_string())]);
     // The root of the owner's naming, on the flow that only delivers, has no item over it.
     assert_eq!(h.d().main_dependent(top), None);
 }

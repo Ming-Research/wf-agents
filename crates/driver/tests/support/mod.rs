@@ -620,9 +620,10 @@ impl Storage for Failing {
         at: Time,
         first: &Work,
         under: &[ItemNumber],
+        why: Option<&str>,
     ) -> Result<(ItemNumber, WorkNumber), store::Fault> {
         self.call(Op::Add)?;
-        self.store.add(item, flow, at, first, under)
+        self.store.add(item, flow, at, first, under, why)
     }
 
     fn change(

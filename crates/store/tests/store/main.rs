@@ -197,6 +197,7 @@ fn first_work(store: &mut Store) -> WorkNumber {
             Time(START),
             &Work::default(),
             &[],
+            None,
         )
         .expect("the item is added");
     work
