@@ -854,9 +854,6 @@ async fn a_full_run_no_runner_took_is_cancelled_and_held_and_a_project_with_no_w
 async fn a_full_run_past_its_time_is_cancelled_and_fails_the_check_with_its_jobs_as_they_ended() {
     let hub = Hub::new().with(|config| config.ci.as_mut().expect("a declaration").full.too_long = "1s".to_string());
     let head = hub.committed().await;
-    // What the test waits for is the runtime's time, and the work it started is done: from here the time is paused, and
-    // passes as the test waits for it.
-    tokio::time::pause();
     hub.github().runs_go_on();
     let jobs = vec![passed("lint"), check("test", Outcome::Pending)];
     hub.github()
