@@ -945,7 +945,7 @@ async fn the_line_of_the_items_at_a_root_holds_the_most_and_says_how_many_more_t
     // The home is #1 and each item stands under it: the three left out are the three after the twenty said whole.
     let first_left_out = web::attention::ROOTS as u64 + 2;
     assert_eq!(
-        others,
+        line.others,
         [first_left_out, first_left_out + 1, first_left_out + 2],
         "{answer}"
     );
