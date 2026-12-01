@@ -69,6 +69,9 @@ pub(crate) struct Stop {
     red_checks_on_main: Vec<RedCheck>,
     /// What the readings on the heads of main said of each test and each named check when the round began.
     known_on_main: Vec<Known>,
+    /// When what is carried out began, as the work's records say it, so that a host that looks for what it began for it
+    /// before finds it however long ago, and the engine started again since; none where nothing says.
+    began: Option<work::Time>,
 }
 
 /// Where what is carried out stands, as it says it, and what was said last of it.
@@ -97,6 +100,7 @@ impl Stop {
             red_on_main: Vec::new(),
             red_checks_on_main: Vec::new(),
             known_on_main: Vec::new(),
+            began: None,
         }
     }
 
@@ -128,6 +132,17 @@ impl Stop {
     /// it.
     pub(crate) fn fast_median(&self, test: &str) -> Option<f64> {
         self.fast_medians.get(test).copied()
+    }
+
+    /// The stop, which gives the host the time what is carried out began, as the work's records say it.
+    pub(crate) fn began(mut self, began: Option<work::Time>) -> Stop {
+        self.began = began;
+        self
+    }
+
+    /// When what is carried out began, as the work's records say it; none where they do not.
+    pub(crate) fn began_at(&self) -> Option<work::Time> {
+        self.began
     }
 
     /// The stop, which gives the host the tests that are red on the main of the work's project.

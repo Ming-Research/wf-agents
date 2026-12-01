@@ -163,7 +163,8 @@ impl<H: Host> ToolsTrait for Tools<H> {
             .test_time(call.test_time)
             .fast_medians(call.fast_medians.clone())
             .red_on_main(call.red_on_main.clone())
-            .red_checks_on_main(call.red_checks_on_main.clone());
+            .red_checks_on_main(call.red_checks_on_main.clone())
+            .began(began(&call));
         let inner = self.inner.clone();
         tokio::spawn(async move {
             let answered = if call.name == QUERY {
@@ -429,6 +430,18 @@ struct Call<'a> {
     input: &'a str,
     locking: &'a Locking,
     may_change: bool,
+}
+
+/// When the call began, as the work's records say it: the time of the entry that recorded it. None where the records do
+/// not hold the call, or have no time for its entry.
+fn began(call: &ToolCall) -> Option<work::Time> {
+    let called = call
+        .kept
+        .records
+        .called
+        .iter()
+        .find(|called| called.call == call.call)?;
+    call.kept.time_of(called.at)
 }
 
 /// Whether the cell whose run makes the call may change the work's branch: the cell of its run is found in the work's
@@ -1212,6 +1225,60 @@ pub(crate) mod tests {
                 red_checks: vec![check],
             }]
         );
+    }
+
+    // The host is told when the call began, as the work's records say it: the time of the entry that recorded the call,
+    // so that it finds the runs it asked for before the engine started again, however long ago they were made. A call
+    // the records do not hold has none.
+    #[tokio::test]
+    async fn the_host_is_given_the_time_the_works_records_say_the_call_began() {
+        let repo = Repo::new("true");
+        git::start(&repo.project, &repo.place(WORK), "main", "main")
+            .await
+            .unwrap();
+        let host = Fake::new("unused").runs("The tests passed.");
+        let tools = Tools::new(
+            host,
+            repo.project.clone(),
+            repo.data.clone(),
+            TAG.to_string(),
+            Arc::new(Mutex::new(())),
+            Querying::new(Limits::FIXED, None, &repo.data, ""),
+            said(),
+        );
+        let mut held = work::Work::default();
+        let called = |call, at| decide::Called {
+            call: CallId(call),
+            run: decide::RunId(1),
+            on: None,
+            at: decide::Seq(at),
+        };
+        held.records.called = vec![called(1, 2), called(2, 6)];
+        held.moments = vec![
+            work::Moment {
+                from: decide::Seq(1),
+                at: work::Time(1_000),
+            },
+            work::Moment {
+                from: decide::Seq(5),
+                at: work::Time(5_000),
+            },
+            work::Moment {
+                from: decide::Seq(9),
+                at: work::Time(9_000),
+            },
+        ];
+        let (to, mut said) = tokio::sync::mpsc::unbounded_channel();
+        let mut recorded = run_tests_call();
+        recorded.kept = Arc::new(held);
+        tools.call(recorded, CallReply::new(WORK, CallId(2), to.clone()));
+        said.recv().await.expect("the call is answered");
+        // Another call, which the records do not hold.
+        let mut unrecorded = run_tests_call();
+        unrecorded.call = CallId(3);
+        tools.call(unrecorded, CallReply::new(WORK, CallId(3), to));
+        said.recv().await.expect("the call is answered");
+        assert_eq!(tools.inner.host.began(), [Some(work::Time(5_000)), None]);
     }
 
     // A call the host could not carry out for now is not answered with the failure: it is said to be held, with why and
