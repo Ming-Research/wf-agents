@@ -583,6 +583,20 @@ describe('the tree', () => {
     expect(scene.stats.wayBuilds).toBe(builds + 2);
   });
 
+  it('draws at thirty frames a second while only the lights move, and at each frame of the screen while the tree is moved', () => {
+    scene.show([card(1, [worked(2, running(2))])]);
+    settle(scene);
+    scene.step(16);
+    expect(scene.frameCap()).toBe(30);
+    // The wheel moves the tree: each frame is drawn, and fewer again once it stands.
+    scene.scroll(40);
+    scene.step(16);
+    expect(scene.frameCap()).toBe(0);
+    settle(scene);
+    scene.step(16);
+    expect(scene.frameCap()).toBe(30);
+  });
+
   it('blurs a layer of glow only while it draws something', () => {
     scene.show([card(1, [worked(2, running(2))])]);
     settle(scene);
