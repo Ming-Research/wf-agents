@@ -961,9 +961,7 @@ fn seconds_between(from: &str, to: &str) -> Option<u64> {
 /// The milliseconds from 1970 to a timestamp in the form GitHub gives; none for one in any other form, or before 1970.
 fn millis(stamp: &str) -> Option<u64> {
     // default: a stamp that cannot be read gives no time, an unknown time and not a default one.
-    epoch(stamp)
-        .and_then(|seconds| u64::try_from(seconds).ok())
-        .map(|seconds| seconds * 1000)
+    u64::try_from(epoch(stamp)?).ok().map(|seconds| seconds * 1000)
 }
 
 /// The timestamp in the form GitHub gives, `YYYY-MM-DDTHH:MM:SSZ` in UTC, of a time in seconds since 1970; the

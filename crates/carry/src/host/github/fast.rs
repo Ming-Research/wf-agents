@@ -1282,7 +1282,9 @@ impl<A: Api> GitHub<A> {
                 Some(near) if tokio::time::Instant::now() < near => slow,
                 _ => fast,
             };
-            // Where no run of the call was found, the wait asked for one: a run found before is followed by its number.
+            // default: no run of the call found yet means the wait asked for it just now, as the wait that found none
+            // dispatches one, so it is looked for as the run just asked for; a run found before is followed by its
+            // number.
             let seeking = found.map_or(Seeking::Asked, Seeking::Found);
             let Some((runs, at, usual)) = self.runs_of(plan, poll, seeking, stop).await? else {
                 return Ok(None);
