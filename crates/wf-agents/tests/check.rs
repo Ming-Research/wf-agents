@@ -1,6 +1,6 @@
 //! `wf-agents flow check`, run as the command: a definition is compiled against the sources outside a work and the
-//! acts that the engine has, by their names, so that a source or an act misspelt is a fault; and `wf-agents flow
-//! page`, which serves the flows of the directories it is given.
+//! acts that the engine has, by their names, so that a source or an act misspelt is a fault, and the flows the
+//! repository defines have none; and `wf-agents flow page`, which serves the flows of the directories it is given.
 
 #[macro_use]
 extern crate test_support;
@@ -29,6 +29,27 @@ fn a_definition_whose_blocks_name_sources_the_engine_has_compiles() {
     let out = check(&small());
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     assert!(String::from_utf8_lossy(&out.stdout).starts_with("small compiles: "));
+}
+
+/// A flow as the repository defines it.
+fn repository(flow: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../flow").join(flow)
+}
+
+// The engineer's flow compiles against the sources the engine has.
+#[test]
+fn the_engineers_flow_compiles() {
+    let out = check(&repository("engineer"));
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+}
+
+// The deliver flow, the flow of a deliverable item, compiles against the sources and the acts the engine has.
+#[test]
+fn the_deliver_flow_compiles() {
+    let out = check(&repository("deliver"));
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(said.starts_with("deliver compiles: 1 cell, "), "{said}");
 }
 
 /// A copy of the small flow with `from` replaced by `to` in one of its files; `from` must be there.

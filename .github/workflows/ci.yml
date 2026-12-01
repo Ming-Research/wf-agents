@@ -377,7 +377,7 @@ jobs:
       - name: Format
         run: cargo fmt --all --check
       # The page is built into the binary (crates/page/build.rs), so it is built before anything compiles that crate. Its
-      # build of the files as they are is kept for every runner of the machine (as fast.yml keeps it), and its
+      # build of the files as they are is kept for every runner of the machine (as ci/fast keeps it), and its
       # dependencies are installed only when their lock changed.
       - name: Build the page
         working-directory: client
@@ -445,7 +445,7 @@ jobs:
       - id: nextest
         run: cargo nextest --version | grep -q '0.9.146'
       # The page is built into the binary (crates/page/build.rs), so it is built before anything compiles that crate. Its
-      # build of the files as they are is kept for every runner of the machine (as fast.yml keeps it), and its
+      # build of the files as they are is kept for every runner of the machine (as ci/fast keeps it), and its
       # dependencies are installed only when their lock changed.
       - name: Build the page
         id: page
@@ -471,7 +471,7 @@ jobs:
             tmp=$(mktemp -d "$HOME/page-builds/.new.XXXXXX") && cp -a dist/. "$tmp" && chmod 755 "$tmp" && { mv -T "$tmp" "$kept" 2>/dev/null || rm -rf "$tmp"; }
             find "$HOME/page-builds" -mindepth 1 -maxdepth 1 -mtime +3 -exec rm -rf {} +
           fi
-      # With the cargo profile ci (Cargo.toml) and nextest's profile ci (.config/nextest.toml), as fast.yml runs them:
+      # With the cargo profile ci (Cargo.toml) and nextest's profile ci (.config/nextest.toml), as ci/fast runs them:
       # where the engine gave the line of the history of tests' times (`test_stop`, in seconds), a test still running at
       # it is stopped and fails under its own name; the line is put in a copy of nextest's file, which names the profile
       # after it. Every test of the job's third runs to its end, so that a red run shows every test that fails, not the
