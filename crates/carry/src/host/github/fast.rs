@@ -233,16 +233,19 @@ impl Reader for Metrics<'_> {
 
 /// What the log of a job says of the step that failed it: the end of what the step printed ([`log::failed_step`]), or
 /// why the log could not be read.
-struct StepEnd {
-    job: u64,
-    said: Result<String, String>,
+pub(super) struct StepEnd {
+    pub(super) job: u64,
+    pub(super) said: Result<String, String>,
 }
 
 /// The jobs of a run that failed with nothing in its results to say why: each that judged the code and found it
 /// wanting and reported no failed test of its own, in results of its own as the names of their files tell
 /// ([`results::job_of`]), as a lint that reports no test, or a job whose own step failed before its tests; and each
 /// that failed, where the results could not be read.
-fn unexplained<'a>(jobs: &'a [Check], read: &'a Result<results::Run, String>) -> impl Iterator<Item = &'a Check> {
+pub(super) fn unexplained<'a>(
+    jobs: &'a [Check],
+    read: &'a Result<results::Run, String>,
+) -> impl Iterator<Item = &'a Check> {
     // A test the budget stopped or did not start says why its job failed as a failed test does.
     let ended = |outcome: results::Outcome| {
         matches!(
@@ -1420,7 +1423,7 @@ impl<A: Api> GitHub<A> {
 
     /// What the log of each job of a run that failed with nothing in what it uploaded to say why, by its id, says of
     /// the step that failed it ([`Reader::unexplained`]); a log that cannot be read is said so, and fails nothing else.
-    async fn step_ends(&self, jobs: &[Check], unexplained: &[u64]) -> Result<Vec<StepEnd>, Failed> {
+    pub(super) async fn step_ends(&self, jobs: &[Check], unexplained: &[u64]) -> Result<Vec<StepEnd>, Failed> {
         let mut ends = Vec::new();
         for job in jobs.iter().filter(|job| unexplained.contains(&job.id)) {
             let said = match self.api.log(job.id).await {

@@ -20,7 +20,9 @@ use web::observations::{
 };
 use web::plan::{Candidates, Field, Graph, Hits, Node, PlanChange, PlanChanges, Row, Standing, Tags};
 use web::pulls::{OpenPull, Pulls};
-use web::system::{Figure, Going, LeftOf, Past, RedTest, Rest, System, UnderWay, WaitReason, WaitedFor};
+use web::system::{
+    Figure, Going, LeftOf, NightlyReason, NightlyRed, Past, RedTest, Rest, System, UnderWay, WaitReason, WaitedFor,
+};
 use web::talks::{NewTalkMessage, Side, TalkAdded, TalkPage, TalksPage};
 use web::works::{
     Act, Added, Against, Back, Call, CellState, ChangeAsked, Checked, Continues, Dependency, Engine, EngineAct,
@@ -2640,8 +2642,17 @@ fn heed(line: &Line, now: u64) -> String {
             project,
             tests,
             works,
+            nightly,
         } => {
-            return main_red(project, tests, works, duration(now.saturating_sub(*since)));
+            return main_red(project, (tests, works, nightly), duration(now.saturating_sub(*since)));
+        }
+        Line::NightlyUnknown {
+            since,
+            project,
+            workflow,
+            reason,
+        } => {
+            return nightly_unknown(project, workflow, reason, *since, now);
         }
         // The engine could not pause the work, which had ended: it added an observation, which stands until handled.
         Line::Observed {
@@ -2908,36 +2919,121 @@ fn heed(line: &Line, now: u64) -> String {
 /// How many of the tests that are red on main a line of `wait` names.
 const RED_TESTS: usize = 5;
 
-/// That the main branch of a project fails these tests on its head, since when, and which works wait for it to pass.
-fn main_red(project: &str, tests: &[RedTest], works: &[Of], red_for: String) -> String {
-    let named: Vec<String> = (tests.iter().take(RED_TESTS))
-        .map(|test| format!("`{}`", test.name))
-        .collect();
-    let more = match tests.len().saturating_sub(RED_TESTS) {
-        0 => String::new(),
-        left => format!(" and {left} more"),
-    };
-    let mut heads: Vec<&str> = tests.iter().map(|test| test.head.as_str()).collect();
-    heads.sort_unstable();
-    heads.dedup();
-    let heads: Vec<String> = heads.iter().map(|head| head.chars().take(12).collect()).collect();
-    let waiting = if works.is_empty() {
-        "No work waits for it.".to_string()
-    } else {
-        let waiting: Vec<String> = (works.iter())
-            .map(|of| {
-                let (work, item) = (work_number(of.work), item_number(of.item));
-                format!("{work} for item {item}")
-            })
+/// That the main branch of a project fails these tests on its head, and which works wait for it to pass, and that these
+/// nightly workflows failed on it, which no work waits for; since when it has been red, as the earliest of them.
+fn main_red(project: &str, (tests, works, nightly): (&[RedTest], &[Of], &[NightlyRed]), red_for: String) -> String {
+    let mut said = String::new();
+    if !tests.is_empty() || nightly.is_empty() {
+        let named: Vec<String> = (tests.iter().take(RED_TESTS))
+            .map(|test| format!("`{}`", test.name))
             .collect();
-        format!("Waiting for it to pass: {}.", waiting.join(", "))
-    };
-    format!(
-        "The main branch of {project} is red: {}{more} fail{} on its head {}, for {red_for}. {waiting}",
-        named.join(", "),
-        if tests.len() == 1 { "s" } else { "" },
-        heads.join(", ")
-    )
+        let more = match tests.len().saturating_sub(RED_TESTS) {
+            0 => String::new(),
+            left => format!(" and {left} more"),
+        };
+        let mut heads: Vec<&str> = tests.iter().map(|test| test.head.as_str()).collect();
+        heads.sort_unstable();
+        heads.dedup();
+        let heads: Vec<String> = heads.iter().map(|head| head.chars().take(12).collect()).collect();
+        let waiting = if works.is_empty() {
+            "No work waits for it.".to_string()
+        } else {
+            let waiting: Vec<String> = (works.iter())
+                .map(|of| {
+                    let (work, item) = (work_number(of.work), item_number(of.item));
+                    format!("{work} for item {item}")
+                })
+                .collect();
+            format!("Waiting for it to pass: {}.", waiting.join(", "))
+        };
+        said = format!(
+            "The main branch of {project} is red: {}{more} fail{} on its head {}, for {red_for}. {waiting}",
+            named.join(", "),
+            if tests.len() == 1 { "s" } else { "" },
+            heads.join(", ")
+        );
+    }
+    if !nightly.is_empty() {
+        let each: Vec<String> = nightly.iter().map(nightly_red).collect();
+        said = if said.is_empty() {
+            format!(
+                "The main branch of {project} is red, for {red_for}: {}. No work waits for it.",
+                each.join("; ")
+            )
+        } else {
+            format!("{said} Also, {}.", each.join("; "))
+        };
+        said.push_str(" The System view says more.");
+    }
+    said
+}
+
+/// That a nightly workflow failed on main, on which commit and where a person sees the run, which jobs failed, and
+/// which tests, as the run's results say, or why they could not be read: a job and a test are named by the first few
+/// and counted, and what a failed step printed is left to the System view.
+fn nightly_red(red: &NightlyRed) -> String {
+    let commit: String = red.commit.chars().take(12).collect();
+    let mut said = format!(
+        "the nightly workflow {} failed on commit {commit} ({})",
+        red.workflow, red.url
+    );
+    match &red.jobs_unread {
+        Some(why) => said.push_str(&format!("; its jobs could not be read: {why}")),
+        None if !red.jobs.is_empty() => {
+            let names: Vec<&str> = red.jobs.iter().map(|job| job.name.as_str()).collect();
+            said.push_str(&format!("; failed jobs: {}", counted(&names, 0)));
+        }
+        None => {}
+    }
+    match &red.tests_unread {
+        Some(why) => said.push_str(&format!("; the results of its tests could not be read: {why}")),
+        None => {
+            if !red.failed.is_empty() || red.more > 0 {
+                let names: Vec<&str> = red.failed.iter().map(|test| test.name.as_str()).collect();
+                said.push_str(&format!("; failed tests: {}", counted(&names, red.more)));
+            }
+            if !red.unbuilt.is_empty() {
+                let units: Vec<&str> = red.unbuilt.iter().map(|unit| unit.unit.as_str()).collect();
+                said.push_str(&format!("; units not built: {}", counted(&units, 0)));
+            }
+        }
+    }
+    said
+}
+
+/// The first few of these names, each in backquotes, and how many more there are: those the list leaves out, and the
+/// ones it holds beyond what a line of `wait` names.
+fn counted(names: &[&str], left_out: u64) -> String {
+    let shown: Vec<String> = names.iter().take(RED_TESTS).map(|name| format!("`{name}`")).collect();
+    match (names.len().saturating_sub(RED_TESTS) as u64).saturating_add(left_out) {
+        0 => shown.join(", "),
+        more => format!("{} and {more} more", shown.join(", ")),
+    }
+}
+
+/// That a nightly workflow of a project has not run on main as it usually does, or that GitHub refused the engine's read
+/// of it, since when, and why.
+fn nightly_unknown(project: &str, workflow: &str, reason: &NightlyReason, since: u64, now: u64) -> String {
+    let held = duration(now.saturating_sub(since));
+    match reason {
+        NightlyReason::NotRun { why, last } => {
+            let last = match last {
+                Some(last) => format!("; its latest run began {} ago", duration(now.saturating_sub(*last))),
+                None => String::new(),
+            };
+            format!(
+                "The nightly workflow {workflow} of {project} has not run on main as it usually does, for {held}: \
+                 {why}{last}."
+            )
+        }
+        NightlyReason::Unreadable { why, .. } => format!(
+            "GitHub refused the engine's read of the nightly workflow {workflow} of {project}, which waiting does not \
+             mend, for {held}: {why}."
+        ),
+        NightlyReason::CadenceUnknown => format!(
+            "The nightly workflow {workflow} of {project} has run once, so how often it runs is not known, for {held}."
+        ),
+    }
 }
 
 /// A title, cut to what a line of `wait` or `observations` carries.
@@ -4817,6 +4913,7 @@ mod tests {
             short_of_time: vec![day(2 * 86_400_000, 1), day(86_400_000, 4), day(0, 2)],
             stopping: None,
             red_main: Vec::new(),
+            nightly_unknown: Vec::new(),
             unread_main: Vec::new(),
             waited: WaitedFor::default(),
         };
@@ -4866,6 +4963,7 @@ mod tests {
             short_of_time: Vec::new(),
             stopping: None,
             red_main: Vec::new(),
+            nightly_unknown: Vec::new(),
             unread_main: Vec::new(),
             waited: WaitedFor {
                 by: vec![
@@ -5005,6 +5103,7 @@ mod tests {
             short_of_time: Vec::new(),
             stopping: None,
             red_main: Vec::new(),
+            nightly_unknown: Vec::new(),
             unread_main: Vec::new(),
             waited: WaitedFor::default(),
         };
@@ -5148,6 +5247,7 @@ mod tests {
             project: "Firn-wf".to_string(),
             tests,
             works,
+            nightly: Vec::new(),
         };
         assert_eq!(
             heed(
@@ -5166,6 +5266,151 @@ mod tests {
             heed(&line(many, vec![]), 2 * hour),
             "The main branch of Firn-wf is red: `t1`, `t2`, `t3`, `t4`, `t5` and 2 more fail on its head abc, for 1h \
              00m. No work waits for it."
+        );
+    }
+
+    // A nightly workflow that failed is a red main with no test of its own: it says which workflow, on which commit and
+    // where the run is, which jobs failed and which tests, the first few by name and the rest counted, and where the
+    // results could not be read, that, with why; what a job's step printed is left to the System view. With tests that fail
+    // on the head as well, the nightly follows the sentence of the tests.
+    #[test]
+    fn wait_says_a_nightly_workflow_that_failed_on_main_with_its_commit_its_run_and_what_failed() {
+        let hour = 3_600_000;
+        let job = |name: &str| web::system::NightlyJob {
+            name: name.to_string(),
+            url: Some(format!("https://github.example/jobs/{name}")),
+            tail: None,
+        };
+        let test = |name: &str| web::system::NightlyTest {
+            unit: "io".to_string(),
+            name: name.to_string(),
+        };
+        let red = web::system::NightlyRed {
+            workflow: "nightly.yml".to_string(),
+            url: "https://github.example/actions/runs/77".to_string(),
+            commit: "0123456789abcdef0123".to_string(),
+            ended: hour,
+            jobs: vec![job("sanitizers"), job("io-hosts")],
+            jobs_unread: None,
+            failed: (1..=7).map(|n| test(&format!("t{n}"))).collect(),
+            unbuilt: Vec::new(),
+            more: 3,
+            tests_unread: None,
+        };
+        let line = |nightly: Vec<NightlyRed>, tests: Vec<RedTest>| Line::MainRed {
+            since: hour,
+            project: "Firn-wf".to_string(),
+            tests,
+            works: Vec::new(),
+            nightly,
+        };
+        let said = heed(&line(vec![red.clone()], Vec::new()), 3 * hour);
+        assert_eq!(
+            said,
+            "The main branch of Firn-wf is red, for 2h 00m: the nightly workflow nightly.yml failed on commit \
+             0123456789ab (https://github.example/actions/runs/77); failed jobs: `sanitizers`, `io-hosts`; failed \
+             tests: `t1`, `t2`, `t3`, `t4`, `t5` and 5 more. No work waits for it. The System view says more."
+        );
+        assert!(!said.contains("its head"), "{said}");
+        // Where the run's results could not be read, that is said with why, and no test is said to have failed.
+        let unread = NightlyRed {
+            failed: Vec::new(),
+            more: 0,
+            tests_unread: Some("the run uploaded no artifact test-results".to_string()),
+            jobs: Vec::new(),
+            jobs_unread: Some("HTTP 404: Not Found".to_string()),
+            ..red.clone()
+        };
+        let said = heed(&line(vec![unread], Vec::new()), 3 * hour);
+        assert!(
+            said.contains(
+                "; its jobs could not be read: HTTP 404: Not Found; the results of its tests could not be read: the \
+                 run uploaded no artifact test-results. No work waits"
+            ),
+            "{said}"
+        );
+        assert!(!said.contains("failed tests"), "{said}");
+        // Units that were not built are named, and the jobs beyond the first few are counted.
+        let unbuilt = NightlyRed {
+            failed: Vec::new(),
+            more: 0,
+            unbuilt: vec![web::system::NightlyUnbuilt {
+                unit: "soak".to_string(),
+                why: "error[E0432]".to_string(),
+            }],
+            jobs: (1..=6).map(|n| job(&format!("j{n}"))).collect(),
+            ..red.clone()
+        };
+        let said = heed(&line(vec![unbuilt], Vec::new()), 3 * hour);
+        assert!(
+            said.contains("failed jobs: `j1`, `j2`, `j3`, `j4`, `j5` and 1 more; units not built: `soak`."),
+            "{said}"
+        );
+        // Beside tests that fail on the head, the nightly is said after them, and the work that waits is still said.
+        let test = RedTest {
+            unit: "carry".to_string(),
+            name: "tools::a".to_string(),
+            head: "abc".to_string(),
+        };
+        let said = heed(&line(vec![red], vec![test]), 3 * hour);
+        assert!(
+            said.starts_with(
+                "The main branch of Firn-wf is red: `tools::a` fails on its head abc, for 2h 00m. No work waits for \
+                 it. Also, the nightly workflow nightly.yml failed on commit 0123456789ab"
+            ),
+            "{said}"
+        );
+    }
+
+    // A nightly workflow that has not run on main as it usually does, and one GitHub refused, are lines of their own, said
+    // with since when and why, and with when the workflow last ran where it did; one that ran once says its pace is not
+    // known.
+    #[test]
+    fn wait_says_a_nightly_workflow_that_has_not_run_or_that_github_refused_with_since_when_and_why() {
+        let (hour, day) = (3_600_000, 86_400_000);
+        let line = |reason| Line::NightlyUnknown {
+            since: hour,
+            project: "Firn-wf".to_string(),
+            workflow: "nightly.yml".to_string(),
+            reason,
+        };
+        assert_eq!(
+            heed(
+                &line(NightlyReason::NotRun {
+                    why: "its latest run began longer ago than the longest gap between its recent runs, 1d".to_string(),
+                    last: Some(hour),
+                }),
+                hour + 2 * day
+            ),
+            "The nightly workflow nightly.yml of Firn-wf has not run on main as it usually does, for 2d 00h: its \
+             latest run began longer ago than the longest gap between its recent runs, 1d; its latest run began 2d \
+             00h ago."
+        );
+        assert_eq!(
+            heed(
+                &line(NightlyReason::NotRun {
+                    why: "it has no run on main".to_string(),
+                    last: None,
+                }),
+                2 * hour
+            ),
+            "The nightly workflow nightly.yml of Firn-wf has not run on main as it usually does, for 1h 00m: it has no \
+             run on main."
+        );
+        assert_eq!(
+            heed(
+                &line(NightlyReason::Unreadable {
+                    why: "HTTP 404: Not Found".to_string(),
+                    held: false,
+                }),
+                2 * hour
+            ),
+            "GitHub refused the engine's read of the nightly workflow nightly.yml of Firn-wf, which waiting does not \
+             mend, for 1h 00m: HTTP 404: Not Found."
+        );
+        assert_eq!(
+            heed(&line(NightlyReason::CadenceUnknown), 2 * hour),
+            "The nightly workflow nightly.yml of Firn-wf has run once, so how often it runs is not known, for 1h 00m."
         );
     }
 
@@ -6495,6 +6740,7 @@ mod tests {
             short_of_time: Vec::new(),
             stopping: None,
             red_main: Vec::new(),
+            nightly_unknown: Vec::new(),
             unread_main: Vec::new(),
             waited: WaitedFor::default(),
         };
@@ -6537,6 +6783,7 @@ mod tests {
             short_of_time: Vec::new(),
             stopping: None,
             red_main: Vec::new(),
+            nightly_unknown: Vec::new(),
             unread_main,
             waited: WaitedFor::default(),
         };
@@ -6681,6 +6928,7 @@ mod tests {
             short_of_time: Vec::new(),
             stopping: None,
             red_main: Vec::new(),
+            nightly_unknown: Vec::new(),
             unread_main: Vec::new(),
             waited: WaitedFor::default(),
         };
@@ -6753,6 +7001,7 @@ mod tests {
             short_of_time: Vec::new(),
             stopping: None,
             red_main: Vec::new(),
+            nightly_unknown: Vec::new(),
             unread_main: Vec::new(),
             waited: WaitedFor::default(),
         };
@@ -6857,6 +7106,7 @@ mod tests {
             short_of_time: Vec::new(),
             stopping: None,
             red_main: Vec::new(),
+            nightly_unknown: Vec::new(),
             unread_main: Vec::new(),
             waited: WaitedFor::default(),
         };
