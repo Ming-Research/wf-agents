@@ -1534,8 +1534,8 @@ pub struct Against {
     pub past: bool,
 }
 
-/// The line of a measure's history, which stands past the largest of the values of its kind by as much as that is
-/// past their median.
+/// The line of a measure's history, which stands past the largest of the values of its kind that are left once the top
+/// one in twenty is set aside, by as much as that is past their median.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Line {

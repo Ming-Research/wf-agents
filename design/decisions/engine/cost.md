@@ -3,10 +3,18 @@
 How the engine judges what rounds, tool calls and works take, the size of a tool call's result included, where what went past its line is given, how it tells that a round or a fork missed its cache, and which miss pauses a work.
 
 ### decision a-line-comes-from-the-history-of-its-kind
-Every threshold line that a round, an act or a tool call is judged by is worked out from the history of its kind on the flow; where there are too few of them, nothing is judged.
+Every threshold line a round, an act or a tool call is judged by is drawn from the history of its kind on the flow, past what is left once its top one in twenty is set aside; too few values, none.
 - replaced: The number of values a history needs before it gives a line, set in the installation, was on main; the owner changed it, because it is the same on every machine.
+- replaced: A line drawn past the largest value of its history, by as much as that is past the median, was on main; the owner changed it, because one extreme round lifted it past all the rest: on the recorded rounds it caught none (data: `research/line-past-extremes-measured.md`).
 - rejected: an agent proposed fixed limits on a round, a work and a day, and a session's limit lowered by hand; the owner rejected it, because a number set by hand that pins one point is not a good way.
 - rejected: an agent proposed three fixed limits on what is sent to an agent, on one input, on a round's own content and on a whole message; the owner rejected it, because a fixed threshold misses small faults and flags large sends that are sound.
+- rejected: an agent proposed the 99th percentile alone as the line; the owner rejected it, because a history of under a hundred values makes it the largest value, which one extreme value lifts (data: `research/line-past-extremes-measured.md`).
+- rejected: an agent proposed the third quartile plus three times the range between the quartiles as the line; the owner rejected it, because about 6% of the rows of runs asking for calls would stop, and where most values are one the range is none (data: `research/line-past-extremes-measured.md`).
+
+### decision a-tests-stop-is-the-line-of-the-slowest-test-of-each-check
+The longest a test may run in the project's CI is the line of the history of the merged checks' slowest passed tests, one value to a check, and not of every test's time together.
+- rejected: an agent proposed drawing it from the times of every test of the latest merged checks together; the owner rejected it, because it would stand at 0.84 seconds and stop 2.8% of the sound tests, the long ones being sound (data: `research/line-past-extremes-measured.md`).
+- rejected: an agent proposed keeping the line past the largest value for the times of every test together, as the one place that is drawn so; the owner rejected it, because two ways of drawing a line stand side by side and one extreme test still lifts it.
 
 ### decision the-guard-stops-on-growth-alone
 The run guard stops a round only when its context grows, or its first prompt jumps, past two threshold lines at once; what a round costs and how long it takes stop nothing.
