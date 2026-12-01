@@ -13,8 +13,8 @@ use service::{Along, CallReply, Round, RoundReply, Rounds, Scripted, ToolCall, T
 use store::{ItemChange, Storage, Store, WorkNumber};
 
 use crate::{
-    START, add_item, deliver_flow, edit, get_json, greeted, not_homes, pass, post, refused, running, running_flow,
-    running_on, running_scripted, times, trial_dir, trial_flow, trial_has, trial_script,
+    START, add_item, deliver_flow, edit, get_json, greeted, home, not_homes, pass, post, refused, running,
+    running_flow, running_on, running_scripted, times, trial_dir, trial_flow, trial_has, trial_script,
 };
 
 /// The trial item's line once its plan's run reached its limit of returns and called the owner, call 2, five and a half
@@ -569,15 +569,23 @@ async fn a_request_held_open_with_no_mark_gives_what_came_while_it_was_held() {
     let held = tokio::spawn(async move { get_json(&asking, "/api/v1/attention?wait=600").await });
     pass(1000).await;
     assert!(!held.is_finished(), "answered with nothing standing");
-    assert_eq!(
-        add_item(&router, &item("Greet the user", json!([]))).await.0,
-        StatusCode::OK
-    );
+    // The home an item stands under is added first, and is what comes first: it is paused with its reason, to be let on
+    // while slots are free, which is all it gives.
+    let under = home(&router, "trial").await;
     pass(1000).await;
     assert!(held.is_finished(), "what came was not given");
     let answer = held.await.unwrap();
     assert_eq!(answer["whole"], json!(false), "{answer}");
-    assert_eq!(kinds(&answer), ["unexplained", "slots"], "{answer}");
+    assert_eq!(kinds(&answer), ["slots"], "{answer}");
+    assert_eq!(answer["lines"][0]["items"], json!(1), "{answer}");
+    // The item added under it, and held with no reason, comes as it did before the homes: a pause with no reason stands.
+    let marked = mark(&answer);
+    pass(1000).await;
+    let mut added = item("Greet the user", json!([]));
+    added["under"] = json!([under]);
+    assert_eq!(post(&router, "/api/v1/items", &added).await.0, StatusCode::OK);
+    let then = get_json(&router, &format!("/api/v1/attention?since={marked}")).await;
+    assert_eq!(kinds(&then)[0], "unexplained", "{then}");
 }
 
 // A work that ended while a request was held is given, once.

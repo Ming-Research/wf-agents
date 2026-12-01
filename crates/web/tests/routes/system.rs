@@ -120,7 +120,7 @@ async fn all_time_gives_the_merge_and_what_was_spent_on_each_cell_and_model() {
         counted,
         json!([
             {
-                "start": week, "spent": spent, "pinged": nothing, "merged": 1, "cancelled": 0, "added": 1, "sentBack": 0,
+                "start": week, "spent": spent, "pinged": nothing, "merged": 1, "cancelled": 0, "added": 2, "sentBack": 0,
                 "failed": 0
             },
             {
@@ -265,7 +265,7 @@ async fn a_round_sent_back_is_given_with_why_and_a_round_that_failed_with_its_ca
     told.reverse();
     let sent_back: Vec<Value> = (system["sentBack"].as_array().unwrap().iter())
         .map(|r| {
-            assert_eq!((&r["work"], &r["item"]), (&json!(1), &json!(1)), "{r}");
+            assert_eq!((&r["work"], &r["item"]), (&json!(2), &json!(2)), "{r}");
             json!({ "cell": r["cell"], "run": r["run"], "round": r["round"], "began": r["began"], "unmet": r["unmet"] })
         })
         .collect();
@@ -1114,8 +1114,8 @@ fn a_read_of_the_system_works_out_again_only_the_works_that_changed_and_gives_wh
     let (asked, ..) = answered(&mut driver, START + 120 * S, 40);
     assert_eq!(
         read(&driver, START + 200 * S),
-        3,
-        "every work's part is worked out at the first read"
+        6,
+        "every work's part is worked out at the first read: the three items' and their homes'"
     );
     assert_eq!(
         read(&driver, START + 300 * S),
@@ -1137,7 +1137,11 @@ fn a_read_of_the_system_works_out_again_only_the_works_that_changed_and_gives_wh
     let item = driver.work(asked).unwrap().item.number;
     let cancel = vec![(item, driver::Asked::Cancel)];
     (driver.change(work::Time(START + 600 * S), Some("Not needed."), cancel)).unwrap();
-    assert_eq!(read(&driver, START + 700 * S), 1, "the work cancelled alone");
+    assert_eq!(
+        read(&driver, START + 700 * S),
+        2,
+        "the work cancelled and the home that depends on it, whose dependencies changed with it"
+    );
     let system =
         serde_json::to_value(web::system::System::of(&driver, work::Time(START + 700 * S), &[]).unwrap()).unwrap();
     assert_eq!(system["cancelled"].as_array().map(Vec::len), Some(1), "{system}");
@@ -1191,7 +1195,11 @@ fn an_item_merged_outside_the_engine_is_counted_as_neither_a_merge_nor_a_cancel_
     let all = over(&[]);
     assert_eq!(all["merged"], json!([]), "{all}");
     assert_eq!(all["cancelled"], json!([]), "{all}");
-    assert_eq!(all["added"].as_array().map(Vec::len), Some(1), "{all}");
+    assert_eq!(
+        all["added"].as_array().map(Vec::len),
+        Some(2),
+        "the item and its home: {all}"
+    );
     assert_eq!(
         all["byWork"].as_array().map(Vec::len),
         Some(1),
@@ -1201,7 +1209,7 @@ fn an_item_merged_outside_the_engine_is_counted_as_neither_a_merge_nor_a_cancel_
     let week = &weekly["weeks"][0];
     assert_eq!(
         (&week["merged"], &week["cancelled"], &week["added"]),
-        (&json!(0), &json!(0), &json!(1)),
+        (&json!(0), &json!(0), &json!(2)),
         "{weekly}"
     );
 }

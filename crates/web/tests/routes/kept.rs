@@ -744,7 +744,11 @@ async fn a_read_the_page_gave_up_does_not_leave_a_work_waiting_for_a_look_that_n
         .await
         .expect("the next read is given");
     assert_eq!(next["items"][1]["work"]["changed"]["added"], 3);
-    assert_eq!(looking.asked(), 1, "one look was made, whoever asked");
+    assert_eq!(
+        looking.asked(),
+        2,
+        "one look was made of each of the two works, the home's and the item's, whoever asked"
+    );
 }
 
 /// The trial flow's script, as its text.
@@ -761,7 +765,7 @@ async fn a_read_does_not_wait_for_git_and_the_page_is_told_when_the_look_ends() 
     greeted(router).await;
     let first = read(router, None).await;
     assert_eq!(first["items"][1]["work"]["changed"]["added"], 3);
-    assert_eq!(looking.asked(), 1);
+    assert_eq!(looking.asked(), 2, "a look of the home's work and of the item's");
     let request = Request::builder().uri("/api/v1/changes").body(Body::empty()).unwrap();
     let mut stream = router.clone().oneshot(request).await.unwrap().into_body();
     next(&mut stream).await;
@@ -781,13 +785,13 @@ async fn a_read_does_not_wait_for_git_and_the_page_is_told_when_the_look_ends() 
         "the lines as they were"
     );
     pass(10).await;
-    assert_eq!(looking.asked(), 2);
+    assert_eq!(looking.asked(), 3, "one look more, of the item that moved");
     // A second read while the look runs starts no second one.
     let again = tokio::time::timeout(Duration::from_secs(1), read(router, Some(&cursor(&held))))
         .await
         .expect("nor does this one");
     pass(10).await;
-    assert_eq!(looking.asked(), 2, "{again}");
+    assert_eq!(looking.asked(), 3, "{again}");
 
     // The look ends: the stream says that items changed, and the next read gives the new lines.
     looking.let_end.add_permits(1);
@@ -813,7 +817,8 @@ async fn a_read_waits_for_the_first_look_at_a_work_and_for_no_other() {
     );
     let waiting = tokio::time::timeout(Duration::from_secs(5), read(router, None)).await;
     assert!(waiting.is_err(), "the read waits for the first look");
-    looking.let_end.add_permits(1);
+    // The home's work and the item's each wait for a first look.
+    looking.let_end.add_permits(2);
     pass(100).await;
     let read = read(router, None).await;
     assert_eq!(read["items"][1]["work"]["changed"]["added"], 3);
@@ -910,7 +915,11 @@ async fn a_look_that_ends_after_the_work_moved_again_leaves_no_old_lines_until_s
     );
     let held = read(router, Some(&cursor(&first))).await;
     pass(10).await;
-    assert_eq!(looking.asked(), 2);
+    assert_eq!(
+        looking.asked(),
+        3,
+        "the home's look and the item's, and one more of the item that moved"
+    );
     // It moves again while the look is held, and the read after that starts no second look.
     assert_eq!(
         post(router, "/api/v1/works/2/acts", &json!({ "kind": "resume" }))
@@ -920,7 +929,7 @@ async fn a_look_that_ends_after_the_work_moved_again_leaves_no_old_lines_until_s
     );
     read(router, Some(&cursor(&held))).await;
     pass(10).await;
-    assert_eq!(looking.asked(), 2);
+    assert_eq!(looking.asked(), 3);
     // What the page was told so far is read and gone.
     while tokio::time::timeout(Duration::from_millis(500), next(&mut stream))
         .await
@@ -936,7 +945,7 @@ async fn a_look_that_ends_after_the_work_moved_again_leaves_no_old_lines_until_s
         told |= said.contains("\"items\":true");
     }
     assert!(
-        told || looking.asked() >= 3,
+        told || looking.asked() >= 4,
         "no notice of the items and no look of the work as it stands, asked {} looks",
         looking.asked()
     );
