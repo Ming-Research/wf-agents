@@ -1418,7 +1418,7 @@ async fn a_measurement_the_project_cannot_run_is_refused_before_anything_is_push
 // A measurement's run is waited for as long as its own declaration says, not as long as the fast workflow's: one that
 // goes on past it is cancelled, and said so, with no metric given, and so is one a person cancels. About a second
 // alone, which is the wait itself; the one test of the limit of a measurement's run and of one cancelled.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_measurement_cancelled_by_its_limit_or_by_a_person_is_said_so_and_gives_no_metric() {
     let hub = Hub::new().with(measuring).with(|config| {
         let ci = config.ci.as_mut().expect("a declaration");

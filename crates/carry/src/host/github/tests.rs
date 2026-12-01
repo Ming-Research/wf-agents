@@ -850,7 +850,7 @@ async fn a_full_run_no_runner_took_is_cancelled_and_held_and_a_project_with_no_w
 // A full run not complete in the time the project gives it is cancelled, and is what it is once it has ended: the check
 // fails, its jobs said as they ended (the job GitHub cancelled says so, not "not complete", which was only what it was
 // when the cancel was asked), and no round of the check is failed for it.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_full_run_past_its_time_is_cancelled_and_fails_the_check_with_its_jobs_as_they_ended() {
     let hub = Hub::new().with(|config| config.ci.as_mut().expect("a declaration").full.too_long = "1s".to_string());
     let head = hub.committed().await;

@@ -48,3 +48,41 @@ page = [
   "src/console/named.browser.test.tsx",
   "src/console/replies.browser.test.tsx",
 ]
+
+[group.histories]
+why = "Random histories of works through the decision, the loop, the driver, the store and the context manager, each step checked against the engine's properties and each test counting the cases it reached and failing where one went unreached. They take 4 to 86 s each in a fast run (many_works of the driver 86 s, the others 8 to 28 s once the repeated reads of the records were taken out of the walk), because every step reads a work's whole records; fewer seeds or steps reach fewer of the rare cases they count (a stop between two calls, a flow changed midway, a question answered after its cell moved on), and no example written by hand finds the interleavings they find. They read the crates the engine is made of and the flows' files, as `paths` lists."
+paths = [
+  "flow/",
+  "crates/context/",
+  "crates/decide/",
+  "crates/driver/",
+  "crates/engine/",
+  "crates/flow/",
+  "crates/reading/",
+  "crates/store/",
+  "crates/test_support/",
+  "crates/work/",
+  "Cargo.toml",
+  "Cargo.lock",
+]
+rust = [
+  "binary_id(=driver::histories) & test(=many_works_keep_the_drivers_properties_with_and_without_stops_and_failures)",
+  "binary_id(=driver::driver) & (test(=stops::a_history_stopped_at_any_call_of_the_store_ends_as_it_does_with_no_stop) | test(=outage::no_round_is_handed_out_under_an_account_whose_usage_limit_stands))",
+  "binary_id(=context::histories) & test(=every_round_is_filled_with_what_its_session_lacks_by_the_kinds_of_its_cell)",
+  "binary_id(=engine::engineer) & test(=random_works_on_the_engineers_flow_keep_what_the_flow_must)",
+  "binary_id(=engine::questions) & test(=questions_and_answers_at_any_step_keep_the_waits_and_the_merge_gate)",
+  "binary_id(=flow::explored) & test(=the_engineers_flow_keeps_every_property_on_every_path_explored_and_reaches_every_rare_path)",
+  "binary_id(=store::store) & test(=histories::a_work_saved_at_every_step_and_loaded_back_at_random_ends_as_the_one_kept_in_memory)",
+]
+
+[group.gate]
+why = "The gate that keeps a self-hosted machine quiet while a measurement times on it (`runner/measure-gate.sh`), run as a runner runs it, with real processes: each of its two tests gives a job a few seconds in which it must not start (2.5 s each, three times in one test), and the script itself looks at the machine's processes once a second, so the tests take 5 to 13 s each. What the script does where a measurement waits for the jobs that run and not for those that wait cannot be seen without those seconds, and nothing else in the suite runs the script. They read the script and the test, as `paths` lists."
+paths = [
+  "runner/",
+  "crates/carry/tests/gate.rs",
+  "Cargo.toml",
+  "Cargo.lock",
+]
+rust = [
+  "binary_id(=carry::gate)",
+]

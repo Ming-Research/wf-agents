@@ -216,7 +216,7 @@ async fn a_run_on_githubs_own_machines_waits_on_and_the_runners_are_not_asked_af
 // not run while it does: it waits longer than that time with no job under way and is not cut for it. It says the
 // runner it waits for from the first look, before the runners are asked after, and none once a job is under way; and
 // its jobs are looked at by one look at a time, which GitHub counts only as the jobs change.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_started_run_whose_jobs_wait_for_a_runner_is_not_timed_while_they_wait_and_says_which() {
     let hub = on_14900k(Hub::new()).with(|config| {
         config.ci.as_mut().expect("a declaration").fast.too_long = "1s".to_string();
@@ -313,7 +313,7 @@ async fn a_started_run_whose_jobs_wait_for_a_runner_is_not_timed_while_they_wait
 // A started run whose jobs wait for a runner where none of its kind is online is not cancelled as one no runner took,
 // since a job of it has run: the time it waits is counted from when the runners were asked after, and it is cut once
 // that time passes the time it may take, said with the job as GitHub ended it once the run was cancelled.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_started_run_whose_jobs_wait_where_no_runner_is_online_is_timed_and_not_cancelled_as_never_started() {
     let hub = on_14900k(Hub::new()).with(|config| {
         config.ci.as_mut().expect("a declaration").fast.too_long = "1s".to_string();
@@ -342,7 +342,7 @@ async fn a_started_run_whose_jobs_wait_where_no_runner_is_online_is_timed_and_no
 // GitHub says a run queued again once a job of it has run and the next waits for a runner, as a run's test job ends and
 // its job that gathers the results waits. Such a run is under way and is not cancelled as never started, though no
 // runner of its kind is online or the runners cannot be read: it waits on, and its results are read once it completes.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_run_queued_again_after_a_job_ran_is_not_cancelled_and_is_read_once_it_completes() {
     for runners in [Ok(Vec::new()), refused()] {
         let hub = on_14900k(Hub::new());
@@ -428,7 +428,7 @@ async fn a_queued_run_none_of_whose_jobs_started_is_cancelled_as_never_started()
 
 // A run that waits and is then taken by a runner is timed from then on: a run queued for longer than the time a run may
 // take, and then started, is not cut for time at once, as one that had run all that time would be.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_run_queued_longer_than_the_time_it_may_take_is_not_cut_for_it_once_it_starts() {
     let hub = on_14900k(Hub::new()).with(|config| {
         config.ci.as_mut().expect("a declaration").fast.too_long = "1s".to_string();
