@@ -238,6 +238,31 @@ fn a_run_at_its_limit_is_a_line() {
     );
 }
 
+// An item depends on items added after it as well as before it: it stands under the items that wait for it as they are
+// added. A work that waits for one added after its own is idle as one that waits for an item added before it is, which
+// is read first. Fails where the work that waits for the later item is left out of the lines, for its item was read
+// before the one it waits for.
+#[test]
+fn a_work_waiting_for_an_item_added_after_its_own_is_idle_as_one_waiting_for_an_item_added_before_it_is() {
+    let mut h = H::new();
+    let (a, wa) = h.add(new_item("a", &[], "short"));
+    let (b, _) = h.add(new_item("b", &[], "short"));
+    assert!(a < b);
+    assert!(h.change(a, ItemChange::DependsOn(b)).0);
+    h.let_on(wa);
+    assert_eq!(h.decision(wa), waits_for_dependencies("draft"));
+    assert_eq!(
+        since(&h, None).lines.first().map(|line| line.heed.clone()),
+        Some(Heed::Idle {
+            work: wa,
+            items: vec![Idle {
+                item: b,
+                why: Stuck::Paused
+            }],
+        })
+    );
+}
+
 #[test]
 fn a_work_waiting_for_an_item_nobody_lets_on_is_idle_and_again_when_that_item_stops_again() {
     let mut h = H::new();

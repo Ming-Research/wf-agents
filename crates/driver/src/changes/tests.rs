@@ -870,18 +870,18 @@ fn over(ended: &[(u64, End)]) -> Ends {
         .collect()
 }
 
-// An item stands at a root where no item depends on it: where it has not ended, none that has not ended, which is to say
-// that an item that has not ended is waited for by one that has not. Fails where an item that has ended is held to the
-// same, or an item that is waited for by none that has not ended is taken for one that has a parent.
+// An item stands at a root where nothing depends on it, and an item that has not ended where nothing that has not ended
+// depends on it. Fails where an item that has ended is held to the same, or an item that only an item that has ended
+// depends on is taken for one that has a parent.
 #[test]
 fn an_item_that_has_not_ended_needs_a_parent_that_has_not_ended_and_one_that_has_ended_any_parent() {
     // 2 depends on 1, 3 on 2: 3 stands at the root.
     let items = stand(&[(1, &[]), (2, &[1]), (3, &[2])]);
     assert_eq!(orphaned(&items, &Ends::new()), BTreeSet::from([ItemNumber(3)]));
-    // 3 cancelled: it stands at the root all the same, with no parent, and 2 has a parent that has not ended.
+    // 3 cancelled: it stands at the root all the same, with no parent, and 2 is left with no parent that has not ended.
     assert_eq!(
         orphaned(&items, &over(&[(3, End::Cancelled)])),
-        BTreeSet::from([ItemNumber(3)])
+        BTreeSet::from([ItemNumber(2), ItemNumber(3)])
     );
     // 2 cancelled: 1 has a parent, but not one that has not ended, which an item that has not ended needs.
     assert_eq!(

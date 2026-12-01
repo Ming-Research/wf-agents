@@ -4816,10 +4816,16 @@ mod tests {
             assert_eq!(lines, driver.attention_afresh().expect("the driver answers"));
             (lines, cost)
         };
-        let works = 2 * RUNGS + 1;
+        // The works of the ladder, the foot, and the home each stands under.
+        let works = driver.works().count();
+        assert_eq!(works, 2 * (2 * RUNGS + 1));
         let moments: usize = driver.works().map(|kept| kept.work.moments.len()).sum();
         let (first, (decisions, read_since)) = read(&driver);
-        assert_eq!(first.len(), 2 * RUNGS, "every work of the ladder is idle: {first:?}");
+        assert_eq!(
+            first.len(),
+            works - 1,
+            "every work but the foot, which the owner has not let on, is idle: {first:?}"
+        );
         assert!(
             decisions <= works + moments,
             "{decisions} standings decided for {works} works of {moments} moments"
