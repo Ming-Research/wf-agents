@@ -11,12 +11,14 @@
 // once; the map is one size for every tree and frames the part the screen shows; the view stands through a change of
 // height or theme; and once destroyed, a scene listens to nothing and leaves the others drawing. The pointer and the
 // wheel are events sent to the canvas at the points the test works out from where the cards stand (`cardAt`, `place`),
-// so that each lands where the test means; the keys are the browser's own. They pin as well: a click on an item's
-// funnel folds what is under it into a dot and a click on the dot shows it again, both selecting nothing, the fold
-// turning over its time; the console keeps that choice over its own rule; a lit way turns into the cards it joins along
-// its own curve; the way to a work the engine runs a call for is lit, as to one whose round runs; and the item selected
-// flashes once when asked, as a click on its title in the panel asks, and then draws nothing that stands again while
-// only the lights move.
+// so that each lands where the test means; the keys are sent to the page as the browser sends them, and the browser's
+// own keys, typing and pointer, which cost the frames the page draws (a tenth of a second each in software WebGL, and
+// about five of them for one key), are used where a test is of what the browser does with them. They pin as well: a
+// click on an item's funnel folds what is under it into a dot and a click on the dot shows it again, both selecting
+// nothing, the fold turning over its time; the console keeps that choice over its own rule; a lit way turns into the
+// cards it joins along its own curve; the way to a work the engine runs a call for is lit, as to one whose round runs;
+// and the item selected flashes once when asked, as a click on its title in the panel asks, and then draws nothing that
+// stands again while only the lights move.
 
 import '../styles/tokens.css';
 import '../styles/parts.css';
@@ -124,6 +126,16 @@ const drew = async () => {
   await frame();
   await frame();
 };
+
+/// Text set in a field as typing sets it: the field has the keys, its value is the text, and the page is told by the
+/// `input` event it listens to. The browser's own typing (`userEvent.fill`) comes through the browser's input, which
+/// waits on the frames the page draws, a tenth of a second each in software WebGL: ten of them for one fill, against
+/// none here.
+function typed(field: HTMLInputElement, text: string) {
+  field.focus();
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(field, text);
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+}
 
 /// Waits until the tree stands still: three frames in a row in which nothing moved and no fold turned, which it reaches
 /// within a second of frames of what moved it. The bound is in frames, which the scene moves by, not in time, which a
@@ -1497,6 +1509,11 @@ describe('the console page', () => {
   const folded = () => container.querySelector('aside.cw')?.classList.contains('cw-open') === false;
   const button = (words: string) =>
     [...container.querySelectorAll('button')].find((b) => b.textContent === words) ?? null;
+  /// A key pressed on the page as the browser sends it: to `on`, the element that has the keys, the page where none
+  /// does. The tests of what the page does with a key send it so, as the browser's own (`userEvent.keyboard`) comes
+  /// through the browser's input, which waits on the frames the page draws, about half a second for each key.
+  const key = (k: string, keys: KeyboardEventInit = {}, on: Element = document.body) =>
+    on.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...keys }));
 
   it('shows the open items at first, and the done and the cancelled as their boxes are ticked, keeping the boxes ticked in the browser', async () => {
     const scene = await drawn();
@@ -1669,7 +1686,8 @@ describe('the console page', () => {
 
   it('shows the search only from `/`, over the middle of the top of the console, finds by number and by a part of the title, and closes at a press elsewhere or Escape', async () => {
     await drawn();
-    // Nothing of it shows until `/`.
+    // Nothing of it shows until `/`. This is the one test of the search in which the browser's own keys and typing are
+    // used, `/`, one fill and Escape; the others send them to the page, as the page hears them.
     expect(field()).toBeNull();
     await userEvent.keyboard('/');
     await expect.poll(() => document.activeElement !== null && document.activeElement === field()).toBe(true);
@@ -1679,7 +1697,7 @@ describe('the console page', () => {
     await expect.poll(found).toEqual(['#27']);
     expect(container.querySelector('.console-found-row .console-found-standing')?.textContent).toBe('Done');
     // Numbers joined by `-` name no path; nothing found is said in the list's own frame, on its ground.
-    await userEvent.fill(field() as HTMLInputElement, '26-27');
+    typed(field() as HTMLInputElement, '26-27');
     await expect.poll(() => container.querySelector('.console-found > .console-found-none')?.textContent).toBe(
       FIND_SAYS.none,
     );
@@ -1691,18 +1709,18 @@ describe('the console page', () => {
     const list = (container.querySelector('.console-found') as HTMLElement).getBoundingClientRect();
     expect(Math.abs(list.width - (field() as HTMLInputElement).getBoundingClientRect().width)).toBeLessThan(1);
     // By a part of the title, in any case, over every item, done or not, by number.
-    await userEvent.fill(field() as HTMLInputElement, 'FOLD');
+    typed(field() as HTMLInputElement, 'FOLD');
     await expect.poll(found).toEqual(['#26', '#27', '#30', '#31']);
     // A press elsewhere closes it and keeps what was typed for the next time it opens.
     (document.activeElement as HTMLElement | null)?.blur();
     await expect.poll(field).toBeNull();
-    await userEvent.keyboard('/');
+    key('/');
     await expect.poll(() => field()?.value).toBe('FOLD');
     // Escape empties it, closes it and gives the keys back.
     await userEvent.keyboard('{Escape}');
     await expect.poll(field).toBeNull();
     expect(document.activeElement?.closest('.console-find') ?? null).toBeNull();
-    await userEvent.keyboard('/');
+    key('/');
     await expect.poll(() => field()?.value).toBe('');
   });
 
@@ -1710,24 +1728,26 @@ describe('the console page', () => {
     const scene = await drawn();
     const near = (id: number, to: number) => Math.abs((scene.brightness(id) ?? -1) - to);
     // Open, with nothing typed, every item dims.
-    await userEvent.keyboard('/');
+    key('/');
     await expect.poll(() => near(1, DIM)).toBeLessThan(0.01);
     expect(near(26, DIM)).toBeLessThan(0.01);
-    await userEvent.fill(field() as HTMLInputElement, 'Fold the items under');
+    typed(field() as HTMLInputElement, 'Fold the items under');
     await expect.poll(found).toEqual(['#26']);
     // Item 26, found, lights up; item 1, drawn and not found, stays dimmed.
     await expect.poll(() => near(26, 1)).toBeLessThan(0.01);
     expect(near(1, DIM)).toBeLessThan(0.01);
     // The pointer chooses the row it is over, as the arrow keys do.
-    await userEvent.fill(field() as HTMLInputElement, 'fold');
+    typed(field() as HTMLInputElement, 'fold');
     await expect.poll(found).toEqual(['#26', '#27', '#30', '#31']);
     const rows = () => [...container.querySelectorAll('.console-found-row')];
-    await userEvent.hover(rows()[2] as HTMLElement);
+    // The browser's pointer moves onto the row, without the browser first waiting for the row to stand still: that the
+    // pointer arrived is shown by the row it chooses, asserted next.
+    await userEvent.hover(rows()[2] as HTMLElement, { force: true });
     await expect
       .poll(() => rows().map((r) => r.getAttribute('aria-selected')))
       .toEqual(['false', 'false', 'true', 'false']);
     // Closed, it dims nothing any more.
-    await userEvent.keyboard('{Escape}');
+    key('Escape', {}, field() as HTMLInputElement);
     await expect.poll(field).toBeNull();
     await expect.poll(() => near(1, 1)).toBeLessThan(0.01);
     expect(near(26, 1)).toBeLessThan(0.01);
@@ -1737,26 +1757,30 @@ describe('the console page', () => {
     await drawn();
     expect(box('Done').checked).toBe(false);
     // Item 30 is done, and folded away under 27, done too.
-    await userEvent.keyboard('/');
-    await userEvent.fill(field() as HTMLInputElement, '30');
+    key('/');
+    await expect.poll(field).not.toBeNull();
+    typed(field() as HTMLInputElement, '30');
     await expect.poll(found).toEqual(['#30']);
-    await userEvent.keyboard('{Enter}');
+    key('Enter', {}, field() as HTMLInputElement);
     await expect.poll(title).toBe('Draw a fold as a dot');
     expect(box('Done').checked).toBe(true);
     expect(JSON.parse(localStorage.getItem('wf-agents.console-folds') ?? '{}')).toEqual({ 27: 'unfolded' });
     // The pick closed the search and emptied it.
     await expect.poll(field).toBeNull();
-    await userEvent.keyboard('/');
+    key('/');
     await expect.poll(() => field()?.value).toBe('');
   });
 
   it('ticks Cancelled for a cancelled item it picks with a click, and selects it', async () => {
     await drawn();
     expect(box('Cancelled').checked).toBe(false);
-    await userEvent.keyboard('/');
-    await userEvent.fill(field() as HTMLInputElement, 'flat list');
+    key('/');
+    await expect.poll(field).not.toBeNull();
+    typed(field() as HTMLInputElement, 'flat list');
     await expect.poll(found).toEqual(['#35']);
-    await userEvent.click(container.querySelector('.console-found-row') as HTMLElement);
+    // The browser's click, the one thing in the page's tests that must be: a press on a row must not take the keys from
+    // the field, which would close the search before the click, as the page's `mousedown` is there to keep.
+    await userEvent.click(container.querySelector('.console-found-row') as HTMLElement, { force: true });
     await expect.poll(title).toBe('Try the tree as a flat list');
     expect(box('Cancelled').checked).toBe(true);
   });
@@ -1770,7 +1794,7 @@ describe('the console page', () => {
     expect(panel().classList.contains('shown')).toBe(false);
     expect(look().pointerEvents).toBe('none');
     expect(look().visibility).toBe('hidden');
-    await userEvent.hover(mark);
+    await userEvent.hover(mark, { force: true });
     await expect.poll(() => panel().classList.contains('shown')).toBe(true);
     expect(look().pointerEvents).toBe('auto');
     expect(look().visibility).toBe('visible');
@@ -1812,7 +1836,7 @@ describe('the console page', () => {
     for (const other of TRACK_KINDS.filter((kind) => kind !== 'turn')) expect(colour('turn')).not.toBe(colour(other));
     // Once the pointer leaves for the tree, above where the panel reaches, it takes the pointer no more at once, and is
     // hidden once it has faded.
-    await userEvent.hover(container.querySelector('canvas') as HTMLElement, { position: { x: 4, y: 4 } });
+    await userEvent.hover(container.querySelector('canvas') as HTMLElement, { position: { x: 4, y: 4 }, force: true });
     await expect.poll(() => panel().classList.contains('shown')).toBe(false);
     expect(look().pointerEvents).toBe('none');
     await expect.poll(() => look().visibility).toBe('hidden');
@@ -1823,7 +1847,7 @@ describe('the console page', () => {
     await drawn();
     const mark = container.querySelector('.console-help-mark') as HTMLElement;
     const panel = container.querySelector('.console-help-panel') as HTMLElement;
-    await userEvent.hover(mark);
+    await userEvent.hover(mark, { force: true });
     await expect.poll(() => panel.classList.contains('shown')).toBe(true);
     const inside = () => {
       const r = panel.getBoundingClientRect();
@@ -1869,9 +1893,6 @@ describe('the console page', () => {
     }
   });
 
-  /// A key pressed on the page, as the owner presses it.
-  const key = (k: string, keys: KeyboardEventInit = {}, on: Element = document.body) =>
-    on.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...keys }));
   /// The item the address says is selected.
   const inAddress = () => Number(/#\/console\/items\/(\d+)/.exec(window.location.hash)?.[1] ?? Number.NaN);
 
@@ -1887,12 +1908,12 @@ describe('the console page', () => {
     try {
       // With Ctrl held, or while the owner types in a field, n goes nowhere.
       key('n', { ctrlKey: true });
-      await userEvent.keyboard('/');
+      key('/');
       await expect.poll(field).not.toBeNull();
       key('n', {}, field() as HTMLInputElement);
       await drew();
       expect(title()).toBeNull();
-      await userEvent.keyboard('{Escape}');
+      key('Escape', {}, field() as HTMLInputElement);
       await expect.poll(field).toBeNull();
       // The items with stops, in the tree's order: 1 (two), 15 under 5 under it, 7, 20 (two), 12, 4 and 25. With
       // nothing selected, n goes to item 1's first stop; then to its second; then to 15's.
@@ -2016,7 +2037,7 @@ describe('the console page', () => {
     (container.querySelector('.drawer-title button') as HTMLButtonElement).click();
     scene.step();
     expect(scene.chosenLight()?.out).toBeGreaterThan(rest.out);
-    await userEvent.keyboard('{Escape}');
+    key('Escape');
     await expect.poll(folded).toBe(true);
     expect(title()).toBeNull();
   });
@@ -2027,7 +2048,7 @@ describe('the console page', () => {
     await expect.poll(() => button('Pause')).not.toBeNull();
     settle(scene);
     const before = scene.place();
-    await userEvent.click(button('Pause') as HTMLElement);
+    (button('Pause') as HTMLButtonElement).click();
     // The work's switch now shows it paused.
     await expect.poll(() => button('Pause')?.getAttribute('aria-pressed')).toBe('true');
     expect(title()).toBe('See every work at one glance');
@@ -2080,8 +2101,8 @@ describe('the console page, with several projects', () => {
   const names = () => rows().map((r) => r.querySelector('.console-project-title')?.textContent ?? '');
   const current = () => container.querySelector('.console-project-name[aria-current="true"] .console-project-title')
     ?.textContent;
-  const key = (k: string) =>
-    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
+  const key = (k: string, on: Element = document.body) =>
+    on.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
   const inAddress = () => Number(/#\/console\/items\/(\d+)/.exec(window.location.hash)?.[1] ?? Number.NaN);
 
   it("lists every project under the map, each after the key that shows its tree and before what waits for the owner in it, and shows a project's tree at its key or a click on its name, keeping it in the browser", async () => {
@@ -2245,14 +2266,14 @@ describe('the console page, with several projects', () => {
     await drawn();
     key('3');
     await expect.poll(current).toBe('wf-agents');
-    await userEvent.keyboard('/');
+    key('/');
     const field = () => container.querySelector('.console-find input') as HTMLInputElement | null;
     await expect.poll(field).not.toBeNull();
-    await userEvent.fill(field() as HTMLInputElement, '17');
+    typed(field() as HTMLInputElement, '17');
     await expect.poll(() => container.querySelector('.console-found-row .console-found-project')?.textContent).toBe(
       'Whitefoot',
     );
-    await userEvent.keyboard('{Enter}');
+    key('Enter', field() as HTMLInputElement);
     await expect.poll(current).toBe('Whitefoot');
     await expect.poll(() => shown()?.selectedId()).toBe(17);
   });
