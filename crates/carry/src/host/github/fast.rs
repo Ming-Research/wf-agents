@@ -1565,7 +1565,7 @@ impl<A: Api> GitHub<A> {
                 mine = (window.runs.into_iter())
                     .filter(|r| r.title.contains(&plan.call))
                     .collect();
-                if mine.is_empty() && !window.complete {
+                if mine.is_empty() {
                     return Err(Failed::refused(format!(
                         "GitHub lists at most the latest {WINDOW} runs of {} made since a time, and the call began \
                          before the oldest of them ({}), so whether the run asked for on it was made cannot be told",
