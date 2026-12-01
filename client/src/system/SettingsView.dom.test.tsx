@@ -761,6 +761,80 @@ describe('the Settings view', () => {
     expect(cells[2].slice(1)).toEqual(['old', 'home', 'reached its usage limit']);
   });
 
+  // The way back in is for a login: a token whose look failed is mended by a new token, not by signing in, and a page
+  // whose program has no login command has none to give. Reference: acceptance 14 of the work (the row of a login
+  // account whose latest check failed shows the command, for its name).
+  it('gives the sign-in command only on the failed row of a login, and none where the program has no login command', async () => {
+    const s = settingsSource();
+    const command = 'mkdir -p /data/logins/{name} && CODEX_HOME=/data/logins/{name} codex login';
+    const base = fixtureAccounts();
+    const failed: AccountUsage = {
+      seen: null,
+      windows: [],
+      atLimit: null,
+      looking: false,
+      failed: 'API Error: 401 Unauthorized',
+    };
+    const row = (name: string, login: boolean) => ({ ...base.accounts[2], name, login, lasts: null, usage: failed });
+    s.accounts = { ...base, login: null, accounts: [row('key', false), row('plan', true)], inUse: 'key' };
+    const page = draw(s.source);
+    await settle();
+    expect(page.textContent).not.toContain('Sign it in again');
+    s.accounts = { ...s.accounts, login: command };
+    const again = draw(s.source);
+    await settle();
+    const rows = accountRows(again);
+    expect(rows[0].children[0].textContent).toBe('key');
+    expect(rows[1].children[0].textContent).toBe(
+      'plan · loginSign it in again: mkdir -p /data/logins/plan && CODEX_HOME=/data/logins/plan codex login',
+    );
+  });
+
+  // The owner pastes a token in the box beside the form of a login, and presses Add login: the engine is asked for a
+  // login alone, and no token is sent or kept anywhere. A login refused leaves the name typed, for the owner to sign in
+  // and press again. Reference: the typed-words rule of the design tree (a secret is kept nowhere) and acceptance 4.
+  it('asks for a login with no token, though one is typed beside it, and keeps the name where the login is refused', async () => {
+    const s = settingsSource();
+    s.accounts = { ...fixtureAccounts(), login: 'mkdir -p /data/logins/{name} && CODEX_HOME=/data/logins/{name} codex login' };
+    s.answer = async () => {
+      throw new Error('No account was added: the login was refused: /data/logins/plan holds no sign-in (auth.json).');
+    };
+    const page = draw(s.source);
+    await settle();
+    type(accountBox(page, 'name'), 'plan');
+    type(accountBox(page, 'token'), 'sk-ant-oat01-secret');
+    const login = page.querySelectorAll('.account-add')[1] as HTMLElement;
+    act(() => button(login, 'Add login').click());
+    await settle();
+    expect(s.asked).toEqual([{ kind: 'addLogin', name: 'plan' }]);
+    expect(JSON.stringify(s.asked)).not.toContain('sk-ant');
+    expect(storedText()).not.toContain('sk-ant');
+    expect(accountBox(page, 'name').value).toBe('plan');
+    expect(page.querySelector('[role="alert"]')?.textContent).toContain('holds no sign-in (auth.json)');
+  });
+
+  // A login whose directory is in use by a round is removed all the same and its sign-in let go of later: the row's
+  // words say its sign-in, not a token or the keychain, which the account never had. Reference: acceptance 15.
+  it('says of a login removed while a round runs in it that its sign-in stays in its directory, with the engine\'s words', async () => {
+    const s = settingsSource();
+    const base = fixtureAccounts();
+    s.accounts = { ...base, accounts: [base.accounts[0], { ...base.accounts[2], name: 'plan', login: true, lasts: null }] };
+    s.answer = async () => ({
+      atLimit: false,
+      resets: null,
+      notLetGo: 'plan: the login directory of plan is in use by a round',
+    });
+    const page = draw(s.source);
+    await settle();
+    act(() => button(accountRows(page)[1], 'Remove').click());
+    act(() => button(accountRows(page)[1], 'Remove it').click());
+    await settle();
+    const said = page.querySelector('[role="alert"]')?.textContent ?? '';
+    expect(said).toContain('Removed plan, but its sign-in is still in its login directory');
+    expect(said).toContain('the login directory of plan is in use by a round');
+    expect(said).not.toContain('keychain');
+  });
+
   it('takes an account at once with Use, and asks once beside an account before removing it', async () => {
     const s = settingsSource();
     const page = draw(s.source);
