@@ -21,3 +21,9 @@ The works of a project take turns at the cells that say they take it: a work hol
 - replaced: A turn kept in the acts' memory, in the order the checks began to wait, let go fifteen minutes after a check that passed, was on main; the owner changed it, because its wait was drawn as the check running, was lost when the engine restarted, and was out of the flow's sight.
 - rejected: an agent proposed two records beside that memory, one as a check began to wait and one as its turn came; the owner rejected it, because the wait would stay outside the flow and be lost at a restart, the records saying again what the memory holds.
 - rejected: an agent proposed bringing each branch that is behind main up to date with it and checking it again, with the works side by side; the owner rejected it, because one pull request was brought up to date with main four times in an hour while main broke twice.
+
+### decision whose-turn-it-is-is-read-once
+The driver works out once, from the project's works, whose turn it is and since when a work has wanted it; the walk, what holds a run back, the page and the time bar read that one.
+- replaced: Each of the walk, the page and the time bar working out whose turn it is for itself was on main; the owner changed it, because the readings disagreed and the page showed such a work as Broken.
+- rejected: an agent proposed keeping the decision as it was and making whose-and-since one function the page and the time bar ask; the owner rejected it, because the page would match the decision with the function by convention, the decision not carrying it.
+- rejected: an agent proposed the engine writing the turn into each waiting work as a block, as it writes the dependencies; the owner rejected it, because each change of hands would write a version for every waiting work, and a wait kept outside the flow was rejected before.

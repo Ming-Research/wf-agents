@@ -10,7 +10,7 @@ use super::*;
 
 const FULL: Room = Room {
     slot: false,
-    turn: true,
+    turn: None,
 };
 
 impl W {

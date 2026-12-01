@@ -126,7 +126,7 @@ pub fn goes_on(v: &mut Verdict, flow: &Flow, reading: &Reading, run: decide::Run
     };
     let s = reading.started[&run];
     let cell = &flow.cells()[flow.place(&s.cell).expect("the histories do not change the flow")];
-    if cell.turn && !room.turn {
+    if cell.turn && room.turn.is_some() {
         if goes {
             v.fail(
                 crate::room::TURN_HOLDS,
