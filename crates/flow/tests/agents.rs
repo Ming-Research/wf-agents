@@ -719,6 +719,97 @@ fn a_declaration_may_name_the_longest_a_test_may_take_as_a_time_of_a_millisecond
     assert_eq!(declared(&text).unwrap().ci.unwrap().fast.too_long, "500ms");
 }
 
+// The edges of a limit's reading, whose reference is the declaration's grammar of a time (a whole number, then one of
+// `ms`, `s`, `m`, `h`, `d`, with nothing else): the largest limit a `u64` of milliseconds holds is read, whole, and
+// the same time in another unit is the same limit; every unit keeps its size, and `ms` is milliseconds, not minutes.
+#[test]
+fn a_limit_is_read_to_the_millisecond_in_each_unit_up_to_the_largest_a_u64_of_milliseconds_holds() {
+    for (written, millis) in [
+        ("1000ms", 1_000),
+        ("1s", 1_000),
+        ("5m", 300_000),
+        ("5ms", 5),
+        ("1h", 3_600_000),
+        ("1d", 86_400_000),
+        ("18446744073709551615ms", u64::MAX),
+        ("007ms", 7),
+    ] {
+        assert_eq!(agents::test_limit_of(written), Ok(millis), "{written}");
+    }
+    // The units that were read before `ms` was one are read as before.
+    for (written, seconds) in [("30s", 30), ("90m", 5400), ("2h", 7200), ("1d", 86_400)] {
+        assert_eq!(
+            agents::span(written).unwrap(),
+            std::time::Duration::from_secs(seconds),
+            "{written}"
+        );
+    }
+    assert_eq!(agents::budget_of("1s"), Ok(1));
+    assert_eq!(agents::budget_of("1000ms"), Ok(1));
+    assert_eq!(agents::budget_of("10m"), Ok(600));
+}
+
+// What the grammar of a time does not allow is refused wherever a time is read: a space, a capital, a sign, a second
+// unit, a unit alone or a number alone. The declaration's text is TOML, so a limit written as a number, not a text, is
+// not a time either; and the limit is a key of `[ci]` alone, not of the fast workflow's table.
+#[test]
+fn a_limit_that_the_grammar_of_a_time_does_not_allow_is_refused_where_the_declaration_is_read() {
+    let text = declaration_text();
+    let ci = |before: &str, fast: &str| {
+        format!(
+            "{text}\n[ci]\n{before}\n[ci.fast]\nworkflow = \"fast.yml\"\nrunner = \"github\"\ntoo_long = \"25m\"\n{fast}\n\n\
+             [ci.full]\nworkflows = [\"ci.yml\"]\nrunner = \"github\"\ntoo_long = \"2h\"\n"
+        )
+    };
+    let mut missed = Vec::new();
+    for wrong in [
+        "200 ms", "200MS", "200Ms", "ms", "1msx", "1mms", "1sms", "+5ms", "1_000ms", "1e3ms", "٣ms", "0.5ms", " ", "\t",
+    ] {
+        match declared(&ci(&format!("test_too_long = {wrong:?}"), "")) {
+            Ok(_) => missed.push(format!("{wrong:?}: accepted")),
+            Err(refused) if !refused.contains("ci.test_too_long: ") => missed.push(format!("{wrong:?}: {refused}")),
+            Err(_) => {}
+        }
+    }
+    for (what, text) in [
+        ("a number", ci("test_too_long = 200", "")),
+        ("a list", ci("test_too_long = [\"200ms\"]", "")),
+        ("in the fast workflow's table", ci("", "test_too_long = \"200ms\"")),
+        ("twice", ci("test_too_long = \"200ms\"\ntest_too_long = \"300ms\"", "")),
+    ] {
+        if declared(&text).is_ok() {
+            missed.push(format!("{what}: accepted"));
+        }
+    }
+    assert!(missed.is_empty(), "{missed:#?}");
+}
+
+// Every time of the declaration, a limit among them, is a text a project writes into its own repository: one that
+// comes with its unit written in a way the engine reads is the project's, so this repository's declaration, whose
+// commented example shows the way a limit is written, reads with no limit as it stands, and with the example written
+// as it is shown, as the limit it says.
+#[test]
+fn the_declaration_of_this_repository_has_no_limit_and_its_example_of_one_is_a_limit_when_written() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let text = fs::read_to_string(root.join("wf-agents.toml")).unwrap();
+    let beside = agents::read(&root.join("flow")).unwrap();
+    let read = |text: &str| Declaration::read(text, "main:wf-agents.toml", &beside);
+    let none = read(&text)
+        .expect("the declaration is read")
+        .ci
+        .expect("it declares the CI");
+    assert_eq!(none.test_limit_millis(), None, "this repository writes none yet");
+    let example = "# [ci]\n# test_too_long = \"200ms\"\n";
+    assert_eq!(
+        text.matches(example).count(),
+        1,
+        "the declaration shows the way to write a limit"
+    );
+    let written = read(&text.replace(example, "[ci]\ntest_too_long = \"200ms\"\n"))
+        .unwrap_or_else(|why| panic!("the example, written: {why}"));
+    assert_eq!(written.ci.unwrap().test_limit_millis(), Some(200));
+}
+
 // A project that has its schedule run workflows on main names them in `[ci.nightly]` beside the fast and the full
 // workflow: one that names none is read with none, as it is read now; one that names some is read with their files'
 // names, the artifact of their JUnit files being the full workflows' where it names none. A nightly workflow that names
