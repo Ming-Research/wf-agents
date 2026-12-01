@@ -118,7 +118,11 @@ fn record(db: &Connection) -> Result<Record, Fault> {
         let version: Option<u32> = db
             .query_row("SELECT version FROM schema_version", [], |row| row.get(0))
             .optional()?;
-        return Ok(version.map_or(Record::Unrecorded, Record::Version));
+        // A version table with no row says nothing of what was done: it is a database with no record, refused as one.
+        return Ok(match version {
+            Some(version) => Record::Version(version),
+            None => Record::Unrecorded,
+        });
     }
     Ok(Record::Unrecorded)
 }
