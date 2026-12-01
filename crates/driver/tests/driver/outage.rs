@@ -1001,6 +1001,7 @@ fn the_service_answering_a_round_under_the_account_taken_ends_the_limit_of_the_a
     let (mut h, a, b) = two_under_accounts();
     let resets = Time(h.clock + 3_600_000);
     fails(&mut h, a, Failure::UsageLimit, Some(resets));
+    fails(&mut h, b, Failure::UsageLimit, Some(resets));
     h.take_account("second");
     let todos = h.tick(next_check(&h), Some(Found::Well));
     assert_eq!(agents_rounds(&todos), vec![(a, "write".to_string(), 2)]);
