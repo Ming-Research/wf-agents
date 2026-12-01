@@ -459,8 +459,19 @@ pub struct TestTimes {
 pub struct MachineTime {
     pub machine: String,
     pub checks: usize,
-    /// None where the machine has fewer merged checks before its latest than a judgement needs.
-    pub latest: Option<LatestTime>,
+    pub standing: LatestStanding,
+}
+
+/// What the latest merged check of a machine can be said of: that it has too few before it to be judged, that it shares
+/// no test with them, or what its tests took against them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum LatestStanding {
+    /// The machine has fewer merged checks before its latest than a judgement needs.
+    TooFew,
+    /// It has checks enough before its latest, but none of the latest's tests is in every one of them.
+    Unshared,
+    Judged(LatestTime),
 }
 
 /// The tests the latest merged check of a machine shares with the ones before it: what they took in it and at the median
@@ -505,14 +516,18 @@ impl TestTimes {
                 .map(|m| MachineTime {
                     machine: m.machine,
                     checks: m.checks,
-                    latest: m.latest.map(|l| LatestTime {
-                        work: l.work.0,
-                        sum: l.sum,
-                        median: l.median,
-                        line: l.line,
-                        tests: l.tests,
-                        slower: l.slower,
-                    }),
+                    standing: match m.standing {
+                        driver::timed::LatestStanding::TooFew => LatestStanding::TooFew,
+                        driver::timed::LatestStanding::Unshared => LatestStanding::Unshared,
+                        driver::timed::LatestStanding::Judged(l) => LatestStanding::Judged(LatestTime {
+                            work: l.work.0,
+                            sum: l.sum,
+                            median: l.median,
+                            line: l.line,
+                            tests: l.tests,
+                            slower: l.slower,
+                        }),
+                    },
                 })
                 .collect(),
             merges: (tested.series.into_iter())

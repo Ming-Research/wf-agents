@@ -21,7 +21,8 @@ use web::observations::{
 use web::plan::{Candidates, Field, Graph, Hits, Node, PlanChange, PlanChanges, Row, Standing, Tags};
 use web::pulls::{OpenPull, Pulls};
 use web::system::{
-    Figure, Going, LeftOf, NightlyReason, NightlyRed, Past, RedTest, Rest, System, UnderWay, WaitReason, WaitedFor,
+    Figure, Going, LatestStanding, LeftOf, NightlyReason, NightlyRed, Past, RedTest, Rest, System, UnderWay,
+    WaitReason, WaitedFor,
 };
 use web::talks::{NewTalkMessage, Side, TalkAdded, TalkPage, TalksPage};
 use web::works::{
@@ -4137,8 +4138,8 @@ fn tests_said(tests: &web::system::TestTimes, days: u64, limit: usize) -> Vec<St
         lines.push("  No machine is known of the tests of these merged checks.".to_string());
     }
     for m in tests.machines.iter().take(limit) {
-        lines.push(match &m.latest {
-            Some(l) => format!(
+        lines.push(match &m.standing {
+            LatestStanding::Judged(l) => format!(
                 "  Machine {}: {} merged checks; in the latest, {}'s, the {} tests it shares with the ones before it took {} \
                  against a median of {} in those, {} the line of {}.",
                 m.machine,
@@ -4150,8 +4151,13 @@ fn tests_said(tests: &web::system::TestTimes, days: u64, limit: usize) -> Vec<St
                 if l.slower { "past" } else { "under" },
                 millis_said(l.line)
             ),
-            None => format!(
+            LatestStanding::TooFew => format!(
                 "  Machine {}: {} merged checks, too few to judge how long its tests took.",
+                m.machine, m.checks
+            ),
+            LatestStanding::Unshared => format!(
+                "  Machine {}: {} merged checks; its latest has no test that is in every one of the ones before it, so \
+                 nothing was compared.",
                 m.machine, m.checks
             ),
         });
@@ -6807,10 +6813,10 @@ mod tests {
     #[test]
     fn the_times_of_a_projects_merged_checks_are_said_bounded_with_how_many_more_there_are() {
         use web::system::{JobTime, LatestTime, MachineTime, MergeTimes, TestTimes};
-        let machine = |name: &str, checks: usize, latest: Option<LatestTime>| MachineTime {
+        let machine = |name: &str, checks: usize, standing: LatestStanding| MachineTime {
             machine: name.to_string(),
             checks,
-            latest,
+            standing,
         };
         let latest = |slower: bool| LatestTime {
             work: 22,
@@ -6824,10 +6830,10 @@ mod tests {
             project: Some("wf-agents".to_string()),
             checks: 40,
             machines: vec![
-                machine("14900k", 38, Some(latest(true))),
-                machine("ci-a", 30, Some(latest(false))),
-                machine("ci-b", 2, None),
-                machine("ci-c", 1, None),
+                machine("14900k", 38, LatestStanding::Judged(latest(true))),
+                machine("ci-a", 30, LatestStanding::Judged(latest(false))),
+                machine("ci-b", 2, LatestStanding::TooFew),
+                machine("ci-c", 1, LatestStanding::TooFew),
             ],
             merges: (1..=8)
                 .map(|n| MergeTimes {
@@ -6880,6 +6886,29 @@ mod tests {
         let said = tests_said(&none, 7, 3);
         assert_eq!(said.len(), 3, "{said:#?}");
         assert_eq!(said[1], "  No machine is known of the tests of these merged checks.");
+    }
+
+    // A machine whose merged checks are enough but whose latest shares no test with the ones before it is said so, and not
+    // as having too few checks, which is false of it. Fails where it is said to have too few.
+    #[test]
+    fn a_machine_whose_latest_check_shares_no_test_with_the_ones_before_it_is_not_said_to_have_too_few() {
+        use web::system::{MachineTime, TestTimes};
+        let tests = TestTimes {
+            project: Some("wf-agents".to_string()),
+            checks: 26,
+            machines: vec![MachineTime {
+                machine: "ci-d".to_string(),
+                checks: 25,
+                standing: LatestStanding::Unshared,
+            }],
+            merges: Vec::new(),
+        };
+        let said = tests_said(&tests, 7, 3);
+        assert_eq!(
+            said[1],
+            "  Machine ci-d: 25 merged checks; its latest has no test that is in every one of the ones before it, so nothing was compared."
+        );
+        assert!(!said.iter().any(|line| line.contains("too few")), "{said:#?}");
     }
 
     // A round under way is said with what its calls have come to so far, each against the line the run guard judges it

@@ -443,14 +443,25 @@ pub struct Latest {
     pub slower: bool,
 }
 
+/// What a machine's latest merged check can be said of, against the ones before it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum LatestStanding {
+    /// The machine has fewer merged checks before its latest than a judgement needs, or none is asked for.
+    TooFew,
+    /// It has merged checks enough before its latest, but no test of the latest is in every one of them, so that
+    /// nothing was compared.
+    Unshared,
+    /// The tests the latest shares with the ones before it, against what they took in those.
+    Judged(Latest),
+}
+
 /// What a machine's merged checks say.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MachineTimes {
     pub machine: String,
     /// How many merged checks have tests that ran on it.
     pub checks: usize,
-    /// Where its latest stands; none where the machine has fewer earlier merged checks than a judgement needs.
-    pub latest: Option<Latest>,
+    pub standing: LatestStanding,
 }
 
 /// What each machine's merged checks say: how many there are, and where the latest stands against the `samples + 1`
@@ -458,28 +469,31 @@ pub struct MachineTimes {
 pub fn machines(history: &[Merge], samples: usize) -> Vec<MachineTimes> {
     (by_machine(history).into_iter())
         .map(|(machine, merges)| {
-            let latest = match merges.split_last() {
+            let standing = match merges.split_last() {
                 Some((last, earlier)) if samples > 0 && earlier.len() >= samples => {
                     let suite = suite_of(&machine, &earlier[earlier.len().saturating_sub(samples + 1)..]);
                     let tests: Vec<(&Key, u64)> = (last.machines.iter())
                         .filter(|(_, on)| **on == machine)
                         .filter_map(|(key, _)| last.tests.get(key).map(|millis| (key, *millis)))
                         .collect();
-                    against(&suite, &tests).map(|found| Latest {
-                        work: last.work,
-                        sum: found.sum.round() as u64,
-                        median: found.median.round() as u64,
-                        line: (found.median * SLOWER_BY).round() as u64,
-                        tests: found.tests,
-                        slower: found.sum > found.median * SLOWER_BY,
-                    })
+                    match against(&suite, &tests) {
+                        Some(found) => LatestStanding::Judged(Latest {
+                            work: last.work,
+                            sum: found.sum.round() as u64,
+                            median: found.median.round() as u64,
+                            line: (found.median * SLOWER_BY).round() as u64,
+                            tests: found.tests,
+                            slower: found.sum > found.median * SLOWER_BY,
+                        }),
+                        None => LatestStanding::Unshared,
+                    }
                 }
-                _ => None,
+                _ => LatestStanding::TooFew,
             };
             MachineTimes {
                 machine,
                 checks: merges.len(),
-                latest,
+                standing,
             }
         })
         .collect()
@@ -1074,7 +1088,9 @@ mod tests {
         let found = machines(&history, 19);
         assert_eq!(found.len(), 1);
         assert_eq!((found[0].machine.as_str(), found[0].checks), ("m", 21));
-        let latest = found[0].latest.as_ref().expect("19 checks before it are enough");
+        let LatestStanding::Judged(latest) = &found[0].standing else {
+            panic!("19 checks before it are enough: {:?}", found[0]);
+        };
         assert_eq!(
             (
                 latest.work,
@@ -1088,11 +1104,20 @@ mod tests {
         );
         let few = machines(&history[..19], 19);
         assert_eq!(
-            (few[0].checks, few[0].latest.clone()),
-            (19, None),
+            (few[0].checks, few[0].standing.clone()),
+            (19, LatestStanding::TooFew),
             "18 checks before it are too few"
         );
-        assert_eq!(machines(&history, 0)[0].latest, None, "no number of values to judge by");
+        assert_eq!(
+            machines(&history, 0)[0].standing,
+            LatestStanding::TooFew,
+            "no number of values to judge by"
+        );
+        // 19 checks before it are enough, and none of the latest's tests is in them: nothing was compared, which is not
+        // said as too few.
+        let mut renamed = steady("m", 20);
+        renamed.push(on("m", 21, &[("renamed", 100)]));
+        assert_eq!(machines(&renamed, 19)[0].standing, LatestStanding::Unshared);
         assert_eq!(
             machines(&[merge(1, &[("a", 1)], &[])], 19),
             Vec::new(),

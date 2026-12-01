@@ -313,12 +313,15 @@ export interface TestTimes {
   project: string | null;
   /// How many merged checks the project has.
   checks: number;
-  /// What each machine's merged checks say: how many there are, and where the latest stands against the ones before it.
+  /// What each machine's merged checks say: how many there are, and where the latest stands against the ones before it:
+  /// too few before it to judge, none of its tests in every one of them, or what the tests it shares with them took.
   machines: {
     machine: string;
     checks: number;
-    /// Absent where the machine has fewer merged checks before its latest than a judgement needs.
-    latest: { work: number; sum: number; median: number; line: number; tests: number; slower: boolean } | null;
+    standing:
+      | { kind: 'tooFew' }
+      | { kind: 'unshared' }
+      | { kind: 'judged'; work: number; sum: number; median: number; line: number; tests: number; slower: boolean };
   }[];
   /// The latest merges, the earliest first.
   merges: {
