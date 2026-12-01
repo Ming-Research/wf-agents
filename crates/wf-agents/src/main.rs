@@ -253,12 +253,17 @@ enum Command {
         #[command(flatten)]
         at: At,
     },
-    /// Says how many works are paused together and how many slots are taken, and lists the items that have not ended, each
-    /// with what its work does now, at most a hundred from the first given, and how many that ended it leaves out.
+    /// Says how many works are paused together and how many slots are taken, how many items of each project are in each
+    /// state, and lists the items that have not ended, each with what its work does now, at most a hundred from the first
+    /// given, and how many that ended it leaves out. A line gives the first line of each text it holds, cut to 240
+    /// characters, and says where more is: `wf-agents show` of the work.
     List {
         /// Only the items that carry this tag.
         #[arg(long)]
         tag: Option<String>,
+        /// Only the items of this project.
+        #[arg(long)]
+        project: Option<String>,
         /// The item to list from, the first where none is given.
         #[arg(long, value_name = "ITEM")]
         from: Option<u64>,
@@ -413,8 +418,9 @@ enum Command {
         at: At,
     },
     /// One item's talk between the owner and the architect: each message with its number, who said it, when, how far into
-    /// the talk its speaker had read, whether the other side has answered it, and its whole text. The latest twenty
-    /// messages are given; the line before them says how many earlier there are and the command that gives them.
+    /// the talk its speaker had read, whether the other side has answered it, and its text, the first 2,000 characters
+    /// of it where it is longer, with the command that gives it whole. The latest twenty messages are given; the line
+    /// before them says how many earlier there are and the command that gives them.
     Talk {
         item: u64,
         /// The number of the message to give from, going on to the latest.
@@ -423,6 +429,9 @@ enum Command {
         /// The most messages to give.
         #[arg(long, default_value_t = 20)]
         limit: usize,
+        /// Each message whole, however long.
+        #[arg(long)]
+        whole: bool,
         #[command(flatten)]
         at: At,
     },
@@ -464,7 +473,8 @@ enum Command {
     /// Shows a work: what it does now, what its item depends on and what depends on it, each dependency that is the main
     /// one of the item depended on said to be, its cells and its blocks, and the latest ten of what happened to its
     /// item, of its runs and of its sessions, and ten of its questions, those not answered first, saying how many more
-    /// there are.
+    /// there are. Each free text of it (a reason, a fault, a question, the input of a tool's call) is given up to 2,000
+    /// characters, saying how many were left out; with --whole, each is given whole.
     /// With a part, that part alone, a hundred at a time.
     Show {
         work: u64,
@@ -473,6 +483,9 @@ enum Command {
         /// The place in the part to give it from, the first being one.
         #[arg(long, requires = "part", value_name = "N")]
         from: Option<usize>,
+        /// Give each free text of the work whole.
+        #[arg(long, conflicts_with = "part")]
+        whole: bool,
         #[command(flatten)]
         at: At,
     },
@@ -908,6 +921,7 @@ fn main() -> ExitCode {
         Command::Reopen { item, why, at } => one(at, why, ChangeAsked::Reopen { item }),
         Command::List {
             tag,
+            project,
             from,
             all,
             followed,
@@ -916,6 +930,7 @@ fn main() -> ExitCode {
             at.port,
             Asked::List(talk::Listing {
                 tag,
+                project,
                 from,
                 all,
                 followed,
@@ -964,7 +979,21 @@ fn main() -> ExitCode {
             project,
             at,
         } => talk::ask(at.port, Asked::Talks { from, limit, project }),
-        Command::Talk { item, from, limit, at } => talk::ask(at.port, Asked::Talk { item, from, limit }),
+        Command::Talk {
+            item,
+            from,
+            limit,
+            whole,
+            at,
+        } => talk::ask(
+            at.port,
+            Asked::Talk {
+                item,
+                from,
+                limit,
+                whole,
+            },
+        ),
         Command::TalkSay {
             item,
             after,
@@ -994,7 +1023,21 @@ fn main() -> ExitCode {
         }
         Command::Tags { at } => talk::ask(at.port, Asked::Tags),
         Command::Text { item, block, whole, at } => talk::ask(at.port, Asked::Text { item, block, whole }),
-        Command::Show { work, part, from, at } => talk::ask(at.port, Asked::Show { work, part, from }),
+        Command::Show {
+            work,
+            part,
+            from,
+            whole,
+            at,
+        } => talk::ask(
+            at.port,
+            Asked::Show {
+                work,
+                part,
+                from,
+                whole,
+            },
+        ),
         Command::Resume { work, all, at } => match (work, all) {
             (Some(work), false) => talk::ask(at.port, Asked::Act(work, Act::Resume {})),
             _ => talk::ask(at.port, Asked::StartAll),
@@ -1163,9 +1206,10 @@ const SOURCES: [&str; 11] = [
 ];
 
 /// The names of the acts of the engine's own that carry out an engine cell: `start` makes the place a work is done
-/// in, `check` checks the work before its merge, `merge` merges it, `deliver` says that a deliverable item, made of
-/// the items it depends on, is delivered, and `conclude` says that a study is concluded.
-const ACTS: [&str; 5] = ["start", "check", "merge", "deliver", "conclude"];
+/// in, `check` checks the work before its merge, `mergeable` looks as the work's branch or main moves at whether the
+/// work merges, `merge` merges it, `deliver` says that a deliverable item, made of the items it depends on, is
+/// delivered, and `conclude` says that a study is concluded.
+const ACTS: [&str; 6] = ["start", "check", "mergeable", "merge", "deliver", "conclude"];
 
 /// The names of the tools an agent may ask the engine for in its return: `query`, one read-only query on the engine's
 /// records, and `run_tests`, which runs named tests and checks, or all of them, where the host checks the work. A cell

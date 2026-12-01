@@ -5,6 +5,7 @@ import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { keyed } from '../testing';
 import type { Changed, Engine, Item, Items, Outage, Wait } from '../works-api';
 import { waitingCount } from '../works/waiting';
 import { fullTime, waitCount, waitCounted } from '../works/words';
@@ -382,6 +383,79 @@ describe('the System view', () => {
     expect(said('Other')?.textContent).not.toContain('fails on its head');
   });
 
+  it('says, of a nightly workflow that failed on main, its commit, jobs and tests in red with a link to its run and the end of its failed step a click away; of one the engine cannot say, why, in orange but for what GitHub refused', async () => {
+    const s = sources();
+    s.system.loadSystem = async (weeks) => ({
+      ...fixtureSystem(weeks),
+      redMain: [
+        {
+          project: 'Firn-wf',
+          since: Date.now() - 3_600_000,
+          tests: [],
+          waiting: [],
+          nightly: [
+            {
+              workflow: 'nightly.yml',
+              url: 'https://github.example/actions/runs/77',
+              commit: '0123456789abcdef0123',
+              ended: Date.now() - 3_600_000,
+              jobs: [{ name: 'lint', tail: 'error: this `if` statement can be collapsed' }, { name: 'tests' }],
+              failed: [{ unit: 'io', name: 'reads::a_file' }],
+              unbuilt: [],
+            },
+          ],
+        },
+      ],
+      nightlyUnknown: [
+        { project: 'Firn-wf', workflow: 'soak.yml', since: Date.now(), reason: { kind: 'notRun', why: 'it has no run on main' } },
+        { project: 'Firn-wf', workflow: 'slow.yml', since: Date.now(), reason: { kind: 'unreadable', why: 'HTTP 502: Bad Gateway', held: true } },
+        { project: 'Firn-wf', workflow: 'gone.yml', since: Date.now(), reason: { kind: 'unreadable', why: 'HTTP 404: Not Found', held: false } },
+        { project: 'Firn-wf', workflow: 'once.yml', since: Date.now(), reason: { kind: 'cadenceUnknown' } },
+      ],
+    });
+    const { container } = draw(<SystemView period="week" />, s);
+    await settle();
+    const now = part(container, 'Now');
+    const dd = (name: string) =>
+      [...now.querySelectorAll('dt')].find((dt) => dt.textContent === name)?.nextElementSibling;
+    expect(dd('Main of Firn-wf'), 'no test fails on the head: no row of tests').toBeUndefined();
+    const red = dd('Nightly nightly.yml of Firn-wf');
+    expect(red?.className).toBe('failed');
+    expect(red?.textContent).toContain('failed on commit 0123456789ab');
+    expect(red?.textContent).toContain('failed jobs: lint, tests; failed tests: reads::a_file');
+    const link = red?.querySelector('a');
+    expect(link?.getAttribute('href')).toBe('https://github.example/actions/runs/77');
+    const tail = red?.querySelector('details');
+    expect(tail?.querySelector('summary')?.textContent).toBe('lint');
+    expect(tail?.querySelector('pre')?.textContent).toBe('error: this `if` statement can be collapsed');
+    expect(red?.querySelectorAll('details'), 'a job with no failed step to say has none').toHaveLength(1);
+    expect(dd('Nightly soak.yml of Firn-wf')?.className).toBe('warn-text');
+    expect(dd('Nightly soak.yml of Firn-wf')?.textContent).toContain('has not run on main as it usually does');
+    expect(dd('Nightly slow.yml of Firn-wf')?.className).toBe('warn-text');
+    expect(dd('Nightly slow.yml of Firn-wf')?.textContent).toContain('the engine reads it again');
+    expect(dd('Nightly gone.yml of Firn-wf')?.className).toBe('failed');
+    expect(dd('Nightly gone.yml of Firn-wf')?.textContent).toContain('was refused by GitHub');
+    expect(dd('Nightly once.yml of Firn-wf')?.className).toBe('warn-text');
+
+    const quiet = draw(<SystemView period="week" />, sources());
+    await settle();
+    expect(texts(part(quiet.container, 'Now'), 'dt').filter((dt) => dt.startsWith('Nightly'))).toEqual([]);
+  });
+
+  it('reads the span again when the stream says the engine read a nightly workflow, and not the engine', async () => {
+    const s = sources();
+    draw(<SystemView period="week" />, s);
+    await settle();
+    const read = s.asked.length;
+    const quiet = { works: [], items: false, copies: false, accounts: false, observations: false };
+    act(() => s.changed({ ...quiet, nightly: true }));
+    await settle();
+    expect(s.asked.length).toBe(read + 1);
+    act(() => s.changed(quiet));
+    await settle();
+    expect(s.asked.length, 'a change that says nothing of the nightly workflows or a work reads nothing').toBe(read + 1);
+  });
+
   it('says no rest of a round, and nothing of a stop, while no stop stands', async () => {
     const s = sources();
     const { container } = draw(<SystemView period="week" />, s);
@@ -399,7 +473,7 @@ describe('the System view', () => {
       ...items,
       items: items.items.map((i) =>
         i === first
-          ? { ...i, work: { ...i.work, waits: [], now: { kind: 'broken', words: 'the driver names no turn' } as const } }
+          ? { ...i, work: keyed({ ...i.work, waits: [], now: { kind: 'broken', words: 'the driver names no turn' } as const }) }
           : i,
       ),
     };
@@ -428,7 +502,7 @@ describe('the System view', () => {
     const extra: Wait = { key: 'limit', why: 'The cell ran 3 times in a row, its limit.', ends: { kind: 'letGo', cell: 'plan' } };
     const more: Items = {
       ...items,
-      items: items.items.map((i) => (i === first ? { ...i, work: { ...i.work, waits: [...(i.work.waits ?? []), extra] } } : i)),
+      items: items.items.map((i) => (i === first ? { ...i, work: keyed({ ...i.work, waits: [...(i.work.waits ?? []), extra] }) } : i)),
     };
     s.works.loadItems = async () => more;
     const { container } = draw(<SystemView period="week" />, s);

@@ -65,11 +65,13 @@ reports (`wf-agents wait`):
   pause of that item is over then, as the next event says.
 - **A pause is over**: each item a pause waited for (`--waits-for`) has merged, merged outside the engine or been
   cancelled, or, being a study, ended. The work is paused still: read the reason the line gives (`wf-agents show` of
-  the work gives all of it) and look at its item, whose title and background may have changed with what merged. Let it
+  the work gives up to 2,000 characters of it, and with `--whole` all of it) and look at its item, whose title and background may have changed with what merged. Let it
   on with `wf-agents resume`, unless its reason, or section 9, says it is built in the session: then it is not let on,
   and the owner and the architect build it.
-- **A work stopped** (waiting for a person, stuck, failed), or made no progress for more than a day (`wf-agents list`
-  and `wf-agents show` say when something last happened to a work): find where it is stuck. Where the item is at fault
+- **A work stopped** (waiting for a person, stuck, failed), or made no progress for more than a day (`wf-agents list
+  --project <the project of the settings above>` and `wf-agents show` say when something last happened to a work; the
+  list opens with how many items are in each state, and each of its lines gives the first line of a reason and says
+  that `wf-agents show` of the work gives more): find where it is stuck. Where the item is at fault
   (too large, the wrong scope, a wrong dependency), change the item; otherwise tell the owner.
 - **The engineer says the work is too large**: the cell that finds the solution falls into parts, each mergeable on its
   own and too many for one work, asks a question that waits, naming the parts in order. Splitting is the architect's:
@@ -88,9 +90,15 @@ reports (`wf-agents wait`):
   start. A pull request half done is finished first; an old one is continued or closed (`wf-agents pulls` lists the
   open pull requests). Where nothing can start, tell the owner, and make no item only to fill a slot.
 - **main is red**: `wait` says it, once for each time it came about: the project, the tests that fail on its head,
-  and the works that wait for main to pass. It is a serious incident, and comes before everything else. Make an item
-  for it at once, under what waits for it, let it start ahead of every other item, and tell the owner. The works that
-  cannot merge until main is green depend on it.
+  and the works that wait for main to pass; or a nightly workflow that failed on main, with the commit it ran on, the
+  run's address and the jobs and tests that failed, which no work waits for. It is a serious incident, and comes before
+  everything else. Make an item for it at once, under what waits for it, let it start ahead of every other item, and
+  tell the owner. The works that cannot merge until main is green depend on it. A nightly red goes only when a later run
+  of the workflow passes, so the item that fixes it names the commit the run failed on.
+- **A nightly workflow has not run, or GitHub refused to give it**: `wait` says that a nightly workflow of a project has
+  not run on main as it usually does, or that GitHub refused the engine's read of it. It is not green: nothing is known
+  of what it checks. Find out why (a schedule turned off, a file renamed, the App without the permission) and have it
+  mended, as for any fault of the project's CI.
 - **A serious fault of the system**: the owner's page cannot show the items, the engine cannot run the works, or one
   fault holds many works back, such as a limit they share being spent or every merge being stuck. This comes first of
   everything, as a red main does. The architect has it fixed at once: it starts subagents, one for each fault, each

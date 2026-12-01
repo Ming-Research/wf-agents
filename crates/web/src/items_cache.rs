@@ -80,7 +80,7 @@ impl Inputs {
                 })
                 .collect(),
             room: driver.room_at(number, at_once),
-            others: Others::of(driver, number, at_once),
+            others: Others::of(driver, number),
         }
     }
 }

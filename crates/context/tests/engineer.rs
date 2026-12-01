@@ -169,6 +169,8 @@ fn carried_on(flow: Compiled, id: &str, deep: bool, tree: Option<&str>) -> (Sim,
             "P1" => vec![("plan_ok", "", Some("yes"))],
             "P2" => vec![("tree_ok", "", Some("yes"))],
             "I1" => vec![("code", "abc", None)],
+            // The look at whether the work merges finds nothing, and hands in nothing.
+            "I2" => vec![],
             other => panic!("{other} is entered before {id}"),
         };
         tried(&mut sim, &round);
@@ -687,7 +689,10 @@ fn each_question_and_each_answer_is_a_version_of_the_asking_cell_s_questions_giv
             "P1" => &[("plan_ok", "", Some("yes"))],
             "P2" => &[("tree_ok", "", Some("yes"))],
             "I1" => &[("code", "abc", None)],
-            other => panic!("{other} comes between: only the plan's looks, its choices and the implementation do"),
+            "I2" => &[],
+            other => panic!(
+                "{other} comes between: only the plan's looks, its choices, the implementation and the look at whether the work merges do"
+            ),
         };
         tried(&mut sim, &round);
         sim.hands_in(&round, blocks);

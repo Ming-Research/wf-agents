@@ -121,6 +121,39 @@ pub enum Listed {
     Unchanged,
 }
 
+/// A run of a workflow on a branch, whatever started it (a schedule, a push, a person), as the reading of a nightly
+/// workflow reads it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Past {
+    /// Its number.
+    pub id: u64,
+    /// Where a person sees it.
+    pub url: String,
+    /// The commit it ran on.
+    pub commit: String,
+    /// Whether it has completed.
+    pub completed: bool,
+    /// How GitHub says it ended, where it has completed: `success`, `failure`, `timed_out`, `cancelled`, `skipped`,
+    /// `neutral`, `startup_failure`, `action_required` or `stale`; none where it has not.
+    pub conclusion: Option<String>,
+    /// When it began, in milliseconds since 1970; for a run not yet begun, when it was made.
+    pub started: u64,
+    /// When it ended (its last change, as GitHub records it), in milliseconds since 1970, where it has completed; none
+    /// where it has not.
+    pub ended: Option<u64>,
+}
+
+/// What GitHub answered to a look at the latest runs of a workflow on a branch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Latest {
+    /// The runs, newest first as GitHub lists them, and the entity tag GitHub gave this answer, which a later look sends
+    /// back; none where it gave none.
+    Runs { runs: Vec<Past>, tag: Option<String> },
+    /// The runs are as the answer whose entity tag the look sent gave them: GitHub answered 304, which costs nothing
+    /// against its limit on requests.
+    Unchanged,
+}
+
 /// What GitHub answered to a look at the jobs of a run.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Jobs {
@@ -200,6 +233,16 @@ pub trait Api: Send + Sync + 'static {
         branch: &str,
         tag: Option<&str>,
     ) -> impl Future<Output = Result<Listed, Failed>> + Send;
+
+    /// The latest runs of the workflow on the branch, whatever started them, but for those of pull requests. Given the
+    /// entity tag of an earlier answer, it is [`Latest::Unchanged`] where they are as that answer gave them; given none,
+    /// it is never that.
+    fn latest_runs(
+        &self,
+        workflow: &str,
+        branch: &str,
+        tag: Option<&str>,
+    ) -> impl Future<Output = Result<Latest, Failed>> + Send;
 
     /// Runs the workflow by hand on the branch, with these inputs.
     fn dispatch(

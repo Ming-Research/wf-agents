@@ -733,6 +733,9 @@ impl Declaration {
             {
                 faults.push(format!("ci.fast.budget: {why}"));
             }
+            if let Some(nightly) = &ci.nightly {
+                faults.extend(nightly.faults(&ci.fast, &ci.full));
+            }
         }
         faults
     }
@@ -1017,7 +1020,8 @@ pub struct Tests {
 /// it declares. The two report each test as JUnit XML, named by the one name an agent asks for it by. A declaration
 /// that has `[ci]` has both the fast and the full: the fast one is all that `run_tests` runs for the tests and checks
 /// it is asked for, and the full ones are all that the check before a merge runs; the measurements are all that
-/// `run_tests` runs for the measurements it is asked for.
+/// `run_tests` runs for the measurements it is asked for. The nightly workflows, which the project's schedule runs on
+/// main, are none of what the engine runs: it reads their results ([`CiNightly`]).
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Ci {
@@ -1026,6 +1030,55 @@ pub struct Ci {
     /// The measurements an agent may name to `run_tests`, each by its name; none where the project declares none.
     #[serde(default)]
     pub measure: BTreeMap<String, Measurement>,
+    /// The workflows the project's schedule runs on main, which the engine reads and never runs; none where the project
+    /// declares none.
+    #[serde(default)]
+    pub nightly: Option<CiNightly>,
+}
+
+/// `[ci.nightly]` of the declaration: the workflows GitHub's schedule runs on the main branch, such as a full run of the
+/// checks too slow for every merge. The engine reads the latest result of each on main, now and then, and reports a
+/// failed one as it reports a red main; it never runs one. Each reports its tests as the fast and the full workflows
+/// do, as JUnit XML in an artifact, so that a failed test is said by its name.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CiNightly {
+    /// The workflows, by their files' names.
+    pub workflows: Vec<String>,
+    /// The artifact a run uploads its JUnit files in.
+    #[serde(default = "results")]
+    pub results: String,
+}
+
+impl CiNightly {
+    /// What is wrong with the workflows next to those the fast and the full workflows run, each in words with its key:
+    /// none named, a name that is no file's name, one named twice, and one the project runs for a merge or a request of
+    /// an agent, which would be read as a nightly run of its own.
+    fn faults(&self, fast: &CiFast, full: &CiFull) -> Vec<String> {
+        let key = "ci.nightly.workflows";
+        let mut faults = Vec::new();
+        if self.workflows.is_empty() {
+            faults.push(format!("{key}: names at least one workflow"));
+        }
+        for (n, name) in self.workflows.iter().enumerate() {
+            if name.trim().is_empty() || name.contains('/') || name.contains('\\') {
+                faults.push(format!(
+                    "{key}: {name:?} is no workflow file's name, such as nightly.yml, with no directory"
+                ));
+            } else if self.workflows[..n].contains(name) {
+                faults.push(format!("{key}: names {name} twice"));
+            } else if *name == fast.workflow || full.workflows.contains(name) {
+                faults.push(format!(
+                    "{key}: {name} is the workflow of ci.fast or ci.full, which the engine runs by hand; a nightly \
+                     workflow is one the schedule runs"
+                ));
+            }
+        }
+        if self.results.trim().is_empty() {
+            faults.push("ci.nightly.results: names the artifact the runs upload their JUnit files in".to_string());
+        }
+        faults
+    }
 }
 
 /// What the engine fills in the inputs a measurement's declaration gives its workflow: the commit measured.

@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ItemTitlesProvider } from '../itemNumbers';
 import { levelWords } from '../marks';
-import { outlineOf } from '../testing';
+import { keyed, outlineOf } from '../testing';
 import { cellNowWords } from '../works/marks';
 import { cellRunState, pulses } from '../works/state-marks';
 import {
@@ -372,7 +372,7 @@ describe('the panel of the item selected', () => {
     const i = itemOf(12);
     const waits = engineer({
       ...i,
-      work: { ...i.work, now: { kind: 'waits', at: 'research', on: [{ kind: 'answer', question: 'one_table' }] } },
+      work: keyed({ ...i.work, now: { kind: 'waits', at: 'research', on: [{ kind: 'answer', question: 'one_table' }] } }),
     } satisfies Item);
     // The engine says words to the line reach the cell it has reached, the one that waits.
     const speaking: Speaking[] = [
@@ -618,7 +618,7 @@ describe('the panel of the item selected', () => {
     const i = itemOf(2);
     const broken = (work: Partial<Item['work']>): Item => ({
       ...i,
-      work: { ...i.work, now: { kind: 'broken', words: 'the driver names no turn' }, waits: [], ...work },
+      work: keyed({ ...i.work, now: { kind: 'broken', words: 'the driver names no turn' }, waits: [], ...work }),
     });
     // Only its state could not be worked out: the rest of it is as it was.
     const el = draw(broken({}), answered([]));
@@ -636,7 +636,7 @@ describe('the panel of the item selected', () => {
     const i = itemOf(2);
     const item: Item = {
       ...i,
-      work: { ...i.work, now: { kind: 'broken', words: 'the driver names no turn' }, waits: [] },
+      work: keyed({ ...i.work, now: { kind: 'broken', words: 'the driver names no turn' }, waits: [] }),
     };
     const el = draw(item, answered([]));
     expect(lines(el)[1]).toContain('Broken');
@@ -698,7 +698,7 @@ function drawAsking(
   const i = itemOf(25);
   const versions = new Map(questions.map((q) => [q.name, q.version]));
   const waits = holding.map((name) => answering(name, versions.get(name)));
-  const work = { ...i.work, now, waits, cells: cells ?? i.work.cells, paused: paused ? ('owner' as const) : null };
+  const work = keyed({ ...i.work, now, waits, cells: cells ?? i.work.cells, paused: paused ? ('owner' as const) : null });
   const item: Item = { ...i, work };
   const page = pageOf(item);
   if (page === null || !('page' in page)) throw new Error('no page');
@@ -1020,7 +1020,7 @@ function drawQuestions(
   read: Items | null = null,
 ) {
   const i = itemOf(12);
-  const item: Item = { ...i, work: { ...i.work, now, waits } };
+  const item: Item = { ...i, work: keyed({ ...i.work, now, waits }) };
   const p = pageOf(item);
   if (p === null || !('page' in p)) throw new Error('no page');
   return draw(item, send, { page: { ...p.page, questions } }, false, read);
@@ -1340,8 +1340,8 @@ describe('what is new to the owner, in the window', () => {
   /// The areas the engine says are new: the card's solution, and the last two replies.
   const NEWS: Region[] = [
     { kind: 'section', block: 'solution', read: null },
-    { kind: 'reply', block: 'research_words', at: 12 },
-    { kind: 'reply', block: 'research_words', at: 15 },
+    { kind: 'reply', block: 'research_words', at: 12, version: 1 },
+    { kind: 'reply', block: 'research_words', at: 15, version: 2 },
   ];
   /// Item 12, followed as `followed` says, its card the request and the solution, its research's words these versions,
   /// and what the engine says is new in it these areas.
@@ -1867,7 +1867,7 @@ describe('what the window folds as it opens an item', () => {
   it('folds each section that holds nothing new where something is new and nothing waits on the owner, and keeps open what the owner opens from tab to tab', async () => {
     const el = opened(2, [
       { kind: 'section', block: 'solution', read: null },
-      { kind: 'reply', block: 'implement_words', at: 9 },
+      { kind: 'reply', block: 'implement_words', at: 9, version: 1 },
     ]);
     await act(async () => undefined);
     expect(heads(el)).toEqual([

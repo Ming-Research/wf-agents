@@ -24,6 +24,10 @@
 //!
 //! The works of a project that wait for main to pass are given beside it, as what the planner may look at first; main
 //! is red whether any work waits or not.
+//!
+//! Main of a project is red as well where a nightly workflow of its declaration failed on it ([`crate::nightly`]): that
+//! no test of the checks failed on its head says nothing of what the nightly run found. The two are one red, since the
+//! earlier of their times, with what each found beside; a nightly red holds no work back.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -32,6 +36,7 @@ use store::WorkNumber;
 use work::timed::Source;
 use work::{Time, Work};
 
+use crate::nightly::Failure;
 use crate::{Driver, MAIN, Standing};
 
 /// A test that fails on the head of main: the unit it is in, its name, and the head of main it failed on, as the latest
@@ -51,10 +56,17 @@ pub struct Red {
     /// which a test failed, overlapping or touching, that the spans still open end, so that a test recovering while
     /// another goes on failing is no new red.
     pub since: Time,
+    /// When the red last came to be news to whoever plans the work: the time the tests came to fail, or the engine first
+    /// read that a nightly workflow failed, whichever is later. A nightly run ends before the engine reads it, so this
+    /// is no earlier than `since`, and later where a nightly failure joins a red that stood.
+    pub came: Time,
     /// The tests that are red now, in the order of their units and names.
     pub tests: Vec<RedTest>,
     /// The works of the project that have not ended and wait for main to pass, in the order of their numbers.
     pub waiting: Vec<WorkNumber>,
+    /// The nightly workflows of the project whose latest run that judged anything failed on main, in the order of their
+    /// names. No work waits for them.
+    pub nightly: Vec<Failure>,
 }
 
 /// A work of a project, as far as whether main is red is read from it.
@@ -209,11 +221,14 @@ pub fn of_project(project: &str, members: &[Member<'_>], waiting: impl Fn(WorkNu
         .map(|m| m.number)
         .filter(|number| waiting(*number))
         .collect();
+    let since = began(spans);
     Some(Red {
         project: project.to_string(),
-        since: began(spans),
+        since,
+        came: since,
         tests,
         waiting,
+        nightly: Vec::new(),
     })
 }
 
@@ -258,9 +273,32 @@ impl Driver {
                 ended: held.standing != Standing::Going,
             });
         }
-        (by_project.into_iter())
+        let mut reds: Vec<Red> = (by_project.into_iter())
             .filter_map(|(project, members)| of_project(project, &members, |number| self.waits_for_main(number)))
-            .collect()
+            .collect();
+        // A nightly run that failed makes main red where no test of the checks did, and says what it found where one did.
+        for (project, failure) in self.nightly.failed() {
+            if only.is_some_and(|only| only != project) {
+                continue;
+            }
+            match reds.iter_mut().find(|red| red.project == project) {
+                Some(red) => {
+                    red.since = red.since.min(failure.since);
+                    red.came = red.came.max(failure.heard);
+                    red.nightly.push(failure);
+                }
+                None => reds.push(Red {
+                    project,
+                    since: failure.since,
+                    came: failure.heard,
+                    tests: Vec::new(),
+                    waiting: Vec::new(),
+                    nightly: vec![failure],
+                }),
+            }
+        }
+        reds.sort_by(|a, b| a.project.cmp(&b.project));
+        reds
     }
 
     /// Whether the work waits for the head of main to change, as the check before the merge found a test it failed to

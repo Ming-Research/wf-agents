@@ -32,7 +32,7 @@ fn engineer() -> Compiled {
             "tree",
             "words",
         ]),
-        acts: names(&["start", "check", "merge", "deliver"]),
+        acts: names(&["start", "check", "mergeable", "merge", "deliver"]),
         tools: names(&["query", "run_tests"]),
         system: names(&["guide", "constitution", "tree_rules", "how_you_work_here"]),
         ..Default::default()
@@ -76,7 +76,7 @@ fn the_engineer_s_outline_holds_each_cell_in_order_with_what_reading_a_work_on_i
     assert_eq!(
         ids,
         [
-            "S1", "R0", "R1", "R2", "D1", "D2", "P1", "P2", "Q1", "Q2", "I1", "T1", "T2", "T3", "T4", "M1", "M2"
+            "S1", "R0", "R1", "R2", "D1", "D2", "P1", "P2", "Q1", "Q2", "I1", "I2", "T1", "T2", "T3", "T4", "M1", "M2"
         ]
     );
     let cell = |id: &str| outline.cell(&CellId::from(id)).expect("the cell is outlined");
@@ -84,6 +84,24 @@ fn the_engineer_s_outline_holds_each_cell_in_order_with_what_reading_a_work_on_i
     assert_eq!(cell("T4").title, "Adversarial testing");
     assert!(cell("I1").agent && cell("I1").line.as_deref() == Some("engineer"));
     assert!(!cell("M1").agent && cell("M1").line.is_none());
+    // The look at whether the work merges is an act of the engine's after the implementation, which it tells what it
+    // found, and takes no turn of the project, so that it runs while the check waits for its own.
+    let spec_of = |id: &str| flow.cells.iter().find(|s| s.id.as_str() == id).expect("the cell");
+    let (look, implementation, check) = (spec_of("I2"), spec_of("I1"), spec_of("M1"));
+    assert_eq!(look.act.as_deref(), Some("mergeable"));
+    assert!(!look.takes_turn && check.takes_turn, "only the check takes the turn");
+    assert_eq!(
+        look.watches.iter().map(|w| w.name.as_str()).collect::<Vec<_>>(),
+        ["head", "main"]
+    );
+    assert!(
+        look.must_write.is_empty(),
+        "the look writes only where it finds something"
+    );
+    assert!(
+        implementation.watches.iter().any(|w| w.name == "mergeable_found"),
+        "the implementation mends what the look found"
+    );
     // What a cell is given, watches and reads is the compiled flow's.
     let spec = flow.cells.iter().find(|s| s.id.as_str() == "T2").expect("T2");
     let t2: &OutlinedCell = cell("T2");

@@ -51,6 +51,21 @@ export type Person = 'owner';
 /// Who paused a work: the owner, or the engine itself, as when a round failed or the work spent more than it may.
 export type Pauser = 'owner' | 'engine';
 
+/// Which state a work is in, as the engine works it out once (`State` of the engine): the page and the engine's command
+/// line each say it in their own words.
+export type StateOf =
+  | 'owner'
+  | 'running'
+  | 'calling'
+  | 'items'
+  | 'waiting'
+  | 'paused'
+  | 'notStarted'
+  | 'halted'
+  | 'broken'
+  | 'merged'
+  | 'cancelled';
+
 /// The limit a run reached.
 export type Limit = { of: 'returns'; sentBack: number } | { of: 'calls'; made: number };
 
@@ -292,8 +307,9 @@ export type Region =
   /// the version of the block the engine counts as read, which the section is compared with; none where nothing is
   /// read or the block had nothing then.
   | { kind: 'section'; block: string; read: number | null }
-  /// A cell's reply to the owner: a version of its words block, by the place of the entry that wrote it.
-  | { kind: 'reply'; block: string; at: number }
+  /// A cell's reply to the owner: a version of its words block, by the place of the entry that wrote it (`at`) and by its
+  /// number among the block's versions (`version`).
+  | { kind: 'reply'; block: string; at: number; version: number }
   /// A message the architect said in the item's talk, an answer or a question alike, by its number in the talk.
   | { kind: 'talk'; n: number };
 
@@ -313,6 +329,9 @@ export interface Summary {
   /// on with its own switch.
   batch?: number | null;
   now: Now;
+  /// Which state the work is in, worked out once by the engine from `now`, `waits` and `cells`: the page and the
+  /// engine's command line both read it and say it in their own words.
+  state: StateOf;
   /// The engine could not read the records the rest of this summary is made from: its cells, what it spent, its time
   /// and how many of its questions may be answered ahead are not worked out and hold nothing; what it waits on the
   /// owner for is what its view says. Absent from every summary that was read, whose `now` may still be broken.
@@ -1208,7 +1227,9 @@ export interface Refusal {
 /// where `copies`, the accounts, their usage or their usage limits where `accounts`, and an observation was added or
 /// changed where `observations`. What the calls of an agent's round under way have come to changed where `going`: no
 /// record of a work holds it, so a notice of it alone names no work and sets no other flag, and only the reading of
-/// `GET /api/v1/system/under-way` shows it. Left out where it did not.
+/// `GET /api/v1/system/under-way` shows it. What the engine read of the nightly workflows of the projects changed where
+/// `nightly`: no record of a work holds it either, and the System view and `wf-agents wait` show it. Each is left out
+/// where it did not.
 export interface Changed {
   works: number[];
   items: boolean;
@@ -1216,6 +1237,7 @@ export interface Changed {
   accounts: boolean;
   observations: boolean;
   going?: boolean;
+  nightly?: boolean;
 }
 
 /// Sends something to the interface; gives why where it is refused.

@@ -14,13 +14,15 @@ export function unreadMainWords(unread: UnreadMain): string {
 }
 
 /// What the System view says of each project's main, once for a project, in the order of the names: its red tests, and
-/// that its head could not be read, where it is either.
+/// that its head could not be read, where it is either. A project red on a nightly workflow alone, with no test failing
+/// on its head, has none here: that is said apart ([`nightlyReds`](./redMain.ts)).
 export function mainEntries(red: RedMain[], unread: UnreadMain[]): { project: string; said: string }[] {
-  const projects = [...new Set([...red.map((r) => r.project), ...unread.map((u) => u.project)])].sort();
+  const tested = red.filter((r) => r.tests.length > 0);
+  const projects = [...new Set([...tested.map((r) => r.project), ...unread.map((u) => u.project)])].sort();
   return projects.map((project) => ({
     project,
     said: [
-      ...red.filter((r) => r.project === project).map(redMainWords),
+      ...tested.filter((r) => r.project === project).map(redMainWords),
       ...unread.filter((u) => u.project === project).map(unreadMainWords),
     ].join('; '),
   }));

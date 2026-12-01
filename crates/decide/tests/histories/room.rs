@@ -6,9 +6,12 @@
 //! a run at rest of such a cell, and nothing else.
 
 use decide::run::Hold;
-use decide::{Decision, Flow, Records, Room, Waited, decide_in, hold_in};
+use decide::{Decision, Flow, Records, Room, TurnWait, Waited, decide_in, hold_in};
 
 use crate::properties::Verdict;
+
+/// What keeps the work from the turn in the rooms where it is not the work's.
+const THEIRS: TurnWait = TurnWait { holder: 2, since: 700 };
 
 pub const SLOT_HOLDS: &str = "with no slot free, a cell that takes one begins no round, and nothing else is held";
 pub const TURN_HOLDS: &str =
@@ -24,13 +27,13 @@ const TURN_HELD: &str = "a run at rest has no round for want of the turn";
 
 /// What must hold of the walk of these records in every room.
 pub fn decision(v: &mut Verdict, flow: &Flow, records: &Records) {
-    let free = decide_in(flow, records, Room { slot: true, turn: true });
+    let free = decide_in(flow, records, Room { slot: true, turn: None });
     let full = decide_in(
         flow,
         records,
         Room {
             slot: false,
-            turn: true,
+            turn: None,
         },
     );
     let expected = match &free {
@@ -50,14 +53,14 @@ pub fn decision(v: &mut Verdict, flow: &Flow, records: &Records) {
         );
     }
     for s in &records.started {
-        let free = hold_in(flow, records, s.run, Room { slot: true, turn: true });
+        let free = hold_in(flow, records, s.run, Room { slot: true, turn: None });
         let full = hold_in(
             flow,
             records,
             s.run,
             Room {
                 slot: false,
-                turn: true,
+                turn: None,
             },
         );
         let takes = flow.place(&s.cell).is_none_or(|i| flow.cells()[i].slot);
@@ -78,10 +81,10 @@ pub fn decision(v: &mut Verdict, flow: &Flow, records: &Records) {
             );
         }
     }
-    let mine = Room { slot: true, turn: true };
+    let mine = Room { slot: true, turn: None };
     let theirs = Room {
         slot: true,
-        turn: false,
+        turn: Some(THEIRS),
     };
     let free = decide_in(flow, records, mine);
     let not_mine = decide_in(flow, records, theirs);
@@ -90,7 +93,7 @@ pub fn decision(v: &mut Verdict, flow: &Flow, records: &Records) {
             v.count(TURN_WAITED);
             Decision::Wait {
                 at: cell.clone(),
-                on: vec![Waited::Turn],
+                on: vec![Waited::Turn(THEIRS)],
             }
         }
         other => other.clone(),
@@ -128,7 +131,7 @@ pub fn decision(v: &mut Verdict, flow: &Flow, records: &Records) {
 /// takes the turn begins no run, in a room where it is not the work's.
 pub fn begins(v: &mut Verdict, flow: &Flow, decision: &Decision, room: Room) {
     if let Decision::Run { cell, .. } = decision
-        && !room.turn
+        && room.turn.is_some()
         && flow.place(cell).is_some_and(|i| flow.cells()[i].turn)
     {
         v.fail(

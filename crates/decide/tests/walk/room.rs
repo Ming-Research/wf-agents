@@ -11,7 +11,7 @@ use super::*;
 /// No slot free.
 const FULL: Room = Room {
     slot: false,
-    turn: true,
+    turn: None,
 };
 
 /// A research that reads the background, which people write, and a note to it; an implementation that reads the plan;

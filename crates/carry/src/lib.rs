@@ -85,7 +85,7 @@ use tools::Tools;
 pub use acts::{Head, MAIN, WATCH, Watch, Words, faults, main_faults, word_faults};
 pub use agents::{Agents, Of, ROUNDS};
 pub use branch::compared;
-pub use host::github::{GhOffsite, UPLOAD_RATE};
+pub use host::github::{GhOffsite, NIGHTLY_EVERY, Nightly, UPLOAD_RATE};
 pub use process::{STOP_WAIT, TAIL};
 pub use settings::{Programs, Settings, Wait};
 pub use tools::{Cancel, Limits, QUERY, Querying, RUN_TESTS};
@@ -123,11 +123,13 @@ pub fn carriers_keeping(
     carry_keeping(settings, programs, data, beside, flows, Some(tokens)).map(|(carriers, _, _)| carriers)
 }
 
-/// The watch of main of a project's acts, with the project's name and the name of its main branch.
+/// The watch of main of a project's acts, with the project's name and the name of its main branch, and the watch of the
+/// nightly workflows its declaration names, where it names any.
 pub struct ProjectWatch {
     pub project: String,
     pub main: String,
     pub watch: Watch,
+    pub nightly: Option<Nightly>,
 }
 
 /// The carriers of these settings, as [`carriers`] gives them; the watch of main of each project's acts, which
@@ -224,7 +226,7 @@ fn carry_keeping(
             words: Some(beside.asks.protected.clone()),
         };
         let lock = tools::Locking::of(&declaration, &beside, &settings);
-        let (rounds, answers, watch, main) = match &project.github {
+        let (rounds, answers, watch, main, nightly) = match &project.github {
             None => {
                 let check = (declaration.local.as_ref())
                     .map(|local| local.check.clone())
@@ -232,14 +234,15 @@ fn carry_keeping(
                 let host = host::Local::new(project.clone(), check)
                     .giving(settings.agents.env.clone())
                     .saying(tool.as_ref());
-                on(
+                let (rounds, answers, watch, main) = on(
                     host,
                     &project,
                     &data,
                     &tag,
                     (words.clone(), protecting, None),
                     (query.clone(), said, lock),
-                )
+                );
+                (rounds, answers, watch, main, None)
             }
             Some(github) => {
                 // default: no tokens given means use the login keychain, which the doc says, and an unset `HOME` means
@@ -258,14 +261,16 @@ fn carry_keeping(
                 host::GitHub::share_machines(&host);
                 let look = (host_look.get_or_insert_with(|| Arc::new(failure::LookAt(host::github::LOOK.to_string()))))
                     .clone();
-                on(
+                let nightly = host::GitHub::nightly(&host, &name, clock.clone(), host::github::NIGHTLY_EVERY);
+                let (rounds, answers, watch, main) = on(
                     host,
                     &project,
                     &data,
                     &tag,
                     (words.clone(), protecting, Some(look)),
                     (query.clone(), said, lock),
-                )
+                );
+                (rounds, answers, watch, main, nightly)
             }
         };
         acts.insert(name.clone(), Ok(rounds));
@@ -274,6 +279,7 @@ fn carry_keeping(
             project: name.clone(),
             main: project.main.clone(),
             watch,
+            nightly,
         });
         of.insert(name, Ok(agents::Of::new(&settings, project, beside, declaration, main)));
     }

@@ -113,6 +113,8 @@ pub mod history;
 
 pub mod judged;
 
+pub mod nightly;
+
 pub mod owner;
 
 pub mod prices;
@@ -420,6 +422,10 @@ pub struct Driver {
     /// Every number the slots were set to, as the store keeps them: each as the driver opened with it or was given it.
     /// What the rounds under way took is read against it ([`Driver::slots_history`]); it decides no step.
     slots_set: Vec<store::SlotsRecord>,
+    /// What the engine read of the nightly workflows of the projects on main, as the store keeps it, and the workflows
+    /// each project declares now: what says whether main is red on one, or what the engine cannot say of it
+    /// ([`nightly`]).
+    nightly: nightly::Nightly,
     /// Every batch of pauses, by its number, as the store keeps them: when each was pressed.
     batches: BTreeMap<u64, Time>,
     /// Whether the sessions of works that wait are kept warm, as the store keeps it: the engine's own state, which the
@@ -1040,6 +1046,7 @@ impl Driver {
             store.keep_slots(&record).map_err(Fault::Store)?;
             slots_set.push(record);
         }
+        let nightly = nightly::Nightly::new(store.nightly_reads().map_err(Fault::Store)?);
         let mut driver = Driver {
             store,
             flows: by_name,
@@ -1048,6 +1055,7 @@ impl Driver {
             mains: Mains::new(),
             slots,
             slots_set,
+            nightly,
             batches,
             keep_warm,
             moving_on,
@@ -1206,7 +1214,7 @@ impl Driver {
             let events =
                 (write.into_iter().map(|event| (Source::Dependencies, event))).chain([(Source::Look, Event::Look)]);
             for (from, event) in events {
-                let (room, gate) = (driver.room(Some(number), false), driver.gate_of(number));
+                let (room, gate) = (driver.room(Some(number), false, now), driver.gate_of(number));
                 let Driver {
                     store, works, policy, ..
                 } = &mut driver;
@@ -1307,7 +1315,7 @@ impl Driver {
         let mut effects = Vec::new();
         let taking = Room {
             slot: false,
-            turn: true,
+            turn: None,
         };
         let gate = self.holding();
         for event in first {
@@ -1316,7 +1324,7 @@ impl Driver {
                     .map_err(|refused| Failed::refused(&flow, refused))?,
             );
         }
-        let room = self.room(None, true);
+        let room = self.room(None, true, now);
         effects.extend(
             handle_held(&flow, &mut work, now, Event::Look, room, gate)
                 .map_err(|refused| Failed::refused(&flow, refused))?,
@@ -1539,7 +1547,7 @@ impl Driver {
                     why: why.unwrap_or_default().to_string(),
                 },
             };
-            let (room, gate) = (self.room(Some(work), true), self.gate_of(work));
+            let (room, gate) = (self.room(Some(work), true, now), self.gate_of(work));
             let held = works.entry(work).or_insert_with(|| self.works[&work].clone());
             // A work reopened is put on the version installed as it is reopened, from the one it ended on.
             if matches!(event, Event::Reopened { .. })
@@ -1771,8 +1779,8 @@ impl Driver {
         Ok(())
     }
 
-    /// Keeps what the time of each work that ended on the installed version went to, and each stretch it held the turn
-    /// of its project, where it has kept none since it last ended, at the time the caller's clock gives (decision
+    /// Keeps what the time of each work that ended on the installed version went to, and each stretch it held or wanted
+    /// the turn of its project, where it has kept none since it last ended, at the time the caller's clock gives (decision
     /// `a-work-keeps-what-its-time-went-to`): as the work ends, while that version, which alone can read what it waited
     /// for, is installed.
     fn keep_times(&mut self, now: Time) -> Result<(), Fault> {
@@ -1789,7 +1797,7 @@ impl Driver {
             let Some(held) = self.works.get(&number) else {
                 continue;
             };
-            let turns = self.turns_of_others(number);
+            let turns = self.turns_of_project(number);
             let stretches = time::stretches(&held.kept(), &self.spans, &stops, &outside, turns, now);
             let turn = held.turned.spans.clone();
             let Some(held) = self.works.get_mut(&number) else {
@@ -1818,7 +1826,7 @@ impl Driver {
             return Err(Failed::NoSuchWork(work));
         }
         // A work whose round ends keeps the slot it held for the round it begins next.
-        let room = self.room(Some(work), true);
+        let room = self.room(Some(work), true, now);
         // A round that fails for a cause every work shares begins the wait as it is taken: its own work's next round
         // is held by it as every other's.
         let begins_a_wait = match &event {
@@ -2207,6 +2215,43 @@ impl Driver {
     /// kept them then. None before the first, which the engine that kept them made as it started.
     pub fn slots_history(&self) -> &[store::SlotsRecord] {
         &self.slots_set
+    }
+
+    /// Takes what the engine read of a nightly workflow of a project: kept in the store where it says more than the
+    /// reading kept before it of the same workflow (what differs only in when it was read is kept nowhere twice), and
+    /// held with the rest. Gives whether it was kept.
+    pub fn keep_nightly(&mut self, read: store::NightlyRead) -> Result<bool, Fault> {
+        if let Some(fault) = &self.fault {
+            return Err(fault.clone());
+        }
+        let before = self.nightly.latest(&read.project, &read.workflow);
+        if before.is_some_and(|before| read.same_as(before)) {
+            return Ok(false);
+        }
+        if let Err(fault) = self.store.keep_nightly(&read) {
+            let fault = Fault::Store(fault);
+            self.stop(fault.clone(), false);
+            return Err(fault);
+        }
+        self.nightly.add(read);
+        Ok(true)
+    }
+
+    /// Takes the nightly workflows a project declares now, which the engine says as it starts: only a workflow a project
+    /// declares has what the engine read of it said. None names none, as a project that declares none.
+    pub fn declare_nightly(&mut self, project: &str, workflows: &[String]) {
+        self.nightly.declare(project, workflows);
+    }
+
+    /// Each nightly workflow whose latest run that judged anything failed on main, by its project's name ([`nightly`]).
+    pub fn nightly_failed(&self) -> Vec<(String, nightly::Failure)> {
+        self.nightly.failed()
+    }
+
+    /// Each nightly workflow the engine cannot say as it is ([`nightly`]), in the order of the projects' names and the
+    /// workflows'.
+    pub fn nightly_unknown(&self) -> Vec<nightly::Unknown> {
+        self.nightly.unknown()
     }
 
     /// The accounts the agents' program may run under, as the owner added, removed and took them.
@@ -2898,7 +2943,7 @@ impl Driver {
         holding: Gate,
         todos: &mut Vec<Todo>,
     ) -> Result<bool, Fault> {
-        let (room, gate) = (self.room(Some(number), slot), self.hold_with(number, holding));
+        let (room, gate) = (self.room(Some(number), slot, now), self.hold_with(number, holding));
         let Some(held) = self
             .works
             .get_mut(&number)
@@ -2978,7 +3023,7 @@ impl Driver {
         for number in &numbers {
             // The turn is the work's as the works written before it left it, so that where several are due to check at
             // once, one begins and the others wait.
-            let room = self.room(Some(*number), false);
+            let room = self.room(Some(*number), false, now);
             let Some(held) = self.works.get_mut(number) else {
                 continue;
             };
@@ -3102,7 +3147,7 @@ impl Driver {
         if let Some(fault) = &self.fault {
             return Err(fault.clone());
         }
-        let (room, gate) = (self.room(Some(work), false), self.gate_of(work));
+        let (room, gate) = (self.room(Some(work), false, now), self.gate_of(work));
         let Some(held) = self.works.get_mut(&work) else {
             return Ok(Paused::default());
         };
@@ -3350,39 +3395,24 @@ impl Driver {
         outage::outside_spans(self.rounds())
     }
 
-    /// Each stretch another work of the work's project held the turn to check and merge, which what the work waited for
-    /// is read by: each as the work kept it as it ended, or as it is worked out.
-    fn turns_of_others(&self, work: WorkNumber) -> Vec<TurnSpan> {
+    /// Each stretch each work of the work's project, its own among them, held or wanted the turn to check and merge,
+    /// which what the work waited for is read by: each as the work kept it as it ended, or as it is worked out.
+    fn turns_of_project(&self, work: WorkNumber) -> Vec<(WorkNumber, Vec<TurnSpan>)> {
         let Some(project) = self.works.get(&work).map(|held| held.item.project.as_deref()) else {
             return Vec::new();
         };
         (self.works.values())
-            .filter(|held| held.head.number != work && held.item.project.as_deref() == project)
-            .flat_map(Held::turn_spans)
+            .filter(|held| held.item.project.as_deref() == project)
+            .map(|held| (held.head.number, held.turn_spans()))
             .collect()
     }
 
-    /// The stretches each work held the turn of its project, with the project's name, for a reader of many works, which
-    /// reads the others' stretches of each ([`Driver::turns_of_others`]) from them.
+    /// The stretches each work held or wanted the turn of its project, with the project's name, for a reader of many
+    /// works, which reads the stretches of the works of each work's project ([`Driver::turns_of_project`]) from them.
     pub fn turn_spans(&self) -> Vec<(Option<String>, WorkNumber, Vec<TurnSpan>)> {
         (self.works.values())
             .map(|held| (held.item.project.clone(), held.head.number, held.turn_spans()))
             .collect()
-    }
-
-    /// Whose turn it is to check and merge, where the work waits for it, and since when the work has stood at the cells
-    /// that take it without the turn: since it wanted it, or, of a work that holds it where another that holds it too
-    /// began first, as records kept before one work alone could hold it can say, since its hold began. None where it
-    /// waits for no turn, or it is the work's own.
-    pub fn turn_waited_at(&self, work: WorkNumber, at_once: &AtOnce) -> Option<(WorkNumber, Time)> {
-        let held = self.works.get(&work)?;
-        let whose = at_once
-            .turn_of(held.item.project.as_deref())
-            .filter(|whose| *whose != work)?;
-        let holding = (held.turned.spans.last())
-            .filter(|span| held.turned.holds && span.until.is_none())
-            .map(|span| span.from);
-        Some((whose, held.turned.wants.or(holding)?))
     }
 
     /// The items a pause waits for, as the pause keeps them, in the order of their numbers, each once: where it is made
@@ -3482,17 +3512,18 @@ impl Driver {
 
     /// The room the engine leaves a work: where `slot` says a slot may be given at all, whether fewer are taken by the
     /// other works than there are.
-    /// And whether it is the work's turn to check and merge, which no work given is not asking for.
-    fn room(&self, work: Option<WorkNumber>, slot: bool) -> Room {
-        let project = work
-            .and_then(|work| self.works.get(&work))
-            .map(|held| held.item.project.as_deref());
+    /// And what keeps the work from the turn to check and merge, which no work given is not asking for. What the
+    /// work is given is decided on records that may be a thing ahead of how the work stands as the driver holds it,
+    /// the thing being taken at `now`: a work that stands neither holding nor wanting the turn is then one that this
+    /// thing brings to a cell that takes it, and wants it from `now`.
+    fn room(&self, work: Option<WorkNumber>, slot: bool, now: Time) -> Room {
+        let held = work.and_then(|work| self.works.get(&work));
         Room {
             slot: slot && self.taken(work) < self.slots,
-            turn: match (work, project) {
-                (Some(work), Some(project)) => self.turn_in(project).is_none_or(|turn| turn == work),
-                _ => true,
-            },
+            turn: held.and_then(|held| {
+                let whose = self.turn_in(held.item.project.as_deref());
+                turn::standing_of(whose, held.head.number, held.turned.now(), Some(now))
+            }),
         }
     }
 
@@ -3502,7 +3533,7 @@ impl Driver {
         turn::whose(
             (self.works.values())
                 .filter(|held| held.item.project.as_deref() == project)
-                .map(|held| (held.head.number, &held.turned)),
+                .map(|held| (held.head.number, held.turned.now())),
         )
     }
 
@@ -3518,10 +3549,13 @@ impl Driver {
     /// The room the engine leaves a work ([`Driver::room`], a slot given where one is free), as what holds every work
     /// at once says.
     pub fn room_at(&self, work: WorkNumber, at_once: &AtOnce) -> Room {
-        let project = self.works.get(&work).and_then(|held| held.item.project.as_deref());
+        let held = self.works.get(&work);
         Room {
             slot: taken_among(&at_once.taking, Some(work)) < self.slots,
-            turn: at_once.turn_of(project).is_none_or(|turn| turn == work),
+            turn: held.and_then(|held| {
+                let whose = at_once.turn_of(held.item.project.as_deref());
+                turn::standing_of(whose, work, held.turned.now(), None)
+            }),
         }
     }
 
@@ -3574,7 +3608,7 @@ impl Driver {
                 break;
             };
             looked.insert(number);
-            let (room, gate) = (self.room(Some(number), true), self.gate_of(number));
+            let (room, gate) = (self.room(Some(number), true, now), self.gate_of(number));
             let Some(held) = self.works.get_mut(&number) else {
                 break;
             };
@@ -3622,7 +3656,7 @@ impl Driver {
         let mut looked = BTreeSet::new();
         let first = first_turns(self.agents_wait().as_ref(), None);
         while self.taken(None) < self.slots {
-            let waiting = self.room(None, false);
+            let waiting = self.room(None, false, now);
             let next = (self.works.values())
                 .filter(|held| held.standing == Standing::Going && !looked.contains(&held.head.number))
                 .filter(|held| engine::held(&held.flow, &held.work, waiting) == Some(Holder::Slot))
@@ -3639,7 +3673,7 @@ impl Driver {
                 break;
             };
             looked.insert(number);
-            let (room, gate) = (self.room(Some(number), true), self.gate_of(number));
+            let (room, gate) = (self.room(Some(number), true, now), self.gate_of(number));
             let Some(held) = self.works.get_mut(&number) else {
                 break;
             };
@@ -3880,16 +3914,16 @@ impl Held {
             && (self.work.kept_time.last()).is_none_or(|kept| r.reopens.iter().any(|reopen| *reopen > kept.at))
     }
 
-    /// Each stretch the work held the turn of its project, in order: as it kept them as it ended, where it has kept its
-    /// time since it was last reopened, none where it kept none, so that a work that ended before they were kept is read
-    /// as one that never held it; else as they are worked out.
+    /// Each stretch the work held or wanted the turn of its project, in order: as it kept them as it ended, where it has
+    /// kept its time since it was last reopened, none where it kept none, so that a work that ended before they were kept
+    /// is read as one that never held it; else as they are worked out.
     fn turn_spans(&self) -> Vec<TurnSpan> {
         let work = &self.work;
         let kept = (work.kept_time.last()).filter(|kept| !work.records.reopens.iter().any(|reopen| *reopen > kept.at));
         match kept {
             // default: a work whose kept time holds no turn stretches is read as never having held the turn, documented
             // for records kept before they were kept.
-            Some(kept) => kept.turn.clone().unwrap_or_default(),
+            Some(kept) => turn::in_order(kept.turn.clone().unwrap_or_default()),
             None => self.turned.spans.clone(),
         }
     }

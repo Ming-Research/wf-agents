@@ -725,6 +725,14 @@ impl Storage for Failing {
         self.store.keep_slots(record)
     }
 
+    fn nightly_reads(&self) -> Result<Vec<store::NightlyRead>, store::Fault> {
+        self.store.nightly_reads()
+    }
+
+    fn keep_nightly(&mut self, read: &store::NightlyRead) -> Result<(), store::Fault> {
+        self.store.keep_nightly(read)
+    }
+
     fn keep_flow(&mut self, kept: &store::KeptFlow) -> Result<(), store::Fault> {
         self.store.keep_flow(kept)
     }
