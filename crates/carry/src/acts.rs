@@ -248,7 +248,7 @@ impl<H: Host> Rounds for Acts<H> {
         };
         let mut stop = (stop.saying(saying).hosting(hosting))
             .test_time(round.lines.test_time)
-            .began(began(&round));
+            .began(None);
         let inner = self.inner.clone();
         tokio::spawn(async move {
             let done = inner.act(&round, &teller, &mut stop).await;

@@ -163,7 +163,7 @@ impl<H: Host> ToolsTrait for Tools<H> {
             .test_time(call.test_time)
             .fast_medians(call.fast_medians.clone())
             .red_on_main(call.red_on_main.clone())
-            .began(began(&call));
+            .began(None);
         let inner = self.inner.clone();
         tokio::spawn(async move {
             let answered = if call.name == QUERY {

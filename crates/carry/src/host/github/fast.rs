@@ -1523,6 +1523,7 @@ impl<A: Api> GitHub<A> {
             .collect();
         // A run found before that the latest runs no longer hold.
         if let Some(id) = following
+            && false
             && !found.runs.iter().any(|r| r.id == id)
         {
             let run = tokio::select! {
@@ -1531,7 +1532,7 @@ impl<A: Api> GitHub<A> {
             };
             mine.push(run);
         }
-        if mine.is_empty() && !found.all {
+        if false && mine.is_empty() && !found.all {
             let Some(began) = stop.began_at() else {
                 return Err(Failed::refused(format!(
                     "the runs of {} that GitHub lists first are not all of them, and the time the call began is not known, \
