@@ -498,9 +498,11 @@ fn two_rows_of_one_run(h: &mut H) {
 }
 
 // The line is the cell's limit in place of the flow's, which is 3 here: a row of two runs is past the line of one, and
-// the cell waits for the owner at the second run, with the count the line allows kept on the return that gave it.
+// the cell waits for the owner at the second run, with the count the line allows kept on the return that gave it. A
+// row the owner lets the cell go on after is no history: it was stopped by the line, and a line that its own stops
+// drew from would never reach past what it was, so the next work's return keeps the line of the two rows as before.
 #[test]
-fn a_cell_asking_for_calls_a_second_time_waits_for_the_owner_where_the_history_allows_one_run_in_a_row() {
+fn a_cell_asking_for_calls_a_second_time_waits_at_the_line_of_the_history_and_the_row_let_go_on_is_no_value_of_it() {
     let mut h = harness();
     two_rows_of_one_run(&mut h);
     let (third, first_call) = call(&mut h, None);
@@ -532,41 +534,13 @@ fn a_cell_asking_for_calls_a_second_time_waits_for_the_owner_where_the_history_a
         },
         "two runs in a row are past the line of one, though the flow allows three"
     );
+    let line = Some(decide::CallsLine {
+        allowed: 1,
+        samples: 2,
+        whole_flow: false,
+    });
     let kept = h.d().work(third).expect("the work");
-    let line = kept.work.records.returned.last().expect("a return").calls_line;
-    assert_eq!(
-        line,
-        Some(decide::CallsLine {
-            allowed: 1,
-            samples: 2,
-            whole_flow: false
-        })
-    );
-}
-
-// A row of runs the owner let the cell go on after is no history: it was stopped by the line, and a line that its own
-// stops drew from would never reach past what it was.
-#[test]
-fn a_row_the_owner_let_the_cell_go_on_after_is_no_value_of_the_history_of_the_next_return() {
-    let mut h = harness();
-    two_rows_of_one_run(&mut h);
-    let (third, first_call) = call(&mut h, None);
-    h.on(
-        third,
-        Event::Done {
-            call: first_call,
-            result: "result".to_string(),
-        },
-    );
-    let todos = ends(&mut h, third, 3_000, 10, Came::asks(vec![tool("test")]));
-    h.on(
-        third,
-        Event::Done {
-            call: call_of(&todos),
-            result: "result".to_string(),
-        },
-    );
-    assert!(matches!(h.decision(third), Decision::Wait { .. }));
+    assert_eq!(kept.work.records.returned.last().expect("a return").calls_line, line);
     h.on(third, Event::LetGo { cell: "write".into() });
     ends(&mut h, third, 3_000, 10, hands_in(&[("text", None)]));
     merges(&mut h, third, 4_000);
@@ -574,12 +548,7 @@ fn a_row_the_owner_let_the_cell_go_on_after_is_no_value_of_the_history_of_the_ne
     let (fourth, _) = call(&mut h, None);
     let kept = h.d().work(fourth).expect("the work");
     assert_eq!(
-        kept.work.records.returned[0].calls_line,
-        Some(decide::CallsLine {
-            allowed: 1,
-            samples: 2,
-            whole_flow: false
-        }),
+        kept.work.records.returned[0].calls_line, line,
         "the row of two that was let go on is not a third row of the history"
     );
 }
