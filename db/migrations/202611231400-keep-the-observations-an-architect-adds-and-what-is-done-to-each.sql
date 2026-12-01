@@ -1,9 +1,8 @@
--- From version 28 of the schema to version 29: an observation may be one an architect added, with a text, the project
--- it is of and the project that reported it, as well as one a run kept as it finished; each is given a title and tags
--- as it is added, and has its later changes kept with why, in the order they were made. The table of the observations
--- is made anew so that the columns of a run's observation may be null, and carries each row across whole with its
--- number; the owner's readings are carried across with them, the table of readings being taken away while the
--- observations are made anew, since it names them. The version's one row is replaced last.
+-- An observation may be one an architect added, with a text, the project it is of and the project that reported it, as
+-- well as one a run kept as it finished; each is given a title and tags as it is added, and has its later changes kept
+-- with why, in the order they were made. The table of the observations is made anew so that the columns of a run's
+-- observation may be null, and carries each row across whole with its number; the owner's readings are carried across
+-- with them, the table of readings being taken away while the observations are made anew, since it names them.
 CREATE TEMP TABLE kept_readings AS SELECT observation, at FROM observations_read;
 DROP TABLE observations_read;
 CREATE TABLE observations_next (
@@ -48,4 +47,3 @@ CREATE TABLE observation_changes (
     why TEXT NOT NULL,
     PRIMARY KEY (observation, n)
 );
-UPDATE schema_version SET version = 29;
