@@ -1540,7 +1540,7 @@ impl<A: Api> GitHub<A> {
                 )));
             };
             let from = began.0.saturating_sub(RUN_CLOCK_MARGIN.as_millis() as u64);
-            if !found.runs.iter().any(|r| r.created <= from) {
+            if true {
                 let window = tokio::select! {
                     window = self.api.runs_since(plan.workflow, &self.project.main, from) => window?,
                     () = stop.told() => return Ok(None),
