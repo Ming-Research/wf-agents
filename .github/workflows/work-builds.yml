@@ -4,13 +4,14 @@ name: work-builds
 # (.github/work-build.sh says what they are; the jobs of fast.yml and ci.yml that compile the Rust use them).
 #
 # A new work starts from main's: its commits, the page's dependencies, and cargo's build of the crates of other projects.
-# cargo's build of this project's crates is not kept there: a compiled test holds the path it was built at and reads the
-# files there (`CARGO_MANIFEST_DIR`), and cargo takes it for fresh at any other, so a new work compiles them all once.
-# What rustc keeps to build a crate again is of no use at another path either (research/build-per-work-measured.md).
+# cargo's build of this project's crates is not kept there. A compiled test holds the path it was built at
+# (`CARGO_MANIFEST_DIR`) and reads the files there, and cargo takes it for fresh in a copy at any other path; and what
+# rustc keeps to build a crate again is good only at the path it was made at. So a new work compiles them all once
+# (research/build-per-work-measured.md).
 #
 # It runs on each push to main, where it moves main's checkout to the commit pushed, makes main's build again if what the
-# crates of other projects are built from has changed, and removes the builds of the works that have merged, and those
-# no job has taken for a day; and once a day, where nothing is pushed. It never runs for a pull request: the repository is
+# crates of other projects are built from has changed, and removes the builds of the works that have merged and those no
+# job has taken for a day; and once a day, where nothing is pushed. It never runs for a pull request: the repository is
 # public, and the machine is the owner's.
 
 on:
@@ -62,17 +63,30 @@ jobs:
           if [ -n "$built" ] && git diff --quiet "$built" HEAD -- Cargo.lock Cargo.toml 'crates/*/Cargo.toml' \
             rust-toolchain.toml .cargo client/package-lock.json; then again=false; fi
           echo "again=$again" | tee -a "$GITHUB_OUTPUT"
-      # As fast.yml and ci.yml build it, with its dependencies installed in any case.
       - name: Build the page
         if: ${{ steps.build.outputs.again == 'true' }}
         working-directory: ${{ env.CHECKOUT }}/client
         run: |
+          tree=$(git rev-parse HEAD:client)
           lock=$(git rev-parse HEAD:client/package-lock.json)
           if [ "$(cat node_modules/.wf-lock 2>/dev/null)" != "$lock" ]; then
             npm ci
             echo "$lock" > node_modules/.wf-lock
           fi
-          npm run build
+          kept="$HOME/page-builds/$tree"
+          # The build in the checkout is taken as it is where every file its stamp names is as the stamp says, the check
+          # crates/web/build.rs makes.
+          if [ -f dist/index.html ] && sha256sum --check --status --strict dist/source.sha256 2>/dev/null; then
+            :
+          elif [ -f "$kept/index.html" ]; then
+            # With today's times: cargo takes files older than its last build for unchanged, and would read the old list.
+            rm -rf dist && cp -R "$kept" dist
+          else
+            npm run build
+            mkdir -p "$HOME/page-builds"
+            tmp=$(mktemp -d "$HOME/page-builds/.new.XXXXXX") && cp -a dist/. "$tmp" && chmod 755 "$tmp" && { mv -T "$tmp" "$kept" 2>/dev/null || rm -rf "$tmp"; }
+            find "$HOME/page-builds" -mindepth 1 -maxdepth 1 -mtime +3 -exec rm -rf {} +
+          fi
       - name: Build
         if: ${{ steps.build.outputs.again == 'true' }}
         working-directory: ${{ env.CHECKOUT }}
