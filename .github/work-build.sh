@@ -29,14 +29,15 @@ unused_minutes=1440
 lock_of() { echo "$root/$1.$2.lock"; }
 
 # Fetches a commit into a repository, by the job's token, which git is given in its environment and does not keep. It
-# is asked for three times, since GitHub fails at times.
+# is kept under a branch, without which the next fetch would tell GitHub of no commit that is there already, and get the
+# whole history again. GitHub fails at times, so it is asked three times.
 fetch() {
     local repository=$1 commit=$2 auth wait
     auth=$(printf 'x-access-token:%s' "${GH_TOKEN:-}" | base64 | tr -d '\n')
     for wait in 5 15 ''; do
         GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.$GITHUB_SERVER_URL/.extraheader" \
             GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
-            git -C "$repository" fetch --quiet --no-tags origin "$commit" && return 0
+            git -C "$repository" fetch --quiet --no-tags origin "+${commit}:refs/heads/taken" && return 0
         [ -n "$wait" ] || return 1
         sleep "$wait"
     done

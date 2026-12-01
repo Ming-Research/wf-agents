@@ -2285,7 +2285,7 @@ mod work_build {
 
     // A new work's directory is at the commit, with what main's holds built in it, and its origin is the host. What cargo
     // writes into is the work's own, or a build of one work would be taken for another's; and so is the lock a build
-    // takes, or a work would wait for another. A tenth of a second, most of it git's.
+    // takes, or a work would wait for another.
     #[test]
     fn a_new_work_starts_from_what_mains_holds_built() {
         let machine = Machine::new();
@@ -2322,8 +2322,7 @@ mod work_build {
     }
 
     // A later commit changes only the files that differ: one that does not keeps its time, by which cargo takes it for
-    // unchanged, though its time is not what git recorded, and what the last job left goes, but for what it built. A
-    // tenth of a second, most of it git's.
+    // unchanged, though its time is not what git recorded, and what the last job left goes, but for what it built.
     #[test]
     fn a_checkout_moved_to_a_commit_writes_only_what_differs_and_keeps_what_was_built() {
         let machine = Machine::new();
@@ -2346,7 +2345,7 @@ mod work_build {
     }
 
     // Two jobs that take one directory take turns: the second waits until the first gives it back, and has it then. The
-    // directory of the other role is not held. A tenth of a second, most of it git's.
+    // directory of the other role is not held.
     #[test]
     fn two_jobs_that_take_one_directory_take_turns() {
         let machine = Machine::new();
@@ -2366,7 +2365,7 @@ mod work_build {
     }
 
     // A directory's name is one name, and a commit its 40 digits: what else is given takes nothing, and the step that
-    // gives the directory back, which runs in any case, has nothing to give back. Some hundredths of a second.
+    // gives the directory back, which runs in any case, has nothing to give back.
     #[test]
     fn a_name_that_leads_elsewhere_or_a_commit_not_written_whole_takes_nothing() {
         let machine = Machine::new();
@@ -2386,7 +2385,7 @@ mod work_build {
     }
 
     // What is removed: the directory of a work whose merge is on main, by the line that names it, and one no job has taken
-    // for a day; never main's, nor one a job holds. A tenth of a second.
+    // for a day; never main's, nor one a job holds.
     #[test]
     fn the_directories_of_merged_works_and_those_no_job_takes_are_removed() {
         let machine = Machine::new();
