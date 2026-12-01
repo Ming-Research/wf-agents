@@ -6,6 +6,12 @@ use std::path::PathBuf;
 
 use crate::{Engine, Place, SCRIPT, plain, plain_line, run, run_on, run_plain_on, trial};
 
+/// How what `--version` says ends, after the commit: a program built to carry no page says so there.
+const ENDS: &str = match page::PAGE {
+    Some(_) => ")",
+    None => ") without the owner's page",
+};
+
 #[test]
 fn a_script_that_names_what_the_flow_lacks_keeps_the_engine_from_starting() {
     let place = Place::new("[[flows.trial.rounds]]\ncell = \"bild\"\n");
@@ -426,7 +432,8 @@ fn the_engine_runs_the_flows_the_program_carries_in_the_order_named_and_says_its
     assert!(version.status.success());
     let version = String::from_utf8(version.stdout).unwrap();
     assert!(
-        version.starts_with(&format!("wf-agents {} (", env!("CARGO_PKG_VERSION"))) && version.trim_end().ends_with(')'),
+        version.starts_with(&format!("wf-agents {} (", env!("CARGO_PKG_VERSION")))
+            && version.trim_end().ends_with(ENDS),
         "{version:?}"
     );
     assert_eq!(
@@ -508,8 +515,8 @@ fn the_version_the_program_says_is_its_own_and_there_is_no_version_command() {
     let said = String::from_utf8(said.stdout).unwrap();
     let inner = said
         .strip_prefix(&format!("wf-agents {} (", env!("CARGO_PKG_VERSION")))
-        .and_then(|rest| rest.strip_suffix(")\n"))
-        .unwrap_or_else(|| panic!("{said:?} is not `wf-agents <version> (<commit>)`"));
+        .and_then(|rest| rest.trim_end().strip_suffix(ENDS))
+        .unwrap_or_else(|| panic!("{said:?} is not `wf-agents <version> (<commit>` and {ENDS:?}"));
     assert!(!inner.is_empty() && !inner.contains('\n'), "{said:?}");
     let other = std::process::Command::new(env!("CARGO_BIN_EXE_wf-agents"))
         .arg("version")

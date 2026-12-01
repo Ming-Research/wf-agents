@@ -324,7 +324,7 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
                  go on with `wf-agents resume --all`."
             );
         }
-        match loop_and_server(service.run(inbox), web::serve(listener, router)).await {
+        match loop_and_server(service.run(inbox), web::serve(listener, router, page::PAGE)).await {
             Ended::Loop(Ok(())) => {
                 println!("The engine stopped, as it was asked to. Started again, it goes on from the store.");
                 return ExitCode::SUCCESS;

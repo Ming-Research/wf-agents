@@ -44,8 +44,16 @@ use crate::talk::Asked;
 const PORT: u16 = 7470;
 
 /// What `wf-agents --version` says: the program's version and the commit it was built from, as the installation gave it
-/// to the build, or `unknown`.
-pub const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " (", env!("WF_COMMIT"), ")");
+/// to the build, or `unknown`; and that it carries no page, where it was built so.
+pub const VERSION: &str = match page::PAGE {
+    Some(_) => concat!(env!("CARGO_PKG_VERSION"), " (", env!("WF_COMMIT"), ")"),
+    None => concat!(
+        env!("CARGO_PKG_VERSION"),
+        " (",
+        env!("WF_COMMIT"),
+        ") without the owner's page"
+    ),
+};
 
 /// Runs coding agents through a defined flow.
 #[derive(Parser)]
@@ -1650,7 +1658,7 @@ fn page(dirs: Vec<PathBuf>, port: u16) -> ExitCode {
             }
         };
         println!("The flow page of {shown} is at {}", flow_page(address));
-        match web::serve(listener, web::router(flows)).await {
+        match web::serve(listener, web::router(flows), page::PAGE).await {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("the server stopped: {e}");
@@ -1680,10 +1688,16 @@ mod tests {
         assert_eq!(registered.earlier().name(), claude::NAME);
     }
 
+    // A program built with no page says so after its commit, so that it is never taken for one that has the page: the
+    // check of the program an installation runs (`build.yml`) takes only a version that ends with the commit.
     #[test]
-    fn the_version_says_the_commit_the_build_was_given_or_unknown() {
+    fn the_version_says_the_commit_the_build_was_given_or_unknown_and_that_there_is_no_page_where_there_is_none() {
         let commit = commit::commit(option_env!("WF_BUILD_COMMIT"));
-        assert_eq!(VERSION, format!("{} ({commit})", env!("CARGO_PKG_VERSION")));
+        let without = match page::PAGE {
+            Some(_) => "",
+            None => " without the owner's page",
+        };
+        assert_eq!(VERSION, format!("{} ({commit}){without}", env!("CARGO_PKG_VERSION")));
         assert_eq!(Cli::command().get_version(), Some(VERSION));
     }
 }
