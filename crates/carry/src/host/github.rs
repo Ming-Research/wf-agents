@@ -1011,15 +1011,18 @@ impl<A: Api> GitHub<A> {
         cut
     }
 
-    /// The message under the title of the work's merge: what the work's own commits say, made [`neutral`] as what the
-    /// work writes is, and the lines that name its item and its work ([`crate::commit_lines::squashed`]); given, for the
-    /// repository's settings not to choose it, which would leave the lines out.
+    /// The message under the title of the work's merge: what the work wrote of itself, as the pull request's body has
+    /// it, made [`neutral`] as what the work writes is; the co-authors its commits name, which are read from the commits'
+    /// messages alone; and the lines that name its item and its work ([`crate::commit_lines::squashed`]). It is given,
+    /// for the repository's settings not to choose it, which would leave the lines out. What the commits say is not in
+    /// it, so a commit that was a scratch, a revert or work in progress leaves nothing there.
     async fn message(&self, branch: &Branch<'_>, main: &str, checked: &str) -> Result<String, String> {
         let messages = git::work_messages(&self.project.repo, main, checked).await?;
         let tidy = |text: &str| neutral(text, &self.config.withheld, &self.config.words.cut);
         Ok(crate::commit_lines::squashed(
             &self.project.commits,
             branch.whose(),
+            branch.about,
             &messages,
             &tidy,
         ))
