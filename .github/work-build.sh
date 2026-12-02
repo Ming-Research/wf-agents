@@ -5,6 +5,7 @@
 #
 #   work-build.sh take NAME ROLE COMMIT   takes NAME's directory for ROLE, for the rest of the job, and moves its
 #                                         checkout to COMMIT; the job finds it in CHECKOUT
+#   work-build.sh box SCRIPT              runs a step's script in the box of the directory taken (the job's shell)
 #   work-build.sh release ROLE            gives it back
 #   work-build.sh clean                   removes the directories of no more use
 #
@@ -13,14 +14,24 @@
 # run go on at once, so each has a directory of its own.
 #
 # The directory is $HOME/work-builds/wf-agents/NAME/ROLE: a checkout of the repository with cargo's `target`, the page's
-# `node_modules` and its build in it. `NAME/ROLE.used` beside it was touched when a job last took it. Its path never
-# changes, and git, which moves it to a commit, writes only the files that differ: cargo takes a file newer than its
-# build for changed, and what rustc keeps to build a crate again is good only at the path it was made at.
+# `node_modules` and its build in it. `NAME/ROLE.used` beside it was touched when a job last took it. git, which moves it
+# to a commit, writes only the files that differ: cargo takes a file newer than its build for changed.
 #
-# It runs on Linux, with util-linux's flock.
+# What rustc and cargo keep of a build is good only at the path it was made at: a compiled test reads the files of the
+# checkout it was built in (`CARGO_MANIFEST_DIR`), and rustc ignores its cache of a crate built at another path. So every
+# step of a job that takes a directory runs in a box (`box`, the job's shell) in which the directory stands at one path,
+# $HOME/work-builds/box, whichever it is: there every directory is built at the same path, and a new work's directory
+# begins as a copy of main's whole build, which compiles nothing that the work has not changed. The box is a mount of the
+# directory over that path, seen only by the step's processes (bubblewrap); outside it the path is an empty directory,
+# and the steps that make the box and give it back, the checkout of `.github` and the uploads run outside it, on paths
+# outside the directory.
+#
+# It runs on Linux, with util-linux's flock, rsync, and bubblewrap allowed to make a user namespace.
 set -euo pipefail
 
 root="$HOME/work-builds/wf-agents"
+# The one path at which a step sees the directory it took.
+box="$HOME/work-builds/box"
 # A directory no job has taken for this long is removed, in minutes.
 unused_minutes=1440
 
@@ -43,33 +54,43 @@ fetch() {
     done
 }
 
-# Makes a directory anew: a clone of main's, with the page's dependencies and what cargo has built there, or with
-# nothing where there is no main's. The files are linked, which costs the disk next to nothing: npm, cargo and rustc put
-# a new file in the place of one of these, and never write into it. cargo does write into its records of what is built,
-# so they are copied.
+# Makes TO a copy of the checkout and the build FROM holds, each file with its times, so that cargo takes for changed
+# only what a later checkout writes. A file that nothing writes into is linked, which costs the disk nothing: git's
+# objects, the page's dependencies, and what rustc and the linker make (libraries, programs, the caches rustc keeps of a
+# crate), which each put a new file in the place of an old one. Every other file is copied, as a build writes into it
+# where it stands: cargo's records of what is built (`.fingerprint`), the build scripts' outputs (`build`), the list of a
+# crate's sources rustc writes beside it (`*.d`), the locks of rustc's caches, and the checkout itself.
+copy_build() {
+    local from=$1 to=$2 profile
+    rsync -a --exclude=/.git/objects --exclude=/client/node_modules --exclude='/target/*/deps' \
+        --exclude='/target/*/incremental' "$from/" "$to/"
+    cp -al "$from/.git/objects" "$to/.git/"
+    [ ! -d "$from/client/node_modules" ] || cp -al "$from/client/node_modules" "$to/client/"
+    for profile in "$from"/target/*/; do
+        profile=${profile%/}
+        profile=${profile#"$from/"}
+        for made in deps incremental; do
+            [ -d "$from/$profile/$made" ] || continue
+            cp -al "$from/$profile/$made" "$to/$profile/"
+            # A linked file has the times of the one it stands for, so rsync is told to copy whatever the times say.
+            rsync -a --ignore-times --include='*/' --include='*.d' --include='*.lock' --exclude='*' \
+                "$from/$profile/$made/" "$to/$profile/$made/"
+        done
+    done
+}
+
+# Makes a directory anew: a copy of main's (copy_build), or with nothing where there is no main's.
 make() {
-    local dir=$1 role=$2 new="$1.new" main="$root/main/$2" from=$SECONDS built profile
+    local dir=$1 role=$2 new="$1.new" main="$root/main/$2" from=$SECONDS
     rm -rf "$new"
     if [ "$dir" != "$main" ] && [ -d "$main/.git" ]; then
+        # Main's job holds its directory until main's build is whole.
         (
             flock -s 9
-            git clone --quiet --no-checkout "$main" "$new"
-            mkdir -p "$new/client"
-            [ ! -d "$main/client/node_modules" ] || cp -al "$main/client/node_modules" "$new/client/"
-            for built in "$main"/target/*/deps; do
-                [ -d "$built" ] || continue
-                profile=${built%/deps}
-                profile=${profile##*/}
-                mkdir -p "$new/target/$profile"
-                cp -al "$built" "$new/target/$profile/"
-                cp -a "$main/target/$profile/.fingerprint" "$main/target/$profile/build" "$new/target/$profile/"
-            done
+            copy_build "$main" "$new"
         ) 9> "$(lock_of main "$role")"
-        # The clone has checked out the branch of main's that main's HEAD stands on, the one every fetch writes; git
-        # refuses to fetch into a branch that is checked out, so the clone's HEAD is detached at the same commit.
-        git -C "$new" update-ref --no-deref HEAD "$(git -C "$new" rev-parse HEAD)"
-        git -C "$new" remote set-url origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
-        echo "Made from $main in $((SECONDS - from)) s"
+        # du counts a linked file once, in the first directory it is given, so the second line is the copy's own.
+        echo "Made from $main in $((SECONDS - from)) s; its own files take $(du -sh "$main" "$new" | sed -n 2p | cut -f1)"
     else
         git init --quiet "$new"
         git -C "$new" remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
@@ -102,6 +123,12 @@ take)
     [[ $name =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo "::error::No directory is named $name"; exit 1; }
     [[ $role =~ ^(test|lint)$ ]] || { echo "::error::No directory is for $role"; exit 1; }
     [[ $commit =~ ^[0-9a-f]{40}$ ]] || { echo "::error::$commit is not a commit's 40 digits"; exit 1; }
+    # Every later step runs in the box, which this machine must be able to make.
+    if ! said=$(bwrap --dev-bind / / -- true 2>&1); then
+        echo "::error::bubblewrap cannot make the box the job's steps run in on this machine (it must be installed and" \
+            "allowed to make a user namespace): ${said:-bwrap failed and said nothing}"
+        exit 1
+    fi
     dir="$root/$name/$role"
     mkdir -p "$root"
     holder="$RUNNER_TEMP/work-build-$role" held="$RUNNER_TEMP/work-build-$role-held"
@@ -119,7 +146,23 @@ take)
     [ -d "$dir/.git" ] || make "$dir" "$role"
     move "$dir" "$commit"
     echo "It is at $commit after $SECONDS s"
+    mkdir -p "$box"
     echo "CHECKOUT=$dir" >> "$GITHUB_ENV"
+    ;;
+box)
+    [ $# -eq 2 ] || { echo "usage: work-build.sh box SCRIPT" >&2; exit 2; }
+    script=$2
+    # Where no directory was taken, as in a step that runs after `take` failed, there is nothing to put in a box, and the
+    # step runs where it stands.
+    if [ -z "${CHECKOUT:-}" ]; then exec bash --noprofile --norc -eo pipefail "$script"; fi
+    # The step starts in the directory taken or in one of its own, which in the box is the same under the box's path.
+    case $PWD in
+    "$CHECKOUT") here=$box ;;
+    "$CHECKOUT"/*) here=$box${PWD#"$CHECKOUT"} ;;
+    *) here=$PWD ;;
+    esac
+    exec bwrap --dev-bind / / --bind "$CHECKOUT" "$box" --chdir "$here" -- \
+        bash --noprofile --norc -eo pipefail "$script"
     ;;
 release)
     [ $# -eq 2 ] || { echo "usage: work-build.sh release ROLE" >&2; exit 2; }
@@ -140,7 +183,8 @@ clean)
         else
             continue
         fi
-        size=$(du -sh "$dir" | cut -f1)
+        # What removing it frees: its own files, as `make` says them.
+        size=$(du -sh "$root/main" "$dir" | sed -n 2p | cut -f1)
         if flock -n "$(lock_of "$name" test)" flock -n "$(lock_of "$name" lint)" rm -rf "$dir"; then
             echo "Removed $dir, $size: $why"
         else
@@ -151,7 +195,7 @@ clean)
     df -h "$root"
     ;;
 *)
-    echo "usage: work-build.sh take NAME ROLE COMMIT | release ROLE | clean" >&2
+    echo "usage: work-build.sh take NAME ROLE COMMIT | box SCRIPT | release ROLE | clean" >&2
     exit 2
     ;;
 esac

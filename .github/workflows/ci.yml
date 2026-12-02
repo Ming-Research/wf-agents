@@ -25,9 +25,9 @@ name: ci
 #
 # The jobs of the code run on the owner's own machine (the runners labelled 14900k, eight of them, which fast.yml uses
 # too), where only what changed is built again: `lint` and `test`, which compile the Rust, in the checkout and the build
-# the machine keeps for the work (`work`), the pull request or else the runner, as fast.yml says; the page's jobs in the
-# checkout their runner keeps. `scope`, `tree` and `check`, which build nothing and take seconds, run on GitHub's
-# machines, and hold none of the eight runners. A pull request from a fork runs none of the jobs of the code, since the
+# the machine keeps for the work (`work`), the pull request or else the runner, in its box, as fast.yml says; the page's
+# jobs in the checkout their runner keeps. `scope`, `tree` and `check`, which build nothing and take seconds, run on
+# GitHub's machines, and hold none of the eight runners. A pull request from a fork runs none of the jobs of the code, since the
 # repository is public and its code would run on the owner's machine: the run is red, with those jobs skipped, until one
 # who may write to the repository pushes the branch itself. A pull request from a work's branch runs none of the jobs,
 # and its run is skipped as a whole.
@@ -380,6 +380,11 @@ jobs:
     env:
       CARGO_TERM_COLOR: always
       CARGO_INCREMENTAL: 1
+    # Every step that runs a script runs it in the box of the work's directory, where every work's directory stands at
+    # one path (.github/work-build.sh), but for the two that take the directory and give it back.
+    defaults:
+      run:
+        shell: bash ${{ github.workspace }}/workflow/.github/work-build.sh box {0}
     steps:
       # Only the script, at the commit of this file: the commit tested may be older than it.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -388,6 +393,7 @@ jobs:
           sparse-checkout: .github
           persist-credentials: false
       - name: Take the work's checkout
+        shell: bash
         env:
           NAME: ${{ inputs.work || github.event.number && format('pr-{0}', github.event.number) || runner.name }}
           # The commit an engine's request gives; for a pull request or a call, the commit of the event.
@@ -434,6 +440,7 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Give the work's checkout back
         if: ${{ always() }}
+        shell: bash
         run: bash workflow/.github/work-build.sh release lint
 
   # The Rust tests, which take most of the time, in one job: they are on one machine, where a second job would compile
@@ -448,6 +455,11 @@ jobs:
     env:
       CARGO_TERM_COLOR: always
       CARGO_INCREMENTAL: 1
+    # Every step that runs a script runs it in the box of the work's directory, where every work's directory stands at
+    # one path (.github/work-build.sh), but for the two that take the directory and give it back.
+    defaults:
+      run:
+        shell: bash ${{ github.workspace }}/workflow/.github/work-build.sh box {0}
     steps:
       # Only the script, as the job `lint` says.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -458,6 +470,7 @@ jobs:
           persist-credentials: false
       - name: Take the work's checkout
         id: checkout
+        shell: bash
         env:
           NAME: ${{ inputs.work || github.event.number && format('pr-{0}', github.event.number) || runner.name }}
           # The commit an engine's request gives; for a pull request or a call, the commit of the event.
@@ -594,6 +607,7 @@ jobs:
           if-no-files-found: ignore
       - name: Give the work's checkout back
         if: ${{ always() }}
+        shell: bash
         run: bash workflow/.github/work-build.sh release test
 
   # Red whenever `scope`, `tree` or a job of the code did not pass, cancelled ones included, but for a job of the code

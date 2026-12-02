@@ -457,10 +457,46 @@ fn each_workflow_the_engine_runs_takes_a_commit_and_a_call_and_names_its_run_by_
     }
 }
 
+/// The line of a job's steps that gives the shell every step runs in where it names none: the box of the directory the
+/// job takes (`.github/work-build.sh box`).
+const THE_BOX: &str = "shell: bash ${{ github.workspace }}/workflow/.github/work-build.sh box {0}";
+
+/// Holds that a job runs every step in the box but the one that takes its directory and the one that gives it back, which
+/// run in bash outside it: the job's shell is the box, and those two steps alone name another. `job` is the job's lines,
+/// trimmed; `take` and `back` are where the two steps' `run:` lines stand.
+fn boxed(what: &str, job: &[&str], take: usize, back: usize) {
+    let shells: Vec<usize> = (0..job.len()).filter(|n| job[*n].starts_with("shell:")).collect();
+    let defaults = (job.iter()).position(|l| *l == "defaults:");
+    let shell_of_job = defaults.map(|d| (d + 1, d + 2));
+    assert_eq!(
+        shell_of_job.map(|(run, shell)| (job[run], job[shell])),
+        Some(("run:", THE_BOX)),
+        "{what}: the job's shell is not the box"
+    );
+    let own = |run: usize| (shells.iter().rev()).find(|n| **n < run).map(|n| job[*n]);
+    assert_eq!(
+        own(take),
+        Some("shell: bash"),
+        "{what}: the step that takes the directory runs in the box"
+    );
+    assert_eq!(
+        own(back),
+        Some("shell: bash"),
+        "{what}: the step that gives it back runs in the box"
+    );
+    assert_eq!(
+        shells.len(),
+        3,
+        "{what}: another step names a shell of its own: {job:?}"
+    );
+}
+
 // The jobs that compile the Rust work in the directory the owner's machine keeps for the work (`work`), each in the
 // role's own: both workflows take it, at the commit given, so that what one built serves the other, and give it back
 // whatever became of the steps between. The script comes with the workflow's own commit, main's where the engine runs
-// it, and not with the commit tested, which may be older than the script.
+// it, and not with the commit tested, which may be older than the script. Every other step of the job runs in the box
+// in which the directory stands at the one path every directory is built at, as does each step of the job that builds
+// main's.
 #[test]
 fn each_job_that_compiles_takes_the_directory_of_the_work_and_gives_it_back() {
     let name = [
@@ -499,13 +535,28 @@ fn each_job_that_compiles_takes_the_directory_of_the_work_and_gives_it_back() {
             at(&format!("COMMIT: {commit}"));
             let back = at(&format!("run: bash workflow/.github/work-build.sh release {role}"));
             assert_eq!(back, job.len() - 1, "{file}: {role}: the directory is given back last");
-            assert_eq!(job[back - 1], "if: ${{ always() }}", "{file}: {role}");
+            assert_eq!(job[back - 2], "if: ${{ always() }}", "{file}: {role}");
             assert!(
                 !job.iter().any(|l| l.starts_with("ref:")),
                 "{file}: {role}: the script is checked out at another commit than the workflow's"
             );
+            let take = at(&format!(
+                "run: bash workflow/.github/work-build.sh take \"$NAME\" {role} \"$COMMIT\""
+            ));
+            boxed(&format!("{file}: {role}"), &job, take, back);
         }
     }
+    let text = workflow("work-builds.yml");
+    let lines = under(&block(&text, "jobs"), "main");
+    let job: Vec<&str> = lines.iter().map(|l| l.trim().trim_start_matches("- ")).collect();
+    let at = |line: &str| {
+        (job.iter())
+            .position(|l| *l == line)
+            .unwrap_or_else(|| panic!("no {line:?}"))
+    };
+    let take = at("run: bash workflow/.github/work-build.sh take main \"$ROLE\" \"$GITHUB_SHA\"");
+    let back = at("run: bash workflow/.github/work-build.sh release \"$ROLE\"");
+    boxed("work-builds.yml: main", &job, take, back);
 }
 
 // What a new work starts from is built by the commands of the jobs that use it, or cargo takes none of it for theirs:
@@ -522,7 +573,11 @@ fn what_a_new_work_starts_from_is_built_as_the_jobs_build_and_for_no_pull_reques
         .filter(|l| l.starts_with("branches:"))
         .collect();
     assert_eq!(branches, ["branches: [main]"]);
-    let build = script_of("work-builds.yml", "cargo clean");
+    let build = script_of("work-builds.yml", "cargo nextest run");
+    assert!(
+        !build.contains("cargo clean"),
+        "main's build is kept whole, as a new work starts from it: {build}"
+    );
     let built = |marker: &str| {
         let mut lines = build.lines().map(str::trim).filter(|l| l.starts_with(marker));
         lines.next().unwrap_or_else(|| panic!("no {marker}: {build}"))
@@ -2119,6 +2174,11 @@ fn the_repositorys_groups_are_of_the_form_the_script_reads_and_name_what_exists(
 /// The script run as the jobs run it, on a machine and with a repository of the test's own. Linux alone: the script runs
 /// on the owner's machine, and takes its locks with util-linux's `flock`. A test waits on the locks themselves, which
 /// `/proc/locks` lists with those that wait for them, and never for a time.
+///
+/// Bubblewrap is stood in for by a script of the same name first on the path: the tests run in a box of the check
+/// before a merge, and no box can be made inside a box. The stand-in keeps its arguments and runs the command after
+/// `--` where the box would show it, in the directory bound under the path it is bound at, with no mount of its own;
+/// with `BWRAP_REFUSES` set, it refuses, saying that.
 #[cfg(target_os = "linux")]
 mod work_build {
     use std::fs::{File, create_dir_all, write};
@@ -2144,8 +2204,17 @@ mod work_build {
             };
             create_dir_all(machine.repository()).unwrap();
             create_dir_all(machine.builds()).unwrap();
+            create_dir_all(machine.dir.path().join("bin")).unwrap();
+            let bwrap = machine.dir.path().join("bin/bwrap");
+            write(&bwrap, BWRAP).unwrap();
+            std::fs::set_permissions(&bwrap, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
             machine.git(&machine.repository(), &["init", "-q"]);
             machine
+        }
+
+        /// What the stand-in for bubblewrap was asked, one call a line.
+        fn boxes(&self) -> String {
+            std::fs::read_to_string(self.dir.path().join("bwrap-calls")).unwrap_or_default()
         }
 
         fn repository(&self) -> PathBuf {
@@ -2196,6 +2265,15 @@ mod work_build {
                 .env("GITHUB_ENV", self.job(job).join("env"))
                 .env("GITHUB_SERVER_URL", self.dir.path().join("host"))
                 .env("GITHUB_REPOSITORY", "owner/repository")
+                .env("BWRAP_CALLS", self.dir.path().join("bwrap-calls"))
+                .env(
+                    "PATH",
+                    format!(
+                        "{}:{}",
+                        self.dir.path().join("bin").display(),
+                        std::env::var("PATH").expect("a path")
+                    ),
+                )
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped());
             script
@@ -2255,6 +2333,24 @@ mod work_build {
         }
     }
 
+    /// The stand-in for bubblewrap (see the module's comment).
+    const BWRAP: &str = r#"#!/bin/bash
+printf '%s\n' "$*" >> "$BWRAP_CALLS"
+if [ -n "${BWRAP_REFUSES:-}" ]; then echo "bwrap: $BWRAP_REFUSES" >&2; exit 1; fi
+from="" to="" dir=$PWD
+while [ "$1" != -- ]; do
+  case $1 in
+  --bind) from=$2 to=$3; shift 3 ;;
+  --dev-bind) shift 3 ;;
+  --chdir) dir=$2; shift 2 ;;
+  *) echo "bwrap: $1 is not stood in for" >&2; exit 2 ;;
+  esac
+done
+shift
+case $dir in "$to"|"$to"/*) [ -z "$to" ] || dir=$from${dir#"$to"} ;; esac
+cd "$dir" && exec "$@"
+"#;
+
     fn until(what: &str, mut held: impl FnMut() -> bool) {
         let end = Instant::now() + A_MINUTE;
         while !held() {
@@ -2277,27 +2373,50 @@ mod work_build {
         }
     }
 
-    // A new work's directory is at the commit, with what main's holds built in it, and its origin is the host. What cargo
-    // writes into is the work's own, or a build of one work would be taken for another's; and so is the lock a build
-    // takes, or a work would wait for another. Main's directory is made as its job makes it, by the script: a clone of
-    // it once checked out the branch the script fetches into, and git then refused every fetch of the new work.
+    // A new work's directory is a copy of main's at the commit: its checkout, its origin, the page's dependencies and
+    // cargo's whole build, each file with the time it has in main's, by which cargo takes it for built. What nothing writes
+    // into is linked to main's file (git's objects, the page's dependencies, what rustc and the linker make, which each put
+    // a new file in the place of an old one); every other file is the work's own copy, so that what one work's build
+    // writes into, cargo's records of it, the build scripts' outputs, rustc's lists of a crate's sources and the locks of
+    // its caches, is never another's. Main's directory is made as its job makes it, by the script: a clone of it once
+    // checked out the branch the script fetches into, and git then refused every fetch of the new work.
     #[test]
-    fn a_new_work_starts_from_what_mains_holds_built() {
+    fn a_new_work_starts_as_a_copy_of_mains_whole_build() {
         let machine = Machine::new();
         let commit = machine.commit(&[("source", "one")]);
         machine.run("main", &["take", "main", "test", &commit]);
         machine.run("main", &["release", "test"]);
         let main = machine.builds().join("main/test");
-        for (file, text) in [
-            ("client/node_modules/package/index.js", "a package"),
-            ("target/ci/deps/libdependency.rlib", "a dependency"),
-            ("target/ci/.fingerprint/dependency/invoked.timestamp", "a record"),
-            ("target/ci/build/dependency/output", "a record"),
-            ("target/ci/.cargo-lock", ""),
-        ] {
+        let linked = [
+            "client/node_modules/package/index.js",
+            "target/ci/deps/libdependency-1.rlib",
+            "target/ci/deps/all-2",
+            "target/ci/incremental/all-3/s-4/query-cache.bin",
+        ];
+        let copied = [
+            "target/ci/deps/libdependency-1.d",
+            "target/ci/incremental/all-3/s-4.lock",
+            "target/ci/.fingerprint/dependency-1/invoked.timestamp",
+            "target/ci/build/dependency-5/output",
+            "target/ci/wf-agents",
+        ];
+        let long_ago = SystemTime::now() - Duration::from_secs(1000);
+        for file in linked.iter().chain(&copied) {
             create_dir_all(main.join(file).parent().unwrap()).unwrap();
-            write(main.join(file), text).unwrap();
+            write(main.join(file), "main's").unwrap();
+            File::options()
+                .write(true)
+                .open(main.join(file))
+                .unwrap()
+                .set_modified(long_ago)
+                .unwrap();
         }
+        File::options()
+            .write(true)
+            .open(main.join("source"))
+            .unwrap()
+            .set_modified(long_ago)
+            .unwrap();
         machine.run("tests", &["take", "205", "test", &commit]);
         let work = machine.taken("tests");
         assert_eq!(work, machine.builds().join("205/test"));
@@ -2305,17 +2424,118 @@ mod work_build {
         assert_eq!(read(&work.join(".git/HEAD")).trim(), commit);
         let origin = format!("url = {}\n", machine.repository().display());
         assert!(read(&work.join(".git/config")).contains(&origin));
-        assert_eq!(read(&work.join("client/node_modules/package/index.js")), "a package");
-        assert_eq!(read(&work.join("target/ci/deps/libdependency.rlib")), "a dependency");
-        for own in [
-            "target/ci/.fingerprint/dependency/invoked.timestamp",
-            "target/ci/build/dependency/output",
-        ] {
-            assert_eq!(read(&work.join(own)), "a record");
-            write(work.join(own), "the work's").unwrap();
-            assert_eq!(read(&main.join(own)), "a record", "{own} is main's file");
+        let inode = |dir: &Path, file: &str| dir.join(file).metadata().unwrap().ino();
+        let time = |dir: &Path, file: &str| dir.join(file).metadata().unwrap().modified().unwrap();
+        for file in linked {
+            assert_eq!(read(&work.join(file)), "main's", "{file}");
+            assert_eq!(inode(&work, file), inode(&main, file), "{file} is not linked");
         }
-        assert!(!work.join("target/ci/.cargo-lock").exists());
+        let object = std::fs::read_dir(work.join(".git/objects")).unwrap();
+        let object = (object.flatten())
+            .find(|e| e.file_name().len() == 2)
+            .expect("an object's directory")
+            .path();
+        let object = std::fs::read_dir(object)
+            .unwrap()
+            .flatten()
+            .next()
+            .expect("an object")
+            .path();
+        let object = object.strip_prefix(&work).unwrap().to_str().unwrap().to_string();
+        assert_eq!(
+            inode(&work, &object),
+            inode(&main, &object),
+            "git's objects are not linked"
+        );
+        for file in copied.iter().chain(&["source"]) {
+            assert_eq!(
+                time(&work, file),
+                time(&main, file),
+                "{file} has not the time it has in main's"
+            );
+            assert_ne!(inode(&work, file), inode(&main, file), "{file} is not the work's own");
+            write(work.join(file), "the work's").unwrap();
+            assert_ne!(read(&main.join(file)), "the work's", "{file} is main's file");
+        }
+    }
+
+    // Each step of a job runs in the box where the directory taken stands at one path, $HOME/work-builds/box, the same
+    // for every directory, starting in the same place under it as the step starts under the directory (a step that starts
+    // elsewhere starts where it is), with bash's settings for a step of GitHub's. Where no directory was taken, as in a
+    // step that runs after `take` failed, the step runs where it stands, outside any box. A step's code of exit is the
+    // job's to see.
+    #[test]
+    fn a_step_runs_in_the_box_where_the_directory_taken_stands_at_one_path() {
+        let machine = Machine::new();
+        let commit = machine.commit(&[("source", "one")]);
+        machine.run("tests", &["take", "205", "test", &commit]);
+        let work = machine.taken("tests");
+        create_dir_all(work.join("client")).unwrap();
+        let step = machine.job("tests").join("step.sh");
+        write(&step, "pwd\nfalse\necho after\n").unwrap();
+        let the_box = machine.dir.path().join("home/work-builds/box");
+        assert!(the_box.is_dir(), "the path the box binds at is not there to bind at");
+        let run = |checkout: Option<&Path>, at: &Path| {
+            let mut box_ = machine.script("tests", &["box", step.to_str().unwrap()]);
+            box_.current_dir(at).env_remove("CHECKOUT");
+            if let Some(checkout) = checkout {
+                box_.env("CHECKOUT", checkout);
+            }
+            let done = box_.output().expect("bash starts");
+            (
+                done.status.code(),
+                String::from_utf8_lossy(&done.stdout).trim().to_string(),
+            )
+        };
+        let before = machine.boxes().lines().count();
+        let (code, said) = run(Some(&work), &work.join("client"));
+        assert_eq!((code, said.as_str()), (Some(1), work.join("client").to_str().unwrap()));
+        let call = machine.boxes().lines().nth(before).expect("a box").to_string();
+        let want = format!(
+            "--dev-bind / / --bind {} {} --chdir {}/client -- bash --noprofile --norc -eo pipefail {}",
+            work.display(),
+            the_box.display(),
+            the_box.display(),
+            step.display()
+        );
+        assert_eq!(call, want);
+        let elsewhere = machine.job("tests");
+        let (_, said) = run(Some(&work), &elsewhere);
+        assert_eq!(said, elsewhere.to_str().unwrap());
+        assert!(machine.boxes().ends_with(&format!(
+            "--chdir {} -- bash --noprofile --norc -eo pipefail {}\n",
+            elsewhere.display(),
+            step.display()
+        )));
+        let calls = machine.boxes().lines().count();
+        let (code, said) = run(None, &elsewhere);
+        assert_eq!((code, said.as_str()), (Some(1), elsewhere.to_str().unwrap()));
+        assert_eq!(
+            machine.boxes().lines().count(),
+            calls,
+            "a box was made with no directory taken"
+        );
+    }
+
+    // A machine on which bubblewrap cannot make a box takes no directory: the step says so as an error, with what
+    // bubblewrap said, before it holds or makes anything.
+    #[test]
+    fn a_machine_that_cannot_make_the_box_takes_no_directory_and_says_why() {
+        let machine = Machine::new();
+        let commit = machine.commit(&[("source", "one")]);
+        let done = (machine.script("tests", &["take", "205", "test", &commit]))
+            .env("BWRAP_REFUSES", "No permissions to create a new namespace")
+            .output()
+            .expect("bash starts");
+        let said = String::from_utf8_lossy(&done.stdout);
+        assert!(!done.status.success(), "{said}");
+        assert!(
+            said.contains("::error::bubblewrap cannot make the box")
+                && said.contains("bwrap: No permissions to create a new namespace"),
+            "{said}"
+        );
+        assert_eq!(std::fs::read_dir(machine.builds()).unwrap().count(), 0);
+        assert!(!machine.job("tests").join("work-build-test").exists(), "a lock is held");
     }
 
     // A later commit changes only the files that differ: one that does not keeps its time, by which cargo takes it for

@@ -24,7 +24,9 @@ name: fast
 #
 # It runs on the owner's own machine, which keeps for each work of the engine (`work`) a checkout of the repository, the
 # compiled target and the page's dependencies, whichever runner takes a run, so that only what the work changed is built
-# again; a run with no work has those of its runner (.github/work-build.sh, work-builds.yml). Each job takes one of the
+# again; a run with no work has those of its runner (.github/work-build.sh, work-builds.yml). A work's directory begins
+# as a copy of main's whole build, and every step that builds or tests runs in a box where the directory stands at one
+# path, so that the copy is good there and the work's first run compiles only what it changed. Each job takes one of the
 # work's two: the two jobs of a run go on at once, and two runs of one work take turns. Each step a run need not take is
 # left out, because the agents wait for this workflow on every change.
 #
@@ -85,6 +87,11 @@ jobs:
       CARGO_TERM_COLOR: always
       # As ci.yml's lint has it, whose build of the work this one shares.
       CARGO_INCREMENTAL: 1
+    # Every step that runs a script runs it in the box of the work's directory, where every work's directory stands at
+    # one path (.github/work-build.sh), but for the two that take the directory and give it back.
+    defaults:
+      run:
+        shell: bash ${{ github.workspace }}/workflow/.github/work-build.sh box {0}
     steps:
       # Only the script, at the commit of this file: the commit tested may be older than it.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -93,6 +100,7 @@ jobs:
           sparse-checkout: .github
           persist-credentials: false
       - name: Take the work's checkout
+        shell: bash
         env:
           NAME: ${{ inputs.work || runner.name }}
           COMMIT: ${{ inputs.commit }}
@@ -130,6 +138,7 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Give the work's checkout back
         if: ${{ always() }}
+        shell: bash
         run: bash workflow/.github/work-build.sh release lint
 
   # The tests named, in one job: they are few, so that the build of the page and the compiling are paid once.
@@ -139,6 +148,11 @@ jobs:
     timeout-minutes: 15
     env:
       CARGO_TERM_COLOR: always
+    # Every step that runs a script runs it in the box of the work's directory, where every work's directory stands at
+    # one path (.github/work-build.sh), but for the two that take the directory and give it back.
+    defaults:
+      run:
+        shell: bash ${{ github.workspace }}/workflow/.github/work-build.sh box {0}
     steps:
       # Only the script, as the job `lint` says.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -147,6 +161,7 @@ jobs:
           sparse-checkout: .github
           persist-credentials: false
       - name: Take the work's checkout
+        shell: bash
         env:
           NAME: ${{ inputs.work || runner.name }}
           COMMIT: ${{ inputs.commit }}
@@ -318,4 +333,5 @@ jobs:
           path: ${{ runner.temp }}/test-results
       - name: Give the work's checkout back
         if: ${{ always() }}
+        shell: bash
         run: bash workflow/.github/work-build.sh release test
