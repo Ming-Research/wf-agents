@@ -16,8 +16,7 @@
 //! of rounds. It finds only what it reaches; where it reaches less than a work can, a line is missing from what is
 //! written, and the search is made better in what it does for every flow, never in what it knows of one.
 //!
-//! The simulation here is the one the tests of the manager run works with, and the search's own set of actions is
-//! its own: the tests' histories choose theirs apart from it, so that they can show what the search leaves out.
+//! The simulation here is the one the tests of the manager run works with.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
