@@ -610,7 +610,7 @@ fn what_a_new_work_starts_from_is_built_as_the_jobs_build_and_for_no_pull_reques
         "main's lint: {lint}"
     );
     assert!(
-        command.contains(r#""--all-targets"]"#) && command.contains(r#"lints = ["--", "-D", "warnings"]"#),
+        command.contains(r#""--all-targets"]"#) && command.contains(r#"CLIPPY_LINTS = ["--", "-D", "warnings"]"#),
         "ci/fast_lint.py's clippy builds otherwise than main's lint"
     );
 }

@@ -1,5 +1,6 @@
 # What npm installs and what the build writes, which crates/web builds into the binary.
 node_modules/
 dist/
-# What tsc keeps between its runs.
+# What tsc keeps between its runs: its records, and the page's declarations that `npm run typecheck` builds.
 *.tsbuildinfo
+.tsc/

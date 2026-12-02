@@ -34,27 +34,47 @@ build machine on 1 December 2026, in a work's directory where the lint had passe
    configuration says which of them it reads (`--no-warn-ignored`). Each rule of the page's configuration judges one
    file alone. Where eslint's configuration or the page's packages changed, every file. One file: 0.7 seconds, nearly
    all of it eslint's start, where `npm run lint` takes 5.1.
-4. Page types: `tsc`, with the options of `npm run typecheck`, on the whole page, where any file of `client/` changed.
-   A change of one file can make a type error in a file that uses it, so tsc checks the whole page, with its own
-   incremental record, which brings back the errors of every file and checks again only what the change reaches. One
-   file changed: 2.9 to 4.3 seconds, where `npm run typecheck` takes 7.6.
-5. Clippy: `cargo clippy --all-targets --keep-going -- -D warnings`, as the lint job runs it, on each crate that holds
-   a file the change touched, with `CARGO_INCREMENTAL=1`. Where a file every crate's check reads changed (the
-   workspace's manifest or lock, the toolchain, clippy's or Cargo's configuration), on the whole workspace. A crate
-   above a changed crate is not checked: a change of a crate's interface can make an error or a lint in a crate that
-   uses it, which the full check before the merge catches. Of the lint's red answers to fast checks before 1 December
-   2026, 182 named the place of a finding; 3 of them named a crate the work had not changed. Checking every crate above
-   costs most where the change is lowest: after a private function added to the lowest crate, clippy of that crate
-   took 0.9 to 1.1 seconds, and of the crates above it 13 to 14 more. Where a crate checked uses the crate `page`, which
+4. Page types: `tsc -b`, as `npm run typecheck` runs it, on the page's two projects: its sources
+   (`client/tsconfig.sources.json`), which emits only its declarations, and its tests with the files that build and
+   serve it (`client/tsconfig.tests.json`, whose `include` says which files they are), which refers to the sources' and
+   reads their declarations, not the sources. Where only sources changed, the sources' project is built; where a file of
+   the tests' project changed, the tests' project, which builds the sources' first where their declarations are not
+   current; where the page's packages or a tsconfig changed, both. tsc builds again only what the change reaches, from
+   what it kept: each project's record and the sources' declarations, which the lint keeps in its own directory (below)
+   by a configuration of each project it writes there, extending the repository's. A type error that a change of the
+   sources makes in a test is left to the full check before the merge, as a fault that a change of a crate makes in a
+   crate above it is (step 5). A source changed: 1.7 to 2.0 seconds, where the page as one project took 5.9 to 6.9; a
+   test changed: 2.3 to 2.5, where it took 2.9 to 3.2. With nothing kept, as in the first request of a directory made
+   from main's, a source changed costs 6.0 to 6.5 and a test 9.1 to 10.4. Both projects with nothing kept, as
+   `npm run typecheck` checks them: 9.7 to 11.0, where the page as one project took 8.4 to 9.7: the two projects'
+   checks take 0.9 to 1.3 seconds more than the one's, and writing the declarations 0.2 to 0.3.
+5. Clippy: `cargo clippy --all-targets --keep-going -- -D warnings`, as the lint job runs it, with
+   `CARGO_INCREMENTAL=1`, on each crate that holds a file that changed since that crate's lint last passed in this
+   directory, or since the base where it has not passed here. Where a file every crate's check reads changed in that
+   time (the workspace's manifest or lock, the toolchain, clippy's or Cargo's configuration), the crate is checked too;
+   where that makes every crate, the whole workspace. A crate above a changed crate is not checked, nor is a crate the
+   work changed in an earlier request whose lint passed, though a crate it uses changed since: a change of a crate's
+   interface can make an error or a lint in a crate that uses it, which the full check before the merge catches. Of the
+   lint's red answers to fast checks before 1 December 2026, 182 named the place of a finding; 3 of them named a crate
+   the work had not changed. Checking every crate above costs most where the change is lowest: after a private function
+   added to the lowest crate, clippy of that crate took 0.9 to 1.1 seconds, and of the crates above it 13 to 14 more;
+   and after a line of the lowest crate changed in a work that had changed the largest crate before, clippy of the two
+   took 8.0 to 9.0 seconds, where of the lowest alone 1.1 to 1.5. Where a crate checked uses the crate `page`, which
    carries the built page, the page is built first (`npm run build`, 27 seconds), unless `client/dist` was built from
    the sources as they are, by the stamp `crates/page/build.rs` checks. A crate that does not use `page` needs no page.
 
-The page's steps run the tools in `client/node_modules` with node, as the scripts of `client/package.json` run them;
-the test of this file holds those scripts to the options used here. They need the packages installed from the lock
-(`npm ci`). The records of tsc and eslint are kept in `<target directory>/fast-lint/`, which a work's directory keeps
-from one request to the next. So is what each of the two steps last passed on: the base, the command, the changed files
-of `client/` as they were, and node and the packages. A page step given the same again does not run, as tsc takes 2.8
-seconds and eslint 0.6 to find that nothing changed; the Rust steps find it in 0.06 each, and are run.
+The page's steps run the tools in `client/node_modules` with node, as the scripts of `client/package.json` run them; the
+test of this file holds those scripts to the options used here. They need the packages installed from the lock
+(`npm ci`). The records of tsc and eslint, and the page's declarations, are kept in `<target directory>/fast-lint/`,
+which a work's directory keeps from one request to the next and does not share. So is what each of the page's steps last
+passed on: the base, the command, the changed files of `client/` the step reads as they were, and node and the packages.
+A page step given the same again does not run, as eslint takes 0.6 seconds to find that nothing changed, and `tsc -b`
+0.1; the format and citations steps find it in 0.06 each, and are run. Clippy keeps there, for each crate whose lint
+passed, the base, the command and the commit the checkout stood at, where the crate's files and the files every crate's
+check reads were as that commit holds them. A record is dropped where the base or the command differ, or where its
+commit is no longer in the history of the checkout, as when a work is moved onto a new main; the crate is then measured
+from the base. A failed clippy writes no record. A directory made again from main's starts with none, as main's build
+keeps none.
 
 How the time is counted. Every time is single-thread seconds: the processor time of this tool and of every program it
 waited for, taken from the operating system as each step ends. The table at the end gives each step's seconds, and the
@@ -80,14 +100,26 @@ from pathlib import Path
 
 # The files at the workspace's root that every crate's check reads.
 CLIPPY_WHOLE = {"Cargo.toml", "Cargo.lock", "clippy.toml", ".clippy.toml", "rust-toolchain", "rust-toolchain.toml"}
+# Clippy's command, as the lint job runs it, before and after the crates it is given.
+CLIPPY = ["cargo", "clippy", "--locked", "--keep-going", "--all-targets"]
+CLIPPY_LINTS = ["--", "-D", "warnings"]
 # The files that change how rustfmt formats every file: its configuration anywhere, and the toolchain at the root.
 FORMAT_WHOLE_NAMES = {"rustfmt.toml", ".rustfmt.toml"}
 FORMAT_WHOLE_ROOT = {"rust-toolchain", "rust-toolchain.toml"}
 # The page's directory, and the crate whose build carries the page's build (`crates/page/build.rs`).
 PAGE = "client"
 PAGE_CRATE = "page"
+# The page's two type-check projects, by the configuration each is read from in `client/`: the sources, which emits
+# only its declarations, and the tests with the files that build and serve the page, which refers to the sources' and
+# whose `include` tells its files from the sources'.
+SOURCES_PROJECT = "tsconfig.sources.json"
+TESTS_PROJECT = "tsconfig.tests.json"
 # The scripts of `client/package.json` that the page's steps stand for, held equal to the file by the test.
-SCRIPTS = {"typecheck": "tsc --noEmit", "lint": "eslint . --max-warnings 0", "build": "vite build"}
+SCRIPTS = {
+    "typecheck": f"tsc -b {TESTS_PROJECT}",
+    "lint": "eslint . --max-warnings 0",
+    "build": "vite build",
+}
 # The files of the page that change what eslint says of every file: its configuration and the packages.
 ESLINT_WHOLE = {"package.json", "package-lock.json"}
 # The stamp `npm run build` writes beside the page's files (`crates/page/build_support/stamp.rs`).
@@ -233,9 +265,12 @@ class Step:
         self.said = said or (lambda text: text)
         # Where the step keeps what it last passed on, and what it is given now; set for the page's steps.
         self.record, self.inputs = None, None
+        # The changed files of the page the step reads, for a page's step; the crates it checks, for clippy.
+        self.reads, self.crates = [], set()
         self.environ = environ or {}
-        # A step run before this one where it is needed (the page's build), and a step done in this process.
-        self.before, self.call = before, call
+        # A step run before this one where it is needed (the page's build), a step done in this process, and what is
+        # done after the step passed (clippy keeps what passed).
+        self.before, self.call, self.after = before, call, None
 
 
 def plural(n: int, one: str) -> str:
@@ -336,41 +371,198 @@ def plan_page_lint(change, root: Path, cache: Path) -> Step:
     files = [p for p in page if (root / PAGE / p).is_file()]
     if not files:
         return Step("Page lint", skipped=f"no file of {PAGE}/ changed")
-    return Step("Page lint", argv=argv(files), cwd=PAGE, what=plural(len(files), "file"))
+    step = Step("Page lint", argv=argv(files), cwd=PAGE, what=plural(len(files), "file"))
+    step.reads = [f"{PAGE}/{p}" for p in page]
+    return step
+
+
+def include_pattern(entry: str):
+    """The paths, from the directory of a tsconfig, that an entry of its `include` names, as a regular expression: `**/`
+    is any directories, `*` and `?` stand within one name, and an entry whose last part has neither a wildcard nor an
+    extension names every file under that directory, as tsc reads it."""
+    parts = entry.strip("/").removeprefix("./").split("/")
+    pattern = ""
+    for i, part in enumerate(parts):
+        if part == "**":
+            pattern += "(?:[^/]+/)*"
+            continue
+        pattern += re.escape(part).replace(r"\*", "[^/]*").replace(r"\?", "[^/]")
+        if i < len(parts) - 1:
+            pattern += "/"
+    if not re.search(r"[*?.]", parts[-1]):
+        pattern += "/.+"
+    return re.compile(pattern + "$")
+
+
+def tests_project_files(root: Path):
+    """Whether a path of `client/` is one of the tests' type-check project's own files, by its `include`."""
+    path = root / PAGE / TESTS_PROJECT
+    try:
+        include = json.loads(path.read_text(encoding="utf-8"))["include"]
+    except (OSError, UnicodeDecodeError, ValueError, KeyError, TypeError) as why:
+        raise Failure(f"{PAGE}/{TESTS_PROJECT} gives no list of the files it includes: {why}")
+    if not isinstance(include, list) or not all(isinstance(entry, str) for entry in include):
+        raise Failure(f"{PAGE}/{TESTS_PROJECT}: `include` is not a list of paths")
+    patterns = [include_pattern(entry) for entry in include]
+    return lambda p: any(pattern.match(p) for pattern in patterns)
+
+
+def page_projects(root: Path, cache: Path) -> dict:
+    """The page's two projects as the lint builds them: a configuration of each in `cache`, which extends the
+    repository's and sends what tsc keeps (the sources' declarations and each project's record) into `cache`, so that
+    nothing is written in `client/`, whose `node_modules` a work's directory links from main's. The tests' configuration
+    refers to the sources' one here, as a reference is not taken from the configuration extended. tsc looks for the
+    packages of types a configuration names (`types`) from the configuration's own directory, so each names the page's
+    packages as where to look (`typeRoots`). A file is written only where its text changed: `tsc -b` builds again a
+    project whose configuration is newer than its record."""
+    client = os.path.relpath(root / PAGE, cache)
+    roots = [f"{client}/node_modules/@types", f"{client}/node_modules"]
+    texts = {
+        SOURCES_PROJECT: {
+            "extends": f"{client}/{SOURCES_PROJECT}",
+            "compilerOptions": {
+                "typeRoots": roots,
+                "outDir": "page-types/sources",
+                "tsBuildInfoFile": "page-types/sources.tsbuildinfo",
+            },
+        },
+        TESTS_PROJECT: {
+            "extends": f"{client}/{TESTS_PROJECT}",
+            "compilerOptions": {"typeRoots": roots, "tsBuildInfoFile": "page-types/tests.tsbuildinfo"},
+            "references": [{"path": f"./{SOURCES_PROJECT}"}],
+        },
+    }
+    cache.mkdir(parents=True, exist_ok=True)
+    made = {}
+    for name, config in texts.items():
+        path = cache / name
+        text = json.dumps(config, indent=2) + "\n"
+        if read_record(path) != text:
+            path.write_text(text, encoding="utf-8")
+        made[name] = path
+    return made
 
 
 def plan_page_types(change, root: Path, cache: Path) -> Step:
-    if change is not None and not any(p.startswith(PAGE + "/") for p in change):
-        return Step("Page types", skipped=f"no file of {PAGE}/ changed")
-    record = ["--incremental", "--tsBuildInfoFile", str(cache / "page.tsbuildinfo")]
-    argv = page_tool(root, "typescript", "bin/tsc") + ["--noEmit"] + record
-    return Step("Page types", argv=argv, cwd=PAGE, what="the whole page")
-
-
-def plan_clippy(change, root: Path, members: dict) -> Step:
-    clippy = ["cargo", "clippy", "--locked", "--keep-going", "--all-targets"]
-    lints = ["--", "-D", "warnings"]
-    environ = {"CARGO_INCREMENTAL": "1"}
-    whole = None
+    """The type check of the page by `tsc -b`: of the sources' project where only sources changed, and of the tests'
+    project, which builds the sources' first where they are not current, where a file of the tests' project changed."""
     if change is None:
-        whole = "every crate"
+        project, what = TESTS_PROJECT, "the sources' and the tests' projects"
+        page = []
     else:
-        for path in change:
-            if path in CLIPPY_WHOLE or path.startswith(".cargo/"):
-                whole = f"every crate, as {path} changed"
-                break
-    if whole:
+        page = [p[len(PAGE) + 1 :] for p in change if p.startswith(PAGE + "/")]
+        if not page:
+            return Step("Page types", skipped=f"no file of {PAGE}/ changed")
+        whole = [p for p in page if p in ESLINT_WHOLE or re.fullmatch(r"tsconfig[^/]*\.json", p)]
+        of_tests = tests_project_files(root)
+        tests = [p for p in page if of_tests(p)]
+        if whole:
+            project, what = TESTS_PROJECT, f"the sources' and the tests' projects, as {PAGE}/{whole[0]} changed"
+        elif tests:
+            project, what = TESTS_PROJECT, f"the tests' project, as {plural(len(tests), 'file')} of it changed"
+        else:
+            project, what = SOURCES_PROJECT, f"the sources' project, as {plural(len(page), 'file')} of it changed"
+    config = page_projects(root, cache)[project]
+    step = Step("Page types", argv=page_tool(root, "typescript", "bin/tsc") + ["-b", str(config)], cwd=PAGE, what=what)
+    step.reads = [f"{PAGE}/{p}" for p in page]
+    return step
+
+
+def plan_clippy(change, root: Path, members: dict, since=None) -> Step:
+    """Clippy of the crates that changed. `since` holds, for each crate whose lint passed in this directory, the files
+    that changed since; a crate not in it is measured from the base, by `change`."""
+    environ = {"CARGO_INCREMENTAL": "1"}
+    shared = None
+    if change is None:
         chosen = set(members)
-        argv = clippy + ["--workspace"] + lints
     else:
-        chosen = {m.name for m in (member_of(p, members) for p in change) if m is not None}
+        since = since or {}
+        owners = {}
+        chosen = set()
+        for name in members:
+            for path in since.get(name, change):
+                if path in CLIPPY_WHOLE or path.startswith(".cargo/"):
+                    chosen.add(name)
+                    shared = shared or path
+                    break
+                if path not in owners:
+                    member = member_of(path, members)
+                    owners[path] = member.name if member is not None else None
+                if owners[path] == name:
+                    chosen.add(name)
+                    break
         if not chosen:
+            shared_files = any(p in CLIPPY_WHOLE or p.startswith(".cargo/") for p in change)
+            if shared_files or any(member_of(p, members) is not None for p in change):
+                return Step("Clippy", skipped="no crate changed since its lint last passed in this directory")
             return Step("Clippy", skipped="no file of a crate changed")
-        argv = clippy + [a for name in sorted(chosen) for a in ("-p", name)] + lints
-        whole = ", ".join(sorted(chosen))
+    if chosen == set(members):
+        argv = CLIPPY + ["--workspace"] + CLIPPY_LINTS
+        what = f"every crate, as {shared} changed" if shared else "every crate"
+    else:
+        argv = CLIPPY + [a for name in sorted(chosen) for a in ("-p", name)] + CLIPPY_LINTS
+        what = ", ".join(sorted(chosen))
     # Where no crate has the name, a crate that carries the page says so as it is checked: its build fails.
     before = plan_page_build(root) if PAGE_CRATE in used_by(chosen & set(members), members) else None
-    return Step("Clippy", argv=argv, environ=environ, what=whole, before=before)
+    step = Step("Clippy", argv=argv, environ=environ, what=what, before=before)
+    step.crates = chosen
+    return step
+
+
+# ---- What clippy last passed on --------------------------------------------------------------------------------------
+
+
+def clippy_record(cache: Path, name: str) -> Path:
+    return cache / "passed" / "clippy" / name
+
+
+def clippy_command() -> str:
+    return " ".join(CLIPPY + CLIPPY_LINTS)
+
+
+def in_history(root: Path, commit: str, head: str) -> bool:
+    environ = dict(os.environ, GIT_OPTIONAL_LOCKS="0")
+    done = subprocess.run(
+        ["git", "-C", str(root), "merge-base", "--is-ancestor", commit, head], capture_output=True, env=environ
+    )
+    return done.returncode == 0
+
+
+def clippy_since(root: Path, base: str, members: dict, cache: Path, built: Path) -> dict:
+    """For each crate whose lint passed in this directory, by a record of this base and command whose commit is in the
+    history of the checkout, the files that changed since that commit (`changed_files`)."""
+    head = git(root, "rev-parse", "HEAD").decode().strip()
+    from_commit, since = {}, {}
+    for name in members:
+        try:
+            record = json.loads(clippy_record(cache, name).read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, ValueError):
+            continue
+        if not isinstance(record, dict) or record.get("base") != base or record.get("command") != clippy_command():
+            continue
+        commit = record.get("commit")
+        if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit):
+            continue
+        if commit not in from_commit:
+            from_commit[commit] = changed_files(root, commit, built) if in_history(root, commit, head) else None
+        if from_commit[commit] is not None:
+            since[name] = from_commit[commit]
+    return since
+
+
+def keep_clippy_passes(root: Path, base: str, crates: set, members: dict, cache: Path, built: Path):
+    """Records, for each crate of `crates`, whose lint passed, the commit the checkout stands at, where the crate's
+    files and the files every crate's check reads are as that commit holds them; a crate with a file that differs keeps
+    the record it had, so that the next request checks it again."""
+    head = git(root, "rev-parse", "HEAD").decode().strip()
+    differs = changed_files(root, "HEAD", built)
+    if any(p in CLIPPY_WHOLE or p.startswith(".cargo/") for p in differs):
+        return
+    held = {m.name for m in (member_of(p, members) for p in differs) if m is not None}
+    for name in sorted(crates - held):
+        path = clippy_record(cache, name)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"base": base, "command": clippy_command(), "commit": head}), encoding="utf-8")
 
 
 def page_stamp_holds(root: Path) -> str:
@@ -406,11 +598,11 @@ def plan_page_build(root: Path) -> Step:
     return Step("Page build", argv=["npm", "run", "build"], cwd=PAGE, what=f"the page, as {why}")
 
 
-def page_inputs(root: Path, base: str, change: list, argv: list) -> str:
-    """What a step of the page is given, as a hash: the base, the command, each changed file of the page as it is now,
-    and the node and packages it runs with. The rest of the page is as it is at the base."""
+def page_inputs(root: Path, base: str, reads: list, argv: list) -> str:
+    """What a step of the page is given, as a hash: the base, the command, each changed file of the page that it reads
+    (`reads`) as it is now, and the node and packages it runs with. The rest of the page is as it is at the base."""
     digest = hashlib.sha256(json.dumps([base, argv]).encode())
-    for path in sorted(p for p in change if p.startswith(PAGE + "/")):
+    for path in sorted(reads):
         file = root / path
         digest.update(path.encode() + b"\0" + (hashlib.sha256(file.read_bytes()).digest() if file.is_file() else b"-"))
     for tool in (Path(argv[0]), root / PAGE / "node_modules" / ".package-lock.json"):
@@ -543,20 +735,20 @@ def lint(root: Path, base, out) -> int:
             except Failure:
                 return None
 
-        steps = [
-            plan_format(change, root, members),
-            plan_citations(change, root, check, base_text),
-            plan_page_lint(change, root, cache),
-            plan_page_types(change, root, cache),
-            plan_clippy(change, root, members),
-        ]
+        page_steps = [plan_page_lint(change, root, cache), plan_page_types(change, root, cache)]
+        since = clippy_since(root, base, members, cache, built) if change is not None else None
+        clippy = plan_clippy(change, root, members, since)
+        if change is not None and not clippy.skipped:
+            clippy.after = lambda: keep_clippy_passes(root, base, clippy.crates, members, cache, built)
+        steps = [plan_format(change, root, members), plan_citations(change, root, check, base_text)]
+        steps += [*page_steps, clippy]
         # A step of the page whose inputs are as they were when it last passed does not run again: tsc and eslint take
-        # 2.8 and 0.6 seconds to find that nothing changed, where the Rust steps take 0.06 each.
+        # 2.8 and 0.6 seconds to find that nothing changed, where the format and citations steps take 0.06 each.
         if change is not None:
-            for step in steps[2:4]:
+            for step in page_steps:
                 if not step.skipped:
-                    step.record = cache / "passed" / step.name.lower().replace(" ", "-")
-                    step.inputs = page_inputs(root, base, change, step.argv)
+                    step.record = cache / "passed" / re.sub(r"[^a-z]+", "-", step.name.lower())
+                    step.inputs = page_inputs(root, base, step.reads, step.argv)
     if change is None:
         print("No commit was given to measure the change against (--base): every step checks everything.", file=out)
     else:
@@ -576,6 +768,8 @@ def lint(root: Path, base, out) -> int:
                 if each.record:
                     each.record.parent.mkdir(parents=True, exist_ok=True)
                     each.record.write_text(each.inputs if ok else "", encoding="utf-8")
+                if ok and each.after:
+                    each.after()
             passed = passed and ok
             if each is step.before and not ok:
                 # Without the page, the crates that carry it cannot be checked: the build's fault is the finding.

@@ -1,0 +1,17 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "incremental": true,
+    "tsBuildInfoFile": ".tsc/tests.tsbuildinfo"
+  },
+  "include": [
+    "src/**/*.test.ts",
+    "src/**/*.test.tsx",
+    "src/dom-setup.ts",
+    "src/no-unstubbed-fetch.ts",
+    "src/guard",
+    "build",
+    "vite.config.ts"
+  ],
+  "references": [{ "path": "./tsconfig.sources.json" }]
+}
