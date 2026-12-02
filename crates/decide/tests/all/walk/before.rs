@@ -217,6 +217,103 @@ fn places(r: &Records) -> BTreeSet<(&'static str, Seq)> {
         .collect()
 }
 
+/// The same records with every list, and the writes of every finished run, in the other order: the same entries at
+/// the same places, as a store may give them back. Every field is named, so that a list added to the records is
+/// reversed here too.
+fn reversed(r: &Records) -> Records {
+    let mut r = r.clone();
+    let Records {
+        started,
+        rounds,
+        returned,
+        called,
+        done,
+        held,
+        finished,
+        abandoned,
+        put_in,
+        hurried,
+        written,
+        questions,
+        answers,
+        let_go,
+        pauses,
+        cancels,
+        reopens,
+        outside_merges,
+        releases,
+        follows,
+        clears,
+    } = &mut r;
+    started.reverse();
+    rounds.reverse();
+    returned.reverse();
+    called.reverse();
+    done.reverse();
+    held.reverse();
+    finished.reverse();
+    for f in finished.iter_mut() {
+        f.writes.reverse();
+    }
+    abandoned.reverse();
+    put_in.reverse();
+    hurried.reverse();
+    written.reverse();
+    questions.reverse();
+    answers.reverse();
+    let_go.reverse();
+    pauses.reverse();
+    cancels.reverse();
+    reopens.reverse();
+    outside_merges.reverse();
+    releases.reverse();
+    follows.reverse();
+    clears.reverse();
+    r
+}
+
+#[test]
+fn the_same_entries_listed_in_another_order_give_the_same_decision_at_every_place() {
+    // A work whose lists each hold several entries: a writer and its judge going round once, the brief written again
+    // while a round is under way, a pause and its letting on, a question asked twice and answered twice, and the
+    // owner's word at the merge written no and then yes. The decision is a function of the entries and their places,
+    // never of the order a list holds them in (principle decide-purely).
+    let mut w = World::with_gate(vec![
+        cell("a", &["brief", "opinions"], &["plan"]),
+        cell("b", &["plan"], &["opinions"]),
+    ]);
+    w.person_writes("brief");
+    w.run("a", &[("plan", Matters)]);
+    w.run("b", &[("opinions", Matters)]);
+    w.run("a", &[("plan", Matters)]);
+    w.run("b", &[]);
+    w.person_writes("brief");
+    w.pause();
+    w.resume();
+    w.start("a");
+    w.person_writes("brief");
+    w.finish("a", &[("plan", DoesNotMatter)]);
+    w.run("a", &[("plan", Matters)]);
+    w.run("b", &[]);
+    let first = w.questions("b", "why", true);
+    w.answers("why", first, 1);
+    let second = w.questions("b", "why", true);
+    w.answers("why", second, 2);
+    w.says("the merge may go", false);
+    w.says("the merge may go", true);
+    w.run("merge", &[]);
+    assert_eq!(w.decide(), Decision::Ended(End::Merged));
+    let last = w.tick().0;
+    for place in 1..=last {
+        let r = w.records.before(Seq(place));
+        assert_eq!(
+            decide::decide(&w.flow, &reversed(&r)),
+            decide::decide(&w.flow, &r),
+            "the records before place {place}, listed in the other order"
+        );
+    }
+}
+
 #[test]
 fn the_records_before_a_place_hold_every_entry_of_every_kind_at_an_earlier_place_and_none_at_it_or_after() {
     let r = every_kind();

@@ -1,6 +1,6 @@
 //! A work in memory, for the tests of the walk. It keeps the records as an engine would, only adding to them, and
-//! takes from each decision exactly what the decision gives: why a run starts and what it starts from. The
-//! exploration of the repository's own flow (crate `flow`, `tests/explored`) keeps its works with it too.
+//! takes from each decision exactly what the decision gives: why a run starts and what it starts from. The tests of
+//! the crate `reading` keep their works with it too.
 
 use std::collections::BTreeMap;
 
@@ -143,20 +143,6 @@ impl World {
             flow,
             records: Records::default(),
             tests,
-            notes: Vec::new(),
-            outsiders: BTreeMap::new(),
-            seq: 0,
-            ids: 0,
-        }
-    }
-
-    /// A work on a flow made elsewhere, such as one compiled from a definition: its named tests and the writers of its
-    /// blocks are the flow's own, which [`World::install`] does not keep.
-    pub fn of(flow: Flow) -> Self {
-        Self {
-            flow,
-            records: Records::default(),
-            tests: BTreeMap::new(),
             notes: Vec::new(),
             outsiders: BTreeMap::new(),
             seq: 0,
