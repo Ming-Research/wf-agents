@@ -3077,14 +3077,17 @@ mod tests {
 
     #[tokio::test]
     async fn a_stopped_local_check_gives_nothing() {
-        let repo = Repo::new("sleep 30");
+        let mut repo = Repo::new("true");
+        // The check is stopped once its command runs, which the command says by a file.
+        let runs = repo.data.join("runs");
+        repo.check = format!("touch '{}'; exec sleep 30", runs.display());
         let host = Local::new(repo.project.clone(), repo.check.clone());
         let started = start_with(&repo, &host).await.unwrap();
         commit(&started.place.dir, "farewell.txt", "Bye.\n");
         let held: Held<u8, ()> = Held::new();
         let mut stop = held.hold(1, ()).expect("held");
         let stopping = async {
-            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            appears(&runs).await;
             held.stop(1, ());
         };
         let (checked, ()) = tokio::join!(check_with(&repo, &host, &mut stop), stopping);

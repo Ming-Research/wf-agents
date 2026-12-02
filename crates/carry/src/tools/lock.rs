@@ -619,12 +619,15 @@ mod tests {
         let repo = Repo::new("true");
         let place = made(&repo).await;
         let before = head(&place);
-        let commands = locking(vec![entry("sleep 30; echo x > a.lock", &["a.lock"])]);
+        // The request is withdrawn once its command runs, which the command says by a file.
+        let runs = repo.data.join("runs");
+        let command = format!("touch '{}'; sleep 30; echo x > a.lock", runs.display());
+        let commands = locking(vec![entry(&command, &["a.lock"])]);
         let held: Held<u8, ()> = Held::new();
         let mut stop = held.hold(1, ()).expect("held");
         let began = Instant::now();
         let withdrawing = async {
-            tokio::time::sleep(Duration::from_millis(200)).await;
+            crate::git::tests::appears(&runs).await;
             assert!(held.stop(1, ()).is_none(), "what runs it is told to stop");
         };
         let branch = branch_of(&place);

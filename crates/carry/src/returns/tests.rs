@@ -49,9 +49,11 @@ act = "merge"
 watches = ["ok"]
 "#;
 
-/// The small flow, compiled against what it names.
+/// The small flow, compiled against what it names. It is made of the same text every time, so a process compiles it
+/// once, at its first use, and every later use takes a copy.
 pub(crate) fn flow() -> Compiled {
-    compiled(FLOW, WRITE, &[])
+    static ONCE: std::sync::OnceLock<Compiled> = std::sync::OnceLock::new();
+    ONCE.get_or_init(|| compiled(FLOW, WRITE, &[])).clone()
 }
 
 /// A small flow of these definitions of the flow and of `write`, with the merge after it, the files of the small flow
@@ -116,10 +118,15 @@ pub(crate) fn cell(flow: &Compiled) -> &CellSpec {
         .expect("the cell")
 }
 
-/// What is written beside the flows, as the flow crate's tests have it.
+/// What is written beside the flows, as the flow crate's tests have it. No test changes those files, so a process
+/// reads them once, at its first use, and every later use takes a copy.
 pub(crate) fn words() -> flow::agents::Agents {
-    let beside = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../flow/tests/project");
-    flow::agents::read(&beside).expect("the words beside the flows of the tests are read")
+    static ONCE: std::sync::OnceLock<flow::agents::Agents> = std::sync::OnceLock::new();
+    let read = || {
+        let beside = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../flow/tests/project");
+        flow::agents::read(&beside).expect("the words beside the flows of the tests are read")
+    };
+    ONCE.get_or_init(read).clone()
 }
 
 /// What came back, read against the cell `write`.

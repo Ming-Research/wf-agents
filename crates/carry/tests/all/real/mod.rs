@@ -1063,9 +1063,16 @@ pub const TOKEN: &str = "sk-ant-oat01-the-tests";
 pub fn made_repository(repo: &Path, check: &str) {
     std::fs::create_dir_all(repo).unwrap();
     git_in(repo, &["init", "-q", "-b", "main"]);
-    git_in(repo, &["config", "user.name", "Tester"]);
-    git_in(repo, &["config", "user.email", "tester@example.com"]);
-    git_in(repo, &["config", "commit.gpgsign", "false"]);
+    // The identity of the tests' commits, and no signing, written as `git config` writes the three keys: one write in
+    // place of a program for each key.
+    let mut config = (std::fs::OpenOptions::new().append(true))
+        .open(repo.join(".git/config"))
+        .expect("the repository's config opens");
+    std::io::Write::write_all(
+        &mut config,
+        b"[user]\n\tname = Tester\n\temail = tester@example.com\n[commit]\n\tgpgsign = false\n",
+    )
+    .expect("the repository's config is written");
     std::fs::write(repo.join("greeting.txt"), "Hello.\n").unwrap();
     // The project's files every line's system prompt holds, where its declaration names them.
     std::fs::create_dir_all(repo.join("design")).unwrap();
