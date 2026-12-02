@@ -2,7 +2,7 @@
 """Tests of `fast_rust_tests.py`: the parts that need no Cargo. Each case reads the script as a module and calls one of
 its functions on a small source, a small workspace written to a temporary directory, or the records of a made-up
 request; the wrappers are run for real, on Python in place of rustc, the linker and Cargo. Run it with
-`python3 docs/fast_rust_tests_test.py` from any directory (it needs a python with `tomllib`, from 3.11).
+`python3 ci/fast_rust_tests_test.py` from any directory (it needs a python with `tomllib`, from 3.11).
 """
 
 import ast

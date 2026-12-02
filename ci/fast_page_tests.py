@@ -2,7 +2,7 @@
 """Answers one request of a fast check for the tests of a web page tested with Vitest: given the names of some tests,
 it finds the test file of each by reading the sources, runs only those files with only the named tests selected, writes
 what became of each test as JUnit XML, and says where its time went. It carries out principles 1 and 8 of
-`docs/fast-checks.md` for the page, as `docs/fast_rust_tests.py` does for the Rust tests. It names nothing of the
+`docs/fast-checks.md` for the page, as `ci/fast_rust_tests.py` does for the Rust tests. It names nothing of the
 project it runs in: it reads Vitest's own conventions, and Vitest's configuration decides the rest.
 
     fast_page_tests.py --results DIR [--tests FILE] [--root DIR] [NAME ...]

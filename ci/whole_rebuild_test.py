@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests of `whole_rebuild.py`: the parts that need no Cargo. Each case reads the script as a module and calls one of
 its functions on a small workspace, a small file or the records of a made-up build; the wrappers are run for real, on
-Python in place of rustc and of the linker. Run it with `python3 docs/whole_rebuild_test.py` from any directory (it
+Python in place of rustc and of the linker. Run it with `python3 ci/whole_rebuild_test.py` from any directory (it
 needs a python with `tomllib`, from 3.11).
 """
 

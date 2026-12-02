@@ -2,7 +2,7 @@
 """Tests of `fast_page_tests.py`: the parts that need no Vitest. Each case reads the script as a module and calls one of
 its functions on a small source, a small tree of test files written to a temporary directory, or a JUnit file; a whole
 request runs on a stand-in for Vitest, a Node script that writes the JUnit file Vitest would. Run it with
-`python3 docs/fast_page_tests_test.py` from any directory; it needs `node` on the PATH.
+`python3 ci/fast_page_tests_test.py` from any directory; it needs `node` on the PATH.
 """
 
 import contextlib
