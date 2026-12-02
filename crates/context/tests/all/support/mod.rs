@@ -15,12 +15,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use context::text::as_written;
-use context::witness::{self, Entry, Found};
-use context::{Entered, Piece, Values, situations};
+use context::{Entered, Piece};
 use decide::BlockId;
 use flow::agents::Agents;
-use flow::{Compiled, Has, Kind, Source};
+use flow::{Compiled, Has, Source};
 
 const FLOW: &str = r#"
 name = "sessions"
@@ -150,11 +148,6 @@ pub fn flow() -> Compiled {
     compiled(FLOW)
 }
 
-/// The small flow with a limit of one on the returns of a run sent back, so that the owner is asked to let a run go on.
-pub fn limited() -> Compiled {
-    compiled(&FLOW.replace("returns = 1000", "returns = 1"))
-}
-
 fn compiled(flow: &str) -> Compiled {
     let source = Source {
         flow: flow.to_string(),
@@ -243,15 +236,6 @@ pub fn root() -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow")
 }
 
-/// The blocks of the flow whose versions the carrier compares itself: those a source of the work's branch writes, the
-/// tree and the head, as the carrier names them (`carry::compared`).
-pub fn compared_in(flow: &Compiled) -> BTreeSet<BlockId> {
-    (flow.blocks.iter())
-        .filter(|(_, declared)| matches!(declared.writers.outside.as_deref(), Some("tree" | "head")))
-        .map(|(block, _)| block.clone())
-        .collect()
-}
-
 /// The engineer's flow, compiled against what the engine has for it, as `wf-agents` compiles it.
 pub fn engineer() -> Compiled {
     defined("engineer")
@@ -303,17 +287,6 @@ pub fn compiled_as(name: &str, source: &flow::Source) -> Compiled {
     flow::compile(source, &has).unwrap_or_else(|e| panic!("the flow {name} compiles: {e:?}"))
 }
 
-/// A work of the engineer's flow, taken in the way the carrier takes it: main taken in as runs of the cells that take
-/// it in start, and what changed in the tree and the head said by the carrier.
-pub fn engineer_sim() -> Sim {
-    let beside = flow::agents::read(&root()).expect("the files beside the flows are read");
-    let flow = engineer();
-    let mut sim = Sim::of(flow, beside);
-    sim.compared = compared_in(&sim.flow);
-    sim.takes_main = true;
-    sim
-}
-
 /// Whether the text is the pieces with each place filled by some text: a place, and the places right after it, stand
 /// for what comes before a place where the text after them is found.
 pub fn fits(pieces: &[Piece], text: &str) -> bool {
@@ -331,95 +304,4 @@ pub fn fits(pieces: &[Piece], text: &str) -> bool {
             }
         },
     }
-}
-
-/// What the tool writes for every agent's cell of a flow, held to the rounds the search carried.
-#[derive(Default)]
-pub struct Written {
-    /// Every line, as [`context::situations::stood`] says them, a written situation stands in.
-    pub lines: BTreeSet<String>,
-    /// How many situations are written, and how many of those are of a session begun anew since the cell ran in which
-    /// another cell of its line was entered first.
-    pub situations: usize,
-    pub after_read: usize,
-    /// The agents' cells that no situation is written for.
-    pub without: Vec<String>,
-    /// What is wrong with a situation: its script, run again on a fresh work, does not carry out the round that stands in
-    /// it, or what the page shows for it, its places open, is not what the engine sent in it, or it gives the guide, which
-    /// the system prompt of every session holds, as a datum.
-    pub wrong: Vec<String>,
-}
-
-/// Holds each situation the tool writes for every agent's cell of the flow to the round the search carried out: its
-/// script, run again on a fresh work, carries out a round in the same situation, and what the page shows for it, its
-/// places open, has the parts, the forms and the words of what the engine sent in it, each place standing for what fills
-/// it.
-pub fn written(sim: &Sim, found: &Found) -> Written {
-    let mut all = Vec::new();
-    let mut out = Written::default();
-    for cell in sim.flow.cells.iter().filter(|c| c.kind == Kind::Agent) {
-        let of_cell = situations::situations(found, cell);
-        if of_cell.is_empty() {
-            out.without.push(cell.id.to_string());
-        }
-        all.extend(of_cell.into_iter().map(|named| (cell, named)));
-    }
-    let scripts: Vec<&[witness::Action]> = (all.iter())
-        .map(|(_, named)| found.witnesses[named.witness].script.as_slice())
-        .collect();
-    let ran = witness::replay_all(&sim.flow, &sim.words, &sim.compared, &scripts);
-    for ((cell, named), ran) in all.iter().zip(ran) {
-        out.situations += 1;
-        out.after_read += usize::from(named.entry == Entry::ReopenedAfterRead);
-        out.lines.extend(situations::stood(cell, &named.situation));
-        let label = format!("{}: {}", cell.id, named.name);
-        let situation = &named.situation;
-        if situation.data.contains_key("guide") || situation.holds.iter().any(|h| h == "guide") {
-            out.wrong
-                .push(format!("{label}: it gives the guide, which the system prompt holds"));
-        }
-        let sights = match ran {
-            Ok(sights) => sights,
-            Err(why) => {
-                out.wrong.push(format!("{label}: its script does not run: {why}"));
-                continue;
-            }
-        };
-        let Some(sight) = sights.get(found.witnesses[named.witness].nth) else {
-            out.wrong
-                .push(format!("{label}: its script carries out too few rounds"));
-            continue;
-        };
-        let Some(entered) = sight
-            .entered
-            .as_ref()
-            .filter(|_| sight.cell == cell.id && sight.situation == *situation)
-        else {
-            out.wrong
-                .push(format!("{label}: its script carries out a round in another situation"));
-            continue;
-        };
-        let open = context::message(&sim.flow, &sim.words, cell, situation, Values::Slots(&sim.named));
-        if open.len() != entered.sent.len() {
-            out.wrong.push(format!(
-                "{label}: the page shows {} parts, the round was sent {}",
-                open.len(),
-                entered.sent.len()
-            ));
-            continue;
-        }
-        for (open, sent) in open.iter().zip(&entered.sent) {
-            let text = as_written(&sent.pieces);
-            if (&open.part, &open.block, open.form) != (&sent.part, &sent.block, sent.form)
-                || !fits(&open.pieces, &text)
-            {
-                out.wrong.push(format!(
-                    "{label}: the page shows {:?} for what the round was sent as {text:?}",
-                    open.pieces
-                ));
-                break;
-            }
-        }
-    }
-    out
 }

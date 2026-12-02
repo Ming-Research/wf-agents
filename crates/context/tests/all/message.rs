@@ -2051,3 +2051,242 @@ fn the_bytes_left_out_are_counted_where_the_bound_keeps_the_marker_of_one_cut_an
         )
     );
 }
+
+// A round is sent what stood as it began, however often it is entered: after its try, and after a datum it is given was
+// written while it is under way, it is sent the same, in its session and in one that holds nothing. Fails where a round
+// is entered on the records as they stand, not as they stood when it began.
+#[test]
+fn a_round_entered_again_after_its_try_and_a_write_is_sent_what_stood_as_it_began() {
+    let mut sim = reviewed();
+    carry(&mut sim, &[("plan", "Greet by name, and say why.", None)]);
+    sim.writes("notes", "first");
+    let changed = CODE.replace("print(what)", "print(what, \"!\")");
+    carry(&mut sim, &[("code", &changed, None)]);
+    let round = sim.round().expect("the review is entered again");
+    let (held, anew) = (sim.enter(&round, false), sim.enter(&round, true));
+    assert!(
+        held.fills.contains(&whole("notes", sim.version("notes"))),
+        "{}",
+        test_support::short(&held.fills)
+    );
+    sim.tries(&round, 1, held.fills.clone());
+    sim.writes("notes", "second");
+    assert_eq!(sim.enter(&round, false), held, "entered again in its session");
+    assert_eq!(sim.enter(&round, true), anew, "entered again anew");
+}
+
+// What a round is told it keeps is what the last return in its session handed in: a return that asked for a call handed
+// in nothing, so the round after it keeps nothing; a round that failed returned nothing, so the hand-in before it is
+// still the last. Fails where a return that handed in nothing is passed over, or a failed round is taken for a return.
+#[test]
+fn a_round_keeps_what_the_last_return_in_its_session_handed_in_and_a_failed_round_returned_nothing() {
+    let kept = |entered: &Entered| (entered.situation.after_hand_in, entered.run.taken.clone());
+    let plan = vec![(BlockId::from("plan"), 1)];
+    // The build's first round asks for a call, after the plan's return in the same session handed the plan in.
+    let mut sim = support::small();
+    sim.writes("request", "Greet the user.");
+    carry(&mut sim, &[("plan", "Greet by name.", None)]);
+    let round = sim.round().expect("the build is entered");
+    let entered = sim.enter(&round, false);
+    assert_eq!(kept(&entered), (true, plan.clone()));
+    sim.tries(&round, 1, entered.fills);
+    let ask = Ask::Tool {
+        name: "query".to_string(),
+        input: "{}".to_string(),
+    };
+    sim.returns(&round, Came::asks(vec![ask]), 0);
+    sim.done(sim.calls()[0], "1");
+    let again = sim.round().expect("the build is entered for the result");
+    let entered = sim.enter(&again, false);
+    assert_eq!(kept(&entered), (false, Vec::new()));
+    assert!(
+        !entered.text.starts_with("Kept"),
+        "{}",
+        test_support::cut(&entered.text, 2_000)
+    );
+    // The build's first round fails after its program had its message: the plan's hand-in is still the last.
+    let mut sim = support::small();
+    sim.writes("request", "Greet the user.");
+    carry(&mut sim, &[("plan", "Greet by name.", None)]);
+    let round = sim.round().expect("the build is entered");
+    let entered = sim.enter(&round, false);
+    sim.tries(&round, 1, entered.fills);
+    sim.fails_as(&round, decide::run::Failure::UsageLimit, true);
+    let again = sim.round().expect("the build's round is tried again");
+    assert!(!sim.begins(&again), "the round after it runs in the same session");
+    let entered = sim.enter(&again, false);
+    assert_eq!(kept(&entered), (true, plan));
+    assert!(
+        entered.text.starts_with("Kept: `plan` 1\n"),
+        "{}",
+        test_support::cut(&entered.text, 2_000)
+    );
+}
+
+// Why the earlier returns of a run were sent back is given again only to a session that lacks it: the round after a
+// second send-back is given why that one was sent back, in the session that was given the first; and why each was, in a
+// session that holds nothing. Fails where what the session holds is given again, or what it lacks is left out.
+#[test]
+fn why_the_earlier_returns_of_a_run_were_sent_back_is_given_again_only_to_a_session_that_lacks_it() {
+    let given = |entered: &Entered| -> Vec<Fill> {
+        (entered.fills.iter())
+            .filter(|f| matches!(f, Fill::SentBack { .. }))
+            .cloned()
+            .collect()
+    };
+    // The review's return is sent back twice for the verdict it leaves out.
+    let mut sim = support::small();
+    sim.writes("request", "Greet the user.");
+    carry(&mut sim, &[("plan", "Greet by name.", None)]);
+    carry(&mut sim, &[("code", CODE, None)]);
+    carry(&mut sim, &[("opinions", "Name the error.", None)]);
+    carry(&mut sim, &[("opinions", "Name the error.", None)]);
+    let round = sim.round().expect("the review's third round");
+    assert_eq!(round.number, 3);
+    assert_eq!(given(&sim.enter(&round, false)), [Fill::SentBack { round: 3 }]);
+    assert_eq!(
+        given(&sim.enter(&round, true)),
+        [Fill::SentBack { round: 2 }, Fill::SentBack { round: 3 }]
+    );
+}
+
+// How a session stands with a datum it holds an earlier version of and lacks the latest of, by each kind the cell gives
+// it as: given as its last and latest, what changed is sent; given as its latest, the latest whole; given as all its
+// versions, each it lacks. And a datum the session holds as the cell last worked from it, nothing new, is held. Fails
+// where any of them is told as lacked or held otherwise.
+#[test]
+fn a_datum_the_session_holds_an_earlier_version_of_stands_held_last_by_each_kind_and_one_it_holds_as_worked_from_is_held()
+ {
+    let mut sim = support::small();
+    sim.writes("request", "Greet the user.");
+    carry(&mut sim, &[("plan", "Greet by name.", None)]);
+    sim.writes("notes", "first");
+    carry(&mut sim, &[("code", CODE, None)]);
+    carry(
+        &mut sim,
+        &[("opinions", "Name the error.", None), ("verdict", "no", Some("no"))],
+    );
+    // The plan, run by the opinions, hands in its second version; the notes are written again.
+    carry(&mut sim, &[("plan", "Greet by name, and say why.", None)]);
+    sim.writes("notes", "second");
+    let round = sim.round().expect("the build is entered again");
+    let entered = sim.enter(&round, false);
+    assert_eq!(entered.situation.data["request"], Stands::Holds, "{}", entered.text);
+    let changed = CODE.replace("print(what)", "print(what, \"!\")");
+    sim.tries(&round, 1, entered.fills);
+    sim.hands_in(&round, &[("code", &changed, None)]);
+    let round = sim.round().expect("the review is entered again");
+    assert_eq!(round.cell.as_str(), "review");
+    let entered = sim.enter(&round, false);
+    let stands = |block: &str| entered.situation.data[block];
+    assert_eq!(
+        (stands("code"), stands("plan"), stands("notes")),
+        (Stands::HoldsLast, Stands::HoldsLast, Stands::HoldsLast),
+        "{}",
+        entered.text
+    );
+    let notes = sim.versions("notes");
+    let (code, plan) = (Seq(sim.version("code")), sim.version("plan"));
+    let first = sim.versions("code")[0];
+    assert_eq!(
+        entered.fills,
+        [
+            whole("plan", plan),
+            whole("notes", notes[1].0),
+            Fill::Change {
+                block: BlockId::from("code"),
+                version: code,
+                since: first,
+            },
+        ]
+    );
+}
+
+/// Holds what the page shows for the round's situation, its places open, to what the round was sent: the same parts in
+/// the same forms, each of the page's texts with its places filled by some text being the text sent.
+fn shown_as_sent(sim: &Sim, round: &support::Given, entered: &Entered) {
+    let cell = sim.cell(round);
+    let open = context::message(
+        &sim.flow,
+        &sim.words,
+        cell,
+        &entered.situation,
+        Values::Slots(&sim.named),
+    );
+    let shape = |sent: &[context::Sent]| -> Vec<(String, Option<String>, context::Form)> {
+        sent.iter().map(|s| (s.part.clone(), s.block.clone(), s.form)).collect()
+    };
+    assert_eq!(
+        shape(&open),
+        shape(&entered.sent),
+        "{}",
+        test_support::cut(&entered.text, 2_000)
+    );
+    for (open, sent) in open.iter().zip(&entered.sent) {
+        let text = as_written(&sent.pieces);
+        assert!(
+            support::fits(&open.pieces, &text),
+            "{:?} does not fit {text:?}",
+            open.pieces
+        );
+    }
+}
+
+// What the page shows for a situation is what the engine sends in it, its places open, for each kind of round, in its
+// session and in one that holds nothing: a first round with the tree unread, a round in the session that handed in what
+// it is given with main not merged, a round given the result of a call, a round of another line, a round after its
+// return was sent back, and a round given what changed in the tree and in its data. Fails where the page shows a part
+// the engine does not send, in another form, or in other words.
+#[test]
+fn what_the_page_shows_for_each_kind_of_round_is_what_the_engine_sends_in_it() {
+    let check = |sim: &Sim| {
+        let round = sim.round().expect("a round is under way");
+        for anew in [false, true] {
+            shown_as_sent(sim, &round, &sim.enter(&round, anew));
+        }
+    };
+    let mut sim = support::small();
+    sim.takes_main = true;
+    sim.writes("tree", "c1 t1");
+    sim.writes("request", "Greet the user.");
+    check(&sim);
+    carry(&mut sim, &[("plan", "Greet by name.", None)]);
+    let round = sim.round().expect("the build is entered");
+    assert!(
+        matches!(sim.main(&round), Some(Main::Conflict { .. })),
+        "{:?}",
+        sim.main(&round)
+    );
+    check(&sim);
+    let entered = sim.enter(&round, false);
+    sim.tries(&round, 1, entered.fills);
+    let ask = Ask::Tool {
+        name: "query".to_string(),
+        input: "{}".to_string(),
+    };
+    sim.returns(&round, Came::asks(vec![ask]), 0);
+    sim.done(sim.calls()[0], "1");
+    check(&sim);
+    carry(&mut sim, &[("code", CODE, None)]);
+    check(&sim);
+    carry(&mut sim, &[("opinions", "Name the error.", None)]);
+    check(&sim);
+    sim.writes("tree", "c2 t2");
+    carry(
+        &mut sim,
+        &[("opinions", "Name the error.", None), ("verdict", "no", Some("no"))],
+    );
+    let round = sim.round().expect("the plan is entered again");
+    assert_eq!(round.cell.as_str(), "plan");
+    check(&sim);
+}
+
+#[test]
+fn a_place_fits_any_text_and_what_is_written_only_itself() {
+    let text = |t: &str| context::Piece::Text { text: t.into() };
+    let slot = context::Piece::Slot { name: "x".into() };
+    assert!(support::fits(&[text("a "), slot.clone(), text(" b")], "a anything b"));
+    assert!(support::fits(&[text("a "), slot.clone()], "a "));
+    assert!(!support::fits(&[text("a "), slot.clone(), text(" b")], "a anything c"));
+    assert!(!support::fits(&[text("a")], "ab"));
+}
