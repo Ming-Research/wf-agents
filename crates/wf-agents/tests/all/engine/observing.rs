@@ -5,7 +5,7 @@ use crate::engine::{Engine, Place};
 /// The trial flow's script with the plan's first round handing in its plan and saying two observations.
 const SCRIPT: &str = r#"
 [took]
-ms = 20
+ms = 0
 
 [[flows.trial.rounds]]
 cell = "plan"

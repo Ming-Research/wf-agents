@@ -8,8 +8,8 @@ use std::process::Command;
 use crate::engine::{Engine, Place, plain, plain_line};
 
 /// A script that says nothing of any cell, so that each round hands in what its cell writes, a choice with its first
-/// value; its rounds take a few milliseconds.
-const SCRIPT: &str = "[took]\nms = 20\n";
+/// value; its rounds take no time.
+const SCRIPT: &str = "[took]\nms = 0\n";
 
 /// A flow's definition in the repository.
 fn defined(name: &str) -> PathBuf {
@@ -80,9 +80,12 @@ fn a_deliverable_made_of_an_engineers_item_is_delivered_once_it_merges_and_lets_
         "{list}"
     );
 
+    // Once #1 merges, the deliverable is delivered and lets #3 on: it no longer waits for #2. Its own run to its merge
+    // goes as #1's did.
     engine.says(&["resume", "1"]);
     engine.until(&["list", "--all"], |line| {
-        plain_line(line) == "#3 (project script) \"Build on it\" at level 1, W3 on engineer, after #2: merged"
+        plain_line(line).starts_with("#3 (project script) \"Build on it\" at level 1, W3 on engineer, after #2: ")
+            && !line.contains("for the items it depends on to merge")
     });
     let list = plain(&engine.says(&["list", "--all"]));
     assert!(

@@ -1,7 +1,7 @@
 //! `wf-agents run` and the commands that talk to it, each run as the command: the engine runs the trial flow (the
-//! service crate's `tests/trial/flow`), or the flows the repository defines, with a script whose rounds are short, over
-//! a data directory of its own. The tests are kept in modules by subject, so that a new test goes into the module of
-//! what it tests.
+//! service crate's `tests/trial/flow`), or the flows the repository defines, with a script whose rounds take no time,
+//! over a data directory of its own. The tests are kept in modules by subject, so that a new test goes into the module
+//! of what it tests.
 
 mod changing;
 mod delivering;
@@ -22,21 +22,28 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
+/// How long to wait before the next look at what the engine does, after `looks` looks: a millisecond at first, as most
+/// of what a test waits for comes within milliseconds of the command before, doubled at each look up to 20 ms, so that
+/// the looks, each a start of the command, leave the processor to the engine when it takes longer.
+fn pause(looks: u32) -> Duration {
+    Duration::from_millis((1u64 << looks.min(5)).min(20))
+}
+
 /// The trial flow.
 pub fn trial() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../service/tests/trial/flow")
 }
 
-/// A script for the trial flow whose rounds and tools take a few milliseconds: the plan's first three rounds are sent
-/// back, so that its run reaches its limit of returns and waits for the owner, the build asks for the CI, and the review
-/// is content at once.
+/// A script for the trial flow whose rounds and tools take no time: the plan's first three rounds are sent back, so
+/// that its run reaches its limit of returns and waits for the owner, the build asks for the CI, and the review is
+/// content at once. A test waits for what the engine does, never for a time (`docs/fast-checks.md`, principle 10).
 pub const SCRIPT: &str = r#"
 [took]
-ms = 20
+ms = 0
 
 [tools.ci]
 answer = "Every check passed."
-ms = 20
+ms = 0
 
 [[flows.trial.rounds]]
 cell = "plan"
@@ -177,12 +184,14 @@ impl Engine {
     /// Waits for the engine to end by itself, as a stop ends it, and gives how it ended; fails after ten seconds.
     pub fn ended(&mut self) -> std::process::ExitStatus {
         let start = Instant::now();
+        let mut looks = 0;
         loop {
             if let Some(status) = self.child.try_wait().expect("the engine is waited for") {
                 return status;
             }
             assert!(start.elapsed() < Duration::from_secs(10), "the engine did not end");
-            std::thread::sleep(Duration::from_millis(20));
+            std::thread::sleep(pause(looks));
+            looks += 1;
         }
     }
 
@@ -220,6 +229,7 @@ impl Engine {
     /// Runs the command until what it prints has a line that `wanted` takes, and gives that line.
     pub fn until(&self, args: &[&str], wanted: impl Fn(&str) -> bool) -> String {
         let start = Instant::now();
+        let mut looks = 0;
         loop {
             let said = self.says(args);
             if let Some(line) = said.lines().find(|line| wanted(line)) {
@@ -229,7 +239,8 @@ impl Engine {
                 start.elapsed() < Duration::from_secs(30),
                 "{args:?} never said it: {said}"
             );
-            std::thread::sleep(Duration::from_millis(20));
+            std::thread::sleep(pause(looks));
+            looks += 1;
         }
     }
 }

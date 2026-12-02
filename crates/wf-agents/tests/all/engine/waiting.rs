@@ -38,21 +38,16 @@ fn wait_gives_what_stands_then_the_owners_call_once_the_plan_reaches_its_limit_t
         "--write",
         "request=Greet the user, please.",
     ]);
-    engine.says(&["resume", "1"]);
-    // With no mark, what stands: the item stands at a root and is no deliverable.
+    // With no mark, what stands, the item not let on yet: among it, the item stands at a root and is no deliverable.
+    // It is asked before the work goes on, whose rounds take no time, so that the mark is from before its plan's run.
     let said = engine.says(&["wait"]);
     let (lines, mark) = split(&said);
     let mut stands = lines.lines();
     assert_eq!(stands.next(), Some(WHOLE), "{said}");
-    let root = stands.next().unwrap_or_default();
-    assert!(
-        root.starts_with(
-            "Item #1 \"Greet the user\", work W1: stands at a root and is no deliverable: no item that has not ended \
-             depends on it, for "
-        ),
-        "{said}"
-    );
-    assert_eq!(stands.next(), None, "{said}");
+    let root = "Item #1 \"Greet the user\", work W1: stands at a root and is no deliverable: no item that has not \
+                ended depends on it, for ";
+    assert!(stands.any(|line| line.starts_with(root)), "{said}");
+    engine.says(&["resume", "1"]);
     // With no time to wait, it waits from the mark until the plan's run has reached its limit of returns.
     let said = engine.says(&["wait", "--since", mark]);
     let (lines, mark) = split(&said);

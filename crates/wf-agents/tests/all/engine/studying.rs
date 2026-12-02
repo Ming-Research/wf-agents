@@ -7,10 +7,10 @@ use std::process::Command;
 
 use crate::engine::{Engine, Place, plain, plain_line};
 
-/// A script whose rounds take a few milliseconds, and whose study hands in this conclusion.
+/// A script whose rounds take no time, and whose study hands in this conclusion.
 const SCRIPT: &str = r#"
 [took]
-ms = 20
+ms = 0
 
 [[flows.study.rounds]]
 cell = "R1"
@@ -74,9 +74,12 @@ fn a_study_ends_with_its_conclusion_which_the_architect_reads_and_lets_on_the_it
         "{list}"
     );
 
+    // Once the study ends, #2 is let on: it no longer waits for #1. Its own run to its merge goes as that of the
+    // engineer's item of the test of a deliverable (`delivering`).
     engine.says(&["resume", "1"]);
     engine.until(&["list", "--all"], |line| {
-        plain_line(line) == "#2 (project script) \"Build on it\" at level 1, W2 on engineer, after #1: merged"
+        plain_line(line).starts_with("#2 (project script) \"Build on it\" at level 1, W2 on engineer, after #1: ")
+            && !line.contains("for the items it depends on to merge")
     });
     let list = plain(&engine.says(&["list", "--all"]));
     assert!(

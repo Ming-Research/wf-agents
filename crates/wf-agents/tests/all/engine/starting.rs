@@ -401,7 +401,7 @@ fn get_json(port: u16, path: &str) -> serde_json::Value {
 fn the_engine_runs_the_flows_the_program_carries_in_the_order_named_and_says_its_version() {
     // Reference: the repository's `flow/` read from the disk by the test itself, and `wf-agents --version`, which says
     // the same version as the engine's start line.
-    let place = Place::new("[took]\nms = 20\n");
+    let place = Place::new("[took]\nms = 0\n");
     let mut flows = defined_flows();
     assert!(flows.len() >= 2, "the repository defines at least two flows: {flows:?}");
     // The last by name first, so that the order given is not the order the directory lists them in.
