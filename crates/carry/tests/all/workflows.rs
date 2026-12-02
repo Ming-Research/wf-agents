@@ -590,7 +590,7 @@ fn what_a_new_work_starts_from_is_built_as_the_jobs_build_and_for_no_pull_reques
     );
     assert!(
         tests.contains(" --cargo-profile ci ")
-            && script_of("fast.yml", "docs/fast_rust_tests.py").contains(" --cargo-profile ci "),
+            && script_of("fast.yml", "ci/fast_rust_tests.py").contains(" --cargo-profile ci "),
         "the fast workflow's command builds with another profile than {tests:?}"
     );
     let lint = built("cargo clippy");
@@ -598,20 +598,20 @@ fn what_a_new_work_starts_from_is_built_as_the_jobs_build_and_for_no_pull_reques
         workflow("ci.yml").contains(&format!("run: {lint}\n")),
         "ci.yml does not lint by {lint:?}"
     );
-    // The fast lint's clippy, which `docs/fast_lint.py` runs on the crates a change touched, with the same targets and
+    // The fast lint's clippy, which `ci/fast_lint.py` runs on the crates a change touched, with the same targets and
     // the same lints as main's build, so that what main built serves it.
     assert!(
-        script_of("fast.yml", "LINT_BASE").contains("python3 -I docs/fast_lint.py"),
-        "fast.yml does not lint by docs/fast_lint.py"
+        script_of("fast.yml", "LINT_BASE").contains("python3 -I ci/fast_lint.py"),
+        "fast.yml does not lint by ci/fast_lint.py"
     );
-    let command = read(&root().join("docs/fast_lint.py"));
+    let command = read(&root().join("ci/fast_lint.py"));
     assert!(
         lint.contains(" --all-targets ") && lint.ends_with(" -- -D warnings"),
         "main's lint: {lint}"
     );
     assert!(
         command.contains(r#""--all-targets"]"#) && command.contains(r#"lints = ["--", "-D", "warnings"]"#),
-        "docs/fast_lint.py's clippy builds otherwise than main's lint"
+        "ci/fast_lint.py's clippy builds otherwise than main's lint"
     );
 }
 
@@ -745,7 +745,7 @@ fn every_test_of_a_run_is_reported_as_junit_in_the_artifact_test_results() {
     );
     let fast = workflow("fast.yml");
     assert!(fast.contains("name: test-results"), "fast.yml uploads no test-results");
-    for command in ["docs/fast_rust_tests.py", "docs/fast_page_tests.py"] {
+    for command in ["ci/fast_rust_tests.py", "ci/fast_page_tests.py"] {
         let script = script_of("fast.yml", command);
         assert!(
             script.contains("--results \"$RUNNER_TEMP/test-results\""),
@@ -832,18 +832,15 @@ fn the_fast_workflow_runs_only_by_hand_and_has_no_check_a_merge_waits_for() {
 
 // A test is named to the fast workflow by the name its results give it, and the workflow runs it by that name as it
 // is: the Rust tests by the command that finds each name's test program in the sources and builds only those programs
-// (`docs/fast_rust_tests.py`, which has tests of its own), never by a build of every test program; a page test by the
-// command that finds its file in the sources (`docs/fast_page_tests.py`), never by vitest's list of every test, which
+// (`ci/fast_rust_tests.py`, which has tests of its own), never by a build of every test program; a page test by the
+// command that finds its file in the sources (`ci/fast_page_tests.py`), never by vitest's list of every test, which
 // loads every test file. The browser is installed with the page's packages, never at a request. It speaks of no
 // separator a project's tests might use, and of no setting or tool the engine no longer has.
 #[test]
 fn the_fast_workflow_selects_tests_by_their_names_as_they_are() {
     let text = workflow("fast.yml");
     let test = under(&block(&text, "jobs"), "test").join("\n");
-    for command in [
-        "python3 -I docs/fast_rust_tests.py",
-        "python3 -I docs/fast_page_tests.py",
-    ] {
+    for command in ["python3 -I ci/fast_rust_tests.py", "python3 -I ci/fast_page_tests.py"] {
         assert!(test.contains(command), "the tests are not run by {command}: {test}");
     }
     assert!(
@@ -964,7 +961,7 @@ fn the_names_given_are_written_one_a_line_for_the_command_that_runs_the_rust_tes
 // stood in for by a `python3` that keeps what it was given. Under bash: a few milliseconds.
 #[test]
 fn the_rust_step_gives_the_command_the_names_and_the_stop_and_says_whether_names_are_left_for_the_page() {
-    let script = fast_script("docs/fast_rust_tests.py");
+    let script = fast_script("ci/fast_rust_tests.py");
     let dir = tempfile::tempdir().expect("a directory");
     let temp = dir.path().join("temp");
     std::fs::create_dir_all(temp.join("names")).expect("a directory");
@@ -1004,8 +1001,8 @@ fn the_rust_step_gives_the_command_the_names_and_the_stop_and_says_whether_names
     };
     let t = temp.display();
     let asked = format!(
-        "-I docs/fast_rust_tests.py --tests {t}/names/given --results {t}/test-results --others {t}/names/others \
-         --cargo-profile ci --profile ci --prepare python3 -I docs/fast_lint.py --page-for"
+        "-I ci/fast_rust_tests.py --tests {t}/names/given --results {t}/test-results --others {t}/names/others \
+         --cargo-profile ci --profile ci --prepare python3 -I ci/fast_lint.py --page-for"
     );
 
     let (ok, said, called, output) = run("", "", "0");
@@ -1033,7 +1030,7 @@ fn the_rust_step_gives_the_command_the_names_and_the_stop_and_says_whether_names
     }
 }
 
-// The page's tests named are run by `docs/fast_page_tests.py` (which has tests of its own), given the names the command of
+// The page's tests named are run by `ci/fast_page_tests.py` (which has tests of its own), given the names the command of
 // the Rust tests left (`others`), the results' directory and the page's directory, and only where it left any: a
 // request of Rust tests alone runs nothing of the page. The command is stood in for by a `python3` that keeps what it
 // was given. Under bash: a few milliseconds.
@@ -1047,7 +1044,7 @@ fn the_page_step_runs_the_page_command_on_the_names_the_rust_command_left() {
         condition,
         "if: ${{ !cancelled() && steps.rust.outputs.others == 'true' }}"
     );
-    let script = fast_script("docs/fast_page_tests.py");
+    let script = fast_script("ci/fast_page_tests.py");
     let dir = tempfile::tempdir().expect("a directory");
     let calls = dir.path().join("calls");
     let stub = dir.path().join("stub.sh");
@@ -1065,7 +1062,7 @@ fn the_page_step_runs_the_page_command_on_the_names_the_rust_command_left() {
     let t = temp.display();
     assert_eq!(
         read(&calls),
-        format!("-I docs/fast_page_tests.py --tests {t}/names/others --results {t}/test-results --root client\n")
+        format!("-I ci/fast_page_tests.py --tests {t}/names/others --results {t}/test-results --root client\n")
     );
 }
 
@@ -1087,8 +1084,8 @@ fn the_fast_lint_is_measured_against_the_base_take_gives_and_without_one_checks_
     .expect("the stub");
     let base = "0123456789abcdef0123456789abcdef01234567";
     for (given, asked) in [
-        (base, format!("-I docs/fast_lint.py --base {base}\n")),
-        ("", "-I docs/fast_lint.py\n".to_string()),
+        (base, format!("-I ci/fast_lint.py --base {base}\n")),
+        ("", "-I ci/fast_lint.py\n".to_string()),
     ] {
         std::fs::write(&calls, "").expect("the calls");
         let env = [("BASH_ENV", stub.to_str().expect("a path")), ("LINT_BASE", given)];

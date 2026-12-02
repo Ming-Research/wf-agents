@@ -9,12 +9,12 @@ name: fast
 #
 # A test is named by the name its JUnit result gives it: a Rust test by its name as nextest gives it, `tests::a_row`,
 # and a page test by its describes and its title joined by ` > `, as vitest lists it. The workflow takes each name as
-# it is, and runs exactly the tests that have it. The Rust tests are found and run by `docs/fast_rust_tests.py`, which
+# it is, and runs exactly the tests that have it. The Rust tests are found and run by `ci/fast_rust_tests.py`, which
 # reads the sources for the test program that holds each name, builds only those programs and runs only the tests
-# named. Each name it says is no Rust test's, or that no test program holds, goes to `docs/fast_page_tests.py`, which
+# named. Each name it says is no Rust test's, or that no test program holds, goes to `ci/fast_page_tests.py`, which
 # finds the page's test file of each in the sources and runs only those tests. A name that a Rust test has is not looked
 # for among the page's tests, so a request whose names are all Rust tests' runs nothing of the page. A name that no test
-# has runs nothing, and the engine says so, since it reads the results. The lint, when named, is `docs/fast_lint.py`,
+# has runs nothing, and the engine says so, since it reads the results. The lint, when named, is `ci/fast_lint.py`,
 # which checks only what the change needs.
 #
 # The tests job uploads what became of each test it ran as JUnit XML, in the artifact `test-results`, which the engine
@@ -116,7 +116,7 @@ jobs:
             npm ci
             echo "$lock" > node_modules/.wf-lock
           fi
-      # Of the lint, only what the change needs (`docs/fast_lint.py` says what each step checks and why). The change is
+      # Of the lint, only what the change needs (`ci/fast_lint.py` says what each step checks and why). The change is
       # measured against LINT_BASE, which `take` gives: the merge base of the commit tested and the commit main's lint
       # directory stands at, a commit of main. Every commit of main passed the whole lint before it merged, so a finding
       # in a file the change did not touch was there at the base too. Without main's directory there is no base, and the
@@ -125,7 +125,7 @@ jobs:
         working-directory: ${{ env.CHECKOUT }}
         run: |
           rustc --version
-          python3 -I docs/fast_lint.py ${LINT_BASE:+--base "$LINT_BASE"}
+          python3 -I ci/fast_lint.py ${LINT_BASE:+--base "$LINT_BASE"}
       - name: Give the work's checkout back
         if: ${{ always() }}
         shell: bash
@@ -200,12 +200,12 @@ jobs:
             npx --no-install playwright install --only-shell chromium
             echo "$lock" > node_modules/.wf-lock
           fi
-      # The Rust tests named, by `docs/fast_rust_tests.py`, with the cargo profile ci (Cargo.toml) and nextest's
+      # The Rust tests named, by `ci/fast_rust_tests.py`, with the cargo profile ci (Cargo.toml) and nextest's
       # profile ci (.config/nextest.toml): it finds in the sources the test program that holds each name, builds only
       # those programs, runs only the tests named, each to its end, and writes their JUnit into the results, a test
       # program that did not compile as a testsuite with no testcase and an error. Before it builds, the page is built
       # where a package it builds uses the crate that carries the page and the page's build is not of its sources as
-      # they are, by the rule the lint builds it by (`docs/fast_lint.py --page-for`). Where the engine gave the line of
+      # they are, by the rule the lint builds it by (`ci/fast_lint.py --page-for`). Where the engine gave the line of
       # the history of tests' times (`test_stop`, in seconds), a test still running at it is stopped and fails under its
       # own name. The command writes the names that are no Rust test's, or that no test program holds, to the file
       # `others`, which the step of the page's tests reads; the step says whether that file holds any.
@@ -224,14 +224,14 @@ jobs:
           names="$RUNNER_TEMP/names"
           rm -f "$names/others"
           code=0
-          python3 -I docs/fast_rust_tests.py --tests "$names/given" --results "$RUNNER_TEMP/test-results" \
-            --others "$names/others" --cargo-profile ci --profile ci --prepare "python3 -I docs/fast_lint.py --page-for" \
+          python3 -I ci/fast_rust_tests.py --tests "$names/given" --results "$RUNNER_TEMP/test-results" \
+            --others "$names/others" --cargo-profile ci --profile ci --prepare "python3 -I ci/fast_lint.py --page-for" \
             "${stop[@]}" || code=$?
           others=false
           if [ -s "$names/others" ]; then others=true; fi
           echo "others=$others" >> "$GITHUB_OUTPUT"
           exit "$code"
-      # The page's tests named, among the names the step before left, by `docs/fast_page_tests.py`: it finds the test
+      # The page's tests named, among the names the step before left, by `ci/fast_page_tests.py`: it finds the test
       # file of each name in the sources, runs only those files with only the named tests selected, in the browser only
       # where a file is a browser test's, and writes their JUnit into the results as `page.xml`. A name that no page test
       # has is said, and no test is reported for it.
@@ -239,7 +239,7 @@ jobs:
         if: ${{ !cancelled() && steps.rust.outputs.others == 'true' }}
         working-directory: ${{ env.CHECKOUT }}
         run: |
-          python3 -I docs/fast_page_tests.py --tests "$RUNNER_TEMP/names/others" --results "$RUNNER_TEMP/test-results" \
+          python3 -I ci/fast_page_tests.py --tests "$RUNNER_TEMP/names/others" --results "$RUNNER_TEMP/test-results" \
             --root client
       # What became of the tests, for the engine to read, whatever became of the steps before.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

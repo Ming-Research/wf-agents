@@ -1,6 +1,6 @@
 #!/usr/bin/env -S python3 -I
 """Answers the lint of one request of a fast check: it runs, of wf-agents' lint, only what the work's change needs, and
-says where its time went. It carries out principle 1 of `docs/fast-checks.md` for the lint, as `docs/fast_rust_tests.py`
+says where its time went. It carries out principle 1 of `docs/fast-checks.md` for the lint, as `ci/fast_rust_tests.py`
 does for the Rust tests.
 
     fast_lint.py [--base COMMIT] [--root DIR]

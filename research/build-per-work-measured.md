@@ -80,7 +80,7 @@ Measured by hand on 2026-12-01 on the same machine: each step's script of the wo
 another account than the runners' (`bwrap` works under it; under the runners' it is not tried), with a local repository
 in place of GitHub, on 22 of the 32 threads, the load average 10 to 28. Every step that builds or tests ran in the box
 of `.github/work-build.sh`, where every work's directory stands at the same path. Times are processor seconds of the step
-and all it ran (single-thread seconds); a request's are those `docs/fast_rust_tests.py` gives.
+and all it ran (single-thread seconds); a request's are those `ci/fast_rust_tests.py` gives.
 
 | What | Result |
 |---|---|
@@ -149,8 +149,8 @@ In both cases above that rule chooses the cheaper way; it is not built.
 
 Measured on 2 December, each step's shell run by hand as a runner runs it, in processor seconds. Before: main's
 `fast.yml`, in runner checkouts another work had left (a copy, before each request, of checkouts in which it had run a
-commit before W614). After: `fast.yml` with `docs/fast_rust_tests.py`, `docs/fast_lint.py` and
-`docs/fast_page_tests.py`, in a work's directory made from main's. Each request ran its tests job and then its lint job.
+commit before W614). After: `fast.yml` with `ci/fast_rust_tests.py`, `ci/fast_lint.py` and
+`ci/fast_page_tests.py`, in a work's directory made from main's. Each request ran its tests job and then its lint job.
 GitHub's own work (the runner, `actions/checkout`, `actions/upload-artifact`) is not in these numbers.
 
 | Request | Before: tests, lint | After: tests, lint |

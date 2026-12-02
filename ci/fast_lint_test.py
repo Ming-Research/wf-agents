@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests of `fast_lint.py`: the parts that need no Cargo, rustfmt, node or page. Each case reads the script as a module
 and gives it a small workspace in a temporary git checkout; where a step runs, the tools are made-up programs on the
-PATH that say what they were given and fail where told. Run it with `python3 docs/fast_lint_test.py` from any directory
+PATH that say what they were given and fail where told. Run it with `python3 ci/fast_lint_test.py` from any directory
 (it needs a python with `tomllib`, from 3.11, and git).
 """
 
@@ -70,7 +70,7 @@ def checkout():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         write(root, WORKSPACE)
-        (root / "docs/check_citations.py").write_bytes((HERE / "check_citations.py").read_bytes())
+        (root / "docs/check_citations.py").write_bytes((HERE.parent / "docs" / "check_citations.py").read_bytes())
         git(root, "init", "-q")
         git(root, "add", "-A")
         git(root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "base")
