@@ -36,8 +36,8 @@ paths = [
   "Cargo.lock",
 ]
 rust = [
-  "binary_id(=wf-agents::situations) & (test(=each_situation_of_a_cell_of_the_engineers_flow_is_written_with_its_system_prompt_its_message_and_the_form) | test(=a_flow_is_written_the_same_situations_each_time_it_is_run))",
-  "binary_id(=context::histories) & test(=every_situation_written_for_the_engineers_flow_is_a_round_of_a_work_and_covers_what_the_histories_stood_in)",
+  "binary_id(=wf-agents::all) & (test(=situations::each_situation_of_a_cell_of_the_engineers_flow_is_written_with_its_system_prompt_its_message_and_the_form) | test(=situations::a_flow_is_written_the_same_situations_each_time_it_is_run))",
+  "binary_id(=context::all) & test(=histories::every_situation_written_for_the_engineers_flow_is_a_round_of_a_work_and_covers_what_the_histories_stood_in)",
 ]
 
 [group.console]

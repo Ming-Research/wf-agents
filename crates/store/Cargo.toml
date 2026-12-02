@@ -20,6 +20,7 @@ engine = { path = "../engine" }
 flow = { path = "../flow" }
 tempfile.workspace = true
 test_support = { path = "../test_support" }
+third-party = { path = "../third-party" }
 
 [lints]
 workspace = true

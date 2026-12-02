@@ -14,6 +14,7 @@ serde.workspace = true
 # The tests judge the deciding code by the records read as the design tree says, apart from the walk.
 reading = { path = "../reading" }
 test_support = { path = "../test_support" }
+third-party = { path = "../third-party" }
 
 [lints]
 workspace = true

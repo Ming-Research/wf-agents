@@ -15,5 +15,8 @@ flow = { path = "../flow" }
 serde.workspace = true
 serde_json.workspace = true
 
+[dev-dependencies]
+third-party = { path = "../third-party" }
+
 [lints]
 workspace = true

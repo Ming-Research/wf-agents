@@ -1,0 +1,60 @@
+[package]
+name = "third-party"
+description = "Names every third-party crate the workspace uses, with every feature its crates ask for, so that each build of tests compiles a third-party crate the same way"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+# The crate has no code, so it has no tests to build.
+[lib]
+test = false
+doctest = false
+
+# Cargo chooses a third-party crate's features from the crates a build takes in, and switches on a dev-dependency's
+# features only for the crates whose tests it builds. So a build of one crate, or of one test program, asked for other
+# features than a build of the whole workspace, and compiled the third-party crates and every crate above them again
+# (docs/fast-checks.md, principle 3). Every other crate of the workspace has this one in its `[dev-dependencies]`, so
+# every build of tests has this crate in it and asks for all of these features. A build of the binary alone, with no
+# tests, does not have it, and keeps only the features the program itself asks for: nothing here that only the tests
+# use reaches the binary. The versions are in the root's `[workspace.dependencies]`. The guard `third_party` of the
+# crate wf-agents fails where a crate of the workspace names a third-party crate or a feature that is not here, where a
+# crate of the workspace does not have this one in `[dev-dependencies]` or has it in `[dependencies]`, and where this
+# one names what no crate asks for.
+[dependencies]
+axum = { workspace = true, features = ["http1", "json", "query", "tokio"] }
+clap = { workspace = true, features = ["derive"] }
+flate2.workspace = true
+futures-util = { workspace = true, features = ["alloc"] }
+http-body-util.workspace = true
+hyper = { workspace = true, features = ["client", "http1"] }
+hyper-util = { workspace = true, features = ["tokio"] }
+proc-macro2 = { workspace = true, features = ["span-locations"] }
+roxmltree.workspace = true
+rusqlite = { workspace = true, features = ["hooks", "limits"] }
+serde.workspace = true
+serde_json.workspace = true
+sha1_smol.workspace = true
+syn = { workspace = true, features = ["full", "visit"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = [
+    "fs",
+    "io-util",
+    "macros",
+    "net",
+    "process",
+    "rt",
+    "rt-multi-thread",
+    "sync",
+    "test-util",
+    "time",
+] }
+toml = { workspace = true, features = ["preserve_order"] }
+toml_edit.workspace = true
+tower = { workspace = true, features = ["util"] }
+unicode-width.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true
