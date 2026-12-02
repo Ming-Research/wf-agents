@@ -249,8 +249,8 @@ const NEVER: &[(&str, &str)] = &[
         "The merge waits on checked = yes only where nothing runs the check again after it said no, a stall, which no \
          path of the flow reaches: the implementation's return to a red check leaves what runs the check again, its \
          commit, a question with an answer to come or what is new to the check already, or is sent back, which the \
-         engineer's histories hold with questions in the records \
-         (crates/engine/tests/all/engineer). How a stalled work is shown is the engine's test of stalling \
+         engineer's tests hold with a question the owner answered in the records \
+         (crates/engine/tests/all/engineer/merging.rs). How a stalled work is shown is the engine's test of stalling \
          (crates/engine/tests/all/engine_loop/stalling.rs).",
     ),
     (
