@@ -129,6 +129,26 @@ wf-agents, 1 December 2026: 17 crates, about 102,000 lines of program and 167,00
 | The same change, building only the tests of the largest crate, which stands above ten others | 3.9 to 4.6 |
 | One real request (a test file of the largest crate changed, four tests named), in the work's own directory | 5.6: compiling 3.7, links 0.8, the tests 0.45, Cargo 0.5, listing the tests 0.2 |
 
+The whole rebuild after one private function added to each crate, before the principles were carried out and after
+(17 crates then; 19 now, with `third-party` and `page`), on an idle machine:
+
+| Crate changed | Crates that use it | Before | After |
+|---|---|---|---|
+| The lowest, `decide` | 15 | 24.3 | 16.9 |
+| `flow` | 11 | 22.0 | 15.2 |
+| `work` | 9 | 19.9 | 13.9 |
+| `engine` | 7 | 18.7 | 13.3 |
+| `store` | 6 | 16.8 | 12.1 |
+| `driver` | 4 | 15.2 | 11.4 |
+| `test_support`, which every crate's tests use | 16 | 19.2 | 11.3 |
+| `service` | 3 | 12.5 | 9.9 |
+| `context` | 3 | 12.7 | 9.3 |
+| `carry`, the largest | 1 | 7.4 | 5.2 |
+| `web` | 1 | 6.9 | 5.4 |
+| The binary, `wf-agents` | 0 | 1.7 | 1.4 |
+
+After: for the lowest crate, libraries 4.8, the binary 0.5, test code 8.6, links 2.8, Cargo 0.3.
+
 What each principle rests on today:
 
 | Principle | State |
