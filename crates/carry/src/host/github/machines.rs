@@ -223,9 +223,9 @@ mod tests {
     const POLL: Duration = Duration::from_millis(5);
 
     // Three requests for one machine take their turns one at a time in the order they came, each turn given only once
-    // the one before it is let go of; a request for another machine waits for none of them. Milliseconds alone; the one
-    // test of the order of the turns.
-    #[tokio::test]
+    // the one before it is let go of; a request for another machine waits for none of them. Nothing here runs a
+    // program, so its waits pass on the stopped clock; the one test of the order of the turns.
+    #[tokio::test(start_paused = true)]
     async fn requests_for_one_machine_take_their_turns_one_at_a_time_in_the_order_they_came() {
         let machines = Arc::new(Machines::new(Arc::new(Still(7))));
         let first = machines
@@ -263,8 +263,8 @@ mod tests {
 
     // The one whose turn it is waits while a project sharing the machine lists a run there that has not completed, of
     // whichever project, looking again until none is; a project that measures on another machine is not looked at.
-    // Milliseconds alone; the one test that a run the turns do not know of holds the machine.
-    #[tokio::test]
+    // Its waits pass on the stopped clock; the one test that a run the turns do not know of holds the machine.
+    #[tokio::test(start_paused = true)]
     async fn the_turn_waits_while_any_project_lists_a_run_on_the_machine_that_has_not_completed() {
         let machines = Machines::new(Arc::new(Still(7)));
         let (firn, whitefoot, elsewhere) = (
@@ -292,8 +292,8 @@ mod tests {
 
     // A request that waits says that it waits for the machine, since when and behind which work, and says it again as
     // the work that has the turn changes; told to stop, it leaves the line and the next request is given the turn in
-    // its place. Milliseconds alone; the one test of what a wait says and of a stop while it waits.
-    #[tokio::test]
+    // its place. Its waits pass on the stopped clock; the one test of what a wait says and of a stop while it waits.
+    #[tokio::test(start_paused = true)]
     async fn a_request_says_behind_which_work_it_waits_and_leaves_the_line_when_told_to_stop() {
         let machines = Arc::new(Machines::new(Arc::new(Still(1_700_000_000_000))));
         let held: Held<u8, service::CallReply> = Held::new();

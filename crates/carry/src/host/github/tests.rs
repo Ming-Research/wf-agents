@@ -38,7 +38,7 @@ use super::app::stand_in;
 use super::fake::{Asked, Fake};
 use super::*;
 use crate::git::Place;
-use crate::git::tests::{Repo, commit, run};
+use crate::git::tests::{Repo, commit, no_maintenance, run};
 use crate::held::Held;
 
 mod agents;
@@ -113,15 +113,13 @@ fn merging() -> flow::agents::Merging {
 
 /// What the engine writes on a pull request, as the files of this repository's flows say it.
 fn words() -> flow::agents::PullRequest {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
-    flow::agents::read(&root)
-        .expect("what is written beside the flows is read")
-        .pull_request
+    crate::acts::beside().pull_request
 }
 
-/// How the tests' host judges the CI: the checks `lint` and `test`, and short polls. The time a run may take and the
-/// window a run may wait to be taken are long, a minute each: a test that goes through one of them sets its own short, and
-/// every other test is not cut by a machine that is slow for a moment.
+/// How the tests' host judges the CI: the checks `lint` and `test`, and a look at the runs every millisecond, as the
+/// host may run git between its looks and the clock cannot be stopped for it. The time a run may take and the window a
+/// run may wait to be taken are long, a minute each: a test that goes through one of them sets its own short, and every
+/// other test is not cut by a machine that is slow for a moment.
 fn config(bare: &std::path::Path) -> Config {
     Config {
         url: bare.display().to_string(),
@@ -133,8 +131,8 @@ fn config(bare: &std::path::Path) -> Config {
         runners: vec!["github".to_string()],
         tool: Some(tool()),
         check: Some(crate::acts::words().check),
-        fast_poll: Duration::from_millis(10),
-        slow_poll: Duration::from_millis(10),
+        fast_poll: Duration::from_millis(1),
+        slow_poll: Duration::from_millis(1),
         credential: None,
         withheld: Vec::new(),
         words: words(),
@@ -149,11 +147,18 @@ fn machines() -> Arc<Machines> {
 }
 
 impl Hub {
+    /// A hub whose repository and bare repository on GitHub are copies of the ones made once for their content
+    /// ([`Repo::made_once`]): the bare repository holds the repository's main branch, and runs no maintenance of
+    /// git's own after a push.
     fn new() -> Hub {
-        let repo = Repo::new("false");
+        let repo = Repo::made_once("false", "hub", include_str!("tests.rs"), |made| {
+            let data = made.join("data");
+            run(&data, &["init", "-q", "--bare", "-b", "main", "github.git"]);
+            no_maintenance(&data.join("github.git"));
+            let bare = data.join("github.git").display().to_string();
+            run(&made.join("repo"), &["push", "-q", &bare, "main"]);
+        });
         let bare = repo.data.join("github.git");
-        run(&repo.data, &["init", "-q", "--bare", "-b", "main", "github.git"]);
-        run(&repo.project.repo, &["push", "-q", &bare.display().to_string(), "main"]);
         let mut config = config(&bare);
         config.withheld = withheld(&repo.data, &repo.project.repo, None, &config.words.withheld);
         let host = Arc::new(GitHub::new(Fake::new(bare.clone()), repo.project.clone(), config));
@@ -756,18 +761,18 @@ async fn until(what: &str, held: impl FnMut() -> bool) {
     until_within(what, Duration::from_secs(60), held).await;
 }
 
-/// [`until`] with the bound given.
+/// [`until`] with the bound given, looking every millisecond.
 async fn until_within(what: &str, bound: Duration, mut held: impl FnMut() -> bool) {
     let began = tokio::time::Instant::now();
     while !held() {
         assert!(began.elapsed() < bound, "{bound:?} passed and still not: {what}");
-        tokio::time::sleep(Duration::from_millis(5)).await;
+        tokio::time::sleep(Duration::from_millis(1)).await;
     }
 }
 
 // A wait for what never happens fails once its bound has passed, saying what it waited for: it does not hang, and it
-// does not return as though what it waited for had happened.
-#[tokio::test]
+// does not return as though what it waited for had happened. The bound passes on the stopped clock.
+#[tokio::test(start_paused = true)]
 #[should_panic(expected = "still not: a thing that never happens")]
 async fn a_wait_for_what_never_happens_fails_saying_what_it_waited_for() {
     until_within("a thing that never happens", Duration::from_millis(50), || false).await;
@@ -820,13 +825,15 @@ fn cancelled(hub: &Hub) -> Vec<u64> {
 
 // A full run no runner took is the engine's own to cancel, and is held, not failed: what stops it is no work's,
 // and asked for again after a wait it may start. A project that declares no workflows has no check, which only its
-// owner mends.
+// owner mends. The window passes on the stopped clock.
 #[tokio::test]
 async fn a_full_run_no_runner_took_is_cancelled_and_held_and_a_project_with_no_workflows_has_no_check() {
     let hub = queued::on_14900k(Hub::new());
     let head = hub.committed().await;
     hub.github().queue_runs();
-    let failed = hub.failing(&head).await.expect_err("the round fails");
+    let (failed, ()) = tokio::join!(hub.failing(&head), stopped_once_asked(&hub, 1));
+    tokio::time::resume();
+    let failed = failed.expect_err("the round fails");
     assert!(
         failed.why.starts_with(&format!(
             "the run of ci.yml asked for on {head} never started: no runner took it after"

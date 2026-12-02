@@ -14,7 +14,7 @@ fn root() -> PathBuf {
 }
 
 fn beside() -> Agents {
-    flow::agents::read(&root()).expect("the files beside the flows are read")
+    crate::acts::beside()
 }
 
 /// The repository's own declaration, `wf-agents.toml` at its root, read as the engine reads a project's.

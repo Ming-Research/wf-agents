@@ -352,8 +352,7 @@ mod tests {
 
     /// What is written beside the repository's flows.
     fn beside() -> flow::agents::Agents {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
-        flow::agents::read(&root).expect("what is beside the flows is read")
+        crate::acts::beside()
     }
 
     /// What is written beside the repository's flows of the agents' program and of the check.

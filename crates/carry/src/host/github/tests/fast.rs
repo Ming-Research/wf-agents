@@ -839,14 +839,18 @@ async fn tests_named_after_the_lock_files_run_on_the_commit_the_lock_step_made()
 }
 
 // With no runner of its kind online, the run is listed at once, queued: once the start is waited for it is cancelled,
-// and what asked is held, not failed, the timeout of a run not being waited for.
+// and what asked is held, not failed, the timeout of a run not being waited for. The window passes on the stopped
+// clock.
 #[tokio::test]
 async fn a_run_no_runner_took_is_cancelled_and_holds_what_asked() {
     let hub = super::queued::on_14900k(Hub::new());
     let head = hub.committed().await;
     hub.github().queue_runs();
     let began = std::time::Instant::now();
-    let failed = hub.named_failed(&named(&["a"], &[])).await.expect_err("not run");
+    let asked = named(&["a"], &[]);
+    let (failed, ()) = tokio::join!(hub.named_failed(&asked), stopped_once_asked(&hub, 1));
+    tokio::time::resume();
+    let failed = failed.expect_err("not run");
     assert!(
         failed.why.starts_with(&format!(
             "the run of fast.yml asked for on {head} never started: no runner took it after "
@@ -875,14 +879,18 @@ async fn a_run_no_runner_took_is_cancelled_and_holds_what_asked() {
 }
 
 // A run GitHub never lists, in the time the CI may take to start, is a fault of GitHub's for now: what asked is held, the
-// run is not cancelled (there is none to cancel) and the timeout of a run is not waited for.
+// run is not cancelled (there is none to cancel) and the timeout of a run is not waited for. The time passes on the
+// stopped clock.
 #[tokio::test]
 async fn a_run_github_never_lists_holds_what_asked_as_a_fault_of_its_own() {
     let hub = super::queued::on_14900k(Hub::new());
     let head = hub.committed().await;
     hub.github().hide_runs();
     let began = std::time::Instant::now();
-    let failed = hub.named_failed(&named(&["a"], &[])).await.expect_err("not run");
+    let asked = named(&["a"], &[]);
+    let (failed, ()) = tokio::join!(hub.named_failed(&asked), stopped_once_asked(&hub, 1));
+    tokio::time::resume();
+    let failed = failed.expect_err("not run");
     assert!(
         failed.why.starts_with(&format!(
             "the run of fast.yml asked for on {head} never started: GitHub listed none after "
