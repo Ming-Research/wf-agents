@@ -428,8 +428,13 @@ fn a_query_told_to_stop_is_stopped_where_it_runs() {
     let cancel = Arc::new(Cancel::default());
     let told = cancel.clone();
     let began = Instant::now();
+    // The stop is told once the query runs on its connection, which it gives the stop as it begins.
     let stopper = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(200));
+        let began = Instant::now();
+        while told.handle.lock().expect("the handle is read").is_none() {
+            assert!(began.elapsed() < Duration::from_secs(10), "the query never ran");
+            std::thread::sleep(Duration::from_millis(1));
+        }
         told.tell();
     });
     let answer = kept.querying.answer(

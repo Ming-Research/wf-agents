@@ -1020,14 +1020,29 @@ mod tests {
         super::alive(group).await.expect("kill runs")
     }
 
+    /// Holds the runtime's stopped clock until the file is there: while this yields, the runtime always has something
+    /// to do, and the clock moves on only once it ends. For ten seconds of real time at most.
+    async fn held_until(file: &Path) {
+        let began = std::time::Instant::now();
+        while !file.exists() {
+            assert!(
+                began.elapsed() < Duration::from_secs(10),
+                "{} did not appear",
+                file.display()
+            );
+            tokio::task::yield_now().await;
+        }
+    }
+
     /// A process number no process has: above what a system gives, and below what a signed number holds.
     const NO_SUCH: u32 = 2_000_000_000;
 
-    /// The times the tests' runs keep where a test waits for a stop's wait or a noting: a stop's wait of a fifth of a
-    /// second, long past the milliseconds a group killed at once lives after its TERM, so that the two are told apart;
-    /// and a noting each fiftieth of a second.
+    /// The times the tests' runs keep where a test waits for a stop's wait or a noting: a stop's wait of a twentieth of
+    /// a second, past the few milliseconds a group killed at once lives after its TERM and the five the tests look at a
+    /// group in, so that the two are told apart; and a noting each fiftieth of a second. The overseer keeps the stop's
+    /// wait by `sleep`, a program of the system, which no clock of the tests moves.
     const QUICK: Pace = Pace {
-        stop_wait: Duration::from_millis(200),
+        stop_wait: Duration::from_millis(50),
         note_every: Duration::from_millis(20),
     };
 
@@ -1106,7 +1121,7 @@ mod tests {
             let began = std::time::Instant::now();
             while !std::fs::read_to_string(&told).is_ok_and(|told| told.lines().any(|line| line == "ready")) {
                 assert!(began.elapsed() < Duration::from_secs(20), "the program never went on");
-                tokio::time::sleep(Duration::from_millis(20)).await;
+                tokio::time::sleep(Duration::from_millis(5)).await;
             }
         }
         let began = std::time::Instant::now();
@@ -1245,7 +1260,7 @@ mod tests {
                 if began.elapsed() > limit {
                     return false;
                 }
-                tokio::time::sleep(Duration::from_millis(50)).await;
+                tokio::time::sleep(Duration::from_millis(5)).await;
             }
             true
         }
@@ -1287,7 +1302,7 @@ mod tests {
                 return group;
             }
             assert!(began.elapsed() < Duration::from_secs(20), "no program was run");
-            tokio::time::sleep(Duration::from_millis(50)).await;
+            tokio::time::sleep(Duration::from_millis(5)).await;
         }
     }
 
@@ -1312,7 +1327,7 @@ mod tests {
                 }
                 return ended;
             }
-            tokio::time::sleep(Duration::from_millis(20)).await;
+            tokio::time::sleep(Duration::from_millis(5)).await;
         }
     }
 
@@ -1354,7 +1369,7 @@ mod tests {
         let began = std::time::Instant::now();
         let mut behind = alive_process(shell).await;
         while behind && began.elapsed() < Duration::from_secs(20) {
-            tokio::time::sleep(Duration::from_millis(20)).await;
+            tokio::time::sleep(Duration::from_millis(5)).await;
             behind = alive_process(shell).await;
         }
         if behind {
@@ -1367,8 +1382,10 @@ mod tests {
     }
 
     // An overseer let go of, as its program ends with the engine there to see it, is gone and has left the group alone:
-    // it signals no group the number is given to after the program is reaped. Under half a second alone; the tests of an
-    // engine that ends hold only overseers that are not let go of.
+    // it signals no group the number is given to after the program is reaped. Letting it go kills its shell and waits for
+    // it, so that the shell is gone before the group is looked at: a shell let go of by closing its pipe would stop the
+    // group at once and live on for the stop's wait. The tests of an engine that ends hold only overseers that are not
+    // let go of.
     #[tokio::test]
     async fn an_overseer_let_go_of_is_gone_and_has_left_its_group_alone() {
         let mut command = std::process::Command::new("sh");
@@ -1379,10 +1396,8 @@ mod tests {
         let overseer = Overseer::of(group, None, STOP_WAIT).expect("an overseer");
         let shell = overseer_of(group, STOP_WAIT).await.expect("the overseer runs");
         overseer.let_go().await;
-        // Long enough for a shell whose pipe closed to have stopped the group.
-        tokio::time::sleep(Duration::from_millis(200)).await;
-        let left = first.try_wait().expect("the group's first process").is_none();
         let gone = !alive_process(shell).await;
+        let left = first.try_wait().expect("the group's first process").is_none();
         signal(group, "KILL").await;
         let _ = first.wait();
         assert!(left, "an overseer let go of stopped the group");
@@ -1478,17 +1493,19 @@ mod tests {
     // passed, and counted, before the program's end is given: the reference is the owner's answer to
     // `leftovers-are-stopped` (TERM, then KILL after the wait) and acceptance condition 9. Fails where only TERM is
     // sent, or where the end is given before the KILL. The run keeps the tests' stop's wait, and the time is counted
-    // from before the program started, so that it is at least that wait however slow the machine. Under half a second
-    // alone; the test before holds only what ends on TERM.
-    #[tokio::test]
+    // from before the program started, on the runtime's stopped clock, which moves on to the end of the wait as soon as
+    // nothing else is to be done: the wait passes at once, and an end given before the KILL is given before the wait has
+    // passed on that clock. The test before holds only what ends on TERM.
+    #[tokio::test(start_paused = true)]
     async fn what_a_program_left_in_its_group_that_ignores_term_is_killed_once_the_stop_s_wait_has_passed() {
         let mut command = Command::new("sh");
         command.args(["-c", "(trap '' TERM; exec sleep 30) >/dev/null 2>&1 & echo $!"]);
-        let from = std::time::Instant::now();
+        let from = tokio::time::Instant::now();
         let ran = run_with(command, None, None, &mut Stop::never(), None, None, QUICK)
             .await
             .expect("the program runs");
         let took = from.elapsed();
+        tokio::time::resume();
         let Ran::Ended {
             stdout, left: count, ..
         } = ran
@@ -1848,15 +1865,26 @@ mod tests {
         String::from_utf8_lossy(&shown.stdout).trim().parse().expect("a group")
     }
 
-    #[tokio::test]
+    // A program that does not end within its limit is given up at its limit, and killed. The runtime's clock is stopped,
+    // and is held until the program has said its number: then it moves on to the limit as soon as nothing else is to be
+    // done, so that the limit passes at once, and a run given up at another time is told by that clock.
+    #[tokio::test(start_paused = true)]
     async fn a_program_that_does_not_end_within_its_limit_is_given_up_and_killed() {
         let dir = tempfile::tempdir().unwrap();
         let pid = dir.path().join("pid");
         let mut command = Command::new("sh");
         command.args(["-c", &format!("echo $$ > '{}'; exec sleep 30", pid.display())]);
         let began = std::time::Instant::now();
-        let given_up = output(command, Duration::from_millis(500)).await.expect_err("given up");
+        let clock = tokio::time::Instant::now();
+        let (given_up, ()) = tokio::join!(output(command, Duration::from_millis(500)), held_until(&pid));
+        let waited = clock.elapsed();
+        tokio::time::resume();
+        let given_up = given_up.expect_err("given up");
         assert!(matches!(given_up, Unrun::Timeout(_)), "{given_up:?}");
+        assert!(
+            Duration::from_millis(500) <= waited && waited < Duration::from_secs(1),
+            "given up {waited:?} after it began, not at its limit of half a second"
+        );
         assert!(began.elapsed() < Duration::from_secs(10));
         let pid: u32 = std::fs::read_to_string(&pid).unwrap().trim().parse().unwrap();
         let gone = std::time::Instant::now();

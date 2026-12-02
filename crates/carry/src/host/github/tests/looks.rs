@@ -20,6 +20,7 @@ fn counted(hub: &Hub) -> usize {
 // A call of `run_tests` waits for its run while nothing of the runs changes: of its twenty and more looks, GitHub
 // counts only the three that found the runs changed (the first, the one that finds the run asked for under way, and
 // the one that finds it completed); every other is answered as unchanged, and costs nothing, however long the wait.
+// The polls pass on the stopped clock.
 #[tokio::test]
 async fn a_wait_that_sees_nothing_change_costs_nothing_against_githubs_limit() {
     let hub = Hub::new();
@@ -31,6 +32,7 @@ async fn a_wait_that_sees_nothing_change_costs_nothing_against_githubs_limit() {
     let (branch, call, mut stop) = (branch(&place), hub.call(), Stop::never());
     let asked = named(&["tools::tests::a"], &[]);
     let finishing = async {
+        stopped_once_asked(&hub, 1).await;
         looked_at(&hub, 20).await;
         hub.github().finish_runs();
     };
@@ -39,6 +41,7 @@ async fn a_wait_that_sees_nothing_change_costs_nothing_against_githubs_limit() {
         hub.host.run_tests(&branch, &asked, call, &repository, &mut stop),
         finishing
     );
+    tokio::time::resume();
     let said = said.unwrap().expect("nothing stopped it");
     let ran =
         format!("The fast workflow ran on the commit {head} (https://github.example/actions/runs/1000): 1 of the 1");
@@ -51,7 +54,8 @@ async fn a_wait_that_sees_nothing_change_costs_nothing_against_githubs_limit() {
 // Eight requests wait at once for runs of the fast workflow they asked for. Once each has asked for its run, they look
 // at the runs together: forty looks take at least thirty polls, not the five they would take with each wait looking
 // for itself. GitHub counts no more of all their looks than the first, one for each run asked for, which changes the
-// runs, and one for the runs completed; each wait reads its own run.
+// runs, and one for the runs completed; each wait reads its own run. The polls pass on the stopped clock, which the
+// forty looks are timed by.
 #[tokio::test]
 async fn the_waits_on_a_workflow_share_one_look_each_poll_however_many_wait() {
     const WAITS: usize = 8;
@@ -77,10 +81,10 @@ async fn the_waits_on_a_workflow_share_one_look_each_poll_however_many_wait() {
     };
     let poll = hub.host.config.fast_poll;
     let watching = async {
-        until("each wait asked for its run", || hub.dispatched().len() >= WAITS).await;
+        stopped_once_asked(&hub, WAITS).await;
         assert_eq!(hub.dispatched().len(), WAITS, "each asked for its run");
         // Each wait has looked for its run before it asked for it: what looks from now on only waits.
-        let (from, began) = (hub.github().looked().len(), std::time::Instant::now());
+        let (from, began) = (hub.github().looked().len(), tokio::time::Instant::now());
         looked_at(&hub, from + 40).await;
         let took = began.elapsed();
         hub.github().finish_runs();
@@ -102,6 +106,7 @@ async fn the_waits_on_a_workflow_share_one_look_each_poll_however_many_wait() {
         },
         watching
     );
+    tokio::time::resume();
     assert!(
         took >= poll * 30,
         "forty looks took {took:?}, at a poll of {poll:?}: the waits each looked for themselves"
@@ -154,7 +159,7 @@ fn a_workflows_usual_time_is_the_median_of_five_runs_or_more_that_took_a_time() 
 
 // A call of `run_tests` whose workflow's runs usually take a second looks at its run seldom until half a second after
 // it began, every slow poll, and from then on every fast poll: of the looks until the run completes, few come before
-// half its usual time and many after. A second.
+// half its usual time and many after. The second passes on the stopped clock.
 #[tokio::test]
 async fn a_run_is_looked_at_often_only_from_half_the_time_its_workflow_usually_takes() {
     let hub = Hub::new().with(|config| config.slow_poll = Duration::from_millis(200));
@@ -167,7 +172,7 @@ async fn a_run_is_looked_at_often_only_from_half_the_time_its_workflow_usually_t
     let (branch, call, mut stop) = (branch(&place), hub.call(), Stop::never());
     let asked = named(&["tools::tests::a"], &[]);
     let watching = async {
-        until("the run asked for", || !hub.dispatched().is_empty()).await;
+        stopped_once_asked(&hub, 1).await;
         // The wait begins with its first look; half the usual time of the workflow, half a second, is counted from it.
         until("a first look", || !hub.github().looked().is_empty()).await;
         let half = hub.github().looked()[0].at + Duration::from_millis(500);
@@ -184,6 +189,7 @@ async fn a_run_is_looked_at_often_only_from_half_the_time_its_workflow_usually_t
         hub.host.run_tests(&branch, &asked, call, &repository, &mut stop),
         watching
     );
+    tokio::time::resume();
     let said = said.unwrap().expect("nothing stopped it");
     assert!(said.contains("1 of the 1"), "{said}");
     let looks = hub.github().looked();

@@ -355,6 +355,19 @@ mod tests {
     const WORK: WorkNumber = WorkNumber(1);
 
     /// The repository with the work's branch and worktree made, as the acts make them.
+    /// Waits until a second step waits for the turn the first holds: the turn is then held by the first's hold, the
+    /// second's wait and the test. For ten seconds of real time at most.
+    async fn waits_for_the_turn(turn: &Arc<Mutex<()>>) {
+        let began = Instant::now();
+        while Arc::strong_count(turn) < 3 {
+            assert!(
+                began.elapsed() < Duration::from_secs(10),
+                "no second step waited for the turn"
+            );
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+
     async fn made(repo: &Repo) -> Place {
         let place = repo.place(WORK);
         git::start(&repo.project, &place, "main", "main").await.unwrap();
@@ -791,17 +804,30 @@ mod tests {
 
     // Two requests for the lock files of one work at once, as two requests of one return are, follow one another: each
     // makes its checkout alone, and the second finds the lock files as the first left them and makes no commit of its own.
-    // Each command waits 0.2 s, the time the other's checkout would be taken away in.
+    // The command of the first waits until the second waits for the work's turn, which the first holds.
     #[tokio::test]
     async fn two_requests_at_once_for_the_lock_files_of_a_work_follow_one_another_and_make_one_commit() {
         let repo = Repo::new("true");
         let place = made(&repo).await;
         let before = head(&place);
-        let locking = locking(vec![entry("sleep 0.2; echo one > a.lock", &["a.lock"])]);
+        let (ran, go) = (repo.data.join("ran"), repo.data.join("go"));
+        let command = format!(
+            "touch '{}'; while [ ! -f '{}' ]; do sleep 0.01; done; echo one > a.lock",
+            ran.display(),
+            go.display()
+        );
+        let locking = locking(vec![entry(&command, &["a.lock"])]);
         let named = asking_for_the_lock();
-        let (first, second) = tokio::join!(
+        let turn = locking.turns.of(WORK);
+        let driver = async {
+            crate::git::tests::appears(&ran).await;
+            waits_for_the_turn(&turn).await;
+            std::fs::write(&go, "").unwrap();
+        };
+        let (first, second, ()) = tokio::join!(
             updated(&repo, &place, &locking, &named, true),
-            updated(&repo, &place, &locking, &named, true)
+            updated(&repo, &place, &locking, &named, true),
+            driver
         );
         for said in [first.unwrap(), second.unwrap()] {
             assert!(matches!(said, Updated::Standing(_)), "{said:?}");
@@ -811,9 +837,9 @@ mod tests {
     }
 
     // A request waits for the turn of its own work only. While a first request of work 1 runs its command, a second of
-    // work 1 that waits for the turn is told to stop: it returns before the first ends, and its command is not run. A
-    // request of work 2, made at the same time, does not wait for work 1's: it ends before the first does. Each
-    // request's end is taken as it comes, so the order of the ends tells who waited for whom.
+    // work 1 that waits for the turn is told to stop: it returns, and its command is not run. A request of work 2, made
+    // at the same time, does not wait for work 1's: it ends. The command of the first ends only once both have, so that a
+    // request that waited for the first would never end, which a bound of ten seconds makes a failure.
     #[tokio::test]
     async fn a_request_waits_for_the_turn_of_its_own_work_only_and_is_withdrawn_while_it_waits() {
         let repo = Repo::new("true");
@@ -824,7 +850,13 @@ mod tests {
         git::start(&repo.project, &other_place, "main", "main").await.unwrap();
         let other_before = head(&other_place);
         let marker = repo.data.join("second-ran");
-        let first = locking(vec![entry("sleep 0.5; echo one > a.lock", &["a.lock"])]);
+        let (ran, go) = (repo.data.join("ran"), repo.data.join("go"));
+        let command = format!(
+            "touch '{}'; while [ ! -f '{}' ]; do sleep 0.01; done; echo one > a.lock",
+            ran.display(),
+            go.display()
+        );
+        let first = locking(vec![entry(&command, &["a.lock"])]);
         let second = Locking {
             entries: vec![entry(
                 &format!("touch '{}'; echo two > b.lock", marker.display()),
@@ -838,41 +870,37 @@ mod tests {
         };
         let held: Held<u8, ()> = Held::new();
         let mut stop = held.hold(1, ()).expect("held");
-        let running = async {
-            let said = updated_for(&repo, WORK, &place, &first, &mut Stop::never()).await;
-            (said, Instant::now())
-        };
-        // The first request holds the turn by now.
+        let turn = first.turns.of(WORK);
+        let mut never = Stop::never();
+        let running = updated_for(&repo, WORK, &place, &first, &mut never);
+        // The first request holds the turn once its command runs.
         let waiting = async {
-            tokio::time::sleep(Duration::from_millis(100)).await;
+            crate::git::tests::appears(&ran).await;
             let withdrawing = async {
-                tokio::time::sleep(Duration::from_millis(100)).await;
+                waits_for_the_turn(&turn).await;
                 assert!(held.stop(1, ()).is_none(), "what waits is told to stop");
             };
             let asked = updated_for(&repo, WORK, &place, &second, &mut stop);
             let (said, ()) = tokio::join!(asked, withdrawing);
-            (said, Instant::now())
+            said
         };
         let apart = async {
-            tokio::time::sleep(Duration::from_millis(100)).await;
-            let said = updated_for(&repo, other, &other_place, &elsewhere, &mut Stop::never()).await;
-            (said, Instant::now())
+            crate::git::tests::appears(&ran).await;
+            updated_for(&repo, other, &other_place, &elsewhere, &mut Stop::never()).await
         };
-        let ((first_said, first_ended), (second_said, second_ended), (apart_said, apart_ended)) =
-            tokio::join!(running, waiting, apart);
+        let others = async {
+            let both = tokio::time::timeout(Duration::from_secs(10), async { tokio::join!(waiting, apart) }).await;
+            let (second_said, apart_said) =
+                both.expect("the request told to stop, or the request of another work, waited for the first");
+            std::fs::write(&go, "").unwrap();
+            (second_said, apart_said)
+        };
+        let (first_said, (second_said, apart_said)) = tokio::join!(running, others);
         assert!(matches!(first_said.unwrap(), Updated::Standing(_)));
         assert_eq!(second_said.unwrap(), Updated::Withdrawn);
-        assert!(
-            second_ended < first_ended,
-            "the request told to stop waited for the one before it"
-        );
         assert!(!marker.exists(), "the command of the request told to stop was run");
         assert_eq!(commits_since(&place, &before), 1);
         assert!(matches!(apart_said.unwrap(), Updated::Standing(_)));
-        assert!(
-            apart_ended < first_ended,
-            "the request of another work waited for the first work's"
-        );
         assert_eq!(commits_since(&other_place, &other_before), 1);
         assert!(!a_checkout_is_left(&repo, &place));
         assert!(!a_checkout_is_left(&repo, &other_place));

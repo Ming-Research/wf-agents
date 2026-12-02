@@ -1570,8 +1570,8 @@ async fn a_failed_measurement_is_said_with_its_step_and_a_file_not_as_declared_i
 
 // Two projects that measure on one machine take turns: while one's run goes on there, the other's request asks GitHub
 // for no run and says that it waits for the machine; once that run has ended and been read, the other's run is asked
-// for. A run on GitHub's own machines waits for none. About a fifth of a second alone, which is the wait the test gives
-// the second request to ask for a run it must not ask for; the one test of the turns across projects.
+// for. The second request is let go on once it says it waits for the machine, which it says before it would ask for a
+// run; the one test of the turns across projects.
 #[tokio::test]
 async fn a_measurement_waits_while_another_project_measures_on_the_same_machine_and_runs_once_that_ends() {
     let machines = super::machines();
@@ -1601,12 +1601,25 @@ async fn a_measurement_waits_while_another_project_measures_on_the_same_machine_
     let whitefoot_asks = whitefoot
         .host
         .run_tests(&on, &asked, whitefoot.call(), &repository, &mut stop);
+    let mut said = Vec::new();
     let (firn_said, whitefoot_said) = tokio::join!(firn.named_check(&asked), async {
         until("firn's run", || !firn.dispatched().is_empty()).await;
         tokio::pin!(whitefoot_asks);
+        let waits = async {
+            while !matches!(said.last(), Some(Some(service::Along::WaitsForMachine { .. }))) {
+                match came.recv().await {
+                    Some(service::Message::Along { along, .. }) => said.push(along),
+                    Some(_) => {}
+                    None => panic!("whitefoot's request said nothing more"),
+                }
+            }
+        };
         tokio::select! {
             _ = &mut whitefoot_asks => panic!("whitefoot measured beside firn"),
-            () = tokio::time::sleep(Duration::from_millis(200)) => {}
+            () = until("a run of whitefoot's", || !whitefoot.dispatched().is_empty()) => {
+                panic!("whitefoot asked for a run while firn's went on")
+            }
+            () = waits => {}
         }
         assert!(
             whitefoot.dispatched().is_empty(),
@@ -1623,7 +1636,6 @@ async fn a_measurement_waits_while_another_project_measures_on_the_same_machine_
             .contains("It wrote 2 rows to bench.csv")
     );
     assert_eq!(whitefoot.dispatched().len(), 1);
-    let mut said = Vec::new();
     while let Ok(message) = came.try_recv() {
         if let service::Message::Along { along, .. } = message {
             said.push(along);
@@ -1637,7 +1649,15 @@ async fn a_measurement_waits_while_another_project_measures_on_the_same_machine_
         matches!(said.last(), Some(Some(service::Along::Runs { .. }))),
         "it runs once its turn came: {said:?}"
     );
-    // On GitHub's own machines a measurement waits for no other.
+}
+
+// A measurement on GitHub's own machines waits for no other: its run is asked for, run and read while the run of
+// another project's measurement goes on.
+#[tokio::test]
+async fn a_measurement_on_githubs_own_machines_waits_for_no_other() {
+    let machines = super::machines();
+    let shared = |config: &mut Config| config.machines = machines.clone();
+    let asked = measured(&["compare"]);
     let on_github = |config: &mut Config| {
         measuring(config);
         let ci = config.ci.as_mut().expect("a declaration");
@@ -1655,26 +1675,17 @@ async fn a_measurement_waits_while_another_project_measures_on_the_same_machine_
         );
     }
     one.github().runs_go_on();
-    let (_, other_said) = tokio::join!(
-        async {
-            let one_asks = one.named_check(&asked);
-            tokio::pin!(one_asks);
-            // Its run is asked for first, and then it goes on for a while: the window in which it must not end begins
-            // once it is asked for, however long that takes.
-            tokio::select! {
-                _ = &mut one_asks => panic!("its run goes on"),
-                () = until("one's run", || !one.dispatched().is_empty()) => {}
-            }
-            tokio::select! {
-                _ = &mut one_asks => panic!("its run goes on"),
-                () = tokio::time::sleep(Duration::from_millis(300)) => {}
-            }
-        },
-        async {
-            until("one's run", || !one.dispatched().is_empty()).await;
-            other.named_check(&asked).await
-        }
-    );
+    let one_asks = one.named_check(&asked);
+    tokio::pin!(one_asks);
+    // Its run is asked for first, and goes on until the other's has been asked for, run and read.
+    tokio::select! {
+        _ = &mut one_asks => panic!("its run goes on"),
+        () = until("one's run", || !one.dispatched().is_empty()) => {}
+    }
+    let other_said = tokio::select! {
+        _ = &mut one_asks => panic!("its run goes on"),
+        said = other.named_check(&asked) => said,
+    };
     assert!(other_said.unwrap().expect("read").contains("every job of it passed"));
 }
 
