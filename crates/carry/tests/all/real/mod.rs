@@ -41,6 +41,7 @@ use std::collections::BTreeSet;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use carry::git::{self, Place};
@@ -50,10 +51,12 @@ use decide::{Decision, Pauser, RunId};
 use driver::{FirstWrite, NewItem};
 use engine::Event;
 use flow::{Compiled, Has};
-use service::{Act, CallReply, Inbox, Message, Round, RoundReply, Rounds, Service, SystemClock, ToolCall, Tools};
+use service::{
+    Act, CallReply, Clock, Inbox, Message, Round, RoundReply, Rounds, Service, SystemClock, ToolCall, Tools,
+};
 use store::{ItemNumber, Store, WorkNumber};
 use tokio::sync::oneshot;
-use work::Work;
+use work::{Time, Work};
 
 /// How the fake command line answers.
 pub struct Fake {
@@ -89,6 +92,10 @@ pub struct Fake {
     /// How many seconds the plan's first call sleeps once it has said, as its stream begins, that it took its message
     /// in, and has made one call to the model, its start and its whole message printed, before it answers.
     pub plan_sleeps_once_begun: u32,
+    /// Whether the plan's first call says, as its stream begins, that it took its message in and made one call to the
+    /// model, as with `plan_sleeps_once_begun` but sleeping nothing; and, once it has printed its result, holds until
+    /// the test lets it go ([`Real::let_the_plan_go`]).
+    pub plan_holds_once_returned: bool,
     /// How many seconds the plan's first call sleeps once it has printed its result, before it ends.
     pub plan_sleeps_once_returned: u32,
     /// How many seconds the plan's first call sleeps once it has said, as its stream begins, that it took its message
@@ -228,8 +235,6 @@ pub enum Leftover {
     Quiet,
     /// It holds the program's standard output open, and ends on TERM.
     KeepsOutput,
-    /// Its output sent elsewhere, it ignores TERM.
-    IgnoresTerm,
 }
 
 impl Default for Fake {
@@ -246,6 +251,7 @@ impl Default for Fake {
             question_first: false,
             plan_sleeps: 0,
             plan_sleeps_once_begun: 0,
+            plan_holds_once_returned: false,
             plan_sleeps_once_returned: 0,
             plan_sleeps_once_it_wrote_its_return: 0,
             build_sleeps_once_committed: 0,
@@ -429,6 +435,8 @@ pub struct Real {
     pub tokens: Arc<service::KeptTokens>,
     /// The agents' programs the carriers are made with, as the engine's binary registers its own.
     pub programs: carry::Registry,
+    /// The clock the loop reads, which [`Real::pass_the_wait`] moves.
+    clock: Arc<Moved>,
 }
 
 /// Runs git in the directory, which must pass, and gives its output.
@@ -711,8 +719,6 @@ case "$first" in
                 # It writes where the program's standard output goes, as a command a script starts with `&` does,
                 # for twenty seconds.
                 keeps) sleep 20 2>/dev/null & ;;
-                # It ignores TERM, which `exec` keeps for the sleep it becomes.
-                deaf) (trap '' TERM; exec sleep 30) >/dev/null 2>&1 & ;;
                 *) sleep 30 >/dev/null 2>&1 & ;;
             esac
             echo $! > "$log/left_running"
@@ -721,12 +727,14 @@ case "$first" in
             touch "$log/slept"
             sleep '{sleeps}'
         fi
-        if [ '{begun_sleeps}' != 0 ] && [ ! -f "$log/begun" ]; then
+        if {{ [ '{begun_sleeps}' != 0 ] || [ '{holds}' = yes ]; }} && [ ! -f "$log/begun" ]; then
             touch "$log/begun"
             printf '%s\n' '{{"type":"system","subtype":"init","claude_code_version":"9.9.9"}}'
             printf '%s\n' '{{"type":"stream_event","event":{{"type":"message_start","message":{{"usage":{{"input_tokens":100,"cache_creation_input_tokens":0,"cache_read_input_tokens":1000}}}}}},"parent_tool_use_id":null}}'
             printf '%s\n' '{{"type":"assistant","parent_tool_use_id":null,"message":{{"id":"msg_1","model":"claude-opus-5-5","usage":{{"input_tokens":100,"cache_creation_input_tokens":0,"cache_read_input_tokens":1000,"output_tokens":10}}}}}}'
-            sleep '{begun_sleeps}'
+            if [ '{begun_sleeps}' != 0 ]; then
+                sleep '{begun_sleeps}'
+            fi
         fi
         if [ '{wrote_sleeps}' != 0 ] && [ ! -f "$log/wrote" ]; then
             touch "$log/wrote"
@@ -906,6 +914,10 @@ if [ '{returned_sleeps}' != 0 ] && [ "$first" = Plan ] && [ ! -f "$log/returned"
     touch "$log/returned"
     sleep '{returned_sleeps}'
 fi
+if [ '{holds}' = yes ] && [ "$first" = Plan ] && [ ! -f "$log/held" ]; then
+    touch "$log/held"
+    while [ ! -e "$log/go" ]; do sleep 0.01; done
+fi
 "#,
         calls = calls.display(),
         fail = yes(fake.fail_first),
@@ -918,6 +930,7 @@ fi
         question = yes(fake.question_first),
         sleeps = fake.plan_sleeps,
         begun_sleeps = fake.plan_sleeps_once_begun,
+        holds = yes(fake.plan_holds_once_returned),
         returned_sleeps = fake.plan_sleeps_once_returned,
         wrote_sleeps = fake.plan_sleeps_once_it_wrote_its_return,
         committed_sleeps = fake.build_sleeps_once_committed,
@@ -926,7 +939,6 @@ fi
         leftover = match fake.plan_leftover {
             Leftover::Quiet => "quiet",
             Leftover::KeepsOutput => "keeps",
-            Leftover::IgnoresTerm => "deaf",
         },
         cost = fake.cost,
         compacts = yes(fake.compacts),
@@ -972,6 +984,30 @@ fi
     path
 }
 
+/// The clock the loop reads: the system's, moved on by the time a test makes pass, so that a test passes the engine's
+/// wait before a round is tried again by moving it, and does not wait it out. It is kept across a restart, so that the
+/// time the loop reads never goes back.
+#[derive(Default)]
+struct Moved {
+    /// How far ahead of the system's clock it reads, in milliseconds.
+    ahead: AtomicU64,
+}
+
+impl Moved {
+    /// Moves the clock on to this time, where it reads an earlier one.
+    fn to(&self, at: Time) {
+        let now = self.now().expect("the clock reads");
+        self.ahead.fetch_add(at.0.saturating_sub(now.0), Ordering::SeqCst);
+    }
+}
+
+impl Clock for Moved {
+    fn now(&self) -> Result<Time, String> {
+        let now = SystemClock.now()?;
+        Ok(Time(now.0 + self.ahead.load(Ordering::SeqCst)))
+    }
+}
+
 /// The agents of the real carriers, but for their stops, which are dropped: a process of the engine that ends before
 /// it stops a round.
 struct Deaf(Arc<dyn Rounds>);
@@ -990,8 +1026,8 @@ impl Rounds for Deaf {
 }
 
 /// The loop with the real carriers of the settings and the programs registered, on an empty store or the one in the
-/// data directory, the calls of `query` answered by the tests, the tokens of the accounts kept by `tokens`; with
-/// agents whose stops are dropped where `deaf`.
+/// data directory, the calls of `query` answered by the tests, the tokens of the accounts kept by `tokens`, the time
+/// read from `clock`; with agents whose stops are dropped where `deaf`.
 fn open(
     settings: &Settings,
     programs: &carry::Registry,
@@ -999,6 +1035,7 @@ fn open(
     flow: &Compiled,
     deaf: bool,
     tokens: &Arc<service::KeptTokens>,
+    clock: &Arc<Moved>,
 ) -> (Service, Inbox) {
     let kept: Arc<dyn service::Tokens> = tokens.clone();
     let flows = std::slice::from_ref(flow);
@@ -1009,7 +1046,8 @@ fn open(
     }
     carriers.tools = Arc::new(Queries { real: carriers.tools });
     let store = Store::open(data.join("store.sqlite")).expect("the store opens");
-    Service::open(Box::new(store), vec![flow.clone()], carriers, Arc::new(SystemClock)).expect("the loop opens")
+    let clock: Arc<dyn Clock> = clock.clone();
+    Service::open(Box::new(store), vec![flow.clone()], carriers, clock).expect("the loop opens")
 }
 
 /// The project the tests' items belong to where a test names none.
@@ -1173,7 +1211,8 @@ impl Real {
         let flow = compiled(on);
         let tokens = Arc::new(service::KeptTokens::new());
         let programs = programs();
-        let (service, inbox) = open(&settings, &programs, &data, &flow, false, &tokens);
+        let clock = Arc::new(Moved::default());
+        let (service, inbox) = open(&settings, &programs, &data, &flow, false, &tokens, &clock);
         Real {
             _dir: dir,
             data,
@@ -1191,6 +1230,7 @@ impl Real {
             title: "Greet the user".to_string(),
             tokens,
             programs,
+            clock,
         }
     }
 
@@ -1220,6 +1260,7 @@ impl Real {
             &self.flow,
             false,
             &self.tokens,
+            &self.clock,
         );
         self.service = service;
         self.inbox = inbox;
@@ -1236,6 +1277,7 @@ impl Real {
             &self.flow,
             true,
             &self.tokens,
+            &self.clock,
         );
         self.service = service;
         self.inbox = inbox;
@@ -1371,6 +1413,31 @@ impl Real {
             .take(Message::Act { work, act, reply })
             .expect("the loop takes it");
         answer.try_recv().expect("answered").expect("the act is taken");
+    }
+
+    /// Brings the engine's one wait of the work before a round is tried again to its end: the clock the loop reads is
+    /// moved on to the time the wait ends, and the loop is told the wait is due, as the timer it set for the wait tells
+    /// it. That timer tells it later, and finds the wait done.
+    pub fn pass_the_wait(&mut self, work: WorkNumber) {
+        let kept = self.work(work);
+        let records = &kept.records;
+        let open = |call: &decide::CallId| {
+            records.called.iter().any(|c| c.call == *call) && !records.done.iter().any(|d| d.call == *call)
+        };
+        let waits: Vec<(decide::CallId, Time)> = (kept.calls.iter())
+            .filter(|(call, _)| open(call))
+            .filter_map(|(call, what)| match what {
+                work::Call::Wait { until, .. } => Some((*call, *until)),
+                _ => None,
+            })
+            .collect();
+        let [(call, until)] = waits[..] else {
+            panic!("the work does not wait one wait of the engine's: {waits:?}");
+        };
+        self.clock.to(until);
+        self.service
+            .take(Message::Due { work, call })
+            .expect("the loop takes it");
     }
 
     /// Takes what comes until `wanted` holds of the loop; fails where nothing comes for half a minute, or it does not
@@ -1509,6 +1576,11 @@ impl Real {
     pub fn call_process(&self, n: usize) -> u32 {
         let text = std::fs::read_to_string(self.calls.join(format!("{n}.pid"))).expect("its number is kept");
         text.trim().parse().expect("a number")
+    }
+
+    /// Lets the plan's first call that holds once it has printed its result ([`Fake::plan_holds_once_returned`]) end.
+    pub fn let_the_plan_go(&self) {
+        std::fs::write(self.calls.join("go"), "").expect("the fake is let go");
     }
 }
 

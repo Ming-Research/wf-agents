@@ -1038,7 +1038,7 @@ async fn a_log_the_network_keeps_from_being_read_holds_what_asked_and_is_read_by
 }
 
 // A run not complete in the time a run may take is cancelled, and said as what it found once GitHub has ended it: each
-// job as it ended, the one it cancelled said so, and no test's result known.
+// job as it ended, the one it cancelled said so, and no test's result known. The time passes on the stopped clock.
 #[tokio::test]
 async fn a_run_past_its_time_is_cancelled_and_said_with_its_jobs_as_they_ended() {
     let hub = Hub::new().with(|config| config.ci.as_mut().expect("a declaration").fast.too_long = "1s".to_string());
@@ -1046,11 +1046,10 @@ async fn a_run_past_its_time_is_cancelled_and_said_with_its_jobs_as_they_ended()
     hub.github().runs_go_on();
     let jobs = vec![check("lint", Outcome::Pending)];
     hub.github().fast(&head, jobs, Some(("test-results", junit())));
-    let said = hub
-        .named_check(&named(&["a"], &["lint"]))
-        .await
-        .expect("said")
-        .expect("run");
+    let asked = named(&["a"], &["lint"]);
+    let (said, ()) = tokio::join!(hub.named_check(&asked), stopped_once_asked(&hub, 1));
+    tokio::time::resume();
+    let said = said.expect("said").expect("run");
     assert!(
         said.contains("the run did not complete within 1 second, the time it may take, and the engine cancelled it"),
         "{said}"
@@ -1067,8 +1066,8 @@ async fn a_run_past_its_time_is_cancelled_and_said_with_its_jobs_as_they_ended()
 
 // A job in progress at the limit may finish before the cancel takes effect, as one did in 18 seconds: the run is waited
 // for once it is cancelled, and the job is said as it ended, passed, not as it stood when the cancel was asked. The run
-// ended by itself, so its results are read. About a second alone, the wait for the time a run may take; the one test of
-// a cancel that takes effect late.
+// ended by itself, so its results are read. The time a run may take passes on the stopped clock; the one test of a
+// cancel that takes effect late.
 #[tokio::test]
 async fn a_job_that_passes_after_the_cancel_was_asked_is_said_passed() {
     let hub = Hub::new().with(|config| config.ci.as_mut().expect("a declaration").fast.too_long = "1s".to_string());
@@ -1082,6 +1081,7 @@ async fn a_job_that_passes_after_the_cancel_was_asked_is_said_passed() {
     );
     let asked = named(&["tools::tests::a"], &["lint"]);
     let (said, ()) = tokio::join!(hub.named_check(&asked), async {
+        stopped_once_asked(&hub, 1).await;
         // The job passes once the cancel was asked, not before.
         until("the cancel asked", || {
             hub.github().asked().contains(&Asked::Cancel(1000))
@@ -1091,6 +1091,7 @@ async fn a_job_that_passes_after_the_cancel_was_asked_is_said_passed() {
             .fast(&head, vec![passed("lint")], Some(("test-results", junit_green())));
         hub.github().finish_runs();
     });
+    tokio::time::resume();
     let said = said.expect("said").expect("run");
     assert!(said.contains("- lint: passed"), "{said}");
     assert!(
@@ -1133,9 +1134,9 @@ async fn a_completed_run_whose_jobs_still_read_in_progress_is_read_again_until_t
 }
 
 // Where a cancel never takes effect, a job stays in progress and GitHub does not end the run: the run is given back
-// after the time it may take, with its job as it stands, and says that GitHub had not ended it. About two seconds
-// alone, the waits themselves: the time the run may take, then the same again for the cancel; the one test of the bound
-// of the wait for a run cancelled and not ended.
+// after the time it may take, with its job as it stands, and says that GitHub had not ended it. The waits, the time the
+// run may take and then the same again for the cancel, pass on the stopped clock; the one test of the bound of the wait
+// for a run cancelled and not ended.
 #[tokio::test]
 async fn a_run_whose_cancel_never_takes_effect_is_given_back_after_the_time_it_may_take_with_its_jobs_as_they_stand() {
     let began = tokio::time::Instant::now();
@@ -1148,11 +1149,10 @@ async fn a_run_whose_cancel_never_takes_effect_is_given_back_after_the_time_it_m
         vec![check("lint", Outcome::Pending)],
         Some(("test-results", junit_green())),
     );
-    let said = hub
-        .named_check(&named(&["tools::tests::a"], &["lint"]))
-        .await
-        .expect("said")
-        .expect("run");
+    let asked = named(&["tools::tests::a"], &["lint"]);
+    let (said, ()) = tokio::join!(hub.named_check(&asked), stopped_once_asked(&hub, 1));
+    tokio::time::resume();
+    let said = said.expect("said").expect("run");
     assert!(
         said.contains(
             "the run did not complete within 1 second, the time it may take, and the engine cancelled it, but GitHub \
@@ -1472,8 +1472,8 @@ async fn a_measurement_the_project_cannot_run_is_refused_before_anything_is_push
 }
 
 // A measurement's run is waited for as long as its own declaration says, not as long as the fast workflow's: one that
-// goes on past it is cancelled, and said so, with no metric given, and so is one a person cancels. About a second
-// alone, which is the wait itself; the one test of the limit of a measurement's run and of one cancelled.
+// goes on past it is cancelled, and said so, with no metric given, and so is one a person cancels. The wait passes on
+// the stopped clock; the one test of the limit of a measurement's run and of one cancelled.
 #[tokio::test]
 async fn a_measurement_cancelled_by_its_limit_or_by_a_person_is_said_so_and_gives_no_metric() {
     let hub = Hub::new().with(measuring).with(|config| {
@@ -1489,11 +1489,10 @@ async fn a_measurement_cancelled_by_its_limit_or_by_a_person_is_said_so_and_give
         vec![check("bench", Outcome::Pending)],
         Some(("measurement", timings())),
     );
-    let said = hub
-        .named_check(&measured(&["compare"]))
-        .await
-        .expect("said")
-        .expect("run");
+    let asked = measured(&["compare"]);
+    let (said, ()) = tokio::join!(hub.named_check(&asked), stopped_once_asked(&hub, 1));
+    tokio::time::resume();
+    let said = said.expect("said").expect("run");
     assert!(said.contains("not every job of it passed"), "{said}");
     assert!(
         said.contains(
@@ -1681,8 +1680,8 @@ async fn a_measurement_waits_while_another_project_measures_on_the_same_machine_
 
 // A fast run on a machine a measurement holds may wait in the machine's gate, and that wait is the measurement's: it is
 // not timed against the run's limit, as a wait for a runner is not, and the run is cancelled for its limit only once the
-// measurement has let the machine go. About two seconds alone, the waits themselves; the one test of a run's time while
-// a measurement holds its machine.
+// measurement has let the machine go. The waits pass on the stopped clock; the one test of a run's time while a
+// measurement holds its machine.
 #[tokio::test]
 async fn a_run_is_not_timed_while_a_measurement_holds_its_machine() {
     let hub = Hub::new().with(measuring).with(|config| {
@@ -1706,7 +1705,7 @@ async fn a_run_is_not_timed_while_a_measurement_holds_its_machine() {
     let (said, ()) = tokio::join!(hub.named_check(&asked), async {
         // The run is asked for, and more than the time it may take passes while the machine is held, the engine looking
         // at it after that time.
-        until("the run asked for", || !hub.dispatched().is_empty()).await;
+        stopped_once_asked(&hub, 1).await;
         passed_and_looked_again(&hub, Duration::from_millis(1500)).await;
         let asked = hub.github().asked();
         assert_eq!(hub.dispatched().len(), 1, "{asked:?}");
@@ -1716,6 +1715,7 @@ async fn a_run_is_not_timed_while_a_measurement_holds_its_machine() {
         );
         drop(turn);
     });
+    tokio::time::resume();
     let said = said.unwrap().expect("run");
     assert!(said.contains("did not complete within 1 second"), "{said}");
     assert!(hub.github().asked().contains(&Asked::Cancel(1000)));

@@ -73,7 +73,8 @@ const PASSES_MOVING_MAIN_ONCE: &str = "test -f ../moved || { touch ../moved; \
     git -C \"$r\" -c user.name=Tester -c user.email=tester@example.com commit -q --allow-empty -m 'Main moved'; }";
 
 // A merge refused because main moved since the check passed fails in passing, and the work is not paused: once the
-// watch of main writes main's new head, the check runs again on it, and the merge, tried again, merges.
+// watch of main writes main's new head, the check runs again on it, and the merge, tried again once the engine's wait
+// has passed on the clock the test moves, merges.
 #[tokio::test]
 async fn a_merge_refused_for_a_main_that_moved_is_checked_again_on_its_new_head_and_merges_unpaused() {
     let mut real = Real::open(On::Acts, Fake::default(), None, PASSES_MOVING_MAIN_ONCE);
@@ -90,6 +91,9 @@ async fn a_merge_refused_for_a_main_that_moved_is_checked_again_on_its_new_head_
     assert!(why.contains("has moved to"), "{why}");
     let main = git_in(&real.repo, &["rev-parse", "main"]);
     real.outside("main", &format!("Main is at {main}."));
+    let checks = |real: &Real| real.finished(work).iter().filter(|cell| *cell == "check").count();
+    real.until(|real| checks(real) == 2).await;
+    real.pass_the_wait(work);
     real.until(|real| ended(&real.decision(work))).await;
     assert_eq!(real.finished(work), ["start", "build", "check", "check", "merge"]);
     assert!(!real.paused(work));

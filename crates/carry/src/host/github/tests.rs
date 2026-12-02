@@ -773,6 +773,17 @@ async fn a_wait_for_what_never_happens_fails_saying_what_it_waited_for() {
     until_within("a thing that never happens", Duration::from_millis(50), || false).await;
 }
 
+/// Stops the runtime's clock once GitHub has been asked for this many runs in all. From then on the clock moves on only
+/// when nothing else is to be done, straight to the next time anything waits for: the time a run may take, a window and
+/// the host's looks pass at once, and the same in each run of the test, however busy the machine. What the host does
+/// once it has asked talks only to the fake of GitHub, in memory, so no program runs that the clock could cut short;
+/// the test starts the clock again (`tokio::time::resume`) once the host has given what it was asked, before the host
+/// runs git again.
+async fn stopped_once_asked(hub: &Hub, runs: usize) {
+    again::asked_for(hub, runs).await;
+    tokio::time::pause();
+}
+
 // A wait for what happens ends once it has, asking after it only as often as it takes.
 #[tokio::test]
 async fn a_wait_for_what_happens_ends_once_it_has() {
@@ -786,7 +797,8 @@ async fn a_wait_for_what_happens_ends_once_it_has() {
 }
 
 /// Lets `time` pass, then waits until the engine has looked at the runs once more: what it decides about a window or a
-/// time it may take it has decided with the time passed. The time is real, which a slow machine only lengthens.
+/// time it may take it has decided with the time passed. The time is the runtime's: real, which a slow machine only
+/// lengthens, or, once the clock is stopped ([`stopped_once_asked`]), the clock moved on as nothing else is to be done.
 async fn passed_and_looked_again(hub: &Hub, time: Duration) {
     tokio::time::sleep(time).await;
     let seen = hub.github().looked().len();
@@ -848,7 +860,7 @@ async fn a_full_run_no_runner_took_is_cancelled_and_held_and_a_project_with_no_w
 
 // A full run not complete in the time the project gives it is cancelled, and is what it is once it has ended: the check
 // fails, its jobs said as they ended (the job GitHub cancelled says so, not "not complete", which was only what it was
-// when the cancel was asked), and no round of the check is failed for it.
+// when the cancel was asked), and no round of the check is failed for it. The time passes on the stopped clock.
 #[tokio::test]
 async fn a_full_run_past_its_time_is_cancelled_and_fails_the_check_with_its_jobs_as_they_ended() {
     let hub = Hub::new().with(|config| config.ci.as_mut().expect("a declaration").full.too_long = "1s".to_string());
@@ -857,7 +869,9 @@ async fn a_full_run_past_its_time_is_cancelled_and_fails_the_check_with_its_jobs
     let jobs = vec![passed("lint"), check("test", Outcome::Pending)];
     hub.github()
         .fast(&head, jobs, Some(("test-results", fast::junit_green())));
-    let verdict = hub.failing(&head).await.expect("judged").expect("nothing stopped it");
+    let (verdict, ()) = tokio::join!(hub.failing(&head), stopped_once_asked(&hub, 1));
+    tokio::time::resume();
+    let verdict = verdict.expect("judged").expect("nothing stopped it");
     let failed = verdict.failed.expect("it fails");
     assert!(
         failed.contains("the run did not complete within 1 second, the time it may take, and the engine cancelled it"),
