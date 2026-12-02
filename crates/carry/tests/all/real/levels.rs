@@ -18,12 +18,12 @@ fn ran_with(call: &Call) -> (&str, Option<&str>) {
 }
 
 /// What the try of this number of this round of the cell's last run ran on, as the work's records say.
-fn kept(real: &Real, work: WorkNumber, cell: &str, round: usize, try_: usize) -> RanOn {
+pub(super) fn kept(real: &Real, work: WorkNumber, cell: &str, round: usize, try_: usize) -> RanOn {
     kept_of(real, work, real.run_of(work, cell), round, try_)
 }
 
 /// The runs of the cell, in the order they started.
-fn runs_of(real: &Real, work: WorkNumber, cell: &str) -> Vec<decide::RunId> {
+pub(super) fn runs_of(real: &Real, work: WorkNumber, cell: &str) -> Vec<decide::RunId> {
     (real.work(work).records.started.iter())
         .filter(|s| s.cell.as_str() == cell)
         .map(|s| s.run)
@@ -31,7 +31,7 @@ fn runs_of(real: &Real, work: WorkNumber, cell: &str) -> Vec<decide::RunId> {
 }
 
 /// What the try of this number of this round of the run ran on, as the work's records say.
-fn kept_of(real: &Real, work: WorkNumber, run: decide::RunId, round: usize, try_: usize) -> RanOn {
+pub(super) fn kept_of(real: &Real, work: WorkNumber, run: decide::RunId, round: usize, try_: usize) -> RanOn {
     let kept = real.work(work);
     let tries: Vec<&RanOn> = (kept.ran.iter())
         .filter(|r| r.run == run && r.round == round)
@@ -42,7 +42,7 @@ fn kept_of(real: &Real, work: WorkNumber, run: decide::RunId, round: usize, try_
 
 /// What a try at this level on this model ran on, at the trial cells' effort, in the engine's directory of the agents'
 /// program, under the account the tests take.
-fn on(real: &Real, level: &str, model: &str) -> RanOn {
+pub(super) fn on(real: &Real, level: &str, model: &str) -> RanOn {
     RanOn {
         program: "claude".to_string(),
         level: level.to_string(),
@@ -140,70 +140,6 @@ async fn a_line_that_runs_above_its_item_s_level_goes_no_higher_than_the_highest
         "the review held at level 1"
     );
     assert_eq!(kept(&real, work, "review", 1, 1), on(&real, "1", "claude-haiku-5-5"));
-}
-
-#[tokio::test]
-async fn a_round_tried_again_keeps_what_each_try_ran_on() {
-    let fake = Fake {
-        lose_session: true,
-        ..Fake::default()
-    };
-    let mut real = Real::trial(fake);
-    let work = real.add().await;
-    real.act(work, Act::Resume);
-    real.until(|real| ended(&real.decision(work))).await;
-    // The build, entered again for the check's result, was refused its session and tried again: each try kept what it
-    // ran on.
-    assert_eq!(kept(&real, work, "build", 1, 1), on(&real, "1", "claude-haiku-5-5"));
-    assert_eq!(kept(&real, work, "build", 1, 2), on(&real, "1", "claude-haiku-5-5"));
-}
-
-#[tokio::test]
-async fn a_try_keeps_what_it_ran_on_after_the_settings_give_its_level_another_model() {
-    let fake = Fake {
-        question_first: true,
-        ..Fake::default()
-    };
-    let mut real = Real::trial(fake);
-    let work = real.add().await;
-    real.act(work, Act::Resume);
-    real.until(|real| real.waited_question(work).is_some()).await;
-    // The settings change while the build waits for the owner's answer: level 1 runs on another model from now on.
-    let models = &mut real
-        .settings
-        .agents
-        .programs
-        .get_mut(claude::NAME)
-        .expect("claude")
-        .models;
-    models.insert("1".to_string(), "claude-opus-5-5".to_string());
-    real.restart();
-    let waits = |real: &Real| {
-        let decision = real.decision(work);
-        let on_the_owner = |on: &[decide::Waited]| on.iter().any(|w| matches!(w, decide::Waited::Answer { .. }));
-        matches!(&decision, decide::Decision::Wait { at, on } if at.as_str() == "build" && on_the_owner(on))
-    };
-    // The engine started again holds the work at the build for the owner's answer to the question asked before it
-    // stopped.
-    assert!(waits(&real), "{:?}", real.decision(work));
-    real.answer(work);
-    real.until(|real| ended(&real.decision(work))).await;
-    assert_eq!(
-        kept(&real, work, "plan", 1, 1),
-        on(&real, "1", "claude-haiku-5-5"),
-        "as it ran"
-    );
-    let builds = runs_of(&real, work, "build");
-    assert_eq!(
-        kept_of(&real, work, builds[0], 1, 1),
-        on(&real, "1", "claude-haiku-5-5"),
-        "as it ran"
-    );
-    assert_eq!(
-        kept_of(&real, work, builds[1], 1, 1),
-        on(&real, "1", "claude-opus-5-5"),
-        "on the settings it ran on"
-    );
 }
 
 /// The work's pause, which must be the engine's, with its reason.
