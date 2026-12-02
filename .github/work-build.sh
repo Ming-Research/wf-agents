@@ -4,7 +4,8 @@
 # what a new work starts from, and removes the builds of no more use.
 #
 #   work-build.sh take NAME ROLE COMMIT   takes NAME's directory for ROLE, for the rest of the job, and moves its
-#                                         checkout to COMMIT; the job finds it in CHECKOUT
+#                                         checkout to COMMIT; the job finds it in CHECKOUT, and a lint job the newest
+#                                         commit of main's the checkout builds on in LINT_BASE
 #   work-build.sh box SCRIPT              runs a step's script in the box of the directory taken (the job's shell)
 #   work-build.sh release ROLE            gives it back
 #   work-build.sh clean                   removes the directories of no more use
@@ -14,8 +15,9 @@
 # run go on at once, so each has a directory of its own.
 #
 # The directory is $HOME/work-builds/wf-agents/NAME/ROLE: a checkout of the repository with cargo's `target`, the page's
-# `node_modules` and its build in it. `NAME/ROLE.used` beside it was touched when a job last took it. git, which moves it
-# to a commit, writes only the files that differ: cargo takes a file newer than its build for changed.
+# `node_modules` and its build in it. Beside it, `NAME/ROLE.used` was touched when a job last took it, `NAME/ROLE.from`
+# names the commit of main's it was copied at, and main's `ROLE.built` was touched when main's build last ended. git,
+# which moves it to a commit, writes only the files that differ: cargo takes a file newer than its build for changed.
 #
 # What rustc and cargo keep of a build is good only at the path it was made at: a compiled test reads the files of the
 # checkout it was built in (`CARGO_MANIFEST_DIR`), and rustc ignores its cache of a crate built at another path. So every
@@ -59,7 +61,10 @@ fetch() {
 # objects, the page's dependencies, and what rustc and the linker make (libraries, programs, the caches rustc keeps of a
 # crate), which each put a new file in the place of an old one. Every other file is copied, as a build writes into it
 # where it stands: cargo's records of what is built (`.fingerprint`), the build scripts' outputs (`build`), the list of a
-# crate's sources rustc writes beside it (`*.d`), the locks of rustc's caches, and the checkout itself.
+# crate's sources rustc writes beside it (`*.d`), the locks of rustc's caches, and the checkout itself. So is what rustc
+# keeps in its caches for the optimised crates' ThinLTO (`*.bc`, `thin-lto-past-keys.bin`), which it writes where it
+# stands: shared, main's next build wrote into a work's, and the work's test programs no longer linked (undefined
+# symbols). A kind written so that is missing here stops the next copy (written_into).
 copy_build() {
     local from=$1 to=$2 profile
     rsync -a --exclude=/.git/objects --exclude=/client/node_modules --exclude='/target/*/deps' \
@@ -73,20 +78,47 @@ copy_build() {
             [ -d "$from/$profile/$made" ] || continue
             cp -al "$from/$profile/$made" "$to/$profile/"
             # A linked file has the times of the one it stands for, so rsync is told to copy whatever the times say.
-            rsync -a --ignore-times --include='*/' --include='*.d' --include='*.lock' --exclude='*' \
+            rsync -a --ignore-times --include='*/' --include='*.d' --include='*.lock' --include='*.bc' \
+                --include='thin-lto-past-keys.bin' --exclude='*' \
                 "$from/$profile/$made/" "$to/$profile/$made/"
         done
     done
 }
 
-# Makes a directory anew: a copy of main's (copy_build), or with nothing where there is no main's.
+# Stops the job, naming them, where files of main's directory DIR that a copy links were written into after main's own
+# build of them ended (DIR.built, touched as main's job gives the directory back). A linked file is shared by main's
+# build and every work's, so a tool must only ever put a new file in its place, which leaves the old one's time as it
+# was; one that wrote into it where it stands has changed every one of those builds. Making the linked files read-only
+# would stop such a write at once, but rustc refuses to build an output (a library, a test program, an object file it
+# keeps) that cannot be written, though it puts a new file in its place. git's objects are left out: git never writes
+# into one, whose name is its content's hash, but sets its time anew when it is fetched again.
+written_into() {
+    local dir=$1 profile linked=() found
+    [ -f "$dir.built" ] || return 0
+    for profile in "$dir/client/node_modules" "$dir"/target/*/deps "$dir"/target/*/incremental; do
+        [ ! -d "$profile" ] || linked+=("$profile")
+    done
+    [ ${#linked[@]} -gt 0 ] || return 0
+    found=$(find "${linked[@]}" -type f ! -name '*.d' ! -name '*.lock' ! -name '*.bc' ! -name thin-lto-past-keys.bin \
+        -newer "$dir.built" | head -5)
+    [ -n "$found" ] || return 0
+    echo "::error::Files of $dir, which every work's directory links, were written into after its build:" \
+        "$(echo "$found" | paste -sd ' ')." \
+        "Every build that links them has changed: remove $dir, and its job builds it again."
+    return 1
+}
+
+# Makes a directory anew: a copy of main's (copy_build), or with nothing where there is no main's. The commit of main's
+# it was copied at is kept beside it, in DIR.from.
 make() {
     local dir=$1 role=$2 new="$1.new" main="$root/main/$2" from=$SECONDS
-    rm -rf "$new"
+    rm -rf "$new" "$dir.from"
     if [ "$dir" != "$main" ] && [ -d "$main/.git" ]; then
         # Main's job holds its directory until main's build is whole.
         (
             flock -s 9
+            written_into "$main"
+            git -C "$main" rev-parse HEAD > "$new.from"
             copy_build "$main" "$new"
         ) 9> "$(lock_of main "$role")"
         # du counts a linked file once, in the first directory it is given, so the second line is the copy's own.
@@ -97,6 +129,21 @@ make() {
         echo "Made from nothing"
     fi
     mv "$new" "$dir"
+    [ ! -f "$new.from" ] || mv "$new.from" "$dir.from"
+}
+
+# Whether a work's directory is made again from main's before it is moved to COMMIT: main's head is another commit than
+# the one the directory was made from, and COMMIT holds main's head in its history, as a work caught up with main does.
+# Main's build then holds built all that main changed since, and the copy compiles only what the work changed; the
+# directory itself would compile again all that main changed. A directory with no record of the commit it was made from
+# is taken as made from another.
+behind() {
+    local dir=$1 role=$2 commit=$3 main="$root/main/$2" head
+    [ "$dir" != "$main" ] && [ -d "$main/.git" ] || return 1
+    head=$(git -C "$main" rev-parse HEAD)
+    [ "$head" != "$(cat "$dir.from" 2> /dev/null)" ] || return 1
+    fetch "$dir" "$commit"
+    git -C "$dir" merge-base --is-ancestor "$head" "$commit" 2> /dev/null
 }
 
 # Moves a checkout to a commit, and removes what the last job left in it but for what was built.
@@ -108,6 +155,17 @@ move() {
     git -C "$dir" update-index -q --refresh > /dev/null || :
     git -C "$dir" checkout --quiet --force --detach "$commit"
     git -C "$dir" clean -ffdxq -e target -e client/node_modules -e client/dist
+}
+
+# The newest commit of main's that DIR's checkout builds on: the merge base of its HEAD and the head of main's directory
+# MAIN. Every commit of main passed the whole check, the lint with it, before it merged, so a lint need only look at what
+# differs from this one. None where the two have no commit in common.
+passed_base() {
+    local dir=$1 main=$2 head
+    head=$(git -C "$main" rev-parse HEAD)
+    # Main's head is there where the work has caught up with it, and is fetched from main's directory where not.
+    git -C "$dir" cat-file -e "$head^{commit}" 2> /dev/null || git -C "$dir" fetch --quiet --no-tags "$main" "$head"
+    git -C "$dir" merge-base HEAD "$head" || echo "No commit of main's is in the history of $(git -C "$dir" rev-parse HEAD)" >&2
 }
 
 # Whether the work of a number has merged into main: the commit its merge made says its work in a line of its own.
@@ -131,8 +189,8 @@ take)
     fi
     dir="$root/$name/$role"
     mkdir -p "$root"
-    holder="$RUNNER_TEMP/work-build-$role" held="$RUNNER_TEMP/work-build-$role-held"
-    rm -f "$holder" "$held"
+    holder="$RUNNER_TEMP/work-build-$role" held="$RUNNER_TEMP/work-build-$role-held" built="$RUNNER_TEMP/work-build-$role-built"
+    rm -f "$holder" "$held" "$built"
     mkfifo "$held"
     # Held by a process of its own, since the job's later steps are others than this one: it says it holds the lock, and
     # sleeps until a step gives the directory back, or the runner ends it with the job.
@@ -143,11 +201,23 @@ take)
     echo "Took $dir after $SECONDS s"
     mkdir -p "$root/$name"
     touch "$dir.used"
+    if [ "$name" = main ]; then
+        written_into "$dir"
+        # Main's build ends when the job gives the directory back, which marks the time.
+        echo "$dir.built" > "$built"
+    fi
+    if [ -d "$dir/.git" ] && behind "$dir" "$role" "$commit"; then
+        echo "$commit holds main's head, which $dir was not made from: it is made again from main's"
+        rm -rf "$dir"
+    fi
     [ -d "$dir/.git" ] || make "$dir" "$role"
     move "$dir" "$commit"
     echo "It is at $commit after $SECONDS s"
     mkdir -p "$box"
     echo "CHECKOUT=$dir" >> "$GITHUB_ENV"
+    if [ "$role" = lint ] && [ "$name" != main ] && [ -d "$root/main/lint/.git" ]; then
+        echo "LINT_BASE=$(passed_base "$dir" "$root/main/lint")" >> "$GITHUB_ENV"
+    fi
     ;;
 box)
     [ $# -eq 2 ] || { echo "usage: work-build.sh box SCRIPT" >&2; exit 2; }
@@ -167,6 +237,7 @@ box)
 release)
     [ $# -eq 2 ] || { echo "usage: work-build.sh release ROLE" >&2; exit 2; }
     # There is none where `take` did not come to hold the lock.
+    if [ -f "$RUNNER_TEMP/work-build-$2-built" ]; then touch "$(cat "$RUNNER_TEMP/work-build-$2-built")"; fi
     if [ -f "$RUNNER_TEMP/work-build-$2" ]; then kill "$(cat "$RUNNER_TEMP/work-build-$2")"; fi
     ;;
 clean)

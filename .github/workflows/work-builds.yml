@@ -65,8 +65,11 @@ jobs:
         run: |
           tree=$(git rev-parse HEAD:client)
           lock=$(git rev-parse HEAD:client/package-lock.json)
+          # The browser the page's tests draw in is installed with the packages, so that no request of a work, whose
+          # packages are main's, installs it.
           if [ "$(cat node_modules/.wf-lock 2>/dev/null)" != "$lock" ]; then
             npm ci
+            npx --no-install playwright install --only-shell chromium
             echo "$lock" > node_modules/.wf-lock
           fi
           kept="$HOME/page-builds/$tree"

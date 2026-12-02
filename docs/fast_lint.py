@@ -4,11 +4,14 @@ says where its time went. It carries out principle 1 of `docs/fast-checks.md` fo
 does for the Rust tests.
 
     fast_lint.py [--base COMMIT] [--root DIR]
+    fast_lint.py --page-for CRATE... [--root DIR]
 
     --base COMMIT  a commit whose lint passed whole, such as the commit of the main branch the work's directory was
                    made from; the lint then checks only what differs from it. Without it, every step checks everything,
                    and the first line says so
     --root DIR     the checkout; by default the directory above the one that holds this file
+    --page-for     builds the page alone, where one of the crates named uses the crate that carries it, by the rule
+                   step 5 builds it by, so that what builds those crates' tests has the page it needs; nothing else
 
 What the change is. The change is every file that differs between COMMIT and the checkout as it stands: what `git diff
 --name-only COMMIT` lists, and the files git does not track and does not ignore, less what the builds write in Cargo's
@@ -507,6 +510,23 @@ def load_citations(root: Path):
     return module
 
 
+def page_for(root: Path, crates: list, out) -> int:
+    """Builds the page where one of `crates` uses, directly or through others, the crate that carries it, and
+    `client/dist` is not the build of the page's sources as they are (`plan_page_build`), as clippy's step does."""
+    members = read_members(root)
+    unknown = [name for name in crates if name not in members]
+    if unknown:
+        raise Failure(f"no crate of the workspace is named {', '.join(unknown)}")
+    if PAGE_CRATE not in used_by(set(crates), members):
+        print(f"Page build: not run: none of {', '.join(crates)} uses the crate {PAGE_CRATE}.", file=out)
+        return 0
+    step = plan_page_build(root)
+    if step.skipped:
+        print(f"Page build: not run: {step.skipped}.", file=out)
+        return 0
+    return 0 if run_step(step, root, out) else 1
+
+
 def lint(root: Path, base, out) -> int:
     clock = Clock()
     with clock.piece("finding the change and what it needs"):
@@ -569,9 +589,12 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Runs, of the lint, only what the change since a commit needs.")
     parser.add_argument("--base", help="the commit whose lint passed whole, which the change is measured against")
     parser.add_argument("--root", type=Path, help="the checkout; by default the directory above this file's")
+    parser.add_argument("--page-for", nargs="+", metavar="CRATE", help="builds the page alone, where these crates need it")
     options = parser.parse_args(argv)
     root = (options.root or Path(__file__).resolve().parent.parent).resolve()
     try:
+        if options.page_for:
+            return page_for(root, options.page_for, sys.stdout)
         return lint(root, options.base, sys.stdout)
     except Failure as why:
         print(f"fast_lint: {why}", file=sys.stderr)

@@ -4,13 +4,16 @@ the test programs that hold them, runs only those tests with cargo-nextest, writ
 and says where its time went. It carries out principles 1 and 8 of `docs/fast-checks.md`. It names nothing of the
 project it runs in, so another Rust workspace arranged as that document says can copy it unchanged.
 
-    fast_rust_tests.py --results DIR [--tests FILE] [--others FILE] [NAME ...]
+    fast_rust_tests.py --results DIR [--tests FILE] [--others FILE] [--prepare COMMAND] [NAME ...]
     fast_rust_tests.py --list
 
     --tests FILE          the names of the tests, one a line; `-` reads them from the standard input
     --results DIR         the directory the JUnit files are written to; it is made where missing and must hold no file
     --others FILE         the file the names that are no Rust test's, or that no test program holds, are written to, one
                           a line, before anything is built, for whatever runs the tests of another language
+    --prepare COMMAND     a command run once before anything is built, with the names of the packages whose test
+                          programs are built after it, for what the project's build needs beside Cargo; where it fails,
+                          each of those programs is said as not built
     --test-stop SECONDS   stops a test that runs longer, and reports it as failed under its own name
     --cargo-profile NAME  the Cargo profile the tests are built with, as nextest's option of that name takes it
     --profile NAME        nextest's profile, as nextest's option of that name takes it
@@ -54,11 +57,12 @@ How the time is counted. Every time is single-thread seconds, the processor time
 waited for. Three wrappers log what they run: the compiler wrapper (`RUSTC_WRAPPER`, which runs the workspace's own
 wrapper where it has one) logs each rustc; the linker wrapper, a program of the linker's name put first on the PATH,
 logs each link; and the Cargo wrapper, which nextest is given as `CARGO`, logs each run of Cargo. Each logs its
-program's processor time with everything that program waited for, and its own. The pieces: finding the tests (the
-tool's own time until the runs begin); Cargo's own work (every run of Cargo less its compiles, with Cargo's queries of
-rustc and the build scripts it ran); compiling (every rustc less its links); linking; nextest and the tests (nextest's
-own work, its listing of the tests and the tests); and the tool's own work after the finding. The wrappers' own time is
-said apart and left out, so the pieces add up to the total. A test that runs the linker is counted as a link.
+program's processor time with everything that program waited for, and its own. The pieces: finding the tests (the tool's
+own time until the runs begin); the preparing command (`--prepare`); Cargo's own work (every run of Cargo less its
+compiles, with Cargo's queries of rustc and the build scripts it ran); compiling (every rustc less its links); linking;
+nextest and the tests (nextest's own work, its listing of the tests and the tests); and the tool's own work after the
+finding. The wrappers' own time is said apart and left out, so the pieces add up to the total. A test that runs the
+linker is counted as a link.
 
 The wrappers change nothing Cargo compares to judge what it has built: Cargo compiles every crate again when the
 linker it gives rustc changes, but not when the compiler wrapper or the PATH does. So the tool runs in any build
@@ -80,6 +84,7 @@ import json
 import os
 import re
 import resource
+import shlex
 import shutil
 import subprocess
 import sys
@@ -665,10 +670,11 @@ def write_wrapper(path: Path, role: str) -> Path:
     return path
 
 
-def account(records: list, own: float, children: float, finding: float, queries: float) -> dict:
+def account(records: list, own: float, children: float, finding: float, queries: float, prepared: float = 0.0) -> dict:
     """The pieces of a request's time, from the wrappers' records; the tool's own processor time (`own`); that of
-    everything it waited for (`children`); its own until the runs began (`finding`); and that of the programs it asked
-    itself, such as rustc for the host (`queries`), which is the tool's own work."""
+    everything it waited for (`children`); its own until the runs began (`finding`); that of the programs it asked
+    itself, such as rustc for the host (`queries`), which is the tool's own work; and that of the command `--prepare`
+    names (`prepared`)."""
     by_role = {}
     for r in records:
         by_role.setdefault(r["role"], []).append(r)
@@ -679,11 +685,12 @@ def account(records: list, own: float, children: float, finding: float, queries:
     wrappers = sum(r["wrapper"] for r in records)
     pieces = {
         "finding": finding,
+        "preparing": prepared,
         "cargo": total("cargo", "child") - total("compile", "child") - total("compile", "wrapper")
         - total("query", "wrapper"),
         "compiling": total("compile", "child") - total("link", "child") - total("link", "wrapper"),
         "linking": total("link", "child"),
-        "tests": children - queries - total("cargo", "child") - total("cargo", "wrapper"),
+        "tests": children - queries - prepared - total("cargo", "child") - total("cargo", "wrapper"),
         "own": own - finding + queries,
     }
     return {
@@ -709,6 +716,7 @@ def time_table(result: dict, root: Path) -> str:
     runs = result["cargo_runs"]
     rows = [
         ("finding the tests", p["finding"]),
+        ("the preparing command", p["preparing"]),
         (f"Cargo's own work ({len(runs)} runs: {', '.join(runs)})", p["cargo"]),
         (f"compiling ({len(result['compiles'])} crates)", p["compiling"]),
         (f"linking ({result['links']} links)", p["linking"]),
@@ -945,7 +953,20 @@ def answer(options, root: Path, names: list, results: Path, logs: Path) -> int:
     results.mkdir(parents=True, exist_ok=True)
     session = None
     done = Answer(None, options, results, None, [])
-    if request.held:
+    prepared = 0.0
+    if request.held and options.prepare:
+        packages = sorted({program.package for program in request.wanted()})
+        command = shlex.split(options.prepare) + packages
+        print("$ " + " ".join(command), flush=True)
+        before = children_seconds()
+        code = subprocess.run(command, cwd=root, stdin=subprocess.DEVNULL).returncode
+        prepared = children_seconds() - before
+        if code != 0:
+            why = f"not built: `{options.prepare}` failed with {code} before it; the log says why"
+            print(f"The preparing command `{options.prepare}` failed with {code} before it; nothing is built.", flush=True)
+            done.unbuilt += [(program.binary_id(), why) for program in request.wanted()]
+            done.bad = True
+    if request.held and not done.unbuilt:
         session = Session(root, dict(os.environ), logs)
         profile = options.profile or "default"
         junit, tool_config = nextest_settings(root, profile, session.target, options.test_stop)
@@ -977,7 +998,7 @@ def answer(options, root: Path, names: list, results: Path, logs: Path) -> int:
     print()
     records = session.records() if session else []
     queries = session.queries if session else 0.0
-    print(time_table(account(records, own_seconds(), children_seconds(), finding, queries), root))
+    print(time_table(account(records, own_seconds(), children_seconds(), finding, queries, prepared), root))
     return 1 if done.bad else 0
 
 
@@ -997,6 +1018,7 @@ def main(argv=None) -> int:
     parser.add_argument("--tests", help="a file of names, one a line; - for the standard input")
     parser.add_argument("--results", help="the directory the JUnit files are written to")
     parser.add_argument("--others", help="the file the names that no Rust test has are written to")
+    parser.add_argument("--prepare", help="a command run before anything is built, given the packages built")
     parser.add_argument("--test-stop", type=int, help="the seconds after which a test is stopped")
     parser.add_argument("--cargo-profile", help="the Cargo profile the tests are built with")
     parser.add_argument("--profile", help="nextest's profile")
