@@ -48,14 +48,16 @@ uuid = { version = "1.26.1", features = ["v4", "v5"] }
 # dependencies are optimized fully, because unoptimized they run the tests many times slower (SQLite, built from
 # source, above all), and the owner's machine keeps them built. The workspace's own crates, rebuilt on every change,
 # are not optimized, none of them: most of their compile is LLVM's, and no test needs optimized code to finish in time
-# (docs/fast-checks.md, principles 6 and 10, with the numbers). The tests carry no debug information: a failing test
-# still prints the file and line of its panic, and its backtrace names the functions without their lines. With line
-# tables, linking every test program after a change of the lowest crate took 6.7 s of one core, and without them 3.7 s
-# (docs/fast-checks.md).
+# (docs/fast-checks.md, principles 6 and 10, with the numbers). The tests carry no debug information and no symbol
+# names: a failing test still prints its message and the file and line of its panic, which the program holds as data,
+# and CI asks for no backtrace. A backtrace asked for by hand from such a program names no function. With line tables,
+# linking every test program after a change of the lowest crate took 6.7 s of one core, and without them 3.7 s; without
+# symbol names the test programs of a whole build hold 397 MB where they held 630 MB (docs/fast-checks.md).
 [profile.ci]
 inherits = "test"
 opt-level = 0
 debug = false
+strip = "symbols"
 
 [profile.ci.package."*"]
 opt-level = 3
