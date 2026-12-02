@@ -12,7 +12,7 @@ use super::single::{W, wrote};
 use super::{compiled, engineer, engineer_source};
 
 /// A question about a choice of the plan's, which recommends its first option, the plan's own.
-fn choice(name: &str, waits: bool) -> Question {
+pub(super) fn choice(name: &str, waits: bool) -> Question {
     let way = |does: &str| Way {
         does: does.to_string(),
         follows: format!("what follows from {does}"),
@@ -29,7 +29,7 @@ fn choice(name: &str, waits: bool) -> Question {
 }
 
 /// The owner answers the latest version of the question with the option; gives what the engine gave to be done of it.
-fn answers(w: &mut W, name: &str, option: u64) -> Vec<Effect> {
+pub(super) fn answers(w: &mut W, name: &str, option: u64) -> Vec<Effect> {
     let version = {
         let questions = decide::questions::questions(&w.work.records);
         let asked = questions.get(name).expect("the question was asked");

@@ -3,7 +3,7 @@
 //! read one (`CellSpec::dealt_with`); an act of the engine's names none.
 
 use decide::run::Unmet;
-use decide::{BlockId, Decision, End, Outsider, Pauser, Room, RunId};
+use decide::{BlockId, Decision, End, Outsider, Pauser, Room, RunId, Waited};
 use engine::{Came, Effect, Event, Given, Handed, Question, Spent, Time, Work, handle_in};
 use flow::{Compiled, Kind};
 
@@ -244,6 +244,13 @@ impl W {
     /// in meaning, and names as dealt with everything its round was told ran it. Gives the reasons the return was sent
     /// back for, by their keys, or none where it was taken.
     fn hands_in_with(&mut self, cell: &str, blocks: &[(&str, Option<&str>)], unchanged: &[&str]) -> Vec<&'static str> {
+        (self.sent_back_for(cell, blocks, unchanged).iter())
+            .map(Unmet::key)
+            .collect()
+    }
+
+    /// As [`W::hands_in_with`], and gives the reasons the return was sent back for whole.
+    fn sent_back_for(&mut self, cell: &str, blocks: &[(&str, Option<&str>)], unchanged: &[&str]) -> Vec<Unmet> {
         let (run, under_way) = self.round();
         assert_eq!(under_way, cell, "the round under way is another cell's");
         let names = self.told(run, cell);
@@ -263,11 +270,61 @@ impl W {
                     run: again,
                     given: Given::SentBack(unmet),
                     ..
-                } if *again == run => Some(unmet.iter().map(Unmet::key).collect()),
+                } if *again == run => Some(unmet.clone()),
                 _ => None,
             })
             .unwrap_or_default()
     }
+}
+
+/// The work from its start to the research's first round.
+fn researching() -> W {
+    let mut w = W::started();
+    w.hands_in("S1", &[("place", None)], Vec::new());
+    w.hands_in("R0", &[("tree_entries", None)], Vec::new());
+    assert_eq!(w.round().1, "R1");
+    w
+}
+
+// A return of the research that lacks the choice its cell must write is sent back naming it; one that hands in nothing
+// and asks the owner a question it waits for is taken, and the work waits at the research for the answer.
+#[test]
+fn a_research_return_that_lacks_its_choice_is_sent_back_and_one_with_a_question_it_waits_for_is_taken() {
+    let mut w = researching();
+    assert_eq!(
+        w.sent_back_for("R1", &[("plan_agent", None)], &[]),
+        [Unmet::NotHandedIn {
+            block: "deep_needed".into()
+        }]
+    );
+    w.asks("R1", &[], vec![super::asking::choice("naming", true)]);
+    let answer = Waited::Answer {
+        question: "naming".to_string(),
+    };
+    assert_eq!(
+        w.decision(),
+        Decision::Wait {
+            at: "R1".into(),
+            on: vec![answer]
+        }
+    );
+}
+
+// A return of the research that says no deeper look is needed and hands in no plan would leave the work stuck, as
+// nothing would run the plan's reviews: it is sent back naming the blocks of the plan, any of which would let the work
+// go on. The return with the plan is taken.
+#[test]
+fn a_research_return_with_no_plan_that_would_leave_the_work_stuck_is_sent_back_naming_the_plan() {
+    let mut w = researching();
+    let plan = ["plan_owner", "plan_agent", "acceptance"];
+    assert_eq!(
+        w.sent_back_for("R1", &[("deep_needed", Some("no"))], &[]),
+        [Unmet::WouldStall {
+            blocks: plan.map(BlockId::from).to_vec()
+        }]
+    );
+    w.hands_in("R1", &[("deep_needed", Some("no")), ("plan_agent", None)], Vec::new());
+    assert_eq!(w.round().1, "R2");
 }
 
 // What an agent writes in a dialogue is never handed in as changing nothing in meaning: the implementation's doubt of

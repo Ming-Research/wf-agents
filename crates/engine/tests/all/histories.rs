@@ -1,8 +1,8 @@
 //! Simulated histories of whole works through `handle` only (design document `testing`, 4). A driver holds what the
 //! engine gave to be done and not yet done (rounds to end, calls to answer, rounds to stop, calls to withdraw) and at
 //! each step does one of those things, or a person or the outside acts; at any step the engine may stop, and the
-//! driver then forgets what it held and takes `pending` instead. The driver is `support`'s, which the histories of the
-//! engineer's flow share; what an agent returns and what a person does on the shapes is here.
+//! driver then forgets what it held and takes `pending` instead. The driver is `support`'s, which the other histories of
+//! this crate share; what an agent returns and what a person does on the shapes is here.
 //!
 //! What is checked after every step:
 //! - `pending` equals, as a set, what the driver holds (principle state-from-records; property a-stop-changes-nothing);
