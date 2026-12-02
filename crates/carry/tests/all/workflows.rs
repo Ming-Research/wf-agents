@@ -2323,8 +2323,9 @@ cd "$dir" && exec "$@"
     // into is linked to main's file (git's objects, the page's dependencies, what rustc and the linker make, which each put
     // a new file in the place of an old one); every other file is the work's own copy, so that what one work's build
     // writes into, cargo's records of it, the build scripts' outputs, rustc's lists of a crate's sources and the locks of
-    // its caches, is never another's. Main's directory is made as its job makes it, by the script: a clone of it once
-    // checked out the branch the script fetches into, and git then refused every fetch of the new work.
+    // its caches, is never another's; so is the metadata rustc keeps in its caches, which rustc links in the place of a
+    // crate's `.rmeta` and cargo then sets the time of. Main's directory is made as its job makes it, by the script: a
+    // clone of it once checked out the branch the script fetches into, and git then refused every fetch of the new work.
     #[test]
     fn a_new_work_starts_as_a_copy_of_mains_whole_build() {
         let machine = Machine::new();
@@ -2335,12 +2336,14 @@ cd "$dir" && exec "$@"
         let linked = [
             "client/node_modules/package/index.js",
             "target/ci/deps/libdependency-1.rlib",
+            "target/ci/deps/libdependency-1.rmeta",
             "target/ci/deps/all-2",
             "target/ci/incremental/all-3/s-4/query-cache.bin",
         ];
         let copied = [
             "target/ci/deps/libdependency-1.d",
             "target/ci/incremental/all-3/s-4.lock",
+            "target/ci/incremental/all-3/s-4/metadata.rmeta",
             "target/ci/.fingerprint/dependency-1/invoked.timestamp",
             "target/ci/build/dependency-5/output",
             "target/ci/wf-agents",
@@ -2406,8 +2409,9 @@ cd "$dir" && exec "$@"
     }
 
     // A file a copy links from main's directory, which every work's directory shares, may only be replaced by a new one. One
-    // written into where it stands after main's build of it, which has changed every build that links it, stops the next
-    // copy and main's own next build, each saying the file and what to do; one put in its place by a new file does not.
+    // written into where it stands, or given a new time, after main's build of it, which has changed every build that
+    // links it, stops the next copy and main's own next build, each saying the file and what to do, however many files
+    // there are; one put in its place by a new file does not.
     #[test]
     fn a_shared_file_written_into_after_mains_build_stops_the_next_copy_and_mains_build() {
         let machine = Machine::new();
@@ -2415,8 +2419,10 @@ cd "$dir" && exec "$@"
         machine.run("main", &["take", "main", "test", &commit]);
         let main = machine.builds().join("main/test");
         let shared = "target/ci/deps/libdependency-1.rlib";
+        let timed = "target/ci/deps/libdependency-1.rmeta";
         create_dir_all(main.join("target/ci/deps")).unwrap();
         write(main.join(shared), "main's").unwrap();
+        write(main.join(timed), "main's").unwrap();
         machine.run("main", &["release", "test"]);
         machine.run("first", &["take", "205", "test", &commit]);
         let work = machine.taken("first");
@@ -2426,16 +2432,23 @@ cd "$dir" && exec "$@"
         assert_eq!(read(&main.join(shared)), "main's");
         machine.run("second", &["take", "206", "test", &commit]);
         machine.run("second", &["release", "test"]);
-        // A write into a file of main's where it stands, as by a link a work's tool wrote into.
+        // A write into a file of main's where it stands, as by a link a work's tool wrote into, and a new time of another,
+        // as cargo gives a crate's metadata after a check.
         File::options()
             .append(true)
             .open(main.join(shared))
             .unwrap()
             .set_len(0)
             .unwrap();
+        File::options()
+            .write(true)
+            .open(main.join(timed))
+            .unwrap()
+            .set_modified(SystemTime::now())
+            .unwrap();
         let (ok, said) = machine.said("third", &["take", "207", "test", &commit]);
         assert!(
-            !ok && said.contains("::error::Files of") && said.contains(shared),
+            !ok && said.contains("::error::Files of") && said.contains(shared) && said.contains(timed),
             "{said}"
         );
         assert!(
@@ -2444,6 +2457,16 @@ cd "$dir" && exec "$@"
         );
         let (ok, said) = machine.said("main", &["take", "main", "test", &commit]);
         assert!(!ok && said.contains(shared), "main's build went on: {said}");
+        // Main's job gives its directory back, as it does when a step failed, so that the next copy does not wait for it.
+        machine.run("main", &["release", "test"]);
+        // So many that their list is longer than a pipe holds, and the job still says why it stops: a list cut short
+        // where it is made would stop the program that makes it, and the job with it, with no word of why.
+        for n in 0..2000 {
+            let file = format!("target/ci/deps/written-after-main-s-build-{n:04}");
+            write(main.join(file), "").unwrap();
+        }
+        let (ok, said) = machine.said("fourth", &["take", "208", "test", &commit]);
+        assert!(!ok && said.contains("::error::Files of"), "{said}");
     }
 
     // A lint job is given, as LINT_BASE, the newest commit of main's its checkout builds on: the merge base of the commit

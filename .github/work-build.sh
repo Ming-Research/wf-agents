@@ -64,7 +64,10 @@ fetch() {
 # crate's sources rustc writes beside it (`*.d`), the locks of rustc's caches, and the checkout itself. So is what rustc
 # keeps in its caches for the optimised crates' ThinLTO (`*.bc`, `thin-lto-past-keys.bin`), which it writes where it
 # stands: shared, main's next build wrote into a work's, and the work's test programs no longer linked (undefined
-# symbols). A kind written so that is missing here stops the next copy (written_into).
+# symbols). So is the metadata of a crate that rustc keeps in its cache (`metadata.rmeta`): where the crate's metadata
+# did not change, rustc puts a link to that file in the place of the crate's `.rmeta`, and after a check, as clippy's,
+# cargo sets the time of the `.rmeta`; linked, the file is main's, and a work's lint sets the time of main's. A kind
+# written so that is missing here stops the next copy (written_into).
 copy_build() {
     local from=$1 to=$2 profile
     rsync -a --exclude=/.git/objects --exclude=/client/node_modules --exclude='/target/*/deps' \
@@ -79,7 +82,7 @@ copy_build() {
             cp -al "$from/$profile/$made" "$to/$profile/"
             # A linked file has the times of the one it stands for, so rsync is told to copy whatever the times say.
             rsync -a --ignore-times --include='*/' --include='*.d' --include='*.lock' --include='*.bc' \
-                --include='thin-lto-past-keys.bin' --exclude='*' \
+                --include='thin-lto-past-keys.bin' --include='metadata.rmeta' --exclude='*' \
                 "$from/$profile/$made/" "$to/$profile/$made/"
         done
     done
@@ -88,10 +91,12 @@ copy_build() {
 # Stops the job, naming them, where files of main's directory DIR that a copy links were written into after main's own
 # build of them ended (DIR.built, touched as main's job gives the directory back). A linked file is shared by main's
 # build and every work's, so a tool must only ever put a new file in its place, which leaves the old one's time as it
-# was; one that wrote into it where it stands has changed every one of those builds. Making the linked files read-only
-# would stop such a write at once, but rustc refuses to build an output (a library, a test program, an object file it
-# keeps) that cannot be written, though it puts a new file in its place. git's objects are left out: git never writes
-# into one, whose name is its content's hash, but sets its time anew when it is fetched again.
+# was; one that wrote into it where it stands, or set its time, has changed every one of those builds, as cargo takes a
+# file newer than its build for changed. Making the linked files read-only would stop such a write at once, but rustc
+# refuses to build an output (a library, a test program, an object file it keeps) that cannot be written, though it
+# puts a new file in its place. git's objects are left out: git never writes into one, whose name is its content's
+# hash, but sets its time anew when it is fetched again. The list is cut by sed, which reads it whole: head would end
+# before find, which would then be stopped, and the job with it, with no word of why.
 written_into() {
     local dir=$1 profile linked=() found
     [ -f "$dir.built" ] || return 0
@@ -100,9 +105,10 @@ written_into() {
     done
     [ ${#linked[@]} -gt 0 ] || return 0
     found=$(find "${linked[@]}" -type f ! -name '*.d' ! -name '*.lock' ! -name '*.bc' ! -name thin-lto-past-keys.bin \
-        -newer "$dir.built" | head -5)
+        ! -name metadata.rmeta -newer "$dir.built" | sed -n 1,5p)
     [ -n "$found" ] || return 0
-    echo "::error::Files of $dir, which every work's directory links, were written into after its build:" \
+    echo "::error::Files of $dir, which every work's directory links, were written into or given a new time after" \
+        "its build:" \
         "$(echo "$found" | paste -sd ' ')." \
         "Every build that links them has changed: remove $dir, and its job builds it again."
     return 1
