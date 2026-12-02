@@ -31,13 +31,14 @@ Measured on the machine, with cargo and rustc 1.99.1.
 |---|---|---|
 | Is a crate of this project, built at one path and copied with its sources and times to another, right there? | No. cargo says `Fresh`, and the test's `CARGO_MANIFEST_DIR` is the first path: it reads the files of the other checkout. | measured, run 46580137647, on a package of one file |
 | Is rustc's incremental cache of use at another path? | No: `completely ignoring cache because of differing commandline arguments`, the arguments being the same and the directory another. | measured, run 46580137647, `-Zincremental-info` |
-| Can a work see its directory at a path that is the same for every work? | Not by `unshare`: the machine refuses it a user namespace (`unshare: write failed /proc/self/uid_map`). Bubblewrap (`bwrap --bind`) does make one there, which the machine's AppArmor allows it, but it was tried only under another account than the runners'. | measured, run 46577933816; bubblewrap seen by hand |
+| Can a work see its directory at a path that is the same for every work? | Not by `unshare`: the machine refuses it a user namespace (`unshare: write failed /proc/self/uid_map`). Bubblewrap (`bwrap --bind`) does make one, which the machine's AppArmor allows it; the last section uses it. | measured, run 46577933816; bubblewrap measured by hand, as the last section says |
 | What of a target is the crates of other projects? | 0.6 GiB of 46.5 GiB of one runner's target of the tests, 0.3 of 4.8 of its lint's (`cargo clean --workspace --dry-run`). Of a target built from nothing: 426 MB of 6.4 GB, and 184 MB of 1 GB. | measured, runs 46580137647 and 46580588890 |
 | How long does copying those and `node_modules` (464 MB, 24,000 files) take? | Copied: 1 s for the lint, and 49, 123 and, waiting for main's build included, 427 s for the tests, while the disk was taking all it can. Linked: 1 s. | measured, runs 46581225030, 46581197175, 46580584917 and 46582069587 |
 | How long does `npm ci` take? | 4 s and 39 s, of two at once. | measured, run 46580588890 |
 
-So a new work's directory holds links to main's build of the crates of other projects and to its `node_modules`, and
-every crate of this project is compiled once in it.
+So a new work's directory held links to main's build of the crates of other projects and to its `node_modules`, and
+every crate of this project was compiled once in it. The last section replaces that with a copy of main's whole build,
+seen at one path in a box.
 
 Whether a link is written into was tried (measured, run 46583164117): cargo's records of five of those crates were
 removed in a work's directory, so that cargo compiled them again there. The compiler put a new file in the place of each
@@ -72,3 +73,34 @@ average was 40 to 82, the share of the last minute in which something waited for
 (`/proc/pressure/cpu`), and 5 to 8 jobs ran. A build of the tests from nothing writes 6 GB. A work's directory for the
 tests is 6.3 GB after its first run and 8.0 GB after two changes (of which the incremental cache is 2.9 and 4.6 GB), and
 for the lint 1 GB. Removing three of them, 25 GB, took 161 s (run 46583895863).
+
+## A new work's directory as a copy of main's whole build, in a box
+
+Measured by hand on 2026-12-01 on the same machine: each step's script of the workflows, run as a runner runs it, under
+another account than the runners' (`bwrap` works under it; under the runners' it is not tried), with a local repository
+in place of GitHub, on 22 of the 32 threads, the load average 10 to 28. Every step that builds or tests ran in the box
+of `.github/work-build.sh`, where every work's directory stands at the same path. Times are processor seconds of the step
+and all it ran (single-thread seconds); a request's are those `docs/fast_rust_tests.py` gives.
+
+| What | Result |
+|---|---|
+| Main's directory for the tests, built from nothing (every test program, as the check before a merge builds them) | 540 s; 63 s of the clock. 3.0 GB of `target`: 1.1 GB the built crates, 2.0 GB rustc's incremental caches |
+| Main's directory for the lint, built from nothing | 124 s |
+| Main's directory brought up to date after a real merge (W614, 49 files, `decide` among them) | the tests 321 s, 44 s of the clock; the lint 50 s |
+| The same after one line changed in `decide`, the lowest crate | 27.6 s, 23 s of the clock |
+| The same after a merge that changed one test file of `carry` | 2.2 s |
+| A new work's directory made from main's | 0 to 2 s; its own files 157 to 165 MB for the tests and 215 MB for the lint, against main's 5.4 GB, the rest linked |
+| A new work's first request, nothing changed, six tests in `carry::all` and `decide::all` | nothing compiled; 0.71 s in all. Before the box, the same request compiled 19 crates: 142.5 s |
+| The same work's next request, one line of a test file of `carry` changed | `carry`'s test program compiled; 1.65 s |
+| The next, one line of `decide`'s library changed | 16 crates compiled again; 6.8 s |
+| A new work's first request whose commit changed one line of a test file of `carry` | that test program alone compiled; 1.45 s |
+| The check before a merge, every test of the workspace, in a work's box after its fast requests | nothing compiled; 3,924 tests passed in 86 s of the clock |
+
+Which files a copy links and which it copies (`copy_build` in the script): what a build writes into where it stands is
+copied, that is rustc's list of a crate's sources (`*.d`), cargo's records (`.fingerprint`), the build scripts' outputs
+(`build`), the locks of rustc's caches and the checkout; the libraries, programs and incremental caches rustc and the
+linker make are linked, as is `node_modules`. That rustc and the linker put a new file in the place of those rather than
+write into them was not read from their sources; the check below is what holds it. Every file of main's directory for the tests (42,696, `.git` and `node_modules` with them) had the same SHA-256 before a work
+made from it ran the three requests above, the last of which compiled 16 crates again, and after; and every file of that
+work's directory was the same before and after main's directory was brought up to date with a change of `decide`.
+

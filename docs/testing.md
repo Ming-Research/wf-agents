@@ -16,8 +16,9 @@ of each part.
    How long each test and job of a merged check took is kept with its work, and a test's time and the CI's growth are
    judged by that history, not by a number set by hand.
 
-   The Rust tests are compiled and run on the owner's machine, in a checkout and a build it keeps for the work
-   (`.github/work-build.sh`, decision a-work-has-a-checkout-and-a-build-of-its-own). The script has tests of its own in
+   The Rust tests are compiled and run on the owner's machine, in a checkout and a build it keeps for the work, begun as
+   a copy of main's whole build and seen at one path in a box (`.github/work-build.sh`, decision
+   a-work-has-a-checkout-and-a-build-of-its-own). The script has tests of its own in
    `crates/carry/tests/all/workflows.rs`, with those of the workflows. A fast run builds only the test programs that hold
    the tests named, by `docs/fast_rust_tests.py` (`docs/fast-checks.md`).
 

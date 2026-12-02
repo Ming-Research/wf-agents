@@ -3,18 +3,17 @@ name: work-builds
 # Keeps on the owner's machine what a new work's checkout and build start from, and removes those of no more use
 # (.github/work-build.sh says what they are; the jobs of fast.yml and ci.yml that compile the Rust use them).
 #
-# A new work starts from main's: its commits, the page's dependencies, and cargo's build of the crates of other
-# projects. cargo's build of this project's crates is not kept there. A compiled test holds the path it was built at
-# (`CARGO_MANIFEST_DIR`) and reads the files there, and cargo takes it for fresh in a copy at any other path; and what
-# rustc keeps to build a crate again is good only at the path it was made at. So a new work compiles each of them once,
-# as its first request needs it (research/build-per-work-measured.md). The crates of other projects are the same
-# whichever of this project's crates a request builds (the crate `third-party` names their features once), so what main
-# built of them serves every request.
+# A new work starts as a copy of main's: its checkout, the page's dependencies and build, and cargo's whole build, every
+# test program of the workspace as the check before a merge builds them, and the lint's. Every step of a job that takes
+# a directory sees it at the same path (the box of .github/work-build.sh), so the copy is good as it is, and a work's
+# first request compiles only what the work changed. The crates of other projects are the same whichever of this
+# project's crates a request builds (the crate `third-party` names their features once), so what main built of them
+# serves every request.
 #
-# It runs on each push to main: it moves main's checkout to the commit pushed, makes main's build again where what the
-# crates of other projects are built from has changed, and removes the builds of the works that have merged and those
-# no job has taken for a day. It runs once a day too, for when nothing is pushed, and never for a pull request: the
-# repository is public, and the machine is the owner's.
+# It runs on each push to main: it moves main's checkout to the commit pushed and brings main's build up to date with
+# it, then removes the builds of the works that have merged and those no job has taken for a day. It runs once a day
+# too, for when nothing is pushed, and never for a pull request: the repository is public, and the machine is the
+# owner's.
 
 on:
   push:
@@ -43,6 +42,11 @@ jobs:
     env:
       CARGO_TERM_COLOR: always
       CARGO_INCREMENTAL: 1
+    # Every step that runs a script runs it in the box of main's directory, but for the two that take the directory and
+    # give it back, which make the box and come after it.
+    defaults:
+      run:
+        shell: bash ${{ github.workspace }}/workflow/.github/work-build.sh box {0}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -50,23 +54,13 @@ jobs:
           sparse-checkout: .github
           persist-credentials: false
       - name: Take main's checkout
+        shell: bash
         env:
           ROLE: ${{ matrix.role }}
           GH_TOKEN: ${{ github.token }}
         run: bash workflow/.github/work-build.sh take main "$ROLE" "$GITHUB_SHA"
       - run: echo "$HOME/.cargo/bin:/opt/node/bin" >> "$GITHUB_PATH"
-      # Where this is not all that the build depends on, a new work builds the rest itself.
-      - name: Say whether the build is to be made again
-        id: build
-        working-directory: ${{ env.CHECKOUT }}
-        run: |
-          built=$(cat "$CHECKOUT.built" 2>/dev/null || true)
-          again=true
-          if [ -n "$built" ] && git diff --quiet "$built" HEAD -- Cargo.lock Cargo.toml 'crates/*/Cargo.toml' \
-            rust-toolchain.toml .cargo client/package-lock.json; then again=false; fi
-          echo "again=$again" | tee -a "$GITHUB_OUTPUT"
       - name: Build the page
-        if: ${{ steps.build.outputs.again == 'true' }}
         working-directory: ${{ env.CHECKOUT }}/client
         run: |
           tree=$(git rev-parse HEAD:client)
@@ -89,23 +83,21 @@ jobs:
             tmp=$(mktemp -d "$HOME/page-builds/.new.XXXXXX") && cp -a dist/. "$tmp" && chmod 755 "$tmp" && { mv -T "$tmp" "$kept" 2>/dev/null || rm -rf "$tmp"; }
             find "$HOME/page-builds" -mindepth 1 -maxdepth 1 -mtime +3 -exec rm -rf {} +
           fi
+      # What changed since the last build is built again, incrementally, as a work's job builds it.
       - name: Build
-        if: ${{ steps.build.outputs.again == 'true' }}
         working-directory: ${{ env.CHECKOUT }}
         env:
           ROLE: ${{ matrix.role }}
         run: |
           if [ "$ROLE" = test ]; then
             cargo nextest run --workspace --locked --cargo-profile ci --profile ci --no-run
-            cargo clean --workspace --profile ci
           else
             cargo clippy --workspace --all-targets --locked -- -D warnings
-            cargo clean --workspace
           fi
-          git rev-parse HEAD > "$CHECKOUT.built"
           du -sh target client/node_modules .git
       - name: Give main's checkout back
         if: ${{ always() }}
+        shell: bash
         env:
           ROLE: ${{ matrix.role }}
         run: bash workflow/.github/work-build.sh release "$ROLE"
