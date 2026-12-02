@@ -183,6 +183,32 @@ fn what_cannot_have_happened_to_a_work_is_refused_and_leaves_the_driver_and_the_
     assert_eq!(h.round(w).0, again);
 }
 
+// A refusal that leaves the work as it was reads nothing of the store (the document of `step` in the crate's root): with
+// the store failing at every call, what cannot have happened is refused all the same, the driver does not stop, and the
+// round under way goes on once the store works again. Fails where a refusal reads the work back from the store, whose
+// failure then stops the driver, which the harness's refusal finds as a fault where there was none.
+#[test]
+fn a_refusal_that_leaves_the_work_as_it_was_reads_nothing_of_the_store() {
+    let (mut h, w) = started();
+    let (write, ..) = h.round(w);
+    h.arm(Plan::Fail {
+        op: None,
+        n: 1,
+        on: true,
+    });
+    let returned = Event::Returned {
+        run: RunId(99),
+        came: Came::asks(vec![]),
+        spent: Spent::NOTHING,
+    };
+    let got = h.refused(|d, now| d.happened(now, w, returned).map(drop));
+    assert_eq!(refusal(got), engine::Refused::NoRoundUnderWay(RunId(99)));
+    assert_eq!(h.ops(), Vec::<Op>::new(), "the refusal called the store");
+    h.arm(Plan::Never);
+    assert_eq!(h.round(w).0, write);
+    h.hands_in(w, &[("text", None)]);
+}
+
 #[test]
 fn what_happened_to_a_work_that_is_not_there_is_refused_and_changes_nothing() {
     let (mut h, _) = started();
@@ -295,4 +321,32 @@ fn a_cancel_stops_the_round_under_way_and_nothing_of_the_work_goes_on() {
     assert_eq!(h.on(w, Event::Returned { run, came, spent }), release);
     assert_eq!(h.on(w, wrote("request", Outsider::Person, None)), vec![]);
     assert_eq!(h.d().pending(), release);
+}
+
+// A return that would leave the work stalled is sent back (the engine's loop), and where the work is paused the round
+// that takes it back is held by the pause: the work goes on at its cell, what holds it back is the pause, as the loop
+// itself would hold that round, and once let on the round is given, saying what the return left out. Fails where what
+// holds a work back is read without the loop's check of a stalled work: the work then goes on with nothing holding it
+// and no round given.
+#[test]
+fn a_round_sent_back_for_leaving_the_work_stalled_is_held_by_the_pause() {
+    let mut h = H::new();
+    let (_, w) = h.add_let_on(new_item("a", &[], "plain"));
+    let (write, ..) = h.round(w);
+    let paused = Event::Paused {
+        by: Pauser::Owner,
+        why: None,
+        waits_for: Vec::new(),
+        batch: None,
+    };
+    assert_eq!(h.on(w, paused), vec![]);
+    // The writer hands in no text: the merge would never run.
+    assert_eq!(h.returns(w, hands_in(&[])), vec![]);
+    assert!(matches!(h.decision(w), Decision::GoOn { .. }), "{:?}", h.decision(w));
+    assert_eq!(h.d().held(w), Some(decide::Holder::Pause));
+    let todos = h.let_on(w);
+    let stalls = Given::SentBack(vec![Unmet::WouldStall {
+        blocks: vec!["text".into()],
+    }]);
+    assert_eq!(todos, vec![round_todo(w, write, "write", 2, stalls)]);
 }

@@ -7,9 +7,7 @@
 //!   depends on, of an item that depends on it, and of a cancelled one only where every item that depends on it is
 //!   cancelled, and none of any other item;
 //! - no call leaves a main dependency going round that did not before, by walking what each item depends on apart from
-//!   the store's own working out; and a change refused for one names only main dependencies that the change would have
-//!   left going round, by the same walk; a change refused for asking for a main dependency it does not leave names only
-//!   those whose item the change leaves cancelled beside another that is not, or no longer depending on the item;
+//!   the store's own working out;
 //! - what the driver gives to be done, that store already says is to be done;
 //! - no round and no call is given twice, and nothing answered is given again;
 //! - what was given and not yet answered is exactly what the driver says is pending;
@@ -821,9 +819,6 @@ pub struct H {
     pub let_on: BTreeSet<WorkNumber>,
     /// Whether every call is followed by the checks; a long run of histories checks only where it says.
     pub checking: bool,
-    /// Whether the checks read what needs the planner, so that one thing happens between two reads of it; a test that
-    /// has several happen between them reads it itself ([`H::attention_is_as_afresh`]).
-    pub reads_attention: bool,
     /// The works a test made faulty behind the driver's back, whose decisions are not checked.
     pub faulty: BTreeSet<WorkNumber>,
     /// The flows the driver is opened with, each time.
@@ -840,12 +835,6 @@ pub struct H {
     /// The main dependencies that go round, by the item depended on and its main dependent, as the last check found
     /// them: no call of the driver adds one ([`going_round`]).
     pub going_round: std::cell::RefCell<BTreeSet<(ItemNumber, ItemNumber)>>,
-    /// How many changes the driver refused for a main dependency that would go round, each checked by
-    /// [`H::held_to_a_refusal_for_detours`].
-    pub detours_refused: usize,
-    /// How many changes the driver refused for asking for a main dependency it does not leave, each checked by
-    /// [`H::held_to_a_refusal_for_a_main_not_left`].
-    pub not_main_refused: usize,
 }
 
 /// Each main dependency that goes round, by the item depended on and its main dependent: the main dependent is of the
@@ -930,7 +919,6 @@ impl H {
             undone: BTreeSet::new(),
             let_on: BTreeSet::new(),
             checking: true,
-            reads_attention: true,
             faulty: BTreeSet::new(),
             flows,
             slots,
@@ -938,8 +926,6 @@ impl H {
             policy,
             tests_tool: None,
             going_round: std::cell::RefCell::new(BTreeSet::new()),
-            detours_refused: 0,
-            not_main_refused: 0,
         }
     }
 
@@ -1065,202 +1051,6 @@ impl H {
                 Outcome::Stopped { kept }
             }
             Err(other) => panic!("what happened was refused: {other:?}"),
-        }
-    }
-
-    /// Whoever plans the work changes an item at this time, which the driver takes, or refuses leaving everything as it
-    /// was, unless its store stops it; a refusal gives nothing to be done.
-    pub fn try_change(&mut self, now: Time, asked: Vec<(ItemNumber, Asked)>) -> Outcome<Vec<Todo>> {
-        let before = self.state();
-        let items = self.reader.items().expect("the items are read");
-        let works: Vec<Work> = self
-            .reader
-            .works()
-            .expect("the works are read")
-            .iter()
-            .map(|head| self.reader.load(head.number).expect("the work loads"))
-            .collect();
-        let wanted = asked.clone();
-        match self.dm().change(now, Some("the planner says why"), asked) {
-            Ok((changed, todos, _)) => {
-                self.held_to_the_main_dependencies_asked(&wanted, &changed);
-                self.given(&todos);
-                if self.checking {
-                    self.check();
-                }
-                Outcome::Done(todos)
-            }
-            Err(Failed::Stopped { fault, kept }) => {
-                self.stopped(&fault);
-                // What is kept of changes asked together is their items' records and their works' cancels and reopens,
-                // all at once: kept means either is, and not kept that neither is.
-                let after = self.reader.items().expect("the items are read");
-                let works_after: Vec<Work> = (self.reader.works().expect("the works are read").iter())
-                    .map(|head| self.reader.load(head.number).expect("the work loads"))
-                    .collect();
-                let ends = |works: &[Work]| -> Vec<(usize, usize, usize)> {
-                    works
-                        .iter()
-                        .map(|w| {
-                            (
-                                w.records.cancels.len(),
-                                w.records.reopens.len(),
-                                w.records.outside_merges.len(),
-                            )
-                        })
-                        .collect()
-                };
-                let changed = after != items || ends(&works_after) != ends(&works);
-                assert_eq!(
-                    kept, changed,
-                    "the driver said kept: {kept} of a change, and the store says otherwise"
-                );
-                Outcome::Stopped { kept }
-            }
-            Err(Failed::Detour(found)) => {
-                assert_eq!(self.state(), before, "a refused change changed the driver or the store");
-                self.held_to_a_refusal_for_detours(&items, &wanted, &found);
-                self.detours_refused += 1;
-                Outcome::Done(Vec::new())
-            }
-            Err(Failed::NotMain(found)) => {
-                assert_eq!(self.state(), before, "a refused change changed the driver or the store");
-                self.held_to_a_refusal_for_a_main_not_left(&items, &wanted, &found);
-                self.not_main_refused += 1;
-                Outcome::Done(Vec::new())
-            }
-            Err(Failed::NotChanged { .. } | Failed::NoSuchItem(_)) => {
-                assert_eq!(self.state(), before, "a refused change changed the driver or the store");
-                Outcome::Done(Vec::new())
-            }
-            Err(other) => panic!("the change was refused for no reason a change has: {other:?}"),
-        }
-    }
-
-    /// Holds a refusal for main dependencies that would go round to what the act would have left, worked out here from
-    /// the items as they stood and what was asked, by walking what each item depends on, apart from the driver's own
-    /// working out: each one it names is the main dependency of its item as it stood or as the act sets it, goes round
-    /// by that walk, did not go round before, and goes round through an item that depends on the item too.
-    fn held_to_a_refusal_for_detours(&self, items: &[Item], asked: &[(ItemNumber, Asked)], found: &[driver::Detour]) {
-        assert!(
-            !found.is_empty(),
-            "a refusal for main dependencies going round names none"
-        );
-        let mut after = items.to_vec();
-        let mut mains = self.d().mains().clone();
-        for (number, change) in asked {
-            let item = after
-                .iter_mut()
-                .find(|item| item.number == *number)
-                .expect("the item is there");
-            match change {
-                Asked::Item(ItemChange::DependsOn(on)) => item.depends_on.push(*on),
-                Asked::Item(ItemChange::NoLongerDependsOn(on)) => item.depends_on.retain(|has| has != on),
-                Asked::Item(ItemChange::Main(on)) => {
-                    mains.insert(*on, *number);
-                }
-                _ => {}
-            }
-        }
-        let round = going_round(&after, &mains);
-        let known = self.going_round.borrow();
-        for detour in found {
-            let at = (detour.of, detour.main);
-            assert!(
-                round.contains(&at),
-                "the act was refused for a main dependency that would not go round: {detour:?} of {asked:?}"
-            );
-            assert!(
-                !known.contains(&at),
-                "the act was refused for a main dependency that went round before it: {detour:?} of {asked:?}"
-            );
-            assert!(
-                after
-                    .iter()
-                    .any(|item| item.number == detour.through && item.depends_on.contains(&detour.of)),
-                "the act was refused naming an item that does not depend on the item: {detour:?} of {asked:?}"
-            );
-        }
-    }
-
-    /// Holds that each main dependency a change that was made asked for, the last asked of an item, is the one the
-    /// driver shows once the changes were made: a change reported as made is one the driver then shows.
-    fn held_to_the_main_dependencies_asked(&self, asked: &[(ItemNumber, Asked)], changed: &[bool]) {
-        let mut last: BTreeMap<ItemNumber, ItemNumber> = BTreeMap::new();
-        for ((item, change), made) in asked.iter().zip(changed) {
-            if let (Asked::Item(ItemChange::Main(of)), true) = (change, made) {
-                last.insert(*of, *item);
-            }
-        }
-        for (of, by) in last {
-            assert_eq!(
-                self.d().main_dependent(of),
-                Some(by),
-                "a main dependency asked for and reported as made is not the one the driver shows: {asked:?}"
-            );
-        }
-    }
-
-    /// Holds a refusal for main dependencies asked for and not left to what the act would have left, worked out here
-    /// from the items as they stood and what was asked: each one it names was asked for by a change of the act, and, as
-    /// the act leaves the items, its item no longer depends on the item it was to be the main dependency of, or is
-    /// cancelled beside another that depends on that item and is not; and the one it says stands instead depends on it.
-    fn held_to_a_refusal_for_a_main_not_left(
-        &self,
-        items: &[Item],
-        asked: &[(ItemNumber, Asked)],
-        found: &[driver::NotMain],
-    ) {
-        assert!(!found.is_empty(), "a refusal for a main dependency not left names none");
-        let mut after = items.to_vec();
-        let mut cancelled: BTreeSet<ItemNumber> = (self.d().works())
-            .filter(|kept| self.decision(kept.head.number) == Decision::Ended(End::Cancelled))
-            .map(|kept| kept.head.item)
-            .collect();
-        for (number, change) in asked {
-            let item = after
-                .iter_mut()
-                .find(|item| item.number == *number)
-                .expect("the item is there");
-            match change {
-                Asked::Item(ItemChange::DependsOn(on)) => item.depends_on.push(*on),
-                Asked::Item(ItemChange::NoLongerDependsOn(on)) => item.depends_on.retain(|has| has != on),
-                Asked::Cancel => {
-                    cancelled.insert(*number);
-                }
-                Asked::Reopen => {
-                    cancelled.remove(number);
-                }
-                _ => {}
-            }
-        }
-        for not in found {
-            assert!(
-                asked
-                    .iter()
-                    .any(|(number, change)| *number == not.asked && *change == Asked::Item(ItemChange::Main(not.of))),
-                "the act was refused for a main dependency it did not ask for: {not:?} of {asked:?}"
-            );
-            let depend_on = |of: ItemNumber| -> Vec<ItemNumber> {
-                (after.iter())
-                    .filter(|item| item.depends_on.contains(&of))
-                    .map(|item| item.number)
-                    .collect()
-            };
-            let beside: Vec<ItemNumber> = depend_on(not.of)
-                .into_iter()
-                .filter(|item| *item != not.asked)
-                .collect();
-            let depends = depend_on(not.of).contains(&not.asked);
-            assert!(
-                !depends || (cancelled.contains(&not.asked) && beside.iter().any(|item| !cancelled.contains(item))),
-                "the act was refused for a main dependency that it would leave: {not:?} of {asked:?}"
-            );
-            assert!(
-                not.instead.is_some() == !beside.is_empty()
-                    && not.instead.is_none_or(|instead| beside.contains(&instead)),
-                "the act was refused naming another main dependent than one that depends on the item: {not:?} of {asked:?}"
-            );
         }
     }
 
@@ -1948,9 +1738,7 @@ impl H {
                 }
             }
         }
-        if self.reads_attention {
-            self.attention_is_as_afresh();
-        }
+        self.attention_is_as_afresh();
         // A ping is of the time and is kept as nothing to be done: what is pending is the rest.
         let outstanding: Vec<Todo> = (self.outstanding.iter())
             .filter(|t| !matches!(t.effect, Effect::Ping { .. }))
@@ -2160,25 +1948,6 @@ impl H {
             self.check();
         }
         todos
-    }
-
-    /// The driver is told the time it asks to be told next, where it asks for one, each check it asks for finding the
-    /// outside well and each look reaching what it looks at; gives what is to be done.
-    pub fn wake_up(&mut self) -> Option<Vec<Todo>> {
-        let wake = self.d().wake()?;
-        if let Some(account) = &wake.candidate {
-            return Some(self.tick_candidate(wake.at, account, Found::Well));
-        }
-        let under = self.d().accounts().in_use().map(str::to_string);
-        Some(self.ticked(
-            wake.at,
-            wake.check.then_some(Check {
-                under,
-                began: wake.at,
-                found: Found::Well,
-            }),
-            wake.look_at_host.then_some(true),
-        ))
     }
 
     /// The driver is told the time, which the harness's clock takes on to, and what a check of the outside of the
@@ -2414,10 +2183,6 @@ impl H {
 pub enum Act {
     Add(NewItem),
     On(WorkNumber, Event),
-    /// Whoever plans the work changes items together, which the driver may refuse.
-    Change(Vec<(ItemNumber, Asked)>),
-    /// The owner presses Pause all (`true`) or Start all (`false`).
-    All(bool),
 }
 
 /// What the stops of a history came to.
@@ -2452,18 +2217,6 @@ pub fn perform(h: &mut H, now: Time, act: &Act, stops: &mut Stops) -> Option<Vec
                 Outcome::Done(todos) => (None, Some(todos)),
                 Outcome::Stopped { kept } => (Some(kept), None),
             },
-            Act::Change(asked) => match h.try_change(now, asked.clone()) {
-                Outcome::Done(todos) => (None, Some(todos)),
-                Outcome::Stopped { kept } => (Some(kept), None),
-            },
-            Act::All(paused) => match if *paused {
-                h.try_pause_all(now)
-            } else {
-                h.try_start_all(now)
-            } {
-                Outcome::Done(todos) => (None, Some(todos)),
-                Outcome::Stopped { kept } => (Some(kept), None),
-            },
         };
         let dead = h.dead();
         if dead {
@@ -2492,9 +2245,7 @@ pub fn perform(h: &mut H, now: Time, act: &Act, stops: &mut Stops) -> Option<Vec
                 }
                 h.restart();
                 h.check();
-                // A press of Pause all or Start all that was kept in part is pressed again, as the owner does on seeing
-                // some works go on that they paused: the driver paused the rest as it opened and the owner let them on.
-                if kept && !matches!(act, Act::All(_)) {
+                if kept {
                     return None;
                 }
             }

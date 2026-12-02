@@ -8,7 +8,7 @@
 
 use driver::changes::Refused;
 use driver::{Asked, MERGED, NotMade, Unchangeable, WAITING};
-use store::{Change, ItemChange};
+use store::{Change, ItemChange, Storage};
 
 use super::*;
 
@@ -398,6 +398,61 @@ fn changes_asked_together_are_made_all_or_none_and_every_refusal_is_said() {
     assert_eq!(h.d().work(wc).unwrap().item.title, "c");
     assert_eq!(h.dependencies(wc).as_deref(), Some(MERGED));
     assert_ne!(h.decision(wa), Decision::Ended(End::Cancelled));
+}
+
+// Changes asked together are kept in one transaction (the document of `Driver::change`). Where the store fails at it,
+// none is kept, and the driver stops saying so; opened anew, the changes asked again are made. Where the process stops
+// right after it, every change is kept, the driver says so, and opened anew it brings the block of the work that waited
+// for the cancelled item to agree. Fails where the driver says otherwise of what was kept than the store holds, or where
+// the store keeps the changes in part.
+#[test]
+fn changes_asked_together_that_a_stop_cuts_short_are_kept_all_or_none_as_the_driver_says() {
+    for dies in [false, true] {
+        let mut h = H::new();
+        let (a, wa) = h.add(new_item("a", &[], "short"));
+        let (b, wb) = h.add(new_item("b", &[a], "short"));
+        h.let_on(wa);
+        assert_eq!(h.dependencies(wb).as_deref(), Some(WAITING));
+        let asked = vec![(b, item(ItemChange::Title("b, narrowed".into()))), (a, Asked::Cancel)];
+        h.arm(if dies {
+            Plan::DieAfter { n: 1 }
+        } else {
+            Plan::Fail {
+                op: Some(Op::Change),
+                n: 1,
+                on: false,
+            }
+        });
+        let now = h.now();
+        let kept = match h.dm().change(now, Some("why"), asked.clone()) {
+            Err(Failed::Stopped { kept, .. }) => kept,
+            other => panic!("the driver did not stop: {other:?}"),
+        };
+        assert_eq!(
+            h.ops().first(),
+            Some(&Op::Change),
+            "the store was first asked otherwise"
+        );
+        assert_eq!(
+            kept, dies,
+            "the driver says kept: {kept}, the process having stopped: {dies}"
+        );
+        // What the store holds: the title changed and the cancel, both or neither.
+        let held = |h: &H| {
+            let titled =
+                (h.reader.items().expect("the items are read").iter()).any(|i| i.number == b && !i.changes.is_empty());
+            let cancelled = (h.reader.load(wa).expect("the work loads").records.cancelled()).is_some();
+            (titled, cancelled)
+        };
+        assert_eq!(held(&h), (dies, dies), "the process having stopped: {dies}");
+        h.restart();
+        if !dies {
+            h.changes(asked).expect("the changes are made");
+        }
+        assert_eq!(held(&h), (true, true));
+        assert_eq!(h.decision(wa), Decision::Ended(End::Cancelled));
+        assert_eq!(h.dependencies(wb).as_deref(), Some(MERGED));
+    }
 }
 
 #[test]
