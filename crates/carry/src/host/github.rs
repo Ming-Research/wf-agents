@@ -182,14 +182,15 @@ const GITHUB: &str = "github.com";
 impl GitHub<Gh> {
     /// GitHub as the installation's settings and the project's declaration say (its workflows `ci` and how its pull
     /// requests are merged, `merging`), for the installation of this id, reached with `gh` and git as the engine's
-    /// GitHub App the settings name (`app`), whose tokens are judged by the time the clock reads; `env` gives the
-    /// engine's environment, of which the home directory is read. `gh` keeps its configuration in the data directory,
-    /// which is an absolute path. Says why where the settings name no App or its private key cannot be read.
+    /// GitHub App (`app`), the one App every project on GitHub shares, made from the settings, so that its
+    /// installation's token is got once for all of them. `env` gives the engine's environment, of which the home
+    /// directory is read. `gh` keeps its configuration in the data directory, which is an absolute path. Says why where
+    /// the settings name no App.
     pub fn from_settings(
-        (github, app): (&settings::GitHub, Option<&settings::GitHubApp>),
+        (github, app): (&settings::GitHub, Option<Arc<App>>),
         project: &Project,
         data: &Path,
-        (installation, machines, clock): (Uuid, Arc<Machines>, Arc<dyn service::Clock>),
+        (installation, machines): (Uuid, Arc<Machines>),
         env: impl Fn(&str) -> Option<String>,
         (ci, merging): (Option<flow::agents::Ci>, &flow::agents::Merging),
         (tool, check, words): (
@@ -201,7 +202,7 @@ impl GitHub<Gh> {
         let app = app.ok_or(NO_APP)?;
         let dir = data.join("gh");
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        let credential = Credential::App(Arc::new(App::new(app, clock)?));
+        let credential = Credential::App(app);
         let config = Config {
             url: github.url(),
             remote: github.remote.clone(),
