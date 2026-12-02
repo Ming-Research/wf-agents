@@ -5,14 +5,14 @@ use service::Act;
 
 use crate::real::{Fake, Real, ended};
 
-// The fake's plan makes one call to Opus 5.5 of 100 tokens sent and 1,000 read from the cache and sleeps: while the
-// round sleeps, the loop holds that call's prompt as the round's context, no growth for a one-call round, and what the
-// call costs at the model's price, told once the call's own line has named its model; once the work has ended it holds
-// nothing.
+// The fake's plan makes one call to Opus 5.5 of 100 tokens sent and 1,000 read from the cache, prints its result, and
+// holds until the test lets it end: while the round runs, the loop holds that call's prompt as the round's context, no
+// growth for a one-call round, and what the call costs, which is known once the program has printed its result (the
+// call's own line names a model no earlier report of the work prices); once the work has ended it holds nothing.
 #[tokio::test]
 async fn what_the_calls_of_a_round_have_come_to_is_told_while_it_runs_and_let_go_of_when_it_ends() {
     let fake = Fake {
-        plan_sleeps_once_begun: 1,
+        plan_holds_once_returned: true,
         ..Fake::default()
     };
     let mut real = Real::trial(fake);
@@ -37,6 +37,7 @@ async fn what_the_calls_of_a_round_have_come_to_is_told_while_it_runs_and_let_go
     let cost = going.cost.expect("what the call costs").value;
     assert!(cost > 0.0, "the call is priced at its model's: {cost}");
 
+    real.let_the_plan_go();
     real.until(|real| ended(&real.decision(work))).await;
     assert!(real.service.driver().rounds_come_to().is_empty());
 }

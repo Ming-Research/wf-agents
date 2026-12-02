@@ -36,6 +36,21 @@ pub const STOP_WAIT: Duration = Duration::from_secs(3);
 /// noted, and a group that lives two seconds or more while its program runs is noted.
 const NOTE_EVERY: Duration = Duration::from_secs(2);
 
+/// The times a run of a program keeps: how long a group told TERM is given before it is killed, by the run and by the
+/// program's overseer, and how often the groups its descendants lead are noted. Every run the engine makes keeps
+/// [`PACE`]; a test gives its own, shorter, so that it does not wait out the engine's.
+#[derive(Clone, Copy, Debug)]
+struct Pace {
+    stop_wait: Duration,
+    note_every: Duration,
+}
+
+/// The times every run the engine makes keeps.
+const PACE: Pace = Pace {
+    stop_wait: STOP_WAIT,
+    note_every: NOTE_EVERY,
+};
+
 /// How much of the end of a command's output is kept to say what came of it, in bytes.
 pub const TAIL: usize = 4000;
 
@@ -90,7 +105,7 @@ pub(crate) async fn run(
     group_file: Option<&Path>,
     stop: &mut Stop,
 ) -> Result<Ran, String> {
-    run_with(command, stdin, group_file, stop, None, None).await
+    run_with(command, stdin, group_file, stop, None, None, PACE).await
 }
 
 /// Runs the program as [`run`] does, each line of its standard output given to `lines` as it comes, and not kept; and
@@ -104,9 +119,10 @@ pub(crate) async fn streamed(
     halt: Option<oneshot::Receiver<()>>,
     lines: Lines<'_>,
 ) -> Result<Ran, String> {
-    run_with(command, stdin, group_file, stop, halt, Some(lines)).await
+    run_with(command, stdin, group_file, stop, halt, Some(lines), PACE).await
 }
 
+/// Runs the program as [`run`] and [`streamed`] do, keeping the times `pace` gives.
 async fn run_with(
     mut command: Command,
     stdin: Option<Vec<u8>>,
@@ -114,6 +130,7 @@ async fn run_with(
     stop: &mut Stop,
     halt: Option<oneshot::Receiver<()>>,
     lines: Option<Lines<'_>>,
+    pace: Pace,
 ) -> Result<Ran, String> {
     command
         .process_group(0)
@@ -127,7 +144,7 @@ async fn run_with(
     let group = child.id();
     // A program the engine's process could end under without stopping it is not run: it would spend and change its
     // worktree where nothing guards, counts or stops it.
-    let overseer = match group.map(|group| Overseer::of(group, group_file)).transpose() {
+    let overseer = match (group.map(|group| Overseer::of(group, group_file, pace.stop_wait))).transpose() {
         Ok(overseer) => overseer,
         Err(why) => {
             // The program is killed by the system's call itself, and its group by `kill`: where no shell can start,
@@ -167,7 +184,7 @@ async fn run_with(
         }
     }
     let noted = Mutex::new(noted);
-    let ran = wait(child, stdin, group, overseer, &program, stop, halt, lines, &noted).await;
+    let ran = wait(child, stdin, group, overseer, &program, stop, halt, lines, &noted, pace).await;
     if let Some(file) = group_file {
         // default: the group file is taken away after the run, and one that is not there is what is wanted.
         let _ = tokio::fs::remove_file(file).await;
@@ -211,6 +228,7 @@ async fn wait(
     halt: Option<oneshot::Receiver<()>>,
     mut lines: Option<Lines<'_>>,
     noted: &Mutex<Noted>,
+    pace: Pace,
 ) -> Result<Ran, String> {
     // A halt sent stops the program as a stop does; one dropped unsent, or none, never comes.
     let halted = async {
@@ -263,7 +281,7 @@ async fn wait(
         // started is then the system's child, no longer its.
         let noting = async {
             loop {
-                tokio::time::sleep(NOTE_EVERY).await;
+                tokio::time::sleep(pace.note_every).await;
                 if let Some(group) = group {
                     noting_said(program, note(group, noted).await);
                 }
@@ -276,13 +294,13 @@ async fn wait(
         };
         let status = status.map_err(|e| format!("{program} could not be waited for: {e}"))?;
         let mut left = match group {
-            Some(group) => stop_what_is_left(group)
+            Some(group) => stop_what_is_left(group, pace.stop_wait)
                 .await
                 .map_err(|why| format!("{program}: {why}"))?,
             None => 0,
         };
         let groups = locked(noted).groups.clone();
-        left += stop_noted(&groups).await.map_err(|why| format!("{program}: {why}"))?;
+        left += (stop_noted(&groups, pace.stop_wait).await).map_err(|why| format!("{program}: {why}"))?;
         left_stopped.store(true, Ordering::Relaxed);
         if let Some(overseer) = overseer {
             overseer.let_go().await;
@@ -317,7 +335,7 @@ async fn wait(
                     signal(*noted, "TERM").await;
                 }
                 signal(group, "TERM").await;
-                if tokio::time::timeout(STOP_WAIT, &mut output).await.is_err() {
+                if tokio::time::timeout(pace.stop_wait, &mut output).await.is_err() {
                     if !left_stopped.load(Ordering::Relaxed) {
                         signal(group, "KILL").await;
                     }
@@ -361,8 +379,9 @@ kill -s KILL -- "-$1"
 for group in $groups; do kill -s KILL -- "-$group"; done"#;
 
 /// The process groups a running program's descendants lead, other than its own, each by its number with the start time
-/// of its first process as `ps -o lstart=` prints it: noted every [`NOTE_EVERY`] while the program runs and before a
-/// stop, and, where the program has a file, named there after its own group, one a line, as `<group> <started>`.
+/// of its first process as `ps -o lstart=` prints it: noted as often as the run's [`Pace`] says while the program runs,
+/// and before a stop; and, where the program has a file, named there after its own group, one a line, as
+/// `<group> <started>`.
 #[derive(Default)]
 struct Noted {
     /// The program's file, and what it holds of the program's own group.
@@ -440,12 +459,12 @@ async fn note(program: u32, noted: &Mutex<Noted>) -> Result<(), String> {
     Ok(())
 }
 
-/// Stops each noted group that is still the one noted: TERM, then KILL once [`STOP_WAIT`] has passed with any of them
+/// Stops each noted group that is still the one noted: TERM, then KILL once `stop_wait` has passed with any of them
 /// left. Gives how many processes they held. A group is the one noted where its first process is alive and started
 /// when noted, or where that process is gone and the group still has processes, whose number the system gives no
 /// other group while it has. Why, where the system cannot tell of a group whether it is the one noted, which is then
 /// left, or whether those stopped are gone: each group told to be the one noted is stopped all the same.
-async fn stop_noted(groups: &BTreeMap<u32, String>) -> Result<usize, String> {
+async fn stop_noted(groups: &BTreeMap<u32, String>, stop_wait: Duration) -> Result<usize, String> {
     let mut ours = Vec::new();
     let mut left = 0;
     let mut untold = None;
@@ -488,7 +507,7 @@ async fn stop_noted(groups: &BTreeMap<u32, String>) -> Result<usize, String> {
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
     };
-    let timed = tokio::time::timeout(STOP_WAIT, gone).await;
+    let timed = tokio::time::timeout(stop_wait, gone).await;
     if !matches!(timed, Ok(Ok(()))) {
         for group in &ours {
             signal(*group, "KILL").await;
@@ -516,11 +535,11 @@ async fn stop_noted(groups: &BTreeMap<u32, String>) -> Result<usize, String> {
 struct Overseer(tokio::process::Child);
 
 impl Overseer {
-    /// The overseer of the group, and of the groups the program's file notes where it has one; or why no shell could
-    /// be started for it.
-    fn of(group: u32, file: Option<&Path>) -> Result<Overseer, String> {
+    /// The overseer of the group, and of the groups the program's file notes where it has one, which gives a group it
+    /// tells TERM `stop_wait` before it kills it; or why no shell could be started for it.
+    fn of(group: u32, file: Option<&Path>, stop_wait: Duration) -> Result<Overseer, String> {
         let mut command = Command::new("sh");
-        let wait = STOP_WAIT.as_secs().to_string();
+        let wait = seconds(stop_wait);
         // default: a program with no file gives the shell an empty name, of which `tail` reads no groups, and it stops
         // the program's own group alone.
         let file = file.map(|file| file.display().to_string()).unwrap_or_default();
@@ -540,6 +559,11 @@ impl Overseer {
         // default: killing a shell that has already ended is no fault and nothing more is to be done with it.
         let _ = self.0.kill().await;
     }
+}
+
+/// A time as `sleep` takes it, in seconds: whole seconds as a whole number, and a part of one as a decimal.
+fn seconds(time: Duration) -> String {
+    time.as_secs_f64().to_string()
 }
 
 /// Stops the process group the file names, where one was left running by a process of the engine that ended: TERM,
@@ -594,7 +618,7 @@ pub(crate) async fn stop_left(file: &Path, dir: &Path) -> Result<(), String> {
             }
         }
     }
-    let descendants = stop_noted(&noted).await;
+    let descendants = stop_noted(&noted, STOP_WAIT).await;
     if ours(group, &written, dir).await? {
         signal(group, "TERM").await;
         let gone = async {
@@ -626,9 +650,9 @@ pub(crate) async fn stop_left(file: &Path, dir: &Path) -> Result<(), String> {
 }
 
 /// Stops what is left running in the group of a program that has ended and been reaped: TERM, then KILL once
-/// [`STOP_WAIT`] has passed with any of it left. Gives how many processes were left, or why that could not be counted:
+/// `stop_wait` has passed with any of it left. Gives how many processes were left, or why that could not be counted:
 /// what is left is stopped all the same, which finding out needs no listing of the system's processes.
-async fn stop_what_is_left(group: u32) -> Result<usize, String> {
+async fn stop_what_is_left(group: u32, stop_wait: Duration) -> Result<usize, String> {
     let counted = members(group).await.map(|members| members.len());
     if counted == Ok(0) {
         return Ok(0);
@@ -643,7 +667,7 @@ async fn stop_what_is_left(group: u32) -> Result<usize, String> {
         }
         Ok::<(), String>(())
     };
-    match tokio::time::timeout(STOP_WAIT, gone).await {
+    match tokio::time::timeout(stop_wait, gone).await {
         Ok(Ok(())) => {}
         Ok(Err(why)) => {
             signal(group, "KILL").await;
@@ -999,6 +1023,14 @@ mod tests {
     /// A process number no process has: above what a system gives, and below what a signed number holds.
     const NO_SUCH: u32 = 2_000_000_000;
 
+    /// The times the tests' runs keep where a test waits for a stop's wait or a noting: a stop's wait of a fifth of a
+    /// second, long past the milliseconds a group killed at once lives after its TERM, so that the two are told apart;
+    /// and a noting each fiftieth of a second.
+    const QUICK: Pace = Pace {
+        stop_wait: Duration::from_millis(200),
+        note_every: Duration::from_millis(20),
+    };
+
     /// The variable that has the test binary, run again, play a process of the engine running a program, its group
     /// named in the directory the variable gives.
     const AN_ENGINE: &str = "WF_AGENTS_TEST_AN_ENGINE";
@@ -1011,10 +1043,10 @@ mod tests {
     const TOLD: &str = "term.told";
 
     // Played by the test binary run again, and only so: runs a program that does not end, and goes on when told TERM,
-    // writing that it was, as a process of the engine runs an agent's program, until the process is ended. Its
-    // standard error goes nowhere: the shell says there that TERM ended its `sleep`, and said into the pipe of an
-    // engine that has ended, that would end the shell by SIGPIPE before its trap ran. Its standard output stays the
-    // pipe, unwritten, as the engine lets the overseer go once that closes.
+    // writing that it was, as a process of the engine runs an agent's program, until the process is ended; with the
+    // tests' stop's wait. Its standard error goes nowhere: the shell says there that TERM ended its `sleep`, and said
+    // into the pipe of an engine that has ended, that would end the shell by SIGPIPE before its trap ran. Its standard
+    // output stays the pipe, unwritten, as the engine lets the overseer go once that closes.
     #[tokio::test]
     #[ignore = "run only by the test that ends it"]
     async fn an_engine_running_a_program_until_it_is_ended() {
@@ -1026,7 +1058,7 @@ mod tests {
         let program =
             r#"exec 2>/dev/null; trap 'echo TERM >> "$1"' TERM; echo ready >> "$1"; while :; do sleep 1; done"#;
         command.args(["-c", program, "program"]).arg(&told);
-        let _ = run(command, None, Some(&file), &mut Stop::never()).await;
+        let _ = run_with(command, None, Some(&file), &mut Stop::never(), None, None, QUICK).await;
     }
 
     // Played by the test binary run again, and only so: runs a program that does not end as a round of its own, as a
@@ -1055,8 +1087,10 @@ mod tests {
     // process runs nothing as it ends, and the program's group is told TERM first and killed once the wait the stop
     // gives it has passed, so that one that goes on when told TERM lives that long. Each engine is in a group of its
     // own, which the signal is sent to as a terminal sends it, so that an overseer in the engine's group would end with
-    // it. About three seconds alone, the three engines side by side and each program killed after three; no other test
-    // ends an engine from outside it under its program.
+    // it. The engines run with the tests' stop's wait, and the time a program lived is counted from before the signal,
+    // so that it is at least that wait however slow the machine. Under half a second alone, the three engines side by
+    // side, most of it the test binary starting three times and the wait; no other test ends an engine from outside it
+    // under its program.
     #[tokio::test]
     async fn a_program_ends_with_the_process_of_the_engine_that_runs_it_when_that_is_killed_or_its_terminal_ends_it() {
         let ending = ["KILL", "INT", "HUP"];
@@ -1088,7 +1122,7 @@ mod tests {
                 Some(_) if !told.lines().any(|line| line == "TERM") => wrong.push(format!(
                     "the program was not told TERM before it was killed, the engine ended by {name}"
                 )),
-                Some(lived) if lived < STOP_WAIT - Duration::from_secs(1) => wrong.push(format!(
+                Some(lived) if lived < QUICK.stop_wait => wrong.push(format!(
                     "the program was killed {lived:?} after the engine was ended by {name}, before the stop's wait"
                 )),
                 Some(_) => {}
@@ -1278,7 +1312,7 @@ mod tests {
                 }
                 return ended;
             }
-            tokio::time::sleep(Duration::from_millis(100)).await;
+            tokio::time::sleep(Duration::from_millis(20)).await;
         }
     }
 
@@ -1289,17 +1323,18 @@ mod tests {
 
     /// The process of the overseer of the group, found by what it runs as `ps` lists it: its group and its wait, then
     /// the program's file, empty where it has none.
-    async fn overseer_of(group: u32) -> Option<u32> {
+    async fn overseer_of(group: u32, stop_wait: Duration) -> Option<u32> {
         let listed = ps(&["-A", "-o", "pid=,args="]).await?;
-        let runs = format!("overseer {group} {} ", STOP_WAIT.as_secs());
+        let runs = format!("overseer {group} {} ", seconds(stop_wait));
         let line = (listed.lines()).find(|line| format!("{} ", line.trim_end()).contains(&runs))?;
         line.split_whitespace().next()?.parse().ok()
     }
 
     // A round dropped while the process of the engine runs on, as a panic within it drops it, has its program's group
     // stopped by the overseer, whose shell, once it has ended after the stop's wait, the runtime reaps: none is left
-    // behind as a zombie of the engine's. About four seconds alone, the stop's wait and a second; no other test drops a
-    // round while the engine runs on.
+    // behind as a zombie of the engine's, which `kill -0` finds as it finds a process that runs. The round runs with
+    // the tests' stop's wait, and the test waits for the shell to be gone, for at most twenty seconds. Under half a
+    // second alone; no other test drops a round while the engine runs on.
     #[tokio::test]
     async fn a_round_dropped_while_the_engine_runs_on_has_its_program_stopped_and_leaves_no_shell_behind() {
         let dir = tempfile::tempdir().unwrap();
@@ -1308,16 +1343,20 @@ mod tests {
         let round = tokio::spawn(async move {
             let mut command = Command::new("sh");
             command.args(["-c", "sleep 120 & wait"]);
-            let _ = run(command, None, Some(&named), &mut Stop::never()).await;
+            let _ = run_with(command, None, Some(&named), &mut Stop::never(), None, None, QUICK).await;
         });
         let group = named_in(&file).await;
-        let shell = overseer_of(group).await;
+        let shell = overseer_of(group, QUICK.stop_wait).await;
         round.abort();
         let _ = round.await;
         let ended = ends(group).await;
         let shell = shell.expect("the program's overseer runs");
-        tokio::time::sleep(STOP_WAIT + Duration::from_secs(1)).await;
-        let behind = alive_process(shell).await;
+        let began = std::time::Instant::now();
+        let mut behind = alive_process(shell).await;
+        while behind && began.elapsed() < Duration::from_secs(20) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            behind = alive_process(shell).await;
+        }
         if behind {
             let _ = std::process::Command::new("kill")
                 .args(["-s", "KILL", &shell.to_string()])
@@ -1337,8 +1376,8 @@ mod tests {
         std::os::unix::process::CommandExt::process_group(&mut command, 0);
         let mut first = command.spawn().expect("the group starts");
         let group = first.id();
-        let overseer = Overseer::of(group, None).expect("an overseer");
-        let shell = overseer_of(group).await.expect("the overseer runs");
+        let overseer = Overseer::of(group, None, STOP_WAIT).expect("an overseer");
+        let shell = overseer_of(group, STOP_WAIT).await.expect("the overseer runs");
         overseer.let_go().await;
         // Long enough for a shell whose pipe closed to have stopped the group.
         tokio::time::sleep(Duration::from_millis(200)).await;
@@ -1435,6 +1474,43 @@ mod tests {
         assert_eq!(left, 0, "a program that leaves nothing is counted as leaving nothing");
     }
 
+    // What a program that ends by itself left in its group and that ignores TERM is killed once the stop's wait has
+    // passed, and counted, before the program's end is given: the reference is the owner's answer to
+    // `leftovers-are-stopped` (TERM, then KILL after the wait) and acceptance condition 9. Fails where only TERM is
+    // sent, or where the end is given before the KILL. The run keeps the tests' stop's wait, and the time is counted
+    // from before the program started, so that it is at least that wait however slow the machine. Under half a second
+    // alone; the test before holds only what ends on TERM.
+    #[tokio::test]
+    async fn what_a_program_left_in_its_group_that_ignores_term_is_killed_once_the_stop_s_wait_has_passed() {
+        let mut command = Command::new("sh");
+        command.args(["-c", "(trap '' TERM; exec sleep 30) >/dev/null 2>&1 & echo $!"]);
+        let from = std::time::Instant::now();
+        let ran = run_with(command, None, None, &mut Stop::never(), None, None, QUICK)
+            .await
+            .expect("the program runs");
+        let took = from.elapsed();
+        let Ran::Ended {
+            stdout, left: count, ..
+        } = ran
+        else {
+            panic!("the program was stopped");
+        };
+        let left: u32 = (String::from_utf8_lossy(&stdout).trim().parse()).expect("what the program left");
+        let running = runs(left).await;
+        let _ = std::process::Command::new("kill")
+            .args(["-s", "KILL", &left.to_string()])
+            .status();
+        assert!(
+            !running,
+            "what the program left, ignoring TERM, runs on after its end was given"
+        );
+        assert_eq!(count, 1, "what the program left is counted");
+        assert!(
+            took >= QUICK.stop_wait,
+            "the end was given {took:?} after the program began, before the KILL was due"
+        );
+    }
+
     /// Whether the process runs: it is there, and not a zombie waiting to be reaped.
     async fn runs(process: u32) -> bool {
         (ps(&["-o", "stat=", "-p", &process.to_string()]).await).is_some_and(|stat| !stat.starts_with('Z'))
@@ -1499,13 +1575,27 @@ mod tests {
 
     // What a program started in a process group of its own is stopped as the program ends by itself, and counted with
     // what it left: once the program has ended, nothing tells what it started from any other group. Fails where only
-    // what is left in the program's own group is stopped. Three seconds: the program runs past one noting of what its
-    // descendants lead.
+    // what is left in the program's own group is stopped. The program runs until a noting of what its descendants lead,
+    // at the tests' pace, has named the group in the program's file, and then ends. Under half a second alone.
     #[tokio::test]
     async fn a_group_a_descendant_made_is_stopped_as_its_program_ends_by_itself() {
-        let ran = run(making_a_group("sleep 3"), None, None, &mut Stop::never())
-            .await
-            .expect("the program runs");
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(NAMED);
+        let noted = format!(
+            r#"while ! grep -q "^$! " '{}' 2>/dev/null; do sleep 0.01; done"#,
+            file.display()
+        );
+        let ran = run_with(
+            making_a_group(&noted),
+            None,
+            Some(&file),
+            &mut Stop::never(),
+            None,
+            None,
+            QUICK,
+        )
+        .await
+        .expect("the program runs");
         let Ran::Ended { stdout, left, .. } = ran else {
             panic!("the program was stopped");
         };

@@ -227,30 +227,6 @@ async fn leaves(
     (took, counted, running, plan)
 }
 
-// A process the program leaves in its group that ignores TERM is killed once the stop's wait of three seconds has
-// passed, and counted, before the round ends: the reference is the owner's answer to `leftovers-are-stopped` (TERM, then
-// KILL after 3 s) and acceptance condition 9. Fails where only TERM is sent, or where the round ends before the KILL.
-// About four seconds alone, three of them the wait before the KILL, which no shorter test can show; the engineer's test
-// holds only a process that ends on TERM.
-#[tokio::test]
-async fn what_a_trys_program_leaves_running_that_ignores_term_is_killed_and_counted_before_its_round_ends() {
-    let (took, counted, running, plan) = leaves(crate::real::Leftover::IgnoresTerm).await;
-    let of = work::Left::Try {
-        run: plan,
-        round: 1,
-        attempt: 1,
-    };
-    assert!(
-        !running,
-        "what the plan's program left, ignoring TERM, runs on after its round ended"
-    );
-    assert_eq!(counted, [(of, 1)], "counted with the try");
-    assert!(
-        took >= std::time::Duration::from_secs(3),
-        "ended in {took:?}, before the KILL was due"
-    );
-}
-
 // A process the program leaves in its group that holds the program's standard output open, as `cmd &` in a script
 // does, is stopped once the program has ended, and counted, and the round ends then: the reference is the owner's
 // answer to `leftovers-are-stopped` ("程序一结束，就停掉组里留下的东西（TERM，3 秒后 KILL），再记这一轮结束"; the option

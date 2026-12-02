@@ -1638,9 +1638,11 @@ fn two_commits(dir: &Path) -> (PathBuf, String, String) {
 // timed in the checkout that lacks it; and it writes the suites the engine reads, each side's timings in the order they
 // were made and each side's median, which is computed here again from the durations and the order, apart from the shell,
 // for an even number of pairs and an odd one, the workflow's own. The step that checks the results are whole passes on
-// them, and is red for a timing lost and for one that is not above zero. About half a second alone (twenty-four and
-// thirty timings of a script that does nothing, two checkouts, and a lock): the only run of the workflow's shell before
-// it is on main, where the first run of a script that no test has run would otherwise be an agent's.
+// them, and is red for a timing lost and for one that is not above zero. Two pairs and three, the fewest that give a
+// median of an even number of timings and of an odd one, with each order of the three sides: twelve and eighteen
+// timings of a script that does nothing, two checkouts, and a lock, and a clock that reads the shell's own builtins,
+// so that a timing starts no program but the script and `awk`. The only run of the workflow's shell before it is on
+// main, where the first run of a script that no test has run would otherwise be an agent's.
 #[test]
 fn the_measure_workflow_times_each_name_in_three_checkouts_and_reports_the_suites_the_engine_reads() {
     let timing = script_of("measure.yml", "flock 9");
@@ -1650,19 +1652,20 @@ fn the_measure_workflow_times_each_name_in_three_checkouts_and_reports_the_suite
     let home = dir.path().join("home");
     std::fs::create_dir_all(&home).expect("a directory");
     // The time of day, as a function that bash reads before the script (`BASH_ENV`): each timing begins a hundred
-    // seconds after the one before it, and ends the number of seconds that the file `durations` has on its line.
+    // seconds after the one before it, and ends the number of seconds that the file `durations` has on its line. It
+    // reads and writes its files with the shell's builtins, which start no program.
     let clock = dir.path().join("clock.sh");
     std::fs::write(
         &clock,
         r#"date() {
   local n j d
-  n=$(cat "$RUNNER_TEMP/clock" 2>/dev/null || echo 0)
+  { read -r n < "$RUNNER_TEMP/clock"; } 2>/dev/null || n=0
   echo $((n + 1)) > "$RUNNER_TEMP/clock"
   j=$((n / 2))
   if [ $((n % 2)) -eq 0 ]; then
     echo "$((j * 100)).000000000"
   else
-    d=$(sed -n "$((j + 1))p" "$RUNNER_TEMP/durations")
+    mapfile -t -s "$j" -n 1 d < "$RUNNER_TEMP/durations"
     echo "$((j * 100 + d)).000000000"
   fi
 }
@@ -1674,7 +1677,7 @@ fn the_measure_workflow_times_each_name_in_three_checkouts_and_reports_the_suite
     // Which side each timing of a name was, counting from the first: the sides rotate by a place each pair.
     let sides = ["base", "twin", "candidate"];
     let side_of = |p: usize| sides[(p / 3 + p % 3) % 3];
-    for pairs in [4usize, 5] {
+    for pairs in [2usize, 3] {
         let temp = dir.path().join(format!("temp-{pairs}"));
         let count = pairs.to_string();
         std::fs::create_dir_all(&temp).expect("a directory");
