@@ -7,6 +7,10 @@ rust-version.workspace = true
 publish.workspace = true
 repository.workspace = true
 
+# The library's sources hold no test, so Cargo builds no test program from the library.
+[lib]
+test = false
+
 [dependencies]
 # The kinds a failed round is told apart by, which a program's reading of its failures gives.
 decide = { path = "../decide" }
