@@ -55,9 +55,14 @@ Four facts of Rust and Cargo decide the cost:
 
 1. **A request does only what the request needs.** It builds the test programs that hold the named tests and what
    those programs depend on. It builds or lists nothing of another part of the project, such as a web page, unless a
-   named test needs that part.
+   named test needs that part. The lint of a request looks only at what differs from a commit whose whole lint
+   passed: a finding in a file the change did not touch was there at that commit too. What a change can break in a
+   file it did not touch is left to the check before the merge, where the record of past requests shows that to be
+   rare.
 2. **Each piece of work has its own build directory.** The directory is kept between the requests of the work and
    begins as a copy of the finished build of the main branch. A request then compiles only what the work changed.
+   What rustc and Cargo keep of a build is good only at the path it was made at, so every directory is seen at one
+   path while a build runs in it; a copy made at another path is compiled again whole.
 3. **Third-party crates are compiled once.** Their features are the same whichever part of the project is built, so
    no request compiles a third-party crate again. Cargo chooses a third-party crate's features from the crates being
    built, so a build of one crate alone asks for other features than a build of the whole workspace, and compiles the
@@ -77,11 +82,17 @@ Four facts of Rust and Cargo decide the cost:
    uses the same settings, so that it builds on what the fast checks of the work left.
 7. **No crate costs more for each line than the others without a known reason.** The table of the method below shows
    such a crate; the reason is found and removed, or written down.
-8. **Nothing is built in order to find a test.** The command finds the test program of a named test by reading the
-   sources: the modules in the test's name lead to the file that holds it.
+8. **Nothing is built, loaded or started in order to find a test.** The command finds the test program of a named
+   test by reading the sources: the modules in the test's name lead to the file that holds it. A test of another
+   kind, such as a test of the web page, is found in the same way, by reading the test files for its name.
 9. **The numbers are held by measuring.** Before each merge the project measures the whole rebuild and a few recorded
    requests, and compares each with its own history. A merge that makes one of them grow is named, with the piece that
    grew.
+10. **A test earns its seconds.** A test waits for no real time: where the code under test waits, the test moves a
+    clock it holds, or a stand-in it ticks. A test that searches, by random histories or by every path within a bound,
+    is kept only where its record shows that it caught defects no direct test held; otherwise direct tests of the
+    cases it was written for take its place. A test that still takes long says why. This is what lets principle 6
+    drop optimisation: the tests that need optimised code to finish are the ones that search.
 
 ## What no check can hold
 
@@ -100,7 +111,7 @@ piece of code will change often, so this is not a principle. The measure of prin
 1. Take one real request of a finished piece of work. Run each piece of the check once, on one core, and write down
    each piece's seconds.
 2. For each crate, add one unused private function, build again everything that became stale, on one core, and write
-   down which crates and test programs were built and their seconds. The script `docs/whole_rebuild.py` does this
+   down which crates and test programs were built and their seconds. The script `ci/whole_rebuild.py` does this
    for any Rust workspace and names nothing of this project.
 3. Take the largest piece. Apply the principle that speaks of it. Measure again in the same way.
 4. Where the result speaks against a principle, change this document first.
@@ -153,7 +164,7 @@ What each principle rests on today:
 
 | Principle | State |
 |---|---|
-| 1 | Measured in part: the request above compiled two test programs where the present check, on a directory another work left, compiled twelve crates. With principle 3 carried out, a build of only the tests named costs 0.6 to 4.6 seconds after a change of the lowest crate, where a build of everything costs 16.9. The command is written for Rust tests (`docs/fast_rust_tests.py`, with a test of its own): a request that changed one test of the largest crate and named four cost 4.2 to 4.6 seconds, 3.6 to 4.0 of them compiling that crate's 63,000 lines of code and tests; a request after a change of the lowest crate, naming one test there and one in the largest crate, 4.7 to 4.8; a request with nothing changed 0.3. The engine does not call it yet. |
+| 1 | Measured in part: the request above compiled two test programs where the present check, on a directory another work left, compiled twelve crates. With principle 3 carried out, a build of only the tests named costs 0.6 to 4.6 seconds after a change of the lowest crate, where a build of everything costs 16.9. The command is written for Rust tests (`ci/fast_rust_tests.py`, with a test of its own): a request that changed one test of the largest crate and named four cost 4.2 to 4.6 seconds, 3.6 to 4.0 of them compiling that crate's 63,000 lines of code and tests; a request after a change of the lowest crate, naming one test there and one in the largest crate, 4.7 to 4.8; a request with nothing changed 0.3. The engine does not call it yet. |
 | 2 | Measured: in the work's own directory only what the work changed was compiled. |
 | 3 | Measured both ways. A build of the whole workspace compiled no third-party crate again. A build of one crate's test program alone, in a directory where everything was built, compiled 30 crates again, third-party ones among them, in 87 seconds; and one crate's tests did not compile alone, because a feature the tests need was only switched on by another crate. With the crate that names every feature, and a test of the workspace that holds its list, every build of one crate's tests or of one test program compiled nothing after a build of the whole workspace. As a dependency of the crates' code that crate put a feature of tests into the shipped program; as a dependency of their tests only, the shipped program is the same as before, byte for byte in size, and every test build still compiles nothing again. |
 | 4 | Carried out and measured: 47 test programs under `tests/` became 13, every test kept, and a test of the workspace fails where a crate has a second one. Of the whole rebuild, the links fell from 3.7 to 2.7 and the test code from 10.4 to 9.5. The gain is small: one more test program costs about 0.05 seconds. |
@@ -161,4 +172,4 @@ What each principle rests on today:
 | 6 | Measured for debug information: without it the links of the whole rebuild fell from 6.7 to 3.7 and compiling changed little (16.6 to 15.8); the test programs fell from 2.7 GB to 0.7 GB. A failing test still prints the file and line of its panic; its backtrace names the functions without their lines. Measured for optimisation: five crates of the workspace are built optimised so that a few heavy tests run faster, and after a real merge's change the whole rebuild cost 162 seconds with them optimised and 69 without. The tests that need the optimisation are 41 of 3,900, in four test programs: they run 408 seconds optimised and 2,256 without. All other tests of the optimised crates run in under a second either way. Where those 41 tests are built and run is not decided. |
 | 7 | Three libraries cost two to four times the others for each line. One suspected reason was wrong: the largest of them held the project's built web page (11 MB), and moving the page into a crate of its own did not make that library cheaper to compile (1.41 before, 1.45 after). The move is kept for principle 1: after the page is built again, the library's tests compile nothing. The reasons are still not found. |
 | 8 | Built into the command of principle 1. Its reading of the sources finds the same 3,915 tests in the same 27 test programs as the test runner's own list, in 0.07 seconds for a request. It cannot see a test that a macro makes; the workspace has none. |
-| 9 | The measure is written (`docs/whole_rebuild.py`, with a test of its own) and gives the hand-made numbers within one in a hundred on an idle machine. Running it before each merge and comparing with its history is not built. |
+| 9 | The measure is written (`ci/whole_rebuild.py`, with a test of its own) and gives the hand-made numbers within one in a hundred on an idle machine. Running it before each merge and comparing with its history is not built. |
