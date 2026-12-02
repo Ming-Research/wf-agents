@@ -22,7 +22,7 @@ of each part.
    slow to run before every merge and are needed all the same; its `why` says what it catches that no test run before
    every merge does. Moving a test into a group is a line of that file in a change's diff, which the test review sees
    and asks about as it asks of any test. The file is judged by `.config/nightly_groups.py check`, run by a test of
-   the suite (`crates/carry/tests/workflows.rs`) along with the script's own cases, and each group's nextest
+   the suite (`crates/carry/tests/all/workflows.rs`) along with the script's own cases, and each group's nextest
    filtersets are checked by the full workflow to match a test, so that a test renamed shows at the change that
    renames it. A night's run that fails is a red main, as the engine reads it
    (decision the-engine-reads-the-nightly-workflows-of-a-project).

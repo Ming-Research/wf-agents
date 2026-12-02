@@ -12,6 +12,7 @@ decide = { path = "../decide" }
 
 [dev-dependencies]
 test_support = { path = "../test_support" }
+third-party = { path = "../third-party" }
 
 [lints]
 workspace = true

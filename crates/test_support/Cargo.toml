@@ -7,5 +7,8 @@ rust-version.workspace = true
 publish.workspace = true
 repository.workspace = true
 
+[dev-dependencies]
+third-party = { path = "../third-party" }
+
 [lints]
 workspace = true
