@@ -3,12 +3,19 @@
 //! page, and a build with nothing changed compiles nothing again. Each test builds a small package of the same layout
 //! as the workspace (`crates/<name>`, `client/` beside it) with the real `build.rs` of this crate, with the build
 //! directory of its own, and reads the page the program it made prints.
+//!
+//! What the script decides is held without a build (`embedding`). These tests hold what only a build shows: that cargo
+//! does with the script's lines what its documentation says, given the repository's configuration of cargo. The build
+//! script of `wf-agents` tells cargo to watch its checkout's path and a directory by the same lines, so these hold its
+//! lines too. Each build takes cargo and rustc about a tenth of a second, so the tests run every night and before a
+//! merge that changes a build script, the configuration of cargo or the toolchain (`.config/nightly.toml`).
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 /// The build script under test, and the files it includes.
 const BUILD: &str = include_str!("../../build.rs");
+const EMBED_RS: &str = include_str!("../../build_support/embed.rs");
 const STAMP_RS: &str = include_str!("../../build_support/stamp.rs");
 const TREE_RS: &str = include_str!("../../build_support/tree.rs");
 /// The configuration that gives each checkout's build the path of the checkout, which the script watches.
@@ -43,6 +50,7 @@ fn checkout(base: &Path, name: &str, page: &str) -> PathBuf {
         "[package]\nname = \"tiny\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n",
     );
     put(package.join("build.rs"), BUILD);
+    put(package.join("build_support/embed.rs"), EMBED_RS);
     put(package.join("build_support/stamp.rs"), STAMP_RS);
     put(package.join("build_support/tree.rs"), TREE_RS);
     put(
@@ -185,47 +193,5 @@ fn a_page_not_built_from_the_sources_at_hand_is_not_built_in() {
         said.contains("src/page.ts is not as the page was built from it"),
         "{said}"
     );
-    assert!(said.contains("npm run build"), "{said}");
-}
-
-#[test]
-fn a_page_with_no_stamp_is_not_built_in() {
-    let base = tempfile::tempdir().unwrap();
-    let target = base.path().join("target");
-    let a = checkout(base.path(), "a", "the page of a");
-    std::fs::remove_file(a.join("client/dist/source.sha256")).unwrap();
-    let out = cargo_build(&a, &target);
-    assert!(!out.status.success());
-    let said = String::from_utf8_lossy(&out.stderr);
-    assert!(said.contains("source.sha256"), "{said}");
-    assert!(said.contains("npm run build"), "{said}");
-}
-
-#[test]
-fn a_stamp_that_lists_no_file_is_not_built_in() {
-    // Reference: the stamp is the proof that the page was made from the sources at hand (`build_support/stamp.rs`'s own
-    // words); a stamp that names no source proves nothing of any, as a missing one does not. Both are refused alike.
-    let base = tempfile::tempdir().unwrap();
-    let target = base.path().join("target");
-    let a = checkout(base.path(), "a", "the page of a");
-    std::fs::write(a.join("client/dist/source.sha256"), "").unwrap();
-    std::fs::write(a.join("client/src/page.ts"), "changed after the page was built").unwrap();
-    let out = cargo_build(&a, &target);
-    let said = String::from_utf8_lossy(&out.stderr);
-    assert!(!out.status.success(), "a page with an empty stamp was built in: {said}");
-    assert!(said.contains("npm run build"), "{said}");
-}
-
-#[test]
-fn a_page_without_its_entry_page_is_not_built_in() {
-    // Reference: the script's own words, "a build without it fails and says how to make it".
-    let base = tempfile::tempdir().unwrap();
-    let target = base.path().join("target");
-    let a = checkout(base.path(), "a", "the page of a");
-    std::fs::remove_file(a.join("client/dist/index.html")).unwrap();
-    let out = cargo_build(&a, &target);
-    assert!(!out.status.success());
-    let said = String::from_utf8_lossy(&out.stderr);
-    assert!(said.contains("index.html"), "{said}");
     assert!(said.contains("npm run build"), "{said}");
 }

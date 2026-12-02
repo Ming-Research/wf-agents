@@ -11,3 +11,7 @@ mod deliver;
 mod engine;
 mod engineer;
 mod situations;
+
+// The build script's own code, which the tests hold to what it should do: it is not part of the crate.
+#[path = "../../build_support/flows.rs"]
+mod flows;

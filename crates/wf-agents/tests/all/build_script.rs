@@ -1,16 +1,26 @@
 //! The build script of `wf-agents`, which builds the repository's `flow/` into the program and says which commit the
-//! program was built from. Each test builds a small package of the workspace's layout (`crates/page/build_support`,
-//! `crates/wf-agents` with the real `build.rs`, `flow/` beside them) with cargo, with a build directory of its own, and
-//! asks the program it made what it carries. The reference of each verdict is what cargo's documentation says of the
-//! values a script is given and the paths it watches, and what the script's own comment says it does: the build gives
-//! the commit named in `WF_BUILD_COMMIT`, `unknown` where none, and the files of its own checkout's `flow/`.
+//! program was built from. What the script decides, the lines it tells cargo and the directory it reads, is held
+//! without a build (`build_support/flows.rs`); how the files of a directory become the program's is held by the tests
+//! of `tree.rs` in the crate `page`. The reference of each verdict is what cargo's documentation says of the values a
+//! script is given and the paths it watches, and what the script's own comment says it does: the build gives the commit
+//! named in `WF_BUILD_COMMIT`, `unknown` where none, and the files of its own checkout's `flow/`.
+//!
+//! One test builds a small package of the workspace's layout (`crates/page/build_support`, `crates/wf-agents` with the
+//! real `build.rs`, `flow/` beside them) with cargo, with a build directory of its own, and asks the program it made
+//! what it says: that cargo runs the script again where the value of a variable it watches comes or goes, and not where
+//! it stays. A build takes cargo and rustc about a tenth of a second, so the test runs every night and before a merge
+//! that changes a build script (`.config/nightly.toml`); the builds of the crate `page` hold the rest of what cargo
+//! does with the lines both scripts say.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use crate::flows;
+
 /// The build script under test, and the files it includes.
 const BUILD: &str = include_str!("../../build.rs");
 const COMMIT_RS: &str = include_str!("../../build_support/commit.rs");
+const FLOWS_RS: &str = include_str!("../../build_support/flows.rs");
 const TREE_RS: &str = include_str!("../../../page/build_support/tree.rs");
 /// The configuration that gives each checkout's build the path of the checkout, which the script watches.
 const CARGO_CONFIG: &str = include_str!("../../../../.cargo/config.toml");
@@ -40,6 +50,7 @@ fn checkout(base: &Path, name: &str, flows: &[(&str, &str)]) -> PathBuf {
     );
     put(package.join("build.rs"), BUILD);
     put(package.join("build_support/commit.rs"), COMMIT_RS);
+    put(package.join("build_support/flows.rs"), FLOWS_RS);
     put(root.join("crates/page/build_support/tree.rs"), TREE_RS);
     put(
         package.join("src/main.rs"),
@@ -126,65 +137,28 @@ fn the_commit_a_build_is_given_is_the_commit_the_program_says_and_a_build_withou
 }
 
 #[test]
-fn two_checkouts_that_share_a_build_directory_each_carry_their_own_flows() {
+fn the_script_watches_its_own_checkouts_path_its_flows_and_the_commit_given_and_gives_the_commit() {
     let base = tempfile::tempdir().unwrap();
-    let target = base.path().join("target");
-    let a = checkout(
-        base.path(),
-        "a",
-        &[("alpha/flow.toml", "of a"), ("shared/rules.toml", "shared by a")],
-    );
-    let b = checkout(
-        base.path(),
-        "b",
-        &[("beta/flow.toml", "of b"), ("shared/rules.toml", "shared by b")],
-    );
-    built(&a, &target, None);
-    assert_eq!(asked(&target, "names"), "alpha/flow.toml,shared/rules.toml");
-    assert_eq!(asked(&target, "shared/rules.toml"), "shared by a");
-    built(&b, &target, None);
-    assert_eq!(asked(&target, "names"), "beta/flow.toml,shared/rules.toml");
-    assert_eq!(asked(&target, "shared/rules.toml"), "shared by b");
-    built(&a, &target, None);
-    assert_eq!(asked(&target, "names"), "alpha/flow.toml,shared/rules.toml");
-    assert_eq!(asked(&target, "shared/rules.toml"), "shared by a");
-}
-
-#[test]
-fn flows_changed_after_a_build_are_the_flows_the_next_build_carries_and_a_build_with_none_changed_compiles_nothing() {
-    let base = tempfile::tempdir().unwrap();
-    let target = base.path().join("target");
-    let a = checkout(
-        base.path(),
-        "a",
-        &[
-            ("alpha/flow.toml", "one"),
-            ("alpha/cells/x.toml", "x"),
-            ("shared/rules.toml", "p"),
-        ],
-    );
-    // What a tool of the machine leaves in the directory is not a flow's file.
-    std::fs::write(a.join("flow/.DS_Store"), "kept by the Finder").unwrap();
-    built(&a, &target, None);
+    let a = checkout(base.path(), "a", &[("alpha/flow.toml", "alpha")]);
+    let manifest = a.join("crates/wf-agents");
+    let carrying = flows::carrying(&manifest, "0123abc");
     assert_eq!(
-        asked(&target, "names"),
-        "alpha/cells/x.toml,alpha/flow.toml,shared/rules.toml"
+        carrying.said,
+        [
+            "cargo::rerun-if-env-changed=WF_CHECKOUT",
+            "cargo::rerun-if-changed=../../flow",
+            "cargo::rerun-if-env-changed=WF_BUILD_COMMIT",
+            "cargo::rustc-env=WF_COMMIT=0123abc",
+        ]
     );
-    let again = built(&a, &target, None);
-    assert!(
-        !again.contains("Compiling"),
-        "a build with nothing changed compiled: {again}"
-    );
-    // A file edited, one added in a directory that is there, one taken away, and one in a directory that is new.
-    std::fs::write(a.join("flow/alpha/flow.toml"), "two").unwrap();
-    std::fs::write(a.join("flow/alpha/cells/y.toml"), "y").unwrap();
-    std::fs::remove_file(a.join("flow/alpha/cells/x.toml")).unwrap();
-    std::fs::create_dir_all(a.join("flow/beta")).unwrap();
-    std::fs::write(a.join("flow/beta/flow.toml"), "beta").unwrap();
-    built(&a, &target, None);
+    // A path cargo watches that is not there runs the script again at every build (cargo's documentation).
+    for line in &carrying.said {
+        if let Some(path) = line.strip_prefix("cargo::rerun-if-changed=") {
+            assert!(manifest.join(path).is_dir(), "{path} is watched and is not there");
+        }
+    }
     assert_eq!(
-        asked(&target, "names"),
-        "alpha/cells/y.toml,alpha/flow.toml,beta/flow.toml,shared/rules.toml"
+        carrying.flows.canonicalize().unwrap(),
+        a.join("flow").canonicalize().unwrap()
     );
-    assert_eq!(asked(&target, "alpha/flow.toml"), "two");
 }
