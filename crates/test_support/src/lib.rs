@@ -6,21 +6,21 @@
 //! before the standard library's in every module under that root, so no call changes; `clippy.toml` forbids the
 //! standard library's, so a root that lacks the line fails the lint.
 //!
-//! [`short`] cuts a value printed into the message of another kind of failure, and [`Panics`] and [`Cases`] are the
-//! one way the tests of random histories catch a failing history and say which properties failed and where.
-//! [`by_rank`] tells a printed value without the numbers of the places of its entries, to compare two histories of one
-//! work that differ in entries one has more of. [`without_tables`] leaves tables out of a TOML text, as the tests that
-//! give a project the repository's own declaration need where it holds a table the project cannot have.
+//! [`short`] cuts a value printed into the message of another kind of failure, and [`Panics`] lets a test catch a panic
+//! and read what it said and where it was, as the tests of the assertions do. [`by_rank`] tells a printed value without
+//! the numbers of the places of its entries, to compare two histories of one work that differ in entries one has more
+//! of. [`without_tables`] leaves tables out of a TOML text, as the tests that give a project the repository's own
+//! declaration need where it holds a table the project cannot have.
 
-mod cases;
 mod difference;
+mod panics;
 mod places;
 mod tables;
 
-pub use cases::{Cases, Panicked, Panics};
 pub use difference::{Short, cut, short};
 #[doc(hidden)]
 pub use difference::{failed_eq, failed_ne};
+pub use panics::{Panicked, Panics};
 pub use places::by_rank;
 pub use tables::without_tables;
 
