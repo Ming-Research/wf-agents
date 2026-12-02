@@ -134,16 +134,33 @@ fn a_database_with_tables_and_no_record_is_refused_by_the_migrations() {
     assert_eq!(bring(&db, &[A], None), Err(Fault::NoMigrationRecord));
 }
 
-/// A file made as the program kept it before the migrations had names: the first schema, brought by the migrations
-/// before the `done`th, with the version `done + 1` in place of the record of the names.
-fn made_with_the_old_numbering(path: &Path, done: usize) {
+/// A file with the first schema at version 1, as the program kept it before the migrations had names.
+fn first_schema(path: &Path) -> Connection {
     let file = Connection::open(path).expect("the database opens");
     file.execute_batch(SCHEMA_1).expect("the first schema is made");
     file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
         .expect("its version is written");
+    file
+}
+
+/// Brings the file by the migrations before the `done`th.
+fn brought_before(file: &Connection, done: usize) {
     let known = store::known();
     let stop = known.get(done).map(|m| m.name);
-    bring(&file, &known, stop).expect("the migrations run");
+    bring(file, &known, stop).expect("the migrations run");
+}
+
+/// A file made as the program kept it before the migrations had names: the first schema, brought by the migrations
+/// before the `done`th, with the version `done + 1` in place of the record of the names.
+fn made_with_the_old_numbering(path: &Path, done: usize) {
+    let file = first_schema(path);
+    brought_before(&file, done);
+    to_the_old_numbering(&file, done);
+}
+
+/// A file brought by the migrations before the `done`th given the version `done + 1` in place of the record of the
+/// names.
+fn to_the_old_numbering(file: &Connection, done: usize) {
     file.execute_batch(&format!(
         "DROP TABLE migrations; CREATE TABLE schema_version (version INTEGER PRIMARY KEY); \
          INSERT INTO schema_version VALUES ({});",
@@ -154,15 +171,21 @@ fn made_with_the_old_numbering(path: &Path, done: usize) {
 
 // A file with the version v has done the first v - 1 migrations: opened, it is given those names and no more, so that
 // it is brought to what a new file is by the rest. One given a name too many leaves a migration undone, and one given
-// a name too few does one again, which fails. The same from every version there is, the last among them.
+// a name too few does one again, which fails. The same from every version there is, the last among them. One file is
+// brought from the first schema through the versions in turn, and each old file is a copy of it as it stood at its
+// version, so that each migration runs once to make them all.
 #[test]
 fn a_file_with_a_version_of_the_old_numbering_is_given_the_names_the_migrations_of_that_version_had_done() {
     let new = Db::new();
     new.open();
     let current = shape(&new.path);
+    let through = Db::new();
+    let brought = first_schema(&through.path);
     for done_before in [0, 1, 19, 40, 47, 48, 49] {
+        brought_before(&brought, done_before);
         let old = Db::new();
-        made_with_the_old_numbering(&old.path, done_before);
+        std::fs::copy(&through.path, &old.path).expect("the file is copied");
+        to_the_old_numbering(&Connection::open(&old.path).expect("the database opens"), done_before);
         let before = dump(&old.path);
         old.open();
         assert_eq!(done(&old.path), all_migrations(), "from {done_before} done");
