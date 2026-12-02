@@ -1,7 +1,7 @@
-//! Builds the page into the binary: every file of the page's build (`client/dist`, which `npm run build` writes in
-//! `client/`) becomes a file the server serves, so that one command serves the page with nothing beside it. The page
-//! is part of the program, so a build without it fails and says how to make it; so does a build of a page that is not
-//! made from the sources the program is built with (`build_support/stamp.rs`). The checkout is found from where cargo
+//! Builds the page into the crate: every file of the page's build (`client/dist`, which `npm run build` writes in
+//! `client/`) becomes a file of `FILES`, which the program gives the server, so that one command serves the page with
+//! nothing beside it. The page is part of the program, so a build without it fails and says how to make it; so does a
+//! build of a page that is not made from the sources the program is built with (`build_support/stamp.rs`). The checkout is found from where cargo
 //! runs this script, not from where it was compiled, and the paths cargo is told to watch are from the package's root,
 //! so that two checkouts that share a build directory each watch their own files.
 

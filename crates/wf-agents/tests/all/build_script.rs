@@ -1,5 +1,5 @@
 //! The build script of `wf-agents`, which builds the repository's `flow/` into the program and says which commit the
-//! program was built from. Each test builds a small package of the workspace's layout (`crates/web/build_support`,
+//! program was built from. Each test builds a small package of the workspace's layout (`crates/page/build_support`,
 //! `crates/wf-agents` with the real `build.rs`, `flow/` beside them) with cargo, with a build directory of its own, and
 //! asks the program it made what it carries. The reference of each verdict is what cargo's documentation says of the
 //! values a script is given and the paths it watches, and what the script's own comment says it does: the build gives
@@ -11,7 +11,7 @@ use std::process::{Command, Output};
 /// The build script under test, and the files it includes.
 const BUILD: &str = include_str!("../../build.rs");
 const COMMIT_RS: &str = include_str!("../../build_support/commit.rs");
-const TREE_RS: &str = include_str!("../../../web/build_support/tree.rs");
+const TREE_RS: &str = include_str!("../../../page/build_support/tree.rs");
 /// The configuration that gives each checkout's build the path of the checkout, which the script watches.
 const CARGO_CONFIG: &str = include_str!("../../../../.cargo/config.toml");
 
@@ -22,7 +22,7 @@ fn checkout(base: &Path, name: &str, flows: &[(&str, &str)]) -> PathBuf {
     for dir in [
         package.join("src"),
         package.join("build_support"),
-        root.join("crates/web/build_support"),
+        root.join("crates/page/build_support"),
         root.join(".cargo"),
         root.join("flow"),
     ] {
@@ -40,7 +40,7 @@ fn checkout(base: &Path, name: &str, flows: &[(&str, &str)]) -> PathBuf {
     );
     put(package.join("build.rs"), BUILD);
     put(package.join("build_support/commit.rs"), COMMIT_RS);
-    put(root.join("crates/web/build_support/tree.rs"), TREE_RS);
+    put(root.join("crates/page/build_support/tree.rs"), TREE_RS);
     put(
         package.join("src/main.rs"),
         "include!(concat!(env!(\"OUT_DIR\"), \"/flows.rs\"));\n\

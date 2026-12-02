@@ -1657,7 +1657,7 @@ fn page(dirs: Vec<PathBuf>, port: u16) -> ExitCode {
             }
         };
         println!("The flow page of {shown} is at {}", flow_page(address));
-        match web::serve(listener, web::router(flows)).await {
+        match web::serve(listener, web::router(flows), page::FILES).await {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("the server stopped: {e}");

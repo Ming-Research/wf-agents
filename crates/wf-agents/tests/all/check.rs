@@ -1,6 +1,6 @@
 //! `wf-agents flow check`, run as the command: a definition is compiled against the sources outside a work and the
 //! acts that the engine has, by their names, so that a source or an act misspelt is a fault; and `wf-agents flow
-//! page`, which serves the flows of the directories it is given.
+//! page`, which serves the flows of the directories it is given and the page the program carries.
 
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -134,8 +134,8 @@ fn page(dirs: &[&Path]) -> Page {
     Page { child, port }
 }
 
-/// The JSON that `GET path` on the page answers.
-fn get_json(page: &Page, path: &str) -> serde_json::Value {
+/// The body of what `GET path` on the page answers, which must succeed.
+fn get(page: &Page, path: &str) -> String {
     let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, page.port)).expect("the page is reached");
     write!(stream, "GET {path} HTTP/1.0\r\nHost: 127.0.0.1:{}\r\n\r\n", page.port).expect("the request is sent");
     let mut answer = String::new();
@@ -145,7 +145,25 @@ fn get_json(page: &Page, path: &str) -> serde_json::Value {
         head.starts_with("HTTP/1.1 200") || head.starts_with("HTTP/1.0 200"),
         "{head}"
     );
-    serde_json::from_str(body).expect("the body is JSON")
+    body.to_string()
+}
+
+/// The JSON that `GET path` on the page answers.
+fn get_json(page: &Page, path: &str) -> serde_json::Value {
+    serde_json::from_str(&get(page, path)).expect("the body is JSON")
+}
+
+// The program carries the page as the page's build left it in `client/dist`, and serves its entry page at the root.
+#[test]
+fn the_flow_page_serves_the_page_that_was_built() {
+    let small = small();
+    let page = page(&[small.as_path()]);
+    let built = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../client/dist/index.html");
+    let built = fs::read_to_string(&built).expect("the page was built");
+    assert!(
+        get(&page, "/") == built,
+        "the page served at / is not client/dist/index.html"
+    );
 }
 
 // The page lists a flow for each directory given, in the order given, each by the name its definition gives.
