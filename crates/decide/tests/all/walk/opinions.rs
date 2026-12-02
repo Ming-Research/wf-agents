@@ -170,11 +170,10 @@ fn a_cause_records_the_version_last_worked_from_beside_the_one_consumed_counting
     );
 }
 
-// The version a cause records as last worked from, judged by the histories' own reading of the records, which is
-// written from the design text (`data-and-context`, 10) and calls none of the walk: where the owner ruled on a judge's
-// point, the reading and the walk agree and both name the ruled version; where the cell then wrote an answer of its own
-// after it, both name that answer. The histories reach no run whose version worked from is one the owner ruled on, so
-// this is the one place the reading's ruled case is checked against the walk's. In memory, milliseconds.
+// The version a cause records as last worked from, judged by the independent reading of the records (crate `reading`),
+// which is written from the design text (`data-and-context`, 10) and calls none of the walk: where the owner ruled on a
+// judge's point, the reading and the walk agree and both name the ruled version; where the cell then wrote an answer of
+// its own after it, both name that answer.
 #[test]
 fn the_independent_reading_names_the_same_version_worked_from_as_the_walk_where_the_owner_ruled_and_then_the_cell_wrote()
  {

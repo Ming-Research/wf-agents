@@ -98,6 +98,28 @@ fn a_question_the_cell_waits_for_holds_the_work_no_more_while_the_cell_is_skippe
 }
 
 #[test]
+fn a_merge_begun_while_the_asking_cell_was_skipped_ends_the_work_though_its_question_holds_the_work_again_by_then() {
+    // The merge's round, once begun, is under way until it ends, and its finish ends the work: a question whose cell
+    // applies again meanwhile holds back what begins after the round, and nothing begins after the merge.
+    let mut w = World::with_gate(vec![
+        cell("research", &["brief"], &["deep"]),
+        when("deep", "yes", cell("design", &["brief"], &["design"])),
+    ]);
+    w.person_writes("brief");
+    w.run("research", &[("deep", Value("yes"))]);
+    w.run("design", &[("design", Matters)]);
+    w.questions("design", "how", true);
+    w.says("the merge may go", true);
+    assert_eq!(w.decide(), waits_for("design", "how"));
+    w.person_sets("deep", "no");
+    let merge = w.start("merge");
+    w.person_sets("deep", "yes");
+    assert_eq!(w.decide(), busy("merge", merge));
+    w.finish("merge", &[]);
+    assert_eq!(w.decide(), Decision::Ended(End::Merged));
+}
+
+#[test]
 fn a_question_the_cell_does_not_wait_for_holds_nothing() {
     let (w, _) = asked(false);
     assert!(matches!(w.decide(), Decision::Run { cell, .. } if cell.as_str() == "implement"));

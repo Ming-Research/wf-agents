@@ -158,6 +158,69 @@ fn a_run_at_rest_whose_cell_becomes_skipped_is_abandoned_and_the_cell_does_not_r
 }
 
 #[test]
+fn a_run_abandoned_as_its_cell_is_skipped_consumes_nothing_and_the_cell_runs_for_the_same_version_once_it_applies() {
+    let (mut w, c1, tests) = tested();
+    w.person_writes("brief");
+    let c2 = w.run("implement", &[("code", Matters)]);
+    w.run("review", &[("more", Value("yes"))]);
+    w.start("testing");
+    w.returns("testing");
+    w.person_sets("more", "no");
+    assert!(matches!(w.abandon(), Abandoning::NoLongerApplies));
+    w.run("check", &[]);
+    w.person_sets("more", "yes");
+    // The run that was abandoned started from the second code and dealt with nothing: the first is still the version
+    // the testing consumed.
+    assert_eq!(
+        w.decide(),
+        runs(
+            "testing",
+            vec![changed("code", Some(c1), false)],
+            &[("code", Some(c2)), ("tests", Some(tests))]
+        )
+    );
+}
+
+#[test]
+fn a_persons_opinion_its_judge_wrote_over_while_the_cell_was_skipped_runs_the_cell_once_it_applies_and_is_no_way_round()
+{
+    // The judge after the cell reads the brief, so it runs while the cell is skipped, writing its opinions for the cell
+    // over the owner's: the owner's version still reaches the cell, as a reason no cell after it wrote alone.
+    let cells = vec![
+        cell("ask", &["brief"], &["choice"]),
+        when("choice", "yes", cell("write", &["brief", "opinions"], &["text"])),
+        cell("judge", &["brief", "text"], &["opinions"]),
+    ];
+    let mut w = World::with_gate(cells);
+    let consumed = w.person_writes("brief");
+    w.run("ask", &[("choice", Value("yes"))]);
+    let first = w.run("write", &[("text", Matters)]);
+    w.run("judge", &[]);
+    w.person_sets("choice", "no");
+    w.person_writes("opinions");
+    let again = w.person_writes("brief");
+    w.run("ask", &[("choice", Value("no"))]);
+    let judged = w.run("judge", &[("opinions", Matters)]);
+    assert_eq!(w.decide(), resting());
+    w.person_sets("choice", "yes");
+    assert_eq!(
+        w.decide(),
+        runs(
+            "write",
+            vec![
+                changed("brief", Some(consumed), false),
+                changed("opinions", None, false)
+            ],
+            &[
+                ("brief", Some(again)),
+                ("opinions", Some(judged)),
+                ("text", Some(first))
+            ]
+        )
+    );
+}
+
+#[test]
 fn a_condition_on_a_block_a_later_cell_writes_is_met_once_that_cell_wrote_it() {
     let cells = vec![
         when("choice", "yes", cell("first", &["brief"], &["x"])),

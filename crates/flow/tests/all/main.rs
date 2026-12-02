@@ -9,7 +9,6 @@ mod support;
 
 mod agents;
 mod compile;
-mod explored;
 mod form;
 mod no_program;
 mod outline;

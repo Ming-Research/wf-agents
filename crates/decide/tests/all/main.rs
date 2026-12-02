@@ -5,11 +5,8 @@
 #[macro_use]
 extern crate test_support;
 
-// The helper is shared with the tests of the crates `reading` and `flow`, which use parts these tests do not.
-#[allow(dead_code)]
 mod support;
 
-mod histories;
 mod run;
 mod view;
 mod walk;

@@ -1,11 +1,9 @@
-//! The histories' own reading of a work's records, written from the design tree and not from the walk: the versions of
-//! each block, the meaning of each, what each cell consumed, what is new to it, what calls it is owed, which questions
-//! hold the work and why a run would start (design document `data-and-context`). The properties are judged by this
-//! reading, so that a fault in the walk's own reading is not repeated in the judging. It reads only the records and the
-//! flow, with its named tests, never what the deciding code works out of them: it takes the deciding code's types and
-//! calls none of its walk. It is read by every test that judges the deciding code by the records, the histories of
-//! crate `decide` and the exploration of the repository's own flow (crate `flow`, `tests/all/explored`), so it is one
-//! reading they share.
+//! A reading of a work's records that is apart from the walk's, written from the design tree and not from the walk: the
+//! versions of each block, the meaning of each, what each cell consumed, what is new to it, what calls it is owed,
+//! which questions hold the work and why a run would start (design document `data-and-context`). A test that judges the
+//! deciding code by the records judges by this reading, so that a fault in the walk's own reading is not repeated in
+//! the judging. It reads only the records and the flow, with its named tests, never what the deciding code works out of
+//! them: it takes the deciding code's types and calls none of its walk. The tests of crate `decide` read it.
 
 use std::collections::{BTreeMap, BTreeSet};
 
