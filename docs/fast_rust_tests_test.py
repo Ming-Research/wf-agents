@@ -1,0 +1,401 @@
+#!/usr/bin/env python3
+"""Tests of `fast_rust_tests.py`: the parts that need no Cargo. Each case reads the script as a module and calls one of
+its functions on a small source, a small workspace written to a temporary directory, or the records of a made-up
+request; the wrappers are run for real, on Python in place of rustc, the linker and Cargo. Run it with
+`python3 docs/fast_rust_tests_test.py` from any directory (it needs a python with `tomllib`, from 3.11).
+"""
+
+import ast
+import contextlib
+import importlib.util
+import io
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+SCRIPT = Path(__file__).resolve().parent / "fast_rust_tests.py"
+spec = importlib.util.spec_from_file_location("fast_rust_tests", SCRIPT)
+fr = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(fr)
+
+
+def write(root: Path, files: dict):
+    for path, text in files.items():
+        path = root / path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+
+class Parse(unittest.TestCase):
+    def test_only_functions_with_a_test_attribute_directly_in_a_module_are_tests(self):
+        source = r'''
+//! #[test] fn in_a_comment() {}
+#[test]
+fn plain() {}
+#[tokio::test(flavor = "multi_thread")]
+async fn on_tokio() {}
+#[test]
+#[should_panic(expected = "a ] in a string")]
+pub(crate) fn with_more_attributes() {}
+#[cfg(test)]
+fn not_a_test() {}
+fn outer() {
+    #[test]
+    fn inside_a_function() {}
+}
+impl Thing {
+    #[test]
+    fn in_an_impl() {}
+}
+macro_rules! make {
+    () => {
+        #[test]
+        fn in_a_macro() {}
+    };
+}
+/* a block /* nested */ #[test] fn in_a_block_comment() {} */
+const TEXT: &str = "#[test] fn in_a_string() {} mod in_a_string;";
+const RAW: &str = r#"a " quote, #[test] fn in_a_raw_string() {} }"#;
+const BRACE: char = '{';
+const QUOTE: char = '"';
+fn lifetimes<'a>(x: &'a str) -> &'a str { x }
+#[test]
+fn after_all_of_that() {}
+'''
+        top = fr.parse(source, Path("/c/src/lib.rs"), True)
+        self.assertEqual(top.tests, ["plain", "on_tokio", "with_more_attributes", "after_all_of_that"])
+        self.assertEqual(top.children, {})
+
+    def test_modules_in_blocks_and_in_files_are_kept_with_their_path_attribute(self):
+        source = """
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_row() {}
+    mod deeper {
+        #[test]
+        fn a_cell() {}
+        mod in_a_file;
+    }
+}
+pub mod declared;
+#[path = "elsewhere/other.rs"]
+mod moved;
+"""
+        top = fr.parse(source, Path("/c/src/lib.rs"), True)
+        self.assertEqual(sorted(top.children), ["declared", "moved", "tests"])
+        [tests] = top.children["tests"]
+        self.assertEqual((tests.tests, tests.inline), (["a_row"], ("tests",)))
+        [deeper] = tests.children["deeper"]
+        self.assertEqual((deeper.tests, deeper.inline), (["a_cell"], ("tests", "deeper")))
+        self.assertIsInstance(deeper.children["in_a_file"][0], fr.Declared)
+        self.assertEqual(top.children["moved"][0].path, "elsewhere/other.rs")
+        self.assertIsNone(top.children["declared"][0].path)
+
+
+class Modules(unittest.TestCase):
+    def test_a_declared_module_is_looked_for_where_rustc_looks_for_it(self):
+        def files(file, mod_rs, inline, name, path=None):
+            module = fr.Module(Path(file), mod_rs, inline)
+            return [(str(p), m) for p, m in fr.files_of(module, fr.Declared(name, path))]
+
+        self.assertEqual(files("/c/src/lib.rs", True, (), "a"), [("/c/src/a.rs", False), ("/c/src/a/mod.rs", True)])
+        self.assertEqual(files("/c/src/a.rs", False, (), "b"), [("/c/src/a/b.rs", False), ("/c/src/a/b/mod.rs", True)])
+        self.assertEqual(files("/c/src/a.rs", False, ("t",), "b")[0], ("/c/src/a/t/b.rs", False))
+        self.assertEqual(files("/c/src/a/mod.rs", True, (), "b")[0], ("/c/src/a/b.rs", False))
+        # A `#[path]` is from the file's directory outside a block, and from the blocks' directories inside one.
+        self.assertEqual(files("/c/src/a.rs", False, (), "x", "p.rs"), [("/c/src/p.rs", True)])
+        self.assertEqual(files("/c/src/a.rs", False, ("t",), "x", "p.rs"), [("/c/src/a/t/p.rs", True)])
+        self.assertEqual(files("/c/src/lib.rs", True, ("t",), "x", "p.rs"), [("/c/src/t/p.rs", True)])
+
+    def test_a_name_is_followed_through_blocks_files_and_path_attributes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write(root, {
+                "src/lib.rs": "mod git;\nmod moved_here;\n#[path = \"../shared/helpers.rs\"]\nmod helpers;\n",
+                "src/git.rs": "#[cfg(test)]\nmod tests {\n    #[test]\n    fn a_file_is_added() {}\n    mod deep;\n}\n",
+                "src/git/tests/deep.rs": "#[test]\nfn deep_one() {}\n",
+                "src/moved_here/mod.rs": "mod child;\n",
+                "src/moved_here/child.rs": "#[test]\nfn in_child() {}\n",
+                "shared/helpers.rs": "mod inner;\n#[test]\nfn helper_test() {}\n",
+                "shared/inner.rs": "#[test]\nfn inner_test() {}\n",
+            })
+            program = fr.Program("c", root, "lib", "c", root / "src/lib.rs")
+            reader = fr.Reader()
+            for name in ["git::tests::a_file_is_added", "git::tests::deep::deep_one", "moved_here::child::in_child",
+                         "helpers::helper_test", "helpers::inner::inner_test"]:
+                self.assertTrue(reader.holds(program, name), name)
+            for name in ["a_file_is_added", "git::a_file_is_added", "git::tests::missing", "nowhere::x"]:
+                self.assertFalse(reader.holds(program, name), name)
+            self.assertEqual(
+                sorted(reader.every_test(program)),
+                ["git::tests::a_file_is_added", "git::tests::deep::deep_one", "helpers::helper_test",
+                 "helpers::inner::inner_test", "moved_here::child::in_child"],
+            )
+
+
+def workspace(root: Path):
+    """A workspace of three members: `lower`, with tests in its library and in `tests/all`; `upper`, with the same and a
+    second program under `tests/`; and `tool`, a binary with tests and a test program that has no harness."""
+    write(root, {
+        "Cargo.toml": '[workspace]\nmembers = ["crates/*"]\nexclude = ["crates/left_out"]\n',
+        "crates/lower/Cargo.toml": '[package]\nname = "lower"\n',
+        "crates/lower/src/lib.rs": "#[cfg(test)]\nmod tests {\n    #[test]\n    fn shared_name() {}\n}\n",
+        "crates/lower/tests/all/main.rs": "mod histories;\n",
+        "crates/lower/tests/all/histories.rs": "#[test]\nfn every_history_ends() {}\n",
+        "crates/upper/Cargo.toml": '[package]\nname = "upper"\n',
+        "crates/upper/src/lib.rs": (
+            "#[cfg(test)]\nmod tests {\n    #[test]\n    fn shared_name() {}\n    #[test]\n    fn own() {}\n}\n"
+        ),
+        "crates/upper/tests/all/main.rs": "#[test]\nfn upper_all() {}\n",
+        "crates/upper/tests/second.rs": "#[test]\nfn in_second() {}\n",
+        "crates/tool/Cargo.toml": (
+            '[package]\nname = "tool"\n\n[lib]\ntest = false\n\n[[test]]\nname = "custom"\nharness = false\n'
+        ),
+        "crates/tool/src/lib.rs": "#[test]\nfn untested_library() {}\n",
+        "crates/tool/src/main.rs": "fn main() {}\n#[test]\nfn in_the_binary() {}\n",
+        "crates/tool/src/bin/extra.rs": "fn main() {}\n#[test]\nfn in_extra() {}\n",
+        "crates/tool/tests/custom.rs": "#[test]\nfn without_harness() {}\n",
+        "crates/left_out/Cargo.toml": '[package]\nname = "left_out"\n',
+        "crates/left_out/src/lib.rs": "#[test]\nfn excluded() {}\n",
+    })
+
+
+class Workspace(unittest.TestCase):
+    def test_the_programs_are_those_cargo_tests(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            workspace(root)
+            programs = fr.workspace_programs(root)
+            self.assertEqual(
+                [p.binary_id() for p in programs],
+                ["lower", "lower::all", "tool::bin/extra", "tool::bin/tool", "upper", "upper::all", "upper::second"],
+            )
+            selectors = {p.binary_id(): p.selector() for p in programs}
+            self.assertEqual(selectors["lower"], ("--lib",))
+            self.assertEqual(selectors["upper::all"], ("--test", "all"))
+            self.assertEqual(selectors["tool::bin/tool"], ("--bin", "tool"))
+            self.assertEqual(fr.workspace_root(root / "crates/lower/src"), root)
+
+    def test_autotests_off_leaves_only_the_declared_programs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write(root, {
+                "Cargo.toml": (
+                    '[package]\nname = "one"\nautotests = false\n\n[[test]]\nname = "named"\npath = "checks/x.rs"\n'
+                ),
+                "src/lib.rs": "",
+                "tests/found.rs": "",
+                "checks/x.rs": "",
+            })
+            self.assertEqual([p.binary_id() for p in fr.workspace_programs(root)], ["one", "one::named"])
+
+
+class Requests(unittest.TestCase):
+    def request(self, root, names):
+        return fr.Request(fr.read_names(names), fr.workspace_programs(root), fr.Reader())
+
+    def test_each_name_goes_to_the_programs_that_hold_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            workspace(root)
+            request = self.request(root, [
+                "  histories::every_history_ends ", "tests::shared_name", "tests::own", "in_the_binary", "",
+                "tests::own", "no::such::test", "excluded", "untested_library", "without_harness",
+                "a page > shows a row",
+            ])
+            held = {n: [p.binary_id() for p in ps] for n, ps in request.held.items()}
+            self.assertEqual(held, {
+                "histories::every_history_ends": ["lower::all"],
+                "tests::shared_name": ["lower", "upper"],
+                "tests::own": ["upper"],
+                "in_the_binary": ["tool::bin/tool"],
+            })
+            self.assertEqual(request.unheld, ["no::such::test", "excluded", "untested_library", "without_harness"])
+            self.assertEqual(request.not_rust, ["a page > shows a row"])
+
+    def test_packages_that_need_the_same_programs_share_a_run_and_each_run_selects_only_its_names(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            workspace(root)
+            request = self.request(root, ["tests::shared_name", "histories::every_history_ends", "upper_all"])
+            runs = [(packages, targets, {p.binary_id(): n for p, n in chosen.items()})
+                    for packages, targets, chosen in fr.plan_runs(request.wanted())]
+            self.assertEqual(runs, [
+                (["lower", "upper"], ["--lib", "--test", "all"],
+                 {"lower": ["tests::shared_name"], "upper": ["tests::shared_name"],
+                  "lower::all": ["histories::every_history_ends"], "upper::all": ["upper_all"]}),
+            ])
+            request = self.request(root, ["tests::own", "histories::every_history_ends", "in_the_binary"])
+            runs = fr.plan_runs(request.wanted())
+            self.assertEqual([(p, t) for p, t, _ in runs],
+                             [(["tool"], ["--bin", "tool"]), (["upper"], ["--lib"]), (["lower"], ["--test", "all"])])
+            self.assertEqual(
+                fr.filterset(runs[2][2]), "(binary_id(=lower::all) & (test(=histories::every_history_ends)))"
+            )
+            self.assertEqual(fr.filterset({p: ["a", "b::c"] for p in runs[1][2]}),
+                             "(binary_id(=upper) & (test(=a) | test(=b::c)))")
+
+    def test_a_request_of_names_that_no_program_holds_writes_an_empty_result_and_runs_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, results = Path(tmp) / "w", Path(tmp) / "results"
+            workspace(root)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = fr.main(["--root", str(root), "--results", str(results), "no::such", "a page > row"])
+            self.assertEqual(code, 0)
+            self.assertEqual([p.name for p in results.iterdir()], ["rust.xml"])
+            self.assertEqual((results / "rust.xml").read_text(), "<testsuites/>\n")
+            self.assertIn("no::such: no test program holds it", out.getvalue())
+            self.assertIn("a page > row: not a Rust test's name", out.getvalue())
+            # The results of an earlier request are never taken for this one's.
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(fr.main(["--root", str(root), "--results", str(results), "no::such"]), 2)
+
+
+class NextestSettings(unittest.TestCase):
+    def test_the_stop_and_a_junit_path_go_to_the_tool_configuration_unless_the_project_sets_them(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            junit, text = fr.nextest_settings(root, "ci", root / "target", 30)
+            self.assertEqual(junit, root / "target/nextest/ci/junit.xml")
+            self.assertEqual(
+                text,
+                '[profile.ci]\nslow-timeout = { period = "30s", terminate-after = 1 }\n\n'
+                '[profile.ci.junit]\npath = "junit.xml"\n',
+            )
+            write(root, {".config/nextest.toml": '[store]\ndir = "out"\n[profile.ci.junit]\npath = "r.xml"\n'})
+            junit, text = fr.nextest_settings(root, "ci", root / "target", None)
+            self.assertEqual((junit, text), (root / "out/ci/r.xml", ""))
+            write(root, {".config/nextest.toml": '[profile.ci]\nslow-timeout = "60s"\n'})
+            with self.assertRaises(fr.Failure):
+                fr.nextest_settings(root, "ci", root / "target", 30)
+            self.assertEqual(fr.nextest_settings(root, "ci", root / "target", None)[1],
+                             '[profile.ci.junit]\npath = "junit.xml"\n')
+
+    def test_the_target_directory_comes_from_the_environment_then_the_configuration(self):
+        root = Path("/w")
+        configs = [(Path("/w/.cargo/config.toml"), {"build": {"target-dir": "out"}})]
+        self.assertEqual(fr.target_directory(root, {"CARGO_TARGET_DIR": "/t"}, configs), Path("/t"))
+        self.assertEqual(fr.target_directory(root, {}, configs), Path("/w/out"))
+        self.assertEqual(fr.target_directory(root, {}, []), Path("/w/target"))
+
+
+class Results(unittest.TestCase):
+    def test_a_program_not_built_is_a_suite_with_no_case_and_its_first_own_error(self):
+        program = fr.Program("upper", Path("/w/crates/upper"), "test", "all", Path("/w/crates/upper/tests/all/main.rs"))
+
+        def message(directory, kind, name, text):
+            return {"reason": "compiler-message", "manifest_path": f"{directory}/Cargo.toml",
+                    "target": {"kind": [kind], "name": name}, "message": {"level": "error", "rendered": text}}
+
+        own = message("/w/crates/upper", "test", "all", "error[E0425]: cannot find value `x`")
+        below = message("/w/crates/lower", "lib", "lower", "error[E0308]: mismatched types")
+        warning = dict(own, message={"level": "warning", "rendered": "unused"})
+        self.assertEqual(fr.why_unbuilt([warning, own, below], program), "error[E0425]: cannot find value `x`")
+        self.assertEqual(fr.why_unbuilt([below], program),
+                         "not built: the lib lower, which it uses, did not compile:\nerror[E0308]: mismatched types")
+        lib = fr.Program("upper", Path("/w/crates/upper"), "lib", "upper", Path("/w/crates/upper/src/lib.rs"))
+        self.assertEqual(fr.why_unbuilt([message("/w/crates/upper", "lib", "upper", "e")], lib), "e")
+        xml = ET.fromstring(fr.unbuilt_xml([("upper::all", "error <here> & \"there\"")]))
+        [suite] = xml.iter("testsuite")
+        self.assertEqual((suite.get("name"), list(suite.iter("testcase"))), ("upper::all", []))
+        self.assertEqual(suite.find("error").text, "error <here> & \"there\"")
+
+    def test_what_became_of_each_test_is_read_from_nextests_junit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "rust-1.xml"
+            path.write_text("""<testsuites>
+  <testsuite name="lower"><testcase name="tests::a"/><testcase name="tests::b"><failure type="test failure"/></testcase>
+  <testcase name="tests::c"><failure type="test timeout"/></testcase></testsuite>
+  <testsuite name="upper"><testcase name="tests::a"><skipped/></testcase></testsuite>
+</testsuites>""")
+            self.assertEqual(fr.outcomes([path]), {
+                "tests::a": [("lower", "passed"), ("upper", "skipped")],
+                "tests::b": [("lower", "failed")],
+                "tests::c": [("lower", "stopped")],
+            })
+
+
+class Time(unittest.TestCase):
+    def test_the_pieces_add_up_to_the_total_and_leave_the_wrappers_out(self):
+        records = [
+            {"role": "cargo", "command": "metadata", "child": 0.2, "wrapper": 0.02, "status": 0},
+            {"role": "cargo", "command": "test", "child": 4.0, "wrapper": 0.02, "status": 0},
+            {"role": "query", "child": 0.05, "wrapper": 0.01, "status": 0},
+            {"role": "compile", "crate": "upper", "test": True, "package": "upper", "manifest_dir": "/w/upper",
+             "child": 3.0, "wrapper": 0.01, "status": 0},
+            {"role": "link", "child": 0.8, "wrapper": 0.01, "status": 0},
+        ]
+        result = fr.account(records, own=0.3, children=5.0, finding=0.1, queries=0.04)
+        p = {k: round(v, 6) for k, v in result["pieces"].items()}
+        self.assertEqual(p["compiling"], round(3.0 - 0.8 - 0.01, 6))
+        self.assertEqual(p["linking"], 0.8)
+        # Cargo's own work is every run of Cargo less the compiles and the compiler wrapper's own time.
+        self.assertEqual(p["cargo"], round(4.2 - 3.0 - 0.01 - 0.01, 6))
+        self.assertEqual(p["tests"], round(5.0 - 0.04 - 4.2 - 0.04, 6))
+        self.assertEqual(p["own"], round(0.3 - 0.1 + 0.04, 6))
+        self.assertAlmostEqual(sum(result["pieces"].values()), result["total"])
+        self.assertAlmostEqual(result["total"], 5.3 - 0.07)
+        self.assertEqual(result["cargo_runs"], ["metadata", "test"])
+        self.assertIn("upper upper (tests)", fr.time_table(result, Path("/w")))
+
+
+class Wrappers(unittest.TestCase):
+    def executable(self, path: Path, text: str) -> Path:
+        path.write_text(f"#!{sys.executable} -I\n{text}")
+        path.chmod(0o755)
+        return path
+
+    def test_cargo_a_compile_and_its_link_are_logged_with_their_times_and_exit_codes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            rustc_wrapper = fr.write_wrapper(tmp / "own/rustc", "rustc")
+            linker_wrapper = fr.write_wrapper(tmp / "own/linker/cc", "linker")
+            cargo_wrapper = fr.write_wrapper(tmp / "own/cargo", "cargo")
+            log = tmp / "log"
+            # Python programs stand in for the linker, for rustc, which starts the linker by its name as rustc does
+            # and ends with 3, and for Cargo, which runs that compile and says whether it was given `CARGO`.
+            linker = self.executable(tmp / "real-cc", "")
+            rustc = self.executable(
+                tmp / "rustc", "import subprocess, sys\nsubprocess.run(['cc', '-o', 'out'])\nsys.exit(3)\n"
+            )
+            compile_ = [str(rustc_wrapper), str(rustc), "--crate-name", "demo", "--test"]
+            cargo = self.executable(tmp / "cargo", f"import os, subprocess\nsubprocess.run({compile_!r})\n"
+                                    "print('CARGO' in os.environ)\n")
+            path = f"{tmp / 'own/linker'}{os.pathsep}{os.environ['PATH']}"
+            env = dict(os.environ, **{fr.LOG_VAR: str(log), fr.LINKER_VAR: str(linker), fr.CARGO_VAR: str(cargo),
+                                      "CARGO": "given", "PATH": path})
+            done = subprocess.run([str(cargo_wrapper), "--color=never", "test", "--no-run"], env=env,
+                                  capture_output=True, text=True)
+            self.assertEqual((done.returncode, done.stdout), (0, "False\n"))
+            records = [ast.literal_eval(line) for line in log.read_text().splitlines()]
+        self.assertEqual([r["role"] for r in records], ["link", "compile", "cargo"])
+        link, compile_record, cargo_record = records
+        self.assertEqual((compile_record["crate"], compile_record["test"], compile_record["status"]), ("demo", True, 3))
+        self.assertEqual(cargo_record["command"], "test")
+        # Each program's time holds the time of what it waited for, and each wrapper's own time is apart.
+        self.assertGreater(compile_record["child"], link["child"] + link["wrapper"])
+        self.assertGreater(cargo_record["child"], compile_record["child"] + compile_record["wrapper"])
+        self.assertTrue(all(r["wrapper"] > 0 for r in records))
+
+    def test_the_workspaces_own_compiler_wrapper_still_runs_rustc_and_a_query_is_no_compile(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            wrapper = fr.write_wrapper(tmp / "own/rustc", "rustc")
+            inner = self.executable(tmp / "inner", "import subprocess, sys\nprint('inner', flush=True)\n"
+                                    "sys.exit(subprocess.run(sys.argv[1:]).returncode)\n")
+            rustc = self.executable(tmp / "rustc", "print('rustc')\n")
+            log = tmp / "log"
+            env = dict(os.environ, **{fr.LOG_VAR: str(log), fr.INNER_VAR: str(inner)})
+            done = subprocess.run([str(wrapper), str(rustc), "-vV"], env=env, capture_output=True, text=True)
+            self.assertEqual((done.returncode, done.stdout), (0, "inner\nrustc\n"))
+            self.assertEqual([ast.literal_eval(line)["role"] for line in log.read_text().splitlines()], ["query"])
+
+
+if __name__ == "__main__":
+    unittest.main()
