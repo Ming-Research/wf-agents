@@ -9,15 +9,11 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use rusqlite::{Connection, OptionalExtension};
 use work::Time;
 
 use crate::Fault;
-
-/// How long a write waits for a lock another connection holds.
-const WAIT: Duration = Duration::from_secs(10);
 
 /// A copy that was taken.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -75,12 +71,9 @@ impl Backups {
         Ok(backups)
     }
 
-    /// A connection of its own to the file.
+    /// A connection of its own to the file ([`crate::connect`]).
     fn connect(&self) -> Result<Connection, Fault> {
-        let db = Connection::open(&self.path)?;
-        db.busy_timeout(WAIT)?;
-        db.pragma_update(None, "foreign_keys", "ON")?;
-        Ok(db)
+        crate::connect(&self.path)
     }
 
     /// Records that the copy of this name was taken at `taken`; it takes the next place in the order.

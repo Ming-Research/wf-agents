@@ -31,7 +31,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use rusqlite::{Connection, params};
 use work::Time;
 
-use crate::{Fault, Item, ItemNumber, WorkNumber, items};
+use crate::{Fault, Item, ItemNumber, WorkNumber, cached, execute, items};
 
 /// The main dependency of each item that some item depends on: by that item, the item whose dependency on it is the
 /// main one.
@@ -226,11 +226,11 @@ pub(crate) fn settle(db: &Connection, at: Option<Time>, chosen: &[(ItemNumber, I
 /// How many cancels and how many reopens the store keeps of the work: a save that adds to either may change which
 /// dependency is the main one.
 pub(crate) fn ends(db: &Connection, work: WorkNumber) -> Result<(u64, u64), Fault> {
-    Ok(db.query_row(
+    Ok(cached(
+        db,
         "SELECT (SELECT count(*) FROM cancelled WHERE work = ?1), (SELECT count(*) FROM reopened WHERE work = ?1)",
-        [work.0],
-        |row| Ok((row.get(0)?, row.get(1)?)),
-    )?)
+    )?
+    .query_row([work.0], |row| Ok((row.get(0)?, row.get(1)?)))?)
 }
 
 /// Marks the main dependency of each item some item depends on, as the store first keeps them: each chosen as the
@@ -241,7 +241,8 @@ pub(crate) fn mark(db: &Connection) -> Result<(), Fault> {
 
 /// The main dependencies the store keeps: of each item, the one its latest row names, where that names one.
 fn kept(db: &Connection) -> Result<Mains, Fault> {
-    let mut query = db.prepare(
+    let mut query = cached(
+        db,
         "SELECT on_item, item FROM mains AS latest \
          WHERE n = (SELECT max(n) FROM mains WHERE on_item = latest.on_item)",
     )?;
@@ -257,7 +258,8 @@ fn kept(db: &Connection) -> Result<Mains, Fault> {
 
 /// The items whose works are cancelled: cancelled, and not reopened since.
 fn cancelled(db: &Connection) -> Result<BTreeSet<ItemNumber>, Fault> {
-    let mut query = db.prepare(
+    let mut query = cached(
+        db,
         "SELECT works.item FROM works \
          WHERE (SELECT max(at) FROM cancelled WHERE work = works.number) \
              > coalesce((SELECT max(at) FROM reopened WHERE work = works.number), -1)",
@@ -272,7 +274,8 @@ fn cancelled(db: &Connection) -> Result<BTreeSet<ItemNumber>, Fault> {
 
 /// Keeps that the main dependency of `of` is that of `main` from this time on, or that it has none.
 fn keep(db: &Connection, of: ItemNumber, main: Option<ItemNumber>, at: Option<Time>) -> Result<(), Fault> {
-    db.execute(
+    execute(
+        db,
         "INSERT INTO mains (on_item, item, at) VALUES (?1, ?2, ?3)",
         params![of.0, main.map(|main| main.0), at.map(|at| at.0)],
     )?;

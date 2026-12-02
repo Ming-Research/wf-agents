@@ -17,7 +17,6 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use rusqlite::{Connection, params};
 use work::Time;
@@ -25,9 +24,6 @@ use work::Time;
 pub use work::talk::Who;
 
 use crate::{Fault, ItemNumber};
-
-/// How long a read waits for a lock another connection holds.
-const WAIT: Duration = Duration::from_secs(10);
 
 /// How the table writes who said a message.
 pub(crate) fn kept(who: Who) -> &'static str {
@@ -185,12 +181,9 @@ impl Talks {
         Ok(talks)
     }
 
-    /// A connection of its own to the file.
+    /// A connection of its own to the file ([`crate::connect`]).
     fn connect(&self) -> Result<Connection, Fault> {
-        let db = Connection::open(&self.path)?;
-        db.busy_timeout(WAIT)?;
-        db.pragma_update(None, "foreign_keys", "ON")?;
-        Ok(db)
+        crate::connect(&self.path)
     }
 
     /// How each item's talk stands, for the items that have one, in the order of their numbers.
