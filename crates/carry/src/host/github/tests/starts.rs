@@ -1,0 +1,55 @@
+//! How often each operation of the GitHub host starts git, counted as `crate::git::tests::starts` counts it. GitHub is a
+//! bare repository in the test's directory, which the fake of GitHub's API works in with git of its own, started
+//! without `build`, so that only the engine's starts are counted.
+
+use super::*;
+use crate::git::tests::starts::{counted, made};
+
+/// One look of the watch of main: the repository's configuration, then main's head fetched from GitHub.
+#[tokio::test]
+async fn a_look_of_the_watch_of_main_on_github() {
+    let hub = Hub::new();
+    let look = async {
+        crate::git::repository_configuration(&hub.repo.project).await?;
+        hub.host.main().await
+    };
+    let (head, starts) = counted(&hub.repo, look).await;
+    head.expect("main's head is read");
+    made(&starts, 3);
+}
+
+/// The start of a new work, from main's head on GitHub.
+#[tokio::test]
+async fn the_start_of_a_new_work_on_github() {
+    let hub = Hub::new();
+    let place = hub.place();
+    let (started, starts) = counted(
+        &hub.repo,
+        crate::acts::start(&hub.repo.project, &hub.host, &branch(&place), &Mutex::new(())),
+    )
+    .await;
+    started.expect("the work starts");
+    made(&starts, 7);
+}
+
+/// The verdict on a work's commit, whose full workflows pass: the push, the pull request, the workflows' runs.
+#[tokio::test]
+async fn the_verdict_of_github() {
+    let hub = Hub::new();
+    let head = hub.committed().await;
+    hub.green(&head);
+    let (verdict, starts) = counted(&hub.repo, hub.verdict(&head)).await;
+    verdict.expect("the commit is judged").expect("it is not stopped");
+    made(&starts, 2);
+}
+
+/// The merge of a checked work's pull request.
+#[tokio::test]
+async fn the_merge_on_github() {
+    let hub = Hub::new();
+    let checked = hub.committed().await;
+    hub.pushed_and_checked_after(checked.clone()).await;
+    let (merged, starts) = counted(&hub.repo, hub.merge(&checked)).await;
+    merged.expect("it merges");
+    made(&starts, 4);
+}

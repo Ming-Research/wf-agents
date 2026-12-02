@@ -123,14 +123,14 @@ async fn tried(project: &Project, place: &Place, main: &str, run: RunId, whose: 
     git::configuration(project, place).await?;
     git::on_branch(place).await?;
     let repo = &project.repo;
-    let main = git::git(repo, &["rev-parse", "--verify", main]).await?;
+    // Main's head and the branch's, read in one start of git.
+    let (main, head) = git::two(repo, main, &place.reference()).await?;
     let changes = git::uncommitted(&dir).await?;
     let merging = git::merging(&dir).await?;
     if merging || !changes.is_empty() {
         return Ok(Outcome::Uncommitted { main, changes, merging });
     }
     let message = taking_in(project, &main, run, whose);
-    let head = git::git(repo, &["rev-parse", "--verify", &place.reference()]).await?;
     if git::said(repo, &["merge-base", "--is-ancestor", &main, &head])
         .await?
         .ok

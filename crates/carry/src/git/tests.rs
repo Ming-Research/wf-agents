@@ -7,6 +7,7 @@ use store::WorkNumber;
 use super::*;
 
 mod local_host;
+pub(crate) mod starts;
 
 /// Why a merge was refused, where it was refused for another cause than a moved main.
 fn failed(refused: NotMerged) -> String {
@@ -557,6 +558,36 @@ async fn the_start_runs_no_hook_of_the_repository() {
         .await
         .expect("the work starts");
     assert!(!marked.exists(), "the repository's hook was run");
+}
+
+/// Names a clean filter, run by this program, for every file of the repository, in its configuration and in the
+/// attributes of its own (`info/attributes`), and moves the time of the tracked file at `file` on: the next look at
+/// what is uncommitted reads that file again, through the filter.
+pub(crate) fn filtering(repo: &Path, program: &Path, file: &Path) {
+    run(repo, &["config", "filter.x.clean", &program.display().to_string()]);
+    std::fs::write(repo.join(".git/info/attributes"), "* filter=x\n").unwrap();
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+    (std::fs::File::options().write(true).open(file).unwrap())
+        .set_modified(later)
+        .unwrap();
+}
+
+// The merge into main first looks at what the owner's checkout holds uncommitted, which runs the clean filter the
+// configuration names on a tracked file whose time changed, whatever the settings every git command is given: the
+// configuration is refused before that look, and the filter does not run.
+#[tokio::test]
+async fn the_merge_refuses_a_filter_before_it_looks_at_the_owners_checkout() {
+    let repo = Repo::new("true");
+    let started = start(&repo.project, &repo.place(WORK), "main", "main").await.unwrap();
+    let head = commit(&started.place.dir, "farewell.txt", "Bye.\n");
+    let (program, marked) = (repo.data.join("clean"), repo.data.join("clean-ran"));
+    marking(&program, &marked);
+    filtering(&repo.project.repo, &program, &repo.project.repo.join("greeting.txt"));
+    let refused = merge(&repo.project, &repo.place(WORK), NAME, WHOSE, Some(&head))
+        .await
+        .expect_err("refused");
+    assert!(failed(refused).contains("filter.x.clean"));
+    assert!(!marked.exists(), "the clean filter was run");
 }
 
 #[tokio::test]
@@ -1132,4 +1163,40 @@ fn a_commit_the_settings_page_makes_runs_no_hook_of_the_repository() {
     blocking_text(dir, &["commit", "-q", "-m", "The settings"]).expect("the hook is not run");
     assert!(!dir.join("hook-ran").exists());
     assert_eq!(run(dir, &["log", "-1", "--format=%s"]), "The settings");
+}
+
+// Git ends a name it is given on its input at a NUL, and drops a carriage return that ends it, so that `main\0junk` and
+// `main\r` would be read as `main`: every read of names through `git cat-file` refuses them, as it refuses a line
+// break, whether the names are references, paths of a commit's design tree or names an agent wrote.
+#[tokio::test]
+async fn a_name_git_would_read_as_another_is_refused() {
+    let repo = Repo::new("true");
+    let dir = &repo.project.repo;
+    assert_eq!(
+        objects(dir, &["refs/heads/main"]).await.unwrap().len(),
+        1,
+        "a plain name is read"
+    );
+    for name in ["refs/heads/main\r", "main\0junk", "main\nmain"] {
+        let refused = objects(dir, &[name]).await.expect_err(name);
+        assert!(refused.contains("cannot be given"), "{refused}");
+    }
+    for path in ["greeting.txt\r", "greeting.txt\0junk"] {
+        assert!(holds(dir, "HEAD", &[path]).await.is_err(), "{path:?}");
+        assert!(blobs(dir, "HEAD", &[path]).await.is_err(), "{path:?}");
+    }
+}
+
+// A worktree whose `.git` an agent made a repository of its own has a configuration the owner's checkout does not show:
+// what it names is refused, which only the read of the configuration in the worktree finds.
+#[tokio::test]
+async fn a_worktree_made_a_repository_of_its_own_is_refused_for_what_its_configuration_names() {
+    let repo = Repo::new("true");
+    let started = start(&repo.project, &repo.place(WORK), "main", "main").await.unwrap();
+    let dir = &started.place.dir;
+    std::fs::remove_file(dir.join(".git")).unwrap();
+    run(dir, &["init", "-q"]);
+    run(dir, &["config", "filter.x.clean", "cat"]);
+    let refused = configuration(&repo.project, &started.place).await.expect_err("refused");
+    assert!(refused.contains("filter.x.clean (local)"), "{refused}");
 }

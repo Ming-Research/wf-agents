@@ -282,3 +282,36 @@ async fn a_work_that_continues_nothing_asks_github_of_no_other_pull_request() {
         .collect();
     assert_eq!(asked, []);
 }
+
+// How often the read of a continued branch only GitHub holds starts git: the local repository's head of it, then, given
+// the token once, GitHub's head looked up and fetched.
+#[tokio::test]
+async fn the_read_of_a_branch_only_github_holds_starts_git_this_often() {
+    let hub = Hub::new();
+    let theirs = github_branch(&hub, "old", "old.txt");
+    let (found, starts) = crate::git::tests::starts::counted(&hub.repo, hub.host.continued(&branch_named("old"))).await;
+    assert_eq!(found, Ok(theirs));
+    crate::git::tests::starts::made(&starts, 4);
+}
+
+// What the fetch of a continued branch or a pull request's head prints is the object its reference holds, which is a
+// commit: git refuses to write any other object, such as a tag, to a branch.
+#[test]
+fn a_branch_holds_no_tag() {
+    let hub = Hub::new();
+    let bare = hub.github().bare.clone();
+    let identity = ["-c", "user.name=Someone", "-c", "user.email=someone@example.com"];
+    let main = run(&bare, &["rev-parse", "main"]);
+    run(
+        &bare,
+        &[&identity[..], &["tag", "-a", "-m", "A tag", "marked", &main]].concat(),
+    );
+    let tag = run(&bare, &["rev-parse", "refs/tags/marked"]);
+    let written = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&bare)
+        .args(["update-ref", "refs/heads/old", &tag])
+        .output()
+        .expect("git runs");
+    assert!(!written.status.success(), "git wrote a tag to a branch");
+}

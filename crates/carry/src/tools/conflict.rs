@@ -20,8 +20,8 @@ pub(super) async fn found(project: &Project, place: &Place, main: &str) -> Resul
     }
     git::configuration(project, place).await?;
     let repo = &project.repo;
-    let head = git::git(repo, &["rev-parse", "--verify", &place.reference()]).await?;
-    let main = git::git(repo, &["rev-parse", "--verify", main]).await?;
+    // The branch's head and main's, read in one start of git.
+    let (head, main) = git::two(repo, &place.reference(), main).await?;
     let Some(git::Conflict { files, .. }) = git::conflicts(project, &main, &head).await? else {
         return Ok(None);
     };
@@ -103,6 +103,15 @@ mod tests {
             Answer::Withdrawn => panic!("nothing withdrew it"),
             Answer::Held(_) => panic!("nothing held it"),
         }
+    }
+
+    // How often a call of run_tests starts git before the host is asked to run anything, where the branch merges into
+    // main: the look at whether it merges, which the fake host's run starts git for no more.
+    #[tokio::test]
+    async fn a_call_of_run_tests_on_a_branch_that_merges_starts_git_this_often_before_the_host_runs_it() {
+        let (repo, _) = moved("weather.txt").await;
+        let (_, starts) = crate::git::tests::starts::counted(&repo, checked(&repo)).await;
+        crate::git::tests::starts::made(&starts, 5);
     }
 
     #[tokio::test]

@@ -140,7 +140,8 @@ mod tests {
     /// The work's head as the branch has it now, as its records would keep it: none where it holds no change of its
     /// own.
     async fn work_head(place: &Place) -> Option<String> {
-        head::read(place, "main", None).await.unwrap()
+        let branch = run(&place.dir, &["rev-parse", &place.reference()]);
+        head::read(&place.dir, branch, "main", None).await.unwrap()
     }
 
     /// What the run changed outside the tests, as a round of it ends, from the work's head it began on.
