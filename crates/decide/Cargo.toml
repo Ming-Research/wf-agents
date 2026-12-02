@@ -7,6 +7,10 @@ rust-version.workspace = true
 publish.workspace = true
 repository.workspace = true
 
+# The library's sources hold no test, so Cargo builds no test program from the library.
+[lib]
+test = false
+
 [dependencies]
 serde.workspace = true
 

@@ -18,7 +18,8 @@ What it does:
 1. It reads the workspace from `cargo metadata`: the members, the file each member begins in (its library's, else its
    binary's), and which members use which, as a normal, build or dev dependency.
 2. It builds the workspace once with its own wrappers, so that the build directory is up to date for them: Cargo
-   builds everything again when the compiler wrapper or the linker changes. The wrappers are kept in
+   builds everything again when the linker changes (a change of the compiler wrapper alone does not, measured on
+   Cargo 1.99). The wrappers are kept in
    `<target directory>/whole-rebuild/`, so their paths stay the same from one run to the next, and a later run finds
    nothing to build here. It then builds once more on one core with one job, and stops if that build compiled
    anything: a measurement is only right from a build directory that is up to date.
