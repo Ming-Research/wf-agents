@@ -757,7 +757,10 @@ pub(crate) mod tests {
         run_tests.given.as_mut().expect("run_tests is given cut").bound = 20_000;
         let tool = tools[RUN_TESTS].clone();
         let words = tool.result.clone().expect("run_tests says a result");
-        let long = (0..40_000).map(|n| format!("state {n:06}\n")).collect::<String>();
+        // What one test says is over ten times what the words give of a test, so that it is cut, and ten tests cut are
+        // still longer than the bound of the result.
+        let long = (0..4_000).map(|n| format!("state {n:06}\n")).collect::<String>();
+        assert!(long.len() > 10 * words.output_bytes && 10 * words.output_bytes > 20_000);
         let one = format!(
             "{}\n{}\n{}",
             failed_saying(&tool, "tests::a", "a panicked"),

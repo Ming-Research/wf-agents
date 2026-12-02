@@ -335,13 +335,21 @@ fn emptied_in(text: &str, table: &str, key: &str) -> String {
 // The words of why the engine paused a work for what it refused, and of what it adds as an observation for a work that
 // had ended, are each a fault where their text is empty, and each is named alone: a pause with an empty reason would be
 // shown as no reason. Every key of these tables is tried, as it is read from the file, so that a key added to the file
-// and left out of the driver's list fails here.
+// and left out of the driver's list fails here. The flow is compiled once, with the file as it is; each emptied file is
+// read into the flow's words as the compiler reads the file, by its shape alone, so that a key costs no compile of the
+// whole flow.
 #[test]
 fn a_refusal_word_the_words_beside_the_flows_leave_empty_is_a_fault_naming_it_alone() {
     let tables = ["refused_from", "refused_why", "stray_todo", "stray_why", "observed"];
     let flows = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
     let source = flow::read(&flows.join("engineer")).expect("the engineer's flow is read");
     let waits = source.files[&flow::waits_file()].clone();
+    let whole = flow::compile(&source, &has()).expect("the engineer's flow compiles");
+    assert_eq!(
+        driver::faults(&whole),
+        Vec::<String>::new(),
+        "the flow as it is has a fault"
+    );
     let mut each: Vec<(&str, Vec<String>)> =
         vec![("paused", ["refused", "unsaved", "stray"].map(String::from).to_vec())];
     each.extend(tables.map(|table| (table, keys_of(&waits, table))));
@@ -349,11 +357,8 @@ fn a_refusal_word_the_words_beside_the_flows_leave_empty_is_a_fault_naming_it_al
     for (table, keys) in each {
         assert!(!keys.is_empty(), "the table {table} has keys");
         for key in keys {
-            let mut emptied = source.clone();
-            emptied
-                .files
-                .insert(flow::waits_file(), emptied_in(&waits, table, &key));
-            let compiled = flow::compile(&emptied, &has()).expect("the engineer's flow compiles");
+            let mut compiled = whole.clone();
+            compiled.waits = toml::from_str(&emptied_in(&waits, table, &key)).expect("the emptied words are read");
             let faults = driver::faults(&compiled);
             assert_eq!(faults.len(), 1, "{table}.{key}: {faults:?}");
             assert!(faults[0].contains("../agents/waits.toml"), "{}", faults[0]);
