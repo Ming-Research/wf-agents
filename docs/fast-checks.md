@@ -4,6 +4,10 @@ How a Rust project is arranged and built so that a change is checked in seconds.
 Rust project. Each one is a hypothesis until the last section says a measurement holds it. When a measurement speaks
 against a principle, this document is changed first and the code after it.
 
+The document also keeps what the work on these checks found on the way, in other projects too, so that the next
+project starts from it: what a request writes, what a second Rust project of another shape showed, what a compiler of
+a project's own showed, and what the disk under the builds did. Each finding names the project it was measured on.
+
 ## What is asked
 
 A fast check answers one request: a commit, and the names of some tests. The answer says whether each named test
@@ -27,6 +31,11 @@ number the whole rebuild.
    writes only so many bytes a second. So a request is also counted by the bytes it writes, and what a machine carries
    is measured with as many requests at once as it is meant to carry, on the disk the builds are kept on: requests
    answered a minute, and how busy the processor and the disk are.
+6. A build on many cores costs more processor seconds than the same build on one core: 1.4 times on the build machine
+   (528 against 372 for one whole build). Seconds are compared only between runs made the same way.
+7. Before a kind of job is made cheaper, its runs are counted. In ten days this project merged 338 times and ran 4,904
+   jobs of the fast check and 3,617 jobs of the check before a merge, four to a run. So what one fast job wastes is paid
+   about fourteen times for each merge, and what the check before a merge wastes under three times.
 
 ## Where the time goes
 
@@ -38,7 +47,7 @@ After a change, a build does three things, and a request needs nothing else:
 
 Cargo's own work and the tests' own time come on top. A test program is one executable file that holds many tests.
 
-Four facts of Rust and Cargo decide the cost:
+These facts of Rust and Cargo decide the cost:
 
 - The crate is the unit. When rustc compiles a crate again it reads the crate from its first line. The cache rustc
   keeps for the crate saves the later steps, not the reading.
@@ -54,6 +63,20 @@ Four facts of Rust and Cargo decide the cost:
   `tests/` directory becomes a test program of its own.
 - Cargo turns the compiler's cache inside a crate off where the environment variable `CI` is set. A check that
   runs with `CI` set must set `CARGO_INCREMENTAL=1`, or every crate the change reaches is compiled from nothing.
+- An optimised profile optimises across the code units of a crate as it links them (ThinLTO inside the crate). With
+  the compiler's cache on, a change of two units then makes rustc optimise and generate most of the crate's units
+  again. `lto = "off"` leaves a change of two units at two units.
+- rustc writes a crate's cache whole at every build of the crate, when nothing changed too: the graph of what depends
+  on what, and the results it kept. No setting makes it write less of them. Cargo runs rustc for every crate above a
+  changed one before it knows whether anything they use changed, rustc writes each library it compiled whole, and it
+  links again each program it compiled, though the bytes that come out may be the bytes that were there.
+- A line added to a file moves every line below it. Where the build keeps the place of each possible panic, as with
+  debug assertions and overflow checks, the code below is generated again though nobody changed it.
+- A value that many files use, such as the hash of a document that is compiled into the program, makes a change of
+  the document a change of every code unit that uses the value.
+- `debug = "line-tables-only"` is more than the table of lines: rustc still writes a record and a name for every
+  function. The standard library comes built and brings its own debug information into every program. With
+  `debug = false` Cargo has the linker strip all of it.
 
 ## The principles
 
@@ -82,8 +105,11 @@ Four facts of Rust and Cargo decide the cost:
    asked for more: every test moved out of the source files, so that a crate's code is compiled once. A trial spoke
    against it; the last section says why.)
 6. **The fast check uses the build settings that cost the fewest seconds.** It carries no debug information, no symbol
-   names and no optimisation, except where a measurement shows that the named tests need one of them. The check before a merge
-   uses the same settings, so that it builds on what the fast checks of the work left.
+   names and no optimisation, except where a measurement shows that the named tests need one of them. The check
+   before a merge uses the same settings, so that it builds on what the fast checks of the work left. Where the tests
+   do need optimised code, the build still leaves out the optimisation across a crate's own code units at link time.
+   A setting is chosen by the seconds of the build and of the tests together, over what recorded requests named: a
+   setting that takes seconds off the build and puts more on the tests is no gain.
 7. **No crate costs more for each line than the others without a known reason.** The table of the method below shows
    such a crate; the reason is found and removed, or written down.
 8. **Nothing is built, loaded or started in order to find a test.** The command finds the test program of a named
@@ -97,6 +123,23 @@ Four facts of Rust and Cargo decide the cost:
     is kept only where its record shows that it caught defects no direct test held; otherwise direct tests of the
     cases it was written for take its place. A test that still takes long says why. This is what lets principle 6
     drop optimisation: the tests that need optimised code to finish are the ones that search.
+11. **A request writes to the disk only what a later step reads.** Three kinds of bytes are told apart. What nothing
+    reads is not written: a program that holds no named test, the part of main's build that a work never opens, a
+    record of a cache that no later build asks for, a build directory that the job's own cleaning removes before the
+    next run. What is read but need not last, such as the compiler's cache, is kept where a write is cheap. What a
+    test writes while it runs is kept in memory. A cache that only grows has a rule for what leaves it.
+12. **A cache is shown to be used.** A setting or a directory that is there does not show it. A build says which
+    units it used again; that is read for a new work's first request, for a later request and for a request with
+    nothing changed, and where the numbers say the cache did nothing, the reason is found before anything else is
+    tuned.
+13. **A tool of the project's own asks its cache only what changes its output.** Where a project is built by a
+    compiler or a generator it owns, that tool's cache decides the cost of a request. A key that holds every byte of
+    every source makes any change a change of everything. An output that holds the path of a source changes when
+    the directory moves. Two spellings of one meaning make two outputs, and everything after them runs again.
+14. **No step of such a tool works over the whole once for each part.** A step that looks at everything known so far
+    each time one thing is added costs the square. It is found by counting calls and by a profile with the callers,
+    not by reading the code, and it is mended by doing the work once and keeping the answer where the answer cannot
+    change.
 
 ## What no check can hold
 
@@ -110,6 +153,9 @@ piece of code will change often, so this is not a principle. The measure of prin
 - Many requests at once cannot be answered faster than the disk writes what they compile. Where the disk is the
   limit, the processor stands idle, and fewer processor seconds a request change nothing. The bound is moved by the
   storage the build directories are kept on and by how the filesystem writes, not by the project.
+- A request that compiles a crate writes that crate's whole cache, and every crate above it writes its own. The bytes
+  follow the lines of code the change reaches, not the size of the change. Only less code above the change, or
+  storage that takes the bytes without a disk, lowers this bound.
 - Another language does not remove the bound by itself. Go was measured the same way: it also compiles again every
   package above a change, and it keeps no cache inside a package.
 
@@ -122,6 +168,23 @@ piece of code will change often, so this is not a principle. The measure of prin
    for any Rust workspace and names nothing of this project.
 3. Take the largest piece. Apply the principle that speaks of it. Measure again in the same way.
 4. Where the result speaks against a principle, change this document first.
+5. A cause is named only when taking it out moved the number. The suspected thing is taken out in the cheapest way,
+   in a copy: a setting, a switch added to a copy of a tool's sources, a file put back at its old path. The number
+   expected is written before the run. A number that misses is explained by another measurement, not by a second
+   guess, and until one explains it the cause is called not found. Where a change must not alter what is built, the
+   outputs with and without it are compared byte for byte.
+6. A measured number that is itself out of the ordinary is not a cause. That a disk writes 60 MB a second was
+   measured rightly and explained nothing: the question was why a disk made for 500 wrote 60 (the last section).
+7. The tool that measures is checked against a count it does not make itself. A copying tool that was told to write
+   past the system's cache did not do so and reported 5 GB a second; the kernel's own count of the disk showed 80 MB.
+8. What a job writes is counted by tracing every write, rename, truncation and sync of all its processes, with a
+   listing of sizes and hashes before and after. That gives what was written with the bytes it already had, what was
+   deleted inside the job, and what was left. Whether something left is needed is shown by removing it and sending
+   the next request: the same seconds and the same result say that nothing read it.
+9. Who asks for a costly step is found by a counter at each calling place and a profile that records the callers.
+   A profile of the step alone shows where the time is, not why.
+10. Measuring writes too: the builds a measurement makes are kept in memory, and what it wrote to the disk is counted
+    with what the jobs wrote.
 
 ## What is measured
 
@@ -196,6 +259,103 @@ The whole rebuild after one private function added to each crate, before the pri
 
 After: for the lowest crate, libraries 4.8, the binary 0.5, test code 8.6, links 2.8, Cargo 0.3.
 
+What a request writes, measured on 2 December 2026 by tracing every write of each job (megabytes; the tests' own
+files are in memory on the build machine and are not counted). The request changed one private function of the lowest
+crate and named one test there and one in the largest crate.
+
+| Job | Written | Of it |
+|---|---|---|
+| The fast check's test job as main ran it then | 5,161 | all 62 test programs linked again with the bytes they had 2,838; the dependency graphs of 77 compiles 1,284; the kept results 560; libraries 353 |
+| The same request with principles 1 to 6 carried out | 742 | dependency graphs 297 and kept results 143 of 16 crates; libraries 172; the two test programs 75, with the bytes they had; metadata 54, half of it written and deleted |
+| Its lint | 44 | clippy's caches 42 |
+| The same request sent again | under 1 | |
+| A new work's first request, test and lint | 960 and 286 | the copy from main's build 218 and 243, of which no step read 189 and 145 |
+| After the work caught up with main, test and lint | 989 and 305 | |
+| Main's two builds after a merge | 2,096 and 564 | |
+| The check before a merge, test and lint | 3,323 and 694 | 1,576 of the test job is the tests' own files, in memory |
+
+What those numbers showed. The 16 crates were compiled again because Cargo found a crate they use stale; it decides so
+before rustc runs. No code of theirs was generated again, each library came out with 516 to 3,520 bytes changed and
+each metadata file with 32 to 448, and yet each was written whole. Their dependency graphs came out almost wholly new:
+under a tenth of the bytes stood where they had stood. Of the kept results two thirds stood. With those 16 caches
+removed, the next request took 30 to 32 processor seconds instead of 4.6, so they are needed; they are not needed on
+a disk. The only calls that made the filesystem write at once were the 16 renames of a new dependency graph over the
+old one; no step of the job called `fsync`. The check before a merge writes 1.7 GB of caches into the work's
+directory, which is removed after the merge, and main's build then compiles the same change again.
+
+The test programs linked with line tables, taken apart: debug sections were 70 in a hundred of their bytes, machine
+code 14, the names of symbols 10. Of the records of functions in one such program, 63 in a hundred belonged to the
+workspace's own crates, 14 to the bundled SQLite, 12 to third-party crates and 9 to the standard library. A program of
+ten lines built with no debug information still held 4.1 MB of the standard library's.
+
+A second Rust project of another shape, measured the same way on 2 December 2026: Whitefoot's compiler, 345,000
+lines in one crate, built optimised with debug assertions. Its fast check kept a directory for each work, copied from
+main's. One request added a line to one function and named two tests of the library.
+
+| Measured | Single-thread seconds |
+|---|---|
+| The request as the check ran it: build, the two tests, the static checks | 410: 369, 2.4, 38 |
+| The build with the compiler's cache on (`CI` had turned it off; the workflow's comment said it was on) | 178 |
+| The same with `lto = "off"` | 24.8 |
+| Why: the change altered 2 of the crate's 256 code units; with ThinLTO inside the crate rustc generated 169 again, 124 of them the same bytes; with it off, 3 | |
+| The same with optimisation level 2, and with 16 code units | 166, and 239: neither was the cause |
+| What `lto = "off"` costs the tests: the two named tests; the walk of all conformance cases | 2.3 unchanged; 105 to 131 |
+| Over 40 recorded requests, `lto = "off"` (worked out) | 320 more for the tests, 2,671 to 5,434 less for the builds |
+| A new work's first request, in its own directory at its own path, cache on | 393: no unit of main's cache was used |
+| The same directory put back at main's path | 177.5: the cache was used as on main |
+| The same with every directory seen at one path (principle 2), cache on, `lto = "off"` | 25.1 |
+| Building only the test program the named tests are in | 14.6 instead of 25.2 |
+| The whole request with all of the above | 41.3 |
+| The same statement written on a new line, and on a line that moves nothing below it: three places | 35.6, 69.2 and 51.8; 10.1, 17.3 and 10.5 |
+| A merge that changed the language's specification, whose hash 18 files use; the same merge without that change | 190, 33 units changed; 105, 6 units |
+| The runtime's C test programs, built in a directory the job's cleaning removed; kept | 41.7 each run; 10.3 |
+| The static checks' clippy with the cache | 8.7 instead of 25, for 426 MB written a run instead of 19 |
+
+With the cache on, a build of that crate with nothing changed wrote 1,223 MB: the dependency graph and the kept
+results of all units, 1,015 MB, written whole with other bytes than before, and four test programs linked again with
+the same bytes. After two builds of one kind in a row, 99.5 in a hundred of the dependency graph's blocks stood where
+they had stood, and 3 MB would have turned the old file into the new; of the kept results 9 in a hundred stood. The
+copy that makes a new work wrote 1,872 MB, of which the work's first two requests opened 1,115.
+
+A compiler of the project's own, measured on 2 December 2026: two projects written in Whitefoot, Firn and Halo, whose
+checks compile them with Whitefoot's compiler and then compile the result with clang as one whole program. The
+compiler keeps a cache of its own. Changes were made only in copies of the compiler's sources.
+
+| Measured | Single-thread seconds |
+|---|---|
+| Firn's test program built again after one changed line | 80: the checks of each module 1.4, from the cache; the check and lowering of all 39 modules as one program 49, the same as from nothing; clang 29 for 2 changed functions of 5,515 |
+| Why all of it ran: the key of the whole program's output holds every byte of every source | a changed comment string ran the 49 again and gave the same output |
+| The output named the sources' paths in 328 comment lines | in a directory at a new path the same change cost 80 instead of 51 |
+| One comparison was written with its two sides the other way round | clang compiled the whole program, 30, to the same bytes |
+| One rule's judgment ran again over every instance known so far each time instances were added: 1,403,432 judgments | the build 79.5; with a passed instance kept where nothing it rests on can still change, 565 judgments and 59.7 |
+| Halo's program after seven changed lines: the list of all types of the program was collected again for each of 3,782 helper functions | the build 66.1; collected once, 23.5 |
+| Both in one compiler, Firn's program | 83.5 to 54.8 |
+| clang at `-O2`, `-O1` and `-O0`, build and tests together: Firn | 89, 76 and 78 |
+| The same for Halo | 33, 31 and 56 |
+| The program cut into one piece a function for clang: built after a change; from nothing | 27 to 45 instead of 59; 197 instead of 78 |
+
+In each change of the compiler the built program was compared byte for byte and was the same, and the compiler's own
+cases that expect the rule's rejection gave the same verdicts. The compiler's cache only grows: each request added
+54 MB to a work's directory (544 MB to 1,085 MB in ten requests), and with every old record removed the next build
+cost the same. The seed copied 489 MB of which the work's first two requests opened 86. Cut into pieces, each build
+wrote 455 MB, 354 MB of it texts written to a temporary directory and removed. The tests of one job wrote 856 MB of
+their own files, all in memory; one group of them kept its directory in a value that is never dropped, so every run
+left about 30 MB behind, 200 directories and 5.4 GB by then.
+
+The disk under the builds, a SATA disk made to write about 500 MB a second, measured on 2 December 2026 by writing
+past the system's cache and reading the kernel's count.
+
+| State | It wrote, MB a second |
+|---|---|
+| As found, trimmed once a week | 63 to 117 |
+| After one trim by hand of all free space | 190 to 270; the first 2 GiB at over 400 |
+| Some hours later, trimmed every hour, the machine idle | 493 to 496, for 8 GiB |
+
+Reading was 460 to 520 throughout, and the disk's own record showed no fault and 5 in a hundred of its life used. In
+the nine days before, the disk had taken 15.8 TB, 0.1 to 3.9 TB a day, more than its free space each day; the hours
+of the writing matched the hours of the runners' jobs, and about 3.2 TB of it was written by the measurements
+themselves. Whether a trim every hour holds the speed with the runners at full load is not measured yet.
+
 What each principle rests on today:
 
 | Principle | State |
@@ -210,3 +370,7 @@ What each principle rests on today:
 | 8 | Built into the command of principle 1. Its reading of the sources finds the same 3,915 tests in the same 27 test programs as the test runner's own list, in 0.07 seconds for a request. It cannot see a test that a macro makes; the workspace has none. |
 | 9 | The measure is written (`ci/whole_rebuild.py`, with a test of its own) and gives the hand-made numbers within one in a hundred on an idle machine. Running it before each merge and comparing with its history is not built. |
 | 10 | Carried out for the tests that searched (six were replaced by direct tests) and for the tests that waited real time. The largest crate's 1,075 tests in its sources, run one at a time, took 32.4 and 32.5 seconds and take 25.7 and 22.8, after their repository was made once and copied, git's own maintenance was turned off in it, and the waits were taken out; 21,078 starts of git in 514 of them were the largest part of their processor time. The store compiled each statement again at its first step with a new value, because the bundled SQLite is built to plan by the values bound: with the plans kept and the statements cached, the tests of the crate that drives the store fell from 13.5 processor seconds to 9.8. |
+| 11 | Measured, and carried out in part. Carried out: only the test programs that hold a named test are built and linked (5,161 MB to 742 MB for the request above), the tests' own files are in memory, and the test programs carry no debug information and no symbol names. Not carried out: the build directories are still on the disk, where 8 loops answered 16.2 requests a minute against 98.6 with the directories in memory; the copy that makes a new work still copies what no step reads; the check before a merge and main's build compile the same change twice. |
+| 12 | Measured on Whitefoot, where three things each took the cache's use away and none was seen from the settings: `CI` turned it off, the crate's own ThinLTO generated most units again, and each work's own path made a new work's first request compile everything. Here the path is one for every work, and the trial on the runners showed a new work's first request compile only what it changed. A standing check that reads the units used again is not built. |
+| 13 | Measured on Firn and Halo, in copies of the compiler; nothing of it is changed in that compiler yet. |
+| 14 | Measured in copies of the compiler, with the built programs the same byte for byte: 79.5 to 59.7 seconds for one, 66.1 to 23.5 for the other. Not changed in that compiler yet. |
