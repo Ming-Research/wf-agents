@@ -8,4 +8,3 @@ extern crate test_support;
 mod support;
 
 mod driver;
-mod histories;

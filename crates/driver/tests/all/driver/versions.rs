@@ -351,6 +351,32 @@ fn a_work_that_merged_stays_ended_on_its_version_when_a_cell_follows_its_last_an
     assert_eq!(version_of(&h, work), version);
 }
 
+// A work that ended on a version no longer installed refuses what cannot have happened to it by its end alone, and the
+// refusal, which leaves the work as it was, reads nothing of the store (the document of `step` in the crate's root): with
+// the store failing at every call, the driver does not stop. Fails where such a refusal reads the work back from the
+// store, whose failure then stops the driver.
+#[test]
+fn a_refusal_of_a_work_that_ended_on_a_version_not_installed_reads_nothing_of_the_store() {
+    let mut h = H::with(vec![first()]);
+    let (_, work) = h.add_let_on(new_item("a", &[], "staged"));
+    h.through(work);
+    h.install(vec![followed()]);
+    assert!(!h.d().work(work).expect("the work is there").on.installed());
+    h.arm(Plan::Fail {
+        op: None,
+        n: 1,
+        on: true,
+    });
+    let returned = Event::Returned {
+        run: RunId(99),
+        came: Came::asks(vec![]),
+        spent: Spent::NOTHING,
+    };
+    let got = h.refused(|d, now| d.happened(now, work, returned).map(drop));
+    assert_eq!(refusal(got), engine::Refused::NoRoundUnderWay(RunId(99)));
+    assert_eq!(h.ops(), Vec::<Op>::new(), "the refusal called the store");
+}
+
 // Acceptance 2: a work going on is put on the version installed, what it recorded read through the renumbering.
 #[test]
 fn a_work_going_on_is_put_on_the_version_installed_its_runs_read_as_the_cells_they_ran_at_there() {
