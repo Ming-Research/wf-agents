@@ -4,11 +4,13 @@ the test programs that hold them, runs only those tests with cargo-nextest, writ
 and says where its time went. It carries out principles 1 and 8 of `docs/fast-checks.md`. It names nothing of the
 project it runs in, so another Rust workspace arranged as that document says can copy it unchanged.
 
-    fast_rust_tests.py --results DIR [--tests FILE] [NAME ...]
+    fast_rust_tests.py --results DIR [--tests FILE] [--others FILE] [NAME ...]
     fast_rust_tests.py --list
 
     --tests FILE          the names of the tests, one a line; `-` reads them from the standard input
     --results DIR         the directory the JUnit files are written to; it is made where missing and must hold no file
+    --others FILE         the file the names that are no Rust test's, or that no test program holds, are written to, one
+                          a line, before anything is built, for whatever runs the tests of another language
     --test-stop SECONDS   stops a test that runs longer, and reports it as failed under its own name
     --cargo-profile NAME  the Cargo profile the tests are built with, as nextest's option of that name takes it
     --profile NAME        nextest's profile, as nextest's option of that name takes it
@@ -467,21 +469,23 @@ def read_names(lines) -> list:
 
 
 class Request:
-    """What the tool makes of the names: the programs that hold each, the names no program holds, and the names that
-    are no Rust test's."""
+    """What the tool makes of the names: the programs that hold each, the names no program holds, the names that are
+    no Rust test's, and those two together in the order given (`others`)."""
 
     def __init__(self, names: list, programs: list, reader: Reader):
         self.held = {}
-        self.unheld, self.not_rust = [], []
+        self.unheld, self.not_rust, self.others = [], [], []
         for name in names:
             if not RUST_NAME.fullmatch(name):
                 self.not_rust.append(name)
+                self.others.append(name)
                 continue
             holders = [p for p in programs if reader.holds(p, name)]
             if holders:
                 self.held[name] = holders
             else:
                 self.unheld.append(name)
+                self.others.append(name)
 
     def wanted(self) -> dict:
         """Each program that holds a named test, with the names it holds."""
@@ -924,6 +928,11 @@ class Answer:
 def answer(options, root: Path, names: list, results: Path, logs: Path) -> int:
     reader = Reader()
     request = Request(names, workspace_programs(root), reader)
+    if options.others:
+        try:
+            Path(options.others).write_text("".join(f"{name}\n" for name in request.others), encoding="utf-8")
+        except OSError as why:
+            raise Failure(f"the names that are no Rust test's cannot be written to {options.others}: {why}")
     for name in request.not_rust:
         print(f"Not a Rust test's name, so not looked for: {name}")
     for name in request.unheld:
@@ -987,6 +996,7 @@ def main(argv=None) -> int:
     parser.add_argument("names", nargs="*", help="the names of the tests")
     parser.add_argument("--tests", help="a file of names, one a line; - for the standard input")
     parser.add_argument("--results", help="the directory the JUnit files are written to")
+    parser.add_argument("--others", help="the file the names that no Rust test has are written to")
     parser.add_argument("--test-stop", type=int, help="the seconds after which a test is stopped")
     parser.add_argument("--cargo-profile", help="the Cargo profile the tests are built with")
     parser.add_argument("--profile", help="nextest's profile")

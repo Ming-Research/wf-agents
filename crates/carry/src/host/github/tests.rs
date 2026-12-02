@@ -93,6 +93,7 @@ fn ci() -> flow::agents::Ci {
             commit_input: "commit".to_string(),
             call_input: "call".to_string(),
             test_stop_input: "test_stop".to_string(),
+            work_input: String::new(),
             results: "test-results".to_string(),
         },
         measure: std::collections::BTreeMap::new(),
@@ -458,6 +459,8 @@ async fn the_full_workflows_are_run_once_on_the_commit_checked_by_mains_file() {
     };
     assert_eq!((workflow.as_str(), branch.as_str()), ("ci.yml", "main"));
     assert_eq!(inputs[0], ("commit".to_string(), head));
+    let given: Vec<&str> = inputs.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(given, ["commit", "call"], "only the inputs the declaration names");
 }
 
 #[tokio::test]
@@ -700,14 +703,7 @@ async fn a_skipped_job_fails_nothing_and_every_job_of_a_passing_check_is_given_w
 async fn a_run_of_only_the_design_tree_passes_with_the_jobs_of_the_code_told_as_not_run() {
     let hub = Hub::new();
     let head = hub.committed().await;
-    let skipped = [
-        "page",
-        "page tests",
-        "lint",
-        "test 1 of 3",
-        "test 2 of 3",
-        "test 3 of 3",
-    ];
+    let skipped = ["page", "page tests", "lint", "test"];
     let jobs: Vec<Check> = [passed("scope"), passed("tree")]
         .into_iter()
         .chain(skipped.iter().map(|name| check(name, Outcome::Skipped)))

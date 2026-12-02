@@ -1,13 +1,13 @@
 name: ci
 
 # Every check of the code: the documents' citations; the page's types, lint, tests and build; the Rust format and
-# clippy with warnings as errors; and the Rust tests, which take most of the time, split across three jobs beside the
-# others. The job `check` is red whenever `scope`, `tree` or a job of the code is. It is the project's full workflow
+# clippy with warnings as errors; and the Rust tests, which take most of the time, in one job beside the others. The job
+# `check` is red whenever `scope`, `tree` or a job of the code is. It is the project's full workflow
 # (`ci.full` of wf-agents.toml): what the check before a work's merge runs on the exact commit to merge, once, and the
 # only thing the engine asks it for. The engine dispatches it by hand on main's file, with the commit to test and a
 # value only its request knows, which the run's name holds, and judges the run by the jobs'
-# conclusions and by the JUnit of every test in the artifact `test-results`: nextest's of each third of the Rust tests
-# and vitest's of the page's tests, each in a file named by its job, and the file of `tree`, which holds no test. It runs
+# conclusions and by the JUnit of every test in the artifact `test-results`: nextest's of the Rust tests and vitest's of
+# the page's tests, each in a file named by its job, and the file of `tree`, which holds no test. It runs
 # on each pull request into `main` as well, except one from the branch of a work of the engine (`work-…`), whose result
 # the engine does not read: it reads the run it asked for. It does not run on a push to `main`, which nothing reads.
 # What an agent names to `run_tests` while it works, the fast CI runs instead (fast.yml).
@@ -18,18 +18,19 @@ name: ci
 # no group out, and with no limit on the time of the jobs that run the tests but the 2 hours they are given.
 #
 # Where every file a change touches is in the design tree (design/), the jobs of the code (`page`, `page tests`, `lint`
-# and the three of `test`) do not run, as `scope` says, and `tree` and `check` alone judge the run: `tree` runs the
+# and `test`) do not run, as `scope` says, and `tree` and `check` alone judge the run: `tree` runs the
 # citations of the documents, which a change of the tree's files can fail. The forms of the tree's files are not judged
 # here: the engine checks them before it merges a work (`crates/carry/src/tree/forms.rs`), and a test of the code reads
 # this repository's own tree. Where `scope` cannot tell, every job runs.
 #
 # The jobs of the code run on the owner's own machine (the runners labelled 14900k, eight of them, which fast.yml uses
-# too), whose runners keep each what its last run built, as fast.yml says: the checkout, the compiled target and the
-# page's dependencies stay between runs, and only what changed is built again. `scope`, `tree` and `check`, which build
-# nothing and take seconds, run on GitHub's machines, and hold none of the eight runners. A pull request from a fork runs
-# none of the jobs of the code, since the repository is public and its code would run on the owner's machine: the run is
-# red, with those jobs skipped, until one who may write to the repository pushes the branch itself. A pull request from
-# a work's branch runs none of the jobs, and its run is skipped as a whole.
+# too), where only what changed is built again: `lint` and `test`, which compile the Rust, in the checkout and the build
+# the machine keeps for the work (`work`), the pull request or else the runner, as fast.yml says; the page's jobs in the
+# checkout their runner keeps. `scope`, `tree` and `check`, which build nothing and take seconds, run on GitHub's
+# machines, and hold none of the eight runners. A pull request from a fork runs none of the jobs of the code, since the
+# repository is public and its code would run on the owner's machine: the run is red, with those jobs skipped, until one
+# who may write to the repository pushes the branch itself. A pull request from a work's branch runs none of the jobs,
+# and its run is skipped as a whole.
 run-name: ${{ inputs.call && format('ci {0}', inputs.call) || '' }}
 
 on:
@@ -52,6 +53,10 @@ on:
         description: >-
           How long one test may run before it is stopped, in whole seconds, as the engine's history of the project's
           tests says; the engine gives it only when that history is long enough. Empty for no stop but the job's limit
+        required: false
+        default: ''
+      work:
+        description: The number of the engine's work the run is for, whose build the machine keeps; empty for none
         required: false
         default: ''
   pull_request:
@@ -368,112 +373,122 @@ jobs:
       CARGO_TERM_COLOR: always
       CARGO_INCREMENTAL: 1
     steps:
+      # Only the script, at the commit of this file: the commit tested may be older than it.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # The commit an engine's request gives; for a pull request, empty, which is the commit of the event.
-          ref: ${{ inputs.commit }}
-          # No later step pushes, so the token is not left in the checkout.
+          path: workflow
+          sparse-checkout: .github
           persist-credentials: false
-          # The checkout the runner keeps from its last run, which only what changed is brought up to date in.
-          clean: false
-      - run: git clean -ffdxq -e target -e client/node_modules -e client/dist
+      - name: Take the work's checkout
+        env:
+          NAME: ${{ inputs.work || github.event.number && format('pr-{0}', github.event.number) || runner.name }}
+          # The commit an engine's request gives; for a pull request or a call, the commit of the event.
+          COMMIT: ${{ inputs.commit || github.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash workflow/.github/work-build.sh take "$NAME" lint "$COMMIT"
       - run: echo "$HOME/.cargo/bin:/opt/node/bin" >> "$GITHUB_PATH"
-      - run: |
+      - working-directory: ${{ env.CHECKOUT }}
+        run: |
           rustc --version
           [ "$(node --version)" = v24.21.0 ]
       # Formatting first: it needs no build, so a misformatted commit fails in seconds.
       - name: Format
+        working-directory: ${{ env.CHECKOUT }}
         run: cargo fmt --all --check
       # The page is built into the binary (crates/page/build.rs), so it is built before that crate is compiled. Its
-      # build of the files as they are is kept for every runner of the machine (as fast.yml keeps it), and its
-      # dependencies are installed only when their lock changed.
+      # build of the files as they are is kept for every job of the machine (as fast.yml keeps it), and its dependencies
+      # are installed only where it is not kept and their lock changed.
       - name: Build the page
-        working-directory: client
+        working-directory: ${{ env.CHECKOUT }}/client
         run: |
           tree=$(git rev-parse HEAD:client)
-          lock=$(git rev-parse HEAD:client/package-lock.json)
-          if [ "$(cat node_modules/.wf-lock 2>/dev/null)" != "$lock" ]; then
-            npm ci
-            echo "$lock" > node_modules/.wf-lock
-          fi
           kept="$HOME/page-builds/$tree"
-          # The build on the runner is taken as it is where every file its stamp names is as the stamp says, the check
-          # crates/page/build.rs makes, whatever job of whatever branch built it last.
+          # The build in the checkout is taken as it is where every file its stamp names is as the stamp says, the check
+          # crates/page/build.rs makes.
           if [ -f dist/index.html ] && sha256sum --check --status --strict dist/source.sha256 2>/dev/null; then
             :
           elif [ -f "$kept/index.html" ]; then
             # With today's times: cargo takes files older than its last build for unchanged, and would read the old list.
             rm -rf dist && cp -R "$kept" dist
           else
+            lock=$(git rev-parse HEAD:client/package-lock.json)
+            if [ "$(cat node_modules/.wf-lock 2>/dev/null)" != "$lock" ]; then
+              npm ci
+              echo "$lock" > node_modules/.wf-lock
+            fi
             npm run build
             mkdir -p "$HOME/page-builds"
             tmp=$(mktemp -d "$HOME/page-builds/.new.XXXXXX") && cp -a dist/. "$tmp" && chmod 755 "$tmp" && { mv -T "$tmp" "$kept" 2>/dev/null || rm -rf "$tmp"; }
             find "$HOME/page-builds" -mindepth 1 -maxdepth 1 -mtime +3 -exec rm -rf {} +
           fi
       - name: Clippy
+        working-directory: ${{ env.CHECKOUT }}
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Give the work's checkout back
+        if: ${{ always() }}
+        run: bash workflow/.github/work-build.sh release lint
 
-  # The Rust tests, which take most of the time, split across three jobs: each builds every test binary and runs a
-  # third of each binary's tests (nextest's partition count:k/3).
+  # The Rust tests, which take most of the time, in one job: they are on one machine, where a second job would compile
+  # every test binary again.
   test:
-    name: test ${{ matrix.partition }} of 3
     needs: scope
     runs-on: [self-hosted, 14900k]
     # As for `page`.
     if: ${{ needs.scope.outputs.tree_only != 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && !startsWith(github.head_ref, 'work-'))) }}
     # The nightly run does not limit the time of the tests of its groups, but for the job's own bound.
     timeout-minutes: ${{ inputs.nightly && 120 || 15 }}
-    strategy:
-      # Every job runs to its end, so that a red run shows every test that fails.
-      fail-fast: false
-      matrix:
-        partition: [1, 2, 3]
     env:
       CARGO_TERM_COLOR: always
       CARGO_INCREMENTAL: 1
     steps:
+      # Only the script, as the job `lint` says.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        id: checkout
+        id: script
         with:
-          # The commit an engine's request gives; for a pull request, empty, which is the commit of the event.
-          ref: ${{ inputs.commit }}
-          # No later step pushes, so the token is not left in the checkout.
+          path: workflow
+          sparse-checkout: .github
           persist-credentials: false
-          # The checkout the runner keeps from its last run, which only what changed is brought up to date in.
-          clean: false
-      - id: clean
-        run: git clean -ffdxq -e target -e client/node_modules -e client/dist
+      - name: Take the work's checkout
+        id: checkout
+        env:
+          NAME: ${{ inputs.work || github.event.number && format('pr-{0}', github.event.number) || runner.name }}
+          # The commit an engine's request gives; for a pull request or a call, the commit of the event.
+          COMMIT: ${{ inputs.commit || github.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash workflow/.github/work-build.sh take "$NAME" test "$COMMIT"
       - id: path
         run: echo "$HOME/.cargo/bin:/opt/node/bin" >> "$GITHUB_PATH"
       - id: tools
+        working-directory: ${{ env.CHECKOUT }}
         run: |
           rustc --version
           [ "$(node --version)" = v24.21.0 ]
       # cargo-nextest at the version fast.yml checks for, installed on the machine by hand.
       - id: nextest
+        working-directory: ${{ env.CHECKOUT }}
         run: cargo nextest --version | grep -q '0.9.146'
       # The page is built into the binary (crates/page/build.rs), so it is built before that crate is compiled. Its
-      # build of the files as they are is kept for every runner of the machine (as fast.yml keeps it), and its
-      # dependencies are installed only when their lock changed.
+      # build of the files as they are is kept for every job of the machine (as fast.yml keeps it), and its dependencies
+      # are installed only where it is not kept and their lock changed.
       - name: Build the page
         id: page
-        working-directory: client
+        working-directory: ${{ env.CHECKOUT }}/client
         run: |
           tree=$(git rev-parse HEAD:client)
-          lock=$(git rev-parse HEAD:client/package-lock.json)
-          if [ "$(cat node_modules/.wf-lock 2>/dev/null)" != "$lock" ]; then
-            npm ci
-            echo "$lock" > node_modules/.wf-lock
-          fi
           kept="$HOME/page-builds/$tree"
-          # The build on the runner is taken as it is where every file its stamp names is as the stamp says, the check
-          # crates/page/build.rs makes, whatever job of whatever branch built it last.
+          # The build in the checkout is taken as it is where every file its stamp names is as the stamp says, the check
+          # crates/page/build.rs makes.
           if [ -f dist/index.html ] && sha256sum --check --status --strict dist/source.sha256 2>/dev/null; then
             :
           elif [ -f "$kept/index.html" ]; then
             # With today's times: cargo takes files older than its last build for unchanged, and would read the old list.
             rm -rf dist && cp -R "$kept" dist
           else
+            lock=$(git rev-parse HEAD:client/package-lock.json)
+            if [ "$(cat node_modules/.wf-lock 2>/dev/null)" != "$lock" ]; then
+              npm ci
+              echo "$lock" > node_modules/.wf-lock
+            fi
             npm run build
             mkdir -p "$HOME/page-builds"
             tmp=$(mktemp -d "$HOME/page-builds/.new.XXXXXX") && cp -a dist/. "$tmp" && chmod 755 "$tmp" && { mv -T "$tmp" "$kept" 2>/dev/null || rm -rf "$tmp"; }
@@ -482,13 +497,13 @@ jobs:
       # With the cargo profile ci (Cargo.toml) and nextest's profile ci (.config/nextest.toml), as fast.yml runs them:
       # where the engine gave the line of the history of tests' times (`test_stop`, in seconds), a test still running at
       # it is stopped and fails under its own name; the line is put in a copy of nextest's file, which names the profile
-      # after it. Every test of the job's third runs to its end, so that a red run shows every test that fails, not the
-      # first one's. The tests of the groups of `.config/nightly.toml` that the change does not touch are left out (`scope`
-      # says which, as a nextest filterset).
+      # after it. Every test runs to its end, so that a red run shows every test that fails, not the first one's. The tests
+      # of the groups of `.config/nightly.toml` that the change does not touch are left out (`scope` says which, as a
+      # nextest filterset).
       - name: Test
         id: tests
+        working-directory: ${{ env.CHECKOUT }}
         env:
-          PARTITION: ${{ matrix.partition }}
           RUST_SKIP: ${{ needs.scope.outputs.rust_skip }}
           TEST_STOP: ${{ inputs.test_stop }}
         run: |
@@ -503,14 +518,15 @@ jobs:
           skip=()
           [ -z "$RUST_SKIP" ] || skip=(-E "$RUST_SKIP")
           cargo nextest run --workspace --locked --cargo-profile ci --profile ci --config-file "$config" --no-fail-fast \
-            --partition "count:$PARTITION/3" "${skip[@]}"
-      # Every filterset of the groups of `.config/nightly.toml` matches a test, in one job of the three, after the tests
-      # have run (the build is kept): a test renamed leaves its group's filterset matching nothing, and the group's
-      # tests would then be run before every merge, the group file saying otherwise, which is said here where the
-      # test was renamed. Each filterset is told apart, so that one that matches while another does not is found.
+            "${skip[@]}"
+      # Every filterset of the groups of `.config/nightly.toml` matches a test, after the tests have run (the build is
+      # kept): a test renamed leaves its group's filterset matching nothing, and the group's tests would then be run
+      # before every merge, the group file saying otherwise, which is said here where the test was renamed. Each
+      # filterset is told apart, so that one that matches while another does not is found.
       - name: Match each filterset of the nightly groups to a test
         id: groups
-        if: ${{ matrix.partition == 1 && !cancelled() }}
+        if: ${{ !cancelled() }}
+        working-directory: ${{ env.CHECKOUT }}
         run: |
           selectors=$(python3 -I .config/nightly_groups.py selectors)
           failed=false
@@ -535,13 +551,14 @@ jobs:
       # as this one's.
       - name: Name the results
         if: ${{ !cancelled() }}
+        working-directory: ${{ env.CHECKOUT }}
         env:
-          JOB: test ${{ matrix.partition }} of 3
-          RESULTS: ${{ runner.temp }}/test ${{ matrix.partition }} of 3.xml
+          JOB: test
+          RESULTS: ${{ runner.temp }}/test.xml
           TESTED: ${{ steps.tests.outcome }} Test
           STEPS: |
-            ${{ steps.checkout.outcome }} Check out the commit
-            ${{ steps.clean.outcome }} Clear what the last run left
+            ${{ steps.script.outcome }} Check out the script that keeps the works' builds
+            ${{ steps.checkout.outcome }} Take the work's checkout
             ${{ steps.path.outcome }} Put the tools on the path
             ${{ steps.tools.outcome }} Check the versions of rustc and node
             ${{ steps.nextest.outcome }} Check the version of nextest
@@ -564,9 +581,12 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
-          name: junit-${{ matrix.partition }}
-          path: ${{ runner.temp }}/test ${{ matrix.partition }} of 3.xml
+          name: junit-test
+          path: ${{ runner.temp }}/test.xml
           if-no-files-found: ignore
+      - name: Give the work's checkout back
+        if: ${{ always() }}
+        run: bash workflow/.github/work-build.sh release test
 
   # Red whenever `scope`, `tree` or a job of the code did not pass, cancelled ones included, but for a job of the code
   # that did not run where `scope` said only the design tree changed; and the one place the JUnit of every job is made
@@ -588,7 +608,7 @@ jobs:
       # To read the logs of the run's other jobs.
       actions: read
     steps:
-      # The JUnit of the tree, the page, its tests and each third of the Rust tests, in one artifact. Where none was kept (each job was
+      # The JUnit of the tree, the page, its tests and the Rust tests, in one artifact. Where none was kept (each job was
       # cancelled, say) there is nothing to merge, and the engine says the run uploaded none.
       - uses: actions/upload-artifact/merge@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
@@ -596,18 +616,18 @@ jobs:
         with:
           name: test-results
           pattern: junit-*
-      # The ten slowest tests of the run, read from the JUnit the jobs of the tests kept, in the run's summary and its
-      # log: what a test costs, for whoever adds one. It never makes the check red.
+      # The ten slowest Rust tests of the run, read from the JUnit their job kept, in the run's summary and its log: what
+      # a test costs, for whoever adds one. It never makes the check red.
       - name: The slowest tests
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-        # Where no job of the tests kept its results (each was cancelled, say), there is nothing to list, and the step
-        # ends without an error all the same: the engine reads why a job failed from that job's own log. Results kept
-        # half written end it so too, the status of the lines below being that of `tee`.
+        # Where the job kept no results (it was cancelled, say), there is nothing to list, and the step ends without an
+        # error all the same: the engine reads why a job failed from that job's own log. Results kept half written end it
+        # so too, the status of the lines below being that of `tee`.
         run: |
-          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --pattern 'junit-[123]' --dir "$RUNNER_TEMP/junit" \
-            || { echo "No job of the tests kept its results."; exit 0; }
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name junit-test --dir "$RUNNER_TEMP/junit" \
+            || { echo "The job test kept no results."; exit 0; }
           python3 -I - "$RUNNER_TEMP/junit" <<'EOF' | tee -a "$GITHUB_STEP_SUMMARY"
           import pathlib, sys, xml.etree.ElementTree as ET
           rows = []
@@ -642,11 +662,11 @@ jobs:
           done
           [ $red = true ] || exit 0
           jobs="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs"
-          # A job of a workflow called by another may come named after the job that calls it, `ci / test 1 of 3`; it is
-          # known by what follows the last ` / `.
+          # A job of a workflow called by another may come named after the job that calls it, `ci / test`; it is known by
+          # what follows the last ` / `.
           mapfile -t not_passed < <(gh api --paginate "$jobs" --jq '.jobs[]
             | (.name | sub("^.* / "; "")) as $job
-            | select($job == "scope" or $job == "tree" or $job == "page" or $job == "page tests" or $job == "lint" or ($job | startswith("test ")))
+            | select($job == "scope" or $job == "tree" or $job == "page" or $job == "page tests" or $job == "lint" or $job == "test")
             | select(.conclusion != "success" and ((.conclusion == "skipped" and env.TREE_ONLY == "true") | not))
             | "\(.id)\t\(.name)\t\(.conclusion // .status)"')
           stop="stop-$(cat /proc/sys/kernel/random/uuid)"

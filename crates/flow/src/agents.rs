@@ -1339,6 +1339,10 @@ pub struct CiFull {
     /// workflows take none.
     #[serde(default = "test_stop_input")]
     pub test_stop_input: String,
+    /// The input that takes the number of the work a run is asked for, as for the fast workflow; empty, as where it is
+    /// left out, where the workflows take none.
+    #[serde(default)]
+    pub work_input: String,
     /// The artifact a run uploads its JUnit files in.
     #[serde(default = "results")]
     pub results: String,

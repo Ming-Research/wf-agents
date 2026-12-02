@@ -217,6 +217,9 @@ class Requests(unittest.TestCase):
             })
             self.assertEqual(request.unheld, ["no::such::test", "excluded", "untested_library", "without_harness"])
             self.assertEqual(request.not_rust, ["a page > shows a row"])
+            self.assertEqual(request.others, [
+                "no::such::test", "excluded", "untested_library", "without_harness", "a page > shows a row",
+            ])
 
     def test_packages_that_need_the_same_programs_share_a_run_and_each_run_selects_only_its_names(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -244,10 +247,14 @@ class Requests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root, results = Path(tmp) / "w", Path(tmp) / "results"
             workspace(root)
+            others = Path(tmp) / "others"
+            others.write_text("left by an earlier request\n")
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
-                code = fr.main(["--root", str(root), "--results", str(results), "no::such", "a page > row"])
+                code = fr.main(["--root", str(root), "--results", str(results), "--others", str(others),
+                                "a page > row", "no::such", "a page > row"])
             self.assertEqual(code, 0)
+            self.assertEqual(others.read_text(), "a page > row\nno::such\n")
             self.assertEqual([p.name for p in results.iterdir()], ["rust.xml"])
             self.assertEqual((results / "rust.xml").read_text(), "<testsuites/>\n")
             self.assertIn("no::such: no test program holds it", out.getvalue())

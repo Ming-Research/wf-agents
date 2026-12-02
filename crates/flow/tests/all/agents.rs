@@ -616,18 +616,23 @@ fn a_declaration_of_ci_that_lacks_one_of_its_two_workflows_or_a_time_limit_is_re
     );
 }
 
-// The fast workflow's inputs for the budget and the work's number are none where a declaration names none, so that
-// the engine gives a workflow only what it takes; a budget of the project's own is a time of a second or more, and
-// one that is none is refused with its key. The budget every project has is in run_tests.toml, read with the flows.
+// A workflow's inputs for the budget and the work's number are none where a declaration names none, so that the engine
+// gives a workflow only what it takes; a budget of the project's own is a time of a second or more, and one that is
+// none is refused with its key. The budget every project has is in run_tests.toml, read with the flows.
 #[test]
 fn a_declaration_may_name_the_inputs_of_the_budget_and_the_work_and_a_budget_of_its_own_of_a_second_or_more() {
     let text = declaration_text();
-    let ci = |extra: &str| {
+    let both = |fast: &str, full: &str| {
         format!(
-            "{text}\n[ci.fast]\nworkflow = \"fast.yml\"\nrunner = \"github\"\ntoo_long = \"25m\"\n{extra}\n[ci.full]\n\
-             workflows = [\"ci.yml\"]\nrunner = \"github\"\ntoo_long = \"2h\"\n"
+            "{text}\n[ci.fast]\nworkflow = \"fast.yml\"\nrunner = \"github\"\ntoo_long = \"25m\"\n{fast}\n[ci.full]\n\
+             workflows = [\"ci.yml\"]\nrunner = \"github\"\ntoo_long = \"2h\"\n{full}"
         )
     };
+    let ci = |extra: &str| both(extra, "");
+    for (written, input) in [("", ""), ("work_input = \"work\"\n", "work")] {
+        let full = declared(&both("", written)).unwrap().ci.expect("it declares both").full;
+        assert_eq!(full.work_input, input);
+    }
     let fast = declared(&ci("")).unwrap().ci.expect("it declares both").fast;
     assert_eq!(
         (fast.budget_input.as_str(), fast.work_input.as_str(), fast.budget),

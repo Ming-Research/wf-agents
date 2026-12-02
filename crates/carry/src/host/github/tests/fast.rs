@@ -1767,6 +1767,26 @@ async fn a_call_gives_the_fast_workflow_its_budget_and_the_works_number_where_th
     );
 }
 
+// The check before a merge gives the project's full workflows the work's number as the input the declaration names;
+// where it names none they are given none, as the test that they are run once on the commit checked shows.
+#[tokio::test]
+async fn the_check_gives_the_full_workflows_the_works_number_where_the_declaration_names_its_input() {
+    let hub = Hub::new().with(|config| config.ci.as_mut().expect("a declaration").full.work_input = "work".to_string());
+    let head = hub.committed().await;
+    hub.green(&head);
+    hub.verdict(&head).await.unwrap().unwrap();
+    let want = [
+        ("commit".to_string(), head),
+        ("call".to_string(), "<call>".to_string()),
+        ("work".to_string(), WORK.0.to_string()),
+    ];
+    let asked = hub.dispatched_as_said();
+    assert!(
+        matches!(asked.as_slice(), [Asked::Dispatch { inputs, .. }] if *inputs == want),
+        "{asked:?}"
+    );
+}
+
 // The project's own budget takes the place of the one every project has; the check before a merge, which runs again
 // what its full workflows failed, has none, so that what it runs again runs whole as the full workflows ran it.
 #[test]
