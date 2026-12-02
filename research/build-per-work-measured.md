@@ -89,7 +89,7 @@ and all it ran (single-thread seconds); a request's are those `docs/fast_rust_te
 | Main's directory brought up to date after a real merge (W614, 49 files, `decide` among them) | the tests 321 s, 44 s of the clock; the lint 50 s |
 | The same after one line changed in `decide`, the lowest crate | 27.6 s, 23 s of the clock |
 | The same after a merge that changed one test file of `carry` | 2.2 s |
-| A new work's directory made from main's | 0 to 2 s; its own files 157 to 165 MB for the tests and 215 MB for the lint, against main's 5.4 GB, the rest linked |
+| A new work's directory made from main's | 0 to 2 s; its own files 157 to 165 MB for the tests and 215 MB for the lint, against main's 5.4 GB, the rest linked (before the ThinLTO files were copied, as the next sections say) |
 | A new work's first request, nothing changed, six tests in `carry::all` and `decide::all` | nothing compiled; 0.71 s in all. Before the box, the same request compiled 19 crates: 142.5 s |
 | The same work's next request, one line of a test file of `carry` changed | `carry`'s test program compiled; 1.65 s |
 | The next, one line of `decide`'s library changed | 16 crates compiled again; 6.8 s |
@@ -98,9 +98,71 @@ and all it ran (single-thread seconds); a request's are those `docs/fast_rust_te
 
 Which files a copy links and which it copies (`copy_build` in the script): what a build writes into where it stands is
 copied, that is rustc's list of a crate's sources (`*.d`), cargo's records (`.fingerprint`), the build scripts' outputs
-(`build`), the locks of rustc's caches and the checkout; the libraries, programs and incremental caches rustc and the
-linker make are linked, as is `node_modules`. That rustc and the linker put a new file in the place of those rather than
-write into them was not read from their sources; the check below is what holds it. Every file of main's directory for the tests (42,696, `.git` and `node_modules` with them) had the same SHA-256 before a work
-made from it ran the three requests above, the last of which compiled 16 crates again, and after; and every file of that
-work's directory was the same before and after main's directory was brought up to date with a change of `decide`.
+(`build`), the locks of rustc's caches, the files of rustc's caches for the optimised crates' ThinLTO (`*.bc`,
+`thin-lto-past-keys.bin`) and the checkout; the libraries, programs and the rest of rustc's incremental caches are
+linked, as are `node_modules` and git's objects. A first check, every file of main's directory hashed (SHA-256) before
+and after a work made from it ran the three requests above, found nothing changed. It missed the ThinLTO files: that
+work's requests changed no optimised crate in a way that rewrote them, or rewrote them as they were.
 
+### A shared file written into where it stands
+
+The ThinLTO files showed in the next case (2 December). Two works were made from main's directory before a merge of
+W614; main's directory was then built again at the merge, and one work, caught up with it, built its tests: its test
+programs did not link (`rust-lld: error: undefined hidden symbol: anon.…llvm.…`). Main's build had written into the
+`*.pre-lto.bc` and `thin-lto-past-keys.bin` files of the incremental caches of `decide`, `flow`, `work`, `engine`,
+`context` and one test program in place: 344 files of main's directory, linked into the works, had a time later than
+the end of main's build before. So those are copied now, and the script stops a copy, and main's own next build, where a
+file it links was written into after main's build ended (`written_into`), naming the files. That check, run as the next
+copy began, is what found the 344.
+
+Taking the write permission off every linked file, so that such a write fails at once, was tried first and does not
+work: rustc refuses to build an output that exists and cannot be written, though it puts a new file in its place. A
+work's first request then failed with `error: output file …/target/ci/deps/all-8d3455629e3a9a66 is not writeable --
+check its permissions`, and, for the object files rustc keeps in its caches and links into a build again, with the same
+error naming a `….rcgu.o`. Copying every linked file instead would cost each new work 1.1 GB of libraries and programs
+and 0.44 GB of object files, against main's directory's 5.4 GB. git's objects are left out of the check: git sets the
+time of an object it fetches again, which is no write into it, and its name is its content's hash.
+
+With the ThinLTO files copied, a new work's own files take 249 to 334 MB, and making its directory took 1.0 to 1.3
+processor seconds (5 to 31 s of the clock, the disk shared with other work).
+
+### A work that catches up with main
+
+A work's directory is made from main's build once. When main has merged other works since and the work is moved onto
+them (a rebase, or any catching up), its directory compiles again all that main changed, which main's directory holds
+built. Measured on 2 December, in processor seconds: six tests named as above, and the build of the check before a merge
+(`cargo nextest run --workspace --no-run`) after them.
+
+| Case | Without remaking the directory | Remade from main's at `take` |
+|---|---|---|
+| Main merged W614 (49 files, `decide` among them); the work had changed one test file of `carry` | the request 113.0, the merge check's build 168.4 (14 crates more): 281 | making 1.3, the request 1.35, the merge check's build 0.3 (nothing compiled): 3 |
+| Main changed one test file of `carry`; the work had changed one line of `decide` | the request 1.3, the merge check's build 18.0: 19.3 | making 1.2, the request 5.7, the merge check's build 19.6: 26.5 |
+
+The script remakes the directory where main's head is not the commit it was made from and the commit it is moved to
+holds main's head. That costs a work whose own change is low and main's small change about 7 seconds, and saves a
+work that main moved past with a low change about 280. A cheaper rule would choose by the crates each side changed:
+remake only where what main changed since the directory was made reaches more crates than the work's own change does.
+In both cases above that rule chooses the cheaper way; it is not built.
+
+
+## The fast workflow's requests, before and after the commands
+
+Measured on 2 December, each step's shell run by hand as a runner runs it, in processor seconds. Before: main's
+`fast.yml`, in runner checkouts another work had left (a copy, before each request, of checkouts in which it had run a
+commit before W614). After: `fast.yml` with `docs/fast_rust_tests.py`, `docs/fast_lint.py` and
+`docs/fast_page_tests.py`, in a work's directory made from main's. Each request ran its tests job and then its lint job.
+GitHub's own work (the runner, `actions/checkout`, `actions/upload-artifact`) is not in these numbers.
+
+| Request | Before: tests, lint | After: tests, lint |
+|---|---|---|
+| 1. A test file of `carry` changed, four of its tests named | 334.5, 90.0 | 5.9, 2.9 |
+| 2. A file of the page changed, one page unit test named | 53.4, 90.6 | 1.0, 9.2 |
+| 3. Nothing changed since request 2, the four tests of request 1 named | 349.1, 94.1 | 0.5, 0.2 |
+| 4. A line of `decide` changed, a test of `decide` and one of `carry` named | 350.8, 96.7 | 5.7, 6.3 |
+
+Before, the tests job built every test program of the workspace (310 to 326 s, most of it what the other work's commit
+left different) and listed every page test with Vitest (23 s), and the lint job built the page (27 to 32 s), type
+checked and linted the whole page (14 s) and ran clippy on the whole workspace (45 to 47 s). After, the largest pieces
+are the compiling of what the request's change reaches and, where the page changed, its type check (8.2 s, the whole
+page from no record). Main's lint build keeping the fast lint's records of the page, tried, brought that type check to
+6.6 s at a cost of 24 s to every build of main's, and is not kept.

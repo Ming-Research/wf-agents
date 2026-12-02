@@ -237,6 +237,23 @@ class Plans(unittest.TestCase):
             (root / "client/dist/index.html").unlink()
             self.assertEqual(fl.page_stamp_holds(root), "client/dist has no index.html")
 
+    def test_the_page_alone_is_built_for_named_crates_by_the_same_rule(self):
+        with checkout() as (root, _):
+            with tools(root) as runs:
+                out = io.StringIO()
+                self.assertEqual(fl.page_for(root, ["low"], out), 0)
+                self.assertIn("none of low uses the crate page", out.getvalue())
+                out = io.StringIO()
+                self.assertEqual(fl.page_for(root, ["bin", "low"], out), 0)
+                self.assertIn("built from the sources as they are", out.getvalue())
+                write(root, {"client/src/a.tsx": "export const a = 2;\n"})
+                out = io.StringIO()
+                self.assertEqual(fl.page_for(root, ["bin"], out), 0)
+                self.assertIn("Page build: the page, as client/src/a.tsx is not as the page was built from it", out.getvalue())
+                with self.assertRaises(fl.Failure):
+                    fl.page_for(root, ["nowhere"], io.StringIO())
+            self.assertEqual(runs, [["npm", "client", "run", "build"]])
+
 
 class Format(unittest.TestCase):
     def test_a_difference_rustfmt_says_twice_is_said_once(self):

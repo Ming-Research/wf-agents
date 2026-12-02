@@ -593,14 +593,26 @@ fn what_a_new_work_starts_from_is_built_as_the_jobs_build_and_for_no_pull_reques
             && script_of("fast.yml", "docs/fast_rust_tests.py").contains(" --cargo-profile ci "),
         "the fast workflow's command builds with another profile than {tests:?}"
     );
-    for file in ["ci.yml", "fast.yml"] {
-        let text = workflow(file);
-        let lint = built("cargo clippy");
-        assert!(
-            text.contains(&format!("run: {lint}\n")),
-            "{file} does not lint by {lint:?}"
-        );
-    }
+    let lint = built("cargo clippy");
+    assert!(
+        workflow("ci.yml").contains(&format!("run: {lint}\n")),
+        "ci.yml does not lint by {lint:?}"
+    );
+    // The fast lint's clippy, which `docs/fast_lint.py` runs on the crates a change touched, with the same targets and
+    // the same lints as main's build, so that what main built serves it.
+    assert!(
+        script_of("fast.yml", "LINT_BASE").contains("python3 -I docs/fast_lint.py"),
+        "fast.yml does not lint by docs/fast_lint.py"
+    );
+    let command = read(&root().join("docs/fast_lint.py"));
+    assert!(
+        lint.contains(" --all-targets ") && lint.ends_with(" -- -D warnings"),
+        "main's lint: {lint}"
+    );
+    assert!(
+        command.contains(r#""--all-targets"]"#) && command.contains(r#"lints = ["--", "-D", "warnings"]"#),
+        "docs/fast_lint.py's clippy builds otherwise than main's lint"
+    );
 }
 
 // A test's stop comes from the engine: the line it gives as the input `test_stop`, in whole seconds, is put in a copy of
@@ -733,7 +745,13 @@ fn every_test_of_a_run_is_reported_as_junit_in_the_artifact_test_results() {
     );
     let fast = workflow("fast.yml");
     assert!(fast.contains("name: test-results"), "fast.yml uploads no test-results");
-    assert!(fast.contains("--reporter=junit"), "fast.yml reads no JUnit of the page");
+    for command in ["docs/fast_rust_tests.py", "docs/fast_page_tests.py"] {
+        let script = script_of("fast.yml", command);
+        assert!(
+            script.contains("--results \"$RUNNER_TEMP/test-results\""),
+            "{command} does not write the results fast.yml uploads: {script}"
+        );
+    }
 }
 
 /// Where a job of ci.yml names its results (`RESULTS`, in the step that names them) and the path its upload takes.
@@ -815,19 +833,28 @@ fn the_fast_workflow_runs_only_by_hand_and_has_no_check_a_merge_waits_for() {
 // A test is named to the fast workflow by the name its results give it, and the workflow runs it by that name as it
 // is: the Rust tests by the command that finds each name's test program in the sources and builds only those programs
 // (`docs/fast_rust_tests.py`, which has tests of its own), never by a build of every test program; a page test by the
-// exact name vitest lists. It speaks of no separator a project's tests might use, and of no setting or tool the engine
-// no longer has.
+// command that finds its file in the sources (`docs/fast_page_tests.py`), never by vitest's list of every test, which
+// loads every test file. The browser is installed with the page's packages, never at a request. It speaks of no
+// separator a project's tests might use, and of no setting or tool the engine no longer has.
 #[test]
 fn the_fast_workflow_selects_tests_by_their_names_as_they_are() {
     let text = workflow("fast.yml");
     let test = under(&block(&text, "jobs"), "test").join("\n");
+    for command in [
+        "python3 -I docs/fast_rust_tests.py",
+        "python3 -I docs/fast_page_tests.py",
+    ] {
+        assert!(test.contains(command), "the tests are not run by {command}: {test}");
+    }
     assert!(
-        test.contains("python3 -I docs/fast_rust_tests.py"),
-        "the Rust tests are not run by the command: {test}"
+        !test.contains("cargo nextest run") && !test.contains("cargo build") && !test.contains("vitest list"),
+        "the job builds or lists every test: {test}"
     );
+    let install = script_of("fast.yml", "playwright install");
+    let (packages, browser) = (install.find("npm ci"), install.find("playwright install"));
     assert!(
-        !test.contains("cargo nextest run") && !test.contains("cargo build"),
-        "the job builds every test program: {test}"
+        packages.is_some() && packages < browser && install.contains("if [ \"$(cat node_modules/.wf-lock"),
+        "the browser is installed at another time than the packages: {install}"
     );
     for gone in [
         "github.fast",
@@ -978,7 +1005,7 @@ fn the_rust_step_gives_the_command_the_names_and_the_stop_and_says_whether_names
     let t = temp.display();
     let asked = format!(
         "-I docs/fast_rust_tests.py --tests {t}/names/given --results {t}/test-results --others {t}/names/others \
-         --cargo-profile ci --profile ci"
+         --cargo-profile ci --profile ci --prepare python3 -I docs/fast_lint.py --page-for"
     );
 
     let (ok, said, called, output) = run("", "", "0");
@@ -1006,156 +1033,68 @@ fn the_rust_step_gives_the_command_the_names_and_the_stop_and_says_whether_names
     }
 }
 
-// The page's tests named are found in vitest's own list of them, only for the names the command of the Rust tests left
-// (`others`): first in the Node project's list, and only for a name it does not have, in the browser project's, the one
-// time Chromium is installed and started. A name that no page test has is said. The step does not run where the command
-// left no name, so a request of Rust tests alone lists no page test: that is the workflow's condition on the step.
+// The page's tests named are run by `docs/fast_page_tests.py` (which has tests of its own), given the names the command of
+// the Rust tests left (`others`), the results' directory and the page's directory, and only where it left any: a
+// request of Rust tests alone runs nothing of the page. The command is stood in for by a `python3` that keeps what it
+// was given. Under bash: a few milliseconds.
 #[test]
-fn the_pages_tests_are_found_by_the_names_vitest_lists_and_chromium_starts_only_for_a_name_not_found_before() {
+fn the_page_step_runs_the_page_command_on_the_names_the_rust_command_left() {
     let text = workflow("fast.yml");
     let test = under(&block(&text, "jobs"), "test");
-    let find = (test.iter()).position(|l| l.trim() == "- name: Find the page tests named");
-    let condition = test[find.expect("the step that finds the page tests") + 2].trim();
+    let step = (test.iter()).position(|l| l.trim() == "- name: Test the page");
+    let condition = test[step.expect("the step of the page's tests") + 1].trim();
     assert_eq!(
         condition,
         "if: ${{ !cancelled() && steps.rust.outputs.others == 'true' }}"
     );
-    // As a step runs under GitHub: bash with `-e` and `pipefail`.
-    let script = format!("set -eo pipefail\n{}", fast_script("vitest list --project unit"));
+    let script = fast_script("docs/fast_page_tests.py");
     let dir = tempfile::tempdir().expect("a directory");
-    let client = dir.path().join("client");
-    let temp = dir.path().join("temp");
-    for d in [&client, &temp.join("names"), &temp.join("test-results")] {
-        std::fs::create_dir_all(d).expect("a directory");
-    }
-    // What vitest lists: each test with the name its results give it and its file, from the root the list is run in.
-    let listed = |tests: &[(&str, &str)]| {
-        let rows: Vec<String> = (tests.iter())
-            .map(|(name, file)| format!(r#"{{"name":"{name}","file":"@ROOT@/{file}"}}"#))
-            .collect();
-        format!("[{}]", rows.join(","))
-    };
-    std::fs::write(
-        dir.path().join("unit.json"),
-        listed(&[("works", "src/a.test.ts"), ("a describe > its title", "src/b.test.ts")]),
-    )
-    .expect("the list");
-    std::fs::write(
-        dir.path().join("browser.json"),
-        listed(&[("drawn", "src/c.browser.test.tsx")]),
-    )
-    .expect("the list");
-    // `npx` as vitest and playwright answer it, a function that bash reads before the script (`BASH_ENV`): the lists,
-    // and each call kept. A list goes into the file `--json=<path>` names, or to the standard output where `--json`
-    // names none, as vitest has it (`--json [true/path]`; the real vitest's file is held by client/src/listing.test.ts),
-    // and a notice of vitest's own stands in the standard output first, as the probe of run 45002604590 saw it when
-    // three lists were read at once (`Port 63315 is in use, trying another one...`). The project named in the file
-    // `writes-no-list` gets no file.
+    let calls = dir.path().join("calls");
     let stub = dir.path().join("stub.sh");
     std::fs::write(
         &stub,
-        r#"npx() {
-  echo "$*" >> "$STUB_DIR/calls"
-  case "$*" in
-    *"vitest list --project unit"*) project=unit ;;
-    *"vitest list --project browser"*) project=browser ;;
-    *) return 0 ;;
-  esac
-  echo "Port 63315 is in use, trying another one..."
-  list=$(sed "s|@ROOT@|$PWD|g" "$STUB_DIR/$project.json")
-  to=""
-  for arg in "$@"; do
-    case "$arg" in --json=*) to=${arg#--json=} ;; esac
-  done
-  if [ -z "$to" ]; then
-    printf '%s\n' "$list"
-  elif [ "$(cat "$STUB_DIR/writes-no-list" 2>/dev/null)" != "$project" ]; then
-    printf '%s\n' "$list" > "$to"
-  fi
-}
-"#,
+        format!("python3() {{ echo \"$*\" >> '{}'; }}\n", calls.display()),
     )
     .expect("the stub");
-    let names = temp.join("names");
-    let out = dir.path().join("output");
-    let try_run = |others: &str, no_list: &str| {
-        for file in ["calls", "output"] {
-            std::fs::write(dir.path().join(file), "").expect("a file");
-        }
-        // A run begins with none of the lists of an earlier one, as a job does in a temporary directory of its own.
-        for list in ["unit.json", "browser.json"] {
-            std::fs::remove_file(names.join(list)).ok();
-        }
-        std::fs::write(dir.path().join("writes-no-list"), no_list).expect("the project");
-        std::fs::write(names.join("others"), others).expect("the names");
-        let env = [
-            ("BASH_ENV", stub.to_str().expect("a path")),
-            ("STUB_DIR", dir.path().to_str().expect("a path")),
-            ("RUNNER_TEMP", temp.to_str().expect("a path")),
-            ("GITHUB_OUTPUT", out.to_str().expect("a path")),
-        ];
-        try_script(&script, &client, &env)
-    };
-    let run = |others: &str| {
-        let (ok, said) = try_run(others, "");
-        assert!(ok, "{said}");
-        said
-    };
-    let calls = || read(&dir.path().join("calls"));
-
-    // Every name is in the Node project: the browser is not started, and a plain name is found like any other.
-    let said = run("works\na describe > its title\n");
+    let temp = dir.path().join("temp");
+    let env = [
+        ("BASH_ENV", stub.to_str().expect("a path")),
+        ("RUNNER_TEMP", temp.to_str().expect("a path")),
+    ];
+    run_script(&script, dir.path(), &env);
+    let t = temp.display();
     assert_eq!(
-        read(&names.join("found")),
-        "works\tsrc/a.test.ts\na describe > its title\tsrc/b.test.ts\n"
+        read(&calls),
+        format!("-I docs/fast_page_tests.py --tests {t}/names/others --results {t}/test-results --root client\n")
     );
-    assert_eq!(read(&names.join("files")), "src/a.test.ts\nsrc/b.test.ts\n");
-    assert_eq!(read(&names.join("pattern")), "^(a describe its title|works)$\n");
-    assert_eq!(read(&out), "page=true\nbrowser=false\n");
-    assert_eq!(calls().lines().count(), 1, "{}", calls());
-    assert!(!said.contains("No page test"), "{said}");
+}
 
-    // A name the Node project has not: the browser's list is read, after Chromium is installed. What neither has is
-    // said, a name of the form of a Rust test's that no test program holds as well.
-    let said = run("drawn\nmod::a_row\nno such > page\nworks\n");
-    let made = calls();
-    let (install, list) = (
-        made.find("playwright install"),
-        made.find("vitest list --project browser"),
-    );
-    assert!(install.is_some() && install < list, "{made}");
-    assert_eq!(read(&names.join("pattern")), "^(drawn|works)$\n");
-    assert_eq!(read(&names.join("files")), "src/a.test.ts\nsrc/c.browser.test.tsx\n");
-    assert_eq!(read(&out), "page=true\nbrowser=true\n");
-    assert!(said.contains("No page test is named: no such > page\n"), "{said}");
-    assert!(said.contains("No page test is named: mod::a_row\n"), "{said}");
-    assert!(
-        !said.contains("named: drawn") && !said.contains("named: works"),
-        "{said}"
-    );
-
-    // Nothing found: no page test is run, and each name is said.
-    let said = run("no such > page\n");
-    assert_eq!(read(&out), "page=false\nbrowser=false\n");
-    assert!(said.contains("No page test is named: no such > page"), "{said}");
-
-    // The notice vitest's own prints stands in the log and in no list, and a list vitest wrote no file for fails the
-    // step with a sentence that names the project, the Node project's before the browser's.
-    let said = run("works\n");
-    assert!(
-        said.contains("Port 63315 is in use"),
-        "the log keeps what vitest printed: {said}"
-    );
-    let (ok, said) = try_run("drawn\n", "browser");
-    assert!(
-        !ok && said.contains("vitest wrote no list of the browser project's tests"),
-        "{said}"
-    );
-    let (ok, said) = try_run("works\n", "unit");
-    assert!(
-        !ok && said.contains("vitest wrote no list of the unit project's tests"),
-        "{said}"
-    );
+// The fast lint measures the change against the commit `take` gives (LINT_BASE), and with none checks everything. The
+// command is stood in for by a `python3` that keeps what it was given. Under bash: a few milliseconds.
+#[test]
+fn the_fast_lint_is_measured_against_the_base_take_gives_and_without_one_checks_everything() {
+    let script = script_of("fast.yml", "LINT_BASE");
+    let dir = tempfile::tempdir().expect("a directory");
+    let calls = dir.path().join("calls");
+    let stub = dir.path().join("stub.sh");
+    std::fs::write(
+        &stub,
+        format!(
+            "python3() {{ echo \"$*\" >> '{}'; }}\nrustc() {{ :; }}\n",
+            calls.display()
+        ),
+    )
+    .expect("the stub");
+    let base = "0123456789abcdef0123456789abcdef01234567";
+    for (given, asked) in [
+        (base, format!("-I docs/fast_lint.py --base {base}\n")),
+        ("", "-I docs/fast_lint.py\n".to_string()),
+    ] {
+        std::fs::write(&calls, "").expect("the calls");
+        let env = [("BASH_ENV", stub.to_str().expect("a path")), ("LINT_BASE", given)];
+        run_script(&script, dir.path(), &env);
+        assert_eq!(read(&calls), asked);
+    }
 }
 
 // What `check` prints of a job that did not pass is that job's own log; the engine reads each failed job's log
@@ -2298,8 +2237,14 @@ mod work_build {
 
         /// The checkout the job's later steps find.
         fn taken(&self, job: &str) -> PathBuf {
+            PathBuf::from(self.given(job, "CHECKOUT").expect("the job's checkout"))
+        }
+
+        /// A variable `take` gives the job's later steps.
+        fn given(&self, job: &str, name: &str) -> Option<String> {
             let env = read(&self.job(job).join("env"));
-            PathBuf::from(env.trim().strip_prefix("CHECKOUT=").expect("the job's checkout"))
+            let line = env.lines().rev().find(|l| l.starts_with(&format!("{name}=")))?;
+            Some(line[name.len() + 1..].to_string())
         }
 
         /// A directory for the tests, as a job left it at the repository's last commit.
@@ -2387,8 +2332,8 @@ cd "$dir" && exec "$@"
     fn a_new_work_starts_as_a_copy_of_mains_whole_build() {
         let machine = Machine::new();
         let commit = machine.commit(&[("source", "one")]);
+        // What main's build makes, while its job holds the directory.
         machine.run("main", &["take", "main", "test", &commit]);
-        machine.run("main", &["release", "test"]);
         let main = machine.builds().join("main/test");
         let linked = [
             "client/node_modules/package/index.js",
@@ -2420,6 +2365,7 @@ cd "$dir" && exec "$@"
             .unwrap()
             .set_modified(long_ago)
             .unwrap();
+        machine.run("main", &["release", "test"]);
         machine.run("tests", &["take", "205", "test", &commit]);
         let work = machine.taken("tests");
         assert_eq!(work, machine.builds().join("205/test"));
@@ -2460,6 +2406,134 @@ cd "$dir" && exec "$@"
             write(work.join(file), "the work's").unwrap();
             assert_ne!(read(&main.join(file)), "the work's", "{file} is main's file");
         }
+    }
+
+    // A file a copy links from main's directory, which every work's directory shares, may only be replaced by a new one. One
+    // written into where it stands after main's build of it, which has changed every build that links it, stops the next
+    // copy and main's own next build, each saying the file and what to do; one put in its place by a new file does not.
+    #[test]
+    fn a_shared_file_written_into_after_mains_build_stops_the_next_copy_and_mains_build() {
+        let machine = Machine::new();
+        let commit = machine.commit(&[("source", "one")]);
+        machine.run("main", &["take", "main", "test", &commit]);
+        let main = machine.builds().join("main/test");
+        let shared = "target/ci/deps/libdependency-1.rlib";
+        create_dir_all(main.join("target/ci/deps")).unwrap();
+        write(main.join(shared), "main's").unwrap();
+        machine.run("main", &["release", "test"]);
+        machine.run("first", &["take", "205", "test", &commit]);
+        let work = machine.taken("first");
+        // A new file in the place of a linked one leaves main's as it was, and stops nothing.
+        write(work.join("new"), "the work's").unwrap();
+        std::fs::rename(work.join("new"), work.join(shared)).unwrap();
+        assert_eq!(read(&main.join(shared)), "main's");
+        machine.run("second", &["take", "206", "test", &commit]);
+        machine.run("second", &["release", "test"]);
+        // A write into a file of main's where it stands, as by a link a work's tool wrote into.
+        File::options()
+            .append(true)
+            .open(main.join(shared))
+            .unwrap()
+            .set_len(0)
+            .unwrap();
+        let (ok, said) = machine.said("third", &["take", "207", "test", &commit]);
+        assert!(
+            !ok && said.contains("::error::Files of") && said.contains(shared),
+            "{said}"
+        );
+        assert!(
+            said.contains("remove") && !machine.builds().join("207/test").exists(),
+            "{said}"
+        );
+        let (ok, said) = machine.said("main", &["take", "main", "test", &commit]);
+        assert!(!ok && said.contains(shared), "main's build went on: {said}");
+    }
+
+    // A lint job is given, as LINT_BASE, the newest commit of main's its checkout builds on: the merge base of the commit
+    // it is moved to and main's head, fetched from main's directory where the checkout lacks it. Every commit of main
+    // passed the whole lint. A job of the tests is given none, and nor is a lint with no main's directory.
+    #[test]
+    fn a_lint_job_is_given_the_commit_of_mains_its_change_is_measured_against() {
+        let machine = Machine::new();
+        let take = |job: &str, name: &str, role: &str, commit: &str| {
+            machine.run(job, &["take", name, role, commit]);
+            machine.run(job, &["release", role]);
+        };
+        let first = machine.commit(&[("source", "one")]);
+        take("early", "204", "lint", &first);
+        assert_eq!(
+            machine.given("early", "LINT_BASE"),
+            None,
+            "there is no main's directory"
+        );
+        take("main", "main", "lint", &first);
+        let work = machine.commit(&[("work", "the work's")]);
+        take("tests", "205", "test", &work);
+        assert_eq!(machine.given("tests", "LINT_BASE"), None);
+        take("lint", "205", "lint", &work);
+        assert_eq!(machine.given("lint", "LINT_BASE"), Some(first.clone()));
+        // Main moves on; a work on another line from its first commit, whose checkout lacks main's head.
+        let moved = machine.commit(&[("source", "two")]);
+        take("main", "main", "lint", &moved);
+        machine.git(&machine.repository(), &["checkout", "-q", "-b", "aside", &first]);
+        let aside = machine.commit(&[("aside", "the work's")]);
+        take("lint", "205", "lint", &aside);
+        assert_eq!(machine.given("lint", "LINT_BASE"), Some(first.clone()));
+        // Caught up with main, the base is main's head.
+        machine.git(&machine.repository(), &["checkout", "-q", "-"]);
+        let caught_up = machine.commit(&[("work", "more of the work's")]);
+        take("lint", "205", "lint", &caught_up);
+        assert_eq!(machine.given("lint", "LINT_BASE"), Some(moved));
+    }
+
+    // A work's directory that main has moved on from since it was made is made again from main's before it is moved to a
+    // commit that holds main's head, as a work caught up with main does: main's build then holds what main changed, built.
+    // It is kept where the commit does not hold main's head, a work not caught up, and where main has not moved since it
+    // was made. What the directory was made from is kept beside it.
+    #[test]
+    fn a_work_caught_up_with_main_is_made_again_from_mains_build() {
+        let machine = Machine::new();
+        let main_at = |commit: &str| {
+            machine.run("main", &["take", "main", "test", commit]);
+            machine.run("main", &["release", "test"]);
+        };
+        let take = |commit: &str| {
+            let said = machine.run("tests", &["take", "205", "test", commit]);
+            machine.run("tests", &["release", "test"]);
+            said
+        };
+        let work = machine.builds().join("205/test");
+        let made_from = || read(&machine.builds().join("205/test.from")).trim().to_string();
+        // A file of the work's own build, which a move of the directory to a commit keeps and a new directory lacks.
+        let built = work.join("target/the work's own");
+        let mark = || {
+            create_dir_all(work.join("target")).unwrap();
+            write(&built, "").unwrap()
+        };
+        let marked = || built.exists();
+        let first = machine.commit(&[("source", "one")]);
+        main_at(&first);
+        take(&first);
+        assert_eq!(made_from(), first);
+        mark();
+        let moved = machine.commit(&[("source", "two")]);
+        main_at(&moved);
+        // A work that has not caught up: its commit is on another line from the first.
+        machine.git(&machine.repository(), &["checkout", "-q", "-b", "aside", &first]);
+        let aside = machine.commit(&[("aside", "the work's")]);
+        let said = take(&aside);
+        assert!(marked() && !said.contains("made again"), "{said}");
+        machine.git(&machine.repository(), &["checkout", "-q", "-"]);
+        let caught_up = machine.commit(&[("work", "the work's")]);
+        let said = take(&caught_up);
+        assert!(said.contains("made again from main's"), "{said}");
+        assert!(!marked(), "the directory was kept");
+        assert_eq!(made_from(), moved);
+        assert_eq!(read(&work.join(".git/HEAD")).trim(), caught_up);
+        mark();
+        let later = machine.commit(&[("work", "more of the work's")]);
+        let said = take(&later);
+        assert!(marked() && !said.contains("made again"), "main has not moved: {said}");
     }
 
     // Each step of a job runs in the box where the directory taken stands at one path, $HOME/work-builds/box, the same

@@ -264,6 +264,30 @@ class Requests(unittest.TestCase):
                 self.assertEqual(fr.main(["--root", str(root), "--results", str(results), "no::such"]), 2)
 
 
+    def test_the_preparing_command_runs_once_with_the_packages_and_its_failure_leaves_their_programs_unbuilt(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, results = Path(tmp) / "w", Path(tmp) / "results"
+            workspace(root)
+            log = Path(tmp) / "prepared"
+            script = Path(tmp) / "prepare.py"
+            script.write_text("import sys\nopen(sys.argv[1], 'a').write(' '.join(sys.argv[2:]) + '\\n')\nsys.exit(3)\n")
+            prepare = f"{sys.executable} {script} {log}"
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = fr.main(["--root", str(root), "--results", str(results), "--prepare", prepare,
+                                "tests::own", "histories::every_history_ends", "tests::shared_name"])
+            self.assertEqual(code, 1)
+            self.assertEqual(log.read_text(), "lower upper\n")
+            unbuilt = ET.parse(results / "rust-unbuilt.xml").getroot()
+            self.assertEqual(sorted(s.get("name") for s in unbuilt.iter("testsuite")), ["lower", "lower::all", "upper"])
+            self.assertIn("failed with 3 before it; nothing is built", out.getvalue())
+            # A request that names no test of a program runs no preparing command.
+            log.unlink()
+            with contextlib.redirect_stdout(io.StringIO()):
+                fr.main(["--root", str(root), "--results", str(Path(tmp) / "none"), "--prepare", prepare, "no::such"])
+            self.assertFalse(log.exists())
+
+
 class NextestSettings(unittest.TestCase):
     def test_the_stop_and_a_junit_path_go_to_the_tool_configuration_unless_the_project_sets_them(self):
         with tempfile.TemporaryDirectory() as tmp:

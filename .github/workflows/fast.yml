@@ -11,11 +11,11 @@ name: fast
 # and a page test by its describes and its title joined by ` > `, as vitest lists it. The workflow takes each name as
 # it is, and runs exactly the tests that have it. The Rust tests are found and run by `docs/fast_rust_tests.py`, which
 # reads the sources for the test program that holds each name, builds only those programs and runs only the tests
-# named. Each name it says is no Rust test's, or that no test program holds, is looked for among the page's tests, by
-# vitest's own list of them; the tests of the browser are listed only for such a name that no test of the page's Node
-# project has. A name that a Rust test has is not looked for among the page's tests, so a request whose names are all
-# Rust tests' lists no page test and starts no browser. A name that no test has runs nothing, and the engine says so,
-# since it reads the results.
+# named. Each name it says is no Rust test's, or that no test program holds, goes to `docs/fast_page_tests.py`, which
+# finds the page's test file of each in the sources and runs only those tests. A name that a Rust test has is not looked
+# for among the page's tests, so a request whose names are all Rust tests' runs nothing of the page. A name that no test
+# has runs nothing, and the engine says so, since it reads the results. The lint, when named, is `docs/fast_lint.py`,
+# which checks only what the change needs.
 #
 # The tests job uploads what became of each test it ran as JUnit XML, in the artifact `test-results`, which the engine
 # reads (crates/carry/src/host/github/results.rs): each test with its name, its outcome, its time and what a failed one
@@ -85,8 +85,6 @@ jobs:
     timeout-minutes: 15
     env:
       CARGO_TERM_COLOR: always
-      # As ci.yml's lint has it, whose build of the work this one shares.
-      CARGO_INCREMENTAL: 1
     # Every step that runs a script runs it in the box of the work's directory, where every work's directory stands at
     # one path (.github/work-build.sh), but for the two that take the directory and give it back.
     defaults:
@@ -106,36 +104,28 @@ jobs:
           COMMIT: ${{ inputs.commit }}
           GH_TOKEN: ${{ github.token }}
         run: bash workflow/.github/work-build.sh take "$NAME" lint "$COMMIT"
-      - run: echo "$HOME/.cargo/bin:/opt/node/bin" >> "$GITHUB_PATH"
-      - working-directory: ${{ env.CHECKOUT }}
-        run: |
-          rustc --version
-          [ "$(node --version)" = v24.21.0 ]
-      # Before clippy, which compiles the crate the page is built into.
-      - name: Build the page
+      # The page's packages, installed only where their lock is not the one `node_modules` was installed from.
+      - name: Install the page's packages where their lock changed
         working-directory: ${{ env.CHECKOUT }}/client
         run: |
+          echo "$HOME/.cargo/bin:/opt/node/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.cargo/bin:/opt/node/bin:$PATH"
+          [ "$(node --version)" = v24.21.0 ]
           lock=$(git rev-parse HEAD:client/package-lock.json)
           if [ "$(cat node_modules/.wf-lock 2>/dev/null)" != "$lock" ]; then
             npm ci
             echo "$lock" > node_modules/.wf-lock
           fi
-          npm run build
-      - name: Type-check the page
-        working-directory: ${{ env.CHECKOUT }}/client
-        run: npm run typecheck
-      - name: Lint the page
-        working-directory: ${{ env.CHECKOUT }}/client
-        run: npm run lint
-      - name: Format
+      # Of the lint, only what the change needs (`docs/fast_lint.py` says what each step checks and why). The change is
+      # measured against LINT_BASE, which `take` gives: the merge base of the commit tested and the commit main's lint
+      # directory stands at, a commit of main. Every commit of main passed the whole lint before it merged, so a finding
+      # in a file the change did not touch was there at the base too. Without main's directory there is no base, and the
+      # command checks everything.
+      - name: Lint
         working-directory: ${{ env.CHECKOUT }}
-        run: cargo fmt --all --check
-      - name: Citations of the documents
-        working-directory: ${{ env.CHECKOUT }}
-        run: python3 docs/check_citations.py
-      - name: Clippy
-        working-directory: ${{ env.CHECKOUT }}
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+        run: |
+          rustc --version
+          python3 -I docs/fast_lint.py ${LINT_BASE:+--base "$LINT_BASE"}
       - name: Give the work's checkout back
         if: ${{ always() }}
         shell: bash
@@ -193,47 +183,32 @@ jobs:
           echo "named=$named" >> "$GITHUB_OUTPUT"
       # The project's machine has the tools: rustup installs the toolchain rust-toolchain.toml pins when it is missing,
       # and whoever changes a version here installs it there first (its runners share a home, and installing at once
-      # they collide).
-      - run: echo "$HOME/.cargo/bin:/opt/node/bin" >> "$GITHUB_PATH"
-      - working-directory: ${{ env.CHECKOUT }}
+      # they collide). The page's packages are installed only where their lock is not the one `node_modules` was
+      # installed from, and the browser the page's tests draw in with them, so that no request installs it.
+      - name: Install the page's packages where their lock changed
+        if: ${{ steps.names.outputs.named == 'true' }}
+        working-directory: ${{ env.CHECKOUT }}/client
         run: |
+          echo "$HOME/.cargo/bin:/opt/node/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.cargo/bin:/opt/node/bin:$PATH"
           rustc --version
           cargo nextest --version | grep -q '0.9.146'
           [ "$(node --version)" = v24.21.0 ]
-      - run: echo "CARGO_INCREMENTAL=1" >> "$GITHUB_ENV"
-      # Before any cargo step that compiles the crate the page is built into; the build of the page's files as they are
-      # is kept for every job of the machine, and its dependencies, which the page's tests are listed with, are
-      # installed only when their lock changed.
-      - name: Build the page
-        working-directory: ${{ env.CHECKOUT }}/client
-        run: |
-          tree=$(git rev-parse HEAD:client)
           lock=$(git rev-parse HEAD:client/package-lock.json)
           if [ "$(cat node_modules/.wf-lock 2>/dev/null)" != "$lock" ]; then
             npm ci
+            npx --no-install playwright install --only-shell chromium
             echo "$lock" > node_modules/.wf-lock
-          fi
-          kept="$HOME/page-builds/$tree"
-          # The build in the checkout is taken as it is where every file its stamp names is as the stamp says, the check
-          # crates/page/build.rs makes.
-          if [ -f dist/index.html ] && sha256sum --check --status --strict dist/source.sha256 2>/dev/null; then
-            :
-          elif [ -f "$kept/index.html" ]; then
-            # With today's times: cargo takes files older than its last build for unchanged, and would read the old list.
-            rm -rf dist && cp -R "$kept" dist
-          else
-            npm run build
-            mkdir -p "$HOME/page-builds"
-            tmp=$(mktemp -d "$HOME/page-builds/.new.XXXXXX") && cp -a dist/. "$tmp" && chmod 755 "$tmp" && { mv -T "$tmp" "$kept" 2>/dev/null || rm -rf "$tmp"; }
-            find "$HOME/page-builds" -mindepth 1 -maxdepth 1 -mtime +3 -exec rm -rf {} +
           fi
       # The Rust tests named, by `docs/fast_rust_tests.py`, with the cargo profile ci (Cargo.toml) and nextest's
       # profile ci (.config/nextest.toml): it finds in the sources the test program that holds each name, builds only
       # those programs, runs only the tests named, each to its end, and writes their JUnit into the results, a test
-      # program that did not compile as a testsuite with no testcase and an error. Where the engine gave the line of the
-      # history of tests' times (`test_stop`, in seconds), a test still running at it is stopped and fails under its own
-      # name. The command writes the names that are no Rust test's, or that no test program holds, to the file
-      # `others`, which the steps of the page's tests read; the step says whether that file holds any.
+      # program that did not compile as a testsuite with no testcase and an error. Before it builds, the page is built
+      # where a package it builds uses the crate that carries the page and the page's build is not of its sources as
+      # they are, by the rule the lint builds it by (`docs/fast_lint.py --page-for`). Where the engine gave the line of
+      # the history of tests' times (`test_stop`, in seconds), a test still running at it is stopped and fails under its
+      # own name. The command writes the names that are no Rust test's, or that no test program holds, to the file
+      # `others`, which the step of the page's tests reads; the step says whether that file holds any.
       - name: Test
         id: rust
         if: ${{ steps.names.outputs.named == 'true' }}
@@ -250,81 +225,22 @@ jobs:
           rm -f "$names/others"
           code=0
           python3 -I docs/fast_rust_tests.py --tests "$names/given" --results "$RUNNER_TEMP/test-results" \
-            --others "$names/others" --cargo-profile ci --profile ci "${stop[@]}" || code=$?
+            --others "$names/others" --cargo-profile ci --profile ci --prepare "python3 -I docs/fast_lint.py --page-for" \
+            "${stop[@]}" || code=$?
           others=false
           if [ -s "$names/others" ]; then others=true; fi
           echo "others=$others" >> "$GITHUB_OUTPUT"
           exit "$code"
-      # The page's tests named, found by the name vitest lists for each: the exact name, as the JUnit gives it, which
-      # the file the test is in comes with. Only the names the step before wrote to `others` are looked for. The tests
-      # that run in the browser are in the files named *.browser.test.tsx: a name that no test of the Node project has
-      # is looked for among them, which is the one time Chromium is installed and started. A name that no page test has
-      # is said, and no test is reported for it.
-      #
-      # Each list is read from the file vitest is told to write (`--json=<path>`), never from its standard output, where
-      # its own notices stand at times: with several lists read at once on the machine, the first lines of one were
-      # `Port 63315 is in use, trying another one...`, which no JSON parser takes, and the step failed with no test's
-      # result. What vitest prints stays in the step's log.
-      #
-      # The page's tests are Vitest projects (client/vite.config.ts): `unit` always, and `browser`, which draws the page
-      # in a real Chromium, only when a name is a browser test's. Playwright installs the Chromium its version drives
-      # into the runner user's cache, once for each version; a workflow has no root on the owner's machine, so the
-      # libraries Chromium needs are installed there by hand, and a run that lacks one fails in the browser tests with
-      # the missing libraries named.
-      - name: Find the page tests named
-        id: pages
-        if: ${{ !cancelled() && steps.rust.outputs.others == 'true' }}
-        working-directory: ${{ env.CHECKOUT }}/client
-        run: |
-          names="$RUNNER_TEMP/names"
-          # The tests of a project that hold a name asked for, the names in the file `$1`: `name<TAB>file` for each, the
-          # file from the client's root, found in the list of tests in the file `$2`.
-          found() {
-            jq -r --rawfile want "$1" --arg root "$PWD/" '
-              ($want | split("\n") | map(select(length > 0))) as $w
-              | .[] | select(.name as $n | $w | index($n)) | "\(.name)\t\(.file | ltrimstr($root))"' "$2"
-          }
-          npx --no-install vitest list --project unit --json="$names/unit.json"
-          [ -s "$names/unit.json" ] || { echo "vitest wrote no list of the unit project's tests"; exit 1; }
-          found "$names/others" "$names/unit.json" > "$names/found"
-          cut -f1 "$names/found" | sort -u > "$names/in-unit"
-          # The names to look for among the browser's tests: those the Node project has not.
-          grep -vxF -f "$names/in-unit" "$names/others" > "$names/want" || true
-          browser=false
-          if [ -s "$names/want" ]; then
-            npx --no-install playwright install --only-shell chromium
-            npx --no-install vitest list --project browser --json="$names/browser.json"
-            [ -s "$names/browser.json" ] || { echo "vitest wrote no list of the browser project's tests"; exit 1; }
-            found "$names/want" "$names/browser.json" > "$names/found-browser"
-            if [ -s "$names/found-browser" ]; then browser=true; fi
-            cat "$names/found-browser" >> "$names/found"
-          fi
-          cut -f1 "$names/found" | sort -u > "$names/matched"
-          while IFS= read -r n; do
-            grep -qxF -- "$n" "$names/matched" || echo "No page test is named: $n"
-          done < "$names/others"
-          cut -f2 "$names/found" | sort -u > "$names/files"
-          # vitest matches the pattern against a test's name as its describes and its title joined by a space.
-          jq -R -s -r '
-            split("\n") | map(select(length > 0))
-            | map(gsub(" > "; " ") | gsub("(?<c>[\\.^$*+?(){}|\\[\\]/])"; "\\" + .c))
-            | "^(" + join("|") + ")$"' "$names/matched" > "$names/pattern"
-          page=false
-          if [ -s "$names/files" ]; then page=true; echo "Page tests in: $(paste -sd ' ' "$names/files")"; fi
-          echo "page=$page" >> "$GITHUB_OUTPUT"
-          echo "browser=$browser" >> "$GITHUB_OUTPUT"
+      # The page's tests named, among the names the step before left, by `docs/fast_page_tests.py`: it finds the test
+      # file of each name in the sources, runs only those files with only the named tests selected, in the browser only
+      # where a file is a browser test's, and writes their JUnit into the results as `page.xml`. A name that no page test
+      # has is said, and no test is reported for it.
       - name: Test the page
-        if: ${{ !cancelled() && steps.pages.outputs.page == 'true' }}
+        if: ${{ !cancelled() && steps.rust.outputs.others == 'true' }}
         working-directory: ${{ env.CHECKOUT }}
-        env:
-          BROWSER: ${{ steps.pages.outputs.browser }}
         run: |
-          mapfile -t files < "$RUNNER_TEMP/names/files"
-          projects=(--project unit)
-          if [ "$BROWSER" = true ]; then projects+=(--project browser); fi
-          cd client
-          npx vitest run "${files[@]}" "${projects[@]}" --testNamePattern="$(cat "$RUNNER_TEMP/names/pattern")" \
-            --passWithNoTests --reporter=default --reporter=junit --outputFile.junit="$RUNNER_TEMP/test-results/page.xml"
+          python3 -I docs/fast_page_tests.py --tests "$RUNNER_TEMP/names/others" --results "$RUNNER_TEMP/test-results" \
+            --root client
       # What became of the tests, for the engine to read, whatever became of the steps before.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
