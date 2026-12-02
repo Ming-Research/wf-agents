@@ -1291,11 +1291,7 @@ pub(crate) mod tests {
     /// The words of the real flow this repository runs, read from `flow/agents/asks.toml`, as `acts`'s tests
     /// read them: not the small flow's own words, kept apart in `tests::words` above.
     fn real_words() -> AskProtected {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
-        flow::agents::read(&root)
-            .expect("the words beside the flows of this repository are read")
-            .asks
-            .protected
+        crate::acts::beside().asks.protected
     }
 
     /// The question the engine asked of work 11's own change under the protected paths, rendered from the real

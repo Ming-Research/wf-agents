@@ -358,15 +358,15 @@ mod tests {
 
     // The calls of one work run together, each on a checkout of its own: two that run on two commits at once, under one
     // lock of the repository, each see their own commit, and neither takes away what the other runs on. Each command
-    // says it runs and waits until the other says it does, so that it ends well only where the two run at the same
-    // time: held by a call while its command runs, the lock would keep the other from beginning, and the first would
-    // wait to its limit and fail.
+    // says it runs and waits until the other says it does, looking every millisecond for ten seconds at most, so that it
+    // ends well only where the two run at the same time: held by a call while its command runs, the lock would keep the
+    // other from beginning, and the first would wait to its limit and fail.
     #[tokio::test]
     async fn two_calls_of_one_work_run_together_on_two_commits_and_each_sees_its_own() {
         let marks = tempfile::tempdir().unwrap();
         let m = marks.path().display();
         let repo = Repo::new(&format!(
-            "touch {m}/in.$$; i=0; while set -- {m}/in.*; [ $# -lt 2 ] && [ $i -lt 200 ]; do sleep 0.05; i=$((i+1)); done; \
+            "touch {m}/in.$$; i=0; while set -- {m}/in.*; [ $# -lt 2 ] && [ $i -lt 10000 ]; do sleep 0.001; i=$((i+1)); done; \
              ls; [ $# -ge 2 ]"
         ));
         let started = git::start(&repo.project, &repo.place(WORK), "main", "main")
@@ -400,7 +400,8 @@ mod tests {
     // runs its command, which the test finds the lock free for; the command ends, and the call waits for the lock to
     // take its checkout away, which it has not done; then a second call, begun while the test holds the lock again,
     // waits for it to make its own, which it has not made. Each goes on once the test lets the lock go to it. The
-    // command says where it is by files in a directory the check names.
+    // command says where it is by files in a directory the check names, and the command and the test look for those
+    // files every millisecond.
     #[tokio::test]
     async fn the_lock_of_the_repository_is_held_to_make_a_checkout_and_to_take_it_away_and_not_while_the_command_runs()
     {
@@ -408,7 +409,7 @@ mod tests {
         let marks = tempfile::tempdir().unwrap();
         let m = marks.path();
         let repo = Repo::new(&format!(
-            "touch {m}/ran; i=0; while [ ! -e {m}/go ] && [ $i -lt 200 ]; do sleep 0.05; i=$((i+1)); done; ls",
+            "touch {m}/ran; i=0; while [ ! -e {m}/go ] && [ $i -lt 10000 ]; do sleep 0.001; i=$((i+1)); done; ls",
             m = m.display()
         ));
         let started = git::start(&repo.project, &repo.place(WORK), "main", "main")
@@ -424,7 +425,7 @@ mod tests {
             while !m.join("ran").exists() {
                 tokio::select! {
                     said = &mut first => panic!("the first call ended before its command was told to go on: {said}"),
-                    () = tokio::time::sleep(Duration::from_millis(10)) => {}
+                    () = tokio::time::sleep(Duration::from_millis(1)) => {}
                 }
             }
         })

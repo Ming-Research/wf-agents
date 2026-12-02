@@ -1097,7 +1097,7 @@ mod tests {
             let _ = run(command, None, Some(&named), &mut Stop::never()).await;
         });
         while group_named(&file).is_none() {
-            tokio::time::sleep(Duration::from_millis(50)).await;
+            tokio::time::sleep(Duration::from_millis(1)).await;
         }
     }
 
@@ -1125,7 +1125,7 @@ mod tests {
             let began = std::time::Instant::now();
             while !std::fs::read_to_string(&told).is_ok_and(|told| told.lines().any(|line| line == "ready")) {
                 assert!(began.elapsed() < Duration::from_secs(20), "the program never went on");
-                tokio::time::sleep(Duration::from_millis(5)).await;
+                tokio::time::sleep(Duration::from_millis(1)).await;
             }
         }
         let began = std::time::Instant::now();
@@ -1264,7 +1264,7 @@ mod tests {
                 if began.elapsed() > limit {
                     return false;
                 }
-                tokio::time::sleep(Duration::from_millis(5)).await;
+                tokio::time::sleep(Duration::from_millis(1)).await;
             }
             true
         }
@@ -1306,7 +1306,7 @@ mod tests {
                 return group;
             }
             assert!(began.elapsed() < Duration::from_secs(20), "no program was run");
-            tokio::time::sleep(Duration::from_millis(5)).await;
+            tokio::time::sleep(Duration::from_millis(1)).await;
         }
     }
 
@@ -1331,7 +1331,7 @@ mod tests {
                 }
                 return ended;
             }
-            tokio::time::sleep(Duration::from_millis(5)).await;
+            tokio::time::sleep(Duration::from_millis(1)).await;
         }
     }
 
@@ -1373,7 +1373,7 @@ mod tests {
         let began = std::time::Instant::now();
         let mut behind = alive_process(shell).await;
         while behind && began.elapsed() < Duration::from_secs(20) {
-            tokio::time::sleep(Duration::from_millis(5)).await;
+            tokio::time::sleep(Duration::from_millis(1)).await;
             behind = alive_process(shell).await;
         }
         if behind {
@@ -1597,7 +1597,7 @@ mod tests {
                     .status();
                 return false;
             }
-            tokio::time::sleep(Duration::from_millis(50)).await;
+            tokio::time::sleep(Duration::from_millis(1)).await;
         }
         true
     }
@@ -1643,7 +1643,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join(NAMED);
         let noted = format!(
-            r#"while ! grep -q "^$! " '{}' 2>/dev/null; do sleep 0.01; done"#,
+            r#"while ! grep -q "^$! " '{}' 2>/dev/null; do sleep 0.001; done"#,
             file.display()
         );
         let ran = run_with(
@@ -1729,7 +1729,7 @@ mod tests {
         let began = std::time::Instant::now();
         while alive(leader).await {
             assert!(began.elapsed() < Duration::from_secs(10), "the group was not stopped");
-            tokio::time::sleep(Duration::from_millis(50)).await;
+            tokio::time::sleep(Duration::from_millis(1)).await;
         }
     }
 
@@ -1838,7 +1838,7 @@ mod tests {
                     began.elapsed() < Duration::from_secs(10),
                     "the program was left running"
                 );
-                tokio::time::sleep(Duration::from_millis(50)).await;
+                tokio::time::sleep(Duration::from_millis(1)).await;
             }
         }
     }
@@ -1934,7 +1934,7 @@ mod tests {
         let gone = std::time::Instant::now();
         while alive_process(pid).await {
             assert!(gone.elapsed() < Duration::from_secs(10), "the program was not killed");
-            tokio::time::sleep(Duration::from_millis(50)).await;
+            tokio::time::sleep(Duration::from_millis(1)).await;
         }
         let mut quick = Command::new("sh");
         quick.args(["-c", "echo done"]);
