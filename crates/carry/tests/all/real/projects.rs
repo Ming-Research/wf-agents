@@ -1,6 +1,8 @@
 //! One installation, several projects: each work runs in the repository of its item's project and merges into that
 //! project's main, and an item of one project may depend on an item of another, waiting for it as for one of its own.
 
+use std::path::PathBuf;
+
 use decide::{Decision, End};
 use service::Act;
 use store::ItemNumber;
@@ -9,8 +11,10 @@ use crate::real::{Fake, On, Real, ended, git_in};
 
 #[tokio::test]
 async fn two_projects_in_one_installation_each_work_in_its_own_repository() {
-    let mut real = Real::open(On::Acts, Fake::default(), None, "true");
-    let other = real.add_project("other");
+    let mut other = PathBuf::new();
+    let mut real = Real::open_as(On::Acts, Fake::default(), None, "true", |before| {
+        other = before.project("other");
+    });
     let ours = real.add().await;
     real.project = "other".to_string();
     let theirs = real.add().await;
@@ -42,8 +46,9 @@ async fn two_projects_in_one_installation_each_work_in_its_own_repository() {
 
 #[tokio::test]
 async fn an_item_of_one_project_waits_for_the_item_of_another_it_depends_on() {
-    let mut real = Real::open(On::Deliver, Fake::default(), None, "true");
-    real.add_project("other");
+    let mut real = Real::open_as(On::Deliver, Fake::default(), None, "true", |before| {
+        before.project("other");
+    });
     let first = real.add_made_of(&[]).await;
     real.project = "other".to_string();
     let second = real.add_made_of(&[ItemNumber(1)]).await;

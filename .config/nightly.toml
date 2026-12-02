@@ -77,3 +77,31 @@ rust = [
   "binary_id(=wf-agents::bin/wf-agents) & test(=names::no_source_writes_the_number_of_a_work_or_an_item_into_a_sentence_by_a_place_that_names_nothing)",
   "binary_id(=wf-agents::bin/wf-agents) & test(=git_sites::git_is_started_from_one_place_which_gives_every_command_its_settings)",
 ]
+
+[group.carriers]
+why = "The tests that take works through the loop with the real carriers, real git and the tests' stand-in for the agents' program. Each starts some sixty programs, fifty of them git, and a round of the carriers looks at its processes with `ps` twice, so a case takes 0.1 to 0.3 s of one core and the whole module about 14 s; no faster test holds the carriers, git and the loop together. `paths` holds the crates the carriers and the loop are made of, the flows, the store's tables, the declaration and what decides how they are built."
+paths = [
+  ".cargo/",
+  "Cargo.lock",
+  "Cargo.toml",
+  "crates/backup/",
+  "crates/carry/",
+  "crates/claude/",
+  "crates/context/",
+  "crates/decide/",
+  "crates/driver/",
+  "crates/engine/",
+  "crates/flow/",
+  "crates/program/",
+  "crates/reading/",
+  "crates/service/",
+  "crates/store/",
+  "crates/test_support/",
+  "crates/third-party/",
+  "crates/work/",
+  "db/",
+  "flow/",
+  "rust-toolchain.toml",
+  "wf-agents.toml",
+]
+rust = ["binary_id(=carry::all) & test(/^real::/)"]

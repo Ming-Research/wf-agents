@@ -5,6 +5,7 @@
 
 use service::Act;
 
+use crate::real::levels::{kept, kept_of, on, runs_of};
 use crate::real::{Call, Fake, Real, ended};
 
 #[tokio::test]
@@ -85,9 +86,10 @@ async fn a_compaction_within_a_round_is_counted_and_given_the_rounds_whole_messa
     );
 }
 
+// The same case holds what each try ran on as the settings changed under it: a try keeps the model it ran on.
 #[tokio::test]
-async fn a_run_waiting_as_its_line_begins_a_new_session_is_told_its_task_and_its_rounds_again_in_the_session_it_begins()
-{
+async fn a_run_waiting_as_its_line_begins_a_new_session_is_told_its_task_and_its_rounds_again_and_each_try_keeps_what_it_ran_on()
+ {
     let fake = Fake {
         question_first: true,
         ..Fake::default()
@@ -112,6 +114,8 @@ async fn a_run_waiting_as_its_line_begins_a_new_session_is_told_its_task_and_its
         let on_the_owner = |on: &[decide::Waited]| on.iter().any(|w| matches!(w, decide::Waited::Answer { .. }));
         matches!(&decision, decide::Decision::Wait { at, on } if at.as_str() == "build" && on_the_owner(on))
     };
+    // The engine started again holds the work at the build for the owner's answer to the question asked before it
+    // stopped.
     assert!(waits(&real), "{:?}", real.decision(work));
     real.answer(work);
     real.until(|real| ended(&real.decision(work))).await;
@@ -143,5 +147,23 @@ async fn a_run_waiting_as_its_line_begins_a_new_session_is_told_its_task_and_its
         third.stdin.contains("As given before in this session"),
         "{}",
         third.stdin
+    );
+    // Each try keeps what it ran on: the plan and the build's first run on the model the settings gave level 1 then,
+    // the build entered again for the answer on the one they give it now.
+    assert_eq!(
+        kept(&real, work, "plan", 1, 1),
+        on(&real, "1", "claude-haiku-5-5"),
+        "as it ran"
+    );
+    let runs = runs_of(&real, work, "build");
+    assert_eq!(
+        kept_of(&real, work, runs[0], 1, 1),
+        on(&real, "1", "claude-haiku-5-5"),
+        "as it ran"
+    );
+    assert_eq!(
+        kept_of(&real, work, runs[1], 1, 1),
+        on(&real, "1", "claude-opus-5-5"),
+        "on the settings it ran on"
     );
 }

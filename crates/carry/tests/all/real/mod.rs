@@ -28,6 +28,7 @@ mod protected;
 mod pushing;
 mod query;
 mod reading;
+mod repository;
 mod results;
 mod sessions;
 mod stopping;
@@ -57,6 +58,8 @@ use service::{
 use store::{ItemNumber, Store, WorkNumber};
 use tokio::sync::oneshot;
 use work::{Time, Work};
+
+pub use repository::{DECLARED_VARIABLE, PROJECT_FILES, made_repository};
 
 /// How the fake command line answers.
 pub struct Fake {
@@ -414,8 +417,6 @@ pub struct Real {
     _dir: tempfile::TempDir,
     pub data: PathBuf,
     pub repo: PathBuf,
-    /// The command that checks the projects, as their declarations name it.
-    check: String,
     /// Where the fake keeps what it was given.
     calls: PathBuf,
     pub settings: Settings,
@@ -456,10 +457,15 @@ pub fn git_in(dir: &Path, args: &[&str]) -> String {
 }
 
 /// What is written beside the flows of this repository: what the acts write, what the agents are told, and what the
-/// form of a return and their system prompts are made of.
+/// form of a return and their system prompts are made of. It is read once in a test's process, which every opening of
+/// the loop and many checks ask for, and no test changes.
 pub fn beside() -> flow::agents::Agents {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
-    flow::agents::read(&root).expect("what is written beside the flows is read")
+    static READ: std::sync::OnceLock<flow::agents::Agents> = std::sync::OnceLock::new();
+    let read = READ.get_or_init(|| {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
+        flow::agents::read(&root).expect("what is written beside the flows is read")
+    });
+    read.clone()
 }
 
 /// The flow, compiled with what the real carriers have, its build, where it has one, asking for `query`.
@@ -601,20 +607,86 @@ fn compiled(on: On) -> Compiled {
     flow::compile(&source, &has).expect("the flow compiles")
 }
 
+/// The program in awk with which the fake reads its message once, for all it asks of the message, and prints what it
+/// found as lines of the shell. The message is one line of JSON; its text is that line with each `\n` made a line. Of
+/// the text: `first`, the cell's title, from the first line that is or ends with the heading of a cell the fake answers;
+/// `dealt`, each name a line that begins ``- `name` `` gives from the line `## Why you are run` to the end, quoted and
+/// joined with commas; `answered`, whether `build_questions` is among them; `titled`, whether a line begins
+/// ``- `title` ``. Of the message as it was given, whether it holds each phrase the fake looks for.
+const READS_THE_MESSAGE: &str = r###"function has(phrase) { return index(raw, phrase) ? "yes" : "no" }
+{
+    raw = raw $0 "\n"
+    line = $0
+    gsub(/\\n/, "\n", line)
+    text = text line "\n"
+}
+END {
+    heading = "# (Plan|Build|Review|Study|Understand the problem and the design tree)$"
+    first = ""; dealt = ""; why = 0; answered = "no"; titled = "no"
+    n = split(text, lines, "\n")
+    for (i = 1; i <= n; i++) {
+        l = lines[i]
+        if (first == "" && (l ~ ("^" heading) || l ~ ("\"text\":\"" heading))) {
+            first = l
+            sub(/^.*# /, "", first)
+        }
+        if (l == "## Why you are run") why = 1
+        if (why && match(l, /^- `[^`]*`/)) {
+            name = substr(l, 4, RLENGTH - 4)
+            dealt = dealt (dealt == "" ? "" : ",") "\"" name "\""
+            if (name == "build_questions") answered = "yes"
+        }
+        if (l ~ /^- `title`/) titled = "yes"
+    }
+    print "first='" first "'"
+    print "dealt='" dealt "'"
+    print "answered=" answered
+    print "titled=" titled
+    print "only_tests=" has("the only files your line changes")
+    print "uncommitted=" has("changes to tracked files that are not committed")
+    print "merging=" has("A merge is under way in the worktree and is not committed")
+    print "unformed=" has("not in the forms the tree")
+    print "results=" has("The results of what you asked for")
+    print "checked=" has("select the check")
+    print "protects=" has("is a file the project protects")
+    print "no_entry=" has("names no entry of the design tree")
+}
+"###;
+
 /// Writes the fake command line into the directory, keeping what it is given in `calls`. It is given its message as
-/// one line of JSON, and reads from it the message's first line, its heading, and what its last part says ran the
-/// round, which its return names as dealt with; it prints its result as a stream of one line, or, where it refuses its
-/// first return, the stream of [`refused_stream`].
+/// one line of JSON, and reads from it, with [`READS_THE_MESSAGE`], the message's first line, its heading, and what its
+/// last part says ran the round, which its return names as dealt with; it prints its result as a stream of one line, or,
+/// where it refuses its first return, the stream of [`refused_stream`]. It does with the shell's own commands what they
+/// can do, so that a call starts few programs: the shell, `cat` for its message, `awk` to read it, and git where it
+/// commits.
 fn fake(dir: &Path, calls: &Path, fake: &Fake) -> PathBuf {
     let yes = |on: bool| if on { "yes" } else { "no" };
     let refused = dir.join("refused.jsonl");
     std::fs::write(&refused, refused_stream()).expect("the refused stream is written");
+    let reads = dir.join("fake-claude.awk");
+    std::fs::write(&reads, READS_THE_MESSAGE).expect("what reads the message is written");
+    // What every call spends, in millionths of a dollar, which the shell adds as whole numbers.
+    let micros = |dollars: &str| {
+        let dollars: f64 = dollars.parse().expect("a cost is a number of dollars");
+        (dollars * 1e6).round() as u64
+    };
+    // A text written as JSON, only where the fake writes it: the long ones make the script longer for every call.
+    let json = |on: bool, text: fn() -> String| {
+        let text = if on { text() } else { String::new() };
+        serde_json::to_string(&text)
+            .expect("a text is JSON")
+            .trim_matches('"')
+            .to_string()
+    };
     let script = format!(
         r#"#!/bin/sh
 log='{calls}'
-n=$(( $(ls "$log" | grep -c '\.args$') + 1 ))
+n=1
+for args in "$log"/*.args; do
+    [ -e "$args" ] && n=$((n + 1))
+done
 for pid in "$log"/*.pid; do
-    [ -f "$pid" ] && kill -0 "$(cat "$pid")" 2>/dev/null && echo "$pid" >> "$log/$n.overlap"
+    [ -f "$pid" ] && read -r running < "$pid" && kill -0 "$running" 2>/dev/null && echo "$pid" >> "$log/$n.overlap"
 done
 echo $$ > "$log/$n.pid"
 printf '%s\n' "$@" > "$log/$n.args"
@@ -625,14 +697,20 @@ printf '%s' "${{CLAUDE_CODE_SUBPROCESS_ENV_SCRUB:-}}" > "$log/$n.scrub"
 printf '%s' "${{RUSTUP_AUTO_INSTALL-unset}}" > "$log/$n.rustup"
 printf '%s' "${{GIT_ALLOW_PROTOCOL-unset}}" > "$log/$n.protocol"
 prev=''
+settings=''
+resume=''
+resumes=no
 for arg in "$@"; do
     [ "$prev" = --json-schema ] && printf '%s' "$arg" > "$log/$n.schema"
+    [ "$prev" = --settings ] && settings=$arg
+    [ "$prev" = --resume ] && resume=$arg
+    [ "$arg" = --resume ] && resumes=yes
     prev=$arg
 done
 cat > "$log/$n.stdin"
 pwd > "$log/$n.pwd"
 if [ '{compacts}' = yes ]; then
-    hook=$(grep -A1 -x -- --settings "$log/$n.args" | tail -n 1 | sed 's/.*"SessionStart".*"command":"\([^"]*\)".*/\1/')
+    hook=$(printf '%s\n' "$settings" | sed 's/.*"SessionStart".*"command":"\([^"]*\)".*/\1/')
     sh -c "$hook" > "$log/$n.again"
 fi
 if [ '{refuses}' = yes ] && [ "$n" = 1 ]; then
@@ -641,7 +719,7 @@ if [ '{refuses}' = yes ] && [ "$n" = 1 ]; then
 fi
 if [ '{error}' = yes ] && [ "$n" = 1 ]; then
     printf '%s\n' '{{"type":"result","subtype":"error_max_structured_output_retries","is_error":true,"result":null,"errors":["{gave_up}"],"total_cost_usd":0.8,"model_usage_since_last_result":{{"m":{{"costUSD":0.8}}}},"usage":{{"input_tokens":1000,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":300}}}}'
-    printf '0.8' > "$log/total"
+    printf '800000\n' > "$log/total"
     exit 1
 fi
 if [ '{crash}' = yes ] && [ "$n" = 1 ]; then
@@ -650,16 +728,14 @@ if [ '{crash}' = yes ] && [ "$n" = 1 ]; then
 fi
 if [ '{flag}' = yes ] && [ "$n" = 1 ]; then
     printf '%s\n' '{{"type":"result","subtype":"success","is_error":true,"result":"API Error: the safeguards flagged this message.","total_cost_usd":0.3,"model_usage_since_last_result":{{"m":{{"costUSD":0.3}}}},"usage":{{"input_tokens":1000,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":30}}}}'
-    printf '0.3' > "$log/total"
+    printf '300000\n' > "$log/total"
     exit 1
 fi
 if [ '{fail}' = yes ] && [ "$n" = 1 ]; then
     echo 'Prompt is too long: the fake fails its first call.' >&2
     exit 1
 fi
-text=$(awk '{{gsub(/\\n/, "\n"); print}}' "$log/$n.stdin")
-first=$(printf '%s\n' "$text" | grep -m 1 -E '(^|"text":")# (Plan|Build|Review|Study|Understand the problem and the design tree)$' | sed 's/^.*# //')
-dealt=$(printf '%s\n' "$text" | sed -n '/^## Why you are run$/,$p' | sed -n 's/^- `\([^`]*\)`.*$/"\1"/p' | paste -sd, -)
+eval "$(awk -f '{reads}' "$log/$n.stdin")"
 calls=''
 out=''
 protected=''
@@ -667,7 +743,7 @@ protected=''
 # for a file beside them, which it takes back.
 built() {{
     file=built.txt
-    if [ '{beside_tests}' = yes ] && grep -q 'the only files your line changes' "$log/$n.stdin"; then
+    if [ '{beside_tests}' = yes ] && [ "$only_tests" = yes ]; then
         git rm -q built.txt
         file=crates/greeting/tests/built.rs
         mkdir -p crates/greeting/tests
@@ -679,10 +755,10 @@ built() {{
 # What the build leaves of its work out of its commit, and takes back, before it commits, once the round is told its
 # return was sent back for it. A file git does not track is left every round, and nothing sends it back for that.
 takes_back() {{
-    if grep -q 'changes to tracked files that are not committed' "$log/$n.stdin"; then
+    if [ "$uncommitted" = yes ]; then
         git checkout -q -- greeting.txt
     fi
-    if grep -q 'A merge is under way in the worktree and is not committed' "$log/$n.stdin"; then
+    if [ "$merging" = yes ]; then
         git merge --abort
     fi
 }}
@@ -691,7 +767,7 @@ takes_back() {{
 ill_formed_tree() {{
     if [ '{ill_formed}' = yes ]; then
         mkdir -p design/decisions
-        if grep -q 'not in the forms the tree' "$log/$n.stdin"; then
+        if [ "$unformed" = yes ]; then
             printf '# Formed\n\nWhat it covers.\n\n### decision formed-right\nA first line.\n- rejected: an agent proposed a second line; the owner rejected it, because one is enough.\n' > '{formed_file}'
         else
             printf '# Formed\n\nWhat it covers.\n\n### decision formed-wrong\nA first line only.\n' > '{formed_file}'
@@ -700,10 +776,10 @@ ill_formed_tree() {{
     fi
 }}
 leaves() {{
-    if [ '{leaves_edit}' = yes ] && ! grep -q 'changes to tracked files that are not committed' "$log/$n.stdin"; then
+    if [ '{leaves_edit}' = yes ] && [ "$uncommitted" = no ]; then
         echo "$n" >> greeting.txt
     fi
-    if [ '{leaves_merge}' = yes ] && ! grep -q 'A merge is under way in the worktree and is not committed' "$log/$n.stdin"; then
+    if [ '{leaves_merge}' = yes ] && [ "$merging" = no ]; then
         # A commit of the same tree whose parent is not in the branch's history: merged with no commit made.
         other=$(git -c user.name=Fake -c user.email=fake@example.com commit-tree "$(git rev-parse 'HEAD^{{tree}}')" -p "$(git rev-parse HEAD~1)" -m 'A side')
         git -c user.name=Fake -c user.email=fake@example.com merge --no-commit --no-ff "$other" > /dev/null
@@ -724,11 +800,11 @@ case "$first" in
             echo $! > "$log/left_running"
         fi
         if [ '{sleeps}' != 0 ] && [ ! -f "$log/slept" ]; then
-            touch "$log/slept"
+            : > "$log/slept"
             sleep '{sleeps}'
         fi
         if {{ [ '{begun_sleeps}' != 0 ] || [ '{holds}' = yes ]; }} && [ ! -f "$log/begun" ]; then
-            touch "$log/begun"
+            : > "$log/begun"
             printf '%s\n' '{{"type":"system","subtype":"init","claude_code_version":"9.9.9"}}'
             printf '%s\n' '{{"type":"stream_event","event":{{"type":"message_start","message":{{"usage":{{"input_tokens":100,"cache_creation_input_tokens":0,"cache_read_input_tokens":1000}}}}}},"parent_tool_use_id":null}}'
             printf '%s\n' '{{"type":"assistant","parent_tool_use_id":null,"message":{{"id":"msg_1","model":"claude-opus-5-5","usage":{{"input_tokens":100,"cache_creation_input_tokens":0,"cache_read_input_tokens":1000,"output_tokens":10}}}}}}'
@@ -737,7 +813,7 @@ case "$first" in
             fi
         fi
         if [ '{wrote_sleeps}' != 0 ] && [ ! -f "$log/wrote" ]; then
-            touch "$log/wrote"
+            : > "$log/wrote"
             printf '%s\n' '{{"type":"system","subtype":"init","claude_code_version":"9.9.9"}}'
             printf '%s\n' '{{"type":"stream_event","event":{{"type":"message_start","message":{{"usage":{{"input_tokens":100,"cache_creation_input_tokens":0,"cache_read_input_tokens":1000}}}}}},"parent_tool_use_id":null}}'
             printf '%s\n' '{{"type":"assistant","parent_tool_use_id":null,"message":{{"id":"msg_1","model":"claude-opus-5-5","content":[{{"type":"tool_use","id":"toolu_1","name":"StructuredOutput","input":{{"outcome":{{"dealt_with":["request"],"meaning_unchanged":[],"outputs":{{"plan":"Greet by name."}}}}}}}}],"usage":{{"input_tokens":100,"cache_creation_input_tokens":0,"cache_read_input_tokens":1000,"output_tokens":10}}}}}}'
@@ -745,14 +821,14 @@ case "$first" in
             sleep '{wrote_sleeps}'
         fi
         if [ '{edits_guide}' = yes ] && [ ! -f "$log/plan_guided" ]; then
-            touch "$log/plan_guided"
+            : > "$log/plan_guided"
             printf 'A line the work added.\n' >> '{guide}'
             git add '{guide}'
             git -c user.name=Fake -c user.email=fake@example.com commit -q -m 'The plan changes the guide'
             protected='"protected_changes":{{"{guide}":"The plan needs the line."}},'
         fi
         out='"plan":"Greet by name."'
-        if [ '{names_entries}' = yes ] && grep -q 'names no entry of the design tree' "$log/$n.stdin"; then
+        if [ '{names_entries}' = yes ] && [ "$no_entry" = yes ]; then
             out="$out"',"entries":"{entry}"'
         elif [ '{names_entries}' = yes ]; then
             out="$out"',"entries":"{entry}\n{no_such_entry}"'
@@ -766,18 +842,18 @@ case "$first" in
     Build)
         takes_back
         if [ '{hears_sleeps}' != 0 ] && [ ! -f "$log/heard" ]; then
-            touch "$log/heard"
+            : > "$log/heard"
             printf '%s\n' '{{"type":"system","subtype":"init","claude_code_version":"9.9.9"}}'
             printf '%s\n' '{{"type":"assistant","parent_tool_use_id":null,"message":{{"id":"msg_1","model":"claude-opus-5-5","usage":{{"input_tokens":100,"cache_creation_input_tokens":0,"cache_read_input_tokens":1000,"output_tokens":10}}}}}}'
             # What the hook for each use of a tool moves and prints: the file of what the owner said, which the
             # command line's settings name.
-            waiting=$(grep -A1 -x -- --settings "$log/$n.args" | tail -n 1 | sed -n "s/.*if \[ -e '\([^']*\)' \].*/\1/p")
-            while [ ! -e "$waiting" ]; do sleep 0.1; done
+            waiting=$(printf '%s\n' "$settings" | sed -n "s/.*if \[ -e '\([^']*\)' \].*/\1/p")
+            while [ ! -e "$waiting" ]; do sleep 0.01; done
             mv "$waiting" "${{waiting%words.json}}given.1.json"
             sleep '{hears_sleeps}'
         fi
         if [ '{committed_sleeps}' != 0 ] && [ ! -f "$log/committed" ]; then
-            touch "$log/committed"
+            : > "$log/committed"
             printf '%s\n' '{{"type":"system","subtype":"init","claude_code_version":"9.9.9"}}'
             printf '%s\n' '{{"type":"assistant","parent_tool_use_id":null,"message":{{"id":"msg_1","model":"claude-opus-5-5","usage":{{"input_tokens":100,"cache_creation_input_tokens":0,"cache_read_input_tokens":1000,"output_tokens":10}}}}}}'
             mkdir -p design
@@ -786,17 +862,10 @@ case "$first" in
             git -c user.name=Fake -c user.email=fake@example.com commit -q -m 'Build the design'
             sleep '{committed_sleeps}'
         fi
-        results=no
-        grep -q 'The results of what you asked for' "$log/$n.stdin" && results=yes
-        checked=no
-        grep -q 'select the check' "$log/$n.stdin" && checked=yes
         # A round told its return was sent back for a change not committed has nothing more to ask for.
-        sent_back=no
-        grep -q 'changes to tracked files that are not committed' "$log/$n.stdin" && sent_back=yes
+        sent_back=$uncommitted
         # The same where the return was sent back for the tree's forms.
-        grep -q 'not in the forms the tree' "$log/$n.stdin" && sent_back=yes
-        answered=no
-        awk '{{gsub(/\\n/, "\n"); print}}' "$log/$n.stdin" | sed -n '/^## Why you are run$/,$p' | grep -q '^- `build_questions`' && answered=yes
+        [ "$unformed" = yes ] && sent_back=yes
         if [ "$results" = no ] && [ "$answered" = no ] && [ '{question}' = yes ]; then
             # It leaves all that ran it for after the answer.
             dealt=''
@@ -808,10 +877,10 @@ case "$first" in
         elif {{ [ "$results" = no ] && [ '{lose}' = yes ]; }} || {{ [ "$checked" = no ] && [ '{question}' = yes ]; }}; then
             calls='"query":[{{"sql":"select the check"}}]'
         else
-            if [ '{lose}' = yes ] && [ ! -f "$log/lost" ] && grep -qx -- --resume "$log/$n.args"; then
-                touch "$log/lost"
+            if [ '{lose}' = yes ] && [ ! -f "$log/lost" ] && [ "$resumes" = yes ]; then
+                : > "$log/lost"
                 if [ '{lose_in_result}' = yes ]; then
-                    id=$(grep -A1 -x -- --resume "$log/$n.args" | tail -n 1)
+                    id=$resume
                     printf '{{"type":"result","subtype":"error_during_execution","duration_ms":0,"is_error":true,"num_turns":0,"session_id":"%s","total_cost_usd":0,"usage":{{"input_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":0}},"errors":["No conversation found with session ID: %s"]}}\n' "$id" "$id"
                     exit 1
                 fi
@@ -829,7 +898,7 @@ case "$first" in
             fi
             ill_formed_tree
             if [ '{moves}' = yes ] && [ ! -f "$log/moved" ]; then
-                touch "$log/moved"
+                : > "$log/moved"
                 r=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")
                 mkdir -p "$r/design"
                 printf 'Good day.\n' > "$r/design/main.md"
@@ -837,22 +906,22 @@ case "$first" in
                 git -C "$r" -c user.name=Tester -c user.email=tester@example.com commit -q -m 'Main moved'
             fi
             if [ '{conflicts}' = yes ] && [ ! -f "$log/conflicted" ]; then
-                touch "$log/conflicted"
+                : > "$log/conflicted"
                 r=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")
                 printf 'Main built it first.\n' > "$r/built.txt"
                 git -C "$r" add built.txt
                 git -C "$r" -c user.name=Tester -c user.email=tester@example.com commit -q -m 'Main built it first'
             fi
             if [ '{changes_guide}' = yes ] && [ ! -f "$log/guided" ]; then
-                touch "$log/guided"
+                : > "$log/guided"
                 printf 'A line the build added.\n' >> '{guide}'
                 git add '{guide}'
             fi
-            if [ '{changes_guide}' = yes ] && grep -q 'is a file the project protects' "$log/$n.stdin"; then
+            if [ '{changes_guide}' = yes ] && [ "$protects" = yes ]; then
                 protected='"protected_changes":{{"{guide}":"The build needs the line."}},'
             fi
             if [ '{explains}' = yes ] && [ ! -f "$log/explained" ]; then
-                touch "$log/explained"
+                : > "$log/explained"
                 protected='"protected_changes":{{"{guide}":"The build needs the line."}},'
             fi
             [ '{then_asks}' = yes ] || built
@@ -872,7 +941,7 @@ case "$first" in
             fi
             out="\"code\":\"A greeting, in commit $head.\""
             # Where the cell writes the name of the work's merge, it names it.
-            if printf '%s\n' "$text" | grep -q '^- `title`'; then
+            if [ "$titled" = yes ]; then
                 out="$out,\"title\":\"{name}\""
             fi
         fi
@@ -902,24 +971,29 @@ iterations='{iterations}'
 if [ '{says_usage}' = yes ]; then
     printf '%s\n' '{{"type":"rate_limit_event","rate_limit_info":{{"status":"allowed","unifiedWindows":{{"seven_day":{{"utilization":{used},"resetsAt":1795399200,"status":"allowed"}}}}}}}}'
 fi
-total=$(awk -v seen="$(cat "$log/total" 2>/dev/null || echo 0)" 'BEGIN {{ printf "%.6f", seen + {cost} }}')
-printf '%s' "$total" > "$log/total"
+# What the session has spent, in millionths of a dollar.
+seen=0
+[ -f "$log/total" ] && read -r seen < "$log/total"
+total=$((seen + {cost_micros}))
+printf '%s\n' "$total" > "$log/total"
 since='"model_usage_since_last_result":{{"m":{{"costUSD":{cost}}}}},'
 if [ '{omits_cost}' = yes ]; then
     printf '%s\n' '{{"type":"assistant","parent_tool_use_id":null,"message":{{"id":"msg_1","model":"claude-opus-5-5","usage":{{"input_tokens":100,"cache_creation_input_tokens":0,"cache_read_input_tokens":1000,"output_tokens":10}}}}}}'
     since=''
 fi
-printf '{{"type":"result","subtype":"success","is_error":false,"total_cost_usd":%s,%s"usage":{{"input_tokens":10,"cache_creation_input_tokens":5,"cache_read_input_tokens":100,"output_tokens":20%s}},"structured_output":%s}}\n' "$total" "$since" "$iterations" "$structured"
+printf '{{"type":"result","subtype":"success","is_error":false,"total_cost_usd":%d.%06d,%s"usage":{{"input_tokens":10,"cache_creation_input_tokens":5,"cache_read_input_tokens":100,"output_tokens":20%s}},"structured_output":%s}}\n' $((total / 1000000)) $((total % 1000000)) "$since" "$iterations" "$structured"
 if [ '{returned_sleeps}' != 0 ] && [ "$first" = Plan ] && [ ! -f "$log/returned" ]; then
-    touch "$log/returned"
+    : > "$log/returned"
     sleep '{returned_sleeps}'
 fi
 if [ '{holds}' = yes ] && [ "$first" = Plan ] && [ ! -f "$log/held" ]; then
-    touch "$log/held"
+    : > "$log/held"
     while [ ! -e "$log/go" ]; do sleep 0.01; done
 fi
 "#,
         calls = calls.display(),
+        reads = reads.display(),
+        cost_micros = micros(fake.cost),
         fail = yes(fake.fail_first),
         flag = yes(fake.flag_first),
         error = yes(fake.error_first),
@@ -962,8 +1036,8 @@ fi
         names_entries = yes(fake.names_entries),
         says_tests = yes(fake.says_tests),
         says_long = yes(fake.says_long),
-        long_said = serde_json::to_string(&long_said()).expect("a text is JSON").trim_matches('"'),
-        tests_said = serde_json::to_string(&tests_said()).expect("a text is JSON").trim_matches('"'),
+        long_said = json(fake.says_long, long_said),
+        tests_said = json(fake.says_tests, tests_said),
         ill_formed = yes(fake.ill_formed_tree),
         review_commits_tree = yes(fake.review_commits_an_ill_formed_tree),
         formed_file = FORMED_FILE,
@@ -1057,62 +1131,6 @@ pub const PROJECT: &str = "test";
 pub const ACCOUNT: &str = "tests";
 pub const TOKEN: &str = "sk-ant-oat01-the-tests";
 
-/// Makes a project's repository at `repo`, on its main branch, with a greeting, the project's files and its
-/// declaration: this repository's own, less its table of nightly workflows, with `check` as the command that checks a
-/// project hosted in its local repository.
-pub fn made_repository(repo: &Path, check: &str) {
-    std::fs::create_dir_all(repo).unwrap();
-    git_in(repo, &["init", "-q", "-b", "main"]);
-    // The identity of the tests' commits, and no signing, written as `git config` writes the three keys: one write in
-    // place of a program for each key.
-    let mut config = (std::fs::OpenOptions::new().append(true))
-        .open(repo.join(".git/config"))
-        .expect("the repository's config opens");
-    std::io::Write::write_all(
-        &mut config,
-        b"[user]\n\tname = Tester\n\temail = tester@example.com\n[commit]\n\tgpgsign = false\n",
-    )
-    .expect("the repository's config is written");
-    std::fs::write(repo.join("greeting.txt"), "Hello.\n").unwrap();
-    // The project's files every line's system prompt holds, where its declaration names them.
-    std::fs::create_dir_all(repo.join("design")).unwrap();
-    for (path, text) in PROJECT_FILES {
-        std::fs::write(repo.join(path), text).unwrap();
-    }
-    let declaration = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../")
-        .join(flow::agents::DECLARATION);
-    // The variable the repository's declaration gives every round's command line is given another value here, so that
-    // a round that is given the value the declaration names is told from one given a value the engine wrote itself.
-    let text = std::fs::read_to_string(declaration).expect("the repository's declaration is read");
-    // Less its table of nightly workflows, which a project hosted in its local repository cannot have: it has no
-    // schedule to read.
-    let own = test_support::without_tables(&text, &["[ci.nightly]"]);
-    let named = own.replace(
-        "RUSTUP_AUTO_INSTALL = \"0\"",
-        &format!("RUSTUP_AUTO_INSTALL = \"{DECLARED_VARIABLE}\""),
-    );
-    assert_ne!(named, own, "the declaration names RUSTUP_AUTO_INSTALL");
-    let check = toml::Value::String(check.to_string());
-    let declared = format!("{named}\n[local]\ncheck = {check}\n");
-    std::fs::write(repo.join(flow::agents::DECLARATION), declared).expect("the declaration is written");
-    git_in(repo, &["add", "."]);
-    git_in(repo, &["commit", "-q", "-m", "Greet"]);
-    std::fs::write(repo.join("design/readme.md"), "The tree.\n").unwrap();
-    git_in(repo, &["add", "design/readme.md"]);
-    git_in(repo, &["commit", "-q", "-m", "Design"]);
-}
-
-/// The value the test repository's declaration gives `RUSTUP_AUTO_INSTALL`, which is no value the engine gives it.
-pub const DECLARED_VARIABLE: &str = "declared-in-the-test-repository";
-
-/// The project's guide and constitution, by their paths in the test repository, which its declaration names, with
-/// their texts.
-pub const PROJECT_FILES: [(&str, &str); 2] = [
-    ("AGENTS.md", "# The test project\n\nWhat its agents need to know.\n"),
-    ("design/constitution.md", "# Its constitution\n"),
-];
-
 /// The table of the program `claude` that the tests run, by the fake at `command`: the model of each level, and the
 /// numbers the sample gives where it names none.
 fn program(command: &Path) -> carry::settings::Program {
@@ -1145,12 +1163,42 @@ fn project(repo: &Path) -> Project {
     }
 }
 
+/// What a test sets of the installation before the loop first opens, so that it does not open a loop only to start it
+/// again on other settings.
+pub struct Before<'a> {
+    /// The test's directory, which holds the first project's repository (`repo`) and what the fake was given (`calls`).
+    pub dir: &'a Path,
+    pub settings: &'a mut Settings,
+    /// The agents' programs the carriers are made with.
+    pub programs: &'a mut carry::Registry,
+    /// Whether the loop's agents drop every stop they are given, as those of a process of the engine that ends before
+    /// it stops a round.
+    pub deaf: bool,
+    check: &'a str,
+}
+
+impl Before<'_> {
+    /// Adds a project of this name to the installation, in a repository of its own beside the first, whose check is the
+    /// first's; gives the repository.
+    pub fn project(&mut self, name: &str) -> PathBuf {
+        let repo = self.dir.join(name);
+        made_repository(&repo, self.check);
+        self.settings.projects.insert(name.to_string(), project(&repo));
+        repo
+    }
+}
+
 impl Real {
     /// The loop on an empty store of the flow, with the fake answering as given and the budget given, the project's
     /// check being `check`; the owner has added the account [`ACCOUNT`], its token kept, and taken it, as the agents
     /// run under none other.
     pub fn open(on: On, answers: Fake, budget: Option<f64>, check: &str) -> Real {
-        let mut real = Real::with_no_account(on, answers, budget, check);
+        Real::open_as(on, answers, budget, check, |_| {})
+    }
+
+    /// The loop as [`Real::open`] opens it, on the installation as `before` sets it.
+    pub fn open_as(on: On, answers: Fake, budget: Option<f64>, check: &str, before: impl FnOnce(&mut Before)) -> Real {
+        let mut real = Real::made(on, answers, budget, check, before);
         let token = service::Token::new(TOKEN.to_string());
         service::Tokens::keep(&*real.tokens, ACCOUNT, &token).expect("the token is kept");
         for what in [store::AccountAct::Added, store::AccountAct::Taken] {
@@ -1168,6 +1216,11 @@ impl Real {
 
     /// The loop as [`Real::open`] opens it, with no account added.
     pub fn with_no_account(on: On, answers: Fake, budget: Option<f64>, check: &str) -> Real {
+        Real::made(on, answers, budget, check, |_| {})
+    }
+
+    /// The loop as [`Real::open_as`] opens it, with no account added.
+    fn made(on: On, answers: Fake, budget: Option<f64>, check: &str, before: impl FnOnce(&mut Before)) -> Real {
         let dir = tempfile::tempdir().expect("a directory");
         let root = std::fs::canonicalize(dir.path()).expect("the directory is there");
         let (repo, data, calls) = (root.join("repo"), root.join("data"), root.join("calls"));
@@ -1176,7 +1229,7 @@ impl Real {
         }
         made_repository(&repo, check);
         let command = fake(&root, &calls, &answers);
-        let settings = Settings {
+        let mut settings = Settings {
             owner: Owner {
                 language: "Chinese".to_string(),
             },
@@ -1217,14 +1270,22 @@ impl Real {
         };
         let flow = compiled(on);
         let tokens = Arc::new(service::KeptTokens::new());
-        let programs = programs();
+        let mut programs = programs();
+        let mut set = Before {
+            dir: &root,
+            settings: &mut settings,
+            programs: &mut programs,
+            deaf: false,
+            check,
+        };
+        before(&mut set);
+        let deaf = set.deaf;
         let clock = Arc::new(Moved::default());
-        let (service, inbox) = open(&settings, &programs, &data, &flow, false, &tokens, &clock);
+        let (service, inbox) = open(&settings, &programs, &data, &flow, deaf, &tokens, &clock);
         Real {
             _dir: dir,
             data,
             repo,
-            check: check.to_string(),
             calls,
             settings,
             flow,
@@ -1239,16 +1300,6 @@ impl Real {
             programs,
             clock,
         }
-    }
-
-    /// Adds a project of this name to the installation, in a repository of its own beside the first, whose check is
-    /// the first's, and starts the loop again with it; gives the repository.
-    pub fn add_project(&mut self, name: &str) -> PathBuf {
-        let repo = self.repo.with_file_name(name);
-        made_repository(&repo, &self.check);
-        self.settings.projects.insert(name.to_string(), project(&repo));
-        self.restart();
-        repo
     }
 
     /// The trial flow, with the fake answering as given, no budget and a check that passes.
@@ -1266,23 +1317,6 @@ impl Real {
             &self.data,
             &self.flow,
             false,
-            &self.tokens,
-            &self.clock,
-        );
-        self.service = service;
-        self.inbox = inbox;
-        self.lift_the_starts_pause();
-    }
-
-    /// Starts the loop again on the same store with agents that drop every stop they are given, the owner letting on at
-    /// once the works it pauses as it starts on works going on.
-    pub fn deafen(&mut self) {
-        let (service, inbox) = open(
-            &self.settings,
-            &self.programs,
-            &self.data,
-            &self.flow,
-            true,
             &self.tokens,
             &self.clock,
         );
@@ -1478,12 +1512,13 @@ impl Real {
         }
     }
 
-    /// Waits, taking nothing, until `wanted` holds; fails where it does not within twenty seconds.
+    /// Waits, taking nothing, until `wanted` holds; fails where it does not within twenty seconds. It looks again every
+    /// few milliseconds: what it waits for, such as a call of the fake, comes in a few, and each look is a few reads.
     pub async fn wait(&self, wanted: impl Fn(&Real) -> bool) {
         let began = Instant::now();
         while !wanted(self) {
             assert!(began.elapsed() < Duration::from_secs(20), "it does not come");
-            tokio::time::sleep(Duration::from_millis(50)).await;
+            tokio::time::sleep(Duration::from_millis(5)).await;
         }
     }
 

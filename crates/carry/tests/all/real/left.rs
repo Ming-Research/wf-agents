@@ -292,9 +292,8 @@ async fn words_the_hook_gave_a_try_whose_round_is_stopped_after_its_engine_ended
         build_hears_once_begun: 30,
         ..Fake::default()
     };
-    let mut real = Real::trial(fake);
     // The first process of the engine ends before it stops anything: its stops are dropped.
-    real.deafen();
+    let mut real = Real::open_as(On::Trial, fake, None, "true", |before| before.deaf = true);
     let work = real.add().await;
     real.act(work, Act::Resume);
     real.until(|real| matches!(real.decision(work), Decision::Busy { cell, .. } if cell.as_str() == "build"))
@@ -485,9 +484,8 @@ async fn a_round_stopped_after_its_engine_ended_has_its_left_program_stopped() {
         plan_sleeps: 30,
         ..Fake::default()
     };
-    let mut real = Real::trial(fake);
     // The first process of the engine ends before it stops anything: its stops are dropped.
-    real.deafen();
+    let mut real = Real::open_as(On::Trial, fake, None, "true", |before| before.deaf = true);
     let work = real.add().await;
     real.act(work, Act::Resume);
     real.wait(|real| real.calls().len() == 1).await;

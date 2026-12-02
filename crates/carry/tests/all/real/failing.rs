@@ -9,6 +9,7 @@ use decide::run::{Failure, Unmet};
 use service::Act;
 use work::{Back, Given, Why};
 
+use crate::real::levels::{kept, on};
 use crate::real::{Fake, Real, ended, rows};
 
 #[tokio::test]
@@ -130,7 +131,7 @@ async fn a_session_a_result_says_is_not_found_is_begun_again_with_the_task_and_t
 
 /// Runs a work with the fake, whose build's run entered for the check's result is told once that its session is not
 /// found, and checks that the round begins the session again under its id, told everything a run's first round is,
-/// records it once as lost, and that nothing failed.
+/// records it once as lost, that each of its two tries keeps what it ran on, and that nothing failed.
 async fn begun_again(fake: Fake) {
     let mut real = Real::trial(fake);
     let work = real.add().await;
@@ -165,6 +166,9 @@ async fn begun_again(fake: Fake) {
         std::fs::read_to_string(base.with_extension("message.2.md")).unwrap(),
         again.stdin
     );
+    // The round tried again keeps what each of its tries ran on.
+    assert_eq!(kept(&real, work, "build", 1, 1), on(&real, "1", "claude-haiku-5-5"));
+    assert_eq!(kept(&real, work, "build", 1, 2), on(&real, "1", "claude-haiku-5-5"));
 }
 
 #[tokio::test]

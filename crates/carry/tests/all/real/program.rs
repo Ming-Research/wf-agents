@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 use service::Act;
 use store::WorkNumber;
 
-use crate::real::{ACCOUNT, DECLARED_VARIABLE, Fake, On, Real, beside};
+use crate::real::{ACCOUNT, Before, DECLARED_VARIABLE, Fake, On, Real, beside};
 
 /// The name the settings and the records give the program.
 pub const NAME: &str = "stand-in";
@@ -484,8 +484,15 @@ if [ "$kind" != round ]; then
     printf '{{"return":{{"reply":{{"%s":"of %s"}}}}}}\n' "$kind" "$resume"
     exit 0
 fi
-first=$(grep -m 1 -E '^# (Plan|Build|Review)$' "$log/$n.stdin" | sed 's/^# //')
-dealt=$(sed -n '/^## Why you are run$/,$p' "$log/$n.stdin" | sed -n 's/^- `\([^`]*\)`.*$/"\1"/p' | paste -sd, -)
+# Read with one program: the title of the first line that is a cell's heading, and each name that a line beginning
+# with a dash and the name in backticks gives, from the line that heads why it is run to the end, quoted and joined
+# with commas.
+eval "$(awk '
+first == "" && /^# (Plan|Build|Review)$/ {{ first = substr($0, 3) }}
+/^## Why you are run$/ {{ why = 1 }}
+why && match($0, /^- `[^`]*`/) {{ dealt = dealt (dealt == "" ? "" : ",") "\"" substr($0, 4, RLENGTH - 4) "\"" }}
+END {{ printf "first=%c%s%c\ndealt=%c%s%c\n", 39, first, 39, 39, dealt, 39 }}
+' "$log/$n.stdin")"
 case "$first" in
     Plan) out='"plan":"Greet by name."' ;;
     Build)
@@ -509,25 +516,23 @@ printf '{{"return":{{"reply":{{"outcome":{{"dealt_with":[%s],"meaning_unchanged"
 /// command line as the binary registers its own, its table naming the script, a model of each level, and where it
 /// compacts and keeps a session warm.
 fn stand_in() -> Real {
-    let mut real = Real::open(On::Trial, Fake::default(), None, "true");
-    beside_claude(&mut real);
-    real.settings.agents.program = NAME.to_string();
-    real.restart();
-    real
+    Real::open_as(On::Trial, Fake::default(), None, "true", |before| {
+        beside_claude(before);
+        before.settings.agents.program = NAME.to_string();
+    })
 }
 
 /// The trial flow's loop as [`stand_in`] opens it, its rounds run with the stand-in that reports no cost, its table
 /// giving each level's model the prices [`PRICES`].
 fn priced() -> Real {
-    let mut real = Real::open(On::Trial, Fake::default(), None, "true");
-    beside_claude(&mut real);
-    real.programs =
-        carry::Registry::new(vec![Arc::new(claude::Claude), Arc::new(PRICED)], claude::NAME).expect("two programs");
-    let table = (real.settings.agents.programs.get_mut(NAME)).expect("the stand-in's table");
-    table.prices = ["small", "large"].map(|model| (model.to_string(), PRICES)).into();
-    real.settings.agents.program = NAME.to_string();
-    real.restart();
-    real
+    Real::open_as(On::Trial, Fake::default(), None, "true", |before| {
+        beside_claude(before);
+        *before.programs =
+            carry::Registry::new(vec![Arc::new(claude::Claude), Arc::new(PRICED)], claude::NAME).expect("two programs");
+        let table = (before.settings.agents.programs.get_mut(NAME)).expect("the stand-in's table");
+        table.prices = ["small", "large"].map(|model| (model.to_string(), PRICES)).into();
+        before.settings.agents.program = NAME.to_string();
+    })
 }
 
 /// What each model of [`priced`] costs, in dollars a million tokens: a token that comes back six times one sent fresh.
@@ -539,10 +544,12 @@ const PRICES: carry::settings::ModelPrices = carry::settings::ModelPrices {
 
 /// Registers the stand-in beside Claude's command line, as the binary registers its own, and gives it a table in the
 /// settings naming the script, a model of each level, and where it compacts and keeps a session warm; the program in
-/// use is left as it is, and the loop is not started again. Gives the script's command.
-fn beside_claude(real: &mut Real) -> String {
-    std::fs::create_dir_all(calls(real)).expect("the directory of the calls is made");
-    let command = script(real.calls_dir().parent().expect("the test's directory"), &calls(real));
+/// use is left as it is. Gives the script's command.
+fn beside_claude(before: &mut Before) -> String {
+    // Where [`calls`] finds what the script keeps.
+    let calls = before.dir.join(CALLS);
+    std::fs::create_dir_all(&calls).expect("the directory of the calls is made");
+    let command = script(before.dir, &calls);
     let command = command.display().to_string();
     let table = carry::settings::Program {
         command: command.clone(),
@@ -555,8 +562,8 @@ fn beside_claude(real: &mut Real) -> String {
         warm_minutes: 5,
         prices: BTreeMap::new(),
     };
-    real.settings.agents.programs.insert(NAME.to_string(), table);
-    real.programs =
+    before.settings.agents.programs.insert(NAME.to_string(), table);
+    *before.programs =
         carry::Registry::new(vec![Arc::new(claude::Claude), Arc::new(STAND_IN)], claude::NAME).expect("two programs");
     command
 }
@@ -721,9 +728,12 @@ struct Given {
     stdin: String,
 }
 
+/// The name of the directory the script keeps what it is given in, in the test's directory.
+const CALLS: &str = "stand-in-calls";
+
 /// Where the script keeps what it is given, beside the calls of the fake of Claude's command line.
 fn calls(real: &Real) -> PathBuf {
-    real.calls_dir().with_file_name("stand-in-calls")
+    real.calls_dir().with_file_name(CALLS)
 }
 
 impl Given {
@@ -1052,9 +1062,8 @@ async fn a_line_whose_session_claude_made_begins_a_new_one_under_the_program_tak
         question_first: true,
         ..Fake::default()
     };
-    let mut real = Real::open(On::Trial, fake, None, "true");
-    let stand_in = beside_claude(&mut real);
-    real.restart();
+    let mut stand_in = String::new();
+    let mut real = Real::open_as(On::Trial, fake, None, "true", |before| stand_in = beside_claude(before));
     let claude_command = real.settings.agents.programs[claude::NAME].command.clone();
     let work = real.add().await;
     real.act(work, Act::Resume);
