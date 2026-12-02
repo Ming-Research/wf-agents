@@ -1111,13 +1111,20 @@ impl H {
         }
     }
 
-    /// Every pause and letting on the store holds of each work, in the order they were kept.
-    fn pauses_of_the_works(&self) -> BTreeMap<WorkNumber, Vec<decide::Pause>> {
+    /// Every work the store holds, with its head, in the order the store lists them, each loaded once.
+    fn kept_works(&self) -> Vec<(WorkHead, Work)> {
         (self.reader.works().expect("the works are read").into_iter())
             .map(|head| {
                 let work = self.reader.load(head.number).expect("the work loads");
-                (head.number, work.records.pauses)
+                (head, work)
             })
+            .collect()
+    }
+
+    /// Every work the store holds, by its number, each loaded once.
+    fn kept_by_number(&self) -> BTreeMap<WorkNumber, (WorkHead, Work)> {
+        (self.kept_works().into_iter())
+            .map(|(head, work)| (head.number, (head, work)))
             .collect()
     }
 
@@ -1259,17 +1266,19 @@ impl H {
             .copied()
             .filter(|pause| pause.paused);
         let batches = self.reader.pause_batches().expect("the batches are read").len();
-        let pauses = self.pauses_of_the_works();
-        let going_on: Vec<WorkNumber> = (self.reader.works().expect("the works are read").into_iter())
-            .filter(|head| {
-                let work = self.reader.load(head.number).expect("the work loads");
+        let kept = self.kept_by_number();
+        let pauses: BTreeMap<WorkNumber, Vec<decide::Pause>> = (kept.iter())
+            .map(|(number, (_, work))| (*number, work.records.pauses.clone()))
+            .collect();
+        let going_on: Vec<WorkNumber> = (kept.iter())
+            .filter(|(_, (head, work))| {
                 let flow = (self.flows.iter())
                     .find(|f| f.name == head.flow)
                     .expect("the work's flow");
                 let decision = decide::decide(&flow.flow, &work.records);
                 !matches!(decision, Decision::Ended(_) | Decision::Fault(_)) && !decide::paused(&work.records)
             })
-            .map(|head| head.number)
+            .map(|(number, _)| *number)
             .collect();
         self.driver = None;
         let policy = self.policy.map(|make| make());
@@ -1302,8 +1311,9 @@ impl H {
             "opened again, the driver wrote another number of batches than it is to"
         );
         let (by, at) = standing.map_or((Pauser::Engine, Time(self.clock)), |pause| (pause.by, pause.at));
-        let now = self.pauses_of_the_works();
-        for (number, kept) in &now {
+        let opened = self.kept_by_number();
+        for (number, (_, work)) in &opened {
+            let kept = &work.records.pauses;
             if !going_on.contains(number) {
                 assert_eq!(
                     Some(kept),
@@ -1313,7 +1323,6 @@ impl H {
                 );
                 continue;
             }
-            let work = self.reader.load(*number).expect("the work loads");
             let pause = decide::pause(&work.records).expect("a work that was going on is paused as the driver opens");
             assert_eq!(
                 pause.by, by,
@@ -1375,10 +1384,15 @@ impl H {
                 Effect::Ping { .. } => panic!("opened again, the driver gives a ping, which only the time gives"),
                 Effect::Tell { .. } => panic!("words told to a round are given again as the driver opens: {todo:?}"),
             };
+            let (head, work) = &opened[&todo.work];
+            let flow = (self.flows.iter())
+                .find(|f| f.name == head.flow)
+                .expect("the work's flow");
+            let pending = engine::pending(flow, work);
             assert!(
-                self.kept_as_pending(todo),
-                "given as the driver opened before the store holds that it is to be done: {todo:?}; the store holds {:?}",
-                self.kept_pending(todo.work)
+                pending.contains(&todo.effect),
+                "given as the driver opened before the store holds that it is to be done: {todo:?}; the store holds \
+                 {pending:?}"
             );
         }
         self.outstanding = todos.clone();
@@ -1534,8 +1548,8 @@ impl H {
             .map(|batch| (batch.n, batch.time))
             .collect();
         let mut together = driver::PausedTogether::default();
-        for head in self.reader.works().expect("the works are read") {
-            let work = self.reader.load(head.number).expect("the work loads");
+        let listed = self.kept_works();
+        for (head, work) in &listed {
             let flow = (self.flows.iter())
                 .find(|f| f.name == head.flow)
                 .expect("the work's flow");
@@ -1568,10 +1582,13 @@ impl H {
         );
         let heads: Vec<WorkHead> = d.works().map(|k| k.head.clone()).collect();
         assert_eq!(
-            self.reader.works().expect("the works are read"),
+            listed.iter().map(|(head, _)| head.clone()).collect::<Vec<_>>(),
             heads,
             "the store holds other works"
         );
+        let mut kept_by_number: BTreeMap<WorkNumber, (WorkHead, Work)> = (listed.into_iter())
+            .map(|(head, work)| (head.number, (head, work)))
+            .collect();
         let items: Vec<Item> = d.works().map(|k| k.item.clone()).collect();
         assert_eq!(
             self.reader.items().expect("the items are read"),
@@ -1640,7 +1657,7 @@ impl H {
         for kept in d.works() {
             let number = kept.head.number;
             // What the store holds, read through the moves as the driver read the work.
-            let mut stored = self.reader.load(number).expect("the work loads");
+            let (_, mut stored) = kept_by_number.remove(&number).expect("the store holds the work");
             stored.read_through(&kept.work.readings);
             assert_eq!(
                 &stored, kept.work,
@@ -2185,6 +2202,25 @@ pub enum Act {
     On(WorkNumber, Event),
 }
 
+/// How a history cuts the store short, at a call of a step.
+#[derive(Clone, Copy, Debug)]
+pub enum Cut {
+    /// The call fails, and the driver stops.
+    Fails,
+    /// The call is done, and the process stops right after it.
+    Dies,
+}
+
+impl Cut {
+    /// The plan of the store that cuts it so at its `n`th call.
+    pub fn at(self, n: usize) -> Plan {
+        match self {
+            Cut::Fails => Plan::Fail { op: None, n, on: false },
+            Cut::Dies => Plan::DieAfter { n },
+        }
+    }
+}
+
 /// What the stops of a history came to.
 #[derive(Default, Debug)]
 pub struct Stops {
@@ -2251,6 +2287,16 @@ pub fn perform(h: &mut H, now: Time, act: &Act, stops: &mut Stops) -> Option<Vec
             }
         }
     }
+}
+
+/// Does the act as [`perform`] does, the store armed to be cut short as `cut` says at its `n`th call counted from the
+/// act's first, and never where `cut` is none. Gives none where the store was cut, and otherwise how many calls of the
+/// store the act made.
+pub fn perform_cut(h: &mut H, now: Time, act: &Act, stops: &mut Stops, cut: Option<(Cut, usize)>) -> Option<usize> {
+    h.arm(cut.map_or(Plan::Never, |(cut, n)| cut.at(n)));
+    let before = stops.kept + stops.not_kept + stops.deaths;
+    perform(h, now, act, stops);
+    (stops.kept + stops.not_kept + stops.deaths == before).then(|| h.ops().len())
 }
 
 /// The flow's dependencies block, which the driver writes, where it has one.

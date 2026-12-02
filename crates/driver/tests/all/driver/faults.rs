@@ -295,8 +295,7 @@ fn a_pause_reason_the_words_beside_the_flows_leave_empty_is_a_fault_naming_it_al
 }
 
 /// The keys of the table `table` of the file beside the flows, in the order written.
-fn keys_of(root: &Path, file: &str, table: &str) -> Vec<String> {
-    let text = fs::read_to_string(root.join(file)).unwrap();
+fn keys_of(text: &str, table: &str) -> Vec<String> {
     let head = format!("[{table}]");
     let mut keys = Vec::new();
     let mut inside = false;
@@ -313,10 +312,8 @@ fn keys_of(root: &Path, file: &str, table: &str) -> Vec<String> {
     keys
 }
 
-/// The file beside the flows, with the text of the line that begins `key = ` in the table `table` made empty.
-fn emptied_in(root: &Path, file: &str, table: &str, key: &str) {
-    let path = root.join(file);
-    let text = fs::read_to_string(&path).unwrap();
+/// The text of a file beside the flows with the key of the table emptied.
+fn emptied_in(text: &str, table: &str, key: &str) -> String {
     let (head, begins) = (format!("[{table}]"), format!("{key} = "));
     let mut inside = false;
     let mut done = false;
@@ -331,8 +328,8 @@ fn emptied_in(root: &Path, file: &str, table: &str, key: &str) {
             line.to_string()
         })
         .collect();
-    assert!(done, "{file} has a line {begins} in {head}");
-    fs::write(path, lines.join("\n")).unwrap();
+    assert!(done, "the file has a line {begins} in {head}");
+    lines.join("\n")
 }
 
 // The words of why the engine paused a work for what it refused, and of what it adds as an observation for a work that
@@ -342,17 +339,22 @@ fn emptied_in(root: &Path, file: &str, table: &str, key: &str) {
 #[test]
 fn a_refusal_word_the_words_beside_the_flows_leave_empty_is_a_fault_naming_it_alone() {
     let tables = ["refused_from", "refused_why", "stray_todo", "stray_why", "observed"];
-    let read = copied();
+    let flows = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
+    let source = flow::read(&flows.join("engineer")).expect("the engineer's flow is read");
+    let waits = source.files[&flow::waits_file()].clone();
     let mut each: Vec<(&str, Vec<String>)> =
         vec![("paused", ["refused", "unsaved", "stray"].map(String::from).to_vec())];
-    each.extend(tables.map(|table| (table, keys_of(read.path(), "agents/waits.toml", table))));
+    each.extend(tables.map(|table| (table, keys_of(&waits, table))));
     let mut tried = 0;
     for (table, keys) in each {
         assert!(!keys.is_empty(), "the table {table} has keys");
         for key in keys {
-            let dir = copied();
-            emptied_in(dir.path(), "agents/waits.toml", table, &key);
-            let faults = driver::faults(&engineer(dir.path()));
+            let mut emptied = source.clone();
+            emptied
+                .files
+                .insert(flow::waits_file(), emptied_in(&waits, table, &key));
+            let compiled = flow::compile(&emptied, &has()).expect("the engineer's flow compiles");
+            let faults = driver::faults(&compiled);
             assert_eq!(faults.len(), 1, "{table}.{key}: {faults:?}");
             assert!(faults[0].contains("../agents/waits.toml"), "{}", faults[0]);
             assert!(

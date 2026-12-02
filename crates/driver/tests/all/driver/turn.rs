@@ -890,25 +890,32 @@ fn the_work_that_has_the_turn_and_waits_for_a_slot_draws_the_slot_and_passes_the
     assert_eq!(h.decision(b), waits_for_the_turn("check", a, b_came));
 }
 
-/// What [`turns_taken`] gives: each work as it ended, the rounds and calls given, answered and undone, what the stops came
-/// to, and how many calls of the store the last driver opened made.
-type TurnsTaken = (Vec<(String, Decision)>, [BTreeSet<String>; 3], Stops, usize);
+/// What [`turns_taken`] gives: each work as it ended, the rounds and calls given, answered and undone, what the stops
+/// came to, how many calls of the store each step made where nothing cut it, and the steps whose store was cut.
+type TurnsTaken = (
+    Vec<(String, Decision)>,
+    [BTreeSet<String>; 3],
+    Stops,
+    Vec<usize>,
+    BTreeSet<usize>,
+);
 
 /// How two works of the flow that takes the turn ended, both let on and due to check at once, the first checking and
-/// merging while the second waits for the turn, then the second, the store failing as the plan says once both are due:
-/// each work with all that is kept of it, each entry with the time it was added ([`as_kept_by_time`]), the turn's
-/// stretches among it, and what it does next; every round and call given and answered; what the stops came to; and how
-/// many calls of the store the last driver opened made. Each step answers the first of what is given to be done. The
-/// harness checks after every call where `checking` says so, and otherwise only as a driver is opened anew and at the end.
-fn turns_taken(plan: Plan, checking: bool) -> TurnsTaken {
+/// merging while the second waits for the turn, then the second, the store cut short as `cut` says at its `n`th call of
+/// each step once both are due: each work with all that is kept of it, each entry with the time it was added
+/// ([`as_kept_by_time`]), the turn's stretches among it, and what it does next; every round and call given and
+/// answered; what the stops came to; how many calls of the store each step made where nothing cut it; and the steps
+/// whose store was cut. Each step answers the first of what is given to be done. The harness checks after every call
+/// where nothing cuts the store, and otherwise only as a driver is opened anew and at the end.
+fn turns_taken(cut: Option<(Cut, usize)>) -> TurnsTaken {
     let mut h = H::with_slots(vec![turning()], 8);
-    h.checking = checking;
+    h.checking = cut.is_none();
     let works: Vec<WorkNumber> = (0..2)
         .map(|n| h.add_let_on(new_item(&format!("work {n}"), &[], "turning")).1)
         .collect();
     h.outside("main", "Main is at 1.");
-    h.arm(plan);
     let mut stops = Stops::default();
+    let (mut calls, mut steps_cut) = (Vec::new(), BTreeSet::new());
     for s in 0.. {
         let Some(todo) = sorted(&h.outstanding).into_iter().next() else {
             break;
@@ -927,7 +934,12 @@ fn turns_taken(plan: Plan, checking: bool) -> TurnsTaken {
             other => panic!("nothing else is given here: {other:?}"),
         };
         let at = Time(START + 1_000_000 + s * 1000);
-        perform(&mut h, at, &Act::On(todo.work, event), &mut stops);
+        match perform_cut(&mut h, at, &Act::On(todo.work, event), &mut stops, cut) {
+            Some(made) => calls.push(made),
+            None => {
+                steps_cut.insert(s as usize);
+            }
+        }
     }
     h.check();
     let ended = (works.iter())
@@ -936,22 +948,21 @@ fn turns_taken(plan: Plan, checking: bool) -> TurnsTaken {
             (as_kept_by_time(kept.work), h.decision(*work))
         })
         .collect();
-    let calls = h.ops().len();
     let given = [h.ever.clone(), h.answered.clone(), h.undone.clone()];
-    (ended, given, stops, calls)
+    (ended, given, stops, calls, steps_cut)
 }
 
 // The engine may stop at any step and goes on from the records (principle effects-known-as-done), and a stop gives the
 // turn to no other work (the document of `keeps_turn` in the deciding code: a restart pauses the works going on in a
-// batch, which holds no other work up). Two works take the turn one after the other with no stop; then again once for
-// each call of the store they make, the store failing at that call, and once more for each call, the process stopping
-// right after it; each time the driver is opened anew and the owner lets on at once the works it paused. Each ends as
-// the one with no stop: the same records, each entry at the same time, the same stretches of the turn, both merged, and
-// the same rounds given and answered, each once. Fails where a stop lets the holder go and the other work checks first,
-// or splits a stretch of the turn.
+// batch, which holds no other work up). Two works take the turn one after the other with no stop; then again, for each
+// `n` up to the most calls of the store a step makes, once with the store failing at the `n`th call of every step that
+// makes that many, and once with the process stopping right after it; each time the driver is opened anew and the owner
+// lets on at once the works it paused. Each ends as the one with no stop: the same records, each entry at the same
+// time, the same stretches of the turn, both merged, and the same rounds given and answered, each once. Fails where a
+// stop lets the holder go and the other work checks first, or splits a stretch of the turn.
 #[test]
 fn two_works_take_the_turn_alike_whichever_call_of_the_store_stops_the_driver() {
-    let (expected, given, _, calls) = turns_taken(Plan::Never, true);
+    let (expected, given, _, calls, _) = turns_taken(None);
     let merged = Decision::Ended(End::Merged);
     assert_eq!(
         expected
@@ -960,16 +971,28 @@ fn two_works_take_the_turn_alike_whichever_call_of_the_store_stops_the_driver() 
             .collect::<Vec<_>>(),
         [merged.clone(), merged]
     );
+    let most = calls.iter().copied().max().unwrap_or_default();
+    assert!(most > 1, "no step makes more than one call of the store: {calls:?}");
     let mut seen = Stops::default();
-    for n in 1..=calls {
-        for plan in [Plan::Fail { op: None, n, on: false }, Plan::DieAfter { n }] {
-            let (ended, again, stops, _) = turns_taken(plan, false);
-            assert!(
-                stops.kept + stops.not_kept + stops.deaths > 0,
-                "the store was never cut short as {plan:?} says"
+    for n in 1..=most {
+        let making: BTreeSet<usize> = (calls.iter().enumerate())
+            .filter(|(_, made)| **made >= n)
+            .map(|(s, _)| s)
+            .collect();
+        for cut in [Cut::Fails, Cut::Dies] {
+            let (ended, again, stops, _, steps_cut) = turns_taken(Some((cut, n)));
+            assert_eq!(
+                steps_cut, making,
+                "cut as {cut:?} at the call {n} of each step, other steps were cut than make that many calls"
             );
-            assert_eq!(ended, expected, "the works cut short as {plan:?} says ended otherwise");
-            assert_eq!(again, given, "cut short as {plan:?} says, other rounds were given");
+            assert_eq!(
+                ended, expected,
+                "the works cut as {cut:?} at the call {n} of each step ended otherwise"
+            );
+            assert_eq!(
+                again, given,
+                "cut as {cut:?} at the call {n} of each step, other rounds were given"
+            );
             seen.kept += stops.kept;
             seen.not_kept += stops.not_kept;
             seen.deaths += stops.deaths;
@@ -977,6 +1000,6 @@ fn two_works_take_the_turn_alike_whichever_call_of_the_store_stops_the_driver() 
     }
     assert!(
         seen.kept > 0 && seen.not_kept > 0 && seen.deaths > 0,
-        "a kind of stop never occurred in {calls} calls: {seen:?}"
+        "a kind of stop never occurred: {seen:?}"
     );
 }

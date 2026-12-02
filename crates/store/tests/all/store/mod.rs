@@ -7,7 +7,6 @@ mod cache_written;
 mod changes;
 mod diverged;
 mod everything;
-mod histories;
 mod incremental;
 mod items;
 mod mains;

@@ -1,12 +1,17 @@
 //! A stop changes nothing but that the driver, opened again on works going on, pauses everything until the owner lifts
-//! it (property a-stop-changes-nothing; principle state-from-records): one history of six items, some depending on
-//! others, is played to its end with no stop; then again once for every call it makes of the store, the store failing
-//! at that call, and once more for every call, the process stopping right after it. Each time the driver is opened anew
-//! on the same file, giving nothing that was not pending and beginning nothing; the owner lifts at once the pause it
-//! made, what it said was not kept is told again, what it gives is answered, and the history goes on. Each ends with
-//! the same works, each entry added at the same time, the same decisions, and the same rounds and calls given and
-//! answered, each once, as the history with no stop; and the driver says it kept what it was told exactly when the
-//! store holds it.
+//! it (property a-stop-changes-nothing; principle state-from-records): one history of seven items, some depending on
+//! others, is played to its end with no stop; then again, for each `n` up to the most calls a step of it makes of the
+//! store, once with the store failing at the `n`th call of every step that makes that many, and once with the process
+//! stopping right after it. So every call of every step is cut once in each way, and a play cuts many steps, each after
+//! the cuts of the steps before it. Each time the driver is opened anew on the same file, giving nothing that was not
+//! pending and beginning nothing; the owner lifts at once the pause it made, what it said was not kept is told again,
+//! what it gives is answered, and the history goes on. Each ends with the same works, each entry added at the same
+//! time, the same decisions, and the same rounds and calls given and answered, each once, as the history with no stop;
+//! and the driver says it kept what it was told exactly when the store holds it.
+//!
+//! A store that fails from a call on stops the driver at that call, as one that fails there alone does, and is called
+//! no more (test `a_store_that_fails_from_some_call_on_stops_the_driver_at_the_first` of the module `stopped`); the
+//! driver is then opened anew on a store that works, so such a store needs no play of its own.
 //!
 //! The history: seven items are added (one with a first write), six let on and one later; the work of one is cancelled
 //! with its round under way; one asks the owner a question, a person writes what ran it while it waits, and the owner
@@ -164,22 +169,33 @@ struct Ending {
     answered: BTreeSet<String>,
 }
 
-/// Plays the history, the store failing as the plan says.
-fn play(plan: Plan, checking: bool) -> (Ending, Stops, usize, bool) {
+/// What a play came to: how it ended, the stops, how many calls of the store each step made where nothing cut it, and
+/// the steps whose store was cut.
+struct Played {
+    ending: Ending,
+    stops: Stops,
+    calls: Vec<usize>,
+    cut: BTreeSet<usize>,
+}
+
+/// Plays the history, the store cut short as `cut` says at its `n`th call of each step, counted from the step's first.
+fn play(cut: Option<(Cut, usize)>) -> Played {
     let mut h = H::new();
-    h.checking = checking;
-    h.arm(plan);
+    h.checking = cut.is_none();
     let mut seen = Stops::default();
+    let (mut calls, mut steps_cut) = (Vec::new(), BTreeSet::new());
     let mut s = 0;
     while let Some(act) = act(&h, s) {
-        perform(&mut h, time(s), &act, &mut seen);
+        match perform_cut(&mut h, time(s), &act, &mut seen, cut) {
+            Some(made) => calls.push(made),
+            None => {
+                steps_cut.insert(s);
+            }
+        }
         s += 1;
         assert!(s < 500, "the history does not end");
     }
     h.check();
-    // The calls of the store of the last driver opened: of the history's one driver where nothing stopped it.
-    let calls = h.ops().len();
-    let cut = seen.kept + seen.not_kept + seen.deaths > 0;
     let works = (h.d().works())
         .map(|k| (k.head.clone(), as_kept_by_time(k.work), h.decision(k.head.number)))
         .collect();
@@ -189,12 +205,17 @@ fn play(plan: Plan, checking: bool) -> (Ending, Stops, usize, bool) {
         undone: h.undone.clone(),
         answered: h.answered.clone(),
     };
-    (ending, seen, calls, cut)
+    Played {
+        ending,
+        stops: seen,
+        calls,
+        cut: steps_cut,
+    }
 }
 
-/// The history with no stop, and how many calls of the store it made.
-fn straight() -> (Ending, usize) {
-    let (ending, _, calls, _) = play(Plan::Never, true);
+/// The history with no stop, and how many calls of the store each of its steps made.
+fn straight() -> (Ending, Vec<usize>) {
+    let Played { ending, calls, .. } = play(None);
     let ends: Vec<Decision> = ending.works.iter().map(|(_, _, d)| d.clone()).collect();
     let merged = Decision::Ended(End::Merged);
     let cancelled = Decision::Ended(End::Cancelled);
@@ -218,45 +239,41 @@ fn straight() -> (Ending, usize) {
     (ending, calls)
 }
 
-#[test]
-fn a_history_stopped_at_any_call_of_the_store_ends_as_it_does_with_no_stop() {
+/// Plays the history cut short in each of these ways at each call of each step, and checks that each play ends as the
+/// history with no stop and cuts exactly the steps that make that many calls; gives the stops of all the plays.
+fn cut_at_every_call(cuts: &[Cut]) -> Stops {
     let (expected, calls) = straight();
-    assert!(calls > 20, "the history made only {calls} calls of the store");
+    let most = calls.iter().copied().max().unwrap_or_default();
+    assert!(most > 1, "no step makes more than one call of the store: {calls:?}");
     let mut seen = Stops::default();
-    for n in 1..=calls {
-        for die in [false, true] {
-            let plan = if die {
-                Plan::DieAfter { n }
-            } else {
-                Plan::Fail { op: None, n, on: false }
-            };
-            let (ending, s, _, cut) = play(plan, false);
-            assert!(cut, "the store was never cut short as {plan:?} says");
+    for n in 1..=most {
+        let making: BTreeSet<usize> = (calls.iter().enumerate())
+            .filter(|(_, made)| **made >= n)
+            .map(|(s, _)| s)
+            .collect();
+        for cut in cuts {
+            let played = play(Some((*cut, n)));
             assert_eq!(
-                ending, expected,
-                "the history cut short as {plan:?} says ended otherwise"
+                played.cut, making,
+                "cut as {cut:?} at the call {n} of each step, other steps were cut than make that many calls"
             );
-            seen.kept += s.kept;
-            seen.not_kept += s.not_kept;
-            seen.deaths += s.deaths;
+            assert_eq!(
+                played.ending, expected,
+                "the history cut as {cut:?} at the call {n} of each step ended otherwise"
+            );
+            seen.kept += played.stops.kept;
+            seen.not_kept += played.stops.not_kept;
+            seen.deaths += played.stops.deaths;
         }
     }
+    seen
+}
+
+#[test]
+fn a_history_stopped_at_any_call_of_the_store_ends_as_it_does_with_no_stop() {
+    let seen = cut_at_every_call(&[Cut::Fails, Cut::Dies]);
     assert!(
         seen.kept > 0 && seen.not_kept > 0 && seen.deaths > 0,
         "a kind of stop never occurred: {seen:?}"
     );
-}
-
-#[test]
-fn a_history_whose_store_fails_from_some_call_on_ends_as_it_does_with_no_stop() {
-    let (expected, calls) = straight();
-    for n in (1..=calls).step_by(7) {
-        let plan = Plan::Fail { op: None, n, on: true };
-        let (ending, _, _, cut) = play(plan, false);
-        assert!(cut);
-        assert_eq!(
-            ending, expected,
-            "the history cut short as {plan:?} says ended otherwise"
-        );
-    }
 }
