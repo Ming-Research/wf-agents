@@ -1,0 +1,1023 @@
+#!/usr/bin/env -S python3 -I
+"""Answers one request of a fast check for the Rust tests of a workspace: given the names of some tests, it builds only
+the test programs that hold them, runs only those tests with cargo-nextest, writes what became of each as JUnit XML,
+and says where its time went. It carries out principles 1 and 8 of `docs/fast-checks.md`. It names nothing of the
+project it runs in, so another Rust workspace arranged as that document says can copy it unchanged.
+
+    fast_rust_tests.py --results DIR [--tests FILE] [NAME ...]
+    fast_rust_tests.py --list
+
+    --tests FILE          the names of the tests, one a line; `-` reads them from the standard input
+    --results DIR         the directory the JUnit files are written to; it is made where missing and must hold no file
+    --test-stop SECONDS   stops a test that runs longer, and reports it as failed under its own name
+    --cargo-profile NAME  the Cargo profile the tests are built with, as nextest's option of that name takes it
+    --profile NAME        nextest's profile, as nextest's option of that name takes it
+    --root DIR            the workspace's root; by default the directory of the nearest Cargo.toml with a
+                          `[workspace]` table, from the current directory up
+    --list                prints every test the sources hold, with the test program that holds it, and builds nothing;
+                          `cargo nextest list` gives the same, so that the two can be compared
+
+How a name is found (principle 8). A test is named as nextest names it, without its test program: the modules from the
+program's root file down, and the function, joined by `::`, such as `git::tests::a_file_is_added` for a test in a
+library, or `histories::every_history_ends` for a test in `tests/all/histories.rs`. The tool reads each member's
+`Cargo.toml` for its test programs, as Cargo finds them: the library, each binary and each file or directory of
+`tests/`, with the tables `[lib]`, `[[bin]]` and `[[test]]` and the settings `autobins`, `autotests`, `test` and
+`harness`. In each program it follows the name's modules from the root file, through `mod` blocks and `mod` declared
+in a file of its own (with `#[path]`), and looks for a function with a test attribute (`#[test]`, `#[tokio::test]`, or
+any attribute whose path ends in `test`) in the last module. It reads only the files on the way, and builds nothing.
+What it cannot see: a test made by a macro, a module declared by a macro, and a module or a test that a `#[cfg]` leaves
+out on this machine, which it takes as present. A program with `harness = false`, and examples and benches, are not
+read.
+
+A name of letters, digits, `_` and `::` that no program holds is said, and nothing is run or written for it: the
+engine reads a name with no result as one that no test has. A name of another form is no Rust test's, and is said so.
+A name that two programs hold runs in each, and is said: nothing else in the name tells them apart.
+
+How the tests are built and run (principle 1). The programs are put in as few runs of nextest as Cargo's options
+allow: Cargo takes one set of target options (`--lib`, `--bin NAME`, `--test NAME`) for every package of a run, so
+the packages that need the same set share one run. Each run selects only the named tests of each program, by
+nextest's `binary_id(=...) & test(=...)`. Cargo runs with `CARGO_INCREMENTAL=1`, as a build in CI turns incremental
+compilation off. Where a run's build fails, each of its programs is built alone, by `cargo test --no-run`, to learn
+which compile; those are run, and each of the others is written as a test suite with no test case and an error, named
+as nextest names the program, with the compiler's first error, or the error of a crate it depends on.
+
+What it writes. Each run of nextest writes JUnit XML at the path its profile names, which the tool moves to
+`DIR/rust-N.xml`; the programs that did not build are in `DIR/rust-unbuilt.xml`. Where nothing ran, `DIR/rust.xml`
+holds `<testsuites/>`, so that the directory always holds a file. The stop (`--test-stop`) is given to nextest in a
+tool configuration file (`--tool-config-file`) as the profile's `slow-timeout` with `terminate-after = 1`; where the
+project's own `.config/nextest.toml` sets `slow-timeout` for the profile, that one would win, and the tool refuses the
+request. Where that file names no JUnit path for the profile, the tool configuration names `junit.xml`.
+
+How the time is counted. Every time is single-thread seconds, the processor time of the tool and of everything it
+waited for. Three wrappers log what they run: the compiler wrapper (`RUSTC_WRAPPER`, which runs the workspace's own
+wrapper where it has one) logs each rustc; the linker wrapper, a program of the linker's name put first on the PATH,
+logs each link; and the Cargo wrapper, which nextest is given as `CARGO`, logs each run of Cargo. Each logs its
+program's processor time with everything that program waited for, and its own. The pieces: finding the tests (the
+tool's own time until the runs begin); Cargo's own work (every run of Cargo less its compiles, with Cargo's queries of
+rustc and the build scripts it ran); compiling (every rustc less its links); linking; nextest and the tests (nextest's
+own work, its listing of the tests and the tests); and the tool's own work after the finding. The wrappers' own time is
+said apart and left out, so the pieces add up to the total. A test that runs the linker is counted as a link.
+
+The wrappers change nothing Cargo compares to judge what it has built: Cargo compiles every crate again when the
+linker it gives rustc changes, but not when the compiler wrapper or the PATH does. So the tool runs in any build
+directory, however it was built. Where the linker is configured by a path, it cannot be wrapped this way, and its
+links are counted with compiling. The wrappers are kept in `<target directory>/fast-rust-tests/`.
+
+Why not Cargo and nextest alone: nextest finds a test by building and listing every program of the packages it is
+given, which principle 8 rules out, and Cargo's `--timings` gives each unit's wall-clock time, not its processor time,
+and does not part a link from its compile.
+
+It exits with 0 when every test that ran passed and every program needed was built, with 1 when a test failed or was
+stopped or a program did not build, and with 2 when it could not run, saying why. It needs Python 3.11 or later
+(`tomllib`), cargo and cargo-nextest.
+"""
+
+import argparse
+import ast
+import json
+import os
+import re
+import resource
+import shutil
+import subprocess
+import sys
+import tempfile
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+try:
+    import tomllib
+except ImportError as why:
+    sys.exit(f"fast_rust_tests.py: this python has no tomllib, which reads Cargo's manifests: {why}")
+
+# The directory, under the workspace's target directory, that holds the wrappers.
+OWN_DIR = "fast-rust-tests"
+# The names the wrappers read from the environment.
+LOG_VAR = "FAST_RUST_TESTS_LOG"
+LINKER_VAR = "FAST_RUST_TESTS_LINKER"
+CARGO_VAR = "FAST_RUST_TESTS_CARGO"
+INNER_VAR = "FAST_RUST_TESTS_RUSTC_WRAPPER"
+# A name a Rust test can have: identifiers joined by `::`.
+RUST_NAME = re.compile(r"[^\W\d]\w*(?:::[^\W\d]\w*)*")
+
+
+class Failure(Exception):
+    """Why the tool could not answer the request, said as it is printed."""
+
+
+# ---- The workspace's test programs -----------------------------------------------------------------------------------
+
+
+class Program:
+    """One test program: the library's, a binary's, or one of `tests/`."""
+
+    def __init__(self, package: str, directory: Path, kind: str, name: str, root: Path):
+        self.package, self.directory, self.kind, self.name, self.root = package, directory, kind, name, root
+
+    def selector(self) -> tuple:
+        """Cargo's target options that select the program."""
+        return ("--lib",) if self.kind == "lib" else (f"--{self.kind}", self.name)
+
+    def binary_id(self) -> str:
+        """The name nextest gives the program."""
+        if self.kind == "lib":
+            return self.package
+        if self.kind == "bin":
+            return f"{self.package}::bin/{self.name}"
+        return f"{self.package}::{self.name}"
+
+
+def read_toml(path: Path) -> dict:
+    try:
+        return tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as why:
+        raise Failure(f"{path} cannot be read: {why}")
+
+
+def workspace_root(start: Path) -> Path:
+    """The directory of the nearest Cargo.toml with a `[workspace]` table, from `start` up; else of the nearest one."""
+    nearest = None
+    for directory in [start, *start.parents]:
+        manifest = directory / "Cargo.toml"
+        if manifest.is_file():
+            nearest = nearest or directory
+            if "workspace" in read_toml(manifest):
+                return directory
+    if nearest is None:
+        raise Failure(f"no Cargo.toml is in {start} or a directory above it")
+    return nearest
+
+
+def member_directories(root: Path, manifest: dict) -> list:
+    """The directories of the workspace's members, from the root's manifest, in order."""
+    found = [root] if "package" in manifest else []
+    workspace = manifest.get("workspace", {})
+    excluded = {(root / e).resolve() for e in workspace.get("exclude", [])}
+    for pattern in workspace.get("members", []):
+        for directory in sorted(root.glob(pattern)):
+            if (directory / "Cargo.toml").is_file() and directory.resolve() not in excluded and directory not in found:
+                found.append(directory)
+    return found
+
+
+def targets_of(directory: Path, tables: list, auto: bool, found_auto: dict, default_path) -> list:
+    """The targets of one kind, as (name, root file, its table): those Cargo finds by itself where `auto`, each kept
+    unless a table of the same name takes its place, and those the tables declare."""
+    declared = {}
+    for table in tables:
+        name = table.get("name")
+        if not name:
+            continue
+        path = table.get("path")
+        declared[name] = (directory / path if path else default_path(name), table)
+    found = {n: (p, {}) for n, p in found_auto.items()} if auto else {}
+    found.update(declared)
+    return [(n, p, t) for n, (p, t) in sorted(found.items())]
+
+
+def package_programs(directory: Path, manifest: dict) -> list:
+    """The test programs of the package whose manifest is `manifest`, as Cargo finds them."""
+    package = manifest.get("package", {})
+    name = package.get("name")
+    if not name:
+        raise Failure(f"{directory / 'Cargo.toml'} names no package")
+    programs = []
+
+    lib = manifest.get("lib", {})
+    lib_root = directory / lib.get("path", "src/lib.rs")
+    tested = lib.get("test", True) and lib.get("harness", True)
+    if (lib or package.get("autolib", True)) and lib_root.is_file() and tested:
+        programs.append(Program(name, directory, "lib", lib.get("name", name), lib_root))
+
+    def first_file(*paths):
+        return next((p for p in paths if p.is_file()), paths[0])
+
+    auto_bins = {}
+    if (directory / "src/main.rs").is_file():
+        auto_bins[name] = directory / "src/main.rs"
+    bin_dir = directory / "src/bin"
+    if bin_dir.is_dir():
+        for entry in sorted(bin_dir.iterdir()):
+            if entry.suffix == ".rs" and entry.is_file():
+                auto_bins[entry.stem] = entry
+            elif (entry / "main.rs").is_file():
+                auto_bins[entry.name] = entry / "main.rs"
+    bins = targets_of(
+        directory,
+        manifest.get("bin", []),
+        package.get("autobins", True),
+        auto_bins,
+        lambda n: first_file(
+            *([directory / "src/main.rs"] if n == name else []),
+            directory / f"src/bin/{n}.rs",
+            directory / f"src/bin/{n}/main.rs",
+        ),
+    )
+
+    auto_tests = {}
+    test_dir = directory / "tests"
+    if test_dir.is_dir():
+        for entry in sorted(test_dir.iterdir()):
+            if entry.suffix == ".rs" and entry.is_file():
+                auto_tests[entry.stem] = entry
+            elif (entry / "main.rs").is_file():
+                auto_tests[entry.name] = entry / "main.rs"
+    tests = targets_of(
+        directory,
+        manifest.get("test", []),
+        package.get("autotests", True),
+        auto_tests,
+        lambda n: first_file(directory / f"tests/{n}.rs", directory / f"tests/{n}/main.rs"),
+    )
+
+    for kind, found in (("bin", bins), ("test", tests)):
+        for target, root, table in found:
+            if root.is_file() and table.get("test", True) and table.get("harness", True):
+                programs.append(Program(name, directory, kind, target, root))
+    return programs
+
+
+def workspace_programs(root: Path) -> list:
+    """Every test program of the workspace at `root`, by its members in order."""
+    manifest = read_toml(root / "Cargo.toml")
+    programs = []
+    for directory in member_directories(root, manifest):
+        programs += package_programs(directory, read_toml(directory / "Cargo.toml"))
+    return programs
+
+
+# ---- Reading Rust sources --------------------------------------------------------------------------------------------
+
+# What the reader stops at in a source file: comments, strings and characters, which it steps over, the braces and
+# semicolons that end items, attributes, and the keywords `mod` and `fn`.
+LITERALS = r"""
+      (?P<line>//[^\n]*)
+    | (?P<block>/\*)
+    | (?<![\w\#])b?r(?P<raw>\#*)"
+    | (?<![\w\#])(?P<string>b?")
+    | (?<![\w\#])(?P<char>b?'(?:[^'\\\n]|\\(?:u\{[0-9A-Fa-f_]{1,8}\}|x[0-9A-Fa-f]{2}|[^\n]))')
+"""
+SCAN = re.compile(
+    LITERALS
+    + r"""
+    | (?P<punct>[{};])
+    | (?P<attribute>\#\s*(?P<inner>!)?\s*\[)
+    | (?<![\w\#])(?P<word>mod|fn)\b
+    """,
+    re.VERBOSE,
+)
+# What the reader stops at inside an attribute: the same literals, and the brackets.
+ATTRIBUTE_PART = re.compile(LITERALS + r"| (?P<open>\[) | (?P<close>\])", re.VERBOSE)
+STRING_END = re.compile(r'(?:[^"\\]|\\.)*"', re.DOTALL)
+BLOCK_PART = re.compile(r"/\*|\*/")
+IDENT = r"(?:r\#)?[^\W\d]\w*"
+MOD_ITEM = re.compile(rf"\s*({IDENT})\s*([;{{])")
+FN_NAME = re.compile(rf"\s*({IDENT})")
+TEST_ATTRIBUTE = re.compile(r"(?:\w+\s*::\s*)*test\s*(?:\(.*)?", re.DOTALL)
+PATH_ATTRIBUTE = re.compile(r'path\s*=\s*"((?:[^"\\]|\\.)*)"', re.DOTALL)
+
+
+class Module:
+    """A module as its source shows it: the file it is written in, whether children declared in a file of their own
+    are looked for beside that file (`mod_rs`, as for `lib.rs`, `main.rs`, `mod.rs` and a file named by `#[path]`),
+    the `mod` blocks from the file's top down to it, the test functions it holds, and its child modules by name, each a
+    `Module` written in a block or a `Declared` one."""
+
+    def __init__(self, file: Path, mod_rs: bool, inline: tuple):
+        self.file, self.mod_rs, self.inline = file, mod_rs, inline
+        self.tests = []
+        self.children = {}
+
+
+class Declared:
+    """A module declared as `mod name;`, with the path its `#[path]` attribute gives, if any."""
+
+    def __init__(self, name: str, path):
+        self.name, self.path = name, path
+
+
+def end_of_literal(text: str, match) -> int:
+    """Where the comment, string or character that `match` begins ends: the end of the text where it does not."""
+    kind = match.lastgroup
+    if kind == "string":
+        end = STRING_END.match(text, match.end())
+        return end.end() if end else len(text)
+    if kind == "raw":
+        close = text.find('"' + match.group("raw"), match.end())
+        return close + 1 + len(match.group("raw")) if close >= 0 else len(text)
+    if kind == "block":
+        depth, pos = 1, match.end()
+        while depth:
+            part = BLOCK_PART.search(text, pos)
+            if not part:
+                return len(text)
+            depth += 1 if part.group() == "/*" else -1
+            pos = part.end()
+        return pos
+    return match.end()
+
+
+def end_of_attribute(text: str, start: int) -> int:
+    """Where the attribute whose `[` ends at `start` ends, after its `]`."""
+    depth, pos = 1, start
+    while depth:
+        part = ATTRIBUTE_PART.search(text, pos)
+        if not part:
+            return len(text)
+        if part.lastgroup == "open":
+            depth += 1
+        elif part.lastgroup == "close":
+            depth -= 1
+        pos = end_of_literal(text, part)
+    return pos
+
+
+def parse(text: str, file: Path, mod_rs: bool) -> Module:
+    """The modules of one source file: its top module, with the `mod` blocks in it and the test functions of each.
+    Only items directly in a module count: a function or a `mod` inside a function, an `impl`, a macro's body or any
+    other block is not one the test harness sees."""
+    top = Module(file, mod_rs, ())
+    stack = [top]  # the blocks open at the current place: a Module, or None for any other block
+    attributes = []  # the outer attributes read since the last item ended
+    pos = 0
+    while True:
+        match = SCAN.search(text, pos)
+        if not match:
+            return top
+        kind, pos = match.lastgroup, match.end()
+        if kind in ("line", "block", "raw", "string", "char"):
+            pos = end_of_literal(text, match)
+        elif kind == "attribute":
+            end = end_of_attribute(text, pos)
+            if not match.group("inner"):
+                attributes.append(text[pos : end - 1].strip())
+            pos = end
+        elif kind == "punct":
+            token = match.group("punct")
+            if token == "{":
+                stack.append(None)
+            elif token == "}" and len(stack) > 1:
+                stack.pop()
+            attributes = []
+        elif kind == "word" and stack[-1] is not None:
+            module = stack[-1]
+            if match.group("word") == "mod":
+                item = MOD_ITEM.match(text, pos)
+                if item:
+                    name, opens = item.group(1), item.group(2)
+                    if opens == ";":
+                        path = next((p.group(1) for a in attributes if (p := PATH_ATTRIBUTE.fullmatch(a))), None)
+                        module.children.setdefault(name, []).append(Declared(name, path))
+                    else:
+                        child = Module(file, mod_rs, module.inline + (name,))
+                        module.children.setdefault(name, []).append(child)
+                        stack.append(child)
+                    pos = item.end()
+                    attributes = []
+            else:
+                item = FN_NAME.match(text, pos)
+                if item:
+                    if any(TEST_ATTRIBUTE.fullmatch(a) for a in attributes):
+                        module.tests.append(item.group(1))
+                    pos = item.end()
+                attributes = []
+
+
+def files_of(module: Module, declared: Declared) -> list:
+    """The files a declared module may be in, each with whether it is `mod_rs`, in the order rustc tries them."""
+    here = module.file.parent
+    beside = here if module.mod_rs else here / module.file.stem
+    if declared.path is not None:
+        base = beside.joinpath(*module.inline) if module.inline else here
+        return [(base / declared.path, True)]
+    base = beside.joinpath(*module.inline)
+    name = declared.name.removeprefix("r#")
+    return [(base / f"{name}.rs", False), (base / name / "mod.rs", True)]
+
+
+class Reader:
+    """Reads source files once each and follows modules through them."""
+
+    def __init__(self):
+        self.parsed = {}
+
+    def module(self, file: Path, mod_rs: bool):
+        key = (file, mod_rs)
+        if key not in self.parsed:
+            try:
+                text = file.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                self.parsed[key] = None
+            else:
+                self.parsed[key] = parse(text, file, mod_rs)
+        return self.parsed[key]
+
+    def children(self, module: Module, name: str) -> list:
+        """The modules named `name` in `module`: each written in a block, and each declared one whose file exists."""
+        found = []
+        for child in module.children.get(name, []):
+            if isinstance(child, Module):
+                found.append(child)
+                continue
+            for file, mod_rs in files_of(module, child):
+                if file.is_file():
+                    read = self.module(file, mod_rs)
+                    if read is not None:
+                        found.append(read)
+                    break
+        return found
+
+    def holds(self, program: Program, name: str) -> bool:
+        """Whether the sources of `program` hold a test named `name`."""
+        *path, function = name.split("::")
+        modules = [m for m in [self.module(program.root, True)] if m is not None]
+        for segment in path:
+            modules = [c for m in modules for c in self.children(m, segment)]
+        return any(function in m.tests for m in modules)
+
+    def every_test(self, program: Program) -> list:
+        """Every test the sources of `program` hold, by its name."""
+        found = []
+
+        def walk(module, prefix, seen):
+            found.extend(prefix + t for t in module.tests)
+            for name in module.children:
+                for child in self.children(module, name):
+                    key = (child.file, child.inline)
+                    if key not in seen:
+                        walk(child, prefix + name.removeprefix("r#") + "::", seen | {key})
+
+        top = self.module(program.root, True)
+        if top is not None:
+            walk(top, "", {(top.file, top.inline)})
+        return found
+
+
+# ---- A request -------------------------------------------------------------------------------------------------------
+
+
+def read_names(lines) -> list:
+    """The names given, each trimmed, without empty lines, each once, in order."""
+    names = []
+    for line in lines:
+        name = line.strip()
+        if name and name not in names:
+            names.append(name)
+    return names
+
+
+class Request:
+    """What the tool makes of the names: the programs that hold each, the names no program holds, and the names that
+    are no Rust test's."""
+
+    def __init__(self, names: list, programs: list, reader: Reader):
+        self.held = {}
+        self.unheld, self.not_rust = [], []
+        for name in names:
+            if not RUST_NAME.fullmatch(name):
+                self.not_rust.append(name)
+                continue
+            holders = [p for p in programs if reader.holds(p, name)]
+            if holders:
+                self.held[name] = holders
+            else:
+                self.unheld.append(name)
+
+    def wanted(self) -> dict:
+        """Each program that holds a named test, with the names it holds."""
+        wanted = {}
+        for name, holders in self.held.items():
+            for program in holders:
+                wanted.setdefault(program, []).append(name)
+        return wanted
+
+
+def plan_runs(wanted: dict) -> list:
+    """The runs of nextest that run the names `wanted` gives for each program, each as (packages, target options,
+    {program: names}). Cargo takes one set of target options for every package of a run, so there is one run for each
+    set that some packages need, in a stable order."""
+    by_package = {}
+    for program, names in wanted.items():
+        by_package.setdefault(program.package, {})[program] = names
+    by_options = {}
+    for package, programs in by_package.items():
+        options = tuple(sorted(program.selector() for program in programs))
+        by_options.setdefault(options, {})[package] = programs
+    runs = []
+    for options, packages in sorted(by_options.items()):
+        chosen = {p: n for programs in packages.values() for p, n in programs.items()}
+        runs.append((sorted(packages), [o for option in options for o in option], chosen))
+    return runs
+
+
+def filterset(chosen: dict) -> str:
+    """The nextest filterset that selects exactly the named tests of each program."""
+    parts = []
+    for program, names in sorted(chosen.items(), key=lambda item: item[0].binary_id()):
+        tests = " | ".join(f"test(={n})" for n in names)
+        parts.append(f"(binary_id(={program.binary_id()}) & ({tests}))")
+    return " | ".join(parts)
+
+
+# ---- Nextest's settings and Cargo's target directory -----------------------------------------------------------------
+
+
+def nextest_settings(root: Path, profile: str, target: Path, stop) -> tuple:
+    """Where nextest writes the JUnit file of `profile`, and the text of the tool configuration file the tool gives it:
+    the stop, and a JUnit path where the project's configuration names none."""
+    config_path = root / ".config" / "nextest.toml"
+    config = read_toml(config_path) if config_path.is_file() else {}
+    settings = config.get("profile", {}).get(profile, {})
+    lines = []
+    if stop is not None:
+        if "slow-timeout" in settings:
+            raise Failure(
+                f"{config_path} sets slow-timeout for the profile {profile}, which would take the place of the stop"
+            )
+        lines += [f"[profile.{profile}]", f'slow-timeout = {{ period = "{stop}s", terminate-after = 1 }}', ""]
+    junit = settings.get("junit", {}).get("path")
+    if not junit:
+        junit = "junit.xml"
+        lines += [f"[profile.{profile}.junit]", f'path = "{junit}"', ""]
+    store = config.get("store", {}).get("dir")
+    store = root / store if store else target / "nextest"
+    return store / profile / junit, "\n".join(lines)
+
+
+def config_files(root: Path, environ: dict) -> list:
+    """Cargo's configuration files for a build in `root`, in its order of precedence, read."""
+    paths = []
+    for directory in [root, *root.parents]:
+        paths += [directory / ".cargo" / "config.toml", directory / ".cargo" / "config"]
+    home = Path(environ.get("CARGO_HOME") or Path.home() / ".cargo")
+    paths += [home / "config.toml", home / "config"]
+    configs, seen = [], set()
+    for path in paths:
+        if path.is_file() and path.resolve() not in seen:
+            seen.add(path.resolve())
+            configs.append((path, read_toml(path)))
+    return configs
+
+
+def target_directory(root: Path, environ: dict, configs: list) -> Path:
+    """Cargo's target directory: the environment's, else the first configuration file's, else `target`."""
+    for variable in ("CARGO_TARGET_DIR", "CARGO_BUILD_TARGET_DIR"):
+        if environ.get(variable):
+            return root / environ[variable]
+    for path, config in configs:
+        directory = config.get("build", {}).get("target-dir")
+        if directory:
+            return path.parent.parent / directory
+    return root / "target"
+
+
+def linker_variable(triple: str) -> str:
+    return "CARGO_TARGET_" + re.sub(r"[-.]", "_", triple.upper()) + "_LINKER"
+
+
+def configured_linker(triple: str, environ: dict, configs: list) -> str:
+    """The linker Cargo would give rustc for `triple`: the environment's, else the first configuration file's, else
+    `cc`. A path in a file that holds a slash is relative to the directory above the one that holds the file."""
+    if environ.get(linker_variable(triple)):
+        return environ[linker_variable(triple)]
+    for path, config in configs:
+        linker = config.get("target", {}).get(triple, {}).get("linker")
+        if linker:
+            if "/" in linker and not os.path.isabs(linker):
+                linker = str(path.parent.parent / linker)
+            return linker
+    return "cc"
+
+
+def host_triple(root: Path, environ: dict) -> str:
+    rustc = environ.get("RUSTC") or "rustc"
+    done = subprocess.run([rustc, "-vV"], cwd=root, capture_output=True, text=True, env=environ)
+    found = re.search(r"^host: (\S+)$", done.stdout, re.MULTILINE)
+    if done.returncode != 0 or not found:
+        raise Failure(f"`{rustc} -vV` does not say the host: {done.stderr.strip()}")
+    return found.group(1)
+
+
+# ---- The wrappers and the time ---------------------------------------------------------------------------------------
+
+# One script serves the three wrappers: the header written before it sets ROLE and the names of the variables it reads.
+# Each runs its program, waits for it with `wait4`, which gives the processor time of the program and of everything it
+# waited for, and appends one line to the log, a Python literal, with its own processor time beside. It imports nothing
+# but `os`, `resource` and `sys`, to start quickly.
+WRAPPER = r'''
+import os, resource, sys
+
+
+def main():
+    args = sys.argv[1:]
+    env = dict(os.environ)
+    record = {"role": ROLE}
+    if ROLE == "rustc":
+        # The workspace's own compiler wrapper, where it has one, still runs rustc.
+        command = ([env[INNER_VAR]] if env.get(INNER_VAR) else []) + args
+        # Cargo asks rustc what it is and what it makes without a crate (`-vV`) or with the crate `___`.
+        if "--crate-name" in args and "___" not in args:
+            record.update(role="compile", crate=args[args.index("--crate-name") + 1], test="--test" in args,
+                          package=env.get("CARGO_PKG_NAME"), manifest_dir=env.get("CARGO_MANIFEST_DIR"))
+        else:
+            record["role"] = "query"
+    elif ROLE == "linker":
+        record["role"] = "link"
+        command = [env.get(LINKER_VAR)] + args
+    else:
+        command = [env.get(CARGO_VAR)] + args
+        # Cargo takes `CARGO` for its own path, and the build must see the environment a run of Cargo alone sees.
+        env.pop("CARGO", None)
+        record["command"] = next((a for a in args if not a.startswith("-")), "")
+    if not command or not command[0]:
+        sys.exit("fast_rust_tests.py's %s wrapper: the environment does not name the program to run" % ROLE)
+    pid = os.posix_spawnp(command[0], command, env)
+    _, status, usage = os.wait4(pid, 0)
+    code = os.waitstatus_to_exitcode(status)
+    own = resource.getrusage(resource.RUSAGE_SELF)
+    record.update(child=usage.ru_utime + usage.ru_stime, wrapper=own.ru_utime + own.ru_stime, status=code)
+    log = env.get(LOG_VAR)
+    if log:
+        fd = os.open(log, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+        try:
+            os.write(fd, (repr(record) + "\n").encode("utf-8"))
+        finally:
+            os.close(fd)
+    sys.exit(code if code >= 0 else 128 - code)
+
+
+main()
+'''
+
+
+def write_wrapper(path: Path, role: str) -> Path:
+    """Writes the wrapper of `role` to `path`, only where it differs, so that its time stamp stays."""
+    text = f"#!{sys.executable} -IS\nROLE = {role!r}\nLOG_VAR = {LOG_VAR!r}\nLINKER_VAR = {LINKER_VAR!r}\n"
+    text += f"CARGO_VAR = {CARGO_VAR!r}\nINNER_VAR = {INNER_VAR!r}\n{WRAPPER}"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if not path.is_file() or path.read_text(encoding="utf-8") != text:
+        path.write_text(text, encoding="utf-8")
+    path.chmod(0o755)
+    return path
+
+
+def account(records: list, own: float, children: float, finding: float, queries: float) -> dict:
+    """The pieces of a request's time, from the wrappers' records; the tool's own processor time (`own`); that of
+    everything it waited for (`children`); its own until the runs began (`finding`); and that of the programs it asked
+    itself, such as rustc for the host (`queries`), which is the tool's own work."""
+    by_role = {}
+    for r in records:
+        by_role.setdefault(r["role"], []).append(r)
+
+    def total(role, field):
+        return sum(r[field] for r in by_role.get(role, []))
+
+    wrappers = sum(r["wrapper"] for r in records)
+    pieces = {
+        "finding": finding,
+        "cargo": total("cargo", "child") - total("compile", "child") - total("compile", "wrapper")
+        - total("query", "wrapper"),
+        "compiling": total("compile", "child") - total("link", "child") - total("link", "wrapper"),
+        "linking": total("link", "child"),
+        "tests": children - queries - total("cargo", "child") - total("cargo", "wrapper"),
+        "own": own - finding + queries,
+    }
+    return {
+        "pieces": pieces,
+        "total": own + children - wrappers,
+        "wrappers": wrappers,
+        "wrapper_runs": len(records),
+        "cargo_runs": [r["command"] for r in by_role.get("cargo", [])],
+        "compiles": by_role.get("compile", []),
+        "links": len(by_role.get("link", [])),
+    }
+
+
+def time_table(result: dict, root: Path) -> str:
+    """Where the time went, as the tool prints it."""
+    p = result["pieces"]
+    root_real = os.path.realpath(root)
+    inside, outside = [], []
+    for c in result["compiles"]:
+        within = os.path.realpath(c.get("manifest_dir") or "").startswith(root_real + os.sep)
+        label = f"{c.get('package')} {c['crate']}{' (tests)' if c['test'] else ''}"
+        (inside if within else outside).append(label)
+    runs = result["cargo_runs"]
+    rows = [
+        ("finding the tests", p["finding"]),
+        (f"Cargo's own work ({len(runs)} runs: {', '.join(runs)})", p["cargo"]),
+        (f"compiling ({len(result['compiles'])} crates)", p["compiling"]),
+        (f"linking ({result['links']} links)", p["linking"]),
+        ("nextest and the tests", p["tests"]),
+        ("the tool's own work after the finding", p["own"]),
+        ("total", result["total"]),
+    ]
+    lines = ["Where the time went, in single-thread seconds (processor time):"]
+    lines += [f"  {label:<52} {seconds:>7.2f}" for label, seconds in rows]
+    def named(labels):
+        shown = ", ".join(labels[:20])
+        return shown + (f" and {len(labels) - 20} more" if len(labels) > 20 else "") + "."
+
+    if inside:
+        lines.append("Compiled: " + named(inside))
+    if outside:
+        lines.append("Compiled from outside the workspace, which an up-to-date build directory never needs: "
+                     + named(outside))
+    lines.append(f"The measuring itself, {result['wrapper_runs']} runs of the wrappers, took "
+                 f"{result['wrappers']:.2f} s more, which the total leaves out.")
+    return "\n".join(lines)
+
+
+# ---- What became of the tests ----------------------------------------------------------------------------------------
+
+
+def unbuilt_xml(unbuilt: list) -> str:
+    """The JUnit file of the programs not built: for each, a test suite named as nextest names it, with no test case
+    and an error that says why."""
+    suites = ET.Element("testsuites")
+    for binary_id, why in unbuilt:
+        suite = ET.SubElement(suites, "testsuite", name=binary_id, tests="0", errors="1")
+        ET.SubElement(suite, "error", message="not built").text = why
+    return ET.tostring(suites, encoding="unicode") + "\n"
+
+
+LIBRARY_KINDS = {"lib", "rlib", "dylib", "cdylib", "staticlib", "proc-macro"}
+
+
+def why_unbuilt(messages: list, program: Program) -> str:
+    """Why `program` did not build, from the JSON messages of `cargo test --no-run` for it alone: the compiler's first
+    error in the program itself, else the first error of a crate it depends on, named."""
+    own, other = None, None
+    for m in messages:
+        if m.get("reason") != "compiler-message" or m.get("message", {}).get("level") != "error":
+            continue
+        text = m["message"].get("rendered") or m["message"].get("message", "")
+        target = m.get("target", {})
+        kinds = set(target.get("kind", []))
+        kind = "lib" if kinds & LIBRARY_KINDS else next(iter(kinds), "")
+        same_package = Path(m.get("manifest_path", "")).parent.resolve() == program.directory.resolve()
+        if same_package and kind == program.kind and (kind == "lib" or target.get("name") == program.name):
+            own = own or text
+        elif other is None:
+            other = f"not built: the {kind} {target.get('name')}, which it uses, did not compile:\n{text}"
+    return own or other or "not built: Cargo failed with no error of the compiler; the log says why"
+
+
+def outcomes(paths: list) -> dict:
+    """What became of each test in the JUnit files at `paths`: by its name, (the program, the outcome) of each test of
+    that name."""
+    found = {}
+    for path in paths:
+        for suite in ET.parse(path).getroot().iter("testsuite"):
+            for case in suite.iter("testcase"):
+                failure = case.find("failure")
+                if failure is not None and failure.get("type") == "test timeout":
+                    outcome = "stopped"
+                elif failure is not None or case.find("error") is not None:
+                    outcome = "failed"
+                elif case.find("skipped") is not None:
+                    outcome = "skipped"
+                else:
+                    outcome = "passed"
+                found.setdefault(case.get("name"), []).append((suite.get("name"), outcome))
+    return found
+
+
+# ---- Running ---------------------------------------------------------------------------------------------------------
+
+
+def children_seconds() -> float:
+    usage = resource.getrusage(resource.RUSAGE_CHILDREN)
+    return usage.ru_utime + usage.ru_stime
+
+
+def own_seconds() -> float:
+    usage = resource.getrusage(resource.RUSAGE_SELF)
+    return usage.ru_utime + usage.ru_stime
+
+
+class Session:
+    """Cargo and nextest as the tool runs them: in the workspace's root, through the wrappers, with incremental
+    compilation on. `queries` is the processor time of what the tool asked itself (rustc, for the host)."""
+
+    def __init__(self, root: Path, environ: dict, logs: Path):
+        self.root = root
+        configs = config_files(root, environ)
+        self.target = target_directory(root, environ, configs)
+        own = self.target / OWN_DIR
+        path = environ.get("PATH", "")
+        cargo = shutil.which("cargo", path=path)
+        if not cargo:
+            raise Failure("cargo is not on the PATH")
+        self.nextest_program = shutil.which("cargo-nextest", path=path)
+        self.log = logs / "wrappers.log"
+        self.env = dict(environ)
+        self.env.update(
+            {
+                "CARGO_INCREMENTAL": "1",
+                "RUSTC_WRAPPER": str(write_wrapper(own / "rustc", "rustc")),
+                INNER_VAR: environ.get("RUSTC_WRAPPER", ""),
+                CARGO_VAR: cargo,
+                LOG_VAR: str(self.log),
+            }
+        )
+        self.env.pop("CARGO", None)
+        self.cargo = str(write_wrapper(own / "cargo", "cargo"))
+        # Cargo gives rustc the linker it is configured with, and compiles every crate again when that changes, but
+        # not when the compiler wrapper or the PATH changes. So the linker is wrapped by a program of its name put
+        # first on the PATH, where rustc looks for a linker named without a directory.
+        before = children_seconds()
+        linker = configured_linker(host_triple(root, environ), environ, configs)
+        self.queries = children_seconds() - before
+        real = shutil.which(linker, path=path) if "/" not in linker else None
+        if real:
+            write_wrapper(own / "linker" / linker, "linker")
+            self.env["PATH"] = str(own / "linker") + os.pathsep + path
+            self.env[LINKER_VAR] = real
+        else:
+            print(f"The linker {linker} is named by its path, so its links are counted with compiling.", flush=True)
+
+    def cargo_run(self, arguments: list, capture=False):
+        """Runs Cargo with `arguments`, and returns its exit code and, where `capture`, its standard output."""
+        print("$ cargo " + " ".join(arguments), flush=True)
+        done = subprocess.run(
+            [self.cargo, *arguments], cwd=self.root, env=self.env, stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE if capture else None, text=True,
+        )
+        return done.returncode, done.stdout
+
+    def nextest(self, arguments: list) -> int:
+        """Runs `cargo nextest run` with `arguments`, giving nextest the Cargo wrapper as Cargo."""
+        if not self.nextest_program:
+            raise Failure("cargo-nextest is not on the PATH")
+        command = [self.nextest_program, "nextest", "run", "--locked", *arguments]
+        print("$ cargo " + " ".join(command[1:]), flush=True)
+        env = dict(self.env, CARGO=self.cargo)
+        return subprocess.run(command, cwd=self.root, env=env, stdin=subprocess.DEVNULL).returncode
+
+    def records(self) -> list:
+        if not self.log.exists():
+            return []
+        return [ast.literal_eval(line) for line in self.log.read_text(encoding="utf-8").splitlines() if line]
+
+
+class Answer:
+    """The runs of one request and what they wrote: the JUnit files, the programs not built, and whether any test
+    failed or any program was not built."""
+
+    def __init__(self, session: Session, options, results: Path, junit: Path, common: list):
+        self.session, self.options, self.results, self.junit, self.common = session, options, results, junit, common
+        self.written, self.unbuilt, self.bad = [], [], False
+
+    def run(self, packages: list, targets: list, chosen: dict) -> int:
+        """One run of nextest; its JUnit file is moved to the results."""
+        self.junit.unlink(missing_ok=True)
+        selection = [a for p in packages for a in ("-p", p)] + targets
+        code = self.session.nextest(self.common + selection + ["-E", filterset(chosen)])
+        if self.junit.is_file():
+            path = self.results / f"rust-{len(self.written) + 1}.xml"
+            shutil.move(self.junit, path)
+            self.written.append(path)
+        if code not in (0, 100, 101):
+            why = f"not run: nextest ended with {code}; the log says why"
+            self.unbuilt += [(p.binary_id(), why) for p in chosen]
+        self.bad |= code != 0
+        return code
+
+    def run_all(self, wanted: dict):
+        for packages, targets, chosen in plan_runs(wanted):
+            if self.run(packages, targets, chosen) == 101:
+                self.after_failed_build(chosen)
+
+    def after_failed_build(self, chosen: dict):
+        """A run's build failed, and nextest ran none of its tests: each program is built alone, to learn which
+        compile, and the tests of those that do are run."""
+        built = {}
+        for program, names in chosen.items():
+            arguments = ["test", "--no-run", "--locked", "--message-format", "json"]
+            if self.options.cargo_profile:
+                arguments += ["--profile", self.options.cargo_profile]
+            status, out = self.session.cargo_run(arguments + ["-p", program.package, *program.selector()], capture=True)
+            if status == 0:
+                built[program] = names
+                continue
+            messages = []
+            for line in out.splitlines():
+                try:
+                    messages.append(json.loads(line))
+                except ValueError:
+                    pass
+            self.unbuilt.append((program.binary_id(), why_unbuilt(messages, program)))
+        print("Not built: " + ", ".join(b for b, _ in self.unbuilt), flush=True)
+        for packages, targets, again in plan_runs(built):
+            self.run(packages, targets, again)
+
+    def write(self):
+        if self.unbuilt:
+            path = self.results / "rust-unbuilt.xml"
+            path.write_text(unbuilt_xml(self.unbuilt), encoding="utf-8")
+            self.written.append(path)
+        if not self.written:
+            (self.results / "rust.xml").write_text("<testsuites/>\n", encoding="utf-8")
+
+
+def answer(options, root: Path, names: list, results: Path, logs: Path) -> int:
+    reader = Reader()
+    request = Request(names, workspace_programs(root), reader)
+    for name in request.not_rust:
+        print(f"Not a Rust test's name, so not looked for: {name}")
+    for name in request.unheld:
+        print(f"No test program of the workspace holds a test of this name: {name}")
+    for name, holders in request.held.items():
+        also = " (two or more programs hold it, and it runs in each)" if len(holders) > 1 else ""
+        print(f"{name}: in {', '.join(p.binary_id() for p in holders)}{also}")
+    finding = own_seconds()
+
+    results.mkdir(parents=True, exist_ok=True)
+    session = None
+    done = Answer(None, options, results, None, [])
+    if request.held:
+        session = Session(root, dict(os.environ), logs)
+        profile = options.profile or "default"
+        junit, tool_config = nextest_settings(root, profile, session.target, options.test_stop)
+        tool_file = logs / "nextest.toml"
+        tool_file.write_text(tool_config, encoding="utf-8")
+        common = ["--no-fail-fast", "--no-tests=pass", "--tool-config-file", f"fast-rust-tests:{tool_file}"]
+        if options.cargo_profile:
+            common += ["--cargo-profile", options.cargo_profile]
+        if options.profile:
+            common += ["--profile", options.profile]
+        done = Answer(session, options, results, junit, common)
+        done.run_all(request.wanted())
+    done.write()
+
+    found = outcomes([p for p in done.written if p.name.startswith("rust-") and p.name != "rust-unbuilt.xml"])
+    unbuilt = dict(done.unbuilt)
+    print("\nWhat became of each name:")
+    for name in names:
+        if name in request.not_rust:
+            said = "not a Rust test's name"
+        elif name in request.unheld:
+            said = "no test program holds it"
+        elif name in found:
+            said = ", ".join(f"{outcome} in {program}" for program, outcome in found[name])
+        else:
+            missing = [p.binary_id() for p in request.held[name] if p.binary_id() in unbuilt]
+            said = f"not built ({', '.join(missing)})" if missing else "not run"
+        print(f"  {name}: {said}")
+    print()
+    records = session.records() if session else []
+    queries = session.queries if session else 0.0
+    print(time_table(account(records, own_seconds(), children_seconds(), finding, queries), root))
+    return 1 if done.bad else 0
+
+
+def list_tests(root: Path) -> int:
+    reader = Reader()
+    for program in workspace_programs(root):
+        for name in reader.every_test(program):
+            print(f"{program.binary_id()} {name}")
+    return 0
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(
+        description=__doc__.split("\n\n")[0], formatter_class=argparse.RawTextHelpFormatter
+    )
+    parser.add_argument("names", nargs="*", help="the names of the tests")
+    parser.add_argument("--tests", help="a file of names, one a line; - for the standard input")
+    parser.add_argument("--results", help="the directory the JUnit files are written to")
+    parser.add_argument("--test-stop", type=int, help="the seconds after which a test is stopped")
+    parser.add_argument("--cargo-profile", help="the Cargo profile the tests are built with")
+    parser.add_argument("--profile", help="nextest's profile")
+    parser.add_argument("--root", help="the workspace's root")
+    parser.add_argument("--list", action="store_true", help="print every test the sources hold")
+    options = parser.parse_args(argv)
+    try:
+        root = Path(options.root).resolve() if options.root else workspace_root(Path.cwd())
+        if options.list:
+            return list_tests(root)
+        with tempfile.TemporaryDirectory(prefix="fast-rust-tests-") as logs:
+            if options.test_stop is not None and options.test_stop < 1:
+                raise Failure(f"--test-stop is not a whole number of seconds above 0: {options.test_stop}")
+            if not options.results:
+                raise Failure("--results names no directory to write the results to")
+            results = Path(options.results)
+            if results.is_dir() and any(results.iterdir()):
+                raise Failure(f"{results} is not empty, and results left there would be read as this request's")
+            lines = list(options.names)
+            if options.tests == "-":
+                lines += sys.stdin.read().splitlines()
+            elif options.tests:
+                try:
+                    lines += Path(options.tests).read_text(encoding="utf-8").splitlines()
+                except (OSError, UnicodeDecodeError) as why:
+                    raise Failure(f"the names cannot be read from {options.tests}: {why}")
+            return answer(options, root, read_names(lines), results, Path(logs))
+    except Failure as why:
+        print(f"fast_rust_tests.py: {why}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
