@@ -1,5 +1,5 @@
 //! Reading a directory for a build script, and the Rust text that builds its files into a program. Shared by the build
-//! script of `web`, which embeds the page, and that of `wf-agents`, which embeds the flows, through `#[path]`: a
+//! script of `page`, which embeds the page, and that of `wf-agents`, which embeds the flows, through `#[path]`: a
 //! third package for it would change the lock file, which every CI run holds fixed (`--locked`).
 
 use std::path::{Path, PathBuf};

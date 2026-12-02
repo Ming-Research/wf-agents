@@ -1,0 +1,21 @@
+[package]
+name = "page"
+description = "The owner's page as the wf-agents program carries it: every file of the page's build, built in"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+# The crate's code is the page's files alone. Its tests, and those of its build script's code, are in `tests/all/`.
+[lib]
+test = false
+doctest = false
+
+[dev-dependencies]
+tempfile.workspace = true
+test_support = { path = "../test_support" }
+third-party = { path = "../third-party" }
+
+[lints]
+workspace = true

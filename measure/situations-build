@@ -7,8 +7,8 @@ set -euo pipefail
 # The runner's own path holds no cargo or node; the project's machine keeps them with rustup and in /opt/node, as the
 # project's workflows put them on the path.
 export PATH="$HOME/.cargo/bin:/opt/node/bin:$PATH"
-# The page is built into the command (crates/web/build.rs), and a checkout of the measure workflow has none built: build
-# it as the project's workflows do, once for the checkout, so that the build after it finds it.
+# The page is built into the command (crates/page/build.rs), and a checkout of the measure workflow has none built:
+# build it as the project's workflows do, once for the checkout, so that the build after it finds it.
 if [ ! -f client/dist/index.html ]; then
   (cd client && npm ci --no-audit --no-fund && npm run build)
 fi

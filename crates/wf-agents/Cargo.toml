@@ -21,6 +21,8 @@ flow = { path = "../flow" }
 http-body-util.workspace = true
 hyper = { workspace = true, features = ["client", "http1"] }
 hyper-util = { workspace = true, features = ["tokio"] }
+# The owner's page, which the program carries and gives to the crate that serves it.
+page = { path = "../page" }
 program = { path = "../program" }
 serde.workspace = true
 serde_json.workspace = true

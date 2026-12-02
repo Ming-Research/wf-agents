@@ -46,7 +46,7 @@ jobs:
           node-version: 24
           cache: npm
           cache-dependency-path: client/package-lock.json
-      # The page is built into the program (crates/web/build.rs), so it is built before the program is.
+      # The page is built into the program (crates/page/build.rs), so it is built before the program is.
       - name: Build the page
         working-directory: client
         run: |

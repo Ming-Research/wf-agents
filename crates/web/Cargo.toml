@@ -1,6 +1,6 @@
 [package]
 name = "web"
-description = "The owner's pages as wf-agents serves them: a JSON interface under /api/v1 and the page built into the binary"
+description = "The owner's pages as wf-agents serves them: a JSON interface under /api/v1 and the page the program gives"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

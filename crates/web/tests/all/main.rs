@@ -6,4 +6,3 @@
 extern crate test_support;
 
 mod routes;
-mod shared_target;

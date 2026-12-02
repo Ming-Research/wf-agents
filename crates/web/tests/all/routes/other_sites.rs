@@ -11,13 +11,14 @@ use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
-use crate::routes::{Shared, get_json, running, serve, tiny};
+use crate::routes::{PAGE, Shared, get_json, running, serve, tiny};
 
-/// Serves this router on a port of its own on the loopback address, as the engine serves it, and gives the port.
+/// Serves this router and a page on a port of its own on the loopback address, as the engine serves them, and gives
+/// the port.
 async fn served(router: Router) -> u16 {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let port = listener.local_addr().unwrap().port();
-    tokio::spawn(web::serve(listener, router));
+    tokio::spawn(web::serve(listener, router, PAGE));
     port
 }
 
