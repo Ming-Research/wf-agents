@@ -42,7 +42,11 @@ def paragraphs(root: Path, name: str):
     path = root / "docs" / f"{name}.md"
     if not path.is_file():
         return None
-    text = path.read_text(encoding="utf-8")
+    return paragraph_numbers(path.read_text(encoding="utf-8"))
+
+
+def paragraph_numbers(text: str):
+    """The numbers of the paragraphs of a document's text."""
     return {int(m.group(1)) for m in re.finditer(r"^(\d+)\. ", text, re.MULTILINE)}
 
 
@@ -127,9 +131,12 @@ def cited(text):
             yield offset, name, int(number)
 
 
-def faults(root: Path):
+def faults(root: Path, paths=None):
+    """The faults of every file under `root`, or only of `paths`, each a path from `root`. The paragraphs cited are
+    read from the documents under `root` either way."""
     known = {}
-    for path in sorted(root.rglob("*")):
+    chosen = sorted(root.rglob("*")) if paths is None else [root / p for p in sorted(paths)]
+    for path in chosen:
         relative = path.relative_to(root)
         if SKIPPED_DIRS & set(relative.parts) or not path.is_file():
             continue
