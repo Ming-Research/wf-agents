@@ -140,10 +140,11 @@ delete_branch = true
 # The paths that govern the project's agents and the store's tables, which the owner changes: where a work's change
 # against main touches one, the work says why each such change is needed (`flow/agents/return/fields/protected_changes.toml`)
 # or takes it back, and the engine asks the owner whether the change stays (`flow/agents/asks.toml`). A path ending in `/`
-# is a directory and everything in it. The declaration is listed, since it names commands the engine runs. The schema
-# defines the store's tables, so a change to a table is the owner's to see before it merges.
+# is a directory and everything in it. The declaration is listed, since it names commands the engine runs. The script
+# the workflows run on the owner's machine is listed with them: it makes and removes the directories the checks build
+# in. The schema defines the store's tables, so a change to a table is the owner's to see before it merges.
 [protected]
-paths = ["AGENTS.md", "design/constitution.md", "design/principles/", "flow/", ".github/workflows/", "wf-agents.toml", "db/schema.sql"]
+paths = ["AGENTS.md", "design/constitution.md", "design/principles/", "flow/", ".github/workflows/", ".github/work-build.sh", "wf-agents.toml", "db/schema.sql"]
 
 # What a work says of a change under one of those paths, besides why it is needed: each path it names is one of them,
 # and the agents that may change the work are told its words where they are told the paths

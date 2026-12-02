@@ -140,8 +140,9 @@ fn a_lines_system_prompt_holds_its_parts_in_their_order_with_the_settings_they_n
     );
     assert!(
         engineer.contains(
-            "`.github/workflows/`, `wf-agents.toml` and `db/schema.sql`: change what is there only where the work needs \
-             it. Of a change to `AGENTS.md`, say also which of its words an agent is sent and in which cells, "
+            "`.github/workflows/`, `.github/work-build.sh`, `wf-agents.toml` and `db/schema.sql`: change what is there \
+             only where the work needs it. Of a change to `AGENTS.md`, say also which of its words an agent is sent and \
+             in which cells, "
         ),
         "{engineer}"
     );
