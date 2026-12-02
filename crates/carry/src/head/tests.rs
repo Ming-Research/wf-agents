@@ -30,9 +30,17 @@ async fn built() -> (Repo, Place, String) {
     (repo, started.place, built)
 }
 
+/// The content of the work's new version of its head after `last`, the branch's head read first as the read of the
+/// branch reads it.
+async fn read_branch(place: &Place, last: Option<&str>) -> Result<Option<String>, String> {
+    let head = run(&place.dir, &["rev-parse", &place.reference()]);
+    read(&place.dir, head, MAIN, last).await
+}
+
 /// The work's head as the branch now has it.
 async fn work_head(place: &Place) -> String {
-    at(place, MAIN).await.expect("the head is read").0
+    let head = run(&place.dir, &["rev-parse", &place.reference()]);
+    at(&place.dir, head, MAIN).await.expect("the head is read").0
 }
 
 /// The worktree's head, and its subject and author's address.
@@ -68,11 +76,11 @@ async fn a_branch_with_no_commit_of_its_own_makes_no_version_until_the_work_comm
         .await
         .unwrap();
     let place = started.place;
-    assert_eq!(read(&place, MAIN, None).await.unwrap(), None);
+    assert_eq!(read_branch(&place, None).await.unwrap(), None);
     let built = commit(&place.dir, "farewell.txt", "Bye.\n");
-    assert_eq!(read(&place, MAIN, None).await.unwrap(), Some(built.clone()));
+    assert_eq!(read_branch(&place, None).await.unwrap(), Some(built.clone()));
     assert_eq!(
-        read(&place, MAIN, Some(&built)).await.unwrap(),
+        read_branch(&place, Some(&built)).await.unwrap(),
         None,
         "nothing moved since"
     );
@@ -88,7 +96,7 @@ async fn the_engines_merge_of_main_is_no_move_of_the_head() {
         let caught = catch_up::take_in(&repo.project, &place, MAIN, RunId(round), WHOSE).await;
         assert!(matches!(caught.outcome, Outcome::TookIn { .. }), "{caught:?}");
         assert_eq!(work_head(&place).await, built);
-        assert_eq!(read(&place, MAIN, Some(&built)).await.unwrap(), None);
+        assert_eq!(read_branch(&place, Some(&built)).await.unwrap(), None);
     }
 }
 
@@ -141,7 +149,7 @@ async fn an_amended_merge_of_the_engines_is_a_move_of_the_head() {
         "the address and the words are kept"
     );
     assert_eq!(work_head(&place).await, amended);
-    assert_eq!(read(&place, MAIN, Some(&built)).await.unwrap(), Some(amended));
+    assert_eq!(read_branch(&place, Some(&built)).await.unwrap(), Some(amended));
 }
 
 // An agent's clean merge of main, by its own address and words, brings only main's code all the same.
