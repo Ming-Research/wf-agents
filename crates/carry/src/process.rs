@@ -492,32 +492,7 @@ async fn stop_noted(groups: &BTreeMap<u32, String>, stop_wait: Duration) -> Resu
             }
         }
     }
-    for group in &ours {
-        signal(*group, "TERM").await;
-    }
-    let gone = async {
-        loop {
-            let mut any = false;
-            for group in &ours {
-                any |= alive(*group).await?;
-            }
-            if !any {
-                return Ok::<(), String>(());
-            }
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-    };
-    let timed = tokio::time::timeout(stop_wait, gone).await;
-    if !matches!(timed, Ok(Ok(()))) {
-        for group in &ours {
-            signal(*group, "KILL").await;
-        }
-    }
-    let unseen = match timed {
-        Ok(Err(why)) => Some(why),
-        // default: `Ok(Ok(()))` is every group gone, and the `Err` the time running out, which the KILL above is for.
-        _ => None,
-    };
+    let unseen = stopped(&ours, stop_wait).await.err();
     match untold.or(unseen) {
         Some(why) => Err(why),
         None => Ok(left),
@@ -620,22 +595,7 @@ pub(crate) async fn stop_left(file: &Path, dir: &Path) -> Result<(), String> {
     }
     let descendants = stop_noted(&noted, STOP_WAIT).await;
     if ours(group, &written, dir).await? {
-        signal(group, "TERM").await;
-        let gone = async {
-            while alive(group).await? {
-                tokio::time::sleep(Duration::from_millis(100)).await;
-            }
-            Ok::<(), String>(())
-        };
-        match tokio::time::timeout(STOP_WAIT, gone).await {
-            Ok(Ok(())) => {}
-            Ok(Err(why)) => {
-                signal(group, "KILL").await;
-                return Err(why);
-            }
-            // default: the `Err` is the time running out, which is the case the KILL is for.
-            Err(_) => signal(group, "KILL").await,
-        }
+        stopped(&[group], STOP_WAIT).await?;
     }
     descendants?;
     // default: the group is stopped, so its file is taken away, and one that is not there is what is wanted.
@@ -660,23 +620,67 @@ async fn stop_what_is_left(group: u32, stop_wait: Duration) -> Result<usize, Str
     if counted.is_err() && !alive(group).await? {
         return counted;
     }
-    signal(group, "TERM").await;
-    let gone = async {
-        while alive(group).await? {
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-        Ok::<(), String>(())
-    };
-    match tokio::time::timeout(stop_wait, gone).await {
-        Ok(Ok(())) => {}
-        Ok(Err(why)) => {
-            signal(group, "KILL").await;
-            return Err(why);
-        }
-        // default: the `Err` is the time running out, which is the case the KILL is for.
-        Err(_) => signal(group, "KILL").await,
-    }
+    stopped(&[group], stop_wait).await?;
     counted
+}
+
+/// How long after TERM a stopped group is first looked at: most groups end within a few milliseconds of it.
+const FIRST_LOOK: Duration = Duration::from_millis(1);
+
+/// The longest time between two looks at a stopped group: each look comes twice as long after the one before it, from
+/// [`FIRST_LOOK`], up to this, so that a group that ends at once is seen within a few milliseconds, and one that takes
+/// long is looked at no more often than this.
+const LOOKS_APART: Duration = Duration::from_millis(100);
+
+/// Stops the groups: TERM, then KILL to each where any of them is left once `stop_wait` has passed, or where whether any
+/// is left cannot be told, which is then why. None given stops nothing.
+async fn stopped(groups: &[u32], stop_wait: Duration) -> Result<(), String> {
+    if groups.is_empty() {
+        return Ok(());
+    }
+    for group in groups {
+        signal(*group, "TERM").await;
+    }
+    let gone = gone_within(stop_wait, move || async move {
+        let mut any = false;
+        for group in groups {
+            any |= alive(*group).await?;
+        }
+        Ok(any)
+    })
+    .await;
+    if gone != Ok(true) {
+        for group in groups {
+            signal(*group, "KILL").await;
+        }
+    }
+    gone.map(|_| ())
+}
+
+/// Whether what `left` looks at is gone within `stop_wait`: it is looked at [`FIRST_LOOK`] from now, and then each time
+/// twice as long after the look before, but never more than [`LOOKS_APART`] after it. False where the wait passed with
+/// it left; why where a look failed.
+async fn gone_within<F, Looked>(stop_wait: Duration, mut left: F) -> Result<bool, String>
+where
+    F: FnMut() -> Looked,
+    Looked: std::future::Future<Output = Result<bool, String>>,
+{
+    let looking = async {
+        let mut apart = FIRST_LOOK;
+        loop {
+            tokio::time::sleep(apart).await;
+            if !left().await? {
+                return Ok::<(), String>(());
+            }
+            apart = (apart * 2).min(LOOKS_APART);
+        }
+    };
+    match tokio::time::timeout(stop_wait, looking).await {
+        Ok(Ok(())) => Ok(true),
+        Ok(Err(why)) => Err(why),
+        // default: the `Err` is the time running out with what is looked at left, which the caller kills.
+        Err(_) => Ok(false),
+    }
 }
 
 /// Whether the group is the one a round of ours started: see [`stop_left`]; or why the system cannot tell.
@@ -1526,6 +1530,46 @@ mod tests {
             took >= QUICK.stop_wait,
             "the end was given {took:?} after the program began, before the KILL was due"
         );
+    }
+
+    // A group told TERM is looked at soon and then ever less often: first a millisecond after TERM, each look twice as long
+    // after the one before up to a tenth of a second, and never further apart, until the stop's wait has passed, which
+    // is as long as ever. On the runtime's stopped clock, which moves on at once to each look. Fails where the looks
+    // begin at a tenth of a second or keep to one interval, or where the wait in all is longer or shorter.
+    #[tokio::test(start_paused = true)]
+    async fn a_stopped_group_is_looked_at_ever_less_often_up_to_a_tenth_of_a_second_until_the_stop_s_wait_has_passed() {
+        let ms = Duration::from_millis;
+        let began = tokio::time::Instant::now();
+        let mut looks = Vec::new();
+        let gone = super::gone_within(STOP_WAIT, || {
+            looks.push(began.elapsed());
+            async { Ok(true) }
+        })
+        .await;
+        assert_eq!(gone, Ok(false), "a group left all the while is not gone");
+        assert_eq!(began.elapsed(), STOP_WAIT, "the stop's wait in all");
+        let mut wanted = vec![ms(1), ms(3), ms(7), ms(15), ms(31), ms(63), ms(127)];
+        while let Some(next) = wanted
+            .last()
+            .map(|last| *last + ms(100))
+            .filter(|next| *next <= STOP_WAIT)
+        {
+            wanted.push(next);
+        }
+        assert_eq!(looks, wanted);
+        // A group gone at the third look is seen gone then, and not waited for.
+        let began = tokio::time::Instant::now();
+        let mut count = 0;
+        let gone = super::gone_within(STOP_WAIT, || {
+            count += 1;
+            let left = count < 3;
+            async move { Ok(left) }
+        })
+        .await;
+        assert_eq!((gone, began.elapsed()), (Ok(true), ms(7)));
+        // A look that fails is why, at once.
+        let gone = super::gone_within(STOP_WAIT, || async { Err("no look".to_string()) }).await;
+        assert_eq!(gone, Err("no look".to_string()));
     }
 
     /// Whether the process runs: it is there, and not a zombie waiting to be reaped.
