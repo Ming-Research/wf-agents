@@ -49,6 +49,17 @@ pub(crate) fn commit(dir: &Path, file: &str, text: &str) -> String {
     run(dir, &["rev-parse", "HEAD"])
 }
 
+/// Waits until the file is there, as a command a test runs says it has begun by making it; for ten seconds at most.
+pub(crate) async fn appears(file: &Path) {
+    for _ in 0..1000 {
+        if file.exists() {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    panic!("{} did not appear", file.display());
+}
+
 /// The installation's tag the tests' places are named with.
 pub(crate) const TAG: &str = "0a1b2c3d";
 
@@ -66,9 +77,16 @@ impl Repo {
         std::fs::create_dir_all(&repo).unwrap();
         std::fs::create_dir_all(&data).unwrap();
         run(&repo, &["init", "-q", "-b", "main"]);
-        run(&repo, &["config", "user.name", "Tester"]);
-        run(&repo, &["config", "user.email", "tester@example.com"]);
-        run(&repo, &["config", "commit.gpgsign", "false"]);
+        // The identity of the tests' commits, and no signing, written as `git config` writes the three keys: one
+        // write in place of a program for each key.
+        let mut config = (std::fs::OpenOptions::new().append(true))
+            .open(repo.join(".git/config"))
+            .expect("the repository's config opens");
+        std::io::Write::write_all(
+            &mut config,
+            b"[user]\n\tname = Tester\n\temail = tester@example.com\n[commit]\n\tgpgsign = false\n",
+        )
+        .expect("the repository's config is written");
         commit(&repo, "greeting.txt", "Hello.\n");
         Repo {
             _dir: dir,

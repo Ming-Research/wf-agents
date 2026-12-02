@@ -1080,7 +1080,10 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn withdrawn_tests_are_stopped_where_they_run() {
-        let repo = Repo::new("sleep 30");
+        let mut repo = Repo::new("true");
+        // The tests are withdrawn once their command runs, which the command says by a file.
+        let runs = repo.data.join("runs");
+        repo.check = format!("touch '{}'; exec sleep 30", runs.display());
         git::start(&repo.project, &repo.place(WORK), "main", "main")
             .await
             .unwrap();
@@ -1088,7 +1091,7 @@ pub(crate) mod tests {
         let mut stop = held.hold(1, ()).expect("held");
         let began = Instant::now();
         let withdrawing = async {
-            tokio::time::sleep(Duration::from_millis(200)).await;
+            crate::git::tests::appears(&runs).await;
             assert!(held.stop(1, ()).is_none(), "what runs it is told to stop");
         };
         let host = local(&repo);
