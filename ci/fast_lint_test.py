@@ -38,7 +38,10 @@ WORKSPACE = {
     "crates/bin/src/main.rs": "fn main() {}\n",
     "docs/notes.md": "# Notes\n\n1. One.\n\n2. Two.\n",
     "client/src/a.tsx": "export const a = 1;\n",
+    "client/src/a.test.ts": "import { a } from './a';\n",
+    "client/build/make.ts": "export const made = 1;\n",
     "client/index.html": "<html></html>\n",
+    "client/tsconfig.tests.json": '{"include": ["src/**/*.test.ts", "build", "vite.config.ts"]}\n',
     "client/node_modules/eslint/bin/eslint.js": "",
     "client/node_modules/typescript/bin/tsc": "",
     ".gitignore": "target\nclient/node_modules\nclient/dist\n",
@@ -108,6 +111,20 @@ def tools(root: Path, failing=()):
         os.environ["PATH"] = before
         if log.exists():
             runs += [json.loads(line) for line in log.read_text().splitlines()]
+
+
+def commit(root: Path, message: str) -> str:
+    git(root, "add", "-A")
+    git(root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", message)
+    return git(root, "rev-parse", "HEAD").strip()
+
+
+def clippy_crates(runs) -> list:
+    """The crates the made-up cargo was given to lint, from its log; `workspace` where it was given the whole."""
+    for run in runs:
+        if run[0] == "cargo" and "clippy" in run:
+            return ["workspace"] if "--workspace" in run else [run[i + 1] for i, a in enumerate(run) if a == "-p"]
+    return []
 
 
 def lint(root: Path, base):
@@ -200,12 +217,61 @@ class Plans(unittest.TestCase):
             self.assertEqual(fl.plan_page_lint(None, root, cache).argv[-1], ".")
             self.assertTrue(fl.plan_page_lint(["crates/low/src/lib.rs"], root, cache).skipped)
 
-    def test_the_page_types_are_checked_whole_where_any_file_of_the_page_changed(self):
+    def test_the_page_types_build_the_sources_project_or_the_tests_project_by_the_files_that_changed(self):
         with checkout() as (root, _), tools(root):
             cache = root / "target/fast-lint"
-            step = fl.plan_page_types(["client/index.html"], root, cache)
-            self.assertEqual(step.argv[2:4], ["--noEmit", "--incremental"])
-            self.assertTrue(fl.plan_page_types(["docs/notes.md"], root, cache).skipped)
+
+            def built(change):
+                step = fl.plan_page_types(change, root, cache)
+                return None if step.skipped else Path(step.argv[-1]).name
+
+            step = fl.plan_page_types(["client/src/a.tsx"], root, cache)
+            self.assertEqual(step.argv[2:], ["-b", str(cache / fl.SOURCES_PROJECT)])
+            self.assertEqual(step.reads, ["client/src/a.tsx"])
+            self.assertEqual(built(["client/index.html", "docs/notes.md"]), fl.SOURCES_PROJECT)
+            self.assertEqual(built(["client/src/a.test.ts"]), fl.TESTS_PROJECT)
+            self.assertEqual(built(["client/build/make.ts", "client/src/a.tsx"]), fl.TESTS_PROJECT)
+            self.assertEqual(built(["client/vite.config.ts"]), fl.TESTS_PROJECT)
+            for whole in ("client/package-lock.json", "client/tsconfig.json", "client/tsconfig.sources.json"):
+                self.assertEqual(built([whole]), fl.TESTS_PROJECT)
+            self.assertEqual((built(None), built(["docs/notes.md"])), (fl.TESTS_PROJECT, None))
+            (root / "client" / fl.TESTS_PROJECT).unlink()
+            with self.assertRaises(fl.Failure):
+                fl.plan_page_types(["client/src/a.tsx"], root, cache)
+
+    def test_the_lints_projects_extend_the_repositorys_and_send_what_tsc_keeps_into_the_lints_directory(self):
+        with checkout() as (root, _):
+            cache = root / "target/fast-lint"
+            made = fl.page_projects(root, cache)
+            sources = json.loads(made[fl.SOURCES_PROJECT].read_text(encoding="utf-8"))
+            tests = json.loads(made[fl.TESTS_PROJECT].read_text(encoding="utf-8"))
+            for name, config in ((fl.SOURCES_PROJECT, sources), (fl.TESTS_PROJECT, tests)):
+                options = dict(config["compilerOptions"])
+                self.assertEqual((cache / config["extends"]).resolve(), (root / "client" / name).resolve())
+                roots = [(cache / r).resolve() for r in options.pop("typeRoots")]
+                self.assertEqual(roots, [(root / "client/node_modules" / r).resolve() for r in ("@types", ".")])
+                for path in options.values():
+                    self.assertTrue((cache / path).resolve().is_relative_to(cache.resolve()), path)
+            self.assertEqual(set(sources["compilerOptions"]), {"typeRoots", "outDir", "tsBuildInfoFile"})
+            self.assertEqual(set(tests["compilerOptions"]), {"typeRoots", "tsBuildInfoFile"})
+            self.assertEqual(tests["references"], [{"path": f"./{fl.SOURCES_PROJECT}"}])
+            records = sources["compilerOptions"]["tsBuildInfoFile"], tests["compilerOptions"]["tsBuildInfoFile"]
+            self.assertNotEqual(*records)
+            # Written again only where its text changed: tsc builds again a project whose configuration is newer.
+            os.utime(made[fl.TESTS_PROJECT], (1, 1))
+            fl.page_projects(root, cache)
+            self.assertEqual(made[fl.TESTS_PROJECT].stat().st_mtime, 1)
+
+    def test_an_entry_of_include_names_what_tsc_reads_for_it(self):
+        def names(entry, path):
+            return bool(fl.include_pattern(entry).match(path))
+
+        self.assertTrue(names("src/**/*.test.ts", "src/a.test.ts") and names("src/**/*.test.ts", "src/x/y/a.test.ts"))
+        self.assertFalse(names("src/**/*.test.ts", "src/a.ts") or names("src/**/*.test.ts", "srcs/a.test.ts"))
+        self.assertTrue(names("build", "build/x/stamp.ts") and names("src/guard", "src/guard/rule.ts"))
+        self.assertFalse(names("build", "build.ts") or names("build", "builder/x.ts"))
+        self.assertTrue(names("vite.config.ts", "vite.config.ts"))
+        self.assertFalse(names("vite.config.ts", "vite.config.tsx") or names("src/a?.ts", "src/a/b.ts"))
 
     def test_a_missing_package_of_the_page_stops_the_tool(self):
         with checkout() as (root, _), tools(root):
@@ -279,7 +345,8 @@ class Running(unittest.TestCase):
         self.assertIn("Clippy: bin, low: passed", out)
         table = out.split("Where the time went, in single-thread seconds:\n")[1].splitlines()
         names = [line.rsplit(None, 1)[0].strip() for line in table]
-        self.assertEqual(names[1:-2], ["format", "citations", "page lint", "page types", "page build", "clippy"])
+        steps = ["format", "citations", "page lint", "page types", "page build", "clippy"]
+        self.assertEqual(names[1:-2], steps)
         seconds = [float(line.rsplit(None, 1)[1]) for line in table]
         self.assertAlmostEqual(sum(seconds[:-1]), seconds[-1], delta=0.01 * len(seconds))
 
@@ -325,10 +392,115 @@ class Running(unittest.TestCase):
         self.assertIn("--workspace", runs[-1])
 
 
+class ClippySincePassed(unittest.TestCase):
+    """Each request of a work in one directory: its commit, and the crates clippy is given."""
+
+    def request(self, root, base, failing=()):
+        with tools(root, failing=failing) as runs:
+            lint(root, base)
+        return clippy_crates(runs)
+
+    def test_a_crate_changed_since_its_lint_passed_is_linted_and_one_not_changed_since_is_not(self):
+        with checkout() as (root, base):
+            write(root, {"crates/low/src/lib.rs": "pub fn low() { }\n"})
+            commit(root, "low")
+            self.assertEqual(self.request(root, base), ["low"])
+            write(root, {"crates/bin/src/main.rs": "fn main() { }\n"})
+            commit(root, "bin")
+            self.assertEqual(self.request(root, base), ["bin"])
+            self.assertEqual(self.request(root, base), [])
+            write(root, {"crates/low/src/lib.rs": "pub fn low() {}\n"})
+            commit(root, "low again")
+            self.assertEqual(self.request(root, base), ["low"])
+            # A crate whose files differ from the commit the checkout stands at keeps the record it had: the commit's
+            # own files were not what passed.
+            write(root, {"crates/bin/src/main.rs": "fn main() {  }\n"})
+            commit(root, "bin, not linted")
+            write(root, {"crates/bin/src/main.rs": "fn main() {}\n"})
+            self.assertEqual(self.request(root, base), ["bin"])
+            git(root, "checkout", "-q", "--", "crates/bin/src/main.rs")
+            self.assertEqual(self.request(root, base), ["bin"])
+
+    def test_a_failed_lint_leaves_the_records_as_they_were_so_that_the_next_request_lints_the_crate_again(self):
+        with checkout() as (root, base):
+            write(root, {"crates/low/src/lib.rs": "pub fn low() { }\n"})
+            commit(root, "low")
+            self.assertEqual(self.request(root, base, failing=("cargo",)), ["low"])
+            self.assertEqual(self.request(root, base), ["low"])
+            write(root, {"crates/low/src/lib.rs": "pub fn low() {}\n", "crates/bin/src/main.rs": "fn main() { }\n"})
+            commit(root, "low and bin")
+            self.assertEqual(self.request(root, base, failing=("cargo",)), ["bin", "low"])
+            self.assertEqual(self.request(root, base), ["bin", "low"])
+
+    def test_a_record_whose_commit_is_no_longer_in_the_history_falls_back_to_the_base(self):
+        with checkout() as (root, base):
+            write(root, {"crates/low/src/lib.rs": "pub fn low() { }\n"})
+            commit(root, "low")
+            self.assertEqual(self.request(root, base), ["low"])
+            # The work moved: the same change, made again on the base, as a rebase makes it.
+            git(root, "reset", "-q", "--hard", base)
+            write(root, {"crates/low/src/lib.rs": "pub fn low() { }\n", "docs/notes.md": "# Notes\n\n1. One.\n"})
+            commit(root, "low, moved")
+            self.assertEqual(self.request(root, base), ["low"])
+
+    def test_a_record_of_another_base_is_not_read(self):
+        with checkout() as (root, base):
+            # Main moves on with a change of no crate, while the work changes `low` and lints it against the old main.
+            write(root, {"docs/notes.md": "# Notes\n\n1. One.\n\n2. Two.\n\n3. Three.\n"})
+            main = commit(root, "main")
+            git(root, "checkout", "-q", "--detach", base)
+            write(root, {"crates/low/src/lib.rs": "pub fn low() { }\n"})
+            commit(root, "low")
+            self.assertEqual(self.request(root, base), ["low"])
+            # Caught up with main: `low` is measured from the new base, whose lint it has not passed.
+            git(root, "-c", "user.name=t", "-c", "user.email=t@t", "merge", "-q", "--no-edit", main)
+            self.assertEqual(self.request(root, main), ["low"])
+            self.assertEqual(self.request(root, main), [])
+
+    def test_a_directory_with_no_record_lints_every_crate_changed_since_the_base(self):
+        with checkout() as (root, base):
+            write(root, {"crates/low/src/lib.rs": "pub fn low() { }\n", "crates/bin/src/main.rs": "fn main() { }\n"})
+            commit(root, "low and bin")
+            self.assertEqual(self.request(root, base), ["bin", "low"])
+            write(root, {"Cargo.lock": "# changed\n"})
+            commit(root, "lock")
+            self.assertEqual(self.request(root, base), ["workspace"])
+            self.assertEqual(self.request(root, base), [])
+
+
 class Scripts(unittest.TestCase):
     def test_the_page_steps_run_the_tools_with_the_options_of_the_pages_scripts(self):
         scripts = json.loads((HERE.parent / "client/package.json").read_text(encoding="utf-8"))["scripts"]
         self.assertEqual({k: scripts[k] for k in fl.SCRIPTS}, fl.SCRIPTS)
+
+    def test_every_file_the_pages_tsconfig_holds_is_in_one_of_its_two_type_check_projects_and_not_in_both(self):
+        client = HERE.parent / fl.PAGE
+
+        def project(name):
+            config = json.loads((client / name).read_text(encoding="utf-8"))
+            include = [fl.include_pattern(entry) for entry in config["include"]]
+            exclude = [fl.include_pattern(entry) for entry in config.get("exclude", [])]
+            return lambda p: any(i.match(p) for i in include) and not any(e.match(p) for e in exclude)
+
+        whole, sources, tests = project("tsconfig.json"), project(fl.SOURCES_PROJECT), project(fl.TESTS_PROJECT)
+        files = [p.relative_to(client).as_posix() for p in client.rglob("*.ts*") if "node_modules" not in p.parts]
+        files = [p for p in files if p.endswith((".ts", ".tsx")) and whole(p)]
+        self.assertGreater(len(files), 100)
+        self.assertEqual([p for p in files if sources(p) == tests(p)], [])
+        # The tests' project is told apart by its `include` alone, as the lint reads it.
+        self.assertEqual(json.loads((client / fl.TESTS_PROJECT).read_text(encoding="utf-8")).get("exclude"), None)
+
+    def test_the_pages_projects_refer_one_to_the_other_and_write_only_where_git_ignores_and_no_work_links(self):
+        client = HERE.parent / fl.PAGE
+        sources = json.loads((client / fl.SOURCES_PROJECT).read_text(encoding="utf-8"))["compilerOptions"]
+        tests = json.loads((client / fl.TESTS_PROJECT).read_text(encoding="utf-8"))
+        self.assertEqual(tests["references"], [{"path": f"./{fl.SOURCES_PROJECT}"}])
+        self.assertEqual((sources["composite"], sources["emitDeclarationOnly"], sources["noEmit"]), (True, True, False))
+        kept = (sources["outDir"] + "/a.d.ts", sources["tsBuildInfoFile"], tests["compilerOptions"]["tsBuildInfoFile"])
+        for path in kept:
+            self.assertNotIn("node_modules", Path(path).parts)
+            ignored = subprocess.run(["git", "-C", str(client), "check-ignore", "-q", "--no-index", path])
+            self.assertEqual(ignored.returncode, 0, f"{path} is not ignored by git")
 
 
 if __name__ == "__main__":
