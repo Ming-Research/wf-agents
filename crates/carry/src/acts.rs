@@ -2946,7 +2946,7 @@ mod tests {
     }
 
     // The checkout registers a worktree in the repository, as the acts' own worktrees are, so it is made holding the
-    // repository: nothing of it begins while another act holds the lock.
+    // repository: nothing of it begins while another act holds the lock, until the check waits for the lock.
     #[tokio::test]
     async fn the_local_check_makes_its_checkout_holding_the_repository() {
         let (repo, host, place, commit, [started, release, _]) = waiting_check().await;
@@ -2956,13 +2956,14 @@ mod tests {
         let (branched, mut stop) = (branch(&place), Stop::never());
         let verdict = host.verdict(&branched, &commit, &main, ROUND, &lock, &mut stop);
         let driver = async {
-            tokio::time::sleep(Duration::from_millis(300)).await;
-            assert!(
-                !git::checking(&place).exists(),
-                "the checkout was made while the repository was held"
-            );
-            assert!(!started.exists(), "the command ran while the repository was held");
-            drop(held);
+            crate::git::tests::held_until_waited_for(&lock, held, || {
+                assert!(
+                    !git::checking(&place).exists(),
+                    "the checkout was made while the repository was held"
+                );
+                assert!(!started.exists(), "the command ran while the repository was held");
+            })
+            .await;
             std::fs::write(release, "").unwrap();
         };
         let (verdict, ()) = tokio::join!(verdict, driver);
@@ -2988,7 +2989,7 @@ mod tests {
     }
 
     // The checkout is dropped from the repository's worktrees holding it too: it is not taken away while another act
-    // holds the repository.
+    // holds the repository, until the check waits for the lock.
     #[tokio::test]
     async fn the_local_check_takes_its_checkout_away_holding_the_repository() {
         let (repo, host, place, commit, [started, release, ended]) = waiting_check().await;
@@ -3001,12 +3002,13 @@ mod tests {
             let held = lock.lock().await;
             std::fs::write(release, "").unwrap();
             appears(&ended).await;
-            tokio::time::sleep(Duration::from_millis(300)).await;
-            assert!(
-                git::checking(&place).exists(),
-                "the checkout was taken away while the repository was held"
-            );
-            drop(held);
+            crate::git::tests::held_until_waited_for(&lock, held, || {
+                assert!(
+                    git::checking(&place).exists(),
+                    "the checkout was taken away while the repository was held"
+                );
+            })
+            .await;
         };
         let (verdict, ()) = tokio::join!(verdict, driver);
         assert_eq!(verdict.unwrap().expect("judged").failed, None);

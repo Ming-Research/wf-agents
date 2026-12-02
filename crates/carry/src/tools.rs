@@ -1413,8 +1413,8 @@ pub(crate) mod tests {
     // The tools and the acts of a project are made holding one lock of its repository, so that a call of `run_tests`
     // that makes a checkout there waits where an act holds it. The test holds the acts' lock, as an act does, and a
     // call of the local host, made by the same function that makes the installation's tools, says what it runs on and
-    // then waits: it is not answered, and makes no checkout, for a half second, and is answered once the lock is let
-    // go. Given a lock of its own, it would be answered in a few tens of milliseconds.
+    // then waits: it is not answered, and makes no checkout, until it waits for the lock, and is answered once the lock is
+    // let go. Given a lock of its own, it would be answered and never wait for this one.
     #[tokio::test]
     async fn a_call_of_the_local_host_waits_for_the_lock_the_acts_of_its_project_hold() {
         use std::time::Duration;
@@ -1456,16 +1456,22 @@ pub(crate) mod tests {
         })
         .await
         .expect("the call says what it runs on");
-        let early = tokio::time::timeout(Duration::from_millis(500), result_of(&mut came)).await;
-        assert!(
-            early.is_err(),
-            "the call was answered while the acts held the lock: {early:?}"
-        );
-        assert!(
-            !git::checking_of(&started.place, "call-2").exists(),
-            "the call made its checkout while the acts held the lock"
-        );
-        drop(held);
+        crate::git::tests::held_until_waited_for(&lock, held, || {
+            while let Ok(message) = came.try_recv() {
+                if let service::Message::Happened {
+                    event: engine::Event::Done { result, .. },
+                    ..
+                } = message
+                {
+                    panic!("the call was answered while the acts held the lock: {result}");
+                }
+            }
+            assert!(
+                !git::checking_of(&started.place, "call-2").exists(),
+                "the call made its checkout while the acts held the lock"
+            );
+        })
+        .await;
         let result = tokio::time::timeout(Duration::from_secs(10), result_of(&mut came))
             .await
             .expect("the call is answered once the lock is let go");

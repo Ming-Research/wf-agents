@@ -60,6 +60,32 @@ pub(crate) async fn appears(file: &Path) {
     panic!("{} did not appear", file.display());
 }
 
+/// Holds the lock until something waits for it, and then lets it go to what waits. Before each look `still` checks
+/// that nothing the lock holds back has gone on, and fails the test where something has. The lock is fair: a release
+/// hands it at once to what waits, so that taking it again just after fails where something waits and passes where
+/// nothing does. For ten seconds of real time at most.
+pub(crate) async fn held_until_waited_for<'a>(
+    lock: &'a tokio::sync::Mutex<()>,
+    guard: tokio::sync::MutexGuard<'a, ()>,
+    mut still: impl FnMut(),
+) {
+    let began = std::time::Instant::now();
+    let mut guard = guard;
+    loop {
+        still();
+        drop(guard);
+        match lock.try_lock() {
+            Err(_) => return,
+            Ok(again) => guard = again,
+        }
+        assert!(
+            began.elapsed() < std::time::Duration::from_secs(10),
+            "nothing waited for the lock"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+}
+
 /// The installation's tag the tests' places are named with.
 pub(crate) const TAG: &str = "0a1b2c3d";
 

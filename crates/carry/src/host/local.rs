@@ -397,18 +397,18 @@ mod tests {
 
     // The lock of the repository, which the acts hold while they work in it, is held by a call to make its checkout and
     // to take it away, and not while its command runs. The test holds it, as an act does: a first call, begun before,
-    // runs its command, which the test finds the lock free for; the command ends, and the call waits to take its
-    // checkout away; a second call waits to make its own. Neither goes on, and no checkout is made or taken away, until
-    // the test lets the lock go. The command says where it is by files in a directory the check names.
+    // runs its command, which the test finds the lock free for; the command ends, and the call waits for the lock to
+    // take its checkout away, which it has not done; then a second call, begun while the test holds the lock again,
+    // waits for it to make its own, which it has not made. Each goes on once the test lets the lock go to it. The
+    // command says where it is by files in a directory the check names.
     #[tokio::test]
     async fn the_lock_of_the_repository_is_held_to_make_a_checkout_and_to_take_it_away_and_not_while_the_command_runs()
     {
-        use std::time::{Duration, Instant};
+        use std::time::Duration;
         let marks = tempfile::tempdir().unwrap();
         let m = marks.path();
         let repo = Repo::new(&format!(
-            "touch {m}/ran; i=0; while [ ! -e {m}/go ] && [ $i -lt 200 ]; do sleep 0.05; i=$((i+1)); done; ls; touch \
-             {m}/ended",
+            "touch {m}/ran; i=0; while [ ! -e {m}/go ] && [ $i -lt 200 ]; do sleep 0.05; i=$((i+1)); done; ls",
             m = m.display()
         ));
         let started = git::start(&repo.project, &repo.place(WORK), "main", "main")
@@ -419,7 +419,6 @@ mod tests {
         let named = Named::default();
         let repository = Mutex::new(());
         let mut first = Box::pin(said_under(&host, &repo, 1, &named, &repository));
-        let mut second = Box::pin(said_under(&host, &repo, 2, &named, &repository));
         // The first call makes its checkout, and its command says it runs and waits to be told to go on.
         tokio::time::timeout(Duration::from_secs(10), async {
             while !m.join("ran").exists() {
@@ -435,38 +434,41 @@ mod tests {
             .await
             .expect("the lock is free while the command of a call runs");
         std::fs::write(m.join("go"), "").unwrap();
-        // The command ends, and a half second after that, with the lock still held, the first call has not taken its
-        // checkout away and the second has made none.
-        let mut ended_at = None;
-        tokio::time::timeout(Duration::from_secs(20), async {
-            loop {
-                tokio::select! {
-                    said = &mut first => panic!("the first call went on while the lock was held: {said}"),
-                    said = &mut second => panic!("the second call went on while the lock was held: {said}"),
-                    () = tokio::time::sleep(Duration::from_millis(10)) => {}
-                }
-                if m.join("ended").exists() {
-                    let at = *ended_at.get_or_insert_with(Instant::now);
-                    if at.elapsed() > Duration::from_millis(500) {
-                        break;
-                    }
-                }
-            }
+        // The command ends, and the first call waits for the lock to take its checkout away.
+        let waits = crate::git::tests::held_until_waited_for(&repository, held, || {
+            assert!(
+                git::checking_of(&started.place, "call-1").exists(),
+                "the checkout of the first call is taken away while the lock is held"
+            );
+        });
+        tokio::select! {
+            said = &mut first => panic!("the first call went on while the lock was held: {said}"),
+            () = waits => {}
+        }
+        let (a, held) = tokio::time::timeout(Duration::from_secs(20), async {
+            tokio::join!(first, repository.lock())
         })
         .await
-        .expect("the command of the first call ends");
+        .expect("the first call goes on once the lock is free");
         assert!(
-            git::checking_of(&started.place, "call-1").exists(),
-            "the checkout of the first call is not taken away while the lock is held"
+            !git::checking_of(&started.place, "call-1").exists(),
+            "call-1 is taken away"
         );
-        assert!(
-            !git::checking_of(&started.place, "call-2").exists(),
-            "the second call makes no checkout while the lock is held"
-        );
-        drop(held);
-        let (a, b) = tokio::time::timeout(Duration::from_secs(20), async { tokio::join!(first, second) })
+        // A second call begun while the lock is held waits for it to make its checkout.
+        let mut second = Box::pin(said_under(&host, &repo, 2, &named, &repository));
+        let waits = crate::git::tests::held_until_waited_for(&repository, held, || {
+            assert!(
+                !git::checking_of(&started.place, "call-2").exists(),
+                "the second call makes its checkout while the lock is held"
+            );
+        });
+        tokio::select! {
+            said = &mut second => panic!("the second call went on while the lock was held: {said}"),
+            () = waits => {}
+        }
+        let b = tokio::time::timeout(Duration::from_secs(20), second)
             .await
-            .expect("both calls go on once the lock is free");
+            .expect("the second call goes on once the lock is free");
         for said in [&a, &b] {
             assert!(said.contains("passed"), "{said}");
         }
