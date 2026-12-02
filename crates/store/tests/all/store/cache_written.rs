@@ -1,8 +1,8 @@
 //! The tokens a round, a keep-warm ping and a fork wrote to the cache are kept apart from those they sent fresh. A file
 //! made before they were kept apart is brought to this version without a value of it changed: the column of the tokens
 //! sent and not read from the cache is renamed, and a round whose last try in `measured` has tokens that add up to its
-//! own has the tokens that try wrote to the cache; no other row says how many it wrote. How a work's rounds, pings and forks
-//! are kept and read back is held by the random histories and the tests of the forks.
+//! own has the tokens that try wrote to the cache; no other row says how many it wrote. How a work's rounds, pings and
+//! forks are kept and read back is held by the tests of the module `round_trip` and those of the forks in `versions`.
 
 use super::opening::{SCHEMA_1, all_migrations, done, migrate_before, shape};
 use super::*;

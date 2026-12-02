@@ -1,4 +1,4 @@
-//! The corners of the assertions and of the histories report that `shadow.rs` and the unit tests do not reach: the
+//! The corners of the assertions and of the hold on the panic hook that `shadow.rs` and the unit tests do not reach: the
 //! enclosing fields of a difference at the end of a collection and in a deeply nested value, values equal for
 //! `PartialEq` that print differently, operands that are not sized, names the macro uses itself, multi-byte text at
 //! every cut, and the hold on the panic hook with many threads and with a catch inside a catch.
@@ -10,7 +10,7 @@
 use std::panic::{self, AssertUnwindSafe};
 use std::thread;
 
-use test_support::{Cases, Panics};
+use test_support::Panics;
 
 /// What the panic of `f` said.
 fn panic_message(f: impl FnOnce()) -> String {
@@ -226,30 +226,4 @@ fn many_threads_catching_many_panics_each_get_their_own_message_and_place() {
             });
         }
     });
-}
-
-#[test]
-fn a_history_with_no_steps_is_reported_without_steps() {
-    let mut cases = Cases::default();
-    cases.add(3, "p", "broke at once", Vec::<String>::new());
-    let report = cases.report(10).expect("one failed");
-    assert!(
-        report.starts_with("1 of 10 histories failed, at 1 place:\n"),
-        "{report}"
-    );
-    assert!(report.contains("seed 3, at p:\nbroke at once"), "{report}");
-    assert!(!report.contains("the steps of seed"), "{report}");
-}
-
-#[test]
-fn messages_and_steps_of_multi_byte_text_are_cut_within_the_report_bound() {
-    let mut cases = Cases::default();
-    for seed in 0..20_u64 {
-        let steps: Vec<String> = (0..400).map(|i| format!("{i} {}", "\u{e9}".repeat(300))).collect();
-        cases.add(seed, "tests/a.rs:1", &"\u{e9}".repeat(5_000), steps);
-    }
-    let report = cases.report(20).expect("all failed");
-    assert!(report.len() <= 4_000, "{} bytes", report.len());
-    assert!(report.contains("the steps of seed 0, the last "), "{report}");
-    assert!(report.contains("399 "), "{report}");
 }

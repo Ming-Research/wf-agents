@@ -1,6 +1,6 @@
 [package]
 name = "test_support"
-description = "What the tests of the other crates share: assertions that say only where two values first differ, and the report of a run of random histories"
+description = "What the tests of the other crates share: assertions that say only where two values first differ, and the hold on the panic hook under which a test reads a panic"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
