@@ -99,8 +99,9 @@ and all it ran (single-thread seconds); a request's are those `ci/fast_rust_test
 Which files a copy links and which it copies (`copy_build` in the script): what a build writes into where it stands is
 copied, that is rustc's list of a crate's sources (`*.d`), cargo's records (`.fingerprint`), the build scripts' outputs
 (`build`), the locks of rustc's caches, the files of rustc's caches for the optimised crates' ThinLTO (`*.bc`,
-`thin-lto-past-keys.bin`) and the checkout; the libraries, programs and the rest of rustc's incremental caches are
-linked, as are `node_modules` and git's objects. A first check, every file of main's directory hashed (SHA-256) before
+`thin-lto-past-keys.bin`), the metadata of each crate rustc keeps in its caches (`metadata.rmeta`) and the checkout; the
+libraries, programs and the rest of rustc's incremental caches are linked, as are `node_modules` and git's objects. A
+first check, every file of main's directory hashed (SHA-256) before
 and after a work made from it ran the three requests above, found nothing changed. It missed the ThinLTO files: that
 work's requests changed no optimised crate in a way that rewrote them, or rewrote them as they were.
 
@@ -125,6 +126,46 @@ time of an object it fetches again, which is no write into it, and its name is i
 
 With the ThinLTO files copied, a new work's own files take 249 to 334 MB, and making its directory took 1.0 to 1.3
 processor seconds (5 to 31 s of the clock, the disk shared with other work).
+
+### A shared file given a new time
+
+The metadata rustc keeps of each crate showed in the next case (2 December). In a trial on the runners, a work's lint
+after a line of `decide` changed passed, and the next new work's copy stopped: 28 `.rmeta` files of main's lint
+directory were newer than the end of main's build. It was made again by hand on the same machine, with the script and
+the jobs' steps as the section above runs them: main's directories built from nothing, a new work's taken, then one
+request whose commit changed a comment of `decide`, a test file of `carry` and a file of the page, its steps run under
+`strace -f`. Its lint ran clippy on `carry` and `decide`, which checked the 12 crates between them again.
+
+1. rustc keeps each crate's metadata in its incremental cache (`metadata.rmeta`), and begins a new session of the cache
+   by linking the files of the last one into it. Where the crate's metadata did not change, rustc puts a link to that
+   file in the place of the crate's `.rmeta`: `linkat(".../incremental/work-…/s-…-working/metadata.rmeta",
+   ".../deps/rmetaAxk7ME/full.rmeta")`, then `rename(".../deps/rmetaAxk7ME/full.rmeta", ".../deps/libwork-….rmeta")`,
+   both by clippy-driver. In a work's directory the cache's file was main's, linked by the copy, so the work's `.rmeta`
+   was main's file again.
+2. After a check, cargo sets the time of the crate's `.rmeta` to the time the check of the crate began:
+   `utimensat(…/deps/libwork-….rmeta, …)`, by cargo. That set the time of main's file. Nothing was written into it:
+   the SHA-256 of every `.rmeta` of main's lint directory was the same before and after.
+
+So 14 crates' metadata had a new time, 28 names in main's directory (the file in `deps` and its link in the cache), and
+the next copy stopped. The tests' build of the same request linked main's metadata in the same way (16 crates) and set
+no time on it: cargo does so only after a check. No other linked file was written into, or given a new time, mode or
+owner, by the request's steps (clippy, rustfmt, eslint, tsc, the Rust tests named, Vitest) or by the clippy of the whole
+workspace, the build of every test program and the page's build (Vite) as `ci.yml` runs them. The tests' own run, the
+night's groups among them, was not traced.
+
+So the copy copies the cache's `metadata.rmeta` as well: rustc then links the work's own file, and cargo sets the time
+of the work's. With it, the same request changed no file of main's directories (the inode, size, time and mode of every
+file, and the SHA-256 of every `.rmeta` of the lint's), and the next new work's copy went on; with the script as it was,
+the same request gave the same 28 files a new time, and the copy stopped again. Of making a new work's directory, five
+times for each role with the load at 2 to 9:
+
+| | Before | After |
+|---|---|---|
+| The lint's own files | 215 MB | 249 MB |
+| The tests' own files | 175 MB | 226 MB |
+| Making the lint's, processor seconds | 0.52 to 0.55 | 0.55 to 0.69 |
+| Making the tests', processor seconds | 0.57 to 0.59 | 0.61 to 0.68 |
+| Making either, seconds of the clock (the disk shared with other work) | 0.7 to 16 | 1.1 to 9.3 |
 
 ### A work that catches up with main
 
