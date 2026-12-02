@@ -168,6 +168,52 @@ fn a_work_saved_after_each_thing_that_happens_loads_back_as_it_was_with_an_entry
     assert!(w.moments.len() > 20);
 }
 
+// What a try's program said its calls came to, with and without the tokens it thought, and a keep-warm ping of a line's
+// session, one that ended and one that failed, are kept with the work and load back as they were, in a store opened
+// anew after each. Fails where a field of them is not kept, or is kept of another try or ping. Milliseconds.
+#[test]
+fn what_a_try_measured_and_a_keep_warm_ping_load_back_as_they_were() {
+    let mut d = Driver::saved();
+    d.wrote("request", Outsider::Person, None);
+    let (run, _) = d.under_way();
+    for (attempt, thinking) in [(1, Some(13)), (2, None)] {
+        let measures = work::Measures {
+            input_tokens: 7 * attempt as u64,
+            cache_read_tokens: 997,
+            cache_written_tokens: 991,
+            thinking_tokens: thinking,
+            turns: 3,
+            calls: 2,
+            first_read: (attempt == 1).then_some(500),
+            first_context: (attempt == 1).then_some(1_500),
+            added: 89,
+            given: 83,
+            before: [("model".to_string(), format!("m{attempt}"))].into(),
+            received: attempt == 1,
+            crossed: attempt == 2,
+            priced: attempt == 1,
+        };
+        d.on(Event::Measured { run, attempt, measures });
+    }
+    for (session, failed) in [(0, None), (1, Some("the network".to_string()))] {
+        let spent = d.spent();
+        d.on(Event::Pinged {
+            line: "other".to_string(),
+            session,
+            spent,
+            failed,
+        });
+    }
+    d.end(hands_in(&[("text", None)]));
+    let w = &d.work;
+    let tries: Vec<(usize, Option<u64>)> = (w.measured.iter())
+        .map(|m| (m.attempt, m.measures.thinking_tokens))
+        .collect();
+    assert_eq!(tries, [(1, Some(13)), (2, None)]);
+    let pings: Vec<(u32, Option<&str>)> = (w.pinged.iter()).map(|p| (p.session, p.failed.as_deref())).collect();
+    assert_eq!(pings, [(0, None), (1, Some("the network"))]);
+}
+
 // Each try loads back with the agents' program it ran with, one try of another program beside one of `claude`, and the
 // session id its program said loads back with the try that said it. Fails where the program or the id is not kept, or
 // is kept of another try. Milliseconds, on a file of its own.

@@ -10,7 +10,7 @@ use service::{Act, Acted, Carriers, Message, Round, RoundReply, Rounds, Script, 
 use store::Store;
 use work::{Back, Call, Handed, Spent, Time, Work};
 
-use crate::works::{START, Trial, act_on, add_to, as_kept_by_time, new_item, trial_dir, trial_flow};
+use crate::works::{START, Trial, act_on, add_to, as_kept_by_time, new_item, trial_flow, trial_script_text};
 
 const WHY: &str = "The agent's program could not start.";
 
@@ -24,7 +24,7 @@ fn answering(kept: &Work) -> decide::RunId {
 
 /// The trial's script, the plan's fourth round, the one after the owner let its run go on, failing.
 fn failing() -> Script {
-    let text = std::fs::read_to_string(trial_dir().join("script.toml")).expect("the script is read");
+    let text = trial_script_text();
     let text = format!("{text}\n[[flows.trial.rounds]]\ncell = \"plan\"\nround = 4\nfails = \"{WHY}\"\n");
     let script = Script::read(&text).expect("the script reads");
     assert_eq!(script.check(&[trial_flow()]), Vec::<String>::new());
@@ -120,20 +120,19 @@ fn kept_but_times(work: &Work) -> String {
     as_kept_by_time(&Work { calls, ..work.clone() })
 }
 
-/// The trial work with the failing script taken to its end, the owner letting it on whenever the engine paused it,
-/// with the process stopped and started again after each of these steps.
-async fn history(stops: &[usize]) -> (String, usize) {
-    history_of(failing(), stops).await
-}
-
-/// The trial work with this script taken to its end, as [`history`] takes it.
-async fn history_of(script: Script, stops: &[usize]) -> (String, usize) {
+/// The trial work with this script taken to its end, the owner letting it on whenever the engine paused it; where
+/// `stopping`, the process is stopped and started again after every step, the owner letting on at once what the engine
+/// paused as it started. Gives the work as it ended, but for its times, how many steps the loop took, and how many
+/// stops were made.
+async fn history_of(script: Script, stopping: bool) -> (String, usize, usize) {
     let mut trial = Trial::with(script);
     let (_, work) = trial.add("Greet the user", &[]);
     trial.act(work, Act::Resume).unwrap();
+    let mut stops = 0;
     loop {
-        if stops.contains(&trial.steps) {
+        if stopping {
             trial.restart_and_lift();
+            stops += 1;
         }
         if matches!(trial.decision(work), Decision::Ended(_)) {
             break;
@@ -148,23 +147,31 @@ async fn history_of(script: Script, stops: &[usize]) -> (String, usize) {
         }
     }
     assert_eq!(trial.decision(work), Decision::Ended(End::Merged));
-    (kept_but_times(&trial.work(work)), trial.steps)
+    (kept_but_times(&trial.work(work)), trial.steps, stops)
 }
 
+/// The work taken to its end by this script, once with no stop and once with a stop after every step, ends alike; the
+/// work with no stop holds what `holds` names.
+async fn a_stop_after_every_step_changes_nothing(script: Script, holds: &str) {
+    let (without, steps, _) = history_of(script.clone(), false).await;
+    assert!(without.contains(holds), "the work holds no {holds}");
+    let (with, _, stops) = history_of(script, true).await;
+    assert_eq!(with, without, "stopped after every step");
+    assert!(stops >= steps, "{stops} stops in a history of {steps} steps");
+}
+
+// A stop after any step of a work whose round fails, the engine pausing the work for it, changes nothing: the work is
+// stopped and started again after every step and ends as it does with no stop (property `a-stop-changes-nothing`). Each
+// stop comes after the stops before it.
 #[tokio::test(start_paused = true)]
 async fn a_stop_at_any_step_of_a_work_whose_round_fails_changes_nothing() {
-    let (without, steps) = history(&[]).await;
-    assert!(without.contains("Failed {"), "no round failed");
-    for stop in 0..=steps {
-        let (with, _) = history(&[stop]).await;
-        assert_eq!(with, without, "stopped after step {stop}");
-    }
+    a_stop_after_every_step_changes_nothing(failing(), "Failed {").await;
 }
 
 /// The trial's script, the plan's fourth round, the one after the owner let its run go on, failing for a cause of this
 /// kind; where `resets`, the usage limit resets that many milliseconds after the start.
 pub(crate) fn failing_as(failure: &str, resets: Option<u64>) -> Script {
-    let text = std::fs::read_to_string(trial_dir().join("script.toml")).expect("the script is read");
+    let text = trial_script_text();
     let resets = resets.map_or(String::new(), |ms| format!("resets = {}\n", START.0 + ms));
     let text = format!(
         "{text}\n[[flows.trial.rounds]]\ncell = \"plan\"\nround = 4\nfails = \"{WHY}\"\nfailure = \"{failure}\"\n{resets}"
@@ -232,14 +239,11 @@ async fn the_wait_before_a_failed_round_is_tried_again_ends_with_the_result_the_
     assert_eq!(kept.results[&wait], calls.waited);
 }
 
+// A stop after any step of a work whose round fails in passing, the engine making a wait before it is tried again,
+// changes nothing, as for a round that fails otherwise.
 #[tokio::test(start_paused = true)]
 async fn a_stop_at_any_step_of_a_work_whose_round_fails_in_passing_changes_nothing() {
-    let (without, steps) = history_of(failing_as("passing", None), &[]).await;
-    assert!(without.contains("Wait { until: Time(0)"), "no wait was made");
-    for stop in 0..=steps {
-        let (with, _) = history_of(failing_as("passing", None), &[stop]).await;
-        assert_eq!(with, without, "stopped after step {stop}");
-    }
+    a_stop_after_every_step_changes_nothing(failing_as("passing", None), "Wait { until: Time(0)").await;
 }
 
 #[tokio::test(start_paused = true)]

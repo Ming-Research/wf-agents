@@ -28,7 +28,7 @@ mod usage;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
 use decide::{CallId, Decision, RunId, Waited, Who};
@@ -98,8 +98,8 @@ pub fn trial_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/trial")
 }
 
-/// The trial flow, compiled.
-pub fn trial_flow() -> Compiled {
+/// The trial flow, compiled once for the test program: every loop opened and everything handed out reads it.
+static TRIAL_FLOW: LazyLock<Compiled> = LazyLock::new(|| {
     let source = flow::read(&trial_dir().join("flow")).expect("the trial flow is read");
     let has = flow::Has {
         sources: BTreeSet::from([driver::DEPENDENCIES.to_string(), flow::ANSWER.to_string()]),
@@ -107,12 +107,23 @@ pub fn trial_flow() -> Compiled {
         ..Default::default()
     };
     flow::compile(&source, &has).expect("the trial flow compiles")
+});
+
+/// The trial flow, compiled.
+pub fn trial_flow() -> Compiled {
+    TRIAL_FLOW.clone()
+}
+
+/// The text of the trial flow's script, read once for the test program.
+pub fn trial_script_text() -> &'static str {
+    static TEXT: LazyLock<String> =
+        LazyLock::new(|| std::fs::read_to_string(trial_dir().join("script.toml")).expect("the script is read"));
+    &TEXT
 }
 
 /// The trial flow's script.
 pub fn trial_script() -> Script {
-    let text = std::fs::read_to_string(trial_dir().join("script.toml")).expect("the script is read");
-    Script::read(&text).expect("the script reads")
+    Script::read(trial_script_text()).expect("the script reads")
 }
 
 /// A thing to be done that a carrier answers: a round, which its end or its stop answers, or a tool's call, which
@@ -592,7 +603,7 @@ fn open(
     let recording = Arc::new(Recording {
         scripted: Scripted::new(script.clone()),
         handed: handed.clone(),
-        path: path.to_path_buf(),
+        reader: Mutex::new(Store::open(path).expect("the store opens beside the loop's")),
     });
     let agents: Arc<dyn Rounds> = match pings {
         Some(pings) => Arc::new(Warm {
@@ -699,17 +710,20 @@ impl Rounds for Warm {
 struct Recording {
     scripted: Scripted,
     handed: Arc<Mutex<BTreeSet<Unit>>>,
-    path: PathBuf,
+    /// A store opened beside the loop's on the same file, through which what is handed out is read as the file holds
+    /// it.
+    reader: Mutex<Store>,
 }
 
 impl Recording {
     /// Checks that the store holds the effect as to be done, and records the unit as handed out. A round given and then
     /// stopped, or a call made and then withdrawn, is one unit, answered once; anything else is handed out once.
     fn hand(&self, work: WorkNumber, effect: Effect, unit: Unit) {
-        let store = Store::open(&self.path).expect("the store opens beside the loop's");
-        let kept = store.load(work).expect("the store has the work");
+        let kept = (self.reader.lock().expect("the store beside the loop's"))
+            .load(work)
+            .expect("the store has the work");
         assert!(
-            engine::pending(&trial_flow(), &kept).contains(&effect),
+            engine::pending(&TRIAL_FLOW, &kept).contains(&effect),
             "{effect:?} of work {} is handed out, and the store does not hold it as to be done",
             work.0
         );

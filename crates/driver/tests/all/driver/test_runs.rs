@@ -233,7 +233,9 @@ fn what_each_test_said_is_cut_in_the_version_as_in_a_round_and_the_records_keep_
     h.tests_tool = Some(tool.clone());
     h.restart();
     let (_, work) = h.add_let_on(new_item("Greet", &[], "runs"));
-    let long = (0..40_000).map(|n| format!("state {n:06}\n")).collect::<String>();
+    // Some 26,000 bytes: more than a test's words may take (`output_bytes`), and ten of them cut so more than the bound
+    // of a result.
+    let long = (0..2_000).map(|n| format!("state {n:06}\n")).collect::<String>();
     let long = long.trim_end();
     let one = [
         failed_saying(&tool, "tests::a", "a panicked"),

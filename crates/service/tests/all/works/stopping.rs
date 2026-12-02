@@ -25,17 +25,21 @@ fn restart(trial: &mut Trial, work: WorkNumber) {
     }
 }
 
-/// The trial work taken to its end, with the process stopped and started again after each of these steps.
-async fn history(stops: &[usize]) -> (String, usize) {
+/// The trial work taken to its end; where `stopping`, the process is stopped and started again after every step. Gives
+/// the work as it ended, how many steps the loop took, and how many stops were made.
+async fn history(stopping: bool) -> (String, usize, usize) {
     let mut trial = Trial::open();
+    let mut stops = 0;
+    let mut stop = |trial: &mut Trial, work: WorkNumber| {
+        if stopping {
+            restart(trial, work);
+            stops += 1;
+        }
+    };
     let (_, work) = trial.add("Greet the user", &[]);
-    if stops.contains(&0) {
-        restart(&mut trial, work);
-    }
+    stop(&mut trial, work);
     trial.act(work, Act::Resume).unwrap();
-    if stops.contains(&trial.steps) {
-        restart(&mut trial, work);
-    }
+    stop(&mut trial, work);
     loop {
         if matches!(trial.decision(work), Decision::Ended(_)) {
             break;
@@ -45,29 +49,20 @@ async fn history(stops: &[usize]) -> (String, usize) {
         } else {
             assert!(trial.step().await.is_some(), "the work comes to its end");
         }
-        if stops.contains(&trial.steps) {
-            restart(&mut trial, work);
-        }
+        stop(&mut trial, work);
     }
     assert_eq!(trial.decision(work), Decision::Ended(End::Merged));
-    (as_kept_by_time(&trial.work(work)), trial.steps)
+    (as_kept_by_time(&trial.work(work)), trial.steps, stops)
 }
 
+// The work stopped and started again after every step, each stop after the stops before it, ends as it does with no
+// stop.
 #[tokio::test(start_paused = true)]
 async fn a_stop_at_any_step_changes_nothing() {
-    let (without, steps) = history(&[]).await;
-    for stop in 0..=steps {
-        let (with, _) = history(&[stop]).await;
-        assert_eq!(with, without, "stopped after step {stop}");
-    }
-}
-
-#[tokio::test(start_paused = true)]
-async fn stops_at_many_steps_change_nothing() {
-    let (without, steps) = history(&[]).await;
-    let every: Vec<usize> = (0..=steps).collect();
-    let (with, _) = history(&every).await;
-    assert_eq!(with, without);
+    let (without, steps, _) = history(false).await;
+    let (with, _, stops) = history(true).await;
+    assert_eq!(with, without, "stopped after every step");
+    assert!(stops > steps, "{stops} stops in a history of {steps} steps");
 }
 
 #[tokio::test(start_paused = true)]

@@ -1222,23 +1222,30 @@ fn a_file_before_the_taking_of_an_account_was_recorded_is_migrated_keeping_its_a
     );
 }
 
+// A file before each migration there is, from the first to the last, is brought to the current schema as it is opened,
+// keeps the records of the copies and holds no observation, as a new file does. One file is brought from the first
+// schema a migration at a time, and before each migration a copy of it is opened: each migration is run once on the way
+// and once more by the opening of each copy made before it. Fails where a migration, from any file before it, leaves
+// the file other than a new one. Its time is that of the openings, which run every migration after their place: some
+// 1,300 runs of a migration for 51 migrations.
 #[test]
 fn a_file_before_each_of_the_migrations_is_brought_to_the_current_one_as_it_is_opened() {
     let new = Db::new();
     new.open();
+    let current = shape(&new.path);
+    let way = Db::new();
+    let file = Connection::open(&way.path).expect("the database opens");
+    file.execute_batch(SCHEMA_1).expect("the first schema is made");
+    file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
+        .expect("its version is written");
     for (before, name) in store::migration_names().into_iter().enumerate() {
+        migrate_before(&file, &name[..12]);
+        assert_eq!(done(&way.path), all_migrations()[..before], "before {name}");
         let old = Db::new();
-        {
-            let file = Connection::open(&old.path).expect("the database opens");
-            file.execute_batch(SCHEMA_1).expect("the first schema is made");
-            file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
-                .expect("its version is written");
-            migrate_before(&file, &name[..12]);
-            assert_eq!(done(&old.path), all_migrations()[..before], "before {name}");
-        }
+        std::fs::copy(&way.path, &old.path).expect("the file is copied");
         old.open();
         assert_eq!(done(&old.path), all_migrations(), "from before {name}");
-        assert_eq!(shape(&old.path), shape(&new.path), "from before {name}");
+        assert_eq!(shape(&old.path), current, "from before {name}");
         // The migrated file keeps the records of the copies like a new one.
         let backups = store::Backups::open(&old.path).expect("the records of the copies open");
         backups.taken("store-1.sqlite.gz", Time(1)).expect("a copy is recorded");

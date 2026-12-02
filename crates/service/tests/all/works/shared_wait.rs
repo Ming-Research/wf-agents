@@ -19,6 +19,11 @@ use tokio::sync::oneshot;
 use crate::works::Trial;
 use crate::works::failing::failing_as;
 
+/// The kinds of cause the loop's tests of the wait are run for: one that holds the rounds under every account, and the
+/// usage limit, which is an account's own. The loop reads no kind: it checks when the driver asks, and the driver's own
+/// tests hold each kind of cause to the rules of the wait.
+const KINDS: [&str; 2] = ["unavailable", "usage_limit"];
+
 /// The trial work with the plan's round after the owner's word failing for this kind of cause, let on, the owner
 /// letting the plan's run go on, the failure taken: the wait stands.
 async fn waiting(trial: &mut Trial) -> store::WorkNumber {
@@ -46,10 +51,14 @@ async fn restarted_after(failure: &str, resets: Option<u64>, after: Duration) {
     assert_eq!(trial.service.driver().outage(), None);
 }
 
+// A check of the outside is no record, so the driver opened again knows of the wait only what the records say: the
+// failure, and no check taken. Its first check is then due half a minute after the failure, as it was before the stop,
+// and a restart comes either before that time or after it, when the check is due at once; a restart at any later time
+// is the same case as one just after it.
 #[tokio::test(start_paused = true)]
 async fn a_restart_at_any_time_of_the_wait_checks_the_outside_again_and_goes_on() {
-    for failure in ["offline", "cannot_run", "unavailable", "usage_limit"] {
-        for seconds in [10, 31, 60, 299, 301, 3600] {
+    for failure in KINDS {
+        for seconds in [10, 31] {
             restarted_after(failure, None, Duration::from_secs(seconds)).await;
         }
     }
@@ -65,7 +74,7 @@ async fn at_the_usage_limit_a_restart_before_or_after_the_reset_goes_on_at_the_r
 
 #[tokio::test(start_paused = true)]
 async fn two_works_held_by_the_wait_both_go_on_by_the_loops_timer_whatever_comes_between() {
-    for failure in ["offline", "cannot_run", "unavailable", "usage_limit"] {
+    for failure in KINDS {
         let mut trial = Trial::with(failing_as(failure, None));
         let held = waiting(&mut trial).await;
         let (_, busy) = trial.add("Greet the owner", &[]);

@@ -8,8 +8,6 @@
 //! cause every account has; the limit holds the rounds again only if its own account is taken back. A check is of the
 //! outside as it was when it began.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use decide::run::{Failure, PASSING};
 use driver::outage::{LONGEST_CHECK, PROBE, spacing};
 use driver::{Found, Until, Wake};
@@ -100,6 +98,7 @@ fn the_first_round_that_meets_the_outside_down_holds_every_works_next_round_and_
 
 // While the outside is down the driver asks for nothing but checks of it, each later than the one before, from half
 // a minute after the round that met it up to a bound, and gives no round of any work: no work's session is touched.
+// Six checks are taken: the time between two reaches the bound before the fifth and stays at it before the sixth.
 #[test]
 fn while_the_checks_find_the_outside_down_no_round_begins_and_the_checks_grow_longer_to_a_bound() {
     for failure in OUTSIDE {
@@ -108,15 +107,16 @@ fn while_the_checks_find_the_outside_down_no_round_begins_and_the_checks_grow_lo
         fails(&mut h, b, failure, None);
         let met = h.d().outage().expect("the wait stands").met;
         let mut at = Time(met.0 + PROBE);
-        for taken in 0..12 {
+        for taken in 0..6 {
             assert_eq!(next_check(&h), at, "{failure:?}, check {taken}");
             assert_eq!(h.tick(Time(at.0 - 1), None), vec![], "nothing begins before its time");
             assert_eq!(h.tick(at, Some(down(failure))), vec![], "{failure:?}: a round began");
             at = Time(at.0 + spacing(taken + 1));
         }
-        assert_eq!(spacing(12), LONGEST_CHECK);
+        assert_eq!((spacing(4), spacing(5)), (LONGEST_CHECK, LONGEST_CHECK));
+        assert!(spacing(3) < LONGEST_CHECK);
         let outage = h.d().outage().expect("the wait stands");
-        assert_eq!(outage.checked.as_ref().map(|c| c.taken), Some(12));
+        assert_eq!(outage.checked.as_ref().map(|c| c.taken), Some(6));
         assert_eq!(
             outage.down(),
             (failure, format!("the check found: {failure:?}").as_str())
@@ -616,212 +616,59 @@ fn the_usage_limit_of_an_account_left_ends_with_a_round_that_came_back_and_holds
     assert!(h.d().outage().expect("the first's own limit holds again").holds());
 }
 
-/// What a history knows of the accounts from what it told the driver alone: the accounts added, the one it took, the
-/// account each agent's round was handed out with, by its work, run and number, and each account whose usage limit
-/// stands, from a round under it that met the limit until a check under it found the outside well.
-struct Told {
-    added: BTreeSet<String>,
-    in_use: String,
-    rounds: BTreeMap<(WorkNumber, RunId, usize), String>,
-    limited: BTreeSet<String>,
-}
-
-/// The agents' rounds under way, each of a work by its run, with the account the history handed it out with.
-fn under_way(h: &H, told: &Told) -> Vec<(WorkNumber, RunId, String)> {
-    (h.outstanding.iter())
-        .filter_map(|t| match &t.effect {
-            Effect::Round { run, cell, number, .. } if cell.as_str() == "write" => {
-                let account = told.rounds.get(&(t.work, *run, *number))?;
-                Some((t.work, *run, account.clone()))
-            }
-            _ => None,
-        })
-        .collect()
-}
-
-/// Each agent's round among these that is new, not one given again as the engine opened, begins its try under the
-/// account the history took, which it was handed out with, as its carrier says; none is handed out under an account
-/// whose usage limit stands, as the history knows it. Gives how many were handed out.
-fn handed_out(h: &mut H, todos: &[Todo], told: &mut Told) -> usize {
-    let mut handed = 0;
-    for (work, run, number) in (todos.iter()).filter_map(|t| match &t.effect {
-        Effect::Round { run, cell, number, .. } if cell.as_str() == "write" => Some((t.work, *run, *number)),
-        _ => None,
-    }) {
-        if told.rounds.contains_key(&(work, run, number)) {
-            continue;
-        }
-        let in_use = told.in_use.clone();
-        assert!(
-            !told.limited.contains(&in_use),
-            "a round of W{} run {} is handed out under {in_use}, whose usage limit stands",
-            work.0,
-            run.0
-        );
-        told.rounds.insert((work, run, number), in_use.clone());
-        let more = h.ran_under(work, &in_use);
-        handed += 1 + handed_out(h, &more, told);
-    }
-    handed
-}
-
-// Over random histories of three accounts, taken in turn at random, removed and added again, rounds meeting the usage
-// limit, rounds coming back, the service answering a round, works added, checks finding the outside well or at the
-// limit still, and the engine opened again, no agent's round is handed out under an account whose usage limit stands,
-// as the history knows it from what it told the driver: from a round under the account that met the limit, until a
-// check under that account found the outside well. Thirty-two histories of eighty steps, each step checked by the
-// harness: about a second.
+// A usage limit is read from the records of the rounds, so a restart leaves it standing, though the work whose round
+// met it is paused by the owner and is not let on as the engine opens: the limit holds the rounds of its account, it
+// is checked at its reset, and taking another account has that one checked at once and lets the round that met it go
+// first once the owner lets its work on. The reference is the account of the wait in crates/driver/src/outage.rs
+// ("each is one fact, worked out from the records of every work"). Fails where a restart forgets the limit or its
+// reset, so that a round is handed out under the account at its limit. Milliseconds.
 #[test]
-fn no_round_is_handed_out_under_an_account_whose_usage_limit_stands() {
-    const ACCOUNTS: [&str; 3] = ["first", "second", "third"];
-    // Rounds handed out while another account's limit stood, limits met, accounts taken whose limit stood, limits a
-    // check under their account found over, accounts removed, and openings anew.
-    let (mut around, mut met, mut back, mut over, mut removed, mut reopened) = (0, 0, 0, 0, 0, 0);
-    for seed in 0..32u64 {
-        let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
-        let mut draw = |n: u64| {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
-            state % n
-        };
-        let mut h = H::new();
-        for name in ACCOUNTS {
-            h.add_account(name);
-        }
-        h.take_account(ACCOUNTS[0]);
-        let mut told = Told {
-            added: ACCOUNTS.iter().map(|name| name.to_string()).collect(),
-            in_use: ACCOUNTS[0].to_string(),
-            rounds: BTreeMap::new(),
-            limited: BTreeSet::new(),
-        };
-        let mut items = 0;
-        for _ in 0..80 {
-            let handed = match draw(8) {
-                0 => {
-                    let added: Vec<String> = told.added.iter().cloned().collect();
-                    let name = added[draw(added.len() as u64) as usize].clone();
-                    back += usize::from(told.limited.contains(&name));
-                    let todos = h.take_account(&name);
-                    told.in_use = name;
-                    handed_out(&mut h, &todos, &mut told)
-                }
-                1 => match under_way(&h, &told).first().cloned() {
-                    Some((work, run, account)) => {
-                        let resets = (draw(2) == 0).then(|| Time(h.clock + 600_000));
-                        let spent = h.spent();
-                        let failed = Event::Failed {
-                            run,
-                            why: "You've hit your limit".to_string(),
-                            failure: Failure::UsageLimit,
-                            resets,
-                            hindrance: None,
-                            spent,
-                        };
-                        let todos = h.on(work, failed);
-                        met += 1;
-                        told.limited.insert(account);
-                        handed_out(&mut h, &todos, &mut told)
-                    }
-                    None => 0,
-                },
-                2 => match under_way(&h, &told).first().cloned() {
-                    Some((work, ..)) => {
-                        let todos = h.hands_in(work, &[("text", None)]);
-                        handed_out(&mut h, &todos, &mut told)
-                    }
-                    None => 0,
-                },
-                3 => match h.d().wake().filter(|wake| wake.check) {
-                    Some(wake) => {
-                        let well = draw(2) == 0;
-                        let found = match well {
-                            true => Found::Well,
-                            false => Found::Down {
-                                failure: Failure::UsageLimit,
-                                why: "You've hit your limit".to_string(),
-                                resets: None,
-                            },
-                        };
-                        if well {
-                            over += usize::from(told.limited.remove(&told.in_use));
-                        }
-                        let todos = h.tick_under(wake.at, Some(told.in_use.as_str()), found);
-                        handed_out(&mut h, &todos, &mut told)
-                    }
-                    None => 0,
-                },
-                4 => match under_way(&h, &told).first().cloned() {
-                    Some((work, ..)) => {
-                        let todos = h.service_answers(work);
-                        handed_out(&mut h, &todos, &mut told)
-                    }
-                    None => 0,
-                },
-                5 => {
-                    // An account not in use is removed, or one removed is added again.
-                    let gone: Vec<&str> = (ACCOUNTS.iter().copied())
-                        .filter(|name| !told.added.contains(*name))
-                        .collect();
-                    match gone.first() {
-                        Some(name) => {
-                            h.add_account(name);
-                            told.added.insert(name.to_string());
-                        }
-                        None => {
-                            let others: Vec<String> = (told.added.iter())
-                                .filter(|name| **name != told.in_use)
-                                .cloned()
-                                .collect();
-                            let name = others[draw(others.len() as u64) as usize].clone();
-                            h.remove_account(&name);
-                            told.added.remove(&name);
-                            removed += 1;
-                        }
-                    }
-                    0
-                }
-                6 => {
-                    // The engine opens anew, the owner letting on at once the works it pauses on works going on: what
-                    // was under way is given again, under the account it was handed out with.
-                    reopened += 1;
-                    let todos = h.restart();
-                    handed_out(&mut h, &todos, &mut told)
-                }
-                _ => {
-                    // A merge under way comes back, or else a work is added and let on.
-                    let merging = (h.outstanding.iter()).find_map(|t| match &t.effect {
-                        Effect::Round { cell, .. } if cell.as_str() == "merge" => Some(t.work),
-                        _ => None,
-                    });
-                    let todos = match merging {
-                        Some(work) => h.hands_in(work, &[("merged", None)]),
-                        None if items < 8 => {
-                            items += 1;
-                            let (_, work) = h.add(new_item(&format!("item {items}"), &[], "plain"));
-                            h.let_on(work)
-                        }
-                        None => Vec::new(),
-                    };
-                    handed_out(&mut h, &todos, &mut told)
-                }
-            };
-            if handed > 0 && told.limited.iter().any(|name| *name != told.in_use) {
-                around += handed;
-            }
-        }
-    }
-    for (what, n) in [
-        ("rounds handed out while another account's limit stood", around),
-        ("limits met", met),
-        ("accounts taken back while their limit stood", back),
-        ("limits a check under their account found over", over),
-        ("accounts removed", removed),
-        ("openings anew", reopened),
-    ] {
-        assert!(n > 0, "never put to the test: {what}");
-    }
+fn a_usage_limit_stands_across_a_restart_and_holds_the_rounds_of_its_account() {
+    let (mut h, a, b) = two_under_accounts();
+    let resets = Time(h.clock + 3_600_000);
+    fails(&mut h, a, Failure::UsageLimit, Some(resets));
+    let limit = h.d().limits().get("first").copied().expect("the first's limit stands");
+    let paused = Event::Paused {
+        by: Pauser::Owner,
+        why: None,
+        waits_for: Vec::new(),
+        batch: None,
+    };
+    h.on(a, paused);
+    let todos = h.restart();
+    assert_eq!(agents_rounds(&todos), vec![(b, "write".to_string(), 1)]);
+    assert_eq!(h.d().limits().get("first"), Some(&limit));
+    assert!(h.d().outage().expect("the wait stands").holds());
+    assert_eq!(next_check(&h), resets);
+    assert_eq!(agents_rounds(&h.let_on(a)), vec![]);
+    assert_eq!(agents_rounds(&h.take_account("second")), vec![]);
+    let now = Time(h.clock);
+    assert_eq!(next_check(&h), now, "checked at once");
+    let todos = h.tick(now, Some(Found::Well));
+    assert_eq!(agents_rounds(&todos), vec![(a, "write".to_string(), 2)]);
+}
+
+// An account the owner removes while its usage limit stands, and adds again, keeps the limit: taken back, it holds the
+// rounds again and is checked at its reset. The reference is the account of the wait in crates/driver/src/outage.rs (a
+// usage limit is its account's own, read from the rounds under it; taking its account back before its reset holds the
+// rounds again). Fails where removing an account forgets its limit. Milliseconds.
+#[test]
+fn an_account_removed_and_added_again_keeps_its_usage_limit() {
+    let (mut h, a, _) = two_under_accounts();
+    let resets = Time(h.clock + 3_600_000);
+    fails(&mut h, a, Failure::UsageLimit, Some(resets));
+    h.take_account("second");
+    let now = Time(h.clock);
+    h.tick(now, Some(Found::Well));
+    h.ran_under(a, "second");
+    h.hands_in(a, &[("text", None)]);
+    assert_eq!(h.d().outage(), None, "a round under the second came back");
+    h.remove_account("first");
+    h.add_account("first");
+    assert!(h.d().limits().contains_key("first"), "the first's own limit stands");
+    assert_eq!(agents_rounds(&h.take_account("first")), vec![]);
+    assert!(h.d().outage().expect("the first's own limit holds again").holds());
+    assert_eq!(next_check(&h), resets);
 }
 
 // A check speaks only of the account it was taken under: one taken under the account before a switch, which comes

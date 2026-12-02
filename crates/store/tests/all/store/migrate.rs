@@ -159,6 +159,7 @@ fn made_with_the_old_numbering(path: &Path, done: usize) {
 fn a_file_with_a_version_of_the_old_numbering_is_given_the_names_the_migrations_of_that_version_had_done() {
     let new = Db::new();
     new.open();
+    let current = shape(&new.path);
     for done_before in [0, 1, 19, 40, 47, 48, 49] {
         let old = Db::new();
         made_with_the_old_numbering(&old.path, done_before);
@@ -169,7 +170,7 @@ fn a_file_with_a_version_of_the_old_numbering_is_given_the_names_the_migrations_
             !dump(&old.path).contains_key("schema_version"),
             "from {done_before} done the version is still there"
         );
-        assert_eq!(shape(&old.path), shape(&new.path), "from {done_before} done");
+        assert_eq!(shape(&old.path), current, "from {done_before} done");
         // The copy taken is the file as it was, and its name says how many migrations had been done to it.
         let copies = before_migration::copies(&before_migration::dir(&old.path)).expect("the copies are listed");
         assert_eq!(copies.len(), 1, "from {done_before} done");
