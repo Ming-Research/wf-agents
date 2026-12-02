@@ -25,3 +25,20 @@ page = [
   "src/console/named.browser.test.tsx",
   "src/console/replies.browser.test.tsx",
 ]
+
+[group.build-scripts]
+why = "Builds of a small package with the real build scripts of `crates/page` and `crates/wf-agents`, several cargo builds of a tenth of a second each to a test. They catch cargo not doing with the scripts' lines what its documentation says: running a script again where a variable it watches comes, goes or changes, or a file or directory it watches changes, and not where nothing did. What the scripts decide (the lines they say, what they build in, what they refuse) is held before every merge without a build. `paths` holds the scripts and the code they include, these tests, the configuration of cargo the scripts' lines rely on, and the toolchain, whose cargo may do otherwise."
+paths = [
+  "crates/page/build.rs",
+  "crates/page/build_support/",
+  "crates/page/tests/all/shared_target.rs",
+  "crates/wf-agents/build.rs",
+  "crates/wf-agents/build_support/",
+  "crates/wf-agents/tests/all/build_script.rs",
+  ".cargo/",
+  "rust-toolchain.toml",
+]
+rust = [
+  "package(page) & test(/^shared_target::/)",
+  "package(wf-agents) & test(/^build_script::the_commit_a_build_is_given_is_the_commit_the_program_says/)",
+]
