@@ -22,6 +22,7 @@ fn rebuilt(work: &Work) -> Work {
         left_behind: work.left_behind.clone(),
         pinged: work.pinged.clone(),
         forked: work.forked.clone(),
+        fork_began: work.fork_began.clone(),
         pulls: work.pulls.clone(),
         merges: work.merges.clone(),
         why_cancelled: work.why_cancelled.clone(),
