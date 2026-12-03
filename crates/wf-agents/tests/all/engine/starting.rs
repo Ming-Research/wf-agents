@@ -471,6 +471,26 @@ fn the_engine_runs_the_flows_the_program_carries_in_the_order_named_and_says_its
     let first = listed.lines().next().expect("a first line");
     let in_list = first.strip_prefix(&format!("Runs wf-agents {program} since "));
     assert!(in_list.is_some_and(|time| time.ends_with(" UTC.")), "{first}");
+    // The store keeps the same launch: the program and the time the engine says, and a version for each flow it runs,
+    // of the flows named.
+    let db = rusqlite::Connection::open(place.data().join("store.sqlite")).expect("the store opens");
+    let kept: (String, u64) = db
+        .query_row("SELECT program, time FROM launches", [], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .expect("one launch is kept");
+    assert_eq!(kept, (program.to_string(), since));
+    let mut kept_flows: Vec<String> = db
+        .prepare("SELECT name FROM launch_flows WHERE launch = 1")
+        .expect("the query is made")
+        .query_map([], |row| row.get(0))
+        .expect("the rows are read")
+        .collect::<Result<_, _>>()
+        .expect("the rows are read");
+    kept_flows.sort();
+    let mut named = flows.clone();
+    named.sort();
+    assert_eq!(kept_flows, named);
     // The files the engine runs on are the program's, taken out of the repository's `flow/` of the build.
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../flow");
     for name in &flows {
