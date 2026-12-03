@@ -229,6 +229,14 @@ pub struct ObservedWords {
     pub held_title: String,
     /// Its text, with `{work}`, `{what}` and `{why}` as [`PausedWords::refused`] says them.
     pub held_text: String,
+    /// The title of the one the engine adds where a step of the fast check became slower from a commit of main, with
+    /// `{command}` and `{step}`.
+    pub slower_title: String,
+    /// Its text where a work this engine holds merged that commit: `{machine}`, `{command}`, `{step}`, `{unit}`, `{base}`
+    /// the commit, `{work}` the work, and `{before}`, `{after}` and `{line}` in seconds.
+    pub slower_text: String,
+    /// Its text where none did, with the same, but `{work}`.
+    pub slower_text_unowned: String,
 }
 
 /// Why a stalled work rests, made of these in one sentence: what it waits for and which cells could make it hold, then

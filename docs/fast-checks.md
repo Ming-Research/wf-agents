@@ -415,11 +415,12 @@ as git gives it in the engine's clone.
 
 Requests differ in what they change and which tests they name, so a request's total is never compared. Only a step whose
 seconds do not depend on the tests named is written (the run of the tests themselves is each test's own time, in the
-JUnit), and it is compared with the same step on the same machine, for the compiling and the linking the same crate or
-file. The runs are grouped by the commit of main they stood on, in the order the commits were made; a step is slower where
-its latest two groups are both past the line of the history of the groups before them (decision
-`a-line-comes-from-the-history-of-its-kind`), and it is said from the first group of the unbroken run past the line,
-with the merge that made the commit. A step with fewer than 19 earlier groups is not judged. The engine says it once, in
+JUnit), and it is compared with the same step of the same project on the same machine, for the compiling and the linking
+the same crate or file. The runs are grouped by the commit of main they stood on, in the order the commits were made; a
+step is slower from the earliest group from which every group, two at least, is past the line of the history of the
+groups before it (decision `a-line-comes-from-the-history-of-its-kind`), and it is said with the merge that made that
+commit, however long the step has been slower when the runs are looked at. A step with fewer than 19 groups before that
+commit is not judged. The engine says it once, in
 an observation for the architect; it holds no work for it, since what a request costs follows what the work changed
 (decision `the-seconds-of-each-step-of-a-fast-run-are-judged-by-the-history-of-the-same-step-and-unit`).
 

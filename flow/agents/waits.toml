@@ -139,7 +139,11 @@ no_call = "the work has no call {call}"
 # it says it; `unsaved_title` and `unsaved_text` where the store did not take a work that had ended as the engine held
 # it, `{work}` the work and `{why}` the cause as `[paused] unsaved` says it; `held_title` and `held_text` where a work's
 # records were refused as the engine started and it holds the work at fault, `{work}`, `{what}` and `{why}` as `title`
-# and `text` say them.
+# and `text` say them; `slower_title` and `slower_text` where a step of the fast check became slower from a commit of main that
+# a work this engine holds merged, `slower_text_unowned` where none did, `{command}`, `{step}` and `{unit}` the step as the
+# fast check's commands name it (the unit is empty where the step has none), `{machine}` the machine the runs were on,
+# `{base}` the commit of main the step is slower from, `{work}` the work that merged it, and `{before}`, `{after}` and
+# `{line}` the seconds the step took before, has taken since, and the line of the history before draws.
 [observed]
 title = "A refusal for a work that had ended"
 text = "{what} was refused by the work {work}, which had ended, so that nothing was paused. The cause: {why}"
@@ -149,6 +153,9 @@ unsaved_title = "A save the store did not take for a work that had ended"
 unsaved_text = "The store did not take what happened to the work {work}, which had ended, as the engine held it, so that nothing was kept and nothing was paused. The cause: {why}"
 held_title = "A work the engine could not hold"
 held_text = "{what} was refused by the work {work}, so that the engine holds it at fault and decides nothing more of it until the engine starts again. The cause: {why}"
+slower_title = "A step of the fast check became slower: {step} ({command})"
+slower_text = "On the machine {machine}, the step {step} of the command {command} for the unit `{unit}` took a median of {before} s in the fast runs that stood on commits of main before {base}, and takes {after} s in the runs that stood on {base} or after it; the line of the history of the earlier runs is {line} s. {base} is the commit of main that the work {work} merged."
+slower_text_unowned = "On the machine {machine}, the step {step} of the command {command} for the unit `{unit}` took a median of {before} s in the fast runs that stood on commits of main before {base}, and takes {after} s in the runs that stood on {base} or after it; the line of the history of the earlier runs is {line} s. {base} is a commit of main that no work this engine holds merged, so that `wait` lists this observation for no work: find it among the observations."
 
 # Why a work waits on the owner, by what it waits for, each said beside the cell the work waits at, which none names;
 # a question put to the owner is said by what it asks. Filled in a run: `{cell}` the cell by its id, given to each;

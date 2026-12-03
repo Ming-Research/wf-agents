@@ -151,7 +151,7 @@ pub struct Base {
 /// `page` or `lint`), the step, the unit the step worked on (empty for a step that has none, such as one crate compiled)
 /// and the machine the command ran on. Only steps whose seconds do not depend on which tests a request names are
 /// reported, so that the same step and unit of two requests can be compared.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Step {
     pub command: String,
     pub step: String,

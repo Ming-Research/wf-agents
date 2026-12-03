@@ -366,6 +366,9 @@ pub fn faults(flow: &Compiled) -> Vec<String> {
         ("observed.unsaved_text", &waits.observed.unsaved_text),
         ("observed.held_title", &waits.observed.held_title),
         ("observed.held_text", &waits.observed.held_text),
+        ("observed.slower_title", &waits.observed.slower_title),
+        ("observed.slower_text", &waits.observed.slower_text),
+        ("observed.slower_text_unowned", &waits.observed.slower_text_unowned),
         ("paused.cache_miss_fault", &waits.paused.cache_miss_fault),
         ("paused.cache_miss_unknown", &waits.paused.cache_miss_unknown),
         ("paused.batch_owner", &waits.paused.batch_owner),
@@ -3473,11 +3476,10 @@ impl Driver {
     /// as an architect's, with no work. What it said is kept with it, in the same transaction, so that it is not said
     /// again. Where the store fails, the driver stops.
     pub fn note_slow_steps(&mut self, now: Time, engine_project: &str) -> Result<usize, Fault> {
-        let slower = timed::steps_slower(
-            self.works
-                .values()
-                .flat_map(|held| held.work.timed.iter().map(|t| &t.reading)),
-        );
+        let slower = timed::steps_slower(self.works.values().flat_map(|held| {
+            let project = held.item.project.as_deref();
+            held.work.timed.iter().map(move |t| (project, &t.reading))
+        }));
         if slower.is_empty() {
             return Ok(0);
         }
@@ -3501,15 +3503,22 @@ impl Driver {
             if said.contains(&key) {
                 continue;
             }
-            let (title, text) = timed::say_slower(&slower);
             // A work the engine has not, as one whose records it does not hold, cannot be the work an observation is of.
             let engine_work = slower.work.map(WorkNumber).filter(|work| self.works.contains_key(work));
+            // The words are the flow's, of a work of the project whose runs were slower.
+            let Some(words) = (self.works.values())
+                .find(|held| held.item.project == slower.project)
+                .map(|held| held.flow.waits.observed.clone())
+            else {
+                continue;
+            };
+            let (title, text) = timed::say_slower(&words, &slower, engine_work);
             let new = NewObservation {
                 text,
                 title: Some(title),
                 tags: Vec::new(),
                 project: engine_project.to_string(),
-                reported_by: engine_project.to_string(),
+                reported_by: slower.project.clone().unwrap_or_else(|| engine_project.to_string()),
                 engine_work,
             };
             if let Err(fault) = self.store.add_slow_step_observation(&new, now, &key) {

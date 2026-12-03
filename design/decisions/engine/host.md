@@ -70,5 +70,7 @@ The check before a merge sends a work back where its tests that main has took pa
 - rejected: an agent proposed judging by processor time and instruction counts and by another run of the full workflows on main's head; the owner rejected it, because it is too complex, and the machine is stable: what is slow is the eight runners competing for the processor.
 
 ### decision the-seconds-of-each-step-of-a-fast-run-are-judged-by-the-history-of-the-same-step-and-unit
-The engine keeps each fast run's step seconds, machine and main commit, and says in an observation a step slower on a machine from a main commit than the history of the same step and unit says.
+The engine keeps each fast run's step seconds, machine and main commit, and says in an observation, marked by `engine_work` as the work that merged that commit, a step slower than its own history.
 - rejected: an agent proposed sending the work back at the check before the merge where its own fast requests are slower than that history; the owner rejected it, because a request's seconds follow what the work changed, such as the lowest crate, so a work would be held for what it must do.
+- rejected: an agent proposed judging a request's total seconds; the owner rejected it, because requests differ in what they change and which tests they name, so only the same step of the same unit on the same machine is alike.
+- rejected: an agent proposed working out the commit of main a run stood on each time the runs are judged; the owner rejected it, because for the 3,874 runs kept that takes 96 s, against 0.5 s, a hundredth of a fast job's median of 50 s (data: `research/fast-step-bases-measured.md`).
