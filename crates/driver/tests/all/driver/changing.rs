@@ -261,6 +261,24 @@ fn merge_round_failed_after_sending(h: &mut H, work: WorkNumber, answered: Optio
     );
 }
 
+/// The merge round of the work fails before it sent any request: the work's run of the merge is open and at rest.
+fn merge_round_failed_before_sending(h: &mut H, work: WorkNumber) {
+    let (run, cell, ..) = h.round(work);
+    assert_eq!(cell, "merge");
+    let spent = h.spent();
+    h.on(
+        work,
+        Event::Failed {
+            run,
+            why: "the head of main moved".to_string(),
+            failure: decide::run::Failure::Other,
+            resets: None,
+            hindrance: None,
+            spent,
+        },
+    );
+}
+
 // The merge request was sent and the round that sent it failed before it heard: no round is under way, and the merge may
 // be on main, so a cancel is refused, and kept nowhere; once the request is answered as not landed, the cancel is taken.
 // Fails where a cancel is taken while the request has no answer, which records the work as cancelled with the merge on
@@ -312,6 +330,25 @@ fn a_cancel_and_a_merge_outside_the_engine_are_refused_once_the_merge_request_la
     assert!(h.d().work(wa).unwrap().work.records.cancelled().is_none());
 }
 
+// A merge round that failed before it sent any request leaves nothing on main: the work, paused or waiting to try again,
+// takes the cancel as any work does. Fails where a cancel is refused for the run of the merge being open alone.
+#[test]
+fn a_cancel_asked_after_a_merge_round_failed_before_it_sent_any_request_is_taken() {
+    let mut h = H::new();
+    let (a, wa) = h.add(new_item("a", &[], "short"));
+    h.let_on(wa);
+    h.hands_in(wa, &[("plan", None)]);
+    merge_round_failed_before_sending(&mut h, wa);
+    assert!(
+        h.d().work(wa).unwrap().work.merge_sent.is_empty(),
+        "no request was sent"
+    );
+    let (changed, todos) = h.changes(vec![(a, Asked::Cancel)]).expect("the cancel is taken");
+    assert_eq!(changed, [true]);
+    h.released(todos);
+    assert_eq!(h.decision(wa), Decision::Ended(End::Cancelled));
+}
+
 // A request answered as not landed is no doubt: the work, its merge failed, takes the cancel as any work does.
 #[test]
 fn a_cancel_asked_once_the_merge_request_was_answered_as_not_landed_is_taken() {
@@ -339,19 +376,7 @@ fn a_work_whose_merge_round_failed_is_ended_as_merged_outside_the_engine() {
         if sent {
             merge_round_failed_after_sending(&mut h, wa, None);
         } else {
-            let (run, ..) = h.round(wa);
-            let spent = h.spent();
-            h.on(
-                wa,
-                Event::Failed {
-                    run,
-                    why: "the head of main moved".to_string(),
-                    failure: decide::run::Failure::Other,
-                    resets: None,
-                    hindrance: None,
-                    spent,
-                },
-            );
+            merge_round_failed_before_sending(&mut h, wa);
         }
         let (changed, todos) = h
             .changes(vec![(a, Asked::MergedOutside(9))])
