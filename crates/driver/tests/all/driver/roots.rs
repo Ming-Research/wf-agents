@@ -391,3 +391,110 @@ fn a_root_of_a_project_is_depended_on_by_an_item_of_another_and_left_alone() {
     taken(&mut h, vec![(later, Asked::Item(ItemChange::DependsOn(root)))]);
     assert_eq!(depends_on(&h, later), [root]);
 }
+
+// Corner cases of the rule, each judged by the same reference as the rest of this file: the owner's page draws an item
+// at a root where no item of its own project depends on it, or, for one that has not ended, none of its project that
+// has not ended does (decision `an-item-needs-a-parent`).
+
+// An item added under items of two projects has a parent of its own project in one of them, which is enough: the rule
+// asks for one parent of its own project, not that every item it stands under is of it.
+#[test]
+fn an_item_added_under_items_of_two_projects_has_a_parent_where_one_is_of_its_own() {
+    let mut h = H::new();
+    let over = in_project(&mut h, "w", "over", &[]);
+    let (home, _) = h.add(NewItem {
+        project: "f".to_string(),
+        root: true,
+        ..new_item("home of f", &[], "deliver")
+    });
+    let (item, _) = h.add(NewItem {
+        under: vec![over, home],
+        project: "f".to_string(),
+        ..new_item("of f", &[], "short")
+    });
+    assert_eq!(depends_on(&h, over), [item]);
+    assert_eq!(depends_on(&h, home), [item]);
+}
+
+// A parent that has ended is no parent of an item that has not: the item below two parents stands at a root once both
+// have ended, though one of them ended in an earlier act and the other ends in this.
+#[test]
+fn an_item_that_has_not_ended_is_left_at_a_root_where_its_last_parent_ends_after_another_ended_before() {
+    let mut h = H::new();
+    let (below, _) = h.add(new_item("below", &[], "short"));
+    let (above, _) = h.add(new_item("above", &[below], "short"));
+    // The home is one of its two parents and ends first, which is allowed as the other stays.
+    let home = h.homes[&below];
+    taken(&mut h, vec![(home, Asked::Cancel)]);
+    assert_eq!(refused(&mut h, vec![(above, Asked::Cancel)]), orphaned(&[(below, true)]));
+    // Both ended in one act, below with them, each left a parent that has ended, which is all one that has ended needs.
+    taken(&mut h, vec![(above, Asked::Cancel), (below, Asked::Cancel)]);
+}
+
+// An end as merged outside the engine ends the item as a cancel does, and leaves its children as it does.
+#[test]
+fn an_end_as_merged_outside_the_engine_that_leaves_an_item_at_a_root_is_refused() {
+    let mut h = H::new();
+    let (below, _) = h.add(new_item("below", &[], "short"));
+    let (above, _) = h.add(new_item("above", &[below], "short"));
+    lose_home(&mut h, below);
+    assert_eq!(
+        refused(&mut h, vec![(above, Asked::MergedOutside(7))]),
+        orphaned(&[(below, true)])
+    );
+}
+
+// Each item an act leaves at a root is named, in the order of the numbers, whatever order the act asked in.
+#[test]
+fn every_item_an_act_leaves_at_a_root_is_named_in_the_order_of_their_numbers() {
+    let mut h = H::new();
+    let top = leaf(&mut h, "top");
+    let mut under = Vec::new();
+    for title in ["a", "b", "c"] {
+        let new = NewItem {
+            under: vec![top],
+            ..new_item(title, &[], "short")
+        };
+        under.push(h.add(new).0);
+    }
+    let mut asked = Vec::new();
+    let mut left = Vec::new();
+    for item in under.iter().rev() {
+        asked.push((top, Asked::Item(ItemChange::NoLongerDependsOn(*item))));
+    }
+    for item in &under {
+        left.push((*item, true));
+    }
+    assert_eq!(refused(&mut h, asked), orphaned(&left));
+}
+
+// An item moved in one act from a parent of its project to one of another project has no parent in its own.
+#[test]
+fn an_item_moved_to_a_parent_of_another_project_is_left_at_a_root_of_its_own() {
+    let mut h = H::new();
+    let x = in_project(&mut h, "f", "x", &[]);
+    let other = in_project(&mut h, "w", "of w", &[]);
+    let home = h.homes[&x];
+    let moves = vec![
+        (home, Asked::Item(ItemChange::NoLongerDependsOn(x))),
+        (other, Asked::Item(ItemChange::DependsOn(x))),
+    ];
+    assert_eq!(refused(&mut h, moves), orphaned(&[(x, true)]));
+}
+
+// An item added under an item it depends on would be a circle, which is refused as a change of the item would be, and
+// the add leaves nothing.
+#[test]
+fn an_item_added_under_an_item_it_depends_on_is_refused_as_a_circle() {
+    let mut h = H::new();
+    let (below, _) = h.add(new_item("below", &[], "short"));
+    let new = NewItem {
+        under: vec![below],
+        ..new_item("round", &[below], "short")
+    };
+    let failed = h.refused(|d, now| d.add(now, new).map(drop));
+    let Failed::NotChanged { refused, .. } = failed else {
+        panic!("{failed:?}")
+    };
+    assert!(matches!(refused[..], [NotMade { why: Refused::Unchangeable(Unchangeable::Circle(_)), .. }]));
+}
