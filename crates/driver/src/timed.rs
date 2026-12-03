@@ -611,12 +611,13 @@ pub struct StepSlower {
 /// past that line too, which began the run. It is found the same whenever the runs are looked at, however long the step
 /// has been slower. A step is not judged where fewer than [`HISTORY_SAMPLES`] groups are before the run, and the line it
 /// is given is that of those groups. A run that stood on no known commit of main, and a step with no machine, are not
-/// judged. In the order of the steps' machines, commands, names and units.
-pub fn steps_slower<'a>(readings: impl Iterator<Item = &'a Reading>) -> Vec<StepSlower> {
-    type Key = (String, String, String, String);
+/// judged. Each reading comes with the project of its work, since the steps of one project's runs say nothing of
+/// another's. In the order of the projects, machines, commands, names and units.
+pub fn steps_slower<'a>(readings: impl Iterator<Item = (Option<&'a str>, &'a Reading)>) -> Vec<StepSlower> {
+    type Key = (Option<String>, String, String, String, String);
     // For each step and machine, each commit of main with its time and work, and what the step took in the runs on it.
     let mut found: BTreeMap<Key, BTreeMap<(u64, String), (Option<u64>, Vec<f64>)>> = BTreeMap::new();
-    for reading in readings.filter(|r| r.source == Source::Fast) {
+    for (project, reading) in readings.filter(|(_, r)| r.source == Source::Fast) {
         let Some(base) = &reading.base else {
             continue;
         };
@@ -625,6 +626,7 @@ pub fn steps_slower<'a>(readings: impl Iterator<Item = &'a Reading>) -> Vec<Step
                 continue;
             };
             let key = (
+                project.map(str::to_string),
                 machine.clone(),
                 step.command.clone(),
                 step.step.clone(),
