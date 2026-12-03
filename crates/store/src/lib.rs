@@ -146,12 +146,14 @@ pub struct RetiredPause {
 }
 
 /// An account the agents' program may run under, added, removed or taken as the one the agents run under, by the name
-/// the owner gave it, at this time: what the store keeps of it, every one in order. Its token is kept outside the
-/// store.
+/// the owner gave it, at this time: what the store keeps of it, every one in order. Its credential is kept outside the
+/// store: a token in the keychain, or a login directory in the data directory.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AccountRecord {
     pub name: String,
     pub what: AccountAct,
+    /// What the account's credential is, of a record that adds the account; none of any other record.
+    pub kind: Option<AccountKind>,
     pub at: Time,
     /// Who did it: the owner, or the engine, which only takes an account, at a usage limit.
     pub taker: AccountTaker,
@@ -165,6 +167,15 @@ pub struct AccountRecord {
 pub enum AccountTaker {
     Owner,
     Engine,
+}
+
+/// What an account's credential is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum AccountKind {
+    /// A token or an API key the owner pasted, kept in the macOS login keychain.
+    Token,
+    /// A login directory the engine made in the data directory, in which the owner signed the program in.
+    Login,
 }
 
 /// What was done to an account.
@@ -667,7 +678,7 @@ impl Storage for Store {
     fn accounts(&self) -> Result<Vec<AccountRecord>, Fault> {
         let mut query = cached(
             &self.db,
-            "SELECT name, what, time, taker, left_resets FROM accounts ORDER BY n",
+            "SELECT name, what, time, taker, left_resets, kind FROM accounts ORDER BY n",
         )?;
         let rows = query.query_map([], |row| {
             Ok((
@@ -676,14 +687,16 @@ impl Storage for Store {
                 row.get::<_, u64>(2)?,
                 row.get::<_, String>(3)?,
                 row.get::<_, Option<u64>>(4)?,
+                row.get::<_, Option<String>>(5)?,
             ))
         })?;
         let mut records = Vec::new();
         for row in rows {
-            let (name, what, time, taker, left_resets) = row?;
+            let (name, what, time, taker, left_resets, kind) = row?;
             records.push(AccountRecord {
                 name,
                 what: tables::from_name("accounts", what)?,
+                kind: kind.map(|kind| tables::from_name("accounts", kind)).transpose()?,
                 at: Time(time),
                 taker: tables::from_name("accounts", taker)?,
                 left_resets: left_resets.map(Time),
@@ -695,10 +708,22 @@ impl Storage for Store {
     fn keep_account(&mut self, record: &AccountRecord) -> Result<(), Fault> {
         let what = tables::name("accounts", &record.what)?;
         let taker = tables::name("accounts", &record.taker)?;
+        let kind = record
+            .kind
+            .as_ref()
+            .map(|kind| tables::name("accounts", kind))
+            .transpose()?;
         execute(
             &self.db,
-            "INSERT INTO accounts (name, what, time, taker, left_resets) VALUES (?1, ?2, ?3, ?4, ?5)",
-            rusqlite::params![record.name, what, record.at.0, taker, record.left_resets.map(|t| t.0)],
+            "INSERT INTO accounts (name, what, time, taker, left_resets, kind) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            rusqlite::params![
+                record.name,
+                what,
+                record.at.0,
+                taker,
+                record.left_resets.map(|t| t.0),
+                kind
+            ],
         )?;
         Ok(())
     }

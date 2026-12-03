@@ -58,6 +58,9 @@ pub struct Usage {
     pub looked: Option<Time>,
     /// Why the latest look under the account failed, where it did.
     pub failed: Option<String>,
+    /// How that look failed, where it did, as the failure of the round it stands for is told apart: with `failed`,
+    /// which says why in words.
+    pub failure: Option<decide::run::Failure>,
 }
 
 impl Usage {
@@ -121,9 +124,11 @@ impl Usages {
         if let Some(said) = said {
             usage.seen = Some((now, said));
         }
-        usage.failed = match found {
-            Found::Down { failure, why, .. } if *failure != decide::run::Failure::UsageLimit => Some(why.clone()),
-            _ => None,
+        (usage.failed, usage.failure) = match found {
+            Found::Down { failure, why, .. } if *failure != decide::run::Failure::UsageLimit => {
+                (Some(why.clone()), Some(*failure))
+            }
+            _ => (None, None),
         };
         *usage != was
     }
@@ -146,6 +151,7 @@ mod tests {
                 .map(|name| AccountRecord {
                     name: name.to_string(),
                     what: AccountAct::Added,
+                    kind: Some(store::AccountKind::Token),
                     at: Time(0),
                     taker: AccountTaker::Owner,
                     left_resets: None,
@@ -209,6 +215,7 @@ mod tests {
             away.failed.as_deref(),
             Some("The network does not reach the agents' service.")
         );
+        assert_eq!(away.failure, Some(decide::run::Failure::Offline));
         // A look that met the usage limit is a word on the usage, and failed nothing.
         let limit = Found::Down {
             failure: decide::run::Failure::UsageLimit,
@@ -221,11 +228,13 @@ mod tests {
         assert!(usages.looked(&accounts, at, "home", &limit, Some(at_limit.clone())));
         let home = usages.of("home").unwrap();
         assert_eq!((home.failed.clone(), home.seen.clone()), (None, Some((at, at_limit))));
+        assert_eq!(home.failure, None, "a usage limit is no failure");
         let later = Time(at.0 + LOOK_AFTER_MS + 1);
         assert_eq!(usages.looks(&accounts, later), ["work", "home", "away"]);
         // A later look that finds the outside well puts the earlier failure by, though it heard nothing.
         assert!(usages.looked(&accounts, later, "away", &Found::Well, None));
         assert_eq!(usages.of("away").unwrap().failed, None);
+        assert_eq!(usages.of("away").unwrap().failure, None);
         // A look that fails after one that heard the usage keeps what was heard, and says why it failed.
         usages.looks(&accounts, Time(later.0 + LOOK_AFTER_MS + 1));
         let refused = down(
@@ -239,6 +248,7 @@ mod tests {
             work.failed.as_deref(),
             Some("the token of the account work could not be read")
         );
+        assert_eq!(work.failure, Some(decide::run::Failure::CannotRun));
     }
 
     // Microseconds, nothing run: a removed account's usage would otherwise stand for a new account of its name.

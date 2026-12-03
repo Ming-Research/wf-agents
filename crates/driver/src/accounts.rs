@@ -10,7 +10,7 @@
 
 use std::collections::BTreeMap;
 
-use store::{AccountAct, AccountRecord, AccountTaker};
+use store::{AccountAct, AccountKind, AccountRecord, AccountTaker};
 use work::Time;
 
 use crate::outage::Limit;
@@ -31,11 +31,12 @@ pub enum Instead {
     AtLimit(String),
 }
 
-/// An account that has been added and not removed since: its name, and when it was added.
+/// An account that has been added and not removed since: its name, when it was added, and what its credential is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Live {
     pub name: String,
     pub added: Time,
+    pub kind: AccountKind,
 }
 
 /// A move the engine made at a usage limit: when it took an account, which account it was running the agents under
@@ -76,6 +77,15 @@ pub fn name_fault(name: &str) -> Option<String> {
 pub fn token_fault(token: &str) -> Option<String> {
     let shaped = !token.is_empty() && (token.chars()).all(|c| !c.is_whitespace() && !c.is_control());
     (!shaped).then(|| "the token is empty, or holds a space or a control character: copy it again whole".to_string())
+}
+
+/// What the credential of the account of this name was as the latest of these records added it; none where none did.
+fn kind_before(records: &[AccountRecord], name: &str) -> Option<AccountKind> {
+    (records.iter().rev())
+        .find(|r| r.name == name && r.what == AccountAct::Added)
+        // default: the store keeps a kind on every row that adds an account (its CHECK), so a record with none is only
+        // one built by hand, whose credential is a token as every earlier one was.
+        .map(|r| r.kind.unwrap_or(AccountKind::Token))
 }
 
 impl Accounts {
@@ -123,6 +133,9 @@ impl Accounts {
                     live.push(Live {
                         name: record.name.clone(),
                         added: record.at,
+                        // default: the store keeps a kind on every row that adds an account (its CHECK), so a record
+                        // with none is only one built by hand, whose credential is a token as every earlier one was.
+                        kind: record.kind.unwrap_or(AccountKind::Token),
                     });
                 }
                 AccountAct::Removed => live.retain(|l| l.name != record.name),
@@ -137,16 +150,26 @@ impl Accounts {
         self.live().iter().any(|l| l.name == name)
     }
 
-    /// The names whose latest record is a removal: the accounts whose tokens are to be let go of, until they are.
-    pub fn removed(&self) -> Vec<String> {
-        let mut removed: Vec<String> = Vec::new();
-        for record in &self.records {
-            removed.retain(|name| *name != record.name);
-            if record.what == AccountAct::Removed {
-                removed.push(record.name.clone());
+    /// The accounts whose latest record is a removal, each with what its credential was as it was added: the accounts
+    /// whose credentials are to be let go of, until they are.
+    pub fn removed(&self) -> Vec<(String, AccountKind)> {
+        let mut removed: Vec<(String, AccountKind)> = Vec::new();
+        for (i, record) in self.records.iter().enumerate() {
+            removed.retain(|(name, _)| *name != record.name);
+            if record.what == AccountAct::Removed
+                && let Some(kind) = kind_before(&self.records[..i], &record.name)
+            {
+                removed.push((record.name.clone(), kind));
             }
         }
         removed
+    }
+
+    /// What the credential of the account of this name is, as it was added, the latest time it was; none where none of
+    /// the name was ever added. An account removed is still known by what its credential was, which is what is let go
+    /// of.
+    pub fn kind_of(&self, name: &str) -> Option<AccountKind> {
+        kind_before(&self.records, name)
     }
 
     /// The account a command of a session runs under at `now`, the session's last try having run under this one: that
@@ -193,6 +216,7 @@ mod tests {
         AccountRecord {
             name: name.to_string(),
             what,
+            kind: (what == AccountAct::Added).then_some(store::AccountKind::Token),
             at: Time(at),
             taker: store::AccountTaker::Owner,
             left_resets: None,
@@ -221,12 +245,58 @@ mod tests {
         assert_eq!(accounts.taken_at(), Some(Time(4)));
     }
 
+    // The accounts live say what each one's credential is as it was added, and an account added again under a name that
+    // was removed is the credential it was added with then. Fails where every account is a token, or the credential of
+    // an account removed is kept for the one that takes its name.
+    #[test]
+    fn each_account_live_says_what_its_credential_is_as_it_was_added() {
+        let mut accounts = Accounts::default();
+        let added = |name: &str, kind: store::AccountKind, at: u64| AccountRecord {
+            kind: Some(kind),
+            ..record(name, AccountAct::Added, at)
+        };
+        accounts.push(added("key", store::AccountKind::Token, 1));
+        accounts.push(added("plan", store::AccountKind::Login, 2));
+        let kinds = |accounts: &Accounts| -> Vec<(String, store::AccountKind)> {
+            (accounts.live().into_iter()).map(|l| (l.name, l.kind)).collect()
+        };
+        assert_eq!(
+            kinds(&accounts),
+            [
+                ("key".to_string(), store::AccountKind::Token),
+                ("plan".to_string(), store::AccountKind::Login)
+            ]
+        );
+        accounts.push(record("plan", AccountAct::Removed, 3));
+        accounts.push(added("plan", store::AccountKind::Token, 4));
+        assert_eq!(
+            kinds(&accounts),
+            [
+                ("key".to_string(), store::AccountKind::Token),
+                ("plan".to_string(), store::AccountKind::Token)
+            ]
+        );
+        // An account removed is known by what its credential was, which is what is let go of; one never added is not
+        // known.
+        accounts.push(added("sign-in", store::AccountKind::Login, 5));
+        accounts.push(record("sign-in", AccountAct::Removed, 6));
+        assert_eq!(
+            accounts.removed(),
+            [("sign-in".to_string(), store::AccountKind::Login)],
+            "a removed login is let go of as a login"
+        );
+        assert_eq!(accounts.kind_of("sign-in"), Some(store::AccountKind::Login));
+        assert_eq!(accounts.kind_of("plan"), Some(store::AccountKind::Token));
+        assert_eq!(accounts.kind_of("never"), None);
+    }
+
     #[test]
     fn the_moves_are_the_accounts_the_engine_took_newest_first_each_with_the_account_it_left() {
         let mut accounts = Accounts::default();
         let by_engine = |name: &str, at: u64, left_resets: Option<u64>| AccountRecord {
             name: name.to_string(),
             what: AccountAct::Taken,
+            kind: None,
             at: Time(at),
             taker: AccountTaker::Engine,
             left_resets: left_resets.map(Time),
@@ -288,15 +358,15 @@ mod tests {
             (None, Some(Instead::NoAccount)),
             "with none in use, under none: its token cannot be given"
         );
-        assert_eq!(accounts.removed(), ["old"]);
+        assert_eq!(accounts.removed(), [("old".to_string(), store::AccountKind::Token)]);
         accounts.push(record("old", AccountAct::Added, 6));
         assert_eq!(
             accounts.removed(),
-            Vec::<String>::new(),
+            Vec::<(String, store::AccountKind)>::new(),
             "added again, its token is the new one"
         );
         accounts.push(record("work", AccountAct::Removed, 7));
-        assert_eq!(accounts.removed(), ["work"]);
+        assert_eq!(accounts.removed(), [("work".to_string(), store::AccountKind::Token)]);
     }
 
     #[test]

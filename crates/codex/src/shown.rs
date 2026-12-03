@@ -29,10 +29,11 @@ pub fn shown(result: &[u8]) -> Result<Shown, String> {
         Some("turn.completed") => Ok(Shown::Returned {
             text: None,
             structured: None,
-            turns: Some(1),
-            duration_ms: None,
-            models: Vec::new(),
-            written: None,
+            // What the program printed of the thread's usage, each count under its own key.
+            printed: (value["usage"].as_object().into_iter().flatten())
+                .filter(|(_, count)| count.is_u64())
+                .map(|(key, count)| (key.clone(), count.clone()))
+                .collect(),
         }),
         _ => Err("it is not the end of a turn".to_string()),
     }
@@ -60,5 +61,44 @@ pub fn done(line: &[u8]) -> Vec<Done> {
             // default: a message with no text shows nothing, in the feed that nothing else reads.
             .unwrap_or_default(),
         _ => Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // The end of a turn is shown by the keys the program printed its usage under, each with its count and in no name of
+    // ours, and a count that is no number is left out; a turn that failed is shown with why. Fails where a key is named
+    // by the engine, not by the program, or a text is taken for a count.
+    #[test]
+    fn the_end_of_a_turn_shows_the_keys_the_program_printed_and_a_failed_one_why() {
+        let done = br#"{"type":"turn.completed","usage":{"input_tokens":24763,"cached_input_tokens":24704,"output_tokens":122,"reasoning_output_tokens":64,"service_tier":"default"}}"#;
+        assert_eq!(
+            shown(done),
+            Ok(Shown::Returned {
+                text: None,
+                structured: None,
+                printed: vec![
+                    ("cached_input_tokens".to_string(), Value::from(24704)),
+                    ("input_tokens".to_string(), Value::from(24763)),
+                    ("output_tokens".to_string(), Value::from(122)),
+                    ("reasoning_output_tokens".to_string(), Value::from(64)),
+                ],
+            })
+        );
+        assert_eq!(
+            shown(br#"{"type":"turn.completed"}"#),
+            Ok(Shown::Returned {
+                text: None,
+                structured: None,
+                printed: Vec::new(),
+            })
+        );
+        assert_eq!(
+            shown(br#"{"type":"turn.failed","error":{"message":"it broke"}}"#),
+            Ok(Shown::Failed(Some("it broke".to_string())))
+        );
+        assert!(shown(br#"{"type":"item.completed"}"#).is_err());
     }
 }

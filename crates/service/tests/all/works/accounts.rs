@@ -17,6 +17,7 @@ fn holding(records: &[(&str, AccountAct)]) -> (tempfile::TempDir, Store) {
         let record = AccountRecord {
             name: name.to_string(),
             what: *what,
+            kind: (*what == AccountAct::Added).then_some(store::AccountKind::Token),
             at: Time(START.0 + n),
             taker: store::AccountTaker::Owner,
             left_resets: None,

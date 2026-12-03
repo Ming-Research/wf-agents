@@ -156,6 +156,14 @@
   margin: var(--space-8) 0;
 }
 
+/* The sentence that gives the command to sign an account in, which holds the path of the data directory twice: it takes
+   the room beside its button and breaks where the window ends, however long the path. */
+.account-login {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .command {
   padding: 0 var(--space-4);
   border-radius: var(--corner);
