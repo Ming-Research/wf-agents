@@ -286,7 +286,8 @@ impl Scanner {
     fn ends_at_closer(&mut self, brace: bool) {
         let left = self.open.len();
         let goes_on = brace && (self.test.is_some() || self.external.is_some()) && self.expression_goes_on();
-        let type_goes_on = brace && !self.rust && self.external.is_some() && self.type_goes_on();
+        let type_goes_on =
+            brace && !self.rust && self.external.is_some() && (self.type_goes_on() || self.branch_follows());
         for region in [&mut self.test, &mut self.external] {
             let Some(marked) = *region else { continue };
             let ends = if marked.item { !type_goes_on } else { !goes_on };
@@ -305,6 +306,18 @@ impl Scanner {
             i += 1;
         }
         matches!(self.get(i), Some('{' | '[' | '=' | '|' | '&' | '>'))
+    }
+
+    /// Whether the `}` at the scan's place, in the page's code, is followed, past blanks and line ends, by the branch
+    /// that goes on its statement: `else`, `catch` or `finally`, as in `if (..) { .. } else { .. }`.
+    fn branch_follows(&self) -> bool {
+        let mut i = self.at + 1;
+        while self.get(i).is_some_and(char::is_whitespace) {
+            i += 1;
+        }
+        ["else", "catch", "finally"]
+            .iter()
+            .any(|word| self.starts_at(i, word) && !self.get(i + word.len()).is_some_and(ident))
     }
 
     /// Whether the expression a `}` at the scan's place ends goes on after it, as a statement or an arm marked as a
