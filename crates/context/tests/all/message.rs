@@ -2191,9 +2191,14 @@ fn each_version_of_a_datum_given_as_all_is_given_within_the_bound_with_its_own_l
 // bytes left out said after the fence; the version itself is not given then, so the line says no place.
 #[test]
 fn what_changed_in_a_version_is_given_within_the_bound_with_a_line_saying_what_was_left_out() {
-    // The change is more lines than the bound allows, and fewer than the whole.
-    let long: String = (0..6000).map(|n| format!("let value{n:04} = 1;\n")).collect();
+    // The cut of a change does not depend on how many bytes the words allow, so the words are copied with a bound of a
+    // few hundred bytes and a short change passes it; the real bound is held where a version is exactly that long
+    // (`a_version_at_the_bytes_allowed_is_whole_and_one_byte_more_is_cut_and_said_to_be_given_whole_by_version`). The
+    // change is more bytes than the bound allows, and fewer than the whole.
+    let bound = 600;
+    let long: String = (0..200).map(|n| format!("let value{n:04} = 1;\n")).collect();
     let mut sim = support::small();
+    std::sync::Arc::make_mut(&mut sim.words).given.bound.content_bytes = bound;
     sim.writes("request", "Greet the user.");
     carry(&mut sim, &[("plan", "Greet by name.", None)]);
     carry(&mut sim, &[("code", &long, None)]);
@@ -2202,16 +2207,16 @@ fn what_changed_in_a_version_is_given_within_the_bound_with_a_line_saying_what_w
         &[("opinions", "Name the error.", None), ("verdict", "no", Some("no"))],
     );
     carry(&mut sim, &[("plan", "Greet by name, and say why.", None)]);
-    let changed = long.replacen("= 1;", "= 2;", 2000);
+    let changed = long.replacen("= 1;", "= 2;", 50);
     carry(&mut sim, &[("code", &changed, None)]);
     let entered = sim.enter(&sim.round().expect("the review is entered again"), false);
     let diff = entered.run.data[&BlockId::from("code")].diff.clone().expect("a change");
     let size = diff.trim_end_matches('\n').len();
-    assert!(size > bound() && size < long.len(), "{size} bytes");
+    assert!(size > bound && size < long.len(), "{size} bytes");
     let heading = change_heading("code", 1, 2, &by_line("engineer"));
     let (body, after) = under(&entered.text, &heading);
     assert!(
-        body.len() <= bound() && body.starts_with(diff.lines().next().unwrap()),
+        body.len() <= bound && body.starts_with(diff.lines().next().unwrap()),
         "{body}"
     );
     let left = left_out(body);
