@@ -7,7 +7,7 @@
 //!
 //! A cause outside every work and the same for all of them (the sign-in, the account's usage limit, the network, the
 //! service down or overloaded, the program itself failing to run) holds every work's rounds, and the engine then
-//! checks the outside by itself ([`crate::outside`]); what is one round's own, as a crash after it reached the service
+//! checks the outside by itself (`carry::outside`); what is one round's own, as a crash after it reached the service
 //! or a cut answer, is tried again in passing.
 
 use std::net::{TcpStream, ToSocketAddrs};
@@ -22,7 +22,7 @@ use program::{Fields, Program};
 const LOOK_WAIT: Duration = Duration::from_secs(5);
 
 /// The look at the network to the agents' service, which the check of the outside takes while the agents' rounds wait
-/// for it ([`crate::outside`]): whether the service's host, as the program names it from the engine's environment,
+/// for it (`carry::outside`): whether the service's host, as the program names it from the engine's environment,
 /// resolves and takes a connection within a few seconds. Looking costs no round and writes nothing in a session.
 #[derive(Clone)]
 pub struct Look(pub Arc<dyn Program>);

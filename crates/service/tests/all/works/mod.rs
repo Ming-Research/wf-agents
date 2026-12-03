@@ -208,8 +208,12 @@ pub struct Trial {
 /// The keep-warm pings handed out and not yet answered, each with its reply.
 type Pings = Arc<Mutex<Vec<(Ping, PingReply)>>>;
 
-/// The answers the agents' carrier gives to the forks it is asked, in order.
-type Forks = Arc<Mutex<std::collections::VecDeque<Result<service::Forked, service::ForkFailed>>>>;
+/// The forks the agents' carrier is asked, as it was given them, and the answers it gives, in order.
+#[derive(Clone, Default)]
+struct Forks {
+    answers: Arc<Mutex<std::collections::VecDeque<Result<service::Forked, service::ForkFailed>>>>,
+    asked: Arc<Mutex<Vec<service::Fork>>>,
+}
 
 impl Trial {
     /// The loop with the trial's script, on an empty store.
@@ -329,6 +333,13 @@ impl Trial {
             .as_ref()
             .map(|pings| pings.lock().expect("the pings").iter().map(|(p, _)| p.work).collect());
         pings.unwrap_or_default()
+    }
+
+    /// The account each keep-warm ping in hand was handed out with, in order.
+    pub fn ping_accounts(&self) -> Vec<Option<service::Account>> {
+        let pings = self.pings.as_ref().expect("sessions kept warm");
+        let pings = pings.lock().expect("the pings");
+        pings.iter().map(|(ping, _)| ping.account.clone()).collect()
     }
 
     /// The first keep-warm ping in hand ends, having read the session from the cache.
@@ -753,8 +764,8 @@ impl Rounds for Warm {
         fork: service::Fork,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<service::Forked, service::ForkFailed>> + Send + '_>>
     {
-        let _ = fork;
-        let answer = self.forks.lock().expect("the forks").pop_front();
+        self.forks.asked.lock().expect("the forks asked").push(fork);
+        let answer = self.forks.answers.lock().expect("the forks").pop_front();
         Box::pin(async move { answer.expect("a fork is asked that the test gave no answer for") })
     }
 }

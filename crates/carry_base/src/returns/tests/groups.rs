@@ -95,7 +95,7 @@ impl W {
         if dealt_with.contains(&"write_words") {
             r["outcome"]["outputs"]["write_words"] = json!("As you said.");
         }
-        let came = came(&r, &self.flow, cell(&self.flow), &words())
+        let came = came(&r, &self.flow, cell(&self.flow), &beside())
             .expect("it is read")
             .came;
         let event = Event::Returned {

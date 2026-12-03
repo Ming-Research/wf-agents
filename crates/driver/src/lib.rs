@@ -1411,6 +1411,7 @@ impl Driver {
                 Planned {
                     item: Item::new(adding, now, first.clone(), Vec::new()),
                     merging: false,
+                    merge_under_way: false,
                     ended: None,
                     letting_go: false,
                     placed: false,
@@ -1497,6 +1498,7 @@ impl Driver {
                 let planned = Planned {
                     item: held.item.clone(),
                     merging: changes::merging(&held.flow, &held.work),
+                    merge_under_way: changes::merge_under_way(&held.flow, &held.work),
                     ended: match held.standing {
                         Standing::Ended(end) => Some(end),
                         _ => None,
