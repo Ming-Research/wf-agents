@@ -193,10 +193,10 @@ fn a_marker_lists_a_name_written_between_backticks_in_a_longer_text() {
     assert_eq!(faults_of(&other, true), ["x:2: plan_a in \"the `plan_a` of it\""]);
 }
 
-// Reference: the ECMAScript specification, "IfStatement" and "TryStatement": `if (..) {..} else {..}` and
-// `try {..} catch {..}` are each one statement, and a marker before a statement covers all of it.
+// Reference: the ECMAScript specification, "IfStatement": `if (..) {..} else {..}` is one statement, and a marker
+// before a statement covers all of it.
 #[test]
-fn a_marker_in_the_pages_code_covers_an_if_statement_with_its_else_and_a_try_with_its_catch() {
+fn a_marker_in_the_pages_code_covers_an_if_statement_with_its_else() {
     let branches = lines(&[
         "function f(c: boolean, x: any) {",
         "  // external-format(found): a made-up file",
@@ -209,6 +209,11 @@ fn a_marker_in_the_pages_code_covers_an_if_statement_with_its_else_and_a_try_wit
         "}",
     ]);
     assert_eq!(faults_of(&branches, false), ["x:8: found in \"found\""]);
+}
+
+// Reference: the same, "TryStatement".
+#[test]
+fn a_marker_in_the_pages_code_covers_a_try_statement_with_its_catch() {
     let attempt = lines(&[
         "function f(x: any) {",
         "  // external-format(found): a made-up file",
