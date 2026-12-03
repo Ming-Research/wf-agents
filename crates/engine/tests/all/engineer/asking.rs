@@ -88,7 +88,7 @@ fn building_with_a_question() -> (W, RunId) {
 #[test]
 fn the_merge_waits_for_a_question_of_the_plan_s_choices_and_the_plan_s_own_option_runs_no_cell_again() {
     let (mut w, _) = building_with_a_question();
-    w.hands_in("I1", &[("code", None), ("evidence", None)], Vec::new());
+    w.hands_in("I1", &[("code", None), ("title", None), ("evidence", None)], Vec::new());
     w.reviews_pass();
     let Decision::Wait { at, on } = w.decision() else {
         panic!("the work does not wait: {:?}", w.decision());
@@ -125,7 +125,7 @@ fn another_option_has_the_cell_that_asked_bring_the_plan_to_it_and_its_reviews_j
     }
     let (cell, told) = entered(&w);
     assert_eq!((cell.as_str(), told), ("I1", vec!["plan".to_string()]));
-    w.hands_in("I1", &[("code", None), ("evidence", None)], Vec::new());
+    w.hands_in("I1", &[("code", None), ("title", None), ("evidence", None)], Vec::new());
     w.reviews_pass();
     assert_eq!(w.round().1, "M1");
     assert_eq!((runs(&w, "R1"), runs(&w, "Q1")), (1, 2));
@@ -265,7 +265,7 @@ fn a_work_past_its_plans_reviews_as_the_flow_is_installed_is_asked_about_once_an
     w.hands_in("R2", &[], Vec::new());
     w.hands_in("P1", &[("plan_ok", Some("yes"))], Vec::new());
     w.hands_in("P2", &[("tree_ok", Some("yes"))], Vec::new());
-    w.hands_in("I1", &[("code", None), ("evidence", None)], Vec::new());
+    w.hands_in("I1", &[("code", None), ("title", None), ("evidence", None)], Vec::new());
     w.on(Event::Paused {
         by: Pauser::Owner,
         why: None,

@@ -45,23 +45,35 @@ fn two_open() -> (W, RunId, CallId, RunId) {
 }
 
 #[test]
-fn a_cancel_ends_every_open_run_in_the_order_the_runs_started() {
+fn a_cancel_stops_every_open_run_in_the_order_the_runs_started_and_withdraws_the_calls_as_the_work_ends() {
     let (mut w, judge, call, again) = two_open();
-    // The open run is stopped as it is abandoned, and the call the judge waits for withdrawn as the work ends.
-    let undo = vec![Effect::Stop { run: again }, Effect::Withdraw { call }];
-    assert_eq!(w.on(Event::Cancelled { why: None }), undo);
+    // The open run is stopped as it is abandoned. The work has not ended while that round is being stopped, so the call
+    // the judge waits for is not withdrawn yet.
+    assert_eq!(w.on(Event::Cancelled { why: None }), vec![Effect::Stop { run: again }]);
     assert_eq!(abandoned(&w), vec![again]);
     assert!(w.work.records.finished.iter().any(|f| f.run == judge));
     // What is pending is said run by run, in the order they started.
-    let pending_now = vec![Effect::Withdraw { call }, Effect::Stop { run: again }];
-    assert_eq!(pending(&w.flow, &w.work), pending_now);
+    let pending_now = pending(&w.flow, &w.work);
+    let [Effect::Call { call: c, run, .. }, Effect::Stop { run: stopped }] = pending_now.as_slice() else {
+        panic!("{pending_now:?}");
+    };
+    assert_eq!((*c, *run, *stopped), (call, judge, again));
+    // The round has come back: the work has ended, and the call is withdrawn as it does.
+    assert_eq!(
+        w.returns(again, hands_in(&[("text", None)])),
+        vec![Effect::Withdraw { call }]
+    );
 }
 
 #[test]
 fn a_stop_and_a_withdrawal_are_pending_until_the_round_has_ended_and_the_call_has_its_result() {
     let (mut w, _, call, again) = two_open();
     w.on(Event::Cancelled { why: None });
-    assert_eq!(w.returns(again, hands_in(&[("text", None)])), vec![]);
+    // The work has ended as its round came back, and withdraws the call it waited for the result of.
+    assert_eq!(
+        w.returns(again, hands_in(&[("text", None)])),
+        vec![Effect::Withdraw { call }]
+    );
     assert_eq!(pending(&w.flow, &w.work), vec![Effect::Withdraw { call }]);
     // Nothing of it is under way then, and what it holds is let go.
     let release = vec![Effect::Release {

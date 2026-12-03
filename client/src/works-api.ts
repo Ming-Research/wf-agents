@@ -199,7 +199,9 @@ export type Waited =
   | { kind: 'turn'; holder: number; since: number }
   /// The items the work's item depends on that are still open, by their numbers: a precondition only they make hold,
   /// as they merge. A cancelled item it depends on is waited for no more.
-  | { kind: 'items'; items: number[] };
+  | { kind: 'items'; items: number[] }
+  /// A new version of this block, which runs the work's last cell, nothing new running it: each who can write one.
+  | { kind: 'new'; block: string; by: Maker[] };
 
 /// What a work does now.
 export type Now =

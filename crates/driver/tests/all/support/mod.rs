@@ -1379,7 +1379,10 @@ impl H {
                     .find(|f| f.name == head.flow)
                     .expect("the work's flow");
                 let decision = decide::decide(&flow.flow, &work.records);
-                !matches!(decision, Decision::Ended(_) | Decision::Fault(_)) && !decide::paused(&work.records)
+                // A work whose round is being stopped has nothing to hold back, and is not paused as the driver opens.
+                !matches!(decision, Decision::Ended(_) | Decision::Fault(_))
+                    && decide::stopping(&work.records).is_none()
+                    && !decide::paused(&work.records)
             })
             .map(|(number, _)| *number)
             .collect();
@@ -1928,15 +1931,24 @@ impl H {
 
     /// What the work does next agrees with what is to be done for it: after a call, no run is left to start and none
     /// left to be abandoned, and a run goes on with its round held only while the work is paused, unless a wait every
-    /// work shares holds the rounds of the cell's agent, or a keep-warm ping of a line of the work every round of the line's cells; a work is
-    /// busy with a run exactly when a round of that run is given to be done; and a work paused began no round after the
-    /// pause but of a run for a note a person wrote ([`for_a_note`]), and none given again after it failed.
+    /// work shares holds the rounds of the cell's agent, or a keep-warm ping of a line of the work every round of the
+    /// line's cells; a work is busy with a run exactly when a round of that run is given to be done or, the run
+    /// abandoned, being stopped; and a work paused began no round after the pause but of a run for a note a person
+    /// wrote ([`for_a_note`]), and none given again after it failed.
     fn agrees_with_what_is_pending(&self, number: WorkNumber, flow: &Compiled, work: &Work, shown: &Decision) {
         let paused = decide::paused(&work.records);
         let rounds: Vec<RunId> = (self.d().pending().into_iter())
             .filter(|t| t.work == number)
             .filter_map(|t| match t.effect {
                 Effect::Round { run, .. } => Some(run),
+                _ => None,
+            })
+            .collect();
+        // The runs whose round is being stopped: the work of a cancelled work is not done while one is.
+        let stopping: Vec<RunId> = (self.d().pending().into_iter())
+            .filter(|t| t.work == number)
+            .filter_map(|t| match t.effect {
+                Effect::Stop { run } => Some(run),
                 _ => None,
             })
             .collect();
@@ -1957,10 +1969,11 @@ impl H {
             ),
             Decision::Paused { .. } => assert!(paused, "work {} shows paused and is not", number.0),
             Decision::Busy { run, .. } => {
-                assert_eq!(
-                    rounds,
-                    [*run],
-                    "work {} is busy with no round of its run given",
+                // A run abandoned is busy while its round is being stopped, which no round given says.
+                let stopped = rounds.is_empty() && stopping.contains(run);
+                assert!(
+                    stopped || rounds == [*run],
+                    "work {} is busy with no round of its run given or being stopped: {rounds:?}",
                     number.0
                 );
             }
@@ -2017,6 +2030,26 @@ impl H {
         let (run, ..) = self.round(work);
         let spent = self.spent();
         self.on(work, Event::Returned { run, came, spent })
+    }
+
+    /// The round of the work that is being stopped, its work cancelled or merged outside the engine, ends as it was
+    /// stopped: nothing it returned is taken, and the work has ended.
+    pub fn stops(&mut self, work: WorkNumber) -> Vec<Todo> {
+        let run = (self.d().pending().into_iter())
+            .find_map(|todo| match todo.effect {
+                Effect::Stop { run } if todo.work == work => Some(run),
+                _ => None,
+            })
+            .expect("a round of the work is being stopped");
+        let spent = self.spent();
+        self.on(
+            work,
+            Event::Returned {
+                run,
+                came: Came::asks(vec![]),
+                spent,
+            },
+        )
     }
 
     /// The round of the work under way hands in these blocks.
@@ -2611,6 +2644,24 @@ pub fn waits_for_dependencies(cell: &str) -> Decision {
             on: "ready".into(),
             by: vec![dependencies()],
         }],
+    }
+}
+
+/// The work stands at the merge of the `judged` flow with nothing new to run it, and waits for a new version of what
+/// runs it: the text, which only the writer writes, and the verdict, which the owner or the judge writes.
+pub fn waits_for_what_runs_the_merge() -> Decision {
+    Decision::Wait {
+        at: "merge".into(),
+        on: vec![
+            Waited::New {
+                block: "text".into(),
+                by: vec![Maker::Cell { cell: "write".into() }],
+            },
+            Waited::New {
+                block: "verdict".into(),
+                by: vec![Maker::Owner, Maker::Cell { cell: "judge".into() }],
+            },
+        ],
     }
 }
 

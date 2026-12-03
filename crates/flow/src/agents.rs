@@ -203,20 +203,25 @@ pub struct StrayWhy {
     pub no_call: String,
 }
 
-/// The observation the engine adds where a work that had ended refused what happened to it, lacks what the engine handed
-/// out for it, or was not taken by the store as the engine held it: its title, and its text, with `{work}`, `{what}` and
-/// `{why}` as [`PausedWords::refused`] says them.
+/// The observation the engine adds where a work that had ended or is being stopped, which takes no pause, refused what
+/// happened to it, lacks what the engine handed out for it, or was not taken by the store as the engine held it: its
+/// title, and its text, with `{state}` as `ended` or `stopping` says it, and `{work}`, `{what}` and `{why}` as
+/// [`PausedWords::refused`] says them.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 pub struct ObservedWords {
+    /// What such a work is where it had ended: the place `{state}` of the words below, which follows "a work that".
+    pub ended: String,
+    /// What it is where a round of it is being stopped, and so it has not ended yet.
+    pub stopping: String,
     pub title: String,
     pub text: String,
-    /// The title of the one the engine adds where a work that had ended lacks what the engine handed out for it.
+    /// The title of the one the engine adds where such a work lacks what the engine handed out for it.
     pub stray_title: String,
-    /// Its text, with `{work}`, `{todo}` and `{why}` as [`PausedWords::stray`] says them.
+    /// Its text, with `{work}`, `{state}`, `{todo}` and `{why}` as [`PausedWords::stray`] says them.
     pub stray_text: String,
-    /// The title of the one the engine adds where the store did not take a work that had ended as the engine held it.
+    /// The title of the one the engine adds where the store did not take such a work as the engine held it.
     pub unsaved_title: String,
-    /// Its text, with `{work}` and `{why}` as [`PausedWords::unsaved`] says them.
+    /// Its text, with `{work}`, `{state}` and `{why}` as [`PausedWords::unsaved`] says them.
     pub unsaved_text: String,
     /// The title of the one the engine adds where a work's records cannot be held as the engine started, so that the
     /// work is held at fault and nothing was paused.
@@ -313,6 +318,9 @@ pub struct OwnerWords {
     pub returns: String,
     pub made: String,
     pub ruling: String,
+    /// A block the owner may write, `{block}`, of which a new version would run the last cell `{cell}`, which nothing new
+    /// runs.
+    pub new_version: String,
     pub paused: String,
     pub no_reason: String,
     /// The works the engine paused together as it started again, `{works}` how many still are.

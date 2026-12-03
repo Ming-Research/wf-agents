@@ -13,9 +13,15 @@ async fn cancelling_in_a_round_stops_it() {
     let (_, work) = trial.add("Greet the user", &[]);
     trial.act(work, Act::Resume).unwrap();
     trial.act(work, Act::Cancel { why: None }).unwrap();
-    assert_eq!(trial.decision(work), Decision::Ended(End::Cancelled));
+    // The work has not ended while its round is being stopped.
+    assert!(
+        matches!(trial.decision(work), Decision::Busy { .. }),
+        "{:?}",
+        trial.decision(work)
+    );
     // The round's end comes from its stop, and once.
     trial.step().await.unwrap();
+    assert_eq!(trial.decision(work), Decision::Ended(End::Cancelled));
     let kept = trial.work(work);
     assert_eq!(kept.records.returned.len(), 1);
     assert!(kept.back.is_empty(), "what came back from a stopped round is dropped");
@@ -75,8 +81,10 @@ async fn a_stop_after_a_cancel_stops_the_round_again() {
     let (_, work) = trial.add("Greet the user", &[]);
     trial.act(work, Act::Resume).unwrap();
     trial.act(work, Act::Cancel { why: None }).unwrap();
-    // The process stops before the round's end is taken: the round is stopped again when it starts.
+    // The process stops before the round's end is taken: the round is stopped again when it starts, and the work, which
+    // has nothing to hold back, is not paused as the engine starts.
     trial.restart();
+    assert!(!trial.held_by_its_start());
     trial.step().await.unwrap();
     assert_eq!(trial.work(work).records.returned.len(), 1);
     assert_eq!(
