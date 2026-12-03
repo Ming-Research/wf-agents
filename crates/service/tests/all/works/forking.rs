@@ -92,8 +92,8 @@ fn took() -> Spent {
     }
 }
 
-// The fork is given the accounts and the usage limits as they stand when it is asked, by which the carrier chooses the
-// account it runs under: the owner took another account after the round ran, and the fork is given that one as the
+// The fork is given the accounts as they stand when it is asked, by which the carrier chooses the account it runs
+// under: the owner took another account after the round ran, and the fork is given that one as the
 // one in use. Milliseconds of the paused clock, nothing run.
 #[tokio::test(start_paused = true)]
 async fn a_fork_is_given_the_accounts_as_they_stand_when_it_is_asked() {
