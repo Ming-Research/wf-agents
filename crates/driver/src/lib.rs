@@ -1288,8 +1288,7 @@ impl Driver {
                     on,
                     passed,
                     work,
-                    driver.policy.as_ref(),
-                    Some(driver.launched.id),
+                    (driver.policy.as_ref(), Some(driver.launched.id)),
                 );
                 driver.unreadable.extend(refused.map(|refused| (number, refused)));
                 driver.works.insert(held.head.number, held);
@@ -1559,8 +1558,7 @@ impl Driver {
             installed.on(),
             Vec::new(),
             work,
-            self.policy.as_ref(),
-            Some(self.launched.id),
+            (self.policy.as_ref(), Some(self.launched.id)),
         )
         .map_err(|refused| Failed::refused(&installed.flow, refused))?;
         let todos: Vec<Todo> = effects.into_iter().map(|effect| held.todo(effect)).collect();
@@ -4131,8 +4129,7 @@ impl Held {
         on: On,
         passed: Vec<Arc<flow::Outline>>,
         work: Work,
-        policy: Option<&Policy>,
-        launch: Option<LaunchId>,
+        (policy, launch): (Option<&Policy>, Option<LaunchId>),
     ) -> Result<Held, Refused> {
         let mut held = Held::bare(head, item, flow, on, passed, work, launch);
         held.update(policy)?;
@@ -4148,8 +4145,7 @@ impl Held {
         on: On,
         passed: Vec<Arc<flow::Outline>>,
         work: Work,
-        policy: Option<&Policy>,
-        launch: Option<LaunchId>,
+        (policy, launch): (Option<&Policy>, Option<LaunchId>),
     ) -> (Held, Option<Refused>) {
         let mut held = Held::bare(head, item, flow, on, passed, work, launch);
         match held.update(policy) {
