@@ -342,7 +342,9 @@ impl Of {
 
 /// What came of running a round's program.
 enum Carried {
-    Came(Came, Spent),
+    /// It came back with this, boxed: a return holds what the branch held new and what it read of it, which a failure
+    /// does not.
+    Came(Box<Came>, Spent),
     /// It failed, for this reason, of this kind of cause, with what its stream said of the service's errors, having
     /// taken this, as the result it printed says, or nothing where it printed none.
     Failed(String, Failure, program::Fields, Spent),
@@ -429,8 +431,8 @@ impl Rounds for Agents {
                         return;
                     };
                     match inner.to_wait(&round, &spent) {
-                        Some(why) => reply.ended_and_paused(came, spent, why),
-                        None => reply.ended(came, spent),
+                        Some(why) => reply.ended_and_paused(*came, spent, why),
+                        None => reply.ended(*came, spent),
                     }
                 }
                 Ok(Carried::Stopped) => {
@@ -1207,7 +1209,7 @@ impl Inner {
                         read.spent,
                     ));
                 }
-                Ok(Carried::Came(came, read.spent))
+                Ok(Carried::Came(Box::new(came), read.spent))
             }
             Err(why) => Ok(Carried::Failed(
                 why,
