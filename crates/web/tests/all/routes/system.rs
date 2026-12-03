@@ -259,8 +259,8 @@ impl service::Rounds for Repulling {
 
 // A work that was checked through two pull requests is the work of the latest alone, as the engine keeps them: a commit
 // of the first, left and not merged by the engine, is outside the flow where someone merges it into main, and the first
-// is no merge main fails to hold; the latest is a merge main fails to hold where no commit came in by it. Seconds of
-// paused time, in one run of the engine.
+// is no merge main fails to hold; the latest is a merge main fails to hold where no commit came in by it. The span cuts
+// both lists and each week counts the ones that happened in it. Seconds of paused time, in one run of the engine.
 #[tokio::test(start_paused = true)]
 async fn a_work_with_two_pull_requests_is_the_work_of_the_latest_alone() {
     let dir = tempfile::tempdir().unwrap();
@@ -322,6 +322,35 @@ async fn a_work_with_two_pull_requests_is_the_work_of_the_latest_alone() {
         .map(|m| m["pull"].as_u64().unwrap())
         .collect();
     assert_eq!(pulls, [11], "{system}");
+    // A span of two weeks that holds both lists counts each in the week it happened in: the commit and the merge fell in
+    // the later week, none in the earlier.
+    let (week, before) = (START - DAY, START - 8 * DAY);
+    let weeks = get_json(router, &format!("/api/v1/system?weeks={before},{week}")).await;
+    let counts = |week: &Value| {
+        (
+            week["outsideMain"].as_u64().unwrap(),
+            week["unreachable"].as_u64().unwrap(),
+        )
+    };
+    assert_eq!(weeks["weeks"][0]["start"], week, "{weeks}");
+    assert_eq!(counts(&weeks["weeks"][0]), (1, 1), "{weeks}");
+    assert_eq!(counts(&weeks["weeks"][1]), (0, 0), "{weeks}");
+    assert_eq!(
+        weeks["outsideMain"][0]["commits"].as_array().unwrap().len(),
+        1,
+        "{weeks}"
+    );
+    assert_eq!(
+        weeks["outsideMain"][0]["unreachable"].as_array().unwrap().len(),
+        1,
+        "{weeks}"
+    );
+    // A span that begins after both cuts both lists, and no week counts what it cut.
+    let after = merged + 2;
+    let cut = get_json(router, &format!("/api/v1/system?weeks={after}")).await;
+    assert_eq!(cut["outsideMain"][0]["commits"], json!([]), "{cut}");
+    assert_eq!(cut["outsideMain"][0]["unreachable"], json!([]), "{cut}");
+    assert_eq!(counts(&cut["weeks"][0]), (0, 0), "{cut}");
 }
 
 // What the works waited for, over the span and in each week: each cause in its order with how often, how long and the
