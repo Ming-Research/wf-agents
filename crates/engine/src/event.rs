@@ -231,6 +231,13 @@ pub struct Came {
     /// ends the cell's work reading it with what that round commits. The carrier reads none of the branch for a round
     /// while a cell that may change the work waits for the results of calls.
     pub read: Vec<Handed>,
+    /// What the carrier saw the work's branch hold new as the round ended, of the same blocks as `read`, but did not
+    /// read, because another cell that may change the work waits for the results of calls and what the branch holds is
+    /// that cell's to hand in: the round dealt with what an act of the engine's after its cell wrote, which reads these
+    /// blocks. None of it is written; it says only that the act runs again once the waiting cell's run hands the branch
+    /// in, which the commit seen may be the waiting cell's own does not change. It is kept with the round, in the shape
+    /// of `read`, so that what let the return pass is known without looking at the branch.
+    pub seen: Vec<Handed>,
     /// Why the return says the work changes each file the project protects, by the file's path, as the agent wrote it:
     /// kept with the return, so that a return after it that is sent back for something else need not say it again.
     pub protected: BTreeMap<String, String>,

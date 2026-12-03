@@ -175,18 +175,14 @@ impl Looking {
 
     /// Reads the branch as [`Self::read`] does, but nothing where `held`.
     async fn read_of(&mut self, place: &Place, held: bool) -> Result<Vec<(BlockId, String)>, String> {
-        let mut new = Vec::new();
         if held || self.kept.is_empty() {
-            return Ok(new);
+            return Ok(Vec::new());
         }
-        let at = At::read(place, &self.reading, &self.kept).await?;
-        for kept in &self.kept {
-            if let Some(content) = kept.datum.read(place, &at, &self.reading, kept.last.as_deref()).await? {
-                // A new head is kept as it is read, so that what the work committed outlives its branch.
-                if kept.datum == Datum::Head {
-                    head::keep(place, &content).await?;
-                }
-                new.push((kept.block.clone(), content));
+        let new = self.look(place, &self.kept).await?;
+        for (block, content) in &new {
+            // A new head is kept as it is read, so that what the work committed outlives its branch.
+            if self.kept.iter().any(|k| &k.block == block && k.datum == Datum::Head) {
+                head::keep(place, content).await?;
             }
         }
         for (block, content) in &new {
@@ -195,6 +191,50 @@ impl Looking {
             }
         }
         Ok(new)
+    }
+
+    /// What the branch holds new of these blocks of `kept`, as each datum reads it after the last version of its block,
+    /// with that version's content: read from git, and taken as nothing.
+    async fn look(&self, place: &Place, kept: &[Kept]) -> Result<Vec<(BlockId, String)>, String> {
+        if kept.is_empty() {
+            return Ok(Vec::new());
+        }
+        let at = At::read(place, &self.reading, kept).await?;
+        let mut new = Vec::new();
+        for kept in kept {
+            if let Some(content) = kept.datum.read(place, &at, &self.reading, kept.last.as_deref()).await? {
+                new.push((kept.block.clone(), content));
+            }
+        }
+        Ok(new)
+    }
+
+    /// Whether a cell that may change the work waits for the results of calls, other than those the round's own run was
+    /// entered for: the round reads none of the branch, whatever it commits ([`Self::read`]).
+    pub(crate) fn awaiting(&self) -> bool {
+        self.awaiting
+    }
+
+    /// What the branch holds new of these blocks, as the read of [`Self::read`] would take it, which it is not: no
+    /// version is made, no head is kept and the latest version of each block stays what it was. Only the blocks of the
+    /// branch's data among `blocks` are looked at, git being asked for the design tree only where it is one of them.
+    /// For a return that deals with what an act of the engine's reads, which the round may not hand in while another
+    /// cell waits for results: whether the branch holds what runs the act is all it asks.
+    pub(crate) async fn seen(&self, place: &Place, blocks: &[BlockId]) -> Result<Vec<Handed>, String> {
+        let kept: Vec<Kept> = (self.kept.iter())
+            .filter(|kept| blocks.contains(&kept.block))
+            .cloned()
+            .collect();
+        let new = self.look(place, &kept).await?;
+        let seen = (new.into_iter())
+            .map(|(block, content)| Handed {
+                block,
+                content,
+                matters: true,
+                value: None,
+            })
+            .collect();
+        Ok(seen)
     }
 
     /// Reads the branch, and gives each new version as what the round hands in, which its run writes as it finishes; or
@@ -271,6 +311,17 @@ impl Looking {
             kept,
             awaiting: false,
             held: false,
+        }
+    }
+
+    /// The look of a flow whose one block of the branch's data is the work's head, as [`Looking::head_only`], where
+    /// another cell that may change the work waits for the results of calls: the round reads none of the branch.
+    #[cfg(test)]
+    pub(crate) fn head_only_held(reading: Reading) -> Looking {
+        Looking {
+            awaiting: true,
+            held: true,
+            ..Looking::head_only(reading, None)
         }
     }
 

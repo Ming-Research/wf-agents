@@ -69,7 +69,10 @@ the owner's pauses, when a work is at its end.
    hands in none of it. While such a cell waits, no read of the branch (another line's round, the first read after
    taking main in, the engine's acts) takes its head or design tree; the run entered for the results hands in all the
    branch holds beyond the records. So no cell runs on a branch whose work is not finished (decision
-   a-version-read-at-a-rounds-end-is-that-rounds).
+   a-version-read-at-a-rounds-end-is-that-rounds). A return of another cell that deals with what an act of the engine's
+   after its cell wrote is still held to leaving new a block that act reads; where it may not read the branch, the
+   engine looks at the branch for those blocks and takes nothing, and a commit it sees answers the act, which runs
+   once the waiting cell's run hands the branch in.
 
 10. Between two rounds of a cell a datum it watches may have gone on by several versions: two cells before it went back
     and forth, or people wrote more than once. What a cell last worked from is therefore a version of its own, which

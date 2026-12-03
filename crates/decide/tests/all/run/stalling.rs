@@ -68,6 +68,7 @@ fn reading(blocks: &[&str]) -> Round {
             waits: false,
             questions: Vec::new(),
             read: blocks.iter().map(|&b| b.into()).collect(),
+            seen: Vec::new(),
             protected: Default::default(),
         }),
         sent_back: Vec::new(),

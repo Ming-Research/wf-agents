@@ -1145,6 +1145,7 @@ fn a_question_answered_does_not_answer_what_the_check_found() {
     let effects = w.returns(fixing, Came::works(vec!["failures".into()], Vec::new()));
     let unanswered = vec![Unmet::Unanswered {
         block: "failures".into(),
+        runs: vec!["head".into(), "main".into(), "asked".into()],
     }];
     assert_eq!(
         effects,
@@ -1221,6 +1222,7 @@ fn nothing() -> Came {
 fn sent_back_unanswered(run: RunId) -> Vec<Effect> {
     let unanswered = vec![Unmet::Unanswered {
         block: "failures".into(),
+        runs: vec!["head".into(), "main".into(), "asked".into()],
     }];
     vec![round_effect(run, "implement", 2, Given::SentBack(unanswered))]
 }

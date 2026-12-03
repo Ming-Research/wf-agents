@@ -522,6 +522,7 @@ mod tests {
                 engine: Vec::new(),
                 waits_for: None,
                 read: Vec::new(),
+                seen: Vec::new(),
                 protected: Default::default(),
             },
         );
