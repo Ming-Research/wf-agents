@@ -46,8 +46,8 @@ change = ["code", "title", "evidence", "tests", "head"]
 
 # `runs` is how many times in a row one cell may send a cell back: the work waits for the owner at the send that makes
 # this many from one cell, with no pass of that cell between, and sends back by different cells do not add up. Of the
-# 255 recorded works with a send, 3 stops 38 and the old count, 5 sends back from all cells together, stopped 57; 28 of
-# those 57 do not stop at 3, and work 401, sent back five times by five different cells, runs on
+# 255 recorded works with a send, this count stops 38, where the old count (5 sends back from all cells together)
+# stopped 57; 28 of those 57 do not stop at 3, and work 401, sent back five times by five different cells, runs on
 # (`research/send-back-per-judge-measured.md`). `returns` is chosen, not measured. `calls` stands only where too few
 # rows of a cell's runs asking for calls and dealing with nothing are history to draw a line from: the line of those
 # rows, of the cell's own or of the flow's, is its limit otherwise.

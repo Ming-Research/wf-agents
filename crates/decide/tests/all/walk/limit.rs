@@ -294,6 +294,44 @@ fn an_abandoned_run_of_the_sender_does_not_end_its_row() {
 }
 
 #[test]
+fn a_point_the_owner_ruled_on_is_no_send_back_and_ends_the_judges_row() {
+    // The review is a judge: its points are in the dialogue `opinions`, and the owner may rule by writing `verdict`.
+    let mut review = cell("review", &["code", "opinions", "rules"], &["verdict", "opinions"]);
+    review.verdicts = BTreeMap::from([(
+        "verdict".into(),
+        decide::Verdict {
+            fails: "no".to_string(),
+            dialogue: "opinions".into(),
+        },
+    )]);
+    let cells = vec![
+        with_limit(3, cell("implement", &["plan", "opinions"], &["code"])),
+        review,
+    ];
+    let mut w = World::with_gate(cells);
+    w.person_writes("plan");
+    w.person_writes("rules");
+    w.run("implement", &[("code", Matters)]);
+    for _ in 0..2 {
+        w.run("review", &[("verdict", Value("no")), ("opinions", Matters)]);
+        w.run("implement", &[("code", Matters)]);
+    }
+    w.run("review", &[("verdict", Value("no")), ("opinions", Matters)]);
+    at_limit(&w, 3);
+    // The owner rules that the work passes: the three points run nothing any more. The review then runs for a new rule
+    // and writes a point of its own, the fourth of its sends in a row; the owner's ruling ended the row, so the
+    // implementation runs for it.
+    w.person_sets("verdict", "yes");
+    assert_eq!(w.decide(), resting());
+    w.person_writes("rules");
+    w.run("review", &[("verdict", Value("no")), ("opinions", Matters)]);
+    assert_eq!(
+        reasons(&w.decide()),
+        ("implement".into(), vec![("opinions".into(), true)])
+    );
+}
+
+#[test]
 fn a_limit_of_zero_is_refused() {
     let cells = vec![with_limit(0, cell("a", &[], &[])), gate()];
     assert_eq!(

@@ -458,6 +458,37 @@ fn a_cell_is_at_its_limit_of_ways_round_only_where_one_cell_sent_it_back_as_ofte
     assert_eq!(rest(&w), Rest::Moving { at: id("implement") });
 }
 
+// A point of a judge that the owner ruled on is no send back, and ends the judge's row: the cell's limit counts the
+// points that ran it (decision every-way-round-has-a-limit; design document `data-and-context`, 39).
+#[test]
+fn a_point_the_owner_ruled_on_ends_the_judges_row_toward_the_limit() {
+    let mut review = cell("review", &["code", "opinions", "rules"], &["verdict", "opinions"]);
+    review.verdicts = BTreeMap::from([(
+        "verdict".into(),
+        decide::Verdict {
+            fails: "no".to_string(),
+            dialogue: "opinions".into(),
+        },
+    )]);
+    let cells = vec![cell("implement", &["plan", "opinions"], &["code"]), review];
+    let mut w = World::with_gate(cells);
+    w.person_writes("plan");
+    w.person_writes("rules");
+    w.run("implement", &[("code", Matters)]);
+    for _ in 0..2 {
+        w.run("review", &[("verdict", Value("no")), ("opinions", Matters)]);
+        w.run("implement", &[("code", Matters)]);
+    }
+    w.run("review", &[("verdict", Value("no")), ("opinions", Matters)]);
+    assert_eq!(rest(&w), Rest::Waiting { at: id("implement") });
+    // The owner rules that the work passes, and the review then writes a fourth point for a new rule: the ruling ended
+    // the row, so the implementation runs for it.
+    w.person_sets("verdict", "yes");
+    w.person_writes("rules");
+    w.run("review", &[("verdict", Value("no")), ("opinions", Matters)]);
+    assert_eq!(rest(&w), Rest::Moving { at: id("implement") });
+}
+
 /// A work whose first cell waits for the items it depends on, which a source outside the work writes, then a cell that
 /// works, a cell that goes over what it made, and the owner's merge. The items have merged and the first two cells
 /// have run, so that the review is to run.
