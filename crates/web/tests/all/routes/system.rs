@@ -1675,13 +1675,21 @@ fn a_projects_main_is_read_against_the_works_of_that_project_alone() {
     let projects: Vec<&str> = (system["outsideMain"].as_array().unwrap().iter())
         .map(|main| main["project"].as_str().unwrap())
         .collect();
-    assert_eq!(projects, ["other", "trial"], "in the order of the projects' names: {system}");
+    assert_eq!(
+        projects,
+        ["other", "trial"],
+        "in the order of the projects' names: {system}"
+    );
     let pulls = |project: usize| -> Vec<u64> {
         (system["outsideMain"][project]["unreachable"].as_array().unwrap().iter())
             .map(|merge| merge["pull"].as_u64().unwrap())
             .collect()
     };
-    assert_eq!(pulls(0), [560], "the other project's own merge, whatever the first holds: {system}");
+    assert_eq!(
+        pulls(0),
+        [560],
+        "the other project's own merge, whatever the first holds: {system}"
+    );
     assert_eq!(pulls(1), [559], "the first project's own merge alone: {system}");
 }
 
