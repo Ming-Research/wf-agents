@@ -7,10 +7,10 @@ import { takeUnstubbed } from './no-unstubbed-fetch';
 
 describe('a request in a test of the page', () => {
   it('is refused where the test did not stub it, and said with its method and address', async () => {
-    await expect(fetch('/api/v1/levels', { method: 'HEAD' })).rejects.toThrow('the test sent a request it did not stub');
+    await expect(fetch('/api/v1/projects', { method: 'HEAD' })).rejects.toThrow('the test sent a request it did not stub');
     await expect(fetch('/api/v1/items')).rejects.toThrow('/api/v1/items');
     // Taking them is what the check after each test does: nothing is left for it, or this test would fail.
-    expect(takeUnstubbed()).toEqual(['HEAD /api/v1/levels', 'GET /api/v1/items']);
+    expect(takeUnstubbed()).toEqual(['HEAD /api/v1/projects', 'GET /api/v1/items']);
     expect(takeUnstubbed()).toEqual([]);
   });
 
@@ -20,7 +20,7 @@ describe('a request in a test of the page', () => {
       vi.fn(async () => new Response('', { status: 404 })),
     );
     try {
-      expect((await fetch('/api/v1/levels', { method: 'HEAD' })).status).toBe(404);
+      expect((await fetch('/api/v1/projects', { method: 'HEAD' })).status).toBe(404);
       expect(takeUnstubbed()).toEqual([]);
     } finally {
       vi.unstubAllGlobals();

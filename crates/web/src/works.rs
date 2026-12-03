@@ -1291,8 +1291,6 @@ pub struct Input {
     pub block: String,
     /// The block's current version, by its number; none where it has none.
     pub current: Option<u64>,
-    /// The version the cell consumed, by its number; none where it consumed none.
-    pub known: Option<u64>,
     /// Whether the block is new to the cell.
     pub changed: bool,
 }
@@ -1824,17 +1822,6 @@ pub struct RanOn {
     pub effort: Option<String>,
 }
 
-/// The levels an item may be given, lowest first, with the one it is given where it is given none, and the highest an
-/// item may be given.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct LevelsPage {
-    /// Every level of the installation, those above the highest an item may be at among them.
-    pub levels: Vec<LevelPage>,
-    pub default: String,
-    pub highest: String,
-}
-
 /// The projects the installation names, by their names in order: those an item may be added to.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1849,14 +1836,6 @@ impl ProjectsPage {
             names: projects.names().to_vec(),
         }
     }
-}
-
-/// A level, with what work it is for.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct LevelPage {
-    pub name: String,
-    pub desc: String,
 }
 
 /// Changes of items whoever plans the work asks for together, for one reason: made in the order given, each judged
@@ -1962,21 +1941,6 @@ impl ChangeAsked {
             ChangeAsked::Reopen { .. } => Asked::Reopen,
         };
         Ok((item, asked))
-    }
-}
-
-impl LevelsPage {
-    pub fn of(levels: &Levels) -> LevelsPage {
-        LevelsPage {
-            levels: (levels.levels().iter())
-                .map(|level| LevelPage {
-                    name: level.name.clone(),
-                    desc: level.desc.clone(),
-                })
-                .collect(),
-            default: levels.default().to_string(),
-            highest: levels.items_highest().to_string(),
-        }
     }
 }
 
@@ -3609,7 +3573,6 @@ impl WorkPage {
                             Ok(Input {
                                 block: input.block.to_string(),
                                 current: number(input.current)?,
-                                known: number(input.consumed)?,
                                 changed: !input.new_versions.is_empty(),
                             })
                         })

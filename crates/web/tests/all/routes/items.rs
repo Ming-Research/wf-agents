@@ -1,6 +1,6 @@
 //! `GET /api/v1/items` and `POST /api/v1/items`: the items with their works, and adding one.
 
-use axum::http::StatusCode;
+use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use flow::Source;
@@ -8,7 +8,7 @@ use service::Scripted;
 use store::Store;
 
 use crate::routes::{
-    START, get_json, greeted, pass, post, post_text, running, running_flow_on_levels, trial_flow, trial_script,
+    START, ask, get_json, greeted, pass, post, post_text, running, running_flow_on_levels, trial_flow, trial_script,
 };
 
 #[tokio::test(start_paused = true)]
@@ -136,6 +136,9 @@ async fn an_item_is_added_to_a_project_the_installation_names_and_may_depend_on_
         get_json(router, "/api/v1/projects").await,
         json!({ "names": ["other", "trial"] })
     );
+    // The page tells the server that has the items from one of the flows alone by a head request for them.
+    let (status, _, body) = ask(router, Method::HEAD, "/api/v1/projects").await;
+    assert_eq!((status, body.len()), (StatusCode::OK, 0));
     let item = |project: &str, on: Value| json!({ "title": "Greet", "dependsOn": on, "project": project, "flow": "trial", "writes": [] });
     assert_eq!(
         post(router, "/api/v1/items", &item("other", json!([]))).await.0,
@@ -198,23 +201,6 @@ async fn an_item_is_put_at_another_level_and_refused_as_an_added_one_is() {
         (unprocessable, json!({ "error": "There is no item #7." }))
     );
     assert_eq!(get_json(router, "/api/v1/items").await["items"][0]["level"], json!("1"));
-}
-
-#[tokio::test(start_paused = true)]
-async fn the_levels_are_given_with_what_each_is_for_the_default_and_the_highest() {
-    let running = running();
-    assert_eq!(
-        get_json(&running.router, "/api/v1/levels").await,
-        json!({
-            "levels": [
-                { "name": "1", "desc": "Easy work" },
-                { "name": "2", "desc": "Ordinary work" },
-                { "name": "3", "desc": "Hard work" },
-            ],
-            "default": "2",
-            "highest": "2",
-        })
-    );
 }
 
 #[test]

@@ -62,6 +62,10 @@ describe.each(['light', 'dark'] as const)('what the named values leave as it was
     const look = getComputedStyle(dialog);
     const line = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--line-height'));
     expect.soft(Number.parseFloat(look.lineHeight)).toBeCloseTo(Number.parseFloat(look.fontSize) * line, 3);
+    // With every stylesheet of the page loaded, no other rule makes the dialog a flex box: the question fills it.
+    expect.soft(look.display).toBe('block');
+    const box = dialog.querySelector('.confirm-box') as HTMLElement;
+    expect.soft(box.getBoundingClientRect().width).toBeCloseTo(dialog.clientWidth, 3);
   });
 
   it('dims the page under the window a diagram opens larger in, and leaves a margin of four spaces round it', async () => {

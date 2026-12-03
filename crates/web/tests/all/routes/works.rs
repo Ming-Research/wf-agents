@@ -47,8 +47,7 @@ async fn a_work_is_given_as_it_is_now_and_step_by_step_with_the_flow_it_runs_on(
     assert!(seen.as_u64().is_some_and(|seen| seen > 0), "{seen}");
     let (resumed, asked) = (START + 1000, START + 5500);
     let not_yet = |cell: &str| json!({ "cell": cell, "state": "notYet", "finished": 0, "record": null, "open": null });
-    let input =
-        |block: &str, current: Value| json!({ "block": block, "current": current, "known": null, "changed": false });
+    let input = |block: &str, current: Value| json!({ "block": block, "current": current, "changed": false });
     // The request is new to the plan, whose run has dealt with nothing yet.
     let for_the_request = json!([{ "kind": "changed", "block": "request", "workedFrom": null, "behind": false }]);
     let flow = get_json(&running.router, "/api/v1/flows/flow").await["flow"].clone();
@@ -167,7 +166,7 @@ async fn a_work_is_given_as_it_is_now_and_step_by_step_with_the_flow_it_runs_on(
                     "cell": "plan",
                     "needs": for_the_request,
                     // Each version by its number among its block's versions: the request's first.
-                    "inputs": [json!({ "block": "request", "current": 1, "known": null, "changed": true })],
+                    "inputs": [json!({ "block": "request", "current": 1, "changed": true })],
                 },
                 {
                     "cell": "build",

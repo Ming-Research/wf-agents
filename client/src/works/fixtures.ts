@@ -472,7 +472,7 @@ class History {
     const order = new Map(FLOW.cells.map((x, i) => [x.id, i]));
     const finished = this.runsOf(cellId).filter((r) => r.end?.kind === 'finished');
     const record = finished[finished.length - 1];
-    const inputs = named(c).map((block) => {
+    const worked = named(c).map((block) => {
       const current = this.current(block)?.number ?? null;
       let known: number | null = null;
       if (record?.end?.kind === 'finished') {
@@ -486,7 +486,7 @@ class History {
     });
     const needs: Cause[] = !record
       ? [{ kind: 'noRecord' }]
-      : inputs
+      : worked
           .filter((i) => i.changed)
           .map((i) => {
             const meaning = this.meaningAt(i.block, i.current);
@@ -494,6 +494,7 @@ class History {
             const behind = by?.kind === 'run' && (order.get(by.cell) ?? 0) > (order.get(cellId) ?? 0);
             return { kind: 'changed', block: i.block, workedFrom: i.known, behind };
           });
+    const inputs = worked.map(({ block, current, changed }) => ({ block, current, changed }));
     return { cell: cellId, needs, inputs };
   }
 
