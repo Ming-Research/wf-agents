@@ -3,7 +3,7 @@
 
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
@@ -23,6 +23,8 @@ struct Fake {
     /// What each look at the engine gives, in turn; the last is given again.
     started: Mutex<Vec<Result<Started, String>>>,
     calls: Mutex<Vec<String>>,
+    /// How many times the rounds were looked at.
+    looked: Arc<AtomicUsize>,
     /// Set by the engine that held the lock, as it lets it go, which the program is put in place after.
     released: Option<Arc<AtomicBool>>,
     /// As the program was put in place: whether the engine had let the lock go, and whether the install held it.
@@ -59,6 +61,7 @@ fn fake(data: &Path) -> Fake {
         rounds: Mutex::new(vec![Vec::new()]),
         started: Mutex::new(vec![Ok(started("bbbbbbbbbbbb", 0))]),
         calls: Mutex::new(Vec::new()),
+        looked: Arc::new(AtomicUsize::new(0)),
         released: None,
         at_put: Mutex::new(None),
         free_at_start: Mutex::new(None),
@@ -133,6 +136,7 @@ impl Outside for Fake {
 
     fn rounds(&self) -> Result<Vec<String>, String> {
         self.note("rounds");
+        self.looked.fetch_add(1, Ordering::SeqCst);
         Ok(next(&self.rounds))
     }
 
@@ -164,10 +168,10 @@ fn plan<'a>(data: &'a Path, flows: &'a [String]) -> Plan<'a> {
         program_flows: flows,
         timing: Timing {
             ask_for: Duration::from_millis(40),
-            ask_every: Duration::from_millis(5),
-            round_every: Duration::from_millis(5),
-            start_for: Duration::from_millis(100),
-            start_every: Duration::from_millis(5),
+            ask_every: Duration::from_millis(2),
+            round_every: Duration::from_millis(1),
+            start_for: Duration::from_millis(40),
+            start_every: Duration::from_millis(2),
         },
     }
 }
@@ -205,6 +209,21 @@ fn run_with(
 
 fn none(_: &Path, _: &Arc<AtomicBool>) -> Option<JoinHandle<()>> {
     None
+}
+
+/// An engine that holds the data directory until the rounds under way have been looked at this many times, which is as
+/// long as the test needs it to, whatever the machine's speed.
+fn engine_after(data: &Path, released: &Arc<AtomicBool>, looked: &Arc<AtomicUsize>, polls: usize) -> JoinHandle<()> {
+    let file = lock_file(data).unwrap();
+    file.try_lock().expect("the directory is free for the engine");
+    let (released, looked) = (released.clone(), looked.clone());
+    std::thread::spawn(move || {
+        while looked.load(Ordering::SeqCst) < polls {
+            std::thread::sleep(ms(1));
+        }
+        released.store(true, Ordering::SeqCst);
+        drop(file);
+    })
 }
 
 fn ms(n: u64) -> Duration {
@@ -270,7 +289,7 @@ fn a_fault_found_by_the_new_program_stops_the_install_before_the_engine_is_asked
     let mut outside = fake(Path::new("unused"));
     outside.check = Err(vec!["first fault".to_string(), "second fault".to_string()]);
     let (done, _, outside) = run_with(outside, &[], |data, released| {
-        Some(engine_holding(data, ms(60), released))
+        Some(engine_holding(data, ms(20), released))
     });
     let why = done.expect_err("the installation is wrong");
     assert!(why.contains("first fault") && why.contains("second fault"), "{why}");
@@ -288,7 +307,7 @@ fn a_fault_found_by_the_new_program_stops_the_install_before_the_engine_is_asked
 #[test]
 fn the_program_is_put_in_place_only_after_the_engine_let_go_of_the_directory_and_while_it_is_held() {
     let (done, said, outside) = run_with(fake(Path::new("unused")), &[], |data, released| {
-        Some(engine_holding(data, ms(150), released))
+        Some(engine_holding(data, ms(60), released))
     });
     done.expect("the install goes through");
     assert_eq!(
@@ -325,7 +344,7 @@ fn a_process_that_holds_the_directory_and_does_not_answer_changes_nothing() {
     outside.stop = Err("no engine answers".to_string());
     let flows = ["engineer".to_string()];
     let (done, _, outside) = run_with(outside, &flows, |data, released| {
-        Some(engine_holding(data, ms(400), released))
+        Some(engine_holding(data, ms(90), released))
     });
     let why = done.expect_err("no engine answers to stop");
     assert!(why.contains("does not answer a request to stop"), "{why}");
@@ -406,23 +425,24 @@ fn the_install_ends_by_the_answer_of_an_engine_that_is_the_build_installed() {
 }
 
 // What the command says while it waits for the engine to end grows with the rounds that end, never with the time
-// waited: a wait twelve times as long, with the same rounds under way, says the same lines, and each round that ends
+// waited: a wait twelve times as long, counted in looks at the rounds, with the same rounds under way, says the same lines, and each round that ends
 // adds one.
 #[test]
 fn the_wait_for_the_engine_says_only_what_changes() {
-    let waited = |time: u64, rounds: Vec<Vec<String>>| {
+    let waited = |polls: usize, rounds: Vec<Vec<String>>| {
         let mut outside = fake(Path::new("unused"));
         outside.rounds = Mutex::new(rounds);
+        let looked = outside.looked.clone();
         let (done, said, _) = run_with(outside, &[], |data, released| {
-            Some(engine_holding(data, ms(time), released))
+            Some(engine_after(data, released, &looked, polls))
         });
         done.expect("the install goes through");
         said
     };
     let round = |name: &str| format!("W{name} of #1 at a cell");
     let same = vec![vec![round("1")]];
-    let short = waited(30, same.clone());
-    let long = waited(360, same);
+    let short = waited(4, same.clone());
+    let long = waited(48, same);
     assert_eq!(short.len(), long.len(), "{short:?} against {long:?}");
     // The tick that sees a round gone says it, once, however long the wait is after it.
     let ending = vec![
@@ -430,7 +450,7 @@ fn the_wait_for_the_engine_says_only_what_changes() {
         vec![round("1"), round("2")],
         vec![round("1")],
     ];
-    let ended = waited(360, ending);
+    let ended = waited(8, ending);
     let said_ended: Vec<&String> = ended.iter().filter(|line| line.starts_with("ended:")).collect();
     assert_eq!(said_ended.len(), 1, "{ended:?}");
     assert!(

@@ -263,6 +263,7 @@ fn hold_the_data_directory(outside: &dyn Outside, plan: &Plan, say: &mut dyn FnM
         let _ = to.send(taken);
     });
     let mut known: Vec<String> = Vec::new();
+    // default: rounds that cannot be read leave none known; the wait is for the lock, and the rounds only tell what ended.
     if let Ok(now) = outside.rounds() {
         known = now;
     }
@@ -280,6 +281,7 @@ fn hold_the_data_directory(outside: &dyn Outside, plan: &Plan, say: &mut dyn FnM
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 // Only a round that ended is said, so that the output grows with the rounds and not with the wait.
+                // default: a look at the rounds that fails, as an engine ending does not answer, keeps what was known.
                 if let Ok(now) = outside.rounds() {
                     for ended in known.iter().filter(|round| !now.contains(round)) {
                         say(format!("ended: {ended}; {} still under way", now.len()));
