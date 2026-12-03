@@ -617,8 +617,11 @@ impl Service {
                 let now = self.now()?;
                 // The work refuses a beginning of a round it never had, and the store may not keep one: the carrier is
                 // told only what the work holds, so that no program starts whose cost no record would hold.
+                // default: a work the driver does not hold keeps no beginning, so none is counted, before and after
+                // alike, and the reply is the refusal that a beginning not kept gets.
                 let begun = |driver: &Driver| driver.work(work).map_or(0, |kept| kept.work.fork_began.len());
                 let before = begun(&self.driver);
+                // default: a work with nothing held back holds none, and none is the count of what is held.
                 let held = self.held_events.get(&work).map_or(0, Vec::len);
                 let todos = self.give_event(now, work, Event::ForkBegan { run, round, n })?;
                 let said = if begun(&self.driver) > before {
