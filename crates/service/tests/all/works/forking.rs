@@ -102,7 +102,11 @@ fn took() -> Spent {
 // a session of the first account is not run under it. The scripted carriers on the paused clock: milliseconds.
 #[tokio::test(start_paused = true)]
 async fn a_fork_is_given_the_accounts_and_limits_as_they_stand_when_it_is_asked() {
-    let mut trial = Trial::opened(failing_as("usage_limit", Some(RESETS_AFTER)), Some(Pings::default()), None);
+    let mut trial = Trial::opened(
+        failing_as("usage_limit", Some(RESETS_AFTER)),
+        Some(Pings::default()),
+        None,
+    );
     trial.take_account(ACCOUNT);
     let (_, work) = trial.add("Greet the user", &[]);
     trial.act(work, Act::Resume).unwrap();
