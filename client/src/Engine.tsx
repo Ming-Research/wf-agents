@@ -11,7 +11,7 @@ import { mocksShown } from './mock-data';
 import { Button, Switch } from './parts';
 import type { EngineAct, Items } from './works-api';
 import { useStreamLost } from './changes';
-import { clock } from './works/words';
+import { clock, fullTime } from './works/words';
 import { useChanges, useItems, useReading, useSource } from './works/source';
 
 /// The items read for the bar, and read again whenever something happened.
@@ -21,6 +21,11 @@ export type BarItems = { items: Items | null; failed: string | null };
 export function useBarItems(): BarItems {
   const { value, failed } = useItems();
   return { items: value, failed };
+}
+
+/// The program's version with the commit it was built from cut to seven characters, `0.1.0 (23cde5e)`.
+function programWords(program: string): string {
+  return program.replace(/\(([0-9a-f]{7})[0-9a-f]*\)/, '($1)');
 }
 
 export function Engine({ items, failed }: { items: Items | null; failed: string | null }) {
@@ -159,6 +164,14 @@ export function Engine({ items, failed }: { items: Items | null; failed: string 
                   },
                 ]}
               />
+            </span>
+          )}
+          {!mocks && real?.running != null && (
+            <span
+              className="muted mono"
+              title={`The program this engine runs, as wf-agents --version says it: ${real.running.program}. This launch of the engine began at ${fullTime(real.running.since)}.`}
+            >
+              {programWords(real.running.program)} since {clock(real.running.since)}
             </span>
           )}
           <span className="muted" title="Rounds of agents under way / how many may go on at once.">

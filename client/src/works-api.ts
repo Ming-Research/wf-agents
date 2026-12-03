@@ -1163,6 +1163,8 @@ export interface NewItem {
 /// The engine as a whole: its slots, how many works go on, the works that stand paused together, and whether it keeps
 /// waiting sessions warm.
 export interface Engine {
+  /// The program this engine runs and since when; none where an engine too old to say answers.
+  running?: Running | null;
   slots: number;
   taken: number;
   /// How many works are going on: not ended, and not paused, so that Pause all has something to pause.
@@ -1174,6 +1176,13 @@ export interface Engine {
   /// The stop the engine was asked for on the command line, while it stands: no round of any work begins, and the engine
   /// ends once what is under way has, or at once.
   stopping?: Stopping | null;
+}
+
+/// The program the engine runs, as `wf-agents --version` says its version and the commit it was built from, and when
+/// this launch of the engine began.
+export interface Running {
+  program: string;
+  since: number;
 }
 
 /// A stop of the engine that stands: since when it was asked for, and whether at once.

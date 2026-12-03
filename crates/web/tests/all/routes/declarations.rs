@@ -74,7 +74,14 @@ fn serving() -> (Router, tempfile::TempDir) {
     let flow = flow::compile(&trial_flow(), &trial_has(&flow::Source::default())).unwrap();
     let clock = Arc::new(TokioClock::new(work::Time(START)));
     let carriers = Scripted::new(trial_script()).carriers();
-    let (service, inbox) = Service::open(Box::new(store), vec![flow], carriers, clock, driver::Launch::new("test")).unwrap();
+    let (service, inbox) = Service::open(
+        Box::new(store),
+        vec![flow],
+        carriers,
+        clock,
+        driver::Launch::new("test"),
+    )
+    .unwrap();
     let handle = service.handle();
     tokio::spawn(service.run(inbox));
     let file = dir.path().join("install.toml");

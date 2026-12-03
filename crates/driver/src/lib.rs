@@ -1182,175 +1182,183 @@ impl Driver {
         };
         // What is done from here may fail, and the launch then ends where the store can still say so.
         let mut begin = || -> Result<Vec<Todo>, Fault> {
-        let items = driver.store.items().map_err(Fault::Store)?;
-        driver.mains = driver.store.mains().map_err(Fault::Store)?;
-        let heads = driver.store.works().map_err(Fault::Store)?;
-        let outlines = versions::outlines(driver.store.as_ref())?;
-        let mut loaded = Vec::new();
-        for head in heads {
-            let Some(installed) = driver.flows.get(&head.flow).cloned() else {
-                return Err(Fault::NoSuchFlow {
-                    work: head.number,
-                    flow: head.flow,
-                });
-            };
-            let Some(item) = items.iter().find(|item| item.number == head.item).cloned() else {
-                return Err(Fault::NotOneWork(head.item));
-            };
-            if driver.of_item.insert(head.item, head.number).is_some() {
-                return Err(Fault::NotOneWork(head.item));
-            }
-            let mut work = driver.store.load(head.number).map_err(Fault::Store)?;
-            versions::read(&mut work, head.number, &outlines)?;
-            loaded.push((head, item, installed, work));
-        }
-        if let Some(item) = items.iter().find(|item| !driver.of_item.contains_key(&item.number)) {
-            return Err(Fault::NotOneWork(item.number));
-        }
-        // No version a work is on may be misread by the table installed, which every work is read through as it is
-        // moved, judged and reopened; each is checked before any work is moved.
-        let mut misread: BTreeMap<(String, String), (Misread, Vec<WorkNumber>)> = BTreeMap::new();
-        for (head, _, installed, work) in &loaded {
-            let Some(version) = work.version().and_then(|on| on.version.clone()) else {
-                continue;
-            };
-            if version == installed.version {
-                continue;
-            }
-            let outline = versions::outline_of(&outlines, head.number, &version)?;
-            if let Some(why) = versions::misread(&installed.outline, &outline) {
-                let key = (head.flow.clone(), version);
-                misread.entry(key).or_insert((why, Vec::new())).1.push(head.number);
-            }
-        }
-        if let Some(((flow, version), (why, works))) = misread.into_iter().next() {
-            return Err(Fault::EarlierIds {
-                flow,
-                version,
-                works,
-                why: Box::new(why),
-            });
-        }
-        // Each work is held on its version. One that has not ended on an earlier version is put on the installed one,
-        // and one kept before versions were is put on one; each such move is kept before anything is looked at.
-        for (head, item, installed, mut work) in loaded {
-            let before = work.tick();
-            let on = match work.version().map(|on| on.version.clone()) {
-                // Kept before versions were, the work is read once by the flow installed: ended there, it ran on a
-                // version not kept; else it goes on, on the installed one.
-                None => match standing_of(&installed.flow, &work) {
-                    Standing::Ended(end) => {
-                        work.onto(driver.taken(now), None, decide::Reading::default());
-                        On::NotKept { end }
-                    }
-                    Standing::Going | Standing::AtFault => {
-                        work.onto(driver.taken(now), Some(installed.version.clone()), decide::Reading::default());
-                        installed.on()
-                    }
-                },
-                Some(None) => On::NotKept {
-                    end: versions::ended_unkept(&work.records),
-                },
-                Some(Some(version)) if version == installed.version => installed.on(),
-                Some(Some(version)) => {
-                    let outline = versions::outline_of(&outlines, head.number, &version)?;
-                    match versions::ended(&outline, &work.records) {
-                        Some(end) => {
-                            let reading = flow::reading(&installed.outline, outline.earlier_ids.len());
-                            On::Earlier {
-                                version,
-                                outline,
-                                end,
-                                reading,
-                            }
-                        }
-                        None => {
-                            versions::put_on(&mut work, driver.taken(now), Some(&*outline), &installed);
-                            installed.on()
-                        }
-                    }
+            let items = driver.store.items().map_err(Fault::Store)?;
+            driver.mains = driver.store.mains().map_err(Fault::Store)?;
+            let heads = driver.store.works().map_err(Fault::Store)?;
+            let outlines = versions::outlines(driver.store.as_ref())?;
+            let mut loaded = Vec::new();
+            for head in heads {
+                let Some(installed) = driver.flows.get(&head.flow).cloned() else {
+                    return Err(Fault::NoSuchFlow {
+                        work: head.number,
+                        flow: head.flow,
+                    });
+                };
+                let Some(item) = items.iter().find(|item| item.number == head.item).cloned() else {
+                    return Err(Fault::NotOneWork(head.item));
+                };
+                if driver.of_item.insert(head.item, head.number).is_some() {
+                    return Err(Fault::NotOneWork(head.item));
                 }
-            };
-            if work.tick() != before {
-                driver.store.save(head.number, &work).map_err(Fault::Store)?;
+                let mut work = driver.store.load(head.number).map_err(Fault::Store)?;
+                versions::read(&mut work, head.number, &outlines)?;
+                loaded.push((head, item, installed, work));
             }
-            let passed = versions::passed(&work, &outlines);
-            let number = head.number;
-            // A work whose records the engine cannot hold is held at fault, and the others go on.
-            let (held, refused) = Held::opened(
-                head,
-                item,
-                installed.flow.clone(),
-                on,
-                passed,
-                work,
-                driver.policy.as_ref(),
-                Some(driver.launched.id),
-            );
-            driver.unreadable.extend(refused.map(|refused| (number, refused)));
-            driver.works.insert(held.head.number, held);
-        }
-        driver.keep_times(now)?;
-        // A work going on would begin its rounds again unseen: each is paused, in one batch, and kept so, before anything
-        // is looked at, so that a stop before the looks leaves them paused all the same. A pause of everything that
-        // stood as the installation kept one before the batches is turned into a batch in the same way, by whoever set
-        // it and at the time it was set, and turned off; once it has been on the installation this goes.
-        let mut paused = Vec::new();
-        if let Some(standing) = retired.last().filter(|pause| pause.paused) {
-            driver.pause_going(now, standing.at, standing.by, &mut paused)?;
-            driver.store.end_retired_pause(now).map_err(Fault::Store)?;
-            if let Some(open) = driver.spans.last_mut().filter(|span| span.until.is_none()) {
-                open.until = Some(now);
+            if let Some(item) = items.iter().find(|item| !driver.of_item.contains_key(&item.number)) {
+                return Err(Fault::NotOneWork(item.number));
             }
-        } else {
-            driver.pause_going(now, now, Pauser::Engine, &mut paused)?;
-        }
-        // What was to be done is worked out before the works are looked at: looking adds to it.
-        let mut todos = driver.pending();
-        todos.extend(paused);
-        // What each work's block is to say is worked out of the works as the store gave them, before any is written
-        // to; then each work that has not ended has its block written where it says otherwise, and is looked at, given
-        // no slot, so that the free slots go to the works in the engine's order once all have been looked at.
-        let wanted: Vec<(WorkNumber, Option<Event>)> = (driver.works.iter())
-            .map(|(number, held)| (*number, driver.wanted(held)))
-            .collect();
-        for (number, write) in wanted {
-            let events =
-                (write.into_iter().map(|event| (Source::Dependencies, event))).chain([(Source::Look, Event::Look)]);
-            for (from, event) in events {
-                let (room, gate) = (driver.room(Some(number), false, now), driver.gate_of(number));
-                let Driver {
-                    store, works, policy, ..
-                } = &mut driver;
-                let Some(held) = works.get_mut(&number).filter(|held| held.standing == Standing::Going) else {
+            // No version a work is on may be misread by the table installed, which every work is read through as it is
+            // moved, judged and reopened; each is checked before any work is moved.
+            let mut misread: BTreeMap<(String, String), (Misread, Vec<WorkNumber>)> = BTreeMap::new();
+            for (head, _, installed, work) in &loaded {
+                let Some(version) = work.version().and_then(|on| on.version.clone()) else {
                     continue;
                 };
-                let leave = (room, gate.clone());
-                let paused = match step(store.as_mut(), held, policy.as_ref(), now, event, room, gate) {
-                    Ok((effects, _)) => {
-                        todos.extend(effects.into_iter().map(|effect| held.todo(effect)));
-                        continue;
-                    }
-                    Err(Halt::Store(fault)) => return Err(Fault::Store(fault)),
-                    // What the work refuses pauses it, and nothing else: the others are looked at as they were.
-                    Err(Halt::Refused(refused)) => {
-                        pause_refused_in(store.as_mut(), held, policy.as_ref(), now, &from, &refused, leave)
-                    }
-                    Err(Halt::Unsaved(fault)) => {
-                        pause_unsaved_in(store.as_mut(), held, policy.as_ref(), now, &fault, leave)
+                if version == installed.version {
+                    continue;
+                }
+                let outline = versions::outline_of(&outlines, head.number, &version)?;
+                if let Some(why) = versions::misread(&installed.outline, &outline) {
+                    let key = (head.flow.clone(), version);
+                    misread.entry(key).or_insert((why, Vec::new())).1.push(head.number);
+                }
+            }
+            if let Some(((flow, version), (why, works))) = misread.into_iter().next() {
+                return Err(Fault::EarlierIds {
+                    flow,
+                    version,
+                    works,
+                    why: Box::new(why),
+                });
+            }
+            // Each work is held on its version. One that has not ended on an earlier version is put on the installed one,
+            // and one kept before versions were is put on one; each such move is kept before anything is looked at.
+            for (head, item, installed, mut work) in loaded {
+                let before = work.tick();
+                let on = match work.version().map(|on| on.version.clone()) {
+                    // Kept before versions were, the work is read once by the flow installed: ended there, it ran on a
+                    // version not kept; else it goes on, on the installed one.
+                    None => match standing_of(&installed.flow, &work) {
+                        Standing::Ended(end) => {
+                            work.onto(driver.taken(now), None, decide::Reading::default());
+                            On::NotKept { end }
+                        }
+                        Standing::Going | Standing::AtFault => {
+                            work.onto(
+                                driver.taken(now),
+                                Some(installed.version.clone()),
+                                decide::Reading::default(),
+                            );
+                            installed.on()
+                        }
+                    },
+                    Some(None) => On::NotKept {
+                        end: versions::ended_unkept(&work.records),
+                    },
+                    Some(Some(version)) if version == installed.version => installed.on(),
+                    Some(Some(version)) => {
+                        let outline = versions::outline_of(&outlines, head.number, &version)?;
+                        match versions::ended(&outline, &work.records) {
+                            Some(end) => {
+                                let reading = flow::reading(&installed.outline, outline.earlier_ids.len());
+                                On::Earlier {
+                                    version,
+                                    outline,
+                                    end,
+                                    reading,
+                                }
+                            }
+                            None => {
+                                versions::put_on(&mut work, driver.taken(now), Some(&*outline), &installed);
+                                installed.on()
+                            }
+                        }
                     }
                 };
-                todos.extend(paused.map_err(Fault::Store)?);
+                if work.tick() != before {
+                    driver.store.save(head.number, &work).map_err(Fault::Store)?;
+                }
+                let passed = versions::passed(&work, &outlines);
+                let number = head.number;
+                // A work whose records the engine cannot hold is held at fault, and the others go on.
+                let (held, refused) = Held::opened(
+                    head,
+                    item,
+                    installed.flow.clone(),
+                    on,
+                    passed,
+                    work,
+                    driver.policy.as_ref(),
+                    Some(driver.launched.id),
+                );
+                driver.unreadable.extend(refused.map(|refused| (number, refused)));
+                driver.works.insert(held.head.number, held);
             }
-        }
-        todos.extend(driver.give_away(now)?);
-        Ok(todos)
+            driver.keep_times(now)?;
+            // A work going on would begin its rounds again unseen: each is paused, in one batch, and kept so, before anything
+            // is looked at, so that a stop before the looks leaves them paused all the same. A pause of everything that
+            // stood as the installation kept one before the batches is turned into a batch in the same way, by whoever set
+            // it and at the time it was set, and turned off; once it has been on the installation this goes.
+            let mut paused = Vec::new();
+            if let Some(standing) = retired.last().filter(|pause| pause.paused) {
+                driver.pause_going(now, standing.at, standing.by, &mut paused)?;
+                driver.store.end_retired_pause(now).map_err(Fault::Store)?;
+                if let Some(open) = driver.spans.last_mut().filter(|span| span.until.is_none()) {
+                    open.until = Some(now);
+                }
+            } else {
+                driver.pause_going(now, now, Pauser::Engine, &mut paused)?;
+            }
+            // What was to be done is worked out before the works are looked at: looking adds to it.
+            let mut todos = driver.pending();
+            todos.extend(paused);
+            // What each work's block is to say is worked out of the works as the store gave them, before any is written
+            // to; then each work that has not ended has its block written where it says otherwise, and is looked at, given
+            // no slot, so that the free slots go to the works in the engine's order once all have been looked at.
+            let wanted: Vec<(WorkNumber, Option<Event>)> = (driver.works.iter())
+                .map(|(number, held)| (*number, driver.wanted(held)))
+                .collect();
+            for (number, write) in wanted {
+                let events =
+                    (write.into_iter().map(|event| (Source::Dependencies, event))).chain([(Source::Look, Event::Look)]);
+                for (from, event) in events {
+                    let (room, gate) = (driver.room(Some(number), false, now), driver.gate_of(number));
+                    let Driver {
+                        store, works, policy, ..
+                    } = &mut driver;
+                    let Some(held) = works.get_mut(&number).filter(|held| held.standing == Standing::Going) else {
+                        continue;
+                    };
+                    let leave = (room, gate.clone());
+                    let paused = match step(store.as_mut(), held, policy.as_ref(), now, event, room, gate) {
+                        Ok((effects, _)) => {
+                            todos.extend(effects.into_iter().map(|effect| held.todo(effect)));
+                            continue;
+                        }
+                        Err(Halt::Store(fault)) => return Err(Fault::Store(fault)),
+                        // What the work refuses pauses it, and nothing else: the others are looked at as they were.
+                        Err(Halt::Refused(refused)) => {
+                            pause_refused_in(store.as_mut(), held, policy.as_ref(), now, &from, &refused, leave)
+                        }
+                        Err(Halt::Unsaved(fault)) => {
+                            pause_unsaved_in(store.as_mut(), held, policy.as_ref(), now, &fault, leave)
+                        }
+                    };
+                    todos.extend(paused.map_err(Fault::Store)?);
+                }
+            }
+            todos.extend(driver.give_away(now)?);
+            Ok(todos)
         };
         match begin() {
             Ok(todos) => Ok((driver, todos)),
             Err(fault) => {
                 // Best effort: a failure of the store is what stopped the engine, and may stop this too.
-                let _ = driver.end_launch(now, store::EndHow::Fault, format!("the driver could not open: {fault:?}"));
+                let _ = driver.end_launch(
+                    now,
+                    store::EndHow::Fault,
+                    format!("the driver could not open: {fault:?}"),
+                );
                 Err(fault)
             }
         }
@@ -1779,7 +1787,15 @@ impl Driver {
                     On::Earlier { outline, .. } => Some(outline.clone()),
                     On::Installed { .. } | On::NotKept { .. } => None,
                 };
-                versions::put_on(&mut held.work, Taken { at: now, launch: held.launch }, from.as_deref(), installed);
+                versions::put_on(
+                    &mut held.work,
+                    Taken {
+                        at: now,
+                        launch: held.launch,
+                    },
+                    from.as_deref(),
+                    installed,
+                );
                 held.passed.extend(from);
                 held.on = installed.on();
             }
@@ -1789,8 +1805,19 @@ impl Driver {
                 events.extend(start(flow, work));
                 events
             };
-            let done = handle_then(&held.flow, &mut held.work, Taken { at: now, launch: held.launch }, event, room, gate, &then)
-                .map_err(|refused| Failed::refused(&held.flow, refused))?;
+            let done = handle_then(
+                &held.flow,
+                &mut held.work,
+                Taken {
+                    at: now,
+                    launch: held.launch,
+                },
+                event,
+                room,
+                gate,
+                &then,
+            )
+            .map_err(|refused| Failed::refused(&held.flow, refused))?;
             held.update(policy)
                 .map_err(|refused| Failed::refused(&held.flow, refused))?;
             effects.extend(done.into_iter().map(|effect| held.todo(effect)));
@@ -2043,7 +2070,13 @@ impl Driver {
                 turn: Some(turn),
                 separated: true,
             });
-            held.work.moments.push(Moment::of(at, Taken { at: now, launch: held.launch }));
+            held.work.moments.push(Moment::of(
+                at,
+                Taken {
+                    at: now,
+                    launch: held.launch,
+                },
+            ));
             held.revision = next_revision();
             self.store.save(number, &held.work).map_err(Fault::Store)?;
         }
@@ -4723,8 +4756,16 @@ mod tests {
         let dir = tempfile::tempdir().expect("a directory for the store");
         let store = Store::open(dir.path().join("store.db")).expect("the store opens");
         let mut now = Time(1_800_000_000_000);
-        let (mut driver, _) =
-            Driver::open(Box::new(store), vec![flow(), deliver()], 1, None, None, now, Launch::new("test")).expect("the driver opens");
+        let (mut driver, _) = Driver::open(
+            Box::new(store),
+            vec![flow(), deliver()],
+            1,
+            None,
+            None,
+            now,
+            Launch::new("test"),
+        )
+        .expect("the driver opens");
         let home = home(&mut driver, &mut now);
         for i in 0..works {
             now.0 += 1_000;
@@ -4882,8 +4923,16 @@ mod tests {
             changed: None,
             warm: None,
         };
-        let (mut driver, _) = Driver::open(Box::new(store), vec![flow(), deliver()], 10, Some(policy), None, now, Launch::new("test"))
-            .expect("the driver opens");
+        let (mut driver, _) = Driver::open(
+            Box::new(store),
+            vec![flow(), deliver()],
+            10,
+            Some(policy),
+            None,
+            now,
+            Launch::new("test"),
+        )
+        .expect("the driver opens");
         let works: Vec<WorkNumber> = (0..3).map(|_| written(&mut driver, &mut now)).collect();
         for work in &works {
             hands_in(&mut driver, &mut now, *work, "merged");
@@ -4937,8 +4986,16 @@ mod tests {
         let dir = tempfile::tempdir().expect("a directory for the store");
         let store = Store::open(dir.path().join("store.db")).expect("the store opens");
         let mut now = Time(1_800_000_000_000);
-        let (mut driver, _) =
-            Driver::open(Box::new(store), vec![flow(), deliver()], 10, None, None, now, Launch::new("test")).expect("the driver opens");
+        let (mut driver, _) = Driver::open(
+            Box::new(store),
+            vec![flow(), deliver()],
+            10,
+            None,
+            None,
+            now,
+            Launch::new("test"),
+        )
+        .expect("the driver opens");
         let first = written(&mut driver, &mut now);
         let going = written(&mut driver, &mut now);
         assert!(
@@ -5005,8 +5062,16 @@ mod tests {
         let dir = tempfile::tempdir().expect("a directory for the store");
         let store = Store::open(dir.path().join("store.db")).expect("the store opens");
         let mut now = Time(1_800_000_000_000);
-        let (mut driver, _) =
-            Driver::open(Box::new(store), vec![waiting(), deliver()], 10, None, None, now, Launch::new("test")).expect("the driver opens");
+        let (mut driver, _) = Driver::open(
+            Box::new(store),
+            vec![waiting(), deliver()],
+            10,
+            None,
+            None,
+            now,
+            Launch::new("test"),
+        )
+        .expect("the driver opens");
         // Each work stands under a home of its own: the works depend on one another, which no one home stands over.
         let add = |driver: &mut Driver, now: &mut Time, depends_on: Vec<ItemNumber>| -> (ItemNumber, WorkNumber) {
             let home = home(driver, now);
@@ -5116,8 +5181,16 @@ mod tests {
             changed: None,
             warm: None,
         };
-        let (mut driver, _) = Driver::open(Box::new(store), vec![flow(), deliver()], 10, Some(policy), None, now, Launch::new("test"))
-            .expect("the driver opens");
+        let (mut driver, _) = Driver::open(
+            Box::new(store),
+            vec![flow(), deliver()],
+            10,
+            Some(policy),
+            None,
+            now,
+            Launch::new("test"),
+        )
+        .expect("the driver opens");
         let work = added(&mut driver, &mut now);
         let full = reading(work, &format!("run/{}", work.0), work::Source::Full);
         (driver.happened(now, work, full)).expect("the reading is taken");
@@ -5156,8 +5229,16 @@ mod tests {
             changed: None,
             warm: None,
         };
-        let (mut driver, _) = Driver::open(Box::new(store), vec![flow(), deliver()], 10, Some(policy), None, now, Launch::new("test"))
-            .expect("the driver opens");
+        let (mut driver, _) = Driver::open(
+            Box::new(store),
+            vec![flow(), deliver()],
+            10,
+            Some(policy),
+            None,
+            now,
+            Launch::new("test"),
+        )
+        .expect("the driver opens");
         let works: Vec<WorkNumber> = (0..4).map(|_| written(&mut driver, &mut now)).collect();
         for work in &works {
             hands_in(&mut driver, &mut now, *work, "merged");

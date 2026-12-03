@@ -5,3 +5,6 @@ disallowed-macros = [
   { path = "std::assert_eq", reason = "use the assertion of the crate `test_support`, which says only where the two sides first differ: put `#[macro_use] extern crate test_support;` at the root of the crate or test" },
   { path = "std::assert_ne", reason = "use the assertion of the crate `test_support`, which says only what the one value is, cut: put `#[macro_use] extern crate test_support;` at the root of the crate or test" },
 ]
+
+# The tests print what they like.
+allow-print-in-tests = true

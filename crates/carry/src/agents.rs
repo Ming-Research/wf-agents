@@ -1274,7 +1274,7 @@ impl Inner {
         // The round is told only that main was not taken in; why is for whoever runs the engine.
         let refused_now = match &caught.outcome {
             catch_up::Outcome::Failed { why } => {
-                eprintln!("main could not be taken into the branch of {}: {why}", round.work);
+                engine_log::say!("main could not be taken into the branch of {}: {why}", round.work);
                 false
             }
             _ => true,
@@ -1387,10 +1387,12 @@ impl Inner {
         // its measures are not known, and none are said, which no record would tell from a try that made no call.
         let starts = stream.own.count > 0 || stream.took().is_none();
         if !starts {
-            eprintln!(
+            engine_log::say!(
                 "{}: the try {n} of the round {} of run {} kept no start of its calls: what they came to is not \
                  recorded",
-                round.work, round.number, round.run.0
+                round.work,
+                round.number,
+                round.run.0
             );
         }
         let priced = stream.estimated();
@@ -1442,7 +1444,7 @@ impl Inner {
             Ok(Some(left)) => spent_of(left),
             Ok(None) => Spent::NOTHING,
             Err(why) => {
-                eprintln!("{}: what the stopped round's try took was not read: {why}", round.work);
+                engine_log::say!("{}: what the stopped round's try took was not read: {why}", round.work);
                 Spent::not_known()
             }
         }
@@ -1458,7 +1460,8 @@ impl Inner {
     /// hook gave. Once the round's program has ended, nothing is put: the words stay new to the cell, which runs again
     /// for them. What cannot be put is said on the standard error, and the words stay new to the cell all the same.
     async fn tell(&self, round: &Round, told: Telling) {
-        let failed = |why: String| eprintln!("{}: what the owner said was not handed to its round: {why}", round.work);
+        let failed =
+            |why: String| engine_log::say!("{}: what the owner said was not handed to its round: {why}", round.work);
         let said = match crate::projects::of(&self.projects, &round.item) {
             Ok(of) => said(&of.beside, &told),
             Err(why) => return failed(why),
@@ -1500,7 +1503,7 @@ impl Inner {
     async fn hook_gave(&self, round: &Round, teller: &Teller) {
         let words = words(&self.kept(round));
         let unread = |why: String| {
-            eprintln!(
+            engine_log::say!(
                 "{}: what the round's hook was given could not be read: {why}",
                 round.work
             );
@@ -1513,7 +1516,7 @@ impl Inner {
             Err(why) => return unread(why),
         };
         for at in unknown {
-            eprintln!(
+            engine_log::say!(
                 "{}: {} keeps no versions of the owner's words it gave, which stay new to the cell",
                 round.work,
                 at.display()
@@ -2679,7 +2682,7 @@ pub(crate) async fn uncommitted_in(place: &git::Place) -> Result<Vec<Unmet>, Str
 /// Takes away the checkout at the place a fork of the work ran in, saying where it cannot; one already gone is passed.
 async fn removed(project: &Project, place: &git::Place, work: WorkNumber) {
     if let Err(why) = git::remove(project, place).await {
-        eprintln!("The checkout {work} was forked in could not be taken away: {why}");
+        engine_log::say!("The checkout {work} was forked in could not be taken away: {why}");
     }
 }
 
@@ -2880,7 +2883,7 @@ async fn keep_told(base: &Path, n: usize, at: &Path, told: &str) -> Result<(), S
         match tokio::fs::hard_link(&earlier, at).await {
             Ok(()) => return Ok(()),
             Err(e) => {
-                eprintln!(
+                engine_log::say!(
                     "{} is kept whole, as it could not be a second name of {}: {e}",
                     at.display(),
                     earlier.display()
@@ -3256,7 +3259,7 @@ async fn left_try(base: &Path, programs: &Registry) -> Result<Option<(usize, cli
             late.insert(0, b'\n');
         }
         if let Err(e) = append(&at, &late).await {
-            eprintln!(
+            engine_log::say!(
                 "{}: the calls the try did not keep could not be kept: {e}",
                 at.display()
             );

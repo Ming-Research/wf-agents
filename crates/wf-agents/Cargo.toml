@@ -16,6 +16,7 @@ codex = { path = "../codex" }
 clap = { workspace = true, features = ["derive"] }
 context = { path = "../context" }
 driver = { path = "../driver" }
+engine_log = { path = "../engine_log" }
 flow = { path = "../flow" }
 # The commands that talk to a running engine send their requests with the HTTP library the engine serves with.
 http-body-util.workspace = true
@@ -30,7 +31,7 @@ service = { path = "../service" }
 store = { path = "../store" }
 # The check of the settings makes a directory of its own, for the flows and the program's settings it reads, and removes it.
 tempfile.workspace = true
-tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread"] }
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "signal"] }
 web = { path = "../web" }
 
 [dev-dependencies]

@@ -324,8 +324,14 @@ async fn a_round_that_ends_with_its_work_to_wait_is_taken_and_no_round_begins_af
         tests_tool: None,
     };
     let clock = Arc::new(TokioClock::new(START));
-    let (mut service, mut inbox) =
-        Service::open(Box::new(store), vec![trial_flow(), deliver_flow()], carriers, clock, driver::Launch::new("test")).unwrap();
+    let (mut service, mut inbox) = Service::open(
+        Box::new(store),
+        vec![trial_flow(), deliver_flow()],
+        carriers,
+        clock,
+        driver::Launch::new("test"),
+    )
+    .unwrap();
     let (_, work) = add_to(&mut service, new_item("Greet the user", &[]));
     assert_eq!(act_on(&mut service, work, Act::Resume), (Ok(Acted::default()), Ok(())));
     let decision = |service: &Service| service.driver().view(work).unwrap().decision;

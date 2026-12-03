@@ -721,6 +721,8 @@ pub struct Reading {
     pub settings: Option<Settings>,
     /// Every fault, each in words with its key; none where the settings are right.
     pub faults: Vec<String>,
+    /// The text that was read, as it was; none where a file could not be read.
+    pub text: Option<String>,
 }
 
 /// The keys of the file that the settings do not have and that no notice tells of, within this key that they do not have:
@@ -948,6 +950,7 @@ impl Settings {
         Reading {
             settings: read.value,
             faults,
+            text: Some(text.to_string()),
         }
     }
 
@@ -1050,6 +1053,7 @@ impl Settings {
             Err(e) => Reading {
                 settings: None,
                 faults: vec![format!("{}: {e}", path.display())],
+                text: None,
             },
         }
     }

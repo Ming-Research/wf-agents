@@ -197,7 +197,12 @@ pub fn ask(port: u16, asked: Asked) -> ExitCode {
                 }
                 let engine: Engine = send(address, Method::GET, "/api/v1/engine", None::<&()>).await?;
                 let items: Items = send(address, Method::GET, "/api/v1/items", None::<&()>).await?;
-                Ok(format!("{}\n{}", standing(&engine), list(&items, &listing, clock())))
+                Ok(format!(
+                    "{}\n{}\n{}",
+                    running(&engine),
+                    standing(&engine),
+                    list(&items, &listing, clock())
+                ))
             }
             Asked::Change { why, changes } => {
                 let asked = ItemChanges {
@@ -971,6 +976,15 @@ fn pressed(pausing: bool, before: &Engine, after: &Engine) -> String {
         false => format!("Started {moved} {works}."),
     };
     format!("{said}\n{}", standing(after))
+}
+
+/// The program the engine runs and since when, in a line, as `wf-agents --version` says the program; or that the engine
+/// does not say, where it is too old to.
+fn running(engine: &Engine) -> String {
+    match &engine.running {
+        Some(running) => format!("Runs wf-agents {} since {}.", running.program, utc(running.since)),
+        None => "The engine does not say which program it runs.".to_string(),
+    }
 }
 
 /// The engine as a whole, in a line: whether it is stopping, how many works are paused together and by whom, and its

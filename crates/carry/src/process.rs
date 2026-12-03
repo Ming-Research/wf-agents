@@ -335,7 +335,7 @@ async fn wait(
     let output = async {
         let (kept, (status, left)) = tokio::try_join!(read, ended)?;
         if left > 0 {
-            eprintln!("{program} left {left} processes running in its group as it ended, which were stopped");
+            engine_log::say!("{program} left {left} processes running in its group as it ended, which were stopped");
         }
         Ok::<_, String>((status, kept, left))
     };
@@ -425,7 +425,7 @@ fn locked<T>(lock: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// missed.
 fn noting_said(program: &str, noted: Result<(), String>) {
     if let Err(why) = noted {
-        eprintln!("{program}: the process groups its descendants lead could not be noted: {why}");
+        engine_log::say!("{program}: the process groups its descendants lead could not be noted: {why}");
     }
 }
 
@@ -504,7 +504,7 @@ fn list_each((every, lister): (Duration, &'static str), sender: tokio::sync::wat
             Ok(rows) => {
                 sender.send_replace(Some(std::sync::Arc::new(Ok(rows))));
             }
-            Err(why) => eprintln!("the process groups the programs' descendants lead could not be noted: {why}"),
+            Err(why) => engine_log::say!("the process groups the programs' descendants lead could not be noted: {why}"),
         }
     }
 }
@@ -800,7 +800,7 @@ async fn stopped(groups: &[u32], stop_wait: Duration) -> Result<(), String> {
     }
     for group in groups {
         if let Some(why) = signal(*group, Signal::TERM).await {
-            eprintln!("{why}");
+            engine_log::say!("{why}");
         }
     }
     let gone = gone_within(stop_wait, move || async move {

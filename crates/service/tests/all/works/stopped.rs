@@ -240,7 +240,13 @@ fn opened_on(dir: &tempfile::TempDir, rigs: &Rigs) -> Result<(Service, Inbox), s
     };
     let carriers = Scripted::new(crate::works::trial_script()).carriers();
     let clock = Arc::new(TokioClock::new(START));
-    Service::open(Box::new(store), vec![trial_flow(), deliver_flow()], carriers, clock, driver::Launch::new("test"))
+    Service::open(
+        Box::new(store),
+        vec![trial_flow(), deliver_flow()],
+        carriers,
+        clock,
+        driver::Launch::new("test"),
+    )
 }
 
 /// The loop on a store whose saves fail once `saves` holds a number, and the way to set it.
@@ -299,8 +305,14 @@ async fn the_time_is_asked_of_the_loop_and_is_its_clocks() {
     let store = Store::open(dir.path().join("store.sqlite")).expect("the store opens");
     let carriers = Scripted::new(crate::works::trial_script()).carriers();
     let clock = Arc::new(TokioClock::new(START));
-    let (mut service, mut inbox) =
-        Service::open(Box::new(store), vec![trial_flow(), deliver_flow()], carriers, clock, driver::Launch::new("test")).expect("the loop opens");
+    let (mut service, mut inbox) = Service::open(
+        Box::new(store),
+        vec![trial_flow(), deliver_flow()],
+        carriers,
+        clock,
+        driver::Launch::new("test"),
+    )
+    .expect("the loop opens");
     let handle = service.handle();
     let asked = tokio::spawn(async move { handle.now().await });
     let message = inbox.recv().await.expect("the loop is asked");

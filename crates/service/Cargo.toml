@@ -11,6 +11,7 @@ repository.workspace = true
 decide = { path = "../decide" }
 driver = { path = "../driver" }
 engine = { path = "../engine" }
+engine_log = { path = "../engine_log" }
 flow = { path = "../flow" }
 serde.workspace = true
 # The values of the keys a try's return was printed under, which the agents' program says and the page lists.

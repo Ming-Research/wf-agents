@@ -85,11 +85,10 @@ pub(crate) fn keep(db: &Connection, record: &LaunchRecord) -> Result<LaunchId, F
 
 /// Keeps the end of a launch; a launch that has its end kept already keeps the first.
 pub(crate) fn keep_end(db: &Connection, end: &LaunchEnd) -> Result<(), Fault> {
-    cached(db, "INSERT OR IGNORE INTO launch_ends (launch, time, how, why) VALUES (?1, ?2, ?3, ?4)")?.execute(params![
-        end.launch.0,
-        end.at.0,
-        end.how.name(),
-        end.why
-    ])?;
+    cached(
+        db,
+        "INSERT OR IGNORE INTO launch_ends (launch, time, how, why) VALUES (?1, ?2, ?3, ?4)",
+    )?
+    .execute(params![end.launch.0, end.at.0, end.how.name(), end.why])?;
     Ok(())
 }

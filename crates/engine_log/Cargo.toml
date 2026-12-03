@@ -1,0 +1,15 @@
+[package]
+name = "engine_log"
+description = "The engine's log: every line has its time, and a line said once in a run is not said again"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dev-dependencies]
+test_support = { path = "../test_support" }
+third-party = { path = "../third-party" }
+
+[lints]
+workspace = true

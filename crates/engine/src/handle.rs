@@ -24,12 +24,7 @@ use work::{
 /// Takes one thing that happened to the work, at the time the driver's clock gives, and gives what is to be done for
 /// it outside the engine, were nothing outside the work to hold it back ([`Room::FREE`], [`Gate::Open`]). Where the
 /// records cannot be those of a work nothing is given: the deciding code says so when asked.
-pub fn handle(
-    flow: &Compiled,
-    work: &mut Work,
-    now: impl Into<Taken>,
-    event: Event,
-) -> Result<Vec<Effect>, Refused> {
+pub fn handle(flow: &Compiled, work: &mut Work, now: impl Into<Taken>, event: Event) -> Result<Vec<Effect>, Refused> {
     handle_held(flow, work, now, event, Room::FREE, Gate::Open)
 }
 

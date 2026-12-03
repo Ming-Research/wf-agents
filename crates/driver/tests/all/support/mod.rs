@@ -746,7 +746,15 @@ pub fn open_with_policy(
         flows.push(deliver());
     }
     (
-        Driver::open(Box::new(store), flows, slots, policy, tests_tool, now, driver::Launch::new("test")),
+        Driver::open(
+            Box::new(store),
+            flows,
+            slots,
+            policy,
+            tests_tool,
+            now,
+            driver::Launch::new("test"),
+        ),
         calls,
     )
 }

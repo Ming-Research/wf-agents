@@ -2285,10 +2285,13 @@ pub struct NewItem {
     pub root: bool,
 }
 
-/// The engine as a whole: its slots, the works paused together, and the stop it was asked for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// The engine as a whole: the program it runs, its slots, the works paused together, and the stop it was asked for.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Engine {
+    /// The launch of the engine that answers: none where an engine too old to say answers.
+    #[serde(default)]
+    pub running: Option<Running>,
     /// How many rounds of agents may go on at once.
     pub slots: u64,
     /// How many are under way; more than there are slots where the slots were fewer when the engine started again.
@@ -2304,6 +2307,16 @@ pub struct Engine {
     /// is under way has, or at once.
     #[serde(default)]
     pub stopping: Option<Stopping>,
+}
+
+/// The launch of the engine that answers: the program it runs, as the program says its version and the commit it was
+/// built from, and since when it has run.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Running {
+    pub program: String,
+    /// When the launch began, in milliseconds.
+    pub since: u64,
 }
 
 /// A stop of the engine that stands: since when it was asked for, and whether at once.
@@ -3938,7 +3951,12 @@ impl Engine {
     /// The engine as the driver holds it.
     pub fn of(driver: &Driver) -> Engine {
         let slots = driver.slots();
+        let launched = driver.launched();
         Engine {
+            running: Some(Running {
+                program: launched.program.clone(),
+                since: launched.at.0,
+            }),
             slots: slots.slots as u64,
             taken: slots.taken as u64,
             going: driver.works_going_on() as u64,
@@ -6359,8 +6377,16 @@ pub(crate) mod tests {
     fn a_summary_whose_state_cannot_be_worked_out_is_given_with_every_other_part_as_worked_out() {
         let flow = flow_with("takes_turn = true\n");
         let store = store::Store::in_memory().expect("the store is made");
-        let (mut driver, _) = Driver::open(Box::new(store), vec![flow, only_delivers()], 2, None, None, Time(1000), driver::Launch::new("test"))
-            .expect("the driver opens");
+        let (mut driver, _) = Driver::open(
+            Box::new(store),
+            vec![flow, only_delivers()],
+            2,
+            None,
+            None,
+            Time(1000),
+            driver::Launch::new("test"),
+        )
+        .expect("the driver opens");
         let home = driver::NewItem {
             title: "Home".to_string(),
             level: "1".to_string(),

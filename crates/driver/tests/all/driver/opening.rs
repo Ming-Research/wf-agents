@@ -9,7 +9,15 @@ use super::*;
 /// Opens a driver on the file with these flows, through a store that does not fail.
 fn open_with(db: &Db, flows: Vec<flow::Compiled>) -> Opened {
     let (store, _) = Failing::new(db.open());
-    Driver::open(Box::new(store), flows, SLOTS, None, None, Time(START), driver::Launch::new("test"))
+    Driver::open(
+        Box::new(store),
+        flows,
+        SLOTS,
+        None,
+        None,
+        Time(START),
+        driver::Launch::new("test"),
+    )
 }
 
 #[test]

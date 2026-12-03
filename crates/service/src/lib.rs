@@ -451,9 +451,16 @@ impl Service {
             .map(|flow| (flow.name.clone(), Arc::new(flow.clone())))
             .collect();
         let policy = carriers.agents.policy();
-        let (mut driver, todos) =
-            Driver::open(store, flows, carriers.slots, policy, carriers.tests_tool.clone(), now, launch)
-                .map_err(Fault::Driver)?;
+        let (mut driver, todos) = Driver::open(
+            store,
+            flows,
+            carriers.slots,
+            policy,
+            carriers.tests_tool.clone(),
+            now,
+            launch,
+        )
+        .map_err(Fault::Driver)?;
         if let Some(children) = carriers.children {
             driver.hold_children(children);
         }
@@ -463,7 +470,7 @@ impl Service {
             .map_err(Fault::Driver)?;
         // The tokens of the accounts removed are let go of until they are, a removal before a stop among them.
         if let Some(failed) = let_go_of(&*carriers.tokens, &driver.accounts().removed()) {
-            eprintln!("The tokens of accounts removed could not be let go of, and are tried again: {failed}");
+            engine_log::say!("The tokens of accounts removed could not be let go of, and are tried again: {failed}");
         }
         let (to, inbox) = mpsc::unbounded_channel();
         let (changed, _) = broadcast::channel(CHANGES);
@@ -524,7 +531,8 @@ impl Service {
                     false => "the owner asked the engine to stop once what was under way had ended",
                 };
                 let now = self.now()?;
-                (self.driver.end_launch(now, EndHow::Stopped, why.to_string())).map_err(|e| Fault::Driver(driver::Fault::Store(e)))?;
+                (self.driver.end_launch(now, EndHow::Stopped, why.to_string()))
+                    .map_err(|e| Fault::Driver(driver::Fault::Store(e)))?;
                 return Ok(());
             }
         }
@@ -2331,7 +2339,7 @@ async fn looked(look: impl FnOnce() -> bool + Send + 'static) -> bool {
     match tokio::task::spawn_blocking(look).await {
         Ok(reached) => reached,
         Err(e) => {
-            eprintln!("the look at the acts' host failed, so it is taken as not reached: {e}");
+            engine_log::say!("the look at the acts' host failed, so it is taken as not reached: {e}");
             false
         }
     }
@@ -2621,8 +2629,14 @@ mod tests {
                 ..Has::default()
             };
             let deliver = flow::compile(&source, &has).expect("the deliver flow compiles");
-            let (mut service, inbox) =
-                Service::open(Box::new(store), vec![trial, deliver], carriers, clock, Launch::new("test")).expect("it opens");
+            let (mut service, inbox) = Service::open(
+                Box::new(store),
+                vec![trial, deliver],
+                carriers,
+                clock,
+                Launch::new("test"),
+            )
+            .expect("it opens");
             let home = NewItem {
                 title: "Home".to_string(),
                 level: "1".to_string(),

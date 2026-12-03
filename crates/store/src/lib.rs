@@ -76,8 +76,8 @@ use work::{LaunchId, Time, Work};
 
 pub use backups::{Backups, Failure, Kept, Records};
 pub use flows::{KeptFlow, KeptOutline};
-pub use launches::{EndHow, LaunchEnd, LaunchRecord};
 pub use items::{Change, Continues, First, Item, ItemChange, ItemNumber, TAG_CHARS, WorkHead, WorkNumber, tag_is_bad};
+pub use launches::{EndHow, LaunchEnd, LaunchRecord};
 pub use mains::{Detour, Mains, detours, settled};
 pub use migrate::{LEGACY_LAST, Migration, Step, bring, known, names as migration_names};
 pub use nightly::{
