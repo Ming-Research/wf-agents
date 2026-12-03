@@ -1,6 +1,7 @@
 //! What `codex` says of a failure, read into its kind: the words it said as runs of version 0.172.0 failed (#530, t6),
 //! and those its source at that version prints for the failures no trial reached (`codex-rs/protocol/src/error.rs` of
-//! `openai/codex` at `rust-v0.172.0`, each error's `#[error(...)]`).
+//! `openai/codex` at `rust-v0.172.0`, each error's `#[error(...)]`, and the messages of a sign-in that cannot be
+//! renewed in `codex-rs/login/src/auth/manager.rs`).
 
 use decide::run::Failure;
 use program::Begin;
@@ -15,8 +16,10 @@ pub const NO_SESSION: &str = "no rollout found";
 /// lifts once the billing allows the key more, not by anything a retry does, as a plan's limit resets. A model at
 /// capacity (`ServerOverloaded`) and a fault of the service (`InternalServerError`) are the service not serving; a
 /// session past its model's window (`ContextWindowExceeded`) is a prompt too long. The API's own codes are among the
-/// body of an answer of an unexpected status, which the program prints.
-const KINDS: [(&str, Failure); 15] = [
+/// body of an answer of an unexpected status, which the program prints. A sign-in that cannot be renewed (its refresh
+/// token expired, used already, revoked, unknown, or of an account the file no longer holds) is a command line that
+/// cannot run, which the owner mends by signing in again, as a key the service refuses is.
+const KINDS: [(&str, Failure); 20] = [
     ("hit your usage limit", Failure::UsageLimit),
     ("usage_limit_reached", Failure::UsageLimit),
     (
@@ -35,6 +38,17 @@ const KINDS: [(&str, Failure); 15] = [
     ("Selected model is at capacity", Failure::Unavailable),
     ("currently experiencing high demand", Failure::Unavailable),
     ("401 Unauthorized", Failure::CannotRun),
+    ("because your refresh token has expired", Failure::CannotRun),
+    ("because your refresh token was already used", Failure::CannotRun),
+    ("because your refresh token was revoked", Failure::CannotRun),
+    (
+        "because you have since logged out or signed in to another account",
+        Failure::CannotRun,
+    ),
+    (
+        "Your access token could not be refreshed. Please log out and sign in again.",
+        Failure::CannotRun,
+    ),
 ];
 
 /// The kind the words of what the program reported tell; none where they tell none.
@@ -105,7 +119,7 @@ mod tests {
     // The spend limit of an API key, a project or an organization, in the words Codex's source prints it in
     // (`APISpendLimitExceeded`, "Your API {} has reached its spend limit."), is a usage limit: the engine waits it out,
     // or moves to another account where the owner lets it, as at a plan's limit (decision
-    // only-a-sign-in-waits-on-the-owner). Fails where it tells no kind, and each work pauses on its own. Microseconds.
+    // a-failure-is-handled-by-its-kind). Fails where it tells no kind, and each work pauses on its own. Microseconds.
     #[test]
     fn a_spent_limit_of_a_key_a_project_or_an_organization_is_a_usage_limit() {
         for scope in ["key", "project", "organization"] {

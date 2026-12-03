@@ -156,8 +156,8 @@ use flow::agents::{Tool, fill};
 pub use outage::{Candidate, Check, Checked, Found, Limit, Move, Outage, OutsideSpan, Service, Until};
 pub use refused::{Lacks, Source, clause as refused_clause, no_one_clause};
 use store::{
-    AccountAct, AccountRecord, AccountTaker, Change, Continues, First, Item, ItemChange, ItemNumber, Mains,
-    NewObservation, StopAct, StopRecord, Storage, WorkHead, WorkNumber,
+    AccountAct, AccountKind, AccountRecord, AccountTaker, Change, Continues, First, Item, ItemChange, ItemNumber,
+    Mains, NewObservation, StopAct, StopRecord, Storage, WorkHead, WorkNumber,
 };
 use turn::Turned;
 use versions::Installed;
@@ -2397,6 +2397,17 @@ impl Driver {
     /// refused where the name is no account's name or is one's that is added and not removed. An account added is not
     /// taken: the agents run under it once the owner takes it.
     pub fn add_account(&mut self, now: Time, name: &str) -> Result<(), Failed> {
+        self.add_account_of(now, name, AccountKind::Token)
+    }
+
+    /// Adds an account under this name whose credential is a login directory of the program, as [`Driver::add_account`]
+    /// adds one whose credential is a token.
+    pub fn add_login_account(&mut self, now: Time, name: &str) -> Result<(), Failed> {
+        self.add_account_of(now, name, AccountKind::Login)
+    }
+
+    /// Adds an account of this kind of credential under this name.
+    fn add_account_of(&mut self, now: Time, name: &str, kind: AccountKind) -> Result<(), Failed> {
         self.going()?;
         if let Some(why) = accounts::name_fault(name) {
             return Err(Failed::AccountName(why));
@@ -2404,7 +2415,7 @@ impl Driver {
         if self.accounts.is_live(name) {
             return Err(Failed::NameInUse(name.to_string()));
         }
-        self.keep_account(now, name, AccountAct::Added)
+        self.keep_account(now, name, AccountAct::Added, Some(kind))
     }
 
     /// Removes the account of this name, at the time the caller's clock gives, which is then the caller's to let go of
@@ -2417,7 +2428,7 @@ impl Driver {
         if self.accounts.in_use() == Some(name) {
             return Err(Failed::RemovingInUse(name.to_string()));
         }
-        self.keep_account(now, name, AccountAct::Removed)?;
+        self.keep_account(now, name, AccountAct::Removed, None)?;
         self.usage.keep_only(&self.accounts);
         Ok(())
     }
@@ -2435,7 +2446,7 @@ impl Driver {
         if self.accounts.in_use() == Some(name) {
             return Ok(Vec::new());
         }
-        self.keep_account(now, name, AccountAct::Taken)?;
+        self.keep_account(now, name, AccountAct::Taken, None)?;
         // The check under this account is asked for now: a time told at or after now, as in the same moment, would pass
         // it over as acted on.
         self.ticked = self.ticked.filter(|at| *at < now);
@@ -2446,10 +2457,17 @@ impl Driver {
     }
 
     /// Keeps what the owner did to the account, in the store and then here.
-    fn keep_account(&mut self, now: Time, name: &str, what: AccountAct) -> Result<(), Failed> {
+    fn keep_account(
+        &mut self,
+        now: Time,
+        name: &str,
+        what: AccountAct,
+        kind: Option<AccountKind>,
+    ) -> Result<(), Failed> {
         let record = AccountRecord {
             name: name.to_string(),
             what,
+            kind,
             at: now,
             taker: AccountTaker::Owner,
             left_resets: None,
@@ -2482,6 +2500,7 @@ impl Driver {
         self.record_account(AccountRecord {
             name,
             what: AccountAct::Taken,
+            kind: None,
             at: now,
             taker: AccountTaker::Engine,
             left_resets,

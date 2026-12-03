@@ -195,7 +195,7 @@ impl Network for Scripted {
 /// The outside of the agents' rounds a script runs on is always well, under every account and every token: what the
 /// script makes a round fail of passes once the engine checks it.
 impl Outside for Scripted {
-    fn check(&self, _: Option<String>) -> Pin<Box<dyn Future<Output = Heard> + Send + '_>> {
+    fn check(&self, _: Option<crate::Account>) -> Pin<Box<dyn Future<Output = Heard> + Send + '_>> {
         Box::pin(async { Found::Well.into() })
     }
 
