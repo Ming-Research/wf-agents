@@ -459,6 +459,34 @@ textarea:disabled {
   color: var(--muted);
 }
 
+/* The buttons that filter a list by state: drawn as a switch's choices are, side by side, each its state's sign and a
+   count; but each is pressed on its own, so a button pressed, whose state the list shows, takes the fill of a choice
+   taken itself, and is pressed again to hide its state, as any button is. A state hidden is a button not filled. */
+.state-choices {
+  display: inline-flex;
+  height: var(--control);
+  gap: var(--space-4);
+  isolation: isolate;
+}
+
+.state-choices .switch-choice {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.state-choices .switch-choice[aria-pressed='true'] {
+  cursor: pointer;
+}
+
+.state-choices .switch-choice[aria-pressed='true']::before {
+  background: var(--taken);
+}
+
+.state-choices .switch-choice[aria-pressed='true']:hover {
+  border-color: var(--accent);
+}
+
 /* A fold's turn under what it folds: a line with a double chevron on it; under the pointer it is in the accent. */
 .fold-line {
   display: flex;
@@ -599,6 +627,13 @@ textarea:disabled {
   flex: none;
   color: var(--muted);
   font-size: var(--size-small);
+}
+
+/* The title of a cancelled item, wherever the page writes it: grey and struck through, as the console's card draws it
+   on its canvas (console/snap.ts). */
+.title-cancelled {
+  color: var(--muted);
+  text-decoration: line-through;
 }
 
 /* A status line: a dot in the colour of what it says, a word in semibold, the facts after it. */
@@ -789,10 +824,12 @@ textarea:disabled {
   margin-bottom: var(--space-12);
 }
 
-/* What a section new to the owner holds, as the engine says: on the ground of what is new, as wide as a message and
-   its words set in as a message's are (`.cw-message`). The section's head stays on the window's own ground, the word
-   New after its name. */
+/* What a section new to the owner holds, as the engine says: on the ground of what is new. The ground reaches past the
+   words on every side, as it does under a block that changed (`.cw-md-edit`), and the words stand where they stand
+   without it, so that nothing moves as the owner clears what is new. The section's head stays on the window's own
+   ground, the word New after its name. */
 .cw-fold-new > .cw-fold-body {
+  margin: calc(-1 * var(--space-4)) calc(-1 * var(--space-8));
   padding: var(--space-4) var(--space-8);
   background: var(--new-ground);
 }

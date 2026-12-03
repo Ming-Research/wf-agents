@@ -168,9 +168,9 @@ describe('the observations', () => {
     expect(facts(page, 4)).toContain("taken in by #147 Show a block's signs");
     // Taken in by an item whose work was cancelled, it is open, and the item's title is struck through.
     expect(facts(page, 5)).toContain('taken in by #148 Draw the chart in a canvas');
-    const struck = row(page, 5)?.querySelector('.observation-taken-cancelled .observation-taken-title') as HTMLElement;
+    const struck = row(page, 5)?.querySelector('.observation-taken-title.title-cancelled') as HTMLElement;
     expect([struck.textContent, struck.title]).toEqual(['Draw the chart in a canvas', 'Its work was cancelled']);
-    expect(row(page, 2)?.querySelector('.observation-taken-cancelled')).toBeNull();
+    expect(row(page, 2)?.querySelector('.title-cancelled')).toBeNull();
     // One no item took in names none.
     expect(facts(page, 3)).not.toContain('taken in by');
   });
