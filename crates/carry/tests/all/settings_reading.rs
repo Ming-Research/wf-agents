@@ -106,7 +106,10 @@ fn a_key_beside_a_retired_key_in_a_table_the_settings_have_is_named_as_well() {
     let text = SAMPLE.replace("slots = 2", more);
     let faults = faults_of(&text);
     assert!(says(&faults, "agents.model: "), "{faults:?}");
-    assert!(says(&faults, "agents.stray_key: unknown field `stray_key`"), "{faults:?}");
+    assert!(
+        says(&faults, "agents.stray_key: unknown field `stray_key`"),
+        "{faults:?}"
+    );
 }
 
 // A file that is no TOML is one fault, not one per read the reader makes of it. Fails where it is said twice.
