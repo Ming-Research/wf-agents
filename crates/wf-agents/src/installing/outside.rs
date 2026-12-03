@@ -8,9 +8,9 @@ use std::sync::Arc;
 
 use carry::building::{Build, Github, TAR};
 use hyper::Method;
-use serde::Deserialize;
 use tokio::runtime::Runtime;
 use web::build::Built;
+use web::view::Names;
 use web::works::Engine;
 
 use super::{Fetched, Outside, Started, swap};
@@ -104,17 +104,6 @@ impl Outside for Real {
             paused: engine.paused_together.by_engine,
         })
     }
-}
-
-/// What `GET /api/v1/flows` answers, as far as the install reads it.
-#[derive(Deserialize)]
-struct Flows {
-    flows: Vec<Flow>,
-}
-
-#[derive(Deserialize)]
-struct Flow {
-    name: String,
 }
 
 /// Unpacks the artifact's tar into this directory, which is new and empty and the download's own, with the system's
