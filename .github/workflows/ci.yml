@@ -175,6 +175,12 @@ jobs:
       - name: Test the fast check of the lint
         id: fast_lint_test
         run: python3 ci/fast_lint_test.py
+      - name: Test the harness of the measurements
+        id: measure_test
+        run: python3 ci/measure_test.py
+      - name: Test the measurement of the Rust build
+        id: measure_rust_build_test
+        run: python3 ci/measure_rust_build_test.py
       # The results of the job, in a file named by it, as the other jobs name theirs (the job `page` says how). Where
       # all its steps passed it has no test to report, and writes a suite of its name with none in it, so that a run
       # of only the tree uploads a result the engine reads; where a step failed it is said as an error of that suite,
@@ -192,6 +198,8 @@ jobs:
             ${{ steps.fast_rust_tests_test.outcome }} Test the fast check of Rust tests
             ${{ steps.fast_page_tests_test.outcome }} Test the fast check of the page tests
             ${{ steps.fast_lint_test.outcome }} Test the fast check of the lint
+            ${{ steps.measure_test.outcome }} Test the harness of the measurements
+            ${{ steps.measure_rust_build_test.outcome }} Test the measurement of the Rust build
         run: |
           mkdir -p "$(dirname "$RESULTS")"
           failed=$(printf '%s\n' "$STEPS" | awk '$1 == "failure" { $1 = ""; print substr($0, 2); exit }')

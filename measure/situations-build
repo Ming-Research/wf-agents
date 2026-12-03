@@ -4,6 +4,8 @@
 # time is theirs less this one's: after the first pair the build finds nothing to do, and what is left is the build's
 # check that none is.
 set -euo pipefail
+# It prepares nothing: the harness's prepare phase finds nothing to do, and what it does is all timed.
+[ "$MEASURE_PHASE" = prepare ] && exit 0
 # The runner's own path holds no cargo or node; the project's machine keeps them with rustup and in /opt/node, as the
 # project's workflows put them on the path.
 export PATH="$HOME/.cargo/bin:/opt/node/bin:$PATH"
