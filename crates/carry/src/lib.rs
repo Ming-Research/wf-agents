@@ -89,7 +89,7 @@ use tools::Tools;
 pub use acts::{Head, MAIN, WATCH, Watch, Words, faults, main_faults, word_faults};
 pub use agents::{Agents, Of, ROUNDS};
 pub use branch::compared;
-pub use host::github::{GhOffsite, NIGHTLY_EVERY, Nightly, UPLOAD_RATE};
+pub use host::github::{GhOffsite, NIGHTLY_EVERY, Nightly, UPLOAD_RATE, building};
 pub use process::{STOP_WAIT, TAIL};
 pub use settings::{Programs, Settings, Wait};
 pub use tools::{Cancel, Limits, QUERY, Querying, RUN_TESTS};
