@@ -13,6 +13,7 @@
 //! - `failures`: what a failed test says and the kind of its failure, as the results of a run write them.
 //! - `found`: a call's run found however many runs were made after it, by its number or in the runs made since the
 //!   call began, and said not to be found where GitHub's list cannot show it.
+//! - `looking`: what the check of the settings reads of GitHub for a project, which changes nothing there.
 //! - `looks`: what the waits for runs of a workflow cost GitHub's limit on requests.
 //! - `measured`: the file this repository's measure workflow writes, read as the engine reads a measurement's file.
 //! - `nightly`: the nightly workflows of the project, whose latest runs on main the engine reads.
@@ -25,6 +26,7 @@ mod ended;
 mod ends;
 mod failures;
 mod found;
+mod looking;
 mod looks;
 mod measured;
 mod nightly;
@@ -1343,7 +1345,7 @@ fn github_as_the_settings_say_needs_the_engines_app() {
         GitHub::from_settings(
             (&github, app),
             &repo.project,
-            &repo.data,
+            (&repo.data, &repo.data.join("gh")),
             (INSTALLATION, machines()),
             |_| None,
             (ci, &merging()),

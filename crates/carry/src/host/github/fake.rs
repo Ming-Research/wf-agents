@@ -11,7 +11,9 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use super::api::{Api, Check, File, Jobs, Latest, Layer, Listed, One, Past, Pull, Run, Runners, State, WINDOW, Window};
+use super::api::{
+    Api, Check, File, Jobs, Latest, Layer, Listed, One, Past, Pull, RateLimit, Run, Runners, State, WINDOW, Window,
+};
 use crate::host::Failed;
 
 /// GitHub, as far as the host reaches it.
@@ -52,6 +54,8 @@ struct Kept {
     refuses_log: Option<String>,
     /// Whether GitHub lists none of the runs by hand, though it took them.
     hides_runs: bool,
+    /// Why listing the runs by hand of a workflow is refused, where it is.
+    refuses_runs: Option<String>,
     /// Whether another request runs the workflow on the same branch and commit right after each one asked here, as
     /// another check of the same work may.
     another_call: bool,
@@ -86,6 +90,10 @@ struct Kept {
     refuses_latest: Option<String>,
     /// The looks at the latest runs of a workflow, in order.
     latest_looked: Vec<Looked>,
+    /// What GitHub says of the requests the App may still make, or why it refuses to; none where nothing was given.
+    rate: Option<Result<RateLimit, String>>,
+    /// Every request of the host, by the name of what it asks, in order, whatever it was answered.
+    calls: Vec<&'static str>,
 }
 
 /// A run another request than the host's started, as a schedule does: of which workflow, on which branch, as GitHub
@@ -282,6 +290,39 @@ impl Fake {
         self.kept().refuses_artifact = why.map(str::to_string);
     }
 
+    /// Lists a run by hand of the workflow on the branch, complete, with these jobs, as GitHub lists one a person
+    /// started.
+    pub(crate) fn ran(&self, workflow: &str, branch: &str, jobs: Vec<Check>) {
+        let mut kept = self.kept();
+        let id = 1000 + kept.runs.len() as u64;
+        let commit = format!("commit-{id}");
+        kept.of_workflow
+            .insert((workflow.to_string(), commit.clone()), (jobs, None));
+        kept.runs.push(Dispatched {
+            workflow: workflow.to_string(),
+            branch: branch.to_string(),
+            commit,
+            another: false,
+            nth: 0,
+            run: Run {
+                id,
+                title: format!("by hand {id}"),
+                started: true,
+                completed: true,
+                cancelled: false,
+                url: format!("https://github.example/actions/runs/{id}"),
+                took: None,
+                created: created(id),
+            },
+            taken: true,
+        });
+    }
+
+    /// Refuses to list the runs by hand of any workflow, with these words, from now on.
+    pub(crate) fn refuse_runs(&self, why: &str) {
+        self.kept().refuses_runs = Some(why.to_string());
+    }
+
     /// Lists none of the runs by hand from now on, though GitHub took them.
     pub(crate) fn hide_runs(&self) {
         self.kept().hides_runs = true;
@@ -330,6 +371,16 @@ impl Fake {
             repository,
             organisation,
         });
+    }
+
+    /// Gives what GitHub says of the requests the App may still make, or the words it refuses with.
+    pub(crate) fn limits(&self, rate: Result<RateLimit, &str>) {
+        self.kept().rate = Some(rate.map_err(str::to_string));
+    }
+
+    /// Every request the host made, by the name of what it asks, in order.
+    pub(crate) fn calls(&self) -> Vec<&'static str> {
+        self.kept().calls.clone()
     }
 
     /// How many times the runners were asked for.
@@ -648,6 +699,7 @@ fn squash(bare: &std::path::Path, head: &str, title: &str, message: &str) -> Res
 
 impl Api for Fake {
     async fn pull(&self, number: u64) -> Result<Option<Pull>, Failed> {
+        self.kept().calls.push("pull");
         self.kept().asked.push(Asked::Pull(number));
         let found = (self.kept().pulls.iter())
             .find(|(_, p)| p.number == number)
@@ -656,6 +708,7 @@ impl Api for Fake {
     }
 
     async fn pulls(&self, branch: &str) -> Result<Vec<Pull>, Failed> {
+        self.kept().calls.push("pulls");
         let mut kept = self.kept();
         kept.asked.push(Asked::Pulls(branch.to_string()));
         if kept.hidden > 0 {
@@ -667,6 +720,7 @@ impl Api for Fake {
     }
 
     async fn open_pulls(&self) -> Result<Vec<Pull>, Failed> {
+        self.kept().calls.push("open_pulls");
         let mut kept = self.kept();
         kept.asked.push(Asked::OpenPulls);
         if let Some(why) = &kept.refuses_listing {
@@ -679,6 +733,7 @@ impl Api for Fake {
     }
 
     async fn open(&self, branch: &str, base: &str, title: &str, body: &str) -> Result<Pull, Failed> {
+        self.kept().calls.push("open");
         let head = self
             .head(branch)
             .ok_or_else(|| answered("HTTP 422: the head branch is not on GitHub"))?;
@@ -715,6 +770,7 @@ impl Api for Fake {
     }
 
     async fn merge(&self, number: u64, head: &str, method: &str, title: &str, message: &str) -> Result<String, Failed> {
+        self.kept().calls.push("merge");
         let mut kept = self.kept();
         kept.asked.push(Asked::Merge {
             number,
@@ -744,6 +800,7 @@ impl Api for Fake {
     }
 
     async fn delete(&self, branch: &str) -> Result<(), Failed> {
+        self.kept().calls.push("delete");
         self.kept().asked.push(Asked::Delete(branch.to_string()));
         // GitHub's deletion leaves no branch of that name, as a branch it has none of is answered as deleted.
         let reference = format!("refs/heads/{branch}");
@@ -758,7 +815,11 @@ impl Api for Fake {
     }
 
     async fn runs(&self, workflow: &str, branch: &str, tag: Option<&str>) -> Result<Listed, Failed> {
+        self.kept().calls.push("runs");
         let mut kept = self.kept();
+        if let Some(why) = &kept.refuses_runs {
+            return Err(answered(why));
+        }
         let hidden = kept.hides_runs;
         let listed: Vec<Run> = (kept.runs.iter().rev())
             .filter(|d| !hidden && d.workflow == workflow && d.branch == branch)
@@ -787,6 +848,7 @@ impl Api for Fake {
     }
 
     async fn runs_since(&self, workflow: &str, branch: &str, since: u64) -> Result<Window, Failed> {
+        self.kept().calls.push("runs_since");
         let mut kept = self.kept();
         kept.asked.push(Asked::Since {
             workflow: workflow.to_string(),
@@ -806,6 +868,7 @@ impl Api for Fake {
     }
 
     async fn one_run(&self, id: u64, tag: Option<&str>) -> Result<One, Failed> {
+        self.kept().calls.push("one_run");
         let mut kept = self.kept();
         kept.asked.push(Asked::One(id));
         let run = (kept.runs.iter())
@@ -828,6 +891,7 @@ impl Api for Fake {
     }
 
     async fn latest_runs(&self, workflow: &str, branch: &str, tag: Option<&str>) -> Result<Latest, Failed> {
+        self.kept().calls.push("latest_runs");
         let mut kept = self.kept();
         kept.asked.push(Asked::Latest {
             workflow: workflow.to_string(),
@@ -857,6 +921,7 @@ impl Api for Fake {
     }
 
     async fn dispatch(&self, workflow: &str, branch: &str, inputs: &[(String, String)]) -> Result<(), Failed> {
+        self.kept().calls.push("dispatch");
         let input = |name: &str| (inputs.iter()).find(|(n, _)| n == name).map(|(_, v)| v.clone());
         let mut kept = self.kept();
         kept.asked.push(Asked::Dispatch {
@@ -910,6 +975,7 @@ impl Api for Fake {
     }
 
     async fn cancel(&self, run: u64) -> Result<(), Failed> {
+        self.kept().calls.push("cancel");
         let mut kept = self.kept();
         kept.asked.push(Asked::Cancel(run));
         kept.cancelled_at.push((run, tokio::time::Instant::now()));
@@ -924,6 +990,7 @@ impl Api for Fake {
     }
 
     async fn jobs(&self, run: u64, tag: Option<&str>) -> Result<Jobs, Failed> {
+        self.kept().calls.push("jobs");
         let mut kept = self.kept();
         let jobs = match kept.runs.iter().find(|d| d.run.id == run) {
             None => (kept.scheduled.iter().find(|s| s.past.id == run)).map_or_else(Vec::new, |s| s.jobs.clone()),
@@ -968,6 +1035,7 @@ impl Api for Fake {
     }
 
     async fn runners(&self) -> Runners {
+        self.kept().calls.push("runners");
         self.kept().asked.push(Asked::Runners);
         while self.kept().holds_runners {
             tokio::time::sleep(std::time::Duration::from_millis(1)).await;
@@ -978,7 +1046,17 @@ impl Api for Fake {
         })
     }
 
+    async fn rate_limit(&self) -> Result<RateLimit, Failed> {
+        self.kept().calls.push("rate_limit");
+        match self.kept().rate.clone() {
+            Some(Ok(rate)) => Ok(rate),
+            Some(Err(why)) => Err(answered(&why)),
+            None => Err(answered("HTTP 404: Not Found")),
+        }
+    }
+
     async fn artifact(&self, run: u64, name: &str) -> Result<Option<Vec<File>>, Failed> {
+        self.kept().calls.push("artifact");
         let kept = self.kept();
         if let Some(why) = &kept.refuses_artifact {
             return Err(answered(why));
@@ -994,6 +1072,7 @@ impl Api for Fake {
     }
 
     async fn log(&self, job: u64) -> Result<String, Failed> {
+        self.kept().calls.push("log");
         let mut kept = self.kept();
         kept.asked.push(Asked::Log(job));
         if let Some(why) = &kept.refuses_log {
@@ -1003,6 +1082,7 @@ impl Api for Fake {
     }
 
     async fn edit(&self, number: u64, title: &str, body: &str) -> Result<(), Failed> {
+        self.kept().calls.push("edit");
         let mut kept = self.kept();
         kept.asked.push(Asked::Edit {
             number,
@@ -1018,6 +1098,7 @@ impl Api for Fake {
     }
 
     async fn ready(&self, node: &str) -> Result<(), Failed> {
+        self.kept().calls.push("ready");
         let mut kept = self.kept();
         kept.asked.push(Asked::Ready(node.to_string()));
         let (_, pull) = (kept.pulls.iter_mut())
@@ -1028,6 +1109,7 @@ impl Api for Fake {
     }
 
     async fn close(&self, number: u64, comment: &str) -> Result<(), Failed> {
+        self.kept().calls.push("close");
         let mut kept = self.kept();
         kept.asked.push(Asked::Close {
             number,
@@ -1041,6 +1123,7 @@ impl Api for Fake {
     }
 
     async fn reopen(&self, number: u64) -> Result<(), Failed> {
+        self.kept().calls.push("reopen");
         let mut kept = self.kept();
         kept.asked.push(Asked::Reopen(number));
         let (_, pull) = (kept.pulls.iter_mut())

@@ -1073,10 +1073,25 @@ const CELL: &str = "{cell}";
 
 /// The text of a file read into its shape, or none, with the fault that it cannot be read.
 fn shape<T: DeserializeOwned>(file: &str, text: &str, faults: &mut Vec<Fault>) -> Option<T> {
-    toml::from_str(text)
-        .map_err(|e| faults.push(unreadable(file.to_string(), &e)))
-        // default: the `.ok()` follows `map_err` that pushes the fault of the unreadable file, so the failure is said.
-        .ok()
+    strict_shape(file, crate::strict::text(text), faults)
+}
+
+/// What the one reader gave of a file, as faults of that file: a fault for each unknown key, on the key's path, and one
+/// for why it does not fit its shape; the value where it fits, whatever unknown keys it has.
+fn strict_shape<T>(file: &str, read: crate::strict::Strict<T>, faults: &mut Vec<Fault>) -> Option<T> {
+    for unknown in &read.unknown {
+        faults.push(Fault {
+            file: file.to_string(),
+            field: unknown.path.clone(),
+            what: FaultKind::Unreadable {
+                message: unknown.said(),
+            },
+        });
+    }
+    if let Some(error) = read.error {
+        faults.push(unreadable(file.to_string(), error));
+    }
+    read.value
 }
 
 /// The file of a datum each cell has its own of, read into its shape: the name it writes, which a fault
@@ -1095,13 +1110,8 @@ fn own_datum(
         faults.push(fault(path, "name", what));
         return None;
     };
-    match table.try_into::<LaidOutBlockFile>() {
-        Ok(file) => Some((path.to_string(), name, file)),
-        Err(e) => {
-            faults.push(unreadable(path.to_string(), &e));
-            None
-        }
-    }
+    strict_shape(path, crate::strict::table::<LaidOutBlockFile>(table), faults)
+        .map(|file| (path.to_string(), name, file))
 }
 
 /// What stands for whose own a datum is in its name, `placeholder`, as this name of the datum fills it: what lies
@@ -1342,13 +1352,11 @@ impl LaidOut {
     }
 }
 
-fn unreadable(file: String, error: &toml::de::Error) -> Fault {
+fn unreadable(file: String, error: String) -> Fault {
     Fault {
         file,
         field: String::new(),
-        what: FaultKind::Unreadable {
-            message: error.to_string(),
-        },
+        what: FaultKind::Unreadable { message: error },
     }
 }
 

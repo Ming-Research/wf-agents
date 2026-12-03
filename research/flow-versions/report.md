@@ -17,7 +17,7 @@ alone was to be rejected, since what the engine runs is the flow in its director
 Read-only queries on the store through the engine's `query` tool, and `git` on the repository. No program was built or
 run: the installed engine's `wf-agents flow check` could not be run from the agent's sandbox, so whether an old version
 compiles was settled by comparing the keys its files use with the shapes the compiler accepts
-(`crates/flow/src/source.rs`, every shape `#[serde(deny_unknown_fields)]`).
+(`crates/flow/src/source.rs`, every shape of which refused a key it does not have, then by `#[serde(deny_unknown_fields)]`, now by the one reader `flow::strict`).
 
 Queries (all on the owner's store):
 

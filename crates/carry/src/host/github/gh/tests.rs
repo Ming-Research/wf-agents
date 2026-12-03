@@ -1012,6 +1012,84 @@ async fn a_look_at_the_latest_runs_that_holds_a_run_it_cannot_read_or_no_list_of
     assert!(accepted.is_empty(), "read where it should be refused: {accepted:?}");
 }
 
+// How many requests the App may still make is read from the core resource of what GitHub answers to `GET rate_limit`, as
+// GitHub's reference shows it: the limit, what is left, and when the window ends in seconds since 1970, which is said in
+// milliseconds as every time here is. An answer that leaves one of them out is refused naming it, and what is read is
+// one request to that path. Fails where the search or the graphql resource is read for the core's, or a key left out is
+// read as zero.
+#[tokio::test]
+async fn the_requests_the_app_may_still_make_are_read_from_the_core_resource_of_githubs_answer() {
+    let recorded = json!({
+        "resources": {
+            "core": { "limit": 5000, "used": 10, "remaining": 4990, "reset": 1764000000 },
+            "search": { "limit": 30, "used": 0, "remaining": 30, "reset": 1764000060 },
+            "graphql": { "limit": 5000, "used": 0, "remaining": 5000, "reset": 1764003600 },
+        },
+        "rate": { "limit": 5000, "used": 10, "remaining": 4990, "reset": 1764000000 },
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let gh = gh_with_pages(dir.path(), &[answer("200 OK", &recorded.to_string())]);
+    let read = gh.rate_limit().await.expect("the limit");
+    assert_eq!(
+        read,
+        RateLimit {
+            limit: 5000,
+            remaining: 4990,
+            resets: 1_764_000_000_000
+        }
+    );
+    let asked = std::fs::read_to_string(dir.path().join("asked")).unwrap();
+    assert_eq!(asked.lines().count(), 1, "{asked}");
+    assert!(asked.contains("rate_limit"), "{asked}");
+    for left_out in ["limit", "remaining", "reset"] {
+        let mut body = recorded.clone();
+        body["resources"]["core"].as_object_mut().unwrap().remove(left_out);
+        let dir = tempfile::tempdir().unwrap();
+        let gh = gh_with_pages(dir.path(), &[answer("200 OK", &body.to_string())]);
+        let refused = gh
+            .rate_limit()
+            .await
+            .expect_err("an answer with a key left out is refused");
+        assert!(
+            refused.why.contains(&format!("resources.core.{left_out}")),
+            "{}",
+            refused.why
+        );
+    }
+}
+
+// A workflow with 2,500 runs on main, of which GitHub gives the latest thousand and a page of a hundred at a time, has
+// the hundred of its first page read as the latest runs the nightly watch looks at, with one request: a read that follows
+// `total_count` asks for pages GitHub will not give, which on 2026-11-30 kept every test and every merge check from
+// running. The look at the runs a wait makes is held to the same by
+// `the_latest_runs_of_a_workflow_are_read_and_no_page_after_the_first`. Fails where a second page is asked for.
+#[tokio::test]
+async fn the_latest_runs_of_a_workflow_with_2500_runs_are_the_page_of_a_hundred_with_one_request() {
+    let runs: Vec<Value> = (0..100u64)
+        .map(|n| {
+            let id = 5000 - n;
+            json!({
+                "id": id, "status": "completed", "conclusion": "success", "head_sha": "0f3a9c",
+                "event": "schedule", "html_url": format!("https://github.com/o/r/actions/runs/{id}"),
+                "run_started_at": "2026-11-26T03:00:00Z", "updated_at": "2026-11-26T03:41:20Z",
+            })
+        })
+        .collect();
+    let more = "Link: <https://api.github.com/repositories/1/actions/workflows/2/runs?page=2>; rel=\"next\"";
+    let dir = tempfile::tempdir().unwrap();
+    let body = json!({ "total_count": 2500, "workflow_runs": runs });
+    let page = format!("HTTP/2.0 200 OK\r\n{more}\r\n\r\n{body}");
+    let gh = gh_with_pages(dir.path(), &[page]);
+    let read = match gh.latest_runs("nightly.yml", "main", None).await.expect("the runs") {
+        Latest::Runs { runs, .. } => runs.len(),
+        Latest::Unchanged => panic!("a look with no tag is given the runs"),
+    };
+    assert_eq!(read, 100, "the page it was given");
+    let asked = std::fs::read_to_string(dir.path().join("asked")).unwrap();
+    assert_eq!(asked.lines().count(), 1, "a second page was asked for: {asked}");
+    assert!(!asked.contains("page=2"), "{asked}");
+}
+
 // A 304 to a look at the latest runs that sent no tag says nothing of the runs, and is refused, not read as no runs.
 #[tokio::test]
 async fn a_304_to_a_look_at_the_latest_runs_that_sent_no_tag_is_refused() {

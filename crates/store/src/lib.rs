@@ -218,6 +218,43 @@ pub struct Store {
     db: Connection,
 }
 
+/// The database file opened for reading alone. The last process to close a database in write-ahead mode removes its log,
+/// so that a file with no log beside it is open in no process and holds everything the database does: it is opened as
+/// one that cannot change, which reads it with none of the files SQLite makes beside a database it reads in this mode.
+/// With a log beside it a process has the database open, or ended without closing it, and the log holds what the file
+/// does not yet: it is opened as any reader of a database in use is.
+fn read_only(path: &Path) -> Result<Connection, Fault> {
+    let mut log = path.as_os_str().to_owned();
+    log.push("-wal");
+    let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    if Path::new(&log).exists() {
+        return Ok(Connection::open_with_flags(path, flags)?);
+    }
+    let whole = std::path::absolute(path).map_err(|e| Fault::Database(format!("{}: {e}", path.display())))?;
+    let named = whole
+        .to_str()
+        .ok_or_else(|| Fault::Database(format!("{}: the path is not text", path.display())))?;
+    // The characters a URI sets apart its parts by are written as the URI says.
+    let mut escaped = String::with_capacity(named.len());
+    for c in named.chars() {
+        match c {
+            '%' => escaped.push_str("%25"),
+            '?' => escaped.push_str("%3f"),
+            '#' => escaped.push_str("%23"),
+            c => escaped.push(c),
+        }
+    }
+    let uri = format!("file:{escaped}?immutable=1");
+    Ok(Connection::open_with_flags(
+        uri,
+        flags | rusqlite::OpenFlags::SQLITE_OPEN_URI,
+    )?)
+}
+
+/// The migration that made the accounts keep the kind of their credential. A database that lacks it was made by a program
+/// from before an account could be a login, and every account in it is a token.
+pub const ACCOUNT_KINDS_MIGRATION: &str = "202611302100-keep-the-kind-of-each-account-added.sql";
+
 /// Why the store did not do what it was asked.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Fault {
@@ -271,6 +308,14 @@ pub enum Divergence {
     Changed,
     /// The work lacks the entry.
     Missing,
+}
+
+impl Fault {
+    /// Whether the store was refused for lacking the migration that made the accounts keep their kind: its accounts are
+    /// all tokens, though it is not one this program reads.
+    pub fn lacks_account_kinds(&self) -> bool {
+        matches!(self, Fault::MigrationsNotDone(lacking) if lacking.iter().any(|name| name == ACCOUNT_KINDS_MIGRATION))
+    }
 }
 
 /// Why the store failed, as a clause.
@@ -544,6 +589,16 @@ impl Store {
         // database is known to be the store's, so that a file refused is left as it was.
         (store.db).pragma_update_and_check(None, "journal_mode", "wal", |row| row.get::<_, String>(0))?;
         Ok(store)
+    }
+
+    /// The accounts the store at this path keeps, in the order they were kept, read without changing the store: the file
+    /// is opened for reading alone, so that it is neither made nor migrated, and one whose migrations done are not the
+    /// program's is refused, as the store's other readers of the file refuse it, because the table of accounts of
+    /// another schema may not be this one's. No file is made beside it where no process has it open.
+    pub fn read_accounts(path: impl AsRef<Path>) -> Result<Vec<AccountRecord>, Fault> {
+        let db = read_only(path.as_ref())?;
+        migrate::check_current(&db)?;
+        Store { db }.accounts()
     }
 
     /// A store kept in memory alone, for tests.
