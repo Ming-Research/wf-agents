@@ -1,0 +1,25 @@
+# Gives a version of a datum the asking cell is given, from the work's records, by the datum's name and the version's
+# number among the datum's versions, the number a message tells it by (decision a-version-is-numbered-within-its-datum);
+# run by the engine. The version is given as a message gives a datum given `latest`, whole as far as a message gives a
+# version whole (`[bound] content_bytes` of `../message/given.toml`), and past that cut, with the file that holds it
+# whole. The records keep which version a call gave, not its content, which they hold already.
+words = '''
+`version`: gives a version of a datum this cell is given, as `{"block": "...", "version": n}`, numbered as your messages
+  number its versions.'''
+
+# What the tool says in place of a version. `unreadable`, where the request is not of that shape: `{error}` what the
+# reading said. `not_given`, where the cell is not given the datum: `{block}` the name asked for, `{given}` the data the
+# cell is given, joined by commas. `no_version`, where the datum has no version of that number: `{block}`, `{number}`
+# the number asked for, `{count}` how many versions it has. `cut`, after a version given cut: `{given}` the bytes given,
+# `{size}` the bytes it is whole, `{file}` the file that holds it whole.
+[texts]
+unreadable = "No version was given: the request is not `{\"block\": \"...\", \"version\": n}`, `n` a number from 1: {error}."
+not_given = "No version was given: this cell is not given `{block}`. It is given {given}."
+no_version = "No version was given: `{block}` has no version {number}; it has {count}."
+cut = "(The version is cut here: {given} of its {size} bytes are given. The whole is in the file {file}.)"
+
+[request]
+type = "object"
+properties = { block = { type = "string" }, version = { type = "integer" } }
+required = ["block", "version"]
+additionalProperties = false

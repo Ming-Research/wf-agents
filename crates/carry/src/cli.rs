@@ -456,6 +456,101 @@ pub struct Stream {
     /// Why the program is to be stopped, as a line of its stream said, with what the line said: the round is failed as
     /// of that kind of cause ([`program::Said::Stop`]).
     stopped: Option<(decide::run::Failure, String)>,
+    /// What the calls the reader holds cost, kept as the lines come: only the calls a line added or changed are priced
+    /// again ([`program::Line::calls_from`]).
+    priced: Priced,
+}
+
+/// What the calls of a stream cost at their models' prices, by the span each is spent in, as of the prices it was worked
+/// out with. The stream keeps one, and works the same out afresh where its prices are not those it was worked out with.
+#[derive(Clone, Debug, Default)]
+struct Priced {
+    /// The prices it was worked out with.
+    with: BTreeMap<driver::prices::Priced, driver::prices::Prices>,
+    /// Each call, in order, as it was priced.
+    calls: Vec<PricedCall>,
+    /// By span: what its calls cost, how many there are, and how many of them cost what is not known.
+    spans: Vec<Span>,
+}
+
+/// One call as it was priced.
+#[derive(Clone, Copy, Debug)]
+struct PricedCall {
+    span: usize,
+    price: Option<u64>,
+    /// Whether what the call cost is not known: its tokens were not read, or its model has no prices.
+    unknown: bool,
+}
+
+/// What the calls of one span cost.
+#[derive(Clone, Copy, Debug, Default)]
+struct Span {
+    usd: u64,
+    calls: usize,
+    unknown: usize,
+}
+
+impl Priced {
+    /// Prices again the calls of `calls` from `from` on, at these prices, keeping the pricing of those before it. A
+    /// pricing made at other prices is made again from the first call.
+    fn update(
+        &mut self,
+        program: &Arc<dyn Program>,
+        learned: &BTreeMap<driver::prices::Priced, driver::prices::Prices>,
+        calls: &[program::Call],
+        from: usize,
+    ) {
+        let from = if self.with == *learned {
+            from.min(self.calls.len())
+        } else {
+            0
+        };
+        if from == 0 {
+            self.with = learned.clone();
+        }
+        for gone in self.calls.drain(from..) {
+            let span = &mut self.spans[gone.span];
+            // default: a call with no price added nothing to the span's sum, so taking it away takes nothing away.
+            span.usd -= gone.price.unwrap_or(0);
+            span.calls -= 1;
+            span.unknown -= usize::from(gone.unknown);
+        }
+        for call in &calls[from..] {
+            let price = price_of(program, learned, call);
+            let unknown = call.unread || price.is_none();
+            if self.spans.len() <= call.span {
+                self.spans.resize(call.span + 1, Span::default());
+            }
+            let span = &mut self.spans[call.span];
+            // default: a call with no price adds nothing to the sum; `unknown` above says it has none.
+            span.usd += price.unwrap_or(0);
+            span.calls += 1;
+            span.unknown += usize::from(unknown);
+            self.calls.push(PricedCall {
+                span: call.span,
+                price,
+                unknown,
+            });
+        }
+    }
+
+    /// What the calls of the span cost; nothing where it has none.
+    fn span(&self, span: usize) -> Span {
+        // default: a span none of whose calls were read costs nothing and holds no call of unknown price.
+        self.spans.get(span).copied().unwrap_or_default()
+    }
+}
+
+/// What the call cost at the prices of its model as the program's earlier reports tell them, or the settings give them;
+/// none where they do not price its model, or it has none.
+fn price_of(
+    program: &Arc<dyn Program>,
+    learned: &BTreeMap<driver::prices::Priced, driver::prices::Prices>,
+    call: &program::Call,
+) -> Option<u64> {
+    let priced = (program.name().to_string(), program.model_of(&call.model).to_string());
+    let prices = learned.get(&priced)?;
+    cost::at(prices, &cost::Tokens::from(call.tokens), program.price_shape())
 }
 
 impl std::fmt::Debug for Stream {
@@ -480,6 +575,7 @@ impl Stream {
             usages: 0,
             learned: BTreeMap::new(),
             stopped: None,
+            priced: Priced::default(),
         }
     }
 
@@ -487,6 +583,10 @@ impl Stream {
     /// program's reader says: a line that is not changes nothing of what the stream holds, calls and cost included.
     pub fn line(&mut self, line: &[u8]) -> bool {
         let read = self.reader.line(line);
+        if let Some(from) = read.calls_from {
+            self.priced
+                .update(&self.program, &self.learned, self.reader.calls(), from);
+        }
         for said in read.said {
             match said {
                 program::Said::Own { fresh, read, written } => self.own.take(fresh, read, written),
@@ -626,54 +726,47 @@ impl Stream {
     /// price adds nothing, and its cost is not known ([`Stream::unpriced`]). The one place a stream's cost is worked
     /// out.
     pub fn cost(&self) -> (u64, bool) {
-        let calls = self.reader.calls();
-        // What the calls of the spans that `wanted` names cost at their models' prices, and whether there are any: a
-        // result that says nothing of cost and had no call has nothing priced, and is no estimate.
-        let priced = |wanted: &dyn Fn(usize) -> bool| {
-            let calls = calls.iter().filter(|call| wanted(call.span));
-            (
-                calls.clone().filter_map(|call| self.price(call)).sum::<u64>(),
-                calls.count() > 0,
-            )
-        };
+        let priced = self.priced();
+        let results = self.reader.results();
         let (mut usd, mut estimated) = (0, false);
-        let mut results = 0;
-        for (span, result) in self.reader.results().iter().enumerate() {
-            results = span + 1;
+        for (span, result) in results.iter().enumerate() {
             match result.since {
                 Some(told) => usd += told,
                 None => {
-                    let (spent, any) = priced(&|of| of == span);
-                    (usd, estimated) = (usd + spent, estimated || any);
+                    // A result that says nothing of cost and had no call has nothing priced, and is no estimate.
+                    let spent = priced.span(span);
+                    (usd, estimated) = (usd + spent.usd, estimated || spent.calls > 0);
                 }
             }
         }
-        let (spent, any) = priced(&|of| of >= results);
-        (usd + spent, estimated || any)
+        for later in priced.spans.iter().skip(results.len()) {
+            (usd, estimated) = (usd + later.usd, estimated || later.calls > 0);
+        }
+        (usd, estimated)
     }
 
     /// Whether some of what the stream cost is not known: a call the program reported no cost of whose model the
     /// program's earlier reports do not price ([`Stream::cost`]).
     pub fn unpriced(&self) -> bool {
-        let told: Vec<bool> = (self.reader.results().iter())
-            .map(|result| result.since.is_some())
-            .collect();
-        (self.reader.calls().iter())
-            // default: a call whose span has no result before it was not priced by a result, so `false` is the true
-            // answer for "told", and the unread or unpriced call is then flagged.
-            .filter(|call| !told.get(call.span).copied().unwrap_or(false))
-            .any(|call| call.unread || self.price(call).is_none())
+        let priced = self.priced();
+        let results = self.reader.results();
+        // A call whose span has no result before it was not priced by a result, so it is not told, and the unread or
+        // unpriced call is then flagged.
+        (priced.spans.iter().enumerate()).any(|(span, spent)| {
+            let told = results.get(span).is_some_and(|result| result.since.is_some());
+            !told && spent.unknown > 0
+        })
     }
 
-    /// What the call cost at its model's prices as the program's earlier reports tell them, or the settings give them;
-    /// none where they do not price its model, or it has none.
-    fn price(&self, call: &program::Call) -> Option<u64> {
-        let priced = (
-            self.program.name().to_string(),
-            self.program.model_of(&call.model).to_string(),
-        );
-        let prices = self.learned.get(&priced)?;
-        cost::at(prices, &cost::Tokens::from(call.tokens), self.program.price_shape())
+    /// What the calls cost, as of the prices the stream has now: as kept where they are those it was kept with, and
+    /// else worked out afresh, as an assignment to `learned` after lines were read changes them.
+    fn priced(&self) -> std::borrow::Cow<'_, Priced> {
+        if self.priced.with == self.learned {
+            return std::borrow::Cow::Borrowed(&self.priced);
+        }
+        let mut now = Priced::default();
+        now.update(&self.program, &self.learned, self.reader.calls(), 0);
+        std::borrow::Cow::Owned(now)
     }
 
     /// The session the program says it runs in, where a line of the stream names it.
@@ -2315,5 +2408,118 @@ mod tests {
             assert_eq!(said.len(), 1, "{wrong:?}");
             assert!(said[0].contains("no name of a variable"), "{said:?}");
         }
+    }
+    /// What `Stream::cost` and `Stream::unpriced` came to before the stream kept its calls priced: every call priced
+    /// again on each ask. The reference the kept pricing is held to.
+    fn priced_each_time(stream: &Stream) -> ((u64, bool), bool) {
+        let calls = stream.reader.calls();
+        let price = |call: &program::Call| price_of(&stream.program, &stream.learned, call);
+        let priced = |wanted: &dyn Fn(usize) -> bool| {
+            let calls = calls.iter().filter(|call| wanted(call.span));
+            (calls.clone().filter_map(price).sum::<u64>(), calls.count() > 0)
+        };
+        let (mut usd, mut estimated, mut results) = (0, false, 0);
+        for (span, result) in stream.reader.results().iter().enumerate() {
+            results = span + 1;
+            match result.since {
+                Some(told) => usd += told,
+                None => {
+                    let (spent, any) = priced(&|of| of == span);
+                    (usd, estimated) = (usd + spent, estimated || any);
+                }
+            }
+        }
+        let (spent, any) = priced(&|of| of >= results);
+        let told: Vec<bool> = (stream.reader.results().iter())
+            .map(|result| result.since.is_some())
+            .collect();
+        let unpriced = (calls.iter())
+            .filter(|call| !told.get(call.span).copied().unwrap_or(false))
+            .any(|call| call.unread || price(call).is_none());
+        ((usd + spent, estimated || any), unpriced)
+    }
+
+    /// The lines of the real stream with its first call repeated `calls - 1` times, each with a message and a tool of
+    /// its own, then its second call and its result.
+    fn repeated(calls: usize) -> Vec<String> {
+        let all: Vec<&str> = include_str!("../tests/fixtures/stream.jsonl").lines().collect();
+        let starts: Vec<usize> = (0..all.len())
+            .filter(|n| all[*n].contains("\"message_start\""))
+            .collect();
+        let (first, second) = (starts[0] - 1, starts[1] - 1);
+        let mut out: Vec<String> = all[..first].iter().map(|line| line.to_string()).collect();
+        for n in 0..calls - 1 {
+            for line in &all[first..second] {
+                let line = line.replace("msg_011Cgzr4nakbPgB7hCYJ8N5x", &format!("msg_{n:024}"));
+                out.push(line.replace("toolu_01QgHSC1RdcVuJsFkeSw3KJT", &format!("toolu_{n:024}")));
+            }
+        }
+        out.extend(all[second..].iter().map(|line| line.to_string()));
+        out
+    }
+
+    // The cost and the unpriced flag the stream keeps as its lines come are, after every line, what pricing every call
+    // again gives: over a real stream of many calls, over calls whose ends and messages come in the orders that change an
+    // earlier call after a later one began, and where the prices are given after some lines were read (the kept pricing
+    // is then made again). Fails where a call a line changed is not priced again, or one it did not change is priced
+    // twice. A few hundred milliseconds, in memory.
+    #[test]
+    fn the_cost_kept_as_the_lines_come_is_what_pricing_every_call_again_gives() {
+        let check = |stream: &mut Stream, line: &str, what: &str| {
+            stream.line(line.as_bytes());
+            let kept = (stream.cost(), stream.unpriced());
+            assert_eq!(kept, priced_each_time(stream), "{what}: after {line}");
+        };
+        let mut stream = Stream {
+            learned: haiku(),
+            ..Stream::default()
+        };
+        for line in repeated(30) {
+            check(&mut stream, &line, "a real stream");
+        }
+        assert!(stream.cost().0 > 0, "the stream was priced");
+        let start = |id: &str, model: &str| {
+            format!(
+                r#"{{"type":"stream_event","parent_tool_use_id":null,"event":{{"type":"message_start","message":{{"id":"{id}","model":"{model}","usage":{{"input_tokens":2,"cache_creation_input_tokens":0,"cache_read_input_tokens":1000,"output_tokens":5}}}}}}}}"#
+            )
+        };
+        let end = |id: &str, output: u64| {
+            format!(
+                r#"{{"type":"stream_event","parent_tool_use_id":null,"api_message_id":"{id}","event":{{"type":"message_delta","usage":{{"input_tokens":2,"output_tokens":{output}}}}}}}"#
+            )
+        };
+        let message = |id: &str, model: &str| {
+            format!(
+                r#"{{"type":"assistant","parent_tool_use_id":null,"message":{{"id":"{id}","model":"{model}","usage":{{"input_tokens":2,"cache_creation_input_tokens":0,"cache_read_input_tokens":1000,"output_tokens":7}}}}}}"#
+            )
+        };
+        let haiku_model = "claude-haiku-5-5";
+        // The first call ends and is named after the second began, and a call of a model nothing prices comes between.
+        let lines = [
+            start("msg_a", ""),
+            start("msg_b", haiku_model),
+            end("msg_a", 100),
+            message("msg_c", "claude-never-seen-9"),
+            message("msg_a", haiku_model),
+            end("msg_b", 50),
+            end("msg_c", 9),
+            message("msg_b", haiku_model),
+        ];
+        let mut stream = Stream {
+            learned: haiku(),
+            ..Stream::default()
+        };
+        for line in &lines {
+            check(&mut stream, line, "calls changed after later ones began");
+        }
+        // The prices come after some lines.
+        let mut late = Stream::default();
+        for (n, line) in lines.iter().enumerate() {
+            if n == 3 {
+                late.learned = haiku();
+            }
+            check(&mut late, line, "prices given late");
+        }
+        assert_eq!(late.cost(), stream.cost());
     }
 }

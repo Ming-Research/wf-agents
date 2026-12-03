@@ -86,57 +86,13 @@ pub struct Read {
 }
 
 impl program::Reader for Read {
+    /// Takes one line of the stream, as [`Read::read_line`] reads it; the calls are only added to, so the first call the
+    /// line changed is the first it added.
     fn line(&mut self, line: &[u8]) -> Line {
-        self.lines += 1;
-        // default: a line that is no JSON is kept and counted in `unreadable`, which prices the round as not known.
-        let Ok(value) = serde_json::from_slice::<Value>(line) else {
-            self.unreadable += 1;
-            return Line {
-                kept: true,
-                said: Vec::new(),
-            };
-        };
-        let mut said = Vec::new();
-        if value["hook_event_name"] == "PostModelRequest" {
-            // A request the service did not bill is kept, and is neither a call nor a prompt of the session's.
-            if billed(&value) {
-                self.call(&value, &mut said);
-            }
-            return Line { kept: true, said };
-        }
-        let waits = value["type"] == "error"
-            && value["message"]
-                .as_str()
-                .is_some_and(|m| m.contains("waiting for network"));
-        self.waiting = if waits { self.waiting + 1 } else { 0 };
-        if self.waiting == WAITS {
-            said.push(Said::Stop(decide::run::Failure::Offline));
-        }
-        // default: a line with no type is of none of the kinds below, and is kept as the program's.
-        match value["type"].as_str().unwrap_or_default() {
-            "thread.started" => {
-                self.session = value["thread_id"].as_str().map(str::to_string);
-                self.begun = Some(Begun::default());
-            }
-            "turn.started" => self.said = None,
-            "error" => self.error = value["message"].as_str().map(str::to_string),
-            "item.started" | "item.completed" => {
-                // A message of the model's the service gave whole answered a call with no error, as the short request
-                // that checks the outside is told, whose start has no hook to say its calls.
-                if value["type"] == "item.completed" && value["item"]["type"] == "agent_message" {
-                    self.answered = true;
-                }
-                self.item(&value["item"], &mut said)
-            }
-            "turn.completed" => self.result(true),
-            "turn.failed" => {
-                let why = value["error"]["message"].as_str().map(str::to_string);
-                self.failed = why.or_else(|| self.error.clone()).or_else(|| Some(String::new()));
-                self.result(false);
-            }
-            _ => {}
-        }
-        Line { kept: true, said }
+        let before = self.calls.len();
+        let mut read = self.read_line(line);
+        read.calls_from = (self.calls.len() > before).then_some(before);
+        read
     }
 
     fn is_empty(&self) -> bool {
@@ -221,6 +177,68 @@ impl program::Reader for Read {
 }
 
 impl Read {
+    fn read_line(&mut self, line: &[u8]) -> Line {
+        self.lines += 1;
+        // default: a line that is no JSON is kept and counted in `unreadable`, which prices the round as not known.
+        let Ok(value) = serde_json::from_slice::<Value>(line) else {
+            self.unreadable += 1;
+            return Line {
+                kept: true,
+                said: Vec::new(),
+                calls_from: None,
+            };
+        };
+        let mut said = Vec::new();
+        if value["hook_event_name"] == "PostModelRequest" {
+            // A request the service did not bill is kept, and is neither a call nor a prompt of the session's.
+            if billed(&value) {
+                self.call(&value, &mut said);
+            }
+            return Line {
+                kept: true,
+                said,
+                calls_from: None,
+            };
+        }
+        let waits = value["type"] == "error"
+            && value["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("waiting for network"));
+        self.waiting = if waits { self.waiting + 1 } else { 0 };
+        if self.waiting == WAITS {
+            said.push(Said::Stop(decide::run::Failure::Offline));
+        }
+        // default: a line with no type is of none of the kinds below, and is kept as the program's.
+        match value["type"].as_str().unwrap_or_default() {
+            "thread.started" => {
+                self.session = value["thread_id"].as_str().map(str::to_string);
+                self.begun = Some(Begun::default());
+            }
+            "turn.started" => self.said = None,
+            "error" => self.error = value["message"].as_str().map(str::to_string),
+            "item.started" | "item.completed" => {
+                // A message of the model's the service gave whole answered a call with no error, as the short request
+                // that checks the outside is told, whose start has no hook to say its calls.
+                if value["type"] == "item.completed" && value["item"]["type"] == "agent_message" {
+                    self.answered = true;
+                }
+                self.item(&value["item"], &mut said)
+            }
+            "turn.completed" => self.result(true),
+            "turn.failed" => {
+                let why = value["error"]["message"].as_str().map(str::to_string);
+                self.failed = why.or_else(|| self.error.clone()).or_else(|| Some(String::new()));
+                self.result(false);
+            }
+            _ => {}
+        }
+        Line {
+            kept: true,
+            said,
+            calls_from: None,
+        }
+    }
+
     /// Takes a call as the hook after it was given it: a call of the session's own agent where it is of the session's
     /// thread, else a subagent's, whose context is not the session's.
     fn call(&mut self, hook: &Value, said: &mut Vec<Said>) {

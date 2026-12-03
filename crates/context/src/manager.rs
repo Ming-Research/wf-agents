@@ -21,7 +21,10 @@
 //! carrier compares itself, as git compares the versions of the design tree: the carrier gives what changed from each
 //! earlier version to the latest ([`Changes`]), which is sent as it is, and from the version the session holds where the
 //! cell last worked from none, since such a datum stands for what was read into the session; where the session holds
-//! none of it, its latest is sent whole, saying so (design document `data-and-context`, 23).
+//! none of it, its latest is sent whole, saying so (design document `data-and-context`, 23). Where the session lacks the
+//! version the cell last worked from, as a session begun anew does, what changed from that version to the latest is
+//! sent all the same, once in the session, after the latest whole where it lacks that too: a session holds what it was
+//! sent as a change, as it holds a version (decision a-datum-is-given-in-one-of-three-kinds).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -136,7 +139,7 @@ fn entered(
     anew: bool,
     message: bool,
 ) -> Result<Entered, String> {
-    let (about, changes) = (carried.about, carried.changes);
+    let about = carried.about;
     let started = (work.records.started.iter())
         .find(|s| s.run == run)
         .ok_or_else(|| format!("the work has no run {}", run.0))?;
@@ -151,9 +154,11 @@ fn entered(
         true => Held::default(),
         false => held(flow, work, line, run, number, began),
     };
+    // What the walk reads of the records, once for the entry: it is the same for each datum.
+    let seen = decide::view(&flow.flow, &records);
     // The versions as the walk reads them by the flow, so that a point the owner ruled on is new to no cell here as
-    // there (design document `data-and-context`, 39).
-    let versions = decide::ruled_versions(&flow.flow, &records);
+    // there (design document `data-and-context`, 39): the view's own, which is what `decide::ruled_versions` gives.
+    let versions = &seen.blocks;
     let own = |v: &VersionView| matches!(v.by, Writer::Run(r) if of_cell(&records, r, cell));
     // A version is told by its number among the versions of its datum (decision
     // a-version-is-numbered-within-its-datum).
@@ -178,8 +183,6 @@ fn entered(
     // What each datum fills, by its name.
     let mut filling: BTreeMap<&BlockId, Vec<Fill>> = BTreeMap::new();
     let data = message::given(flow, words, cell);
-    // What the walk reads of the records, once for the entry: it is the same for each datum.
-    let seen = decide::view(&flow.flow, &records);
     let written = decide::versions(&records);
     for given in &data {
         let block = &given.block;
@@ -217,8 +220,22 @@ fn entered(
         };
         let lacking: Vec<&VersionView> = all.iter().filter(|v| !holds(v.at)).collect();
         let compared = carried.compared.contains(block);
+        // The version the cell last worked from, earlier than the latest, where the session holds neither it nor what
+        // changed from it to the latest: what changed since it is sent, once in a session, so that the cell sees what
+        // it is to look at again however its session began.
+        let lacked = last.filter(|l| {
+            given.kind == InputKind::LastAndLatest
+                && *l < latest.at
+                && !holds(*l)
+                && !held.changes.contains(&(block.clone(), *l, latest.at))
+        });
+        let change = |at: Seq| Fill::Change {
+            block: block.clone(),
+            version: latest.at,
+            since: at,
+        };
         // A latest version the session holds is never sent again, though the session lacks the version the cell last
-        // worked from: the change could not be told against it, and the whole would give the session what it holds.
+        // worked from: what changed since that one is sent in its place, where it is no longer than the latest.
         let (stands, fills) = if given.list == Listed::Outputs {
             // What the cell writes and is given by nothing else is sent only where the session lacks its latest.
             match holds(latest.at) {
@@ -236,47 +253,74 @@ fn entered(
             (stands, fills)
         } else if holds(latest.at) {
             // A datum the cell never worked from is new to it whole, the line that it is held naming its version.
-            let stands = match last {
-                None => Stands::HoldsNew,
-                Some(_) if new => Stands::HoldsLatest,
-                Some(_) => Stands::Holds,
-            };
-            (stands, Vec::new())
+            match last {
+                None => (Stands::HoldsNew, Vec::new()),
+                Some(_) if new => match lacked {
+                    Some(since) => match changed(work, carried, block, compared, since, &datum.latest.content)? {
+                        Some(diff) => {
+                            datum.diff = Some(diff);
+                            (Stands::HoldsLatestLacksLast, vec![change(since)])
+                        }
+                        None => (Stands::HoldsLatest, Vec::new()),
+                    },
+                    None => (Stands::HoldsLatest, Vec::new()),
+                },
+                Some(_) => (Stands::Holds, Vec::new()),
+            }
         } else {
             let held_before = || all.iter().rev().map(|v| v.at).find(|at| *at < latest.at && holds(*at));
             let since = match last.filter(|l| holds(*l) && *l < latest.at) {
                 None if compared => held_before(),
                 since => since,
             };
-            let change = match (given.kind, since) {
-                // What the carrier gives is sent as it is, however long: the versions' contents do not say it.
-                (InputKind::LastAndLatest, Some(since)) if compared => {
-                    changes.get(&(block.clone(), since)).map(|c| (since, c.clone()))
-                }
+            let from = match (given.kind, since) {
                 (InputKind::LastAndLatest, Some(since)) => {
-                    diff::diff(given_as(work, carried, block, since)?, &datum.latest.content)
-                        .filter(|d| d.len() <= datum.latest.content.len())
-                        .map(|d| (since, d))
+                    changed(work, carried, block, compared, since, &datum.latest.content)?.map(|c| (since, c))
                 }
                 _ => None,
             };
-            match change {
+            match from {
                 Some((since, diff)) => {
                     // The change is told from the version it is from.
                     (datum.last, datum.diff) = (Some(number_of(block, since)?), Some(diff));
-                    let fill = Fill::Change {
-                        block: block.clone(),
-                        version: latest.at,
-                        since,
-                    };
-                    (Stands::HoldsLast, vec![fill])
+                    (Stands::HoldsLast, vec![change(since)])
                 }
                 // Where the change is not sent, the latest is sent whole, as where the session lacks what the cell
-                // last worked from; of a datum the carrier compares, saying so where the session holds none of it.
+                // last worked from; of a datum the carrier compares, saying so where the session holds none of it,
+                // and then what the carrier says changed since the version the cell last worked from, where it lacks
+                // that too.
                 None if given.kind == InputKind::LastAndLatest && compared && lacking.len() == all.len() => {
-                    (Stands::Unread, whole(latest.at))
+                    let diff = match lacked {
+                        Some(since) => changed(work, carried, block, compared, since, &datum.latest.content)?,
+                        None => None,
+                    };
+                    match lacked.zip(diff) {
+                        Some((since, diff)) => {
+                            (datum.lacks_last, datum.diff) = (true, Some(diff));
+                            let mut fills = whole(latest.at);
+                            fills.push(change(since));
+                            (Stands::UnreadLacksLast, fills)
+                        }
+                        None => (Stands::Unread, whole(latest.at)),
+                    }
                 }
-                None if given.kind == InputKind::LastAndLatest => (Stands::Lacks, whole(latest.at)),
+                // Where the session lacks the version the cell last worked from, the latest whole says which that was,
+                // and what changed since it follows where it is no longer than the latest.
+                None if given.kind == InputKind::LastAndLatest => match lacked {
+                    Some(since) => {
+                        datum.lacks_last = true;
+                        match changed(work, carried, block, compared, since, &datum.latest.content)? {
+                            Some(diff) => {
+                                datum.diff = Some(diff);
+                                let mut fills = whole(latest.at);
+                                fills.push(change(since));
+                                (Stands::LacksLast, fills)
+                            }
+                            None => (Stands::Lacks, whole(latest.at)),
+                        }
+                    }
+                    None => (Stands::Lacks, whole(latest.at)),
+                },
                 None if since.is_some() => (Stands::HoldsLast, whole(latest.at)),
                 None => (Stands::Lacks, whole(latest.at)),
             }
@@ -424,6 +468,47 @@ fn entered(
         run: values,
         sent,
         fills,
+    })
+}
+
+/// The version of the block written at this place, as the tool `version` gives it ([`message::whole_version`]): its
+/// number among the block's versions, its value, who wrote it as a round is told it, and its content as the records
+/// hold it; why not, where the work has no such version or keeps no content of it.
+pub fn given_version(flow: &Compiled, words: &Agents, work: &Work, block: &BlockId, at: Seq) -> Result<String, String> {
+    let records = &work.records;
+    let versions = decide::versions(records);
+    let of = (versions.get(block).and_then(|vs| vs.iter().find(|v| v.at == at))).ok_or_else(|| {
+        format!(
+            "the work has no version of {} written at place {}",
+            block.as_str(),
+            at.0
+        )
+    })?;
+    let version = Version {
+        number: numbered(records, [block], at)?,
+        place: at.0,
+        value: of.value.clone(),
+        content: content(work, block, at)?.to_string(),
+        standing: Standing::Own,
+        by: by(flow, records, block, of),
+    };
+    Ok(message::whole_version(flow, words, block, &version))
+}
+
+/// What changed in a datum from its version at `since` to its latest, as a round is sent it: of a datum whose versions
+/// the carrier compares itself, what the carrier says, as it is, however long; of another, what differs in the text the
+/// two are given as, where that is no longer than the latest. None where neither is.
+fn changed(
+    work: &Work,
+    carried: &Carried<'_>,
+    block: &BlockId,
+    compared: bool,
+    since: Seq,
+    latest: &str,
+) -> Result<Option<String>, String> {
+    Ok(match compared {
+        true => carried.changes.get(&(block.clone(), since)).cloned(),
+        false => diff::diff(given_as(work, carried, block, since)?, latest).filter(|d| d.len() <= latest.len()),
     })
 }
 
@@ -612,7 +697,8 @@ fn last_worked_from(
     given.max(wrote).max(ruled)
 }
 
-/// A call whose result the round is given, as the carrier gives it, or else as the work holds it.
+/// A call whose result the round is given, as the carrier gives it, or else as the work reads it
+/// ([`Work::result_text`]).
 fn result(work: &Work, call: CallId, given: &BTreeMap<CallId, String>) -> message::Result {
     let called = match work.calls.get(&call) {
         Some(Call::Asked(Ask::Tool { name, input })) => Called::Tool {
@@ -626,7 +712,7 @@ fn result(work: &Work, call: CallId, given: &BTreeMap<CallId, String>) -> messag
     };
     message::Result {
         call: called,
-        result: given.get(&call).or_else(|| work.results.get(&call)).cloned(),
+        result: (given.get(&call).cloned()).or_else(|| work.result_text(call).map(|r| r.into_owned())),
     }
 }
 
@@ -635,6 +721,8 @@ fn result(work: &Work, call: CallId, given: &BTreeMap<CallId, String>) -> messag
 struct Held {
     /// The versions of each block.
     versions: BTreeMap<BlockId, BTreeSet<Seq>>,
+    /// What changed in each block it was given, from the earlier version to the later, by the block and both places.
+    changes: BTreeSet<(BlockId, Seq, Seq)>,
     /// The parts of the message it keeps, as they were filled.
     parts: Vec<Fill>,
     /// The calls whose results it was given.
@@ -721,9 +809,15 @@ fn held(flow: &Compiled, work: &Work, line: &str, run: RunId, number: usize, beg
         }
         for fill in &f.fills {
             match fill {
-                Fill::Whole { block, version } | Fill::Change { block, version, .. } => {
+                Fill::Whole { block, version } => {
                     if filled_kept(block, f.at) {
                         hold(&mut held, block, *version);
+                    }
+                }
+                Fill::Change { block, version, since } => {
+                    if filled_kept(block, f.at) {
+                        hold(&mut held, block, *version);
+                        held.changes.insert((block.clone(), *since, *version));
                     }
                 }
                 Fill::Part { .. } => held.parts.push(fill.clone()),

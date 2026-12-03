@@ -2292,6 +2292,9 @@ pub struct Given {
     /// cell worked from an earlier version, `held_new` where it never worked from it.
     pub held: String,
     pub held_new: String,
+    /// What a heading of a version given whole says at `{since}` where the session lacks the version the cell last
+    /// worked from, an earlier one: `{last_number}` that version's number. Nothing otherwise.
+    pub since: String,
     /// Who wrote a version, as a round is told it at `{by}` in each heading of a version: the line of the cell whose
     /// run wrote it, `{line}`; or the owner. Nothing where neither did (design document `data-and-context`, 29).
     pub by_line: String,
@@ -2316,18 +2319,15 @@ pub struct Entries {
 /// How much of a version of a datum, and of what changed in it, a round is given: at most `content_bytes`, its
 /// beginning and its end where it is longer, with `inside` between them (`{lines}` how many whole lines and `{bytes}`
 /// how many bytes were left out), and after it, outside what the datum holds, one line of words: `cut` where the
-/// content is a version's own and no longer than `readable_bytes`, the most the tool `query` reads of a stored value,
-/// `cut_unread` where it is longer, `cut_given` where it is what the carrier gives in place of the version's own, and
-/// `cut_change` where it is what changed. In them `{left}` is the bytes left out, `{size}` the bytes there were,
-/// `{block}` the datum, `{number}` the version's number among the datum's, and, in `cut`, `{place}` the place of the
-/// version in the records, which is `contents.version`.
+/// content is a version's own, which the tool `version` gives whole, `cut_given` where it is what the carrier gives in
+/// place of the version's own, and `cut_change` where it is what changed. In them `{left}` is the bytes left out,
+/// `{size}` the bytes there were, `{block}` the datum and `{number}` the version's number among the datum's. A result of
+/// the tool `version` is given whole up to `content_bytes` too.
 #[derive(Clone, Debug, Deserialize)]
 pub struct Bound {
     pub content_bytes: usize,
-    pub readable_bytes: usize,
     pub inside: String,
     pub cut: String,
-    pub cut_unread: String,
     pub cut_given: String,
     pub cut_change: String,
 }

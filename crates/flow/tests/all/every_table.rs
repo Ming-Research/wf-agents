@@ -42,7 +42,7 @@ fn has() -> Has {
             "words",
         ]),
         acts: names(&["start", "check", "mergeable", "merge", "deliver"]),
-        tools: names(&["query", "run_tests"]),
+        tools: names(&["query", "run_tests", "version"]),
         ..Default::default()
     }
 }
@@ -385,6 +385,11 @@ const EXPECTED_BESIDE: &[&str] = &[
     "agents/tools/run_tests.toml: request.properties.measure.items.properties.name (0 lines name it)",
     "agents/tools/run_tests.toml: request.properties.tests (0 lines name it)",
     "agents/tools/run_tests.toml: request.properties.tests.items (0 lines name it)",
+    "agents/tools/version.toml: request (0 lines name it)",
+    "agents/tools/version.toml: request.properties (0 lines name it)",
+    "agents/tools/version.toml: request.properties.block (0 lines name it)",
+    "agents/tools/version.toml: request.properties.version (0 lines name it)",
+    "agents/tools/version.toml: texts (0 lines name it)",
     "agents/waits.toml:  (0 lines name it)",
     "agents/waits.toml: observed (0 lines name it)",
     "agents/waits.toml: owner (0 lines name it)",

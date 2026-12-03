@@ -834,19 +834,6 @@ fn a_query_of_the_real_store_naming_a_column_its_schema_hides_is_refused_and_one
     drop(store);
 }
 
-// The words that tell a round where the whole of a version left out of its message can be read say which versions
-// `query` reads whole by a number of their own, since the flow crate cannot see this one's bound; the two are one fact.
-#[test]
-fn the_longest_version_the_message_words_say_query_reads_is_the_longest_value_it_reads() {
-    let text = include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../flow/agents/message/given.toml"
-    ));
-    let given: flow::agents::Given = toml::from_str(text).expect("the words of what a round is given read");
-    assert_eq!(given.bound.readable_bytes, Limits::FIXED.max_value_bytes);
-    assert!(given.bound.content_bytes <= given.bound.readable_bytes);
-}
-
 /// The tool's file in the flow, as the engine reads it.
 fn real_tool() -> Tool {
     let text = include_str!(concat!(
