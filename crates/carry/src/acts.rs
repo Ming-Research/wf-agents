@@ -1407,7 +1407,9 @@ pub(crate) mod tests {
         let faults = main_faults(&watched("writes = { text = \"Main moved.\" }\n"));
         assert_eq!(
             faults,
-            ["the flow watched, flow.toml: the block main (from main): its text must say the head of main, as {head}"]
+            [
+                "the flow watched, blocks/main.toml: the block main (from main): its text must say the head of main, as {head}"
+            ]
         );
     }
 
