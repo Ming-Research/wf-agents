@@ -346,7 +346,11 @@ async fn a_login_whose_name_is_a_path_is_refused_and_nothing_is_recorded() {
         );
     }
     assert_eq!(names(&get_json(&router, PATH).await), Vec::<String>::new());
-    assert_eq!(outside.logins.load(Ordering::SeqCst), 0, "a login was checked in its directory");
+    assert_eq!(
+        outside.logins.load(Ordering::SeqCst),
+        0,
+        "a login was checked in its directory"
+    );
 }
 
 // An account of a login directory is added once the check under its directory passes, with no token kept: a sign-in
