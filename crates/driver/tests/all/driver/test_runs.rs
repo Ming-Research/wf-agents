@@ -60,7 +60,6 @@ fn runs() -> Compiled {
         ]
         .into(),
         files: test_support::texts(&parts),
-        ..Default::default()
     };
     let has = Has {
         sources: [driver::START.to_string(), driver::timed::TEST_RUNS.to_string()].into(),

@@ -403,7 +403,6 @@ mod tests {
                 ),
                 ("blocks/merged.toml", "shown = true\n"),
             ]),
-            ..Source::default()
         };
         let has = Has {
             sources: ["asked".to_string()].into(),

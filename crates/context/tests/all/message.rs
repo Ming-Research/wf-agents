@@ -1465,7 +1465,6 @@ fn judged() -> flow::Compiled {
         flow: flow.to_string(),
         cells: cells.into_iter().map(|(id, text)| (id.to_string(), text)).collect(),
         files: test_support::texts(&parts),
-        ..Default::default()
     };
     flow::compile(&source, &flow::Has::default()).expect("the judged flow compiles")
 }

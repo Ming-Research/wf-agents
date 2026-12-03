@@ -75,7 +75,6 @@ fn timed() -> Compiled {
         ]
         .into(),
         files: test_support::texts(&parts),
-        ..Default::default()
     };
     let has = Has {
         sources: [driver::START.to_string(), driver::timed::TEST_TIMES.to_string()].into(),

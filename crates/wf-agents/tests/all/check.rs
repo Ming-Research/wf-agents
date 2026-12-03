@@ -84,7 +84,11 @@ fn a_block_that_names_a_source_the_engine_does_not_have_is_a_fault() {
 #[test]
 fn a_block_a_cell_must_write_that_is_not_among_its_outputs_is_a_fault() {
     let outputs = r#"outputs = ["needs_design", "opinions"]"#;
-    let dir = small_with("cells/judge.toml", outputs, &format!("{outputs}\nmust_write = [\"plan\"]"));
+    let dir = small_with(
+        "cells/judge.toml",
+        outputs,
+        &format!("{outputs}\nmust_write = [\"plan\"]"),
+    );
     let out = check(dir.path());
     assert!(!out.status.success());
     assert_eq!(

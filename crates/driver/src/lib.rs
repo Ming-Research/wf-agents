@@ -4442,7 +4442,6 @@ mod tests {
                     "from = \"start\"\nwrites = { text = \"The owner started the work.\" }\n",
                 ),
             ]),
-            ..Source::default()
         };
         let has = Has {
             sources: [START.to_string()].into(),
@@ -4713,7 +4712,6 @@ mod tests {
                 ("blocks/text.toml", ""),
                 ("blocks/merged.toml", "shown = true\n"),
             ]),
-            ..Source::default()
         };
         let has = Has {
             sources: [DEPENDENCIES.to_string()].into(),

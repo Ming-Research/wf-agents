@@ -73,7 +73,6 @@ fn flow() -> Compiled {
         .map(|(id, text)| (id.to_string(), text))
         .collect(),
         files: beside_with(&parts),
-        ..Default::default()
     };
     let has = Has {
         sources: ["tree".to_string()].into(),
@@ -133,7 +132,6 @@ fn two_lines() -> Compiled {
         .map(|(id, text)| (id.to_string(), text))
         .collect(),
         files: beside_with(&parts),
-        ..Default::default()
     };
     let has = Has {
         acts: ["merge".to_string()].into(),
@@ -194,7 +192,6 @@ fn remarks() -> Compiled {
         .map(|(id, text)| (id.to_string(), text))
         .collect(),
         files: beside_with(&parts),
-        ..Default::default()
     };
     let has = Has {
         acts: ["merge".to_string()].into(),

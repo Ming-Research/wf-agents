@@ -180,7 +180,11 @@ async fn a_line_that_changes_only_the_tests_is_given_so() {
 
 #[tokio::test]
 async fn a_condition_is_given_with_its_block_and_value_or_with_its_test_as_declared() {
-    let source = set(tiny(), "blocks/content.toml", "values = [\"yes\", \"no\"]\nshown = true\n");
+    let source = set(
+        tiny(),
+        "blocks/content.toml",
+        "values = [\"yes\", \"no\"]\nshown = true\n",
+    );
     let source = edit(
         source,
         "cells/review.toml",
@@ -307,7 +311,12 @@ async fn a_block_the_outside_writes_is_given_with_the_name_of_its_source_and_a_b
 #[tokio::test]
 async fn the_faults_of_named_tests_and_of_sources_are_given_with_their_blocks() {
     let source = set(tiny(), "blocks/request.toml", "from = \"mirror\"\n");
-    let source = edit(source, "tests/may_merge.toml", "reads = [\"go\"]", "reads = [\"content\"]");
+    let source = edit(
+        source,
+        "tests/may_merge.toml",
+        "reads = [\"go\"]",
+        "reads = [\"content\"]",
+    );
     let source = edit(
         source,
         "cells/plan.toml",
@@ -548,7 +557,10 @@ async fn a_file_that_cannot_be_read_is_a_fault_of_the_whole_file_with_the_parser
     let router = serve(&Shared::new(Ok(source)));
     let answer = get_json(&router, "/api/v1/flows/shown").await;
     let fault = &answer["faults"][0];
-    assert_eq!((&fault["file"], &fault["field"]), (&json!("cells/review.toml"), &json!("")));
+    assert_eq!(
+        (&fault["file"], &fault["field"]),
+        (&json!("cells/review.toml"), &json!(""))
+    );
     assert_eq!(fault["what"]["kind"], "unreadable");
     assert!(
         fault["what"]["message"].as_str().is_some_and(|m| !m.is_empty()),

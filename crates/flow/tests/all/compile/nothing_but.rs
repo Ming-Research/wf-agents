@@ -14,7 +14,12 @@ const VALUES: &str = "values = [\"yes\", \"no\"]";
 
 /// The small flow whose judge's choice says this of what a return with a value holds besides it.
 fn declared(table: &str) -> flow::Source {
-    edit(valid(), NEEDS_DESIGN, VALUES, &format!("{VALUES}\nwith_nothing_but = {table}"))
+    edit(
+        valid(),
+        NEEDS_DESIGN,
+        VALUES,
+        &format!("{VALUES}\nwith_nothing_but = {table}"),
+    )
 }
 
 #[test]
@@ -43,7 +48,10 @@ fn a_value_the_choice_does_not_have_is_refused() {
         block: "design".to_string(),
         value: "yes".to_string(),
     };
-    assert_eq!(faults(&source), [at("blocks/design.toml", "with_nothing_but.yes", what)]);
+    assert_eq!(
+        faults(&source),
+        [at("blocks/design.toml", "with_nothing_but.yes", what)]
+    );
 }
 
 #[test]

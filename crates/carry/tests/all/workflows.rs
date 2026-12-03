@@ -1538,6 +1538,7 @@ fn every_script_of_the_workflows_parses() {
     let counts = [
         ("ci.yml", 6),
         ("fast.yml", 6),
+        ("measure.yml", 3),
         ("build.yml", 4),
         ("work-builds.yml", 6),
     ];

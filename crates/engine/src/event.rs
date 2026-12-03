@@ -505,7 +505,6 @@ mod tests {
                 ("blocks/verdict.toml", ""),
                 ("blocks/merged.toml", "shown = true\n"),
             ]),
-            ..Source::default()
         };
         let has = Has {
             acts: ["merge".to_string()].into(),

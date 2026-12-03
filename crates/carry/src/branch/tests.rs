@@ -64,7 +64,6 @@ head = "last_and_latest"
         flow,
         cells: cells.iter().map(|c| (c.to_string(), cell.to_string())).collect(),
         files: test_support::texts(&files),
-        ..Default::default()
     };
     let has = flow::Has {
         sources: [tree::TREE.to_string(), head::HEAD.to_string()].into_iter().collect(),

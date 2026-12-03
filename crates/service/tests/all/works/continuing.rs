@@ -54,7 +54,6 @@ fn placing() -> Compiled {
             ("merge".to_string(), merge.to_string()),
         ]),
         files: test_support::texts(&parts),
-        ..Source::default()
     };
     let has = Has {
         sources: [driver::START.to_string()].into(),

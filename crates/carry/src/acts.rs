@@ -1360,8 +1360,7 @@ pub(crate) mod tests {
     /// against what the engine has, or why it is refused.
     fn compiling(main: &str) -> Result<Compiled, Vec<flow::Fault>> {
         let source = flow::Source {
-            flow: "name = \"watched\"\norder = [\"merge\"]\n[limits]\nruns = 1\nreturns = 1\ncalls = 1\n"
-                .to_string(),
+            flow: "name = \"watched\"\norder = [\"merge\"]\n[limits]\nruns = 1\nreturns = 1\ncalls = 1\n".to_string(),
             cells: [(
                 "merge".to_string(),
                 "title = \"Merge\"\nkind = \"engine\"\nact = \"merge\"\nwatches = [\"main\"]\noutputs = [\"merged\"]\n"
@@ -1373,7 +1372,6 @@ pub(crate) mod tests {
                 ("blocks/merged.toml".to_string(), "shown = true\n".to_string()),
             ]
             .into(),
-            ..Default::default()
         };
         let has = flow::Has {
             sources: ["main".to_string()].into(),

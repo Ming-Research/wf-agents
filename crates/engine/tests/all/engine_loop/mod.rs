@@ -118,7 +118,6 @@ fn judged_source() -> Source {
             .map(|(id, text)| (id.to_string(), text.to_string()))
             .collect(),
         files: test_support::texts(&parts),
-        ..Default::default()
     }
 }
 

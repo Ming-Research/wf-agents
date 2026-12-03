@@ -4,7 +4,10 @@ use std::collections::BTreeMap;
 
 /// Each text by its name; a name given twice keeps the later text.
 pub fn texts(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
-    pairs.iter().map(|(name, text)| (name.to_string(), text.to_string())).collect()
+    pairs
+        .iter()
+        .map(|(name, text)| (name.to_string(), text.to_string()))
+        .collect()
 }
 
 #[cfg(test)]

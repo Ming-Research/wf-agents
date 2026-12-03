@@ -78,7 +78,10 @@ fn the_files_of_a_flow_are_given_each_by_its_path_in_the_order_of_the_paths() {
     let text = |path: &str| (files.iter()).find(|(p, _)| p == path).map(|(_, text)| text.as_str());
     assert_eq!(text("flow.toml"), Some(source.flow.as_str()));
     assert_eq!(text("cells/plan.toml"), Some(source.cells["plan"].as_str()));
-    assert_eq!(text("blocks/plan.toml"), Some(source.files["blocks/plan.toml"].as_str()));
+    assert_eq!(
+        text("blocks/plan.toml"),
+        Some(source.files["blocks/plan.toml"].as_str())
+    );
     assert_eq!(text("plan.toml"), None);
 }
 

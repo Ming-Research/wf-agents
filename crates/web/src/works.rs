@@ -4937,7 +4937,6 @@ pub(crate) mod tests {
                 ("blocks/text.toml", ""),
                 ("blocks/merged.toml", "shown = true\n"),
             ]),
-            ..Source::default()
         };
         let has = Has {
             acts: ["merge".to_string()].into(),
@@ -5130,7 +5129,6 @@ pub(crate) mod tests {
             flow: text.to_string(),
             cells: test_support::texts(cells),
             files,
-            ..Source::default()
         };
         let has = Has {
             sources: ["answer", "words", "main"].iter().map(|s| s.to_string()).collect(),
@@ -5182,7 +5180,11 @@ pub(crate) mod tests {
         let (design, write) = (asks("Design", "design", "design"), asks("Write", "text", "write"));
         let merge = "title = \"Merge\"\nkind = \"engine\"\nact = \"merge\"\nwatches = [\"text\", \"main\"]\n\
                      outputs = [\"merged\"]\n";
-        compiled(text, &parts, &[("design", &design), ("write", &write), ("merge", merge)])
+        compiled(
+            text,
+            &parts,
+            &[("design", &design), ("write", &write), ("merge", merge)],
+        )
     }
 
     // A question of a cell whose condition does not hold says why its cell does not run, in the words a stalled work

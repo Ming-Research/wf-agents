@@ -136,7 +136,10 @@ fn an_engine_cell_with_a_task_and_an_act_the_engine_lacks_has_both_faults_the_ta
     };
     assert_eq!(
         faults(&source),
-        [at("cells/check.toml", "task", EngineHasTask), at("cells/check.toml", "act", what)]
+        [
+            at("cells/check.toml", "task", EngineHasTask),
+            at("cells/check.toml", "act", what)
+        ]
     );
 }
 

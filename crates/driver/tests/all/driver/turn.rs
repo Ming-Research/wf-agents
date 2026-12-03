@@ -127,7 +127,6 @@ fn turning_built(written: bool, task: &str, noted: bool, prepared: bool) -> Comp
             .map(|(id, text)| (id.to_string(), text.to_string()))
             .collect(),
         files: test_support::texts(&parts),
-        ..Default::default()
     };
     let has = Has {
         sources: ["dependencies".to_string(), "main".to_string()].into(),

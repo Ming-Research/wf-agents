@@ -1095,7 +1095,6 @@ fn a_flow_gives_its_own_name_beside_those_of_its_cells_lines_groups_and_blocks()
         )]
         .into_iter()
         .collect(),
-        ..Default::default()
     };
     let has = flow::Has {
         acts: ["merge".to_string()].into(),

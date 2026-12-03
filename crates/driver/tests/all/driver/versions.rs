@@ -192,10 +192,10 @@ fn shortened() -> Compiled {
     )
 }
 
-/// A version of the flow `staged`, laid out as the repository's flows are, so that a cell's condition may name the
-/// datum `../data/of_a_cell/handed_in.toml` makes for it: with this table of earlier ids, the engine's start and the
-/// owner's request, these blocks, each shown, and these cells in this order, on the line `main`.
-fn staged(table: &str, blocks: &[&str], cells: &[(&str, &str)]) -> Compiled {
+/// A version of the flow `staged` that takes the engine's own data as the repository's flows do, so that a cell's
+/// condition may name the datum `../data/of_a_cell/handed_in.toml` makes for it: with this table of earlier ids, the
+/// engine's start and the owner's request, these blocks, each shown, and these cells in this order, on the line `main`.
+fn staged_with_handed_in(table: &str, blocks: &[&str], cells: &[(&str, &str)]) -> Compiled {
     let order: Vec<String> = cells.iter().map(|(id, _)| format!("\"{id}\"")).collect();
     let flow = format!(
         "name = \"staged\"\norder = [{}]\ndata = [\"start\", \"request\"]\nearlier_ids = {table}\n\
@@ -230,7 +230,6 @@ fn staged(table: &str, blocks: &[&str], cells: &[(&str, &str)]) -> Compiled {
             .map(|(id, text)| (id.to_string(), text.to_string()))
             .collect(),
         files,
-        ..Default::default()
     };
     let mut has = has();
     has.sources.insert("handed_in".to_string());
@@ -241,7 +240,7 @@ fn staged(table: &str, blocks: &[&str], cells: &[(&str, &str)]) -> Compiled {
 /// A laid-out version whose review T2 runs only until it has handed its work in.
 fn handing() -> Compiled {
     let review = REVIEW_ONCE.replace("{cell}", "t2");
-    staged(
+    staged_with_handed_in(
         "[]",
         &["text", "reviewed", "merged"],
         &[("T1", WRITE), ("T2", &review), ("M1", MERGE)],
@@ -252,7 +251,7 @@ fn handing() -> Compiled {
 /// T2, a check, before it.
 fn handing_renumbered() -> Compiled {
     let review = REVIEW_ONCE.replace("{cell}", "t3");
-    staged(
+    staged_with_handed_in(
         "[{ ids = { T2 = \"T3\" } }]",
         &["text", "reviewed", "checked", "merged"],
         &[("T1", WRITE), ("T2", CHECK), ("T3", &review), ("M1", MERGE)],

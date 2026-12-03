@@ -323,7 +323,12 @@ fn a_choice_has_values_each_given_once() {
         ]
     );
 
-    let source = edit(valid(), "blocks/check/ci.toml", ci, "values = [\"green\", \"red\", \"green\"]");
+    let source = edit(
+        valid(),
+        "blocks/check/ci.toml",
+        ci,
+        "values = [\"green\", \"red\", \"green\"]",
+    );
     let what = Twice {
         name: "green".to_string(),
     };
@@ -362,7 +367,12 @@ fn a_cell_that_writes_its_questions_watches_them_and_its_own_words() {
     );
 
     let source = set(source, "blocks/words.toml", "from = \"words\"\n");
-    let source = edit(source, "cells/plan.toml", outputs, r#"outputs = ["plan", "asks", "words"]"#);
+    let source = edit(
+        source,
+        "cells/plan.toml",
+        outputs,
+        r#"outputs = ["plan", "asks", "words"]"#,
+    );
     let watches_words = r#"watches = ["request", "opinions", "asks", "words"]"#;
     let source = edit(source, "cells/plan.toml", watches, watches_words);
     let source = edit(source, "cells/plan.toml", "[kinds]", "[kinds]\nwords = \"all\"");

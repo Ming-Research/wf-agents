@@ -35,7 +35,11 @@ fn design_reads(block: &str, source: Source) -> Source {
 
 /// The small flow with a choice `go` that people or the outside write, as this line of its file says.
 fn with_go(writer: &str) -> Source {
-    set(valid(), "blocks/go.toml", &format!("values = [\"yes\", \"no\"]\n{writer}\n"))
+    set(
+        valid(),
+        "blocks/go.toml",
+        &format!("values = [\"yes\", \"no\"]\n{writer}\n"),
+    )
 }
 
 #[test]
@@ -58,7 +62,12 @@ fn a_condition_reads_a_choice() {
 
 #[test]
 fn a_condition_waits_for_a_value_the_choice_offers() {
-    let source = edit(valid(), "cells/design.toml", WHEN, "when = { needs_design = \"maybe\" }");
+    let source = edit(
+        valid(),
+        "cells/design.toml",
+        WHEN,
+        "when = { needs_design = \"maybe\" }",
+    );
     let what = NotAValue {
         block: "needs_design".to_string(),
         is: "maybe".to_string(),
@@ -287,12 +296,24 @@ fn a_condition_on_a_block_and_a_condition_by_a_test_of_that_block_alone_are_held
             r#"outputs = ["needs_design", "opinions"]"#,
             r#"outputs = ["needs_design", "opinions", "go"]"#,
         );
-        edit(source, "cells/check.toml", "outputs = [\"ci\"]", "outputs = [\"ci\", \"go\"]")
+        edit(
+            source,
+            "cells/check.toml",
+            "outputs = [\"ci\"]",
+            "outputs = [\"ci\", \"go\"]",
+        )
     };
     compiled(&before_and_after(design_runs_when(by_test, "")));
     compiled(&before_and_after(design_runs_when(by_block, "")));
     // Written only by a cell after it: both are refused, each with its own fault.
-    let after = |source: Source| edit(source, "cells/check.toml", "outputs = [\"ci\"]", "outputs = [\"ci\", \"go\"]");
+    let after = |source: Source| {
+        edit(
+            source,
+            "cells/check.toml",
+            "outputs = [\"ci\"]",
+            "outputs = [\"ci\", \"go\"]",
+        )
+    };
     let go = || "go".to_string();
     let source = after(design_runs_when(by_block, ""));
     let not_before = ConditionNotWrittenBefore { block: go() };
@@ -307,7 +328,12 @@ fn a_condition_on_a_block_and_a_condition_by_a_test_of_that_block_alone_are_held
 
 #[test]
 fn a_condition_on_a_test_names_a_declared_test() {
-    let source = edit(valid(), "cells/answer.toml", "test = \"has_comment\"", "test = \"nothing\"");
+    let source = edit(
+        valid(),
+        "cells/answer.toml",
+        "test = \"has_comment\"",
+        "test = \"nothing\"",
+    );
     let unused = UnusedTest {
         test: "has_comment".to_string(),
     };

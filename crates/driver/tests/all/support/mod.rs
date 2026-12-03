@@ -79,7 +79,6 @@ pub fn compiled(flow: &str, parts: &[(&str, &str)], cells: &[(&str, &str)]) -> C
         flow: flow.to_string(),
         cells: test_support::texts(cells),
         files: beside_with(parts),
-        ..Default::default()
     };
     compile(&source, &has()).expect("the definition compiles")
 }

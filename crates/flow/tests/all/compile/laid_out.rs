@@ -94,12 +94,7 @@ fn who_writes_a_block_from_outside_the_cells_is_said_by_from_the_owner_or_a_sour
     assert!(!main.writers.people);
     assert_eq!(main.writers.outside.as_deref(), Some("main"));
     // A source the engine does not have is refused where `from` names it.
-    let source = edit(
-        valid(),
-        "blocks/check/ci.toml",
-        "values",
-        "from = \"mirror\"\nvalues",
-    );
+    let source = edit(valid(), "blocks/check/ci.toml", "values", "from = \"mirror\"\nvalues");
     let what = UnknownSource {
         block: "ci".into(),
         source: "mirror".into(),
@@ -159,11 +154,7 @@ fn a_second_file_of_one_name_is_refused_on_the_second_naming_the_first() {
 
 #[test]
 fn a_line_names_only_the_sets_of_rules_beside_the_flows_each_once_and_none_of_the_engine_s_parts() {
-    let source = set(
-        valid(),
-        "lines/engineer.toml",
-        "rules = [\"engineering\", \"general\"]",
-    );
+    let source = set(valid(), "lines/engineer.toml", "rules = [\"engineering\", \"general\"]");
     let compiled = compiled(&source);
     let system = |id: &str| {
         let cell = compiled.cells.iter().find(|c| c.id.as_str() == id).expect("the cell");
@@ -252,12 +243,7 @@ fn a_file_that_cannot_be_read_is_reported_by_its_path() {
     assert!(message.contains("look"), "{message}");
     // A block's own shape is a table of the form's, never a word.
     let message = unreadable(
-        &edit(
-            valid(),
-            "blocks/check/ci.toml",
-            "values",
-            "shape = \"prose\"\nvalues",
-        ),
+        &edit(valid(), "blocks/check/ci.toml", "values", "shape = \"prose\"\nvalues"),
         "blocks/check/ci.toml",
     );
     assert!(message.contains("shape"), "{message}");

@@ -428,7 +428,6 @@ fn a_flow_takes_the_words_beside_it_and_without_them_is_not_run() {
             .cloned()
             .chain([("blocks/go.toml".to_string(), "from = \"owner\"\n".to_string())])
             .collect(),
-        ..Default::default()
     };
     let bare = flow::compile(&source(&[]), &has).expect("the flow compiles");
     assert_eq!(driver::faults(&bare).len(), 1, "{:?}", driver::faults(&bare));

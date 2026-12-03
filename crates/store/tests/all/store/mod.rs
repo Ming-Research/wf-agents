@@ -128,7 +128,6 @@ fn judged() -> Compiled {
             .map(|(id, text)| (id.to_string(), text.to_string()))
             .collect(),
         files: test_support::texts(&parts),
-        ..Default::default()
     };
     let has = Has {
         sources: ["main", "answer", "words"].map(str::to_string).into(),

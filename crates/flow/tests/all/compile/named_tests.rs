@@ -13,7 +13,12 @@ const MAY_MERGE_READS: &str = r#"reads = ["ci"]"#;
 
 #[test]
 fn every_test_a_cell_requires_is_declared() {
-    let source = edit(valid(), "cells/merge.toml", REQUIRES, r#"requires = { test = "nobody" }"#);
+    let source = edit(
+        valid(),
+        "cells/merge.toml",
+        REQUIRES,
+        r#"requires = { test = "nobody" }"#,
+    );
     let undeclared = UndeclaredTest {
         test: "nobody".to_string(),
     };
@@ -69,10 +74,7 @@ fn a_test_no_cell_uses_makes_nothing_it_reads_read() {
     };
     assert_eq!(
         faults(&source),
-        [
-            at("blocks/spare.toml", "", unread),
-            at("tests/extra.toml", "", unused),
-        ]
+        [at("blocks/spare.toml", "", unread), at("tests/extra.toml", "", unused),]
     );
 }
 
@@ -266,7 +268,12 @@ fn a_test_of_what_stands_reads_no_block_a_cell_after_its_cell_writes_and_another
 #[test]
 fn a_test_of_what_stands_reads_only_blocks_one_cell_writes_and_people_or_the_outside_may_write_them_too() {
     let standing = "kind = \"none_standing\"\nreads = [\"ci\"]";
-    let source = edit(valid(), "tests/may_merge.toml", "kind = \"none\"\nreads = [\"ci\"]", standing);
+    let source = edit(
+        valid(),
+        "tests/may_merge.toml",
+        "kind = \"none\"\nreads = [\"ci\"]",
+        standing,
+    );
     // The check alone writes ci, and people too.
     compiled(&source);
     let source = edit(

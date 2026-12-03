@@ -139,7 +139,6 @@ fn asking_of(asks_in: &str, skippable: bool) -> Compiled {
         .map(|(id, text)| (id.to_string(), text.to_string()))
         .collect(),
         files,
-        ..Default::default()
     };
     compile(&source, &has(&["answer", "asked", "words"]))
         .unwrap_or_else(|faults| panic!("the definition does not compile: {}", test_support::short(&faults)))
@@ -954,7 +953,6 @@ fn asking() -> Compiled {
         files: (files.iter())
             .map(|(path, text)| (path.to_string(), text.to_string()))
             .collect(),
-        ..Default::default()
     };
     compile(&source, &has(&["answer", "words"]))
         .unwrap_or_else(|faults| panic!("the flow does not compile: {}", test_support::short(&faults)))
@@ -1107,7 +1105,6 @@ fn asking_then_checked() -> Compiled {
         .map(|(id, text)| (id.to_string(), text.to_string()))
         .collect(),
         files,
-        ..Default::default()
     };
     let has = Has {
         sources: ["answer", "asked", "head", "main", "words"].map(str::to_string).into(),

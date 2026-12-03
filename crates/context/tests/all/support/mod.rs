@@ -143,7 +143,6 @@ fn compiled(flow: &str) -> Compiled {
             .map(|(id, text)| (id.to_string(), text.to_string()))
             .collect::<BTreeMap<_, _>>(),
         files: test_support::texts(&PARTS),
-        ..Default::default()
     };
     let has = Has {
         tools: [TOOL.to_string()].into(),
@@ -181,7 +180,6 @@ pub fn branched() -> Compiled {
         flow: FLOW.to_string(),
         cells: cells.collect::<BTreeMap<_, _>>(),
         files,
-        ..Default::default()
     };
     let has = Has {
         sources: [BRANCH.to_string()].into(),

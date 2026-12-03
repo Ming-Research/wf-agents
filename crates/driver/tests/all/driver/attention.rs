@@ -710,7 +710,11 @@ fn checked_flow(after_items: bool) -> flow::Compiled {
         watches = ["text", "checked"]
         outputs = ["merged"]
     "#;
-    compiled(&flow, &parts, &[("write", write.as_str()), ("check", check), ("merge", merge)])
+    compiled(
+        &flow,
+        &parts,
+        &[("write", write.as_str()), ("check", check), ("merge", merge)],
+    )
 }
 
 // A work whose check says that what it wrote waits for main waits for main, no one's to answer, and is no line for

@@ -35,7 +35,6 @@ fn forked() -> Compiled {
             .map(|(id, text)| (id.to_string(), text.to_string()))
             .collect(),
         files: test_support::texts(&parts),
-        ..Default::default()
     };
     compile(&source, &has(&[])).expect("the definition compiles")
 }

@@ -192,7 +192,12 @@ async fn every_route_of_the_works_refuses_another_site_and_a_post_that_is_not_js
     let cross = ("Sec-Fetch-Site", "cross-site".to_string());
     let headers = [host.clone(), json.clone(), cross.clone()];
     assert_eq!(status(port, "POST", "/api/v1/items", &headers, &item).await, 403);
-    for path in ["/api/v1/items", "/api/v1/projects", "/api/v1/works/1", "/api/v1/changes"] {
+    for path in [
+        "/api/v1/items",
+        "/api/v1/projects",
+        "/api/v1/works/1",
+        "/api/v1/changes",
+    ] {
         assert_eq!(
             status(port, "GET", path, &[host.clone(), evil.clone()], "").await,
             403,

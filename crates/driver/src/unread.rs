@@ -737,7 +737,6 @@ mod tests {
                 ("blocks/write_words.toml", "from = \"words\"\n"),
                 ("blocks/merged.toml", "shown = true\n"),
             ]),
-            ..Source::default()
         };
         let has = Has {
             sources: ["answer", "main", "words"].iter().map(|s| s.to_string()).collect(),

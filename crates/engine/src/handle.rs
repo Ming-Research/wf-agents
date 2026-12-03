@@ -1758,7 +1758,6 @@ mod tests {
                 ("blocks/request.toml", "from = \"owner\"\n"),
                 ("blocks/text.toml", "shown = true\n"),
             ]),
-            ..Source::default()
         };
         compile(&source, &Has::default()).expect("the definition compiles")
     }

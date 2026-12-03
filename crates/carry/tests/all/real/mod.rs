@@ -489,7 +489,9 @@ fn compiled(on: On) -> Compiled {
             "order = [\"start\", \"build\", \"look\", \"check\", \"merge\"]",
             1,
         );
-        source.files.insert("blocks/mergeable_found.toml".to_string(), String::new());
+        source
+            .files
+            .insert("blocks/mergeable_found.toml".to_string(), String::new());
         // The build mends what the look finds: it watches it, as a block with no reader is refused.
         let build = source.cells.get_mut("build").expect("the flow here has a build");
         let watches = "watches = [\"request\", \"place\", \"failures\"]";
@@ -509,7 +511,10 @@ fn compiled(on: On) -> Compiled {
     }
     if let On::Testing = on {
         let line = "lines/engineer.toml";
-        assert!(source.files.contains_key(line), "the trial flow has the engineer's line");
+        assert!(
+            source.files.contains_key(line),
+            "the trial flow has the engineer's line"
+        );
         source.files.insert(line.to_string(), "tests_only = true\n".to_string());
     }
     if let On::Testing | On::Head = on {
