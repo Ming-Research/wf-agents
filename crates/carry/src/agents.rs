@@ -2606,7 +2606,7 @@ pub(crate) async fn looks_at_the_end(
     place: &git::Place,
     (flow, cell, kept): (&flow::Compiled, &flow::CellSpec, &Work),
     came: &mut Came,
-    (given, given_expected): (Reasons, Reasons),
+    (given, given_expected): (Reasons<'_>, Reasons<'_>),
     (began, ended): (Option<&str>, Option<&str>),
 ) -> Result<(), String> {
     // The look at the protected paths, where the line may change the work and the project protects a path, the look at
