@@ -133,13 +133,17 @@ describe('the System view, where main holds commits that came in outside the flo
     };
     const tile = (label: string) =>
       [...host.querySelectorAll('.tile')].find((t) => t.querySelector('.label')?.textContent === label);
+    const listed = () =>
+      [...host.querySelectorAll('section.panel-part')]
+        .find((part) => part.querySelector('.panel-part-label')?.textContent?.startsWith('Produced'))
+        ?.querySelector('table.view-table');
     await expect.poll(() => seen(tile('Commits outside the flow'))).toBe(true);
     expect(seen(tile('Merges not on main'))).toBe(true);
     flushSync(() => (tile('Commits outside the flow') as HTMLElement).click());
-    await expect.poll(() => seen(host.querySelector('table.view-table'))).toBe(true);
-    expect(host.querySelector('table.view-table')?.textContent).toContain('Ada');
+    await expect.poll(() => seen(listed())).toBe(true);
+    expect(listed()?.textContent).toContain('Ada');
     flushSync(() => (tile('Merges not on main') as HTMLElement).click());
-    await expect.poll(() => host.querySelector('table.view-table')?.textContent?.includes('W5')).toBe(true);
-    expect(seen(host.querySelector('table.view-table'))).toBe(true);
+    await expect.poll(() => listed()?.textContent?.includes('W5')).toBe(true);
+    expect(seen(listed())).toBe(true);
   });
 });
