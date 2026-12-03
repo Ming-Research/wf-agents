@@ -25,9 +25,9 @@
 //! the words, at least one, and says the format; a comment that does neither is no marker. The guard lets only the
 //! listed words pass, and only inside the item that follows it, past its doc comment (a function, a struct, a
 //! constant; in the page's code, the declaration or statement); another name in the item, and the same word anywhere
-//! else, is found as before. A listed word that stops no finding in its item is a fault of the marker, which the guard reports: the word
-//! is no name a flow gives any more, or it stands nowhere in the item, or it is never found there to begin with, as a
-//! plain word that is a key.
+//! else, is found as before. A listed word that stops no finding in its item is a fault of the marker, which the guard
+//! reports: the word is no name a flow gives any more, or it stands nowhere in the item, or it is never found there to
+//! begin with, as a plain word that is a key.
 //!
 //! The scan of the Rust sources it makes is the one `git_sites` counts the starts of git by.
 //!
@@ -75,11 +75,11 @@ pub(crate) struct Scanned {
     external: Vec<External>,
 }
 
-/// What a `#[cfg(test)]` or a marker of an external format marks, as it is read: the number of brackets open where it began, and whether it is an item
-/// (`fn`, `struct`, `mod`, `static`, ..) or what else Rust lets the mark stand on, a variant, a field, a match arm or a
-/// statement. It ends at the first `;` or, for what is no item, `,` outside every bracket it opened, at the `}` that
-/// closes a brace it opened (for what is no item, unless an `else`, a `.` or a `?` follows it), and at the bracket that
-/// closes the one it stands in.
+/// What a `#[cfg(test)]` or a marker of an external format marks, as it is read: the number of brackets open where it
+/// began, and whether it is an item (`fn`, `struct`, `mod`, `static`, ..) or what else Rust lets the mark stand on, a
+/// variant, a field, a match arm or a statement. It ends at the first `;` or, for what is no item, `,` outside every
+/// bracket it opened, at the `}` that closes a brace it opened (for what is no item, unless an `else`, a `.` or a `?`
+/// follows it), and at the bracket that closes the one it stands in.
 #[derive(Clone, Copy)]
 struct Marked {
     base: usize,
@@ -165,8 +165,8 @@ impl Scanner {
 
     /// After a `//` comment whose text begins at `begins` and ends at the scan's place: where it is a marker of an
     /// external format, `external-format(<word>, ..): <the format>`, with at least one word of letters, digits and `_`
-    /// and a format, what stands after it is marked, as `#[cfg(test)]` marks, and the words it lists are kept. A comment
-    /// of three slashes is a doc comment, and no marker; neither is one read inside what is marked already.
+    /// and a format, what stands after it is marked, as `#[cfg(test)]` marks, and the words it lists are kept. A
+    /// comment of three slashes is a doc comment, and no marker; neither is one read inside what is marked already.
     fn marker(&mut self, begins: usize) {
         if self.test.is_some() || self.external.is_some() {
             return;
