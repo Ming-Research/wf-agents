@@ -16,18 +16,18 @@ driver = { path = "../driver" }
 engine = { path = "../engine" }
 flow = { path = "../flow" }
 # The waits for the runs of the full workflows, which go on together.
-futures-util = { version = "0.3.34", default-features = false, features = ["alloc"] }
+futures-util = { workspace = true, features = ["alloc"] }
 # The agents' program, reached through its interface alone: no program's own crate is a dependency.
 program = { path = "../program" }
 # The JUnit XML a fast CI reports its tests' results in.
-roxmltree = "0.21.1"
+roxmltree.workspace = true
 # The read-only connection of the tool `query`: its authorizer and its time limit are hooks, its value limit a limit.
 rusqlite = { workspace = true, features = ["hooks", "limits"] }
 serde.workspace = true
 serde_json.workspace = true
 service = { path = "../service" }
 store = { path = "../store" }
-tokio = { version = "1.53.1", features = ["fs", "io-util", "macros", "process", "rt", "sync", "time"] }
+tokio = { workspace = true, features = ["fs", "io-util", "macros", "process", "rt", "sync", "time"] }
 toml.workspace = true
 uuid.workspace = true
 work = { path = "../work" }
@@ -39,7 +39,19 @@ claude = { path = "../claude" }
 codex = { path = "../codex" }
 tempfile.workspace = true
 test_support = { path = "../test_support" }
-tokio = { version = "1.53.1", features = ["fs", "io-util", "macros", "process", "rt", "rt-multi-thread", "sync", "time"] }
+third-party = { path = "../third-party" }
+# Time paused in the tests of the nightly workflows' waits and of `outside.rs` (`tokio::time::advance`, `start_paused`).
+tokio = { workspace = true, features = [
+    "fs",
+    "io-util",
+    "macros",
+    "process",
+    "rt",
+    "rt-multi-thread",
+    "sync",
+    "test-util",
+    "time",
+] }
 
 [lints]
 workspace = true

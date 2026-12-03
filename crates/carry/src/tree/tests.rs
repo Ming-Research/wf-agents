@@ -290,8 +290,7 @@ async fn a_line_not_written_as_a_reference_or_naming_an_entry_the_tree_lacks_of_
 
 /// The tree's rules as this repository gives them: the format and the words of each fault.
 fn rules() -> flow::agents::Tree {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
-    flow::agents::acts(&root).expect("the tree's rules are read").tree
+    crate::acts::writes().acts.tree
 }
 
 // The forms of the files at a commit are told in the flow's words, one line for each fault, the data they name held by

@@ -33,7 +33,7 @@ d='DIR'
 echo "$*" >> "$d/calls"
 echo "$GH_TOKEN" > "$d/token"
 if [ -f "$d/down" ]; then echo "network is down" >&2; exit 1; fi
-if [ -f "$d/hang" ]; then sleep 30; fi
+if [ -f "$d/hang" ]; then exec sleep 30; fi
 case "$1 $2" in
 "api --include")
   if [ -f "$d/public" ]; then body='{"private":false}'; else body='{"private":true}'; fi
@@ -142,8 +142,10 @@ esac
         assert_eq!(place.private().await, Ok(false));
     }
 
-    // Every call ends: one that never does is stopped within its limit and is an error, so it holds nothing.
-    #[tokio::test]
+    // Every call ends: one that never does is stopped within its limit and is an error, so it holds nothing. The
+    // runtime's clock is stopped, and moves on to the limit as soon as the call has nothing else to do: the limit
+    // passes at once, and a call without one would wait out the stand-in's half a minute and fail.
+    #[tokio::test(start_paused = true)]
     async fn a_call_that_never_ends_is_stopped_within_its_limit_and_is_an_error() {
         let (dir, place) = place();
         let place = place.within(Duration::from_millis(300));
