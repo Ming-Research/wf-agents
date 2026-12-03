@@ -116,10 +116,11 @@ span, what the engine held back for the host, the pause of everything, a stop, w
 turn are still worked out at every time, exactly, since they cost little. What the records decide, which is the dear
 part, is looked at for a run of times in a row that are all waits and are alike but for the records before them: at the
 run's two ends only; where the two ends are the same wait the times between take it; where they differ the run is cut
-at its middle and each half is looked at in the same way, down to two neighbours (`Waits::wents`). The bar of a work going
-asks the same reading (`Waits::wents`) at the middle of each of its cells, where before it asked the exact reading
-(`Waits::at`) for each cell; a work that ended keeps its stretches by the same reading at every time its waits may
-change at.
+at its middle and each half is looked at in the same way, down to two neighbours (`Waits::wents`). A work that ended keeps
+its stretches by that reading at every time its waits may change at (`time::stretches`). The bar of a work going on asks
+the same reading (`Waits::wents`) at the middle of each of its cells that less than half ran, where before it asked the
+exact reading (`Waits::at`) for each such cell. The next section gives why it does not read the stretches the kept bar
+is made of.
 
 Readings of the same scratch work as above (a work the engine paused after its second failed round, N writes ten
 milliseconds apart after it), the exact reading (`Waits::at` at every time, which the tests keep as the oracle) and the
@@ -149,6 +150,31 @@ a hold or a turn ends a run without a decision. So work 45 is some 25 to 50 deci
 426 and 1,545 before, which at the cost the table above gives for a decision (3 microseconds an entry) would be under a
 second for the largest in this profile and well under 100 ms in a release build. This is an estimate, not a reading: the
 criterion of 100 ms for the real works is not shown.
+
+### What the bar of a work going on takes
+
+The page reads the bar of each work going on at each look. The question is whether reading it from the whole of
+`time::stretches` costs no more than the exact reading for each cell, as it was (at most 96 cells, each decided on its
+own), on a work with many waits. Four constructed works of one flow, read by a scratch test that failed on purpose with
+the numbers (commits `4f56f191f` and `768b5884b`, not kept): a work whose round fails and is let on again a second later,
+again and again, with some writes written in each wait. Each work was read in three requests of three readings; the table
+gives the number of decisions on the records, then each request's median in milliseconds. Three ways of reading the
+bar's 96 cells, each on a fresh `Waits`; no cell differed between them in any reading.
+
+| work | moments | one cell at a time (main's way) | the whole of `stretches` | the middle of each cell, by looking |
+|---|---|---|---|---|
+| 87 waits, 0 writes each | 175 | 48: 3.6, 3.6, 3.5 | 87: 6.5, 6.5, 6.5 | 16: 1.2, 1.2, 1.2 |
+| 87 waits, 10 writes each | 1,045 | 48: 32.1, 32.2, 32.2 | 174: 116.1, 116.2, 116.5 | 16: 11.0, 11.0, 12.2 |
+| 87 waits, 25 writes each | 2,350 | 48: 140.2, 140.7, 139.4 | 174: 509.0, 507.9, 502.7 | 16: 47.9, 48.1, 47.6 |
+| 20 waits, 25 writes each | 541 | 46: 12.7, 12.7, 12.6 | 40: 11.3, 11.2, 11.3 | 40: 11.0, 10.9, 11.6 |
+
+The whole of `stretches` is dearer than one cell at a time on a work of many waits: it decides the two ends of every
+wait, 174 decisions where the bar had 48, at 3.6 times the time on the third work. Read so, the page would be slower on
+exactly the works with most waits, so the bar of a work going on does not read it. The looking at the cells' middles,
+which are the times the bar draws, makes at most as many decisions as before (16, 16, 16 and 40 against 48, 48, 48 and
+46) and takes 0.3 to 0.9 of the time (11.0 against 12.7 ms on the fourth, where the waits are fewer than the cells and the
+three ways read alike). A work that ended keeps its stretches once, as it ends, so its cost is not paid at each look.
+These are works the tests build; the three largest real works were not read (see above).
 
 ## What this work did not keep
 
