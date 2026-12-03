@@ -261,3 +261,29 @@ async fn a_version_is_given_whole_as_far_as_a_message_gives_one_and_past_that_cu
         "the file holds the version whole"
     );
 }
+
+// A version exactly as long as a message gives a version whole (`given.toml [bound] content_bytes`) is given whole by the
+// tool too, with no cut words and no file: the tool's file says it gives a version "whole as far as a message gives a
+// version whole", and the message gives one of these bytes whole (the context test
+// `message::a_version_at_the_bytes_allowed_is_whole_and_one_byte_more_is_cut_and_said_to_be_given_whole_by_version`).
+// Fails where the tool counts its heading and fence against the bound, and so cuts a version a message gives whole.
+#[tokio::test]
+async fn a_version_as_long_as_a_message_gives_whole_is_given_whole_by_the_tool() {
+    let bound = beside().given.bound.content_bytes;
+    let dir = tempfile::tempdir().expect("a directory");
+    let line = "A line of the plan.\n";
+    let mut at = line.repeat(bound / line.len() + 1);
+    at.truncate(bound - 1);
+    at.push('.');
+    assert_eq!(at.len(), bound);
+    let (sim, _, review) = reviewed(&at);
+    let kept = asked(&sim, &review, r#"{"block": "plan", "version": 2}"#);
+    let given = given_of(&sim, &kept, dir.path()).await;
+    let file = super::super::file_of(dir.path(), CallId(900));
+    assert!(
+        !given.contains("cut here") && given.ends_with(&format!("{at}\n```")),
+        "{}",
+        &given[given.len().saturating_sub(300)..]
+    );
+    assert!(!file.exists(), "no file holds a version given whole");
+}
