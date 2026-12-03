@@ -135,8 +135,8 @@ async fn engine_act(State(handle): State<Handle>, body: Bytes) -> Response {
         Err(e) => return fail(StatusCode::BAD_REQUEST, format!("The act cannot be read: {e}.")),
     };
     let done = match act {
-        EngineAct::Pause {} => handle.pause_everything(true).await,
-        EngineAct::Resume {} => handle.pause_everything(false).await,
+        EngineAct::Pause {} => handle.pause_all().await,
+        EngineAct::Resume {} => handle.start_all().await,
         EngineAct::KeepWarm { on } => handle.keep_warm(on).await,
         EngineAct::Stop { now } => handle.stop(now).await,
     };
@@ -339,9 +339,15 @@ async fn search(State(handle): State<Handle>, query: Result<Query<Searched>, Que
             "A search looks for a text, and this one has none.".to_string(),
         );
     }
+    // default: the limit is an optional query parameter, and a failure of the search itself is now said as a 500 (the
+    // change is in `Hits::of`).
     let limit = query.limit.unwrap_or(HITS).max(1);
     match handle.read(move |driver| Hits::of(driver, &query.text, limit)).await {
-        Ok(hits) => Json(hits).into_response(),
+        Ok(Ok(hits)) => Json(hits).into_response(),
+        Ok(Err(why)) => fail(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("The search cannot be answered: {why}."),
+        ),
         Err(refusal) => refused(&refusal),
     }
 }
@@ -374,6 +380,7 @@ async fn graph(
             );
         }
     };
+    // default: the depth is an optional query parameter.
     let depth = query.depth.unwrap_or(3).max(1);
     match handle.read(move |driver| Graph::of(driver, item, way, depth)).await {
         Ok(Some(graph)) => Json(graph).into_response(),
@@ -716,6 +723,8 @@ async fn changes(State(handle): State<Handle>) -> Response {
         }
         let changed = match listener.recv().await {
             Ok(changed) => Changed::of(&changed),
+            // default: when the engine's loop refuses the reread after a lag, the stream ends, which the page sees as
+            // the stream closing.
             Err(RecvError::Lagged(_)) => everything(&handle).await.ok()?,
             Err(RecvError::Closed) => return None,
         };
@@ -736,6 +745,7 @@ async fn everything(handle: &Handle) -> Result<Changed, service::Refusal> {
         accounts: true,
         observations: true,
         going: true,
+        nightly: false,
     })
 }
 

@@ -20,7 +20,8 @@ use flow::Compiled;
 use service::Teller;
 use work::{Handed, Work};
 
-use crate::git::Place;
+use crate::git::{self, Place};
+use crate::settings::Project;
 use crate::{head, tree};
 
 /// What a datum of the branch is read with: the directory of the checkout that holds the design tree, and the reference
@@ -49,11 +50,17 @@ impl Datum {
     }
 
     /// The content of the new version the branch makes of the datum after the latest, which says `last`, where it makes
-    /// one.
-    async fn read(self, place: &Place, reading: &Reading, last: Option<&str>) -> Result<Option<String>, String> {
+    /// one, the branch being as `at` read it.
+    async fn read(
+        self,
+        place: &Place,
+        at: &At,
+        reading: &Reading,
+        last: Option<&str>,
+    ) -> Result<Option<String>, String> {
         match self {
-            Datum::Tree => tree::read(place, &reading.tree, last).await,
-            Datum::Head => head::read(place, &reading.main, last).await,
+            Datum::Tree => Ok(tree::read(&at.head, at.tree.as_deref(), last)),
+            Datum::Head => head::read(&place.dir, at.head.clone(), &reading.main, last).await,
         }
     }
 
@@ -64,6 +71,30 @@ impl Datum {
             Datum::Tree => tree::changed(dir, &reading.tree, was, now).await,
             Datum::Head => head::between(dir, &reading.main, was, now).await,
         }
+    }
+}
+
+/// What one read of the branch finds, in one start of git, for its data: the branch's head, and the git tree of the
+/// design tree at it, none where it holds none or no datum is of the tree.
+struct At {
+    head: String,
+    tree: Option<String>,
+}
+
+impl At {
+    /// The branch as it stands, asked of git once for every datum `kept` reads.
+    async fn read(place: &Place, reading: &Reading, kept: &[Kept]) -> Result<At, String> {
+        let mut names = vec![format!("{}^{{commit}}", place.reference())];
+        let of_tree = kept.iter().any(|k| k.datum == Datum::Tree);
+        if of_tree {
+            names.push(tree::at_head(place, &reading.tree));
+        }
+        let mut found = git::objects(&place.dir, &names).await?.into_iter();
+        let head = (found.next().flatten()).ok_or_else(|| format!("{} names no commit", place.reference()))?;
+        Ok(At {
+            head,
+            tree: found.next().flatten(),
+        })
     }
 }
 
@@ -135,14 +166,22 @@ impl Looking {
         self.read_of(place, self.awaiting).await
     }
 
+    /// Whether a read of the branch reads anything: one that hands in what the branch holds ([`Self::handed_in`]), or
+    /// else one that tells it ([`Self::tell`]).
+    pub(crate) fn reads_the_branch(&self, hands_in: bool) -> bool {
+        let held = if hands_in { self.awaiting } else { self.held };
+        !held && !self.kept.is_empty()
+    }
+
     /// Reads the branch as [`Self::read`] does, but nothing where `held`.
     async fn read_of(&mut self, place: &Place, held: bool) -> Result<Vec<(BlockId, String)>, String> {
         let mut new = Vec::new();
-        if held {
+        if held || self.kept.is_empty() {
             return Ok(new);
         }
+        let at = At::read(place, &self.reading, &self.kept).await?;
         for kept in &self.kept {
-            if let Some(content) = kept.datum.read(place, &self.reading, kept.last.as_deref()).await? {
+            if let Some(content) = kept.datum.read(place, &at, &self.reading, kept.last.as_deref()).await? {
                 // A new head is kept as it is read, so that what the work committed outlives its branch.
                 if kept.datum == Datum::Head {
                     head::keep(place, &content).await?;
@@ -175,21 +214,17 @@ impl Looking {
 
     /// Reads the branch, and says each new version to the loop as written from outside while the round is under way:
     /// put into the round where `for_round`, as what the round's own act read, as it took main in. A read that fails is
-    /// said on the standard error and makes no version. While a cell that may change the work waits for the results of
-    /// its calls, the branch is left as it is: what it holds beyond the records is that cell's, not the outside's.
-    pub(crate) async fn tell(&mut self, place: &Place, teller: &Teller, for_round: bool) {
-        match self.read_of(place, self.held).await {
-            Ok(new) => {
-                for (block, content) in new {
-                    if for_round {
-                        teller.outside_wrote_for_round(block, content);
-                    } else {
-                        teller.outside_wrote(block, content);
-                    }
-                }
+    /// the error and makes no version. While a cell that may change the work waits for the results of its calls, the
+    /// branch is left as it is: what it holds beyond the records is that cell's, not the outside's.
+    pub(crate) async fn tell(&mut self, place: &Place, teller: &Teller, for_round: bool) -> Result<(), String> {
+        for (block, content) in self.read_of(place, self.held).await? {
+            if for_round {
+                teller.outside_wrote_for_round(block, content);
+            } else {
+                teller.outside_wrote(block, content);
             }
-            Err(why) => eprintln!("the work's branch could not be read: {why}"),
         }
+        Ok(())
     }
 
     /// The work's head among these new versions, where one of them is of the head.
@@ -239,6 +274,26 @@ impl Looking {
         }
     }
 
+    /// The look of a flow with both blocks of the branch's data, the design tree's and the work's head, named after their
+    /// sources, neither with a version yet, as the engineer's flow has them.
+    #[cfg(test)]
+    pub(crate) fn tree_and_head(reading: Reading) -> Looking {
+        let kept = [(tree::TREE, Datum::Tree), (head::HEAD, Datum::Head)]
+            .into_iter()
+            .map(|(block, datum)| Kept {
+                block: BlockId::from(block),
+                datum,
+                last: None,
+            })
+            .collect();
+        Looking {
+            reading,
+            kept,
+            awaiting: false,
+            held: false,
+        }
+    }
+
     /// What the latest version of the work's head says, as the last read left it: the work's head where a read since
     /// the look began went well; none where the flow has no head, or it has no version, the branch holding no change of
     /// its own.
@@ -260,16 +315,20 @@ pub fn compared(flow: &Compiled) -> BTreeSet<BlockId> {
 
 /// What changed in the branch's data as the round of this number of the run began, as the context manager is given it
 /// (`context::Changes`): of each block of them, from each earlier version to the latest, what its datum says changed.
+/// What the work's head changed is worked out through the merges on the branch, which runs the merge drivers the
+/// repository's configuration names: the configuration of `project` is refused before the first such look, and once.
 pub(crate) async fn changes(
-    flow: &Compiled,
-    work: &Work,
-    run: RunId,
-    number: usize,
-    dir: &Path,
+    (flow, work): (&Compiled, &Work),
+    (run, number): (RunId, usize),
+    (project, place): (&Project, &Place),
     reading: &Reading,
 ) -> Result<context::Changes, String> {
+    let dir = &place.dir;
+    let mut refused = false;
     let mut changes = context::Changes::new();
     // The versions as the round began, which the manager reads the records at.
+    // default: where the records hold no such round the whole records are used, which `work::sessions::start` defines
+    // the same way.
     let began = work::sessions::began_at(work, run, number).unwrap_or_else(|| work.tick());
     let versions = decide::versions(&work.records.before(began));
     for (block, declared) in &flow.blocks {
@@ -287,6 +346,10 @@ pub(crate) async fn changes(
             let Some(was) = content(version.at) else {
                 continue;
             };
+            if datum == Datum::Head && !refused {
+                git::configuration(project, place).await?;
+                refused = true;
+            }
             let changed = datum.changed(dir, reading, was, now).await?;
             changes.insert((block.clone(), version.at), changed);
         }

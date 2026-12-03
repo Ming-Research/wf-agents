@@ -36,6 +36,7 @@ export function Tile({ value, label, more, title, open, onOpen }: {
       type="button"
       className="tile tile-opens"
       aria-expanded={open}
+      // default: `title` is an optional prop: the hint says what the button does where none is given.
       title={title ?? (open ? 'Fold the list away' : 'Show the list it counts')}
       onClick={onOpen}
     >

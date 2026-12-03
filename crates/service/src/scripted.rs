@@ -53,13 +53,18 @@ impl Scripted {
         }
     }
 
+    /// The project the engine's own observations are of, in the carriers of the tests.
+    pub const ENGINE_PROJECT: &'static str = "engine";
+
     /// The carriers of every kind, all following the script, with as many slots as it says.
     pub fn carriers(&self) -> Carriers {
         Carriers {
             agents: Arc::new(self.clone()),
             acts: Arc::new(self.clone()),
             tools: Arc::new(self.clone()),
+            // default: a script with no `slots` has the test carriers' default count, `SLOTS`.
             slots: self.inner.script.slots.unwrap_or(crate::script::SLOTS),
+            engine_project: Scripted::ENGINE_PROJECT.to_string(),
             children: None,
             outside: Arc::new(self.clone()),
             host: Some(Arc::new(self.clone())),
@@ -87,6 +92,8 @@ impl Scripted {
             .filter(|s| s.cell == round.cell.id && s.run <= round.run)
             .count();
         let basis = (started.clone().find(|s| s.run == round.run)).map(|s| s.basis.clone());
+        // default: the test carrier takes the basis of a run with no start record as empty, and a run without a start
+        // is refused by the engine (`Refused::RunLacks`) before it gets a round.
         let basis = basis.unwrap_or_default();
         self.inner
             .script
@@ -97,6 +104,8 @@ impl Scripted {
 impl Inner {
     fn held(&self) -> MutexGuard<'_, Held> {
         // What is held stays whole whatever panicked while it was held: each change is one insert or take.
+        // default: a poisoned lock is taken as it is, since each change to what it holds is one insert or take and it
+        // stays whole.
         self.held.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
@@ -171,7 +180,7 @@ impl Rounds for Scripted {
 /// Ends the round as the script plans it: what comes back, or its failure.
 fn end(reply: RoundReply, planned: Planned) {
     match planned.ends {
-        Ends::Came(came) => reply.ended(came, planned.spent),
+        Ends::Came(came) => reply.ended(*came, planned.spent),
         Ends::Fails { why, failure, resets } => reply.failed_as(failure, resets, None, why, planned.spent),
     }
 }

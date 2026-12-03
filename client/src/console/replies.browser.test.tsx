@@ -88,7 +88,7 @@ function repliesSource(): { source: Source; acts: [number, Act][] } {
               seen: SEEN,
               news: versionsOf(i.work.number)
                 .filter((v) => v.reply && !v.read)
-                .map((v): Region => ({ kind: 'reply', block: 'research_words', at: v.at })),
+                .map((v): Region => ({ kind: 'reply', block: 'research_words', at: v.at, version: v.number })),
             },
           })),
         };

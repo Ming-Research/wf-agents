@@ -10,7 +10,7 @@
 //
 // It reads the items as `works-api.ts` gives them, each with its main dependent as the engine's store keeps it.
 
-import type { CellNow, Fresh, Held, Item, Items, Now, Pauser, Summary, Wait } from '../works-api';
+import type { CellNow, Fresh, Held, Item, Items, Now, Pauser, StateOf, Summary, Wait } from '../works-api';
 import { mocksShown } from '../mock-data';
 import { aheadOf, waitsOf } from '../works/waiting';
 import { stateOf } from '../works/words';
@@ -27,13 +27,17 @@ export const STANDINGS: readonly ItemStanding[] = ['open', 'done', 'cancelled'];
 export type ShownWork = {
   number: number;
   now: Now;
+  /// Which state it is in, as the engine works it out (`Summary.state`).
+  state: StateOf;
   /// Who paused it, where it is paused: only a note to a cell is answered; a round under way goes on.
   paused: Pauser | null;
+  /// The batch its pause was written in, where it is one of a press of Pause all or of the engine's pause as it started
+  /// again with works going on; whoever pressed it, the work's own switch lets it on.
+  batch?: number | null;
   cells: CellNow[];
   /// What it waits on the owner for, as the engine's one list of it says.
   waits: Wait[];
-  /// When its first round began, from which its age is counted; none before it has run a round, when the card has no
-  /// row of it.
+  /// When its first round began; none before it has run a round, when the card has no row of it.
   from: number | null;
   /// Where its time went, in equal cells (`Summary.bar`); empty where the engine does not say.
   bar: string;
@@ -68,15 +72,27 @@ export function linesOf(w: Pick<Summary, 'changed'>): Lines | null {
   return c == null || c.added + c.removed === 0 ? null : { added: c.added, removed: c.removed, files: c.files };
 }
 
+/// How long a work has gone on: how long the rounds of it that ended were under way in all, in milliseconds; and since
+/// when one is under way now, none while none is, when the time stands still.
+export type Went = { ms: number; since: number | null };
+
+/// How long a work has gone on, as its summary says; none before it has run a round, and where the engine does not read
+/// its rounds.
+export const wentOf = (w: Summary): Went | null =>
+  started(w) && w.unread !== true
+    ? { ms: w.spent.workingMs, since: w.now.kind === 'round' ? w.now.since : null }
+    : null;
+
 export type Shown = {
   id: number;
   title: string;
   standing: ItemStanding;
-  /// Of an item whose work has ended, the lines that work added and removed; none where it changed none, or the item's
-  /// work goes on, whose own `lines` say them.
+  /// Of an item whose work has ended and which draws none of it, the lines that work added and removed; none where it
+  /// changed none, or the card draws the work, whose own `lines` say them.
   endedLines?: Lines | null;
-  /// Of an item whose work has ended, when it merged or was cancelled, as the engine says; none where it goes on.
-  endedTime?: number | null;
+  /// How long its work has gone on, which its card writes; none of an item with no work of its own, of a work that has
+  /// run no round, and of one whose rounds the engine does not read.
+  went?: Went | null;
   /// How many things its work waits on the owner for, as the engine's one list of it counts them.
   asks: number;
   /// How many questions put to the owner its work has standing that hold it at nothing yet, which the owner may answer
@@ -92,8 +108,6 @@ export type Shown = {
   /// Whether the owner follows it (`Summary.followed`), which its card marks by a star. Never a shadow, whose item's
   /// card is marked where it stands.
   followed: boolean;
-  /// Whether its work has begun, which is whether it has run a round ([`started`]).
-  begun: boolean;
   /// Whether its work is under way: it has begun, has not ended, and is not paused ([`underWay`]). Never of a shadow.
   underWay: boolean;
   /// A shadow of the item under an item that depends on it by a dependency that is not its main one: it points to the
@@ -101,9 +115,9 @@ export type Shown = {
   shadow: boolean;
   /// How its work stands as the engine says, whether or not the card draws the work: what pointing at the card says
   /// (`stateSaid`). None for a shadow, and for an item with no work.
-  stands: Pick<ShownWork, 'now' | 'cells' | 'waits'> | null;
+  stands: Pick<ShownWork, 'state' | 'now' | 'cells' | 'waits'> | null;
   /// Its work while it goes on, once it has run a round, or before that while it is halted or waits for the owner, the
-  /// card then of one row ([`drawn`]); else none, the card an open item's, of one row.
+  /// card then of one row ([`drawn`]), and once it has merged, where it ran; else none, the card of one row.
   work: ShownWork | null;
   /// Every item under it, whether or not they are folded away.
   children: Shown[];
@@ -138,11 +152,12 @@ export const underWay = (w: Summary): boolean =>
   started(w) && live(w) && w.paused === null && w.now.kind !== 'paused';
 
 /// Whether a card draws the work, in the colours of how it stands: while it goes on, once it has begun, and before
-/// that while it is halted or waits for the owner, which a card says in red whether or not the work has run. Its second
-/// row it draws only once the work has run a round (`ShownWork.from`); one paused or waiting for other items before
-/// its first round draws no work, as an open item with none.
+/// that while it is halted or waits for the owner, which a card says in red whether or not the work has run; and once it
+/// has merged, where it ran. Its second row it draws only once the work has run a round (`ShownWork.from`); one paused
+/// or waiting for other items before its first round draws no work, as an open item with none, and neither does one
+/// cancelled.
 const drawn = (w: Summary) => {
-  if (!live(w)) return false;
+  if (!live(w)) return started(w) && w.now.kind === 'merged';
   const { tone } = stateOf(w);
   return started(w) || tone === 'owner' || tone === 'failed';
 };
@@ -151,6 +166,7 @@ const drawn = (w: Summary) => {
 export const NO_PROJECT = 'No project';
 
 /// The project an item is of, as the console names it.
+// default: an item with no project is of `NO_PROJECT`, the name the console gives them.
 export const projectOf = (i: Item): string => i.project ?? NO_PROJECT;
 
 /// Whether the owner follows an item, as the engine says: a followed item stands in the tree whatever the boxes say.
@@ -181,6 +197,8 @@ export function withReads(data: Items, read: ReadonlyMap<number, number>): Items
     ...data,
     items: data.items.map((i) => {
       const upto = read.get(i.number);
+      // default: `seen` and `news` are optional wire fields: a work with none seen is not past the place seen, and one
+      // with no news has none.
       if (upto === undefined || (i.work.seen ?? -Infinity) > upto || (i.work.news ?? []).length === 0) return i;
       return { ...i, work: { ...i.work, news: [] } };
     }),
@@ -258,9 +276,11 @@ export function shownTree(
     for (const d of new Set(i.dependsOn)) {
       if (!byId.has(d) || d === i.number) continue;
       if (main.get(d) !== i.number) {
+        // default: the first item beside another has none before it.
         besides.set(i.number, [...(besides.get(i.number) ?? []), d]);
         continue;
       }
+      // default: the first item under another has none before it.
       under.set(i.number, [...(under.get(i.number) ?? []), d]);
       above.add(d);
     }
@@ -272,6 +292,7 @@ export function shownTree(
     if (known !== undefined) return known;
     const own = shown.has(standing(id)) || follows.has(id);
     kept.set(id, own);
+    // default: an item with no items under it has none.
     const children = (under.get(id) ?? []).map(keep);
     const k = own || children.some((c) => c);
     kept.set(id, k);
@@ -291,52 +312,67 @@ export function shownTree(
       mocksShown() &&
       w !== undefined &&
       !started(w) &&
+      // default: an item with no items under it has none.
       (under.get(id) ?? []).some((c) => keep(c) && !making.has(c));
+    // default: an item with no items under it has none.
     const children = [...(under.get(id) ?? [])]
       .filter((c) => keep(c) && !making.has(c))
       .sort((a, b) => a - b)
       .map(make);
+    // default: an item with no shadows beside it has none.
     const shadows = [...(besides.get(id) ?? [])]
       .filter(keep)
       .sort((a, b) => a - b)
       .map(shadow);
     const shown: Shown = {
       id,
+      // default: every id walked comes from `byId`, so its item is there; the empty title is for the type only.
       title: i?.title ?? '',
       standing: standing(id),
       asks: w === undefined ? 0 : asksOf(w),
       // Only a work that goes on has questions to answer.
       ahead: w === undefined ? 0 : aheadOf(w),
       deliver: deliverable || w?.delivers === true,
+      // default: a work with no news from the engine has nothing fresh.
       fresh: mock?.fresh ?? 'none',
+      // default: a work with no news from the engine has no new areas.
       areasNew: mock?.areasNew ?? 0,
       followed: follows.has(id),
-      begun: w !== undefined && started(w),
       underWay: w !== undefined && underWay(w),
       shadow: false,
-      stands: w === undefined ? null : { now: w.now, cells: w.cells, waits: waitsOf(w) },
+      stands: w === undefined ? null : { state: w.state, now: w.now, cells: w.cells, waits: waitsOf(w) },
       work:
         w !== undefined && drawn(w) && !deliverable && !w.delivers
           ? {
               number: w.number,
               now: w.now,
+              state: w.state,
               paused: w.paused,
+              // default: `batch` is an optional wire field: none when absent.
+              batch: w.batch ?? null,
               cells: w.cells,
               waits: waitsOf(w),
+              // default: `from` is an optional wire field: none when absent.
               from: w.from ?? null,
+              // default: `bar` is an optional wire field: empty when absent.
               bar: w.bar ?? '',
+              // default: `sentBack` is an optional wire field: 0 when absent.
               sentBack: w.sentBack ?? 0,
               usdMicros: w.spent.usdMicros,
               last: w.last,
+              // default: `level` is an optional wire field: none when absent.
               level: w.level ?? null,
+              // default: `raise` is an optional wire field: 0 when absent.
               raise: w.raise ?? 0,
+              // default: `cellLevel` is an optional wire field: none when absent.
               cellLevel: w.cellLevel ?? null,
+              // default: `held` is an optional wire field: none when absent.
               held: w.held ?? null,
               lines: linesOf(w),
             }
           : null,
       endedLines: w !== undefined && !drawn(w) ? linesOf(w) : null,
-      endedTime: w !== undefined && (w.now.kind === 'merged' || w.now.kind === 'cancelled') ? w.now.time : null,
+      went: w !== undefined && !deliverable && !w.delivers ? wentOf(w) : null,
       children: [...children, ...shadows],
       fold:
         children.length + shadows.length === 0 ? null : foldOf(standing(id), children, shadows.length, folds.get(id)),
@@ -346,6 +382,7 @@ export function shownTree(
   };
   const shadow = (id: number): Shown => ({
     id,
+    // default: every id walked comes from `byId`, so its item is there; the empty title is for the type only.
     title: byId.get(id)?.title ?? '',
     standing: standing(id),
     asks: 0,
@@ -354,7 +391,6 @@ export function shownTree(
     fresh: 'none',
     areasNew: 0,
     followed: false,
-    begun: false,
     underWay: false,
     shadow: true,
     stands: null,
@@ -439,10 +475,13 @@ function foldOf(own: ItemStanding, children: Shown[], shadows: number, chosen: b
   const under: Under = { open: 0, done: 0, cancelled: 0, elsewhere: shadows };
   for (const c of children) {
     under[c.standing] += 1;
+    // default: a child with no fold has nothing under it.
     for (const s of STANDINGS) under[s] += c.fold?.under[s] ?? 0;
+    // default: a child with no fold has nothing under it.
     under.elsewhere += c.fold?.under.elsewhere ?? 0;
   }
   const followed = children.some((c) => c.followed || followedUnder(c));
+  // default: an item the owner has not folded or opened is folded by what stands under it.
   return { folded: chosen ?? (own !== 'open' && under.open === 0 && !followed), under };
 }
 

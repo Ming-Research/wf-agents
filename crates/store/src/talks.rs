@@ -12,22 +12,18 @@
 //! `work`, module `talk`): the engine's loop adds it as it adds every entry, and the store keeps it with the work
 //! ([`crate::Storage::save`]). The rows are only added to (decision `tables-only-added-to`), and are read here through a
 //! connection of their own beside the engine's turn, as the observations are. A connection is opened for each call, on
-//! a file the store has opened already, so the schema is at its version; it waits for a lock another connection holds
+//! a file the store has opened already, so its migrations are done; it waits for a lock another connection holds
 //! rather than failing.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, params};
 use work::Time;
 
 pub use work::talk::Who;
 
-use crate::{Fault, ItemNumber, SCHEMA_VERSION};
-
-/// How long a read waits for a lock another connection holds.
-const WAIT: Duration = Duration::from_secs(10);
+use crate::{Fault, ItemNumber};
 
 /// How the table writes who said a message.
 pub(crate) fn kept(who: Who) -> &'static str {
@@ -121,6 +117,7 @@ fn covered(rows: &[Row], who: Who) -> u64 {
         .filter(|(_, _, by, _)| *by == who.other())
         .map(|(_, _, _, after)| *after)
         .max()
+        // default: where the other side has said nothing, no message is answered, so 0; the doc says so.
         .unwrap_or(0)
 }
 
@@ -173,31 +170,20 @@ fn rows(db: &Connection) -> Result<BTreeMap<u64, Vec<Row>>, Fault> {
 }
 
 impl Talks {
-    /// Opens the store's file for the talks. The file is the store's: one that is not at this version of the schema is
-    /// refused.
+    /// Opens the store's file for the talks. The file is the store's: one whose migrations done are not the
+    /// program's is refused.
     pub fn open(path: impl AsRef<Path>) -> Result<Talks, Fault> {
         let talks = Talks {
             path: path.as_ref().to_path_buf(),
         };
         let db = talks.connect()?;
-        let found: Option<u32> = db
-            .query_row("SELECT version FROM schema_version", [], |row| row.get(0))
-            .optional()?;
-        if found != Some(SCHEMA_VERSION) {
-            return Err(Fault::Schema {
-                found,
-                expected: SCHEMA_VERSION,
-            });
-        }
+        crate::migrate::check_current(&db)?;
         Ok(talks)
     }
 
-    /// A connection of its own to the file.
+    /// A connection of its own to the file ([`crate::connect`]).
     fn connect(&self) -> Result<Connection, Fault> {
-        let db = Connection::open(&self.path)?;
-        db.busy_timeout(WAIT)?;
-        db.pragma_update(None, "foreign_keys", "ON")?;
-        Ok(db)
+        crate::connect(&self.path)
     }
 
     /// How each item's talk stands, for the items that have one, in the order of their numbers.
@@ -222,7 +208,13 @@ impl Talks {
         let mut listed = Vec::new();
         for (item, rows) in talks {
             let number = ItemNumber(item);
-            let (Some(standing), Some((title, project))) = (standing_of(number, &rows), items.get(&number)) else {
+            let Some((title, project)) = items.get(&number) else {
+                return Err(Fault::Value {
+                    table: "item_talk",
+                    message: format!("the talk of item {item} is of an item the store does not hold"),
+                });
+            };
+            let Some(standing) = standing_of(number, &rows) else {
                 continue;
             };
             listed.push(TalkListed {

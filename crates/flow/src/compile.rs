@@ -171,6 +171,17 @@ const ENTRIES: [&str; 2] = [WORDS, ANSWER];
 pub struct Has {
     /// The sources outside a work that write blocks.
     pub sources: BTreeSet<String>,
+    /// The texts the engine fills for the blocks of a source outside a work, by the source: a block of that source
+    /// gives each in its `writes`, or the definition is refused, so that no text is written empty
+    /// ([`FaultKind::MissingText`]).
+    pub texts: BTreeMap<String, Vec<String>>,
+    /// The values the engine writes into a block of a source outside a work, by the source: a block of that source is
+    /// a choice that offers each, or the definition is refused ([`FaultKind::MissingValue`]).
+    pub values: BTreeMap<String, Vec<String>>,
+    /// The texts the engine fills only for the blocks of a source that a cell writes, by the source: a cell's own
+    /// words and its questions have a version for each kind of entry the engine writes beside the cell's, and none is
+    /// written where no cell writes the block.
+    pub cell_texts: BTreeMap<String, Vec<String>>,
     /// The acts of the engine's own that carry out an engine cell.
     pub acts: BTreeSet<String>,
     /// The tools an agent may ask the engine for in its return.
@@ -341,10 +352,6 @@ pub struct Block {
     /// Of a choice, by a value of it, the other blocks a return that writes it with that value may hold, and no more of
     /// what its cell may write, as its file says (`with_nothing_but`); none where it says none.
     pub with_nothing_but: BTreeMap<String, Vec<BlockId>>,
-    /// A return that writes it is sent back while a question of the work marked `tree` has the owner's answer to its
-    /// latest version and the work's change against main changes nothing in the project's design tree, as its file
-    /// says (`answers_in_the_tree`).
-    pub answers_in_the_tree: bool,
     /// Its lines name entries of the project's design tree, one to a line, as its file says (`names_tree_entries`): a
     /// return that writes it is held to lines that each name an entry the tree on the work's branch holds, and a round
     /// that lacks its latest version is given each entry named whole in its place, as the tree's latest version has
@@ -553,6 +560,20 @@ pub enum FaultKind {
     NoReader { block: String },
     /// The block names a source outside the work that the engine does not have.
     UnknownSource { block: String, source: String },
+    /// The block's source is one whose texts the engine fills (`Has::texts`), and the block's `writes` do not give
+    /// these: each would be written empty.
+    MissingText {
+        block: String,
+        source: String,
+        keys: Vec<String>,
+    },
+    /// The block's source is one whose values the engine writes (`Has::values`), and the block is no choice, or its
+    /// values lack these: the engine would write a value the block does not offer.
+    MissingValue {
+        block: String,
+        source: String,
+        values: Vec<String>,
+    },
     /// A condition or a named test reads a block that is not a choice.
     NotAChoice { block: String },
     /// A condition or a named test waits for a value the choice does not offer.
@@ -639,6 +660,8 @@ pub fn compile(source: &Source, has: &Has) -> Result<Compiled, Vec<Fault>> {
 
     def.check_order(&mut faults);
     let mut limit = |field: &str, value: i64| {
+        // default: an out-of-range limit is read as 0 only after its fault is pushed, and a flow with a fault compiles
+        // to no flow.
         count(value).unwrap_or_else(|what| {
             faults.push(fault(FLOW_FILE, field, what));
             0
@@ -766,6 +789,8 @@ fn stage_and_number(id: &str) -> Option<(&str, u64)> {
     if !number.chars().all(|c| c.is_ascii_digit()) {
         return None;
     }
+    // default: `parse().ok()` gives none for a number too large for u64, and the callers then fault the id as no cell
+    // id.
     number.parse().ok().map(|n| (stage, n))
 }
 
@@ -891,6 +916,8 @@ impl Places {
     /// The file a line, block or named test of this name is written in, by the table that holds that kind of thing in
     /// the `flow.toml` of a flow written before it was laid out: its own, or `flow.toml`.
     fn file(&self, table: &'static str, name: &str) -> String {
+        // default: a name with no recorded file is placed in `flow.toml`, which only says where a fault is shown and is
+        // the right file for a flow not laid out.
         (self.files.get(&(table, name.to_string()))).map_or_else(|| FLOW_FILE.to_string(), String::clone)
     }
 
@@ -989,6 +1016,7 @@ fn parse(source: &Source) -> Result<Parsed, Vec<Fault>> {
                 tasks,
                 places,
                 rule_sets,
+                // default: a flow with no waits file has no waits, and an absent optional file is a legal empty value.
                 waits: files.waits.unwrap_or_default(),
                 faults,
                 card: whole.card,
@@ -1047,6 +1075,7 @@ const CELL: &str = "{cell}";
 fn shape<T: DeserializeOwned>(file: &str, text: &str, faults: &mut Vec<Fault>) -> Option<T> {
     toml::from_str(text)
         .map_err(|e| faults.push(unreadable(file.to_string(), &e)))
+        // default: the `.ok()` follows `map_err` that pushes the fault of the unreadable file, so the failure is said.
         .ok()
 }
 
@@ -1117,7 +1146,9 @@ impl From<LaidOutFlowFile> for FlowFile {
 
 /// The name of the thing a file laid out one thing to a file defines: its file's name without `.toml`.
 fn stem(path: &str) -> &str {
+    // default: a path with no slash is its own file name.
     let name = path.rsplit_once('/').map_or(path, |(_, name)| name);
+    // default: a name with no `.toml` suffix is its own stem.
     name.strip_suffix(".toml").unwrap_or(name)
 }
 
@@ -1270,8 +1301,7 @@ impl LaidOut {
 
     /// Makes each datum each cell has its own of that a cell of the order names among what it watches, reads or writes,
     /// or as a key of its condition or its preconditions, and that the flow does not define otherwise: a name a file of
-    /// `../data/of_a_cell/` makes of the id of a cell of the order, in small letters (decision
-    /// a-datum-of-a-cell-s-own-is-made-where-a-cell-names-it).
+    /// `../data/of_a_cell/` makes of the id of a cell of the order, in small letters.
     /// Each is declared in the file that makes it.
     fn own(&self, cells: &BTreeMap<String, CellFile>, flow: &mut FlowFile, places: &mut Places) -> Own {
         let mut own = Own::default();
@@ -1463,6 +1493,8 @@ impl<'a> Definition<'a> {
             (names.iter())
                 .map(|written| {
                     let blocks = match written.contains(EACH) {
+                        // default: an `{each}` name that no data file makes has no blocks, and `check_every_agent`
+                        // faults it as `NoSuchData`.
                         true => (parsed.own.made.get(&written.replace(EACH, CELL)).cloned()).unwrap_or_default(),
                         false => vec![written.clone()],
                     };
@@ -1635,6 +1667,42 @@ impl<'a> Definition<'a> {
                 };
                 // Laid out one thing to a file, who writes a block from outside the cells is said by `from`.
                 faults.push(at(if self.places.laid_out { "from" } else { "outside" }, what));
+            }
+            // The values the engine writes into a block of the source: a choice that offers each.
+            if let Some(source) = &block.outside {
+                // default: a block with no `values` offers none, which is a legal block.
+                let offered = block.values.as_deref().unwrap_or_default();
+                let values: Vec<String> = (has.values.get(source).into_iter().flatten())
+                    .filter(|value| !offered.contains(value))
+                    .cloned()
+                    .collect();
+                if !values.is_empty() {
+                    let what = FaultKind::MissingValue {
+                        block: name.clone(),
+                        source: source.clone(),
+                        values,
+                    };
+                    faults.push(at("values", what));
+                }
+            }
+            // The texts the engine fills for a block of the source: every one the block gives, where a cell writes it
+            // for those the engine fills only then.
+            if let Some(source) = &block.outside {
+                let written = !self.uses[name.as_str()].writers.is_empty();
+                let always = has.texts.get(source).into_iter().flatten();
+                let with_cells = (has.cell_texts.get(source).filter(|_| written)).into_iter().flatten();
+                let keys: Vec<String> = (always.chain(with_cells))
+                    .filter(|key| block.writes.get(key).is_none())
+                    .cloned()
+                    .collect();
+                if !keys.is_empty() {
+                    let what = FaultKind::MissingText {
+                        block: name.clone(),
+                        source: source.clone(),
+                        keys,
+                    };
+                    faults.push(at("writes", what));
+                }
             }
             if !self.written(name) {
                 let what = FaultKind::NoWriter { block: name.clone() };
@@ -1947,12 +2015,16 @@ impl<'a> Definition<'a> {
             },
             system: (file.line.as_ref())
                 .and_then(|line| self.flow.lines.get(line))
+                // default: a missing line of an agent cell is faulted, so the empty system only stands for an engine
+                // cell.
                 .map_or_else(Vec::new, |line| line.system.clone()),
             returns: limits.returns,
             calls: limits.calls,
             effort: file.effort,
             levels_above: (file.line.as_ref())
                 .and_then(|line| self.flow.lines.get(line))
+                // default: a missing line of an agent cell is faulted, so zero levels above only stands for an engine
+                // cell.
                 .map_or(0, |line| line.levels_above),
             takes_main: file.kind == Kind::Agent && file.takes_main,
             takes_turn: file.takes_turn,
@@ -2086,6 +2158,7 @@ impl<'a> Definition<'a> {
             let test = (self.flow.tests.values())
                 .find(|t| t.kind == TestKind::NoneStanding && t.reads.contains(block) && t.is.is_some());
             if let (true, Some(test)) = (choice, test) {
+                // default: the test is found only where `is` is set, so the empty default of `is` cannot be reached.
                 out.push((i, block, test.is.clone().unwrap_or_default()));
             }
         }
@@ -2153,6 +2226,8 @@ impl<'a> Definition<'a> {
             };
             let what = FaultKind::NeverNew {
                 watched: watched.name.clone(),
+                // default: an unknown block or writer answers false so that no fault is raised for it, and unknown
+                // names are faulted by `check_watches`; the empty block label only fills the fault's text.
                 block: watched.blocks.first().map(BlockId::to_string).unwrap_or_default(),
                 needs: written(file),
                 writers: writers.iter().map(|&(w, f)| (w.to_string(), written(f))).collect(),
@@ -2251,6 +2326,8 @@ impl<'a> Definition<'a> {
         let mut give = |block: BlockId, kind: Option<InputKind>, list: Listed| {
             if !given.iter().any(|g| g.block == block) {
                 // A block given with no kind is a fault of the definition, which then compiles to nothing.
+                // default: a block given with no kind is read as `Latest` only where the definition is already faulted
+                // (`NoKind`), so it compiles to nothing.
                 let kind = kind.unwrap_or(InputKind::Latest);
                 given.push(Given { block, kind, list });
             }
@@ -2285,7 +2362,7 @@ impl<'a> Definition<'a> {
 
     /// The faults of what a cell names that it watches and reads: an agent cell that nothing runs; a datum or group
     /// named twice, or both watched and read; one the flow does not have; a block taken by two names, by itself and
-    /// through a group or through two groups (decision a-cell-names-a-block-once); one an engine cell reads; a block an
+    /// through a group or through two groups; one an engine cell reads; a block an
     /// agent cell is given whose kind it does not say; a kind of a block it is not given, or other than its latest, of
     /// a block whose lines name entries of the design tree; what it does for a datum it does not watch; a kind or what
     /// it does, of an engine cell.
@@ -2667,7 +2744,6 @@ impl<'a> Definition<'a> {
                     with_nothing_but: (declared.with_nothing_but.iter())
                         .map(|(value, blocks)| (value.clone(), blocks.iter().map(|b| BlockId(b.clone())).collect()))
                         .collect(),
-                    answers_in_the_tree: declared.answers_in_the_tree,
                     names_tree_entries: declared.names_tree_entries,
                     holds_test_results: declared.holds_test_results,
                     writers: Writers {

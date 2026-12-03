@@ -7,6 +7,10 @@
 //! session the engine names: begun under the id the engine works out for it (`--session-id`) and gone on in under it
 //! (`--resume`).
 
+#[cfg(test)]
+#[macro_use]
+extern crate test_support;
+
 use std::path::Path;
 
 use program::{Begin, CheckStart, Done, Ending, Failure, Fields, Naming, PriceShape, Reader, RoundStart, Shown, Start};
@@ -42,6 +46,7 @@ pub struct Claude;
 /// latest model (`opus`) or a model's full name (`claude-opus-5-5`, `claude-3-5-sonnet-20241022`), each with `[1m]`
 /// after it or not; a family it does not know, or a name in no such form, it does not take.
 pub fn knows_model(model: &str) -> bool {
+    // default: a name without the `[1m]` suffix is the usual case and is checked as it stands.
     let name = model.strip_suffix(WINDOW).unwrap_or(model);
     if FAMILIES.contains(&name) {
         return true;
@@ -61,9 +66,12 @@ pub fn knows_model(model: &str) -> bool {
 /// `ANTHROPIC_BASE_URL`, or else Anthropic's API.
 pub fn host(base: Option<&str>) -> String {
     let named = base.and_then(|url| {
+        // default: an address with no `://` is taken as the host part as it is written.
         let rest = url.split_once("://").map_or(url, |(_, r)| r);
         rest.split('/').next().filter(|h| !h.is_empty()).map(str::to_string)
     });
+    // default: with no `ANTHROPIC_BASE_URL` (or an address with no host) the look at the network goes to Anthropic's
+    // own API, the program's default that the doc of `Program::service` names.
     let host = named.unwrap_or_else(|| "api.anthropic.com".to_string());
     if host.contains(':') {
         host
@@ -89,6 +97,8 @@ impl program::Program for Claude {
         Start {
             args: start::arguments(round),
             stdin: start::stdin(round.message),
+            files: Vec::new(),
+            messages: 1,
         }
     }
 
@@ -100,6 +110,9 @@ impl program::Program for Claude {
         Start {
             args: start::forked(start::arguments(&resumed), begins),
             stdin: start::fork_stdin(first, question),
+            files: Vec::new(),
+            // Its first message and its question, each a message of the stream it is given.
+            messages: 2,
         }
     }
 
@@ -107,6 +120,8 @@ impl program::Program for Claude {
         Start {
             args: start::refusing(start::arguments(round)),
             stdin: start::stdin(round.message),
+            files: Vec::new(),
+            messages: 1,
         }
     }
 
@@ -118,7 +133,7 @@ impl program::Program for Claude {
         Box::new(read::Read::default())
     }
 
-    fn last_message(&self, stream: &[u8]) -> Option<String> {
+    fn last_message(&self, stream: &[u8]) -> Result<Option<String>, String> {
         read::last_message(stream)
     }
 
@@ -182,12 +197,15 @@ impl program::Program for Claude {
         account::settings_file_faults(directory)
     }
 
-    fn making_token(&self, command: &str) -> String {
-        format!("{command} {}", account::MAKE_TOKEN)
+    fn adding(&self, command: &str) -> String {
+        format!(
+            "Run `{command} {}` while the browser is signed in to that account, and paste the token it prints.",
+            account::MAKE_TOKEN
+        )
     }
 
-    fn token_life_ms(&self) -> u64 {
-        account::LIFE_MS
+    fn token_life_ms(&self) -> Option<u64> {
+        Some(account::LIFE_MS)
     }
 
     fn service(&self, env: &dyn Fn(&str) -> Option<String>) -> String {
@@ -199,6 +217,7 @@ impl program::Program for Claude {
     }
 
     fn model_of<'a>(&self, name: &'a str) -> &'a str {
+        // default: `split` always gives a first piece, so the `unwrap_or` is never taken.
         name.split('[').next().unwrap_or(name)
     }
 
@@ -214,9 +233,13 @@ impl program::Program for Claude {
         PriceShape {
             written_short: 1.25,
             written_long: 2.0,
-            output: 5.0,
+            output: Some(5.0),
             read_most: 0.1,
         }
+    }
+
+    fn reports_cost(&self) -> bool {
+        true
     }
 }
 

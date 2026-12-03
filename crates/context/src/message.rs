@@ -333,6 +333,8 @@ pub fn given(flow: &Compiled, words: &Agents, cell: &CellSpec) -> Vec<Given> {
     let mut given = cell.given.clone();
     if cell.kind == Kind::Agent {
         let place = flow.flow.place(&cell.id);
+        // default: a cell with no place has no outputs, and the `order` of the context part is checked when the files
+        // are read (`agents::read`).
         for block in place.map_or(&[][..], |p| &flow.flow.cells()[p].outputs[..]) {
             if !given.iter().any(|g| &g.block == block) {
                 given.push(Given {
@@ -344,6 +346,8 @@ pub fn given(flow: &Compiled, words: &Agents, cell: &CellSpec) -> Vec<Given> {
         }
     }
     let context = words.message.parts.iter().find(|p| p.part == Part::Context);
+    // default: a message with no context part has no order, and the order of that part is checked when the files are
+    // read.
     let order = context.and_then(|p| p.order.as_deref()).unwrap_or_default();
     given.sort_by_key(|g| order.iter().position(|l| *l == g.list));
     given
@@ -424,6 +428,8 @@ pub fn defined(flow: &Compiled, words: &Agents, cell: &CellSpec) -> Vec<Defined>
                     .collect();
                 out.push(Defined {
                     items,
+                    // default: `text` gives none only where a run has nothing to send of the part, which the doc says,
+                    // and the page shows that part empty.
                     after: part.after.as_deref().map_or_else(Vec::new, with_slots),
                     ..made(build.own(part))
                 });
@@ -440,12 +446,18 @@ pub fn defined(flow: &Compiled, words: &Agents, cell: &CellSpec) -> Vec<Defined>
                     ..build
                 };
                 out.push(Defined {
+                    // default: `text` gives none only where a run has nothing to send of the part, which the doc says,
+                    // and the page shows that part empty.
                     whole: again_whole.text(part).unwrap_or_default(),
+                    // default: `text` gives none only where a run has nothing to send of the part, which the doc says,
+                    // and the page shows that part empty.
                     ..made(build.text(part).unwrap_or_default())
                 });
             }
             // Every rule the cell's returns are held to; nothing for a cell held to none.
             Part::HandsIn => out.extend(build.text(part).map(made)),
+            // default: `text` gives none only where a run has nothing to send of the part, which the doc says, and the
+            // page shows that part empty.
             _ => out.push(made(build.text(part).unwrap_or_default())),
         }
     }
@@ -487,6 +499,8 @@ pub fn message(
             Part::Context => {
                 for given in &self::given(flow, words, cell) {
                     let name = given.block.as_str();
+                    // default: a datum the situation has no entry for is taken as lacked, which sends it whole, the
+                    // safe side.
                     let stands = situation.data.get(name).copied().unwrap_or(Stands::Lacks);
                     if let Some((form, pieces)) = build.datum_as(&given.block, given.kind, stands) {
                         out.push(Sent {
@@ -509,6 +523,7 @@ pub fn message(
                 for watched in new {
                     pieces.extend(build.watched(part, watched));
                 }
+                // default: a part with no `after` words says nothing after.
                 pieces.extend(part.after.as_deref().map_or_else(Vec::new, with_slots));
                 out.push(sent(part, Form::Text, join(pieces)));
             }
@@ -595,19 +610,24 @@ impl Build<'_> {
             Values::Slots(settings) => settings,
             Values::Run(run) => &run.named,
         };
+        // default: a setting with no value leaves the text as it is, and `system::check` says it and the engine refuses
+        // to start.
         settings.named_in(text).unwrap_or_else(|_| text.to_string())
     }
 
     /// The part's own text, with the places the flow fills filled: the cell's title and task.
     fn own(&self, part: &MessagePart) -> Vec<Piece> {
+        // default: a cell with no task, an engine cell, has an empty task.
         let task = self.named(self.cell.task.as_deref().unwrap_or_default().trim_end());
         let known = [("title", self.cell.title.as_str()), ("task", task.as_str())];
+        // default: a part with no `text` in the file has no words of its own.
         part.text.as_deref().map_or_else(Vec::new, |text| fill(text, &known))
     }
 
     /// What stands in the part's place where the session holds it, with the places the flow fills filled.
     fn held(&self, part: &MessagePart) -> Vec<Piece> {
         let known = [("title", self.cell.title.as_str())];
+        // default: a part with no `held` words has nothing sent in its place, which the file format allows.
         part.held.as_deref().map_or_else(Vec::new, |held| fill(held, &known))
     }
 
@@ -620,6 +640,7 @@ impl Build<'_> {
             Part::Taken => match run {
                 None => own,
                 Some(run) => {
+                    // default: a `taken` part with no `each` words is refused when the files beside the flows are read.
                     let each = part.each.as_deref().unwrap_or_default();
                     let items: Vec<String> = (run.taken.iter())
                         .map(|(block, number)| {
@@ -627,6 +648,7 @@ impl Build<'_> {
                             text::as_written(&fill(each, &[("block", block.as_str()), ("number", &number)]))
                         })
                         .collect();
+                    // default: a part with no `between` words puts nothing between the items.
                     let taken = items.join(part.between.as_deref().unwrap_or_default());
                     filled(own, &[("taken", &taken)])
                 }
@@ -670,6 +692,7 @@ impl Build<'_> {
             _ => return Vec::new(),
         };
         text.as_deref()
+            // default: a `main` part with no words for the key says nothing for it, as the doc says.
             .map_or_else(Vec::new, |text| with_slots(text.trim_end()))
     }
 
@@ -677,6 +700,7 @@ impl Build<'_> {
     /// `between` between two of them.
     fn main(&self, main: &Main) -> Vec<Piece> {
         let part = self.words.message.parts.iter().find(|p| p.part == Part::Main);
+        // default: no `between` words means no separator between the files.
         let between = part.and_then(|p| p.between.as_deref()).unwrap_or_default();
         let places: Vec<(&str, String)> = match main {
             Main::TookIn {
@@ -714,11 +738,13 @@ impl Build<'_> {
     fn outputs(&self) -> Vec<Piece> {
         let told = &self.words.returns.outputs;
         let place = self.flow.flow.place(&self.cell.id);
+        // default: a cell with no place has no outputs, as `given` says.
         let outputs = place.map_or(&[][..], |p| &self.flow.flow.cells()[p].outputs[..]);
         let lines: Vec<String> = (outputs.iter())
             .map(|block| {
                 let declared = self.flow.blocks.get(block);
                 let values = declared.and_then(|b| b.values.as_ref());
+                // default: a block with no values has no choice to tell.
                 let choice = values.map_or_else(String::new, |values| {
                     let ticked: Vec<String> = values.iter().map(|v| format!("`{v}`")).collect();
                     told.choice.replace("{values}", &ticked.join(", "))
@@ -733,6 +759,7 @@ impl Build<'_> {
                 } else {
                     ""
                 };
+                // default: a block with no `what` has no description to tell.
                 let what = declared.and_then(|d| d.what.as_deref()).unwrap_or_default();
                 let places = [
                     ("block", block.as_str()),
@@ -870,6 +897,8 @@ impl Build<'_> {
                         .result
                         .as_deref()
                         .map(str::trim_end)
+                        // default: a call with no result is told with the `none` words of `results.toml` ("It has no
+                        // result."), so it is said.
                         .unwrap_or(&words.none)
                         .to_string();
                     let places: Vec<(&str, &str)> = (places.iter().map(|(n, v)| (*n, v.as_str())))
@@ -949,6 +978,7 @@ impl Build<'_> {
         // What the return dealt with is named as the cell watches it: the datum, or a group it is of.
         let watched = |block: &BlockId| {
             let named = (self.cell.watches.iter()).find(|w| w.name == block.as_str() || w.blocks.contains(block));
+            // default: a block that no watch names is told by its own name.
             named.map_or_else(|| block.to_string(), |w| w.name.clone())
         };
         let block = |block: &BlockId| ("block", block.to_string());
@@ -978,15 +1008,20 @@ impl Build<'_> {
             Unmet::WrittenOver { block: b, version } => {
                 let numbers = self.run().map(|run| &run.numbers);
                 let number = numbers.and_then(|n| n.get(&(b.clone(), *version)));
+                // default: the empty number is the page's open form, and a version's number is always set in a run for
+                // a version written over.
                 vec![block(b), ("version", number.map_or_else(String::new, u64::to_string))]
             }
             Unmet::ChoiceChanged { block: b } => vec![block(b)],
+            Unmet::UnchangedDialogue { block: b } => vec![block(b)],
+            Unmet::UnchangedFirst { block: b } => vec![block(b)],
             Unmet::AsksAndWorks => vec![],
             Unmet::NotWatched { name } => vec![("name", name.clone())],
             Unmet::NotATool { name } => vec![("name", name.clone())],
             Unmet::UnchangedNotWritten { block: b } => vec![block(b)],
             Unmet::QuestionTaken { name } => vec![("name", name.clone())],
             Unmet::NoSuchQuestion { name } => vec![("name", name.clone())],
+            Unmet::QuestionAnswered { name } => vec![("name", name.clone())],
             Unmet::QuestionTwice { name } => vec![("name", name.clone())],
             Unmet::NotAnOption { name } => vec![("name", name.clone())],
             Unmet::NotAnswerable { name } => vec![("name", name.clone())],
@@ -1025,7 +1060,9 @@ impl Build<'_> {
     /// `data-and-context`, 10 and 11), and what the cell does where it says. The page is shown the versions as one
     /// place left open, which a run fills with the words of either.
     fn watched(&self, part: &MessagePart, watched: &flow::Watched) -> Vec<Piece> {
+        // default: a `new` part with no `each` words is refused when the files beside the flows are read.
         let each = with_slots(part.each.as_deref().unwrap_or_default());
+        // default: words a part does not give are empty, and the part tells nothing of them.
         let words = |text: &Option<String>| text.as_deref().unwrap_or_default().to_string();
         let versions = match self.run() {
             None => vec![Piece::Slot {
@@ -1077,6 +1114,7 @@ impl Build<'_> {
             (_, None) => form(&words.text),
         };
         let whole_of = |text: Option<&str>| {
+            // default: a block with no values has no choice words, and a kind's `whole` or `unread` words are optional.
             text.map_or_else(Vec::new, |whole| match datum {
                 Some(datum) => self.filled_by(form(whole), block, datum, &datum.latest),
                 None => form(whole),
@@ -1179,8 +1217,10 @@ impl Build<'_> {
             }
             Standing::Shortened { stored, added } => (&bound.cut_unread, Some((*stored, added.as_slice()))),
         };
+        // default: a datum with no diff fills the place empty, which is what it is for such a version.
         let diff = apart(datum.diff.as_deref().unwrap_or_default(), &bound.cut_change, None);
         let content = apart(&version.content, cut, held);
+        // default: a datum with no last version fills the place empty, which is what it is for such a version.
         let last = datum.last.map(|l| l.to_string()).unwrap_or_default();
         let given = &self.words.given;
         let by = match &version.by {
@@ -1193,6 +1233,7 @@ impl Build<'_> {
             ("number", number.as_str()),
             ("last_number", last.as_str()),
             ("first_number", number.as_str()),
+            // default: a version with no value fills the place empty, which is what it is for such a version.
             ("value", version.value.as_deref().unwrap_or_default()),
             ("diff", diff.as_str()),
             ("content", content.as_str()),
@@ -1207,6 +1248,7 @@ impl Build<'_> {
         let each = pieces
             .iter()
             .position(|p| matches!(p, Piece::Slot { name } if name == "each_version"));
+        // default: a text with no `{each_version}` place is given as it is.
         let mut one = each.map_or_else(|| pieces.to_vec(), |at| pieces[..at].to_vec());
         let mut between = String::new();
         if let Some(Piece::Text { text }) = one.last_mut() {
@@ -1215,6 +1257,7 @@ impl Build<'_> {
             text.truncate(kept);
         }
         let datum = Datum::default();
+        // default: a datum with no later version has an empty list of them, and one version only is given as it is.
         let (Some(first), later) = (versions.first(), versions.get(1..).unwrap_or_default()) else {
             return pieces.to_vec();
         };

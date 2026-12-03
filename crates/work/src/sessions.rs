@@ -56,8 +56,8 @@ pub struct SaidSession {
 }
 
 /// A program the engine ran for the work ended by itself and left processes running in its process group, which its
-/// carrier stopped before it gave the program's end (decision `what-a-program-leaves-is-stopped`): which program, and
-/// how many it stopped. No one read what they would have printed, and what they took is counted nowhere else.
+/// carrier stopped before it gave the program's end: which program, and how many it stopped. No one read what they
+/// would have printed, and what they took is counted nowhere else.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LeftBehind {
     /// The place of the entry in the order of what happened to the work.
@@ -122,14 +122,12 @@ pub enum Why {
     Model { was: String },
     /// What a new session of the line would begin with now, its system prompt or its form of return, is not what its
     /// session began with, or cannot be made: a flow installed since, main taken in or the work's own commits changed
-    /// what it is made of, and a session keeps what it began with (decision
-    /// `a-changed-system-prompt-or-form-begins-a-new-session`). It holds the tokens of context of the session left,
+    /// what it is made of, and a session keeps what it began with. It holds the tokens of context of the session left,
     /// as its latest round or ping that told one ended; none where none told one.
     Changed { context: Option<u64> },
     /// The line's rounds run under another account than its session's. No session is begun for another account any
-    /// longer, a line going on in its session under the account in use (decision
-    /// `a-line-goes-on-in-its-session-under-another-account`): the records kept before hold sessions begun for it,
-    /// which are read and shown as they were.
+    /// longer, a line going on in its session under the account in use: the records kept before hold sessions begun for
+    /// it, which are read and shown as they were.
     Account { was: Option<String> },
     /// The owner asked for one. No session is begun at the owner's asking any longer, the act having been taken off
     /// the work's page: the records kept before hold sessions begun so, which are read and shown as they were.
@@ -170,6 +168,7 @@ pub fn began_at(work: &Work, run: RunId, number: usize) -> Option<Seq> {
 /// recorded after it, such as a new session the line begins as the carrier takes main in, before the round's first try.
 /// Where the records hold no such round, it is the next place.
 pub fn start(work: &Work, run: RunId, number: usize) -> Seq {
+    // default: documented as the next place where the records hold no such round, which a round not yet begun needs.
     began_at(work, run, number).unwrap_or_else(|| work.tick())
 }
 
@@ -179,6 +178,7 @@ pub fn start(work: &Work, run: RunId, number: usize) -> Seq {
 pub fn first_try_at(work: &Work, run: RunId, number: usize) -> Seq {
     (work.ran.iter())
         .find(|t| t.run == run && t.round == number)
+        // default: documented as the round's start where it has no try recorded.
         .map_or_else(|| start(work, run, number), |t| t.at)
 }
 
@@ -191,6 +191,7 @@ pub fn of_line<'a>(work: &'a Work, line: &'a str) -> impl Iterator<Item = &'a Se
 /// sessions with an id of their own were recorded before it.
 pub fn number_at(work: &Work, line: &str, at: Seq) -> u32 {
     let own = of_line(work, line).filter(|s| s.why.own_id() && s.at < at).count();
+    // default: the u32 clamp only meets a count of sessions beyond four billion, which cannot happen.
     u32::try_from(own).unwrap_or(u32::MAX)
 }
 
@@ -224,6 +225,7 @@ pub fn of_round(work: &Work, line: &str, on_line: impl Fn(RunId) -> bool, run: R
         *n += 1;
         began.insert((round.run, *n), round.at);
     }
+    // default: counters start at zero, and a round not yet begun is placed at the next place as `start` documents.
     let began_at = |r: RunId, n: usize| began.get(&(r, n)).copied().unwrap_or_else(|| work.tick());
     let at = began_at(run, number);
     let session = number_at(work, line, at);
@@ -274,10 +276,11 @@ mod tests {
             work.records.returned.push(Returned {
                 at: Seq(at + 1),
                 run: RunId(1),
+                calls_line: None,
             });
             let spent = Spent {
                 uncached_tokens: *tokens,
-                ..Spent::default()
+                ..Spent::NOTHING
             };
             work.spent.insert((RunId(1), n), spent);
         }
@@ -377,11 +380,15 @@ mod tests {
             w.records.rounds.push(Round { at: Seq(at), run });
         }
         for (at, run) in [(3, one), (7, one), (13, two)] {
-            w.records.returned.push(Returned { at: Seq(at), run });
+            w.records.returned.push(Returned {
+                at: Seq(at),
+                run,
+                calls_line: None,
+            });
         }
         let tokens = Spent {
             uncached_tokens: 10,
-            ..Spent::default()
+            ..Spent::NOTHING
         };
         for key in [(one, 1), (one, 2), (two, 1)] {
             w.spent.insert(key, tokens);

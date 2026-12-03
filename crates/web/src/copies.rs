@@ -41,6 +41,7 @@ pub fn router(handle: Handle, copies: Option<Copies>) -> Router {
 }
 
 async fn report(State(inner): State<Inner>) -> Response {
+    // default: a stopped engine is answered 503 and not taken as an engine with no copies.
     let Ok(now) = inner.handle.now().await else {
         return fail(StatusCode::SERVICE_UNAVAILABLE, "The engine has stopped.".to_string());
     };

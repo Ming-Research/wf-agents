@@ -7,6 +7,7 @@ use store::WorkNumber;
 use super::*;
 
 mod local_host;
+pub(crate) mod starts;
 
 /// Why a merge was refused, where it was refused for another cause than a moved main.
 fn failed(refused: NotMerged) -> String {
@@ -49,6 +50,46 @@ pub(crate) fn commit(dir: &Path, file: &str, text: &str) -> String {
     run(dir, &["rev-parse", "HEAD"])
 }
 
+/// Waits until the file is there, as a command a test runs says it has begun by making it, looking every millisecond;
+/// for ten seconds at most.
+pub(crate) async fn appears(file: &Path) {
+    let began = std::time::Instant::now();
+    while !file.exists() {
+        assert!(
+            began.elapsed() < std::time::Duration::from_secs(10),
+            "{} did not appear",
+            file.display()
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+    }
+}
+
+/// Holds the lock until something waits for it, and then lets it go to what waits. Before each look `still` checks
+/// that nothing the lock holds back has gone on, and fails the test where something has. The lock is fair: a release
+/// hands it at once to what waits, so that taking it again just after fails where something waits and passes where
+/// nothing does. For ten seconds of real time at most.
+pub(crate) async fn held_until_waited_for<'a>(
+    lock: &'a tokio::sync::Mutex<()>,
+    guard: tokio::sync::MutexGuard<'a, ()>,
+    mut still: impl FnMut(),
+) {
+    let began = std::time::Instant::now();
+    let mut guard = guard;
+    loop {
+        still();
+        drop(guard);
+        match lock.try_lock() {
+            Err(_) => return,
+            Ok(again) => guard = again,
+        }
+        assert!(
+            began.elapsed() < std::time::Duration::from_secs(10),
+            "nothing waited for the lock"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+}
+
 /// The installation's tag the tests' places are named with.
 pub(crate) const TAG: &str = "0a1b2c3d";
 
@@ -58,18 +99,47 @@ impl Repo {
         place(&self.data, TAG, work)
     }
 
-    /// A new repository, whose check is this command.
+    /// A new repository, whose check is this command: a copy of the one [`make`] makes, made once.
     pub(crate) fn new(check: &str) -> Repo {
+        Repo::made_once(check, "repository", "", |_| ())
+    }
+
+    /// A repository and its data directory, whose check is this command, copied from the one made once for its
+    /// content: the repository [`make`] makes, and what `more` then makes in the directory that holds `repo` and
+    /// `data`, as `source`, the text of the file that calls, says it.
+    ///
+    /// The one made once is in the directory of the test program's build, where the next test's process finds it:
+    /// making one takes four runs of git and more, a copy one. Its name is a hash of `kind`, `source` and the source of
+    /// this file, which holds [`make`], so that a change of either makes another one. It is made whole under another
+    /// name and then named at once, so that a test, in this process or another, finds it whole or not at all, and
+    /// never one made by other code. The copy's index is brought up to date with its files, which are new files to
+    /// the system, as git would find them anyway.
+    pub(crate) fn made_once(check: &str, kind: &str, source: &str, more: impl FnOnce(&Path)) -> Repo {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        (kind, source, include_str!("tests.rs")).hash(&mut hasher);
+        let program = std::env::current_exe().expect("the test program's path");
+        let build = (program.parent().and_then(Path::parent)).expect("the directory of the test program's build");
+        let made = build
+            .join("carry-tests")
+            .join(format!("{kind}-{:016x}", hasher.finish()));
+        if !made.is_dir() {
+            let tests = made.parent().expect("the directory of the tests' repositories");
+            std::fs::create_dir_all(tests).expect("the directory of the tests' repositories is made");
+            let making = tempfile::tempdir_in(tests).expect("a directory to make it in");
+            let whole = making.path().join("made");
+            make(&whole.join("repo"));
+            std::fs::create_dir_all(whole.join("data")).expect("the data directory is made");
+            more(&whole);
+            if let Err(e) = std::fs::rename(&whole, &made) {
+                // A test in another process made it first, under the same name, from the same content.
+                assert!(made.is_dir(), "{} cannot be named: {e}", made.display());
+            }
+        }
         let dir = tempfile::tempdir().expect("a directory");
-        let repo = dir.path().join("repo");
-        let data = dir.path().join("data");
-        std::fs::create_dir_all(&repo).unwrap();
-        std::fs::create_dir_all(&data).unwrap();
-        run(&repo, &["init", "-q", "-b", "main"]);
-        run(&repo, &["config", "user.name", "Tester"]);
-        run(&repo, &["config", "user.email", "tester@example.com"]);
-        run(&repo, &["config", "commit.gpgsign", "false"]);
-        commit(&repo, "greeting.txt", "Hello.\n");
+        copied(&made, dir.path());
+        let (repo, data) = (dir.path().join("repo"), dir.path().join("data"));
+        run(&repo, &["update-index", "-q", "--refresh"]);
         Repo {
             _dir: dir,
             project: Project {
@@ -82,6 +152,53 @@ impl Repo {
             },
             check: check.to_string(),
             data,
+        }
+    }
+}
+
+/// Makes the repository [`Repo::made_once`] copies at `repo`: on its main branch, with a greeting committed. Its
+/// configuration names the identity of the tests' commits, signs nothing, and runs no maintenance of git's own after a
+/// commit, a fetch or a push, which no test reads and which would start one more program each time.
+fn make(repo: &Path) {
+    std::fs::create_dir_all(repo).unwrap();
+    run(repo, &["init", "-q", "-b", "main"]);
+    no_maintenance(&repo.join(".git"));
+    // The identity of the tests' commits, and no signing, written as `git config` writes the three keys: one write in
+    // place of a program for each key.
+    let mut config = (std::fs::OpenOptions::new().append(true))
+        .open(repo.join(".git/config"))
+        .expect("the repository's config opens");
+    std::io::Write::write_all(
+        &mut config,
+        b"[user]\n\tname = Tester\n\temail = tester@example.com\n[commit]\n\tgpgsign = false\n",
+    )
+    .expect("the repository's config is written");
+    commit(repo, "greeting.txt", "Hello.\n");
+}
+
+/// Turns off git's maintenance after a commit, a fetch or a push in the repository whose git directory this is, as
+/// `git config maintenance.auto false` writes it.
+pub(crate) fn no_maintenance(git_dir: &Path) {
+    let mut config = (std::fs::OpenOptions::new().append(true))
+        .open(git_dir.join("config"))
+        .expect("the repository's config opens");
+    std::io::Write::write_all(&mut config, b"[maintenance]\n\tauto = false\n")
+        .expect("the repository's config is written");
+}
+
+/// Copies the directory and everything in it to `to`, which it makes; a repository made holds only files and
+/// directories.
+fn copied(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).expect("the directory is made");
+    for entry in std::fs::read_dir(from).expect("the directory is read") {
+        let entry = entry.expect("an entry of the directory");
+        let (from, to) = (entry.path(), to.join(entry.file_name()));
+        let kind = entry.file_type().expect("the entry's kind");
+        if kind.is_dir() {
+            copied(&from, &to);
+        } else {
+            assert!(kind.is_file(), "{} is neither a file nor a directory", from.display());
+            std::fs::copy(&from, &to).expect("the file is copied");
         }
     }
 }
@@ -218,21 +335,23 @@ fn a_works_branch_is_named_by_a_number_and_an_installations_tag_of_any_installat
     }
 }
 
-// Git is started by its path, so that the standard library starts it with `posix_spawn`, not `fork`, and is given of
-// the engine's environment only what is kept, with what the command is given beside. It builds a command and starts
-// nothing.
+// Every git command is made by `build`: started by its path, so that the standard library starts it with
+// `posix_spawn`, not `fork`, given the settings of `SAFE` before its own arguments, and given of the engine's
+// environment only what is kept, with what the command is given beside. It builds a command and starts nothing. That
+// the environment is cleared first is not seen here (`get_envs` does not tell of `env_clear`): the test `git_sites`
+// of the command crate holds that git is started nowhere else, and `build` has the one `env_clear`.
 #[test]
-fn git_is_started_by_its_path_given_only_what_is_kept_of_the_environment() {
+fn git_is_started_by_its_path_with_safe_given_only_what_is_kept_of_the_environment() {
     let with = With {
         settings: Vec::new(),
         env: vec![("GIT_SSH_COMMAND".to_string(), "ssh".to_string())],
     };
-    let git = command(Path::new("/"), &with, &["status"]);
-    let program = Path::new(git.as_std().get_program());
+    let git = build(Path::new("/"), &with, &["status"]);
+    let program = Path::new(git.get_program());
     assert!(program.is_absolute(), "{}", program.display());
     assert_eq!(program.file_name(), Some(std::ffi::OsStr::new("git")));
     assert_eq!(crate::programs::named(program.as_os_str()), "git");
-    let given: Vec<String> = (git.as_std().get_envs())
+    let given: Vec<String> = (git.get_envs())
         .filter(|(_, value)| value.is_some())
         .map(|(name, _)| name.to_string_lossy().into_owned())
         .collect();
@@ -243,6 +362,59 @@ fn git_is_started_by_its_path_given_only_what_is_kept_of_the_environment() {
         "{given:?}"
     );
     assert!(given.iter().any(|name| name == "PATH"), "{given:?}");
+    let args: Vec<String> = git.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+    assert_eq!(args.last().map(String::as_str), Some("status"));
+    assert_eq!(args[2..2 + SAFE.len()], SAFE, "SAFE follows `-C <dir>`: {args:?}");
+    // The engine's own git is given the engine's home, where the owner's git configuration is, and not the agents' empty
+    // one (decision agents-have-a-home-of-their-own).
+    let given_home = (git.get_envs())
+        .find(|(name, _)| *name == "HOME")
+        .and_then(|(_, value)| value)
+        .map(|value| value.to_string_lossy().into_owned());
+    let engine_home = (crate::programs::engine().iter())
+        .find(|(name, _)| name == "HOME")
+        .map(|(_, value)| value.clone());
+    assert_eq!(given_home, engine_home, "{given:?}");
+}
+
+// What the settings page does with the installation's file, in git as the engine runs it for the page: with only what is
+// kept of the environment and `SAFE`, a file is added and committed, then put back out of the index, and what is
+// committed is read. The identity of the commit is the repository's own.
+#[test]
+fn a_file_is_added_committed_and_put_back_through_the_git_the_engine_runs_for_the_page() {
+    let repo = Repo::new("true");
+    let dir = &repo.project.repo;
+    run(dir, &["config", "user.name", "Someone"]);
+    run(dir, &["config", "user.email", "someone@example.invalid"]);
+    std::fs::write(dir.join("install.toml"), "one\n").unwrap();
+    blocking_text(dir, &["add", "--", "install.toml"]).unwrap();
+    blocking_text(dir, &["commit", "-q", "-m", "The settings", "--", "install.toml"]).unwrap();
+    assert_eq!(run(dir, &["log", "-1", "--format=%s"]), "The settings");
+    assert_eq!(run(dir, &["status", "--porcelain", "--", "install.toml"]), "");
+    std::fs::write(dir.join("install.toml"), "two\n").unwrap();
+    blocking_text(dir, &["add", "--", "install.toml"]).unwrap();
+    assert_eq!(
+        run(dir, &["status", "--porcelain", "--", "install.toml"]),
+        "M  install.toml"
+    );
+    blocking_text(dir, &["reset", "-q", "--", "install.toml"]).unwrap();
+    assert_eq!(
+        run(dir, &["status", "--porcelain", "--", "install.toml"]),
+        " M install.toml"
+    );
+}
+
+// The reads the engine makes in a thread are given the settings of `SAFE`, which stand over what the repository's own
+// configuration says: a repository whose configuration names a file-system monitor is read as if it named none.
+#[test]
+fn a_git_read_in_a_thread_is_given_safe_over_the_repositorys_configuration() {
+    let repo = Repo::new("true");
+    run(&repo.project.repo, &["config", "core.fsmonitor", "true"]);
+    assert_eq!(run(&repo.project.repo, &["config", "--get", "core.fsmonitor"]), "true");
+    let read = blocking_text(&repo.project.repo, &["config", "--get", "core.fsmonitor"]).unwrap();
+    assert_eq!(read.trim(), "false");
+    let missing = blocking_text(&repo.project.repo, &["rev-parse", "--verify", "refs/heads/none"]);
+    assert!(missing.is_err_and(|why| why.starts_with("git rev-parse --verify refs/heads/none: ")));
 }
 
 // A command run in a worktree may leave directories that do not let their owner take a file out, at any depth: the
@@ -264,6 +436,34 @@ async fn a_worktree_with_directories_that_cannot_be_written_or_read_is_taken_awa
     assert!(!started.place.dir.exists());
     let worktrees = run(&repo.project.repo, &["worktree", "list", "--porcelain"]);
     assert_eq!(worktrees.lines().filter(|l| l.starts_with("worktree ")).count(), 1);
+}
+
+// A worktree the repository names whose directory cannot be looked at, as one that is gone can, may be the one at the
+// directory taken away: which it is is not known, and the take away says so, naming it, instead of going on as if it
+// were not.
+#[tokio::test]
+async fn a_worktree_the_repository_names_whose_directory_cannot_be_looked_at_refuses_the_take_away_naming_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let repo = Repo::new("true");
+    let started = start(&repo.project, &repo.place(WORK), "main", "main").await.unwrap();
+    let sealed = repo.data.join("sealed");
+    std::fs::create_dir_all(&sealed).unwrap();
+    let other = sealed.join("other");
+    run(
+        &repo.project.repo,
+        &["worktree", "add", "-b", "other", other.to_str().unwrap()],
+    );
+    std::fs::set_permissions(&sealed, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let enforced = std::fs::read_dir(&sealed).is_err();
+    let taken = take_away(&repo.project, &started.place.dir).await;
+    std::fs::set_permissions(&sealed, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(enforced, "the machine does not hold a directory to its mode");
+    let why = taken.expect_err("a worktree whose directory cannot be looked at is not passed over");
+    assert!(why.contains("other"), "{why}");
+    assert!(
+        started.place.dir.exists(),
+        "the worktree at the directory is left as it was"
+    );
 }
 
 #[tokio::test]
@@ -358,6 +558,36 @@ async fn the_start_runs_no_hook_of_the_repository() {
         .await
         .expect("the work starts");
     assert!(!marked.exists(), "the repository's hook was run");
+}
+
+/// Names a clean filter, run by this program, for every file of the repository, in its configuration and in the
+/// attributes of its own (`info/attributes`), and moves the time of the tracked file at `file` on: the next look at
+/// what is uncommitted reads that file again, through the filter.
+pub(crate) fn filtering(repo: &Path, program: &Path, file: &Path) {
+    run(repo, &["config", "filter.x.clean", &program.display().to_string()]);
+    std::fs::write(repo.join(".git/info/attributes"), "* filter=x\n").unwrap();
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+    (std::fs::File::options().write(true).open(file).unwrap())
+        .set_modified(later)
+        .unwrap();
+}
+
+// The merge into main first looks at what the owner's checkout holds uncommitted, which runs the clean filter the
+// configuration names on a tracked file whose time changed, whatever the settings every git command is given: the
+// configuration is refused before that look, and the filter does not run.
+#[tokio::test]
+async fn the_merge_refuses_a_filter_before_it_looks_at_the_owners_checkout() {
+    let repo = Repo::new("true");
+    let started = start(&repo.project, &repo.place(WORK), "main", "main").await.unwrap();
+    let head = commit(&started.place.dir, "farewell.txt", "Bye.\n");
+    let (program, marked) = (repo.data.join("clean"), repo.data.join("clean-ran"));
+    marking(&program, &marked);
+    filtering(&repo.project.repo, &program, &repo.project.repo.join("greeting.txt"));
+    let refused = merge(&repo.project, &repo.place(WORK), NAME, WHOSE, Some(&head))
+        .await
+        .expect_err("refused");
+    assert!(failed(refused).contains("filter.x.clean"));
+    assert!(!marked.exists(), "the clean filter was run");
 }
 
 #[tokio::test]
@@ -592,6 +822,38 @@ async fn the_files_in_conflict_are_listed_as_they_are_written() {
     assert_eq!(conflict.files, "笔记.txt");
 }
 
+// A commit that merges into main with no conflict gives the tree the merge makes, written into the repository without a
+// commit or a change of any branch; one that conflicts gives the conflict, and no tree.
+#[tokio::test]
+async fn a_merge_that_is_clean_gives_the_tree_it_makes_and_changes_nothing() {
+    let repo = Repo::new("true");
+    let dir = &repo.project.repo;
+    run(dir, &["checkout", "-q", "-b", "side"]);
+    let side = commit(dir, "farewell.txt", "Bye.\n");
+    run(dir, &["checkout", "-q", "main"]);
+    let main = commit(dir, "weather.txt", "Sunny.\n");
+    let Merged::Clean(tree) = merge_of(&repo.project, &main, &side).await.unwrap() else {
+        panic!("the two commits merge");
+    };
+    let files = run(dir, &["ls-tree", "-r", "--name-only", &tree]);
+    assert_eq!(
+        files.lines().collect::<Vec<_>>(),
+        ["farewell.txt", "greeting.txt", "weather.txt"]
+    );
+    assert_eq!(run(dir, &["rev-parse", "main"]), main);
+    assert_eq!(run(dir, &["rev-parse", "side"]), side);
+    assert_eq!(run(dir, &["status", "--porcelain"]), "");
+    assert_eq!(conflicts(&repo.project, &main, &side).await, Ok(None));
+    let theirs = commit(dir, "greeting.txt", "Good day.\n");
+    run(dir, &["checkout", "-q", "side"]);
+    let ours = commit(dir, "greeting.txt", "Hello, you.\n");
+    let merged = merge_of(&repo.project, &theirs, &ours).await.unwrap();
+    assert!(
+        matches!(&merged, Merged::Conflict(Conflict { files, .. }) if files == "greeting.txt"),
+        "{merged:?}"
+    );
+}
+
 // A call of `run_tests` on the local host runs on a checkout of its own beside the work's worktree: a call asked again
 // finds its own place, and the work's end takes away every one a stopped engine left, with the checkout of the check.
 #[tokio::test]
@@ -662,7 +924,8 @@ async fn the_checks_merge_of_main_ends_with_the_lines_and_is_known_as_the_engine
     assert_eq!(take_in(dir, &main, &repo.project, WHOSE).await.unwrap(), (other, false));
 }
 
-// The messages of the work's own commits are what the squash that merges it gathers: its merges of main are left out.
+// The messages of the work's own commits are what the squash that merges it reads the co-authors from: its merges of main
+// are left out.
 #[tokio::test]
 async fn the_works_messages_are_those_of_its_own_commits_oldest_first_without_the_merges() {
     let repo = Repo::new("true");
@@ -711,7 +974,10 @@ async fn an_untracked_link_at_a_path_main_adds_is_set_aside_as_a_link_and_what_i
     take_in(&dir, &main, &repo.project, WHOSE).await.unwrap();
     let kept = aside::aside_of(&dir).join(&main).join("weather.txt");
     assert_eq!(std::fs::read_link(&kept).unwrap(), target, "kept as a link");
-    assert_eq!(set_aside_for(&dir, &main), [kept.to_string_lossy().into_owned()]);
+    assert_eq!(
+        set_aside_for(&dir, &main).expect("the aside directory is read"),
+        [kept.to_string_lossy().into_owned()]
+    );
     let said = std::fs::read_to_string(dir.join("weather.txt")).unwrap();
     assert_eq!(said, "Sunny.\n", "the worktree holds main's file");
     assert_eq!(std::fs::read_to_string(&target).unwrap(), "Target.\n");
@@ -735,7 +1001,11 @@ async fn a_link_set_aside_goes_back_as_a_link_where_the_merge_then_fails() {
     assert!(failed.contains("would be overwritten by merge"), "{failed}");
     let back = std::fs::read_link(dir.join("weather.txt")).unwrap();
     assert_eq!(back, Path::new("nowhere/at/all"));
-    assert!(set_aside_for(&dir, &main).is_empty());
+    assert!(
+        set_aside_for(&dir, &main)
+            .expect("the aside directory is read")
+            .is_empty()
+    );
     assert!(!aside::aside_of(&dir).exists(), "no directory is left");
 }
 
@@ -779,7 +1049,10 @@ async fn a_deep_directory_where_main_adds_a_file_goes_whole_and_a_directory_main
         assert_eq!(read, format!("Mine {file}.\n"), "{file} kept as it was");
     }
     assert!(!kept.join("docs/b.txt").exists(), "docs/b.txt was not in the way");
-    assert_eq!(set_aside_for(&dir, &main).len(), 3);
+    assert_eq!(
+        set_aside_for(&dir, &main).expect("the aside directory is read").len(),
+        3
+    );
     assert_eq!(std::fs::read_to_string(dir.join("notes")).unwrap(), "A file.\n");
     assert_eq!(std::fs::read_to_string(dir.join("docs/a.txt")).unwrap(), "Guide.\n");
     assert_eq!(
@@ -813,4 +1086,117 @@ async fn a_deep_directory_set_aside_goes_back_whole_where_the_merge_then_fails()
     }
     assert_eq!(run(&dir, &["status", "--porcelain"]), status);
     assert!(!aside::aside_of(&dir).exists());
+}
+
+// A merge that failed and could not be taken back says so with what git said of it, and one taken back says only why it
+// failed: the worktree standing in a merge is not left unsaid. Fails where the failure of `merge --abort` is dropped.
+// Microseconds; the one test of the words that both merges (the work's into main, and main's into the work) say.
+#[test]
+fn a_merge_that_could_not_be_taken_back_says_so_with_what_git_said_of_it() {
+    let why = "CONFLICT in greeting.txt".to_string();
+    assert_eq!(with_abort(why.clone(), Ok(String::new())), why);
+    let said = with_abort(why.clone(), Err("fatal: index file corrupt".to_string()));
+    assert_eq!(
+        said,
+        "CONFLICT in greeting.txt\nThe merge could not be taken back, and is still under way: fatal: index file corrupt"
+    );
+}
+
+/// The names of the variables of the engine's own environment (the process of the test) that the engine does not keep
+/// for a child, as it keeps `cli::KEPT` and every `LC_*`: the variables cargo and nextest give a test.
+fn variables_not_kept() -> Vec<String> {
+    let names: Vec<String> = (std::env::vars())
+        .map(|(name, _)| name)
+        .filter(|name| name.starts_with("CARGO") || name.starts_with("NEXTEST") || name.starts_with("RUST"))
+        .collect();
+    assert!(
+        !names.is_empty(),
+        "the test is run with no variable of cargo's or nextest's"
+    );
+    names
+}
+
+/// A git alias that runs `env`, whose output is the environment git gives a program it starts: the one observation of
+/// what a git command is given, since `Command::get_envs` does not tell of `env_clear`. Git's documentation of
+/// `alias.*`: an alias that begins with `!` is run as a shell command, in the environment of the git that ran it.
+const DUMP: [&str; 3] = ["-c", "alias.dump=!env", "dump"];
+
+fn assert_environment_is_only_what_is_kept(dump: &str) {
+    for name in variables_not_kept() {
+        assert!(
+            !dump.lines().any(|line| line.starts_with(&format!("{name}="))),
+            "{name} reached git:\n{dump}"
+        );
+    }
+    assert!(dump.lines().any(|line| line.starts_with("PATH=")), "{dump}");
+    assert!(dump.lines().any(|line| line == "GIT_TERMINAL_PROMPT=0"), "{dump}");
+}
+
+#[test]
+fn a_git_waited_for_in_a_thread_is_given_none_of_the_engines_environment_but_what_is_kept() {
+    let repo = Repo::new("true");
+    let dump = blocking_text(&repo.project.repo, &DUMP).unwrap();
+    assert_environment_is_only_what_is_kept(&dump);
+}
+
+#[tokio::test]
+async fn a_git_waited_for_in_a_task_is_given_none_of_the_engines_environment_but_what_is_kept() {
+    let repo = Repo::new("true");
+    let dump = git(&repo.project.repo, &DUMP).await.unwrap();
+    assert_environment_is_only_what_is_kept(&dump);
+}
+
+// githooks(5): `pre-commit` is run by `git commit` unless `--no-verify` is given, and `core.hooksPath` says where hooks
+// are looked for. A hook that an agent wrote into the repository must not run in a commit the page makes.
+#[test]
+fn a_commit_the_settings_page_makes_runs_no_hook_of_the_repository() {
+    let repo = Repo::new("true");
+    let dir = &repo.project.repo;
+    let hooks = dir.join(".git/hooks");
+    std::fs::create_dir_all(&hooks).unwrap();
+    let hook = hooks.join("pre-commit");
+    std::fs::write(&hook, "#!/bin/sh\ntouch hook-ran\nexit 1\n").unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(dir.join("install.toml"), "one\n").unwrap();
+    blocking_text(dir, &["add", "--", "install.toml"]).unwrap();
+    blocking_text(dir, &["commit", "-q", "-m", "The settings"]).expect("the hook is not run");
+    assert!(!dir.join("hook-ran").exists());
+    assert_eq!(run(dir, &["log", "-1", "--format=%s"]), "The settings");
+}
+
+// Git ends a name it is given on its input at a NUL, and drops a carriage return that ends it, so that `main\0junk` and
+// `main\r` would be read as `main`: every read of names through `git cat-file` refuses them, as it refuses a line
+// break, whether the names are references, paths of a commit's design tree or names an agent wrote.
+#[tokio::test]
+async fn a_name_git_would_read_as_another_is_refused() {
+    let repo = Repo::new("true");
+    let dir = &repo.project.repo;
+    assert_eq!(
+        objects(dir, &["refs/heads/main"]).await.unwrap().len(),
+        1,
+        "a plain name is read"
+    );
+    for name in ["refs/heads/main\r", "main\0junk", "main\nmain"] {
+        let refused = objects(dir, &[name]).await.expect_err(name);
+        assert!(refused.contains("cannot be given"), "{refused}");
+    }
+    for path in ["greeting.txt\r", "greeting.txt\0junk"] {
+        assert!(holds(dir, "HEAD", &[path]).await.is_err(), "{path:?}");
+        assert!(blobs(dir, "HEAD", &[path]).await.is_err(), "{path:?}");
+    }
+}
+
+// A worktree whose `.git` an agent made a repository of its own has a configuration the owner's checkout does not show:
+// what it names is refused, which only the read of the configuration in the worktree finds.
+#[tokio::test]
+async fn a_worktree_made_a_repository_of_its_own_is_refused_for_what_its_configuration_names() {
+    let repo = Repo::new("true");
+    let started = start(&repo.project, &repo.place(WORK), "main", "main").await.unwrap();
+    let dir = &started.place.dir;
+    std::fs::remove_file(dir.join(".git")).unwrap();
+    run(dir, &["init", "-q"]);
+    run(dir, &["config", "filter.x.clean", "cat"]);
+    let refused = configuration(&repo.project, &started.place).await.expect_err("refused");
+    assert!(refused.contains("filter.x.clean (local)"), "{refused}");
 }

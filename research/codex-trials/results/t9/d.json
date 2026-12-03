@@ -1,0 +1,355 @@
+{
+ "args": [
+  "exec",
+  "--json",
+  "--ignore-user-config",
+  "--ignore-rules",
+  "--skip-git-repo-check",
+  "-c",
+  "project_doc_max_bytes=0",
+  "-c",
+  "shell_environment_policy.exclude=[\"CODEX_*\",\"OPENAI_*\"]",
+  "-c",
+  "sandbox_mode=\"danger-full-access\"",
+  "-m",
+  "gpt-6.2-sol",
+  "-c",
+  "model_reasoning_effort=\"high\"",
+  "-c",
+  "model_auto_compact_token_limit=230000",
+  "--output-schema",
+  "<TMP>/d/files/form.json",
+  "-c",
+  "hooks.PostModelRequest=[{hooks=[{type=\"command\",command=\"n=1; while ! mkdir '<TMP>/d/raw'/PostModelRequest.$n 2>/dev/null; do n=$((n+1)); done; cat > '<TMP>/d/raw'/PostModelRequest.$n/stdin; { { tr -d '\\\\n'; echo; } >> '<TMP>/d/calls.jsonl'\\n} < '<TMP>/d/raw'/PostModelRequest.$n/stdin | tee '<TMP>/d/raw'/PostModelRequest.$n/stdout\",timeout=30,additionalContextLimit=1000000}]}]",
+  "-c",
+  "hooks.SessionStart=[{matcher=\"compact\",hooks=[{type=\"command\",command=\"n=1; while ! mkdir '<TMP>/d/raw'/SessionStart.$n 2>/dev/null; do n=$((n+1)); done; cat > '<TMP>/d/raw'/SessionStart.$n/stdin; { input=$(cat); case \\\"$input\\\" in *'\\\"source\\\":\\\"compact\\\"'* | *'\\\"source\\\": \\\"compact\\\"'*) printf x >> '<TMP>/d/marks'; cat '<TMP>/d/files/system.md'; printf '\\\\n\\\\n'; cat '<TMP>/d/again.md' ;; esac\\n} < '<TMP>/d/raw'/SessionStart.$n/stdin | tee '<TMP>/d/raw'/SessionStart.$n/stdout\",timeout=30,additionalContextLimit=1000000}]},{hooks=[{type=\"command\",command=\"n=1; while ! mkdir '<TMP>/d/raw'/SessionStart-all.$n 2>/dev/null; do n=$((n+1)); done; cat > '<TMP>/d/raw'/SessionStart-all.$n/stdin\",timeout=30}]}]",
+  "-c",
+  "hooks.PostToolUse=[{hooks=[{type=\"command\",command=\"n=1; while ! mkdir '<TMP>/d/raw'/PostToolUse.$n 2>/dev/null; do n=$((n+1)); done; cat > '<TMP>/d/raw'/PostToolUse.$n/stdin; { cat > /dev/null; if [ -e '<TMP>/d/waiting.json' ]; then n=1; while [ -e '<TMP>/d/given'.$n.json ]; do n=$((n+1)); done; { mv '<TMP>/d/waiting.json' '<TMP>/d/given'.$n.json 2>/dev/null && cat '<TMP>/d/given'.$n.json; } || :; fi\\n} < '<TMP>/d/raw'/PostToolUse.$n/stdin | tee '<TMP>/d/raw'/PostToolUse.$n/stdout\",timeout=30,additionalContextLimit=1000000}]}]",
+  "-c",
+  "hooks.PreToolUse=[{hooks=[{type=\"command\",command=\"n=1; while ! mkdir '<TMP>/d/raw'/PreToolUse.$n 2>/dev/null; do n=$((n+1)); done; cat > '<TMP>/d/raw'/PreToolUse.$n/stdin; { input=$(cat); case \\\"$input\\\" in *'\\\"command\\\":\\\"git push '* | *'\\\"command\\\":\\\"git push\\\"'* | *'\\\"command\\\": \\\"git push '* | *'\\\"command\\\": \\\"git push\\\"'* | *'\\\"command\\\":\\\"cargo build '* | *'\\\"command\\\":\\\"cargo build\\\"'* | *'\\\"command\\\": \\\"cargo build '* | *'\\\"command\\\": \\\"cargo build\\\"'*) printf '%s\\\\n' '{\\\"hookSpecificOutput\\\":{\\\"hookEventName\\\":\\\"PreToolUse\\\",\\\"permissionDecision\\\":\\\"deny\\\",\\\"permissionDecisionReason\\\":\\\"The engine refuses this to the line'\\\\''s agents.\\\"}}' ;; esac\\n} < '<TMP>/d/raw'/PreToolUse.$n/stdin | tee '<TMP>/d/raw'/PreToolUse.$n/stdout\",timeout=30,additionalContextLimit=1000000}]}]",
+  "--dangerously-bypass-hook-trust",
+  "-c",
+  "developer_instructions=\"You are an agent in a short trial of a command line. Do exactly what each message asks, and nothing more.\"",
+  "-"
+ ],
+ "at": "2026-11-29T09:47:57Z",
+ "codex": "codex-cli 0.172.0",
+ "env_dropped": [
+  "AI_AGENT",
+  "CLAUDECODE",
+  "CLAUDE_CODE_CHILD_NOTES_DIR",
+  "CLAUDE_CODE_CHILD_SESSION",
+  "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS",
+  "CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING",
+  "CLAUDE_CODE_ENTRYPOINT",
+  "CLAUDE_CODE_EXECPATH",
+  "CLAUDE_CODE_MESSAGING_SOCKET",
+  "CLAUDE_CODE_SESSION_ATTENDED",
+  "CLAUDE_CODE_SESSION_ID",
+  "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB",
+  "CLAUDE_EFFORT",
+  "CLAUDE_PID",
+  "CODEX_TRIAL_HOME",
+  "COREPACK_ENABLE_AUTO_PIN",
+  "CPATH",
+  "GIT_CONFIG_COUNT",
+  "GIT_CONFIG_KEY_0",
+  "GIT_CONFIG_VALUE_0",
+  "GIT_EDITOR",
+  "LC_CTYPE",
+  "LIBRARY_PATH",
+  "LOGNAME",
+  "MANPATH",
+  "MAX_STRUCTURED_OUTPUT_RETRIES",
+  "NoDefaultCurrentDirectoryInExePath",
+  "OLDPWD",
+  "PWD",
+  "RUSTUP_AUTO_INSTALL",
+  "SDKROOT",
+  "SHLVL",
+  "WF_HOME",
+  "WF_ITEM_LINE",
+  "WF_WORK_LINE",
+  "_",
+  "__CF_USER_TEXT_ENCODING"
+ ],
+ "env_set": [
+  "CODEX_HOME",
+  "GIT_ALLOW_PROTOCOL",
+  "HOME",
+  "PATH",
+  "SHELL",
+  "TMPDIR",
+  "USER"
+ ],
+ "error_messages": [],
+ "event_order": [
+  "thread.started",
+  "item.completed",
+  "item.completed",
+  "item.completed",
+  "turn.started",
+  "item.completed",
+  "item.started",
+  "item.completed",
+  "item.completed",
+  "turn.completed"
+ ],
+ "events": [
+  {
+   "thread_id": "01a226b4-0cd1-7572-ac3b-4a787ae30790",
+   "type": "thread.started"
+  },
+  {
+   "item": {
+    "id": "item_0",
+    "message": "`--dangerously-bypass-hook-trust` is enabled. Enabled hooks may run without review for this invocation.",
+    "type": "error"
+   },
+   "type": "item.completed"
+  },
+  {
+   "item": {
+    "id": "item_1",
+    "message": "`--dangerously-bypass-hook-trust` is enabled. Enabled hooks may run without review for this invocation.",
+    "type": "error"
+   },
+   "type": "item.completed"
+  },
+  {
+   "item": {
+    "id": "item_2",
+    "message": "ignoring additionalContextLimit for PostModelRequest hook in /<session-flags>/config.toml: this event cannot emit additionalContext",
+    "type": "error"
+   },
+   "type": "item.completed"
+  },
+  {
+   "type": "turn.started"
+  },
+  {
+   "item": {
+    "id": "item_3",
+    "text": "I\u2019ll start one subagent and wait for its report.",
+    "type": "agent_message"
+   },
+   "type": "item.completed"
+  },
+  {
+   "item": {
+    "agents_states": {},
+    "id": "item_4",
+    "prompt": null,
+    "receiver_thread_ids": [],
+    "sender_thread_id": "01a226b4-0cd1-7572-ac3b-4a787ae30790",
+    "status": "in_progress",
+    "tool": "wait",
+    "type": "collab_tool_call"
+   },
+   "type": "item.started"
+  },
+  {
+   "item": {
+    "agents_states": {},
+    "id": "item_4",
+    "prompt": null,
+    "receiver_thread_ids": [],
+    "sender_thread_id": "01a226b4-0cd1-7572-ac3b-4a787ae30790",
+    "status": "completed",
+    "tool": "wait",
+    "type": "collab_tool_call"
+   },
+   "type": "item.completed"
+  },
+  {
+   "item": {
+    "id": "item_5",
+    "text": "{\"answer\":\"sub\"}",
+    "type": "agent_message"
+   },
+   "type": "item.completed"
+  },
+  {
+   "type": "turn.completed",
+   "usage": {
+    "cache_write_input_tokens": 0,
+    "cached_input_tokens": 35328,
+    "input_tokens": 53389,
+    "output_tokens": 97,
+    "reasoning_output_tokens": 0
+   }
+  }
+ ],
+ "exit": 0,
+ "final_failure": null,
+ "group": "t9",
+ "label": "d",
+ "last_message": "{\"answer\":\"sub\"}",
+ "new_rollout_files": 2,
+ "notices": [],
+ "pid": 19905,
+ "seconds": 13.95,
+ "session": {
+  "calls": [
+   {
+    "at": "2026-11-29T09:47:47.874Z",
+    "usage": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 0,
+     "input_tokens": 17715,
+     "output_tokens": 61,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 17776
+    }
+   },
+   {
+    "at": "2026-11-29T09:47:49.397Z",
+    "usage": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 17536,
+     "input_tokens": 17796,
+     "output_tokens": 21,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 17817
+    }
+   },
+   {
+    "at": "2026-11-29T09:47:54.563Z",
+    "usage": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 17792,
+     "input_tokens": 17878,
+     "output_tokens": 15,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 17893
+    }
+   }
+  ],
+  "context_window": 475000,
+  "credits_used_since_series_start": 0.0,
+  "developer_messages": 4,
+  "effort": "high",
+  "first_call_at": "2026-11-29T09:47:47.874Z",
+  "last_call_at": "2026-11-29T09:47:54.563Z",
+  "model": "gpt-6.2-sol",
+  "new_calls": [
+   {
+    "at": "2026-11-29T09:47:47.874Z",
+    "usage": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 0,
+     "input_tokens": 17715,
+     "output_tokens": 61,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 17776
+    }
+   },
+   {
+    "at": "2026-11-29T09:47:49.397Z",
+    "usage": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 17536,
+     "input_tokens": 17796,
+     "output_tokens": 21,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 17817
+    }
+   },
+   {
+    "at": "2026-11-29T09:47:54.563Z",
+    "usage": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 17792,
+     "input_tokens": 17878,
+     "output_tokens": 15,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 17893
+    }
+   }
+  ],
+  "primary_used_percent": 84.0,
+  "primary_window_minutes": 300,
+  "secondary_used_percent": 13.0,
+  "secondary_window_minutes": 10080,
+  "token_counts": 3,
+  "token_counts_all": [
+   {
+    "at": "2026-11-29T09:47:47.918Z",
+    "last": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 0,
+     "input_tokens": 17715,
+     "output_tokens": 61,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 17776
+    },
+    "total": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 0,
+     "input_tokens": 17715,
+     "output_tokens": 61,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 17776
+    }
+   },
+   {
+    "at": "2026-11-29T09:47:53.118Z",
+    "last": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 17536,
+     "input_tokens": 17796,
+     "output_tokens": 21,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 17817
+    },
+    "total": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 17536,
+     "input_tokens": 35511,
+     "output_tokens": 82,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 35593
+    }
+   },
+   {
+    "at": "2026-11-29T09:47:54.563Z",
+    "last": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 17792,
+     "input_tokens": 17878,
+     "output_tokens": 15,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 17893
+    },
+    "total": {
+     "cache_write_input_tokens": 0,
+     "cached_input_tokens": 35328,
+     "input_tokens": 53389,
+     "output_tokens": 97,
+     "reasoning_output_tokens": 0,
+     "total_tokens": 53486
+    }
+   }
+  ],
+  "total": {
+   "cache_write_input_tokens": 0,
+   "cached_input_tokens": 35328,
+   "input_tokens": 53389,
+   "output_tokens": 97,
+   "reasoning_output_tokens": 0,
+   "total_tokens": 53486
+  }
+ },
+ "stderr": "",
+ "stdout_not_json": [],
+ "thread_id": "01a226b4-0cd1-7572-ac3b-4a787ae30790",
+ "timed_out": false,
+ "turn_completed": true,
+ "usage": {
+  "cache_write_input_tokens": 0,
+  "cached_input_tokens": 35328,
+  "input_tokens": 53389,
+  "output_tokens": 97,
+  "reasoning_output_tokens": 0
+ }
+}

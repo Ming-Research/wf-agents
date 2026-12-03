@@ -41,8 +41,8 @@ pub struct Check {
     /// How the agents are run, of which the environment is built at each check, as a round's is
     /// ([`cli::environment`]).
     agents: Agents,
-    /// The program's directory of settings and sessions, the engine's.
-    profile: PathBuf,
+    /// The engine's data directory, which holds the program's directory of settings and sessions and its home.
+    data: PathBuf,
     /// The engine's own environment, of which the command line is given what a round is.
     engine: Vec<(String, String)>,
     /// The variables every agent's program has, beside the flows (`agents/refused.toml`).
@@ -64,7 +64,7 @@ pub struct Check {
 }
 
 impl Check {
-    /// The check the settings say: with the agents' command, the program's directory, `profile`, and environment, the
+    /// The check the settings say: with the agents' command, the data directory, `data`, which holds the program's directory and home, and environment, the
     /// token of the account it is taken under as what keeps the tokens gives it, the short request on the cheapest
     /// level's model, and the network looked at on the service's host ([`failure::Look`]); what it finds down is said
     /// in the words beside the flows of a program's end and of the check's own, and with the variables every agent's
@@ -73,7 +73,7 @@ impl Check {
         settings: &Settings,
         beside: &flow::agents::Agents,
         tokens: Arc<dyn Tokens>,
-        profile: &Path,
+        data: &Path,
         program: Arc<dyn Program>,
     ) -> Result<Check, String> {
         let levels = settings.levels()?;
@@ -92,7 +92,7 @@ impl Check {
             program,
             command: settings.program().command.clone(),
             agents: settings.agents.clone(),
-            profile: profile.to_path_buf(),
+            data: data.to_path_buf(),
             engine: crate::programs::engine().to_vec(),
             refused: beside.refused.environment.clone(),
             tokens,
@@ -113,7 +113,7 @@ impl Check {
             .envs(cli::environment(
                 &self.agents,
                 self.program.as_ref(),
-                &self.profile,
+                &self.data,
                 self.engine.iter().cloned(),
                 // The program is run for no project's command, so no project's variables are given it.
                 &BTreeMap::new(),
@@ -144,16 +144,19 @@ impl Check {
     /// its usage; well where neither is.
     async fn found(&self, token: &Token) -> Heard {
         let network = self.network.clone();
-        let reached = tokio::task::spawn_blocking(move || network.reached()).await;
-        if !reached.unwrap_or(false) {
-            return Found::Down {
+        let down = |why: String| {
+            Heard::from(Found::Down {
                 failure: decide::run::Failure::Offline,
-                why: self.said.offline.clone(),
+                why,
                 resets: None,
-            }
-            .into();
+            })
+        };
+        // A look that panicked says so, and is not taken for a network that does not reach the service.
+        match tokio::task::spawn_blocking(move || network.reached()).await {
+            Ok(true) => self.request(token).await,
+            Ok(false) => down(self.said.offline.clone()),
+            Err(e) => down(format!("{} (the look at the network failed: {e})", self.said.offline)),
         }
-        self.request(token).await
     }
 
     /// What the short request heard, as [`Check::asked`] finds it, said for every caller alike: words of the program's
@@ -238,11 +241,19 @@ impl Check {
             (false, false) => String::from_utf8_lossy(&output.stderr).trim().to_string(),
         };
         let failure = failure::of(&report, &no.said, no.spent.as_ref(), self.program.as_ref());
-        let now = self.clock.now().map_or(0, |now| now.0);
-        let resets = (failure == decide::run::Failure::UsageLimit)
-            .then(|| failure::resets(&report, &no.said, now, &failure::zone_offset, self.program.as_ref()))
-            .flatten()
-            .map(Time);
+        // Where the clock cannot be read the reset is not known, and the words say so: a reset worked out from a time
+        // that is not now is wrong, and one left out unsaid is taken for a limit that gives none.
+        let mut why = why;
+        let resets = match (failure == decide::run::Failure::UsageLimit).then(|| self.clock.now()) {
+            Some(Ok(now)) => {
+                failure::resets(&report, &no.said, now.0, &failure::zone_offset, self.program.as_ref()).map(Time)
+            }
+            Some(Err(clock)) => {
+                why = format!("{why} (when the limit resets is not known: the clock cannot be read: {clock})");
+                None
+            }
+            None => None,
+        };
         (Found::Down { failure, why, resets }, said)
     }
 }
@@ -284,6 +295,24 @@ mod tests {
         }
     }
 
+    /// A clock that cannot be read.
+    struct Broken;
+
+    impl Clock for Broken {
+        fn now(&self) -> Result<Time, String> {
+            Err("the clock is set before 1970".to_string())
+        }
+    }
+
+    /// A network whose look panics.
+    struct Panics;
+
+    impl Network for Panics {
+        fn reached(&self) -> bool {
+            panic!("the look at the network broke");
+        }
+    }
+
     /// The check of a command line that is this shell script, which keeps each call's arguments in `calls`, one line
     /// a call, and the token and the directory it was given in `given`, with the network reached or not; the token of
     /// the account `work` kept.
@@ -291,10 +320,11 @@ mod tests {
         let command = dir.join("claude");
         let body = format!(
             "#!/bin/sh\necho \"$*\" >> '{}'\necho \"$CLAUDE_CODE_OAUTH_TOKEN $CLAUDE_CONFIG_DIR\" >> '{}'\n\
-             echo \"$GIT_ALLOW_PROTOCOL\" >> '{}'\n{script}\n",
+             echo \"$GIT_ALLOW_PROTOCOL\" >> '{}'\necho \"$HOME\" >> '{}'\n{script}\n",
             dir.join("calls").display(),
             dir.join("given").display(),
-            dir.join("protocol").display()
+            dir.join("protocol").display(),
+            dir.join("home_given").display()
         );
         std::fs::write(&command, body).unwrap();
         std::fs::set_permissions(&command, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -307,7 +337,7 @@ mod tests {
             program: Arc::new(claude::Claude),
             command: command.display().to_string(),
             agents: settings.agents,
-            profile: dir.join("profile"),
+            data: dir.to_path_buf(),
             engine: vec![("PATH".to_string(), std::env::var("PATH").unwrap_or_default())],
             refused: beside().refused.environment,
             tokens: Arc::new(kept),
@@ -322,8 +352,7 @@ mod tests {
 
     /// What is written beside the repository's flows.
     fn beside() -> flow::agents::Agents {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
-        flow::agents::read(&root).expect("what is beside the flows is read")
+        crate::acts::beside()
     }
 
     /// What is written beside the repository's flows of the agents' program and of the check.
@@ -408,6 +437,9 @@ mod tests {
         // With the variable every agent's program has, which stops its git's transports: the short request is one more
         // start of the program, under the same rule.
         assert_eq!(lines(dir.path(), "protocol"), ["none"]);
+        // And in the engine's own home, as a round is: the short request is one more start of the program.
+        let home = dir.path().join("home").display().to_string();
+        assert_eq!(lines(dir.path(), "home_given"), [home]);
     }
 
     // A few milliseconds: a shell script run three times. The order the check asks in, which keeps a request from
@@ -479,6 +511,23 @@ mod tests {
 
     // A few milliseconds: a shell script run twice. Every caller of the check, the owner's look and the check of a
     // token among them, is given words that hold no token and a limit that names no window; tested once, here.
+    // A look at the network that panics is said to have failed, with the panic, and is not read as a network that does
+    // not reach the service; no request is made. Fails where a panic of the look is read as `false` alone.
+    #[tokio::test]
+    async fn a_look_at_the_network_that_panics_is_said_so_and_not_taken_for_a_network_that_is_down() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut check = check(dir.path(), &answering(ANSWERED), true);
+        check.network = Arc::new(Panics);
+        let heard = check.check(Some("work".to_string())).await;
+        let Found::Down { failure, why, .. } = &heard.found else {
+            panic!("{heard:?}");
+        };
+        assert_eq!(*failure, Failure::Offline);
+        assert!(why.contains("the look at the network failed"), "{why}");
+        assert!(why.contains("the look at the network broke"), "{why}");
+        assert!(calls(dir.path()).is_empty(), "no request is made");
+    }
+
     #[tokio::test]
     async fn the_check_says_the_program_s_words_without_the_token_and_a_limit_it_named_no_window_of() {
         let dir = tempfile::tempdir().unwrap();
@@ -507,6 +556,30 @@ mod tests {
         };
         assert!(resets.is_some(), "the reset its words say");
         assert_eq!(heard.usage, Some(Said::Limit { resets }));
+    }
+
+    // A limit whose reset is told as a time of day is worked out from the time now; where the clock cannot be read, the
+    // reset is not known, and the words that say what is down say why, as no time is taken for now.
+    #[tokio::test]
+    async fn a_limit_whose_reset_is_a_time_of_day_has_no_reset_where_the_clock_cannot_be_read_and_the_words_say_so() {
+        let words = r#"{"type":"system","subtype":"init","claude_code_version":"2.1.323"}
+{"type":"result","subtype":"success","is_error":true,"result":"You've hit your limit · resets 9pm (UTC)","total_cost_usd":0,"usage":{"input_tokens":0,"output_tokens":0}}"#;
+        let dir = tempfile::tempdir().unwrap();
+        let mut check = check(dir.path(), &answering(words), true);
+        check.clock = Arc::new(Broken);
+        let heard = check.check(Some("work".to_string())).await;
+        let Found::Down {
+            failure: Failure::UsageLimit,
+            why,
+            resets,
+        } = heard.found
+        else {
+            panic!("{heard:?}");
+        };
+        assert_eq!(resets, None, "no time is taken for now");
+        assert!(why.contains("the clock cannot be read"), "{why}");
+        assert!(why.contains("the clock is set before 1970"), "{why}");
+        assert_eq!(heard.usage, Some(Said::Limit { resets: None }));
     }
 
     // A token not yet kept is checked under itself, and an account whose token cannot be given is a command line that

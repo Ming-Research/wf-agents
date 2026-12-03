@@ -128,12 +128,43 @@ pub struct System {
     /// order of their names.
     #[serde(default)]
     pub red_main: Vec<RedMain>,
+    /// Each nightly workflow of a project the engine cannot say as it is: one that has not run on main as it usually does,
+    /// one that ran once, and one GitHub could not be read for, with why, in the order of the projects' names and the
+    /// workflows'. A failed one is in `red_main`.
+    #[serde(default)]
+    pub nightly_unknown: Vec<NightlyUnknown>,
+    /// Each project whose main's head the engine could not read at its latest look, in the order of the projects'
+    /// names: the works of the project were told the last head that was read.
+    #[serde(default)]
+    pub unread_main: Vec<UnreadMain>,
     /// What the works waited for over the span, how long CI took them, and how many slots they held.
     #[serde(default)]
     pub waited: WaitedFor,
 }
 
-/// The main branch of a project is red: its tests that fail on its head, since when, and the works that wait for it.
+/// The head of a project's main branch could not be read: since when the looks at it have failed, and why the latest
+/// did.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UnreadMain {
+    pub project: String,
+    /// The time of the first look of the run of looks that could not read it, in milliseconds since the start of 1970.
+    pub since: u64,
+    pub why: String,
+}
+
+impl UnreadMain {
+    fn of(unread: &driver::UnreadMain) -> UnreadMain {
+        UnreadMain {
+            project: unread.project.clone(),
+            since: unread.since.0,
+            why: unread.why.clone(),
+        }
+    }
+}
+
+/// The main branch of a project is red: its tests and checks that fail on its head, since when, and the works that wait
+/// for it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RedMain {
@@ -141,8 +172,191 @@ pub struct RedMain {
     /// When the earliest failure of the tests that are red now began, in milliseconds since the start of 1970.
     pub since: u64,
     pub tests: Vec<RedTest>,
+    /// The checks the project's fast workflow runs by name that fail on its head.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub checks: Vec<RedCheck>,
     /// The works of the project that have not ended and wait for main to pass, by number.
     pub waiting: Vec<u64>,
+    /// The nightly workflows of the project that failed on main, which no work waits for.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub nightly: Vec<NightlyRed>,
+}
+
+/// A nightly workflow of a project that failed on main: its latest run that judged anything failed, and the engine read
+/// why from the run's jobs and its JUnit results.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NightlyRed {
+    pub workflow: String,
+    /// Where a person sees the run that failed.
+    pub url: String,
+    /// The commit of main it ran on.
+    pub commit: String,
+    /// When it ended, in milliseconds since the start of 1970.
+    pub ended: u64,
+    /// The jobs that failed.
+    pub jobs: Vec<NightlyJob>,
+    /// Why the jobs of the run could not be read, where they could not: `jobs` then says nothing of which failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jobs_unread: Option<String>,
+    /// The tests that failed, as the run's JUnit results name them.
+    pub failed: Vec<NightlyTest>,
+    /// The units the run did not build, so that none of their tests ran.
+    pub unbuilt: Vec<NightlyUnbuilt>,
+    /// How many failed tests more the run had than `failed` names.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub more: u64,
+    /// Why the run's results could not be read, where they could not: the tests that failed are then not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tests_unread: Option<String>,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
+
+/// A job of a failed nightly run that failed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NightlyJob {
+    pub name: String,
+    /// Where a person sees it, where GitHub says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// The end of what the step that failed it printed, where it has no failed test of its own to say why; or why that
+    /// could not be read. Only the System view gets it: what `wait` says leaves it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tail: Option<String>,
+}
+
+/// A test of a failed nightly run: the unit it is in and its name.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NightlyTest {
+    pub unit: String,
+    pub name: String,
+}
+
+/// A unit a failed nightly run did not build, and the first line of why.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NightlyUnbuilt {
+    pub unit: String,
+    pub why: String,
+}
+
+/// What the engine cannot say of a nightly workflow of a project.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum NightlyReason {
+    /// It has not run on main as it usually does, and why; when it last ran, where it did.
+    NotRun {
+        why: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        last: Option<u64>,
+    },
+    /// It ran once and passed: with one run there is no gap to tell by whether it runs as it usually does.
+    CadenceUnknown,
+    /// GitHub could not be read for it, and why; whether the cause passes by itself, which the engine waits out.
+    Unreadable { why: String, held: bool },
+}
+
+/// A nightly workflow of a project the engine cannot say as it is, since when its latest reading says so.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NightlyUnknown {
+    pub project: String,
+    pub workflow: String,
+    pub since: u64,
+    pub reason: NightlyReason,
+}
+
+impl NightlyRed {
+    /// What the driver worked out of a nightly workflow that failed, said as the System view says it: with the end of the
+    /// step that failed each job. [`NightlyRed::without_tails`] is what `wait` says.
+    pub(crate) fn of(failure: &driver::nightly::Failure) -> NightlyRed {
+        // default: a failed reading keeps why it failed as far as it was read; one that holds none says that no test is
+        // known and why, and is not taken for a run with no failed test.
+        let found = failure.found.clone().unwrap_or_else(|| store::NightlyFound {
+            jobs: Vec::new(),
+            jobs_unread: None,
+            tests: store::NightlyTests::Unread("the engine kept nothing of why the run failed".to_string()),
+        });
+        let (failed, unbuilt, more, tests_unread) = match found.tests {
+            store::NightlyTests::Read { failed, unbuilt, more } => (
+                failed
+                    .into_iter()
+                    .map(|test| NightlyTest {
+                        unit: test.unit,
+                        name: test.name,
+                    })
+                    .collect(),
+                unbuilt
+                    .into_iter()
+                    .map(|unit| NightlyUnbuilt {
+                        unit: unit.unit,
+                        why: unit.why,
+                    })
+                    .collect(),
+                more,
+                None,
+            ),
+            store::NightlyTests::Unread(why) => (Vec::new(), Vec::new(), 0, Some(why)),
+        };
+        NightlyRed {
+            workflow: failure.workflow.clone(),
+            url: failure.run.url.clone(),
+            commit: failure.run.commit.clone(),
+            ended: failure.run.at.0,
+            jobs: (found.jobs.into_iter())
+                .map(|job| NightlyJob {
+                    name: job.name,
+                    url: job.url,
+                    tail: job.tail,
+                })
+                .collect(),
+            jobs_unread: found.jobs_unread,
+            failed,
+            unbuilt,
+            more,
+            tests_unread,
+        }
+    }
+
+    /// The same, leaving out what a job's step printed, which `wait` does not carry.
+    pub(crate) fn without_tails(mut self) -> NightlyRed {
+        for job in &mut self.jobs {
+            job.tail = None;
+        }
+        self
+    }
+}
+
+impl NightlyUnknown {
+    pub(crate) fn of(unknown: &driver::nightly::Unknown) -> NightlyUnknown {
+        NightlyUnknown {
+            project: unknown.project.clone(),
+            workflow: unknown.workflow.clone(),
+            since: unknown.since.0,
+            reason: NightlyReason::of(&unknown.reason),
+        }
+    }
+}
+
+impl NightlyReason {
+    pub(crate) fn of(reason: &driver::nightly::Reason) -> NightlyReason {
+        match reason {
+            driver::nightly::Reason::NotRun { why, last } => NightlyReason::NotRun {
+                why: why.clone(),
+                last: last.map(|time| time.0),
+            },
+            driver::nightly::Reason::CadenceUnknown => NightlyReason::CadenceUnknown,
+            driver::nightly::Reason::Unreadable { why, held } => NightlyReason::Unreadable {
+                why: why.clone(),
+                held: *held,
+            },
+        }
+    }
 }
 
 /// A test that fails on the head of main: its unit and name, and the head it failed on.
@@ -164,13 +378,32 @@ impl RedTest {
     }
 }
 
+/// A check the project's fast workflow runs by name that fails on the head of main: its name and the head it failed on.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RedCheck {
+    pub name: String,
+    pub head: String,
+}
+
+impl RedCheck {
+    pub(crate) fn of(check: &driver::red_main::RedCheck) -> RedCheck {
+        RedCheck {
+            name: check.name.clone(),
+            head: check.head.clone(),
+        }
+    }
+}
+
 impl RedMain {
     fn of(red: &driver::red_main::Red) -> RedMain {
         RedMain {
             project: red.project.clone(),
             since: red.since.0,
             tests: red.tests.iter().map(RedTest::of).collect(),
+            checks: red.checks.iter().map(RedCheck::of).collect(),
             waiting: red.waiting.iter().map(|work| work.0).collect(),
+            nightly: red.nightly.iter().map(NightlyRed::of).collect(),
         }
     }
 }
@@ -218,6 +451,8 @@ impl Rest {
 pub fn rest_of_rounds(under_way: &[UnderWay]) -> Rest {
     (under_way.iter())
         .filter_map(|under_way| match under_way {
+            // default: a round with no rest is taken as longer than any before, which is documented and the cautious
+            // end.
             UnderWay::Round { rest, .. } => Some(rest.unwrap_or(Rest::Longer {})),
             UnderWay::Call { .. } => None,
         })
@@ -362,7 +597,7 @@ pub enum WaitReason {
     Slot,
     /// For the turn of its project to check and merge.
     Turn,
-    /// For a pause: the work's own, the pause of everything, or a stop of the engine.
+    /// For a pause: the work's own, the retired pause of everything, or a stop of the engine.
     Paused,
 }
 
@@ -612,6 +847,7 @@ const DAY: u64 = 86_400_000;
 /// The day a time falls in ([`ShortDay`]): counted in whole days from the start of the latest week given that begins at
 /// it or before, or from 1970 where none is given.
 fn day_of(weeks: &[u64], at: u64) -> u64 {
+    // default: with no week at or before the time, days are counted from 1970 as the doc says.
     let from = weeks.iter().copied().filter(|start| *start <= at).max().unwrap_or(0);
     from + (at - from) / DAY * DAY
 }
@@ -897,6 +1133,101 @@ enum Ended {
     },
 }
 
+/// What the work's programs left running as they ended, each with when it was kept and what left it. A record of one left
+/// by a run, a call or a round the work does not hold, by a call that is no tool's, or kept at no time, cannot be read:
+/// the work's part of the view is broken and says which, and no process is dropped from it unsaid.
+fn left_behind_of(kept: Kept<'_>, runs: &[Run]) -> Result<Vec<(u64, LeftOf, usize)>, Broken> {
+    let mut left_behind = Vec::new();
+    for left in &kept.work.left_behind {
+        let place = left.at.0;
+        let at = (kept.work.time_of(left.at))
+            .map(|at| at.0)
+            .ok_or_else(|| Broken(format!("the process left behind at place {place} was kept at no time")))?;
+        let cell_of = |of: RunId| {
+            (runs.iter().find(|run| run.run == of.0))
+                .map(|run| run.cell.clone())
+                .ok_or_else(|| {
+                    Broken(format!(
+                        "the process left behind at place {place} was left by run {}, which the work does not hold",
+                        of.0
+                    ))
+                })
+        };
+        let of = match &left.of {
+            work::Left::Try { run, round, attempt } => LeftOf::Try {
+                cell: cell_of(*run)?,
+                run: run.0,
+                round: *round,
+                attempt: *attempt,
+            },
+            work::Left::Act { run, round } => LeftOf::Act {
+                cell: cell_of(*run)?,
+                run: run.0,
+                round: *round,
+            },
+            work::Left::Call { call } => {
+                let (run, made) = runs
+                    .iter()
+                    .find_map(|run| run.calls.iter().find(|c| c.call == call.0).map(|made| (run, made)))
+                    .ok_or_else(|| {
+                        Broken(format!(
+                            "the process left behind at place {place} was left by call {}, which the work does not hold",
+                            call.0
+                        ))
+                    })?;
+                let Call::Tool { name, .. } = &made.what else {
+                    return Err(Broken(format!(
+                        "the process left behind at place {place} was left by call {}, which is no tool's",
+                        call.0
+                    )));
+                };
+                LeftOf::Call {
+                    cell: run.cell.clone(),
+                    run: run.run,
+                    call: call.0,
+                    tool: name.clone(),
+                }
+            }
+            work::Left::Ping { line, session } => LeftOf::Ping {
+                line: line.clone(),
+                session: *session,
+            },
+            work::Left::Fork { run, round } => LeftOf::Fork {
+                cell: cell_of(*run)?,
+                run: run.0,
+                round: *round,
+            },
+        };
+        left_behind.push((at, of, left.processes));
+    }
+    Ok(left_behind)
+}
+
+/// The calls of `run_tests` whose budget kept tests from their end, each with when it was kept and how many tests it
+/// stopped, did not start and refused. One kept at no time cannot be placed: the work's part of the view is broken and
+/// says so, and the call is not left out unsaid.
+fn short_of_time_of(kept: Kept<'_>) -> Result<Vec<(u64, [usize; 3])>, Broken> {
+    (kept.work.short_of_time.iter())
+        .map(|short| {
+            let at = (kept.work.time_of(short.at)).map(|at| at.0).ok_or_else(|| {
+                Broken(format!(
+                    "the tests kept from their end at place {} were kept at no time",
+                    short.at.0
+                ))
+            })?;
+            let count = |how: work::ShortHow| short.tests.iter().filter(|t| t.how == how).count();
+            Ok((
+                at,
+                [
+                    count(work::ShortHow::Stopped),
+                    count(work::ShortHow::NotStarted),
+                    count(work::ShortHow::Refused),
+                ],
+            ))
+        })
+        .collect()
+}
+
 impl Part {
     /// What the work adds to the System view, as the driver holds it, in the room what holds every work at once leaves
     /// it.
@@ -910,63 +1241,8 @@ impl Part {
     ) -> Result<Part, Broken> {
         let runs = runs(kept)?;
         let models = models(kept);
-        let mut left_behind = Vec::new();
-        for left in &kept.work.left_behind {
-            let Some(at) = kept.work.time_of(left.at).map(|at| at.0) else {
-                continue;
-            };
-            let cell_of = |of: RunId| runs.iter().find(|run| run.run == of.0).map(|run| run.cell.clone());
-            let of = match &left.of {
-                work::Left::Try { run, round, attempt } => cell_of(*run).map(|cell| LeftOf::Try {
-                    cell,
-                    run: run.0,
-                    round: *round,
-                    attempt: *attempt,
-                }),
-                work::Left::Act { run, round } => cell_of(*run).map(|cell| LeftOf::Act {
-                    cell,
-                    run: run.0,
-                    round: *round,
-                }),
-                work::Left::Call { call } => (runs.iter()).find_map(|run| {
-                    let made = run.calls.iter().find(|c| c.call == call.0)?;
-                    let tool = match &made.what {
-                        Call::Tool { name, .. } => name.clone(),
-                        _ => return None,
-                    };
-                    Some(LeftOf::Call {
-                        cell: run.cell.clone(),
-                        run: run.run,
-                        call: call.0,
-                        tool,
-                    })
-                }),
-                work::Left::Ping { line, session } => Some(LeftOf::Ping {
-                    line: line.clone(),
-                    session: *session,
-                }),
-                work::Left::Fork { run, round } => cell_of(*run).map(|cell| LeftOf::Fork {
-                    cell,
-                    run: run.0,
-                    round: *round,
-                }),
-            };
-            if let Some(of) = of {
-                left_behind.push((at, of, left.processes));
-            }
-        }
-        let short_of_time = (kept.work.short_of_time.iter())
-            .filter_map(|short| {
-                let at = kept.work.time_of(short.at)?.0;
-                let count = |how: work::ShortHow| short.tests.iter().filter(|t| t.how == how).count();
-                let counts = [
-                    count(work::ShortHow::Stopped),
-                    count(work::ShortHow::NotStarted),
-                    count(work::ShortHow::Refused),
-                ];
-                Some((at, counts))
-            })
-            .collect();
+        let left_behind = left_behind_of(kept, &runs)?;
+        let short_of_time = short_of_time_of(kept)?;
         let ending = match ended(driver, kept, at_once)? {
             Some(Ending::Merged(at)) => Some(Ended::Merged {
                 at,
@@ -1076,10 +1352,10 @@ fn stops_of(
         None if kept.on.installed() => {
             let stretches = driver::time::stretches_to(
                 &kept,
-                &held.everything,
+                &held.retired,
                 &held.stops,
                 &held.outside,
-                held.turns_of_others(&kept),
+                held.turns_of_project(&kept),
                 now,
                 going.then_some(now),
                 decided,
@@ -1164,6 +1440,7 @@ fn held_slots(kept: Kept<'_>, runs: &[Run]) -> (Spans, Spans) {
 
 /// The stretches, joined where they overlap or touch, in order; an end of none is a stretch still going on.
 fn joined(mut stretches: Vec<(u64, Option<u64>)>) -> Vec<(u64, Option<u64>)> {
+    // default: an open stretch sorts last and joins to an open end, which is its meaning.
     stretches.sort_by_key(|(from, until)| (*from, until.unwrap_or(u64::MAX)));
     let mut out: Vec<(u64, Option<u64>)> = Vec::new();
     for (from, until) in stretches {
@@ -1244,10 +1521,13 @@ impl Parts {
                         .expect("what held every work is kept where a part is worked out");
                     // What the part before it decided at the places of the records stays decided: the records are only
                     // added to.
+                    // default: a work with no part before has decided nothing.
                     let decided = before.map(|(_, _, part)| part.decided).unwrap_or_default();
                     let part = Part::of(driver, work, at_once, held, now, decided)?;
                     self.worked_out += 1;
                     // A work with no revision is worked out again at every read: no revision given is nought.
+                    // default: a work with no revision is worked out again at every read, so no revision given is
+                    // nought.
                     kept.insert(number, (revision.unwrap_or_default(), self.generation, part));
                 }
             }
@@ -1292,6 +1572,8 @@ impl System {
             short_of_time: Vec::new(),
             stopping: None,
             red_main: driver.red_main().iter().map(RedMain::of).collect(),
+            nightly_unknown: driver.nightly_unknown().iter().map(NightlyUnknown::of).collect(),
+            unread_main: driver.unread_main().iter().map(UnreadMain::of).collect(),
             waited: WaitedFor::default(),
         };
         let judged = driver.judged(None, now);
@@ -1399,6 +1681,7 @@ impl System {
                 }
                 for round in &run.rounds {
                     let of_round = judged.rounds.get(&(number, RunId(run.run), round.number));
+                    // default: a round with no judgment is unjudged.
                     let shown = of_round.map_or_else(Judged::default, Judged::of);
                     match round.ended {
                         None => system.under_way.push(UnderWay::Round {
@@ -1523,6 +1806,7 @@ impl System {
         let starts: Vec<u64> = weeks.to_vec();
         for week in &mut system.weeks {
             let next = starts.iter().find(|start| **start > week.start).copied();
+            // default: the last week runs to now.
             week.waited = WeekWaited::of(held(), (week.start, next.unwrap_or(now.0)), now.0, &crowds, slots);
         }
         system.by_project = (by_project.into_iter())
@@ -1630,6 +1914,7 @@ fn ci_tally<'p>(parts: impl Iterator<Item = &'p Part>, window: (u64, u64)) -> Ta
 fn slots_in(history: &[store::SlotsRecord], window: (u64, u64)) -> (Option<usize>, bool) {
     let mut most = None;
     for (i, record) in history.iter().enumerate() {
+        // default: the last record of the slots runs on with no end.
         let until = history.get(i + 1).map_or(u64::MAX, |next| next.at.0);
         if record.at.0 < window.1 && until > window.0 {
             most = most.max(Some(record.slots));
@@ -1650,6 +1935,7 @@ impl Crowd {
     fn of(stretches: impl Iterator<Item = (u64, Option<u64>)>, now: u64) -> Crowd {
         let mut moves: Vec<(u64, i64)> = Vec::new();
         for (from, until) in stretches {
+            // default: a stretch with no end is going on, which is until now.
             let until = until.unwrap_or(now);
             if until > from {
                 moves.push((from, 1));
@@ -1736,6 +2022,8 @@ impl WaitedFor {
                     .flat_map(|part| part.running.iter().flatten().map(|(from, _)| *from)),
             )
             .min();
+        // default: where no span is given the window starts at the earliest thing done, and with none it is empty at
+        // now.
         let window = (from.or(begins).unwrap_or(now), now);
         let mut by = tallies(parts.clone(), window, now);
         let ci_parts = ci_tally(parts.clone(), window).stopped();
@@ -1749,9 +2037,11 @@ impl WaitedFor {
                 .iter()
                 .map(|reason| WaitedBy {
                     reason: *reason,
+                    // default: a cause with no stops tallies nothing.
                     stopped: by.remove(&Cause::Wait(*reason)).unwrap_or_default().stopped(),
                 })
                 .collect(),
+            // default: a cause with no stops tallies nothing.
             unseparated: by.remove(&Cause::Unseparated).unwrap_or_default().stopped(),
             ci: CiWaited {
                 waited: ci_parts,
@@ -1779,6 +2069,7 @@ impl WeekWaited {
         let mut by = tallies(parts.clone(), window, now);
         let mut total_ms = [0; 5];
         for (i, reason) in WaitReason::ALL.iter().enumerate() {
+            // default: a cause that no stop of the week has waited no milliseconds.
             total_ms[i] = by.remove(&Cause::Wait(*reason)).map_or(0, |tally| tally.total);
         }
         WeekWaited {
@@ -1859,6 +2150,7 @@ pub(crate) async fn system(
     };
     let read = move |driver: &Driver, now| {
         // Each part kept is that of a work at its revision, whatever a read before did, so a read goes on from them.
+        // default: a poisoned lock over parts that each stand at their own revision is taken over.
         let mut parts = parts.lock().unwrap_or_else(PoisonError::into_inner);
         System::kept(driver, now, &weeks, &mut parts)
     };
@@ -1888,12 +2180,18 @@ mod tests {
         let red = driver::red_main::Red {
             project: "Firn-wf".to_string(),
             since: work::Time(1_700_000_000_000),
+            came: work::Time(1_700_000_000_000),
             tests: vec![driver::red_main::RedTest {
                 unit: "carry".to_string(),
                 name: "tools::tests::b".to_string(),
                 head: "9f8e7d6c".to_string(),
             }],
+            checks: vec![driver::red_main::RedCheck {
+                name: "lint".to_string(),
+                head: "9f8e7d6c".to_string(),
+            }],
             waiting: vec![store::WorkNumber(184)],
+            nightly: Vec::new(),
         };
         let said = serde_json::to_value(RedMain::of(&red)).expect("it is said");
         assert_eq!(
@@ -1902,11 +2200,126 @@ mod tests {
                 "project": "Firn-wf",
                 "since": 1_700_000_000_000u64,
                 "tests": [{ "unit": "carry", "name": "tools::tests::b", "head": "9f8e7d6c" }],
+                "checks": [{ "name": "lint", "head": "9f8e7d6c" }],
                 "waiting": [184],
             })
         );
         let back: RedMain = serde_json::from_value(said).expect("it is read");
         assert_eq!(back, RedMain::of(&red));
+    }
+
+    // A nightly workflow that failed is said with the run it rests on, why it failed as far as the engine read it, and, for
+    // the System view alone, the end of what the step that failed each job printed: what `wait` carries leaves that out. A
+    // workflow the engine cannot say as it is is said with its reason. Milliseconds; the one test of these wire shapes.
+    #[test]
+    fn a_nightly_workflow_that_failed_and_one_not_known_are_said_as_the_page_and_the_command_line_read_them() {
+        let failure = driver::nightly::Failure {
+            workflow: "nightly.yml".to_string(),
+            run: store::NightlyRun {
+                id: 77,
+                url: "https://github.example/actions/runs/77".to_string(),
+                commit: "9f8e7d6c".to_string(),
+                at: work::Time(1_700_000_100_000),
+            },
+            found: Some(store::NightlyFound {
+                jobs: vec![store::NightlyJob {
+                    name: "lint".to_string(),
+                    url: None,
+                    tail: Some("error: this `if` statement can be collapsed".to_string()),
+                }],
+                jobs_unread: None,
+                tests: store::NightlyTests::Read {
+                    failed: vec![store::NightlyTest {
+                        unit: "io".to_string(),
+                        name: "reads::a_file".to_string(),
+                    }],
+                    unbuilt: Vec::new(),
+                    more: 2,
+                },
+            }),
+            since: work::Time(1_700_000_000_000),
+            heard: work::Time(1_700_000_200_000),
+        };
+        let red = NightlyRed::of(&failure);
+        let expected = serde_json::json!({
+            "workflow": "nightly.yml",
+            "url": "https://github.example/actions/runs/77",
+            "commit": "9f8e7d6c",
+            "ended": 1_700_000_100_000u64,
+            "jobs": [{ "name": "lint", "tail": "error: this `if` statement can be collapsed" }],
+            "failed": [{ "unit": "io", "name": "reads::a_file" }],
+            "unbuilt": [],
+            "more": 2,
+        });
+        assert_eq!(serde_json::to_value(&red).expect("it is said"), expected);
+        let mut for_wait = expected.clone();
+        for_wait["jobs"] = serde_json::json!([{ "name": "lint" }]);
+        assert_eq!(
+            serde_json::to_value(red.clone().without_tails()).expect("it is said"),
+            for_wait,
+            "what a job's step printed is left out of what `wait` carries"
+        );
+        assert_eq!(serde_json::from_value::<NightlyRed>(expected).expect("it is read"), red);
+        // A failed run whose results could not be read says no test failed in no way: that they are not known, and why.
+        let mut unread = failure.clone();
+        unread.found = Some(store::NightlyFound {
+            jobs: Vec::new(),
+            jobs_unread: Some("HTTP 404: Not Found".to_string()),
+            tests: store::NightlyTests::Unread("the run uploaded no artifact test-results".to_string()),
+        });
+        let said = serde_json::to_value(NightlyRed::of(&unread)).expect("it is said");
+        assert_eq!(said["jobsUnread"], "HTTP 404: Not Found");
+        assert_eq!(said["testsUnread"], "the run uploaded no artifact test-results");
+        assert_eq!(said["failed"], serde_json::json!([]));
+        let unknown = driver::nightly::Unknown {
+            project: "Firn-wf".to_string(),
+            workflow: "nightly.yml".to_string(),
+            reason: driver::nightly::Reason::Unreadable {
+                why: "HTTP 502: Bad Gateway".to_string(),
+                held: true,
+            },
+            since: work::Time(1_700_000_000_000),
+        };
+        let said = serde_json::to_value(NightlyUnknown::of(&unknown)).expect("it is said");
+        assert_eq!(
+            said,
+            serde_json::json!({
+                "project": "Firn-wf",
+                "workflow": "nightly.yml",
+                "since": 1_700_000_000_000u64,
+                "reason": { "kind": "unreadable", "why": "HTTP 502: Bad Gateway", "held": true },
+            })
+        );
+        let not_run = driver::nightly::Unknown {
+            reason: driver::nightly::Reason::NotRun {
+                why: "it has no run on main".to_string(),
+                last: None,
+            },
+            ..unknown
+        };
+        let said = serde_json::to_value(NightlyUnknown::of(&not_run)).expect("it is said");
+        assert_eq!(
+            said["reason"],
+            serde_json::json!({ "kind": "notRun", "why": "it has no run on main" })
+        );
+    }
+
+    // A project whose main's head could not be read is said to the page and the command line with since when and why,
+    // in the names the page reads. Milliseconds; the one test of this wire shape.
+    #[test]
+    fn a_head_of_main_that_cannot_be_read_is_said_as_the_page_and_the_command_line_read_it() {
+        let unread = driver::UnreadMain {
+            project: "Firn-wf".to_string(),
+            since: work::Time(1_700_000_000_000),
+            why: "GitHub answered 502".to_string(),
+        };
+        let said = serde_json::to_value(UnreadMain::of(&unread)).expect("it is said");
+        assert_eq!(
+            said,
+            serde_json::json!({ "project": "Firn-wf", "since": 1_700_000_000_000u64, "why": "GitHub answered 502" })
+        );
+        let back: UnreadMain = serde_json::from_value(said).expect("it is read");
+        assert_eq!(back, UnreadMain::of(&unread));
     }
 
     // A round with no model recorded is an act's where the version its work is on has its cell as an engine's, and is
@@ -1954,7 +2367,7 @@ mod tests {
                 usd_micros: 20_000,
                 uncached_tokens: 5,
                 cache_written_tokens: Some(2),
-                ..Default::default()
+                ..work::Spent::NOTHING
             },
             failed: None,
         });
@@ -1979,6 +2392,115 @@ mod tests {
                 spent.rounds
             ),
             (320_000, 23, 102, 18_100, 0)
+        );
+    }
+
+    /// The work, with a process left behind by this, kept at the place 2 which a moment covers, and one that covers none
+    /// where `timed` says so.
+    fn left_by(of: work::Left, timed: bool) -> Work {
+        let mut work = Work::default();
+        if timed {
+            work.moments.push(work::Moment {
+                from: decide::Seq(1),
+                at: Time(1_000),
+            });
+        }
+        work.left_behind.push(work::LeftBehind {
+            at: decide::Seq(2),
+            of,
+            processes: 1,
+        });
+        work
+    }
+
+    /// What the work's part of the System view says of the process the work's records name as left behind by this.
+    fn said_of(of: work::Left, timed: bool) -> Result<Vec<(u64, LeftOf, usize)>, Broken> {
+        let installed = flow();
+        let on = driver::On::NotKept { end: End::Merged };
+        let work = left_by(of, timed);
+        let stored = Stored::new(&installed.name);
+        let kept = stored.kept(&installed, &on, &work);
+        left_behind_of(kept, &runs(kept)?)
+    }
+
+    // A process left behind by a run, a try or a call the work does not hold, or kept at no time, is a record the part
+    // of the view cannot be made from: it is Broken and says which, where it was dropped from the view with the rest
+    // shown. Fails where such a process is left out. Milliseconds.
+    #[test]
+    fn a_process_left_behind_by_what_the_work_does_not_hold_breaks_its_part_of_the_view_and_says_which() {
+        let run = RunId(9);
+        for of in [
+            work::Left::Try {
+                run,
+                round: 1,
+                attempt: 1,
+            },
+            work::Left::Act { run, round: 1 },
+            work::Left::Fork { run, round: 1 },
+        ] {
+            let broken = said_of(of, true).expect_err("the part is broken");
+            assert_eq!(
+                broken.0,
+                "the process left behind at place 2 was left by run 9, which the work does not hold"
+            );
+        }
+        let broken = said_of(work::Left::Call { call: CallId(5) }, true).expect_err("the part is broken");
+        assert_eq!(
+            broken.0,
+            "the process left behind at place 2 was left by call 5, which the work does not hold"
+        );
+        let ping = work::Left::Ping {
+            line: "engineer".to_string(),
+            session: 0,
+        };
+        let broken = said_of(ping.clone(), false).expect_err("the part is broken");
+        assert_eq!(broken.0, "the process left behind at place 2 was kept at no time");
+        // A process of a line's session needs no run, and is given as it was kept.
+        assert_eq!(
+            said_of(ping, true).expect("the part is made"),
+            vec![(
+                1_000,
+                LeftOf::Ping {
+                    line: "engineer".to_string(),
+                    session: 0
+                },
+                1
+            )]
+        );
+    }
+
+    // The tests a budget kept from their end, kept at no time, break the work's part of the view and say so, where the
+    // call was left out of it; kept at a time, they are counted by how they were kept. Fails where the call is left out.
+    // Milliseconds.
+    #[test]
+    fn tests_kept_from_their_end_at_no_time_break_the_part_of_the_view_and_say_so() {
+        let installed = flow();
+        let on = driver::On::NotKept { end: End::Merged };
+        let stored = Stored::new(&installed.name);
+        let short = |how| work::ShortOfTime {
+            at: decide::Seq(2),
+            call: CallId(1),
+            budget: 60,
+            tests: vec![work::Short {
+                name: "a".to_string(),
+                how,
+                millis: None,
+            }],
+        };
+        let mut work = Work::default();
+        work.short_of_time.push(short(work::ShortHow::Stopped));
+        let broken = short_of_time_of(stored.kept(&installed, &on, &work)).expect_err("the part is broken");
+        assert_eq!(
+            broken.0,
+            "the tests kept from their end at place 2 were kept at no time"
+        );
+        work.moments.push(work::Moment {
+            from: decide::Seq(1),
+            at: Time(1_000),
+        });
+        assert_eq!(
+            short_of_time_of(stored.kept(&installed, &on, &work)).expect("the part is made"),
+            vec![(1_000, [1, 0, 0])]
         );
     }
 
@@ -2050,7 +2572,7 @@ mod tests {
         let none = driver::On::NotKept { end: End::Merged };
         let stored = Stored::new(&installed.name);
         let held = HeldAll {
-            everything: Vec::new(),
+            retired: Vec::new(),
             stops: Vec::new(),
             outside: Vec::new(),
             turns: Vec::new(),
@@ -2095,12 +2617,11 @@ mod tests {
         assert_eq!((stops, live), (None, false), "a work that kept nothing, on no version");
     }
 
-    // A work's time begins where the owner first let it on (decision the-bar-begins-when-the-work-is-first-let-on), and
-    // the stops are counted from the same stretches: the time the work stood paused before is no stop, and what it waited
-    // for between that and its first round is one. The owner paused the work at once, a request was written at 1000, the
-    // owner let it on at 3000, its first round began at 9000 and failed at 12_000; with nothing in the way, it waited for
-    // a slot from 3000 to 9000. Milliseconds. Fails where the stops begin at the first round, or the pause before the
-    // letting on is counted.
+    // A work's time begins where the owner first let it on, and the stops are counted from the same stretches: the time
+    // the work stood paused before is no stop, and what it waited for between that and its first round is one. The
+    // owner paused the work at once, a request was written at 1000, the owner let it on at 3000, its first round began
+    // at 9000 and failed at 12_000; with nothing in the way, it waited for a slot from 3000 to 9000. Milliseconds.
+    // Fails where the stops begin at the first round, or the pause before the letting on is counted.
     #[test]
     fn a_wait_before_the_first_round_is_a_stop_from_the_time_the_work_was_first_let_on() {
         use engine::{Event, Gate};
@@ -2111,6 +2632,7 @@ mod tests {
             by: decide::Pauser::Owner,
             why: None,
             waits_for: Vec::new(),
+            batch: None,
         };
         engine::handle_held(&flow, &mut work, Time(0), paused, free, Gate::Open).expect("the owner pauses it");
         let wrote = Event::Wrote {
@@ -2137,11 +2659,11 @@ mod tests {
             failure: decide::run::Failure::Other,
             resets: None,
             hindrance: None,
-            spent: work::Spent::default(),
+            spent: work::Spent::NOTHING,
         };
         engine::handle(&flow, &mut work, Time(12_000), failed).expect("the round fails");
         let held = HeldAll {
-            everything: Vec::new(),
+            retired: Vec::new(),
             stops: Vec::new(),
             outside: Vec::new(),
             turns: Vec::new(),

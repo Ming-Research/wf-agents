@@ -55,31 +55,26 @@ pub trait Rounds: Send + Sync {
     /// next use of one of its own tools; once it was, the carrier says so by its teller
     /// ([`Teller::said_to_round`]), and words that reached the round before it ended are said before its end. Rounds
     /// carried out in no session are told nothing, as by default, and their cells take the words in their next round.
-    fn tell(&self, round: Round, told: Telling) {
-        let _ = (round, told);
-    }
+    fn tell(&self, _round: Round, _told: Telling) {}
 
     /// What the round of this number of the run was told and what came back of it, each try in order, as far as
     /// this carrier keeps them; no try where it keeps nothing, as by default. Unlike the others, this is called off
     /// the loop, on a thread that may wait on the disk; an error says why what was kept could not be read.
-    fn told(&self, work: WorkNumber, run: RunId, round: usize) -> Result<Told, String> {
-        let _ = (work, run, round);
+    fn told(&self, _work: WorkNumber, _run: RunId, _round: usize) -> Result<Told, String> {
         Ok(Told::default())
     }
 
     /// The system prompt the line's session of this number, the line's first being none, began with, as this carrier
     /// kept it for the work; none where it kept none, as by default and for rounds carried out in no session. It is
     /// called off the loop, as [`Rounds::told`] is.
-    fn system(&self, work: WorkNumber, line: &str, session: u32) -> Result<Option<String>, String> {
-        let _ = (work, line, session);
+    fn system(&self, _work: WorkNumber, _line: &str, _session: u32) -> Result<Option<String>, String> {
         Ok(None)
     }
 
     /// What the agent of the round of this number of the run did from the mark on, as this carrier keeps it as it
     /// comes: each thing whole in the order done, every try in order, and the mark the next read goes on from; nothing
     /// where it keeps none, as by default. It is called off the loop, as [`Rounds::told`] is.
-    fn doing(&self, work: WorkNumber, run: RunId, round: usize, from: Mark) -> Result<Doings, String> {
-        let _ = (work, run, round);
+    fn doing(&self, _work: WorkNumber, _run: RunId, _round: usize, from: Mark) -> Result<Doings, String> {
         Ok(Doings {
             done: Vec::new(),
             next: from,
@@ -90,15 +85,13 @@ pub trait Rounds: Send + Sync {
     /// with git: what the work changed, and, of a work that merged with no pull request kept, the pull request its
     /// merge names; nothing, as by default, for rounds that keep no repository. It is called off the loop, as
     /// [`Rounds::fork`] is.
-    fn seen(&self, of: OfWork) -> Pin<Box<dyn Future<Output = Result<Seen, String>> + Send + '_>> {
-        let _ = of;
+    fn seen(&self, _of: OfWork) -> Pin<Box<dyn Future<Output = Result<Seen, String>> + Send + '_>> {
         Box::pin(async { Ok(Seen::default()) })
     }
 
     /// Each file the work changed, as [`Rounds::seen`] counts them; none, as by default, where nothing tells what it
     /// changed. It is called off the loop.
-    fn changes(&self, of: OfWork) -> Pin<Box<dyn Future<Output = Result<Option<Changes>, String>> + Send + '_>> {
-        let _ = of;
+    fn changes(&self, _of: OfWork) -> Pin<Box<dyn Future<Output = Result<Option<Changes>, String>> + Send + '_>> {
         Box::pin(async { Ok(None) })
     }
 
@@ -106,18 +99,16 @@ pub trait Rounds: Send + Sync {
     /// as by default, where the work changed no file of that path. It is called off the loop.
     fn diff(
         &self,
-        of: OfWork,
-        path: String,
+        _of: OfWork,
+        _path: String,
     ) -> Pin<Box<dyn Future<Output = Result<Option<Diff>, String>> + Send + '_>> {
-        let _ = (of, path);
         Box::pin(async { Ok(None) })
     }
 
     /// The pull requests open on the host of this project's repository, as the carrier that keeps the repository asks
     /// the host; none, as by default, where the host has no pull requests, as the local repository; or why the host
     /// could not say. It is called off the loop.
-    fn open_pulls(&self, project: &str) -> Pin<Box<dyn Future<Output = PullsSaid> + Send + '_>> {
-        let _ = project;
+    fn open_pulls(&self, _project: &str) -> Pin<Box<dyn Future<Output = PullsSaid> + Send + '_>> {
         Box::pin(async { Ok(None) })
     }
 
@@ -131,8 +122,7 @@ pub trait Rounds: Send + Sync {
     /// Asks a fork of the session the round ran in a question (design document `testing`, 27), as the planner asks
     /// it: what the fork answered, or why it could not be asked. It is called off the loop, as [`Rounds::told`] is,
     /// and takes no slot. Rounds carried out in no session have none to fork, as by default.
-    fn fork(&self, fork: Fork) -> Pin<Box<dyn Future<Output = Result<Forked, ForkFailed>> + Send + '_>> {
-        let _ = fork;
+    fn fork(&self, _fork: Fork) -> Pin<Box<dyn Future<Output = Result<Forked, ForkFailed>> + Send + '_>> {
         Box::pin(async {
             Err(ForkFailed::from(
                 "these rounds are carried out in no session, which a fork could be asked of",
@@ -143,20 +133,15 @@ pub trait Rounds: Send + Sync {
     /// Sends the session a keep-warm ping, which only keeps its prompt cache from letting it go while its line waits:
     /// the reply says once what it took, or why it failed. Rounds carried out in no session are given none; by default
     /// a ping fails, saying so.
-    fn ping(&self, ping: Ping, reply: PingReply) {
-        let _ = ping;
-        reply.failed(
-            "these rounds are carried out in no session".to_string(),
-            Spent::default(),
-        );
+    fn ping(&self, _ping: Ping, reply: PingReply) {
+        reply.failed("these rounds are carried out in no session".to_string(), Spent::NOTHING);
     }
 
     /// Lets go of what the rounds of this kind made for the work outside the engine, the work having ended and nothing
     /// of it being under way; the reply says once that it is let go. Given again after the process started again, it is
     /// the same letting go, and what was let go already is found let go. Rounds that make nothing outside the engine
     /// let go of nothing, as by default.
-    fn release(&self, release: Release, reply: ReleaseReply) {
-        let _ = release;
+    fn release(&self, _release: Release, reply: ReleaseReply) {
         reply.released();
     }
 }
@@ -301,6 +286,7 @@ impl PingReply {
 
     /// The agents' service said this of the usage of the account of this name, which the ping ran under.
     pub fn usage(&self, account: String, said: Said) {
+        // default: the send fails only where the loop has ended and the process is stopping, so no one is left to tell.
         let _ = self.to.send(Message::Usage { account, said });
     }
 
@@ -312,7 +298,7 @@ impl PingReply {
             session: self.session,
         };
         let event = Event::LeftBehind { of, processes };
-        // Where the loop has ended, the process is stopping: what the ping left is not counted.
+        // default: where the loop has ended, the process is stopping: what the ping left is not counted.
         let _ = self.to.send(Message::Happened { work: self.work, event });
     }
 
@@ -323,7 +309,8 @@ impl PingReply {
             spent,
             failed,
         };
-        // Where the loop has ended, the process is stopping: a ping still due is given again when it starts again.
+        // default: where the loop has ended, the process is stopping: a ping still due is given again when it starts
+        // again.
         let _ = self.to.send(Message::Happened { work: self.work, event });
     }
 }
@@ -358,7 +345,8 @@ impl ReleaseReply {
 
     /// What the work held could not be let go, for this reason.
     pub fn failed(self, why: String) {
-        // Where the loop has ended, the process is stopping: the release is handed out again when it starts again.
+        // default: where the loop has ended, the process is stopping: the release is handed out again when it starts
+        // again.
         let _ = self.to.send(Message::Happened {
             work: self.work,
             event: Event::NotReleased { why },
@@ -367,7 +355,8 @@ impl ReleaseReply {
 
     /// What the work held is let go.
     pub fn released(self) {
-        // Where the loop has ended, the process is stopping: the release is handed out again when it starts again.
+        // default: where the loop has ended, the process is stopping: the release is handed out again when it starts
+        // again.
         let _ = self.to.send(Message::Happened {
             work: self.work,
             event: Event::Released,
@@ -638,7 +627,7 @@ impl std::fmt::Debug for Token {
 }
 
 /// What keeps the tokens of the accounts the agents' program may run under, outside the engine, each under its
-/// account's name; and what the program says of a token: the command that makes one, and how long one lasts. Each
+/// account's name; and what the program says of a token: how the owner gets one to add, and how long one lasts. Each
 /// method may wait on what keeps the tokens, and is called off the loop.
 pub trait Tokens: Send + Sync {
     /// Keeps the token under the name, in place of any kept under it before.
@@ -654,11 +643,12 @@ pub trait Tokens: Send + Sync {
     /// it says so, no account is added or taken, and no agent runs.
     fn closed(&self) -> Option<String>;
 
-    /// The command the owner runs, signed in to an account in the browser, to make a token of it.
-    fn making(&self) -> String;
+    /// The sentence the page shows under the form that adds an account: how the owner gets the token to paste, as the
+    /// program in use says it.
+    fn adding(&self) -> String;
 
-    /// How long a token lasts from when it is made, in milliseconds.
-    fn life_ms(&self) -> u64;
+    /// How long a token lasts from when it is added, in milliseconds; none where it has no end.
+    fn life_ms(&self) -> Option<u64>;
 }
 
 /// Tokens kept in this process's memory alone, for tests and the scripted carriers.
@@ -669,6 +659,8 @@ pub struct KeptTokens {
     refusing: Mutex<Option<String>>,
     /// Why no token can be let go of, where a test says so.
     holding: Mutex<Option<String>>,
+    /// Whether a token has no end, as an API key has none, where a test says so; else it lasts a year.
+    endless: bool,
 }
 
 /// A year, in milliseconds: how long a token lasts, as the agents' program says of the tokens it makes.
@@ -676,6 +668,8 @@ pub const YEAR_MS: u64 = 365 * 24 * 60 * 60 * 1000;
 
 /// What a lock holds, whole whatever panicked while it was held: each change is one insert, take or set.
 fn locked<T>(lock: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    // default: a poisoned lock is taken as it stands because each change under these locks is one insert, take or set,
+    // so the value is whole whatever panicked, as the doc says.
     lock.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -683,6 +677,14 @@ impl KeptTokens {
     /// Tokens kept in memory, none refused.
     pub fn new() -> KeptTokens {
         KeptTokens::default()
+    }
+
+    /// Tokens kept in memory, none refused, each with no end.
+    pub fn endless() -> KeptTokens {
+        KeptTokens {
+            endless: true,
+            ..KeptTokens::default()
+        }
     }
 
     /// Tokens kept in memory, none kept or given for this reason.
@@ -731,12 +733,13 @@ impl Tokens for KeptTokens {
         locked(&self.refusing).clone()
     }
 
-    fn making(&self) -> String {
-        "claude setup-token".to_string()
+    fn adding(&self) -> String {
+        "Run `claude setup-token` while the browser is signed in to that account, and paste the token it prints."
+            .to_string()
     }
 
-    fn life_ms(&self) -> u64 {
-        YEAR_MS
+    fn life_ms(&self) -> Option<u64> {
+        (!self.endless).then_some(YEAR_MS)
     }
 }
 
@@ -751,6 +754,9 @@ pub struct Carriers {
     /// How many rounds of agents may go on at once as the engine starts: it gives the agents no more than this, until the
     /// owner sets other slots, and the others wait for a slot in the engine's order. The engine's own acts take none.
     pub slots: usize,
+    /// The project the observations the engine adds of its own are of, which the installation names
+    /// (decision the-engines-own-project-is-a-required-setting).
+    pub engine_project: String,
     /// How many open children an act may leave an item with, as the installation's settings say
     /// ([`driver::Driver::hold_children`]); none where no settings say, when no act is held to a number of them.
     pub children: Option<driver::Children>,
@@ -897,6 +903,9 @@ pub struct ToolCall {
     /// For a call of the tool that runs the project's tests: the tests that are red on the main of the work's project,
     /// which a failed test of the result is said to be among (crate `driver`, module `red_main`).
     pub red_on_main: Vec<driver::red_main::RedTest>,
+    /// For a call of the tool that runs the project's tests: the named checks that are red on the main of the work's
+    /// project, which a failed check of the result is said to be among.
+    pub red_checks_on_main: Vec<driver::red_main::RedCheck>,
 }
 
 /// The way to say once that a round ended, or that it failed.
@@ -957,7 +966,8 @@ impl RoundReply {
             came,
             spent,
         };
-        // Where the loop has ended, the process is stopping: the round is handed out again when it starts again.
+        // default: where the loop has ended, the process is stopping: the round is handed out again when it starts
+        // again.
         let _ = self.to.send(Message::Happened { work: self.work, event });
     }
 
@@ -971,8 +981,10 @@ impl RoundReply {
             by: Pauser::Engine,
             why: Some(why),
             waits_for: Vec::new(),
+            batch: None,
         };
-        // Where the loop has ended, the process is stopping: the round is handed out again when it starts again.
+        // default: where the loop has ended, the process is stopping: the round is handed out again when it starts
+        // again.
         let _ = self.to.send(Message::Happened {
             work: self.work,
             event: paused,
@@ -994,8 +1006,10 @@ impl RoundReply {
             by: Pauser::Engine,
             why: Some(pause),
             waits_for: Vec::new(),
+            batch: None,
         };
-        // Where the loop has ended, the process is stopping: the round is handed out again when it starts again.
+        // default: where the loop has ended, the process is stopping: the round is handed out again when it starts
+        // again.
         let _ = self.to.send(Message::Happened {
             work: self.work,
             event: paused,
@@ -1023,7 +1037,8 @@ impl RoundReply {
             hindrance,
             spent,
         };
-        // Where the loop has ended, the process is stopping: the round is handed out again when it starts again.
+        // default: where the loop has ended, the process is stopping: the round is handed out again when it starts
+        // again.
         let _ = self.to.send(Message::Happened { work: self.work, event });
     }
 }
@@ -1060,7 +1075,15 @@ impl Hosting {
     /// kept once.
     pub fn pulled(&self, number: u64, url: String) {
         let event = Event::Pulled { number, url };
-        // Where the loop has ended, the process is stopping: what is given again finds the pull request again.
+        // default: where the loop has ended, the process is stopping: what is given again finds the pull request again.
+        let _ = self.to.send(Message::Happened { work: self.work, event });
+    }
+
+    /// The engine merged the work's branch, landing `commit` on main, where `checked`, the commit the check judged, has
+    /// the same tree; said again for the same merge, it is kept once.
+    pub fn merged(&self, checked: String, commit: String) {
+        let event = Event::Merged { checked, commit };
+        // default: where the loop has ended, the process is stopping: what is given again finds the merge made already.
         let _ = self.to.send(Message::Happened { work: self.work, event });
     }
 
@@ -1068,7 +1091,7 @@ impl Hosting {
     /// jobs took, or that it gives no time; said again for the same run, it is kept once.
     pub fn timed(&self, reading: work::Reading) {
         let event = Event::Timed { reading };
-        // Where the loop has ended, the process is stopping: what is given again reads the run again.
+        // default: where the loop has ended, the process is stopping: what is given again reads the run again.
         let _ = self.to.send(Message::Happened { work: self.work, event });
     }
 
@@ -1077,7 +1100,7 @@ impl Hosting {
     /// kept once.
     pub fn short_of_time(&self, call: CallId, budget: u64, tests: Vec<work::Short>) {
         let event = Event::ShortOfTime { call, budget, tests };
-        // Where the loop has ended, the process is stopping: what is given again says it again.
+        // default: where the loop has ended, the process is stopping: what is given again says it again.
         let _ = self.to.send(Message::Happened { work: self.work, event });
     }
 
@@ -1085,7 +1108,7 @@ impl Hosting {
     /// many processes running in its group, which the host stopped: said before the round's end or the call's result.
     pub fn left_behind(&self, of: Left, processes: usize) {
         let event = Event::LeftBehind { of, processes };
-        // Where the loop has ended, the process is stopping: what the check left is not counted.
+        // default: where the loop has ended, the process is stopping: what the check left is not counted.
         let _ = self.to.send(Message::Happened { work: self.work, event });
     }
 }
@@ -1093,7 +1116,7 @@ impl Hosting {
 impl Saying {
     /// Where it stands now; none where it no longer stands anywhere it says, as once the CI run it ran as has ended.
     pub fn say(&self, along: Option<Along>) {
-        // Where the loop has ended, the process is stopping: what is given again says it again.
+        // default: where the loop has ended, the process is stopping: what is given again says it again.
         let _ = self.to.send(Message::Along {
             work: self.work,
             under: self.under,
@@ -1107,7 +1130,7 @@ impl Teller {
     /// lines the run guard judges it by: no record holds it, and the engine keeps the latest while the round is under
     /// way. Said again for each call of the round.
     pub fn going(&self, round: usize, going: Going) {
-        // Where the loop has ended, the process is stopping: what is given again says it again.
+        // default: where the loop has ended, the process is stopping: what is given again says it again.
         let _ = self.to.send(Message::Along {
             work: self.work,
             under: Under::Round { run: self.run, round },
@@ -1207,6 +1230,7 @@ impl Teller {
 
     /// The agents' service said this of the usage of the account of this name, which the round runs under.
     pub fn usage(&self, account: String, said: Said) {
+        // default: the send fails only where the loop has ended and the process is stopping, so no one is left to tell.
         let _ = self.to.send(Message::Usage { account, said });
     }
 
@@ -1214,6 +1238,7 @@ impl Teller {
     /// at a request of the act that it answered without an error. It serves the round, which a wait every work shares
     /// for it may be over by.
     pub fn answered(&self) {
+        // default: the send fails only where the loop has ended and the process is stopping, so no one is left to tell.
         let _ = self.to.send(Message::Answered {
             work: self.work,
             run: self.run,
@@ -1221,7 +1246,8 @@ impl Teller {
     }
 
     fn tell(&self, event: Event) {
-        // Where the loop has ended, the process is stopping: the round is handed out again when it starts again.
+        // default: where the loop has ended, the process is stopping: the round is handed out again when it starts
+        // again.
         let _ = self.to.send(Message::Happened { work: self.work, event });
     }
 }
@@ -1258,7 +1284,8 @@ impl CallReply {
             obstacle,
             retry,
         };
-        // Where the loop has ended, the process is stopping: the call is handed out again when it starts again.
+        // default: where the loop has ended, the process is stopping: the call is handed out again when it starts
+        // again.
         let _ = self.to.send(Message::Happened { work: self.work, event });
     }
 
@@ -1268,7 +1295,8 @@ impl CallReply {
             call: self.call,
             result,
         };
-        // Where the loop has ended, the process is stopping: the call is handed out again when it starts again.
+        // default: where the loop has ended, the process is stopping: the call is handed out again when it starts
+        // again.
         let _ = self.to.send(Message::Happened { work: self.work, event });
     }
 }
@@ -1324,6 +1352,7 @@ mod tests {
             acts: Arc::new(Keeps(acts)),
             tools: Arc::new(NoTools),
             slots: 1,
+            engine_project: crate::Scripted::ENGINE_PROJECT.to_string(),
             children: None,
             outside: Arc::new(Well),
             host: None,

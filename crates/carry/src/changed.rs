@@ -26,6 +26,7 @@ use store::WorkNumber;
 use tokio::sync::Semaphore;
 
 use crate::git::{self, Place};
+use crate::settings::Project;
 
 /// What every diff here is given: no rename found, so that each path is a file of its own, and no program the
 /// repository's configuration names for a diff run.
@@ -95,6 +96,7 @@ impl Changed {
 
 /// Takes the lock of a map of what is known, whatever a panic left in it: each entry is whole once it is in.
 fn known<T>(map: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    // default: a poisoned lock is taken as it is because each entry in the map is whole once inserted.
     map.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -103,25 +105,31 @@ impl Known {
     /// [`Known::changed`] works them out: a look is made each time it is asked for.
     pub(crate) async fn stat(
         &self,
-        repo: &Path,
+        project: &Project,
         main: &str,
         (work, place): (WorkNumber, &Place),
     ) -> Result<Option<Diffstat>, String> {
-        let changed = self.changed(repo, main, work, place).await?;
+        let changed = self.changed(project, main, work, place).await?;
         Ok(changed.map(|changed| changed.stat()))
     }
 
     /// What the work at its place changed, where `main` names main's head in the repository; none where it has no
-    /// head to tell it from, as before its branch is made. It waits for its turn among the engine's looks.
+    /// head to tell it from, as before its branch is made. It waits for its turn among the engine's looks. Where the
+    /// worktree is there, the repository's configuration is refused first: the diff against the worktree runs the
+    /// filters it names on each file whose time changed, and the work's agent may write it at any time.
     pub(crate) async fn changed(
         &self,
-        repo: &Path,
+        project: &Project,
         main: &str,
         work: WorkNumber,
         place: &Place,
     ) -> Result<Option<Changed>, String> {
+        let repo = &project.repo;
         let _turn = LOOKING.acquire().await;
         let worktree = place.dir.is_dir();
+        if worktree {
+            git::configuration(project, place).await?;
+        }
         let Some(head) = self.head(repo, work, place, worktree).await? else {
             return Ok(None);
         };
@@ -159,12 +167,13 @@ impl Known {
     /// the work changed no file of the path.
     pub(crate) async fn diff(
         &self,
-        repo: &Path,
+        project: &Project,
         main: &str,
         (work, place): (WorkNumber, &Place),
         path: &str,
     ) -> Result<Option<Diff>, String> {
-        let Some(changed) = self.changed(repo, main, work, place).await? else {
+        let repo = &project.repo;
+        let Some(changed) = self.changed(project, main, work, place).await? else {
             return Ok(None);
         };
         let changes = &changed.changes;
@@ -205,6 +214,8 @@ impl Known {
         let title = git::git(repo, &["log", "-1", "--format=%s", commit]).await?;
         let named = (title.trim_end().strip_suffix(')'))
             .and_then(|title| title.rsplit_once("(#"))
+            // default: a title with no `(#N)` ending, or one whose N is not a number, names no pull request, which is
+            // the documented none.
             .and_then(|(_, number)| number.parse().ok());
         known(&self.pulls).insert(commit.to_string(), named);
         Ok(named)
@@ -304,7 +315,7 @@ fn numstat(out: &str) -> BTreeMap<String, Lines> {
             let (added, removed, path) = (fields.next()?, fields.next()?, fields.next()?);
             let lines = match (added.parse(), removed.parse()) {
                 (Ok(added), Ok(removed)) => Lines::Text { added, removed },
-                // `-` for each, of a binary file.
+                // default: git writes `-` for each count of a binary file, which is no number.
                 _ => Lines::Binary,
             };
             Some((path.to_string(), lines))
@@ -402,7 +413,9 @@ fn cut(path: &str, text: String) -> Diff {
 /// after. None where the words cannot be read back so, or what stands there is no commit's name.
 pub(crate) fn merged_commit(content: &str, text: &str) -> Option<String> {
     let (before, after) = text.split_once("{head}")?;
+    // default: `map_or` only trims the words around `{head}`, and a commit name that cannot be read back gives none.
     let lead = before.rsplit_once('}').map_or(before, |(_, lead)| lead);
+    // default: `map_or` only trims the words around `{head}`, and a commit name that cannot be read back gives none.
     let trail = after.split_once('{').map_or(after, |(trail, _)| trail);
     if lead.is_empty() {
         return None;

@@ -1,7 +1,8 @@
 //! What the GitHub host asks of GitHub, apart from what `git` pushes and fetches: the pull requests of a branch and
-//! their text, the merge and the closing of a pull request, and a workflow run by
-//! hand with its runs, their jobs, what they uploaded and the log of a job, and the runners the repository's workflows
-//! may run on. [`Gh`](super::gh::Gh) asks GitHub with the `gh` command line; the tests ask a fake.
+//! their text, the merge and the closing of a pull request, and a workflow run by hand with its runs (the latest of
+//! them, those created since a time, and one by its number), their jobs, what they uploaded and the log of a job, and
+//! the runners the repository's workflows may run on. [`Gh`](super::gh::Gh) asks GitHub with the `gh` command line;
+//! the tests ask a fake.
 
 use std::future::Future;
 
@@ -37,6 +38,9 @@ pub struct Pull {
 
 /// The most open pull requests of a repository [`Api::open_pulls`] reads.
 pub const OPEN_PULLS: usize = 1000;
+
+/// The most runs GitHub gives of a list of a workflow's runs that is cut by a branch, an event or a time.
+pub const WINDOW: usize = 1000;
 
 /// Whether a pull request is open, or was closed with or without its merge.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -109,13 +113,74 @@ pub struct Run {
     /// and `updated_at`): only for a run that completed and was not cancelled, and none where GitHub gives no usable
     /// times.
     pub took: Option<u64>,
+    /// When GitHub made it, in milliseconds since 1970, to the second.
+    pub created: u64,
 }
 
 /// What GitHub answered to a look at the runs of a workflow.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Listed {
-    /// The runs, and the entity tag GitHub gave this answer, which a later look sends back; none where it gave none.
-    Runs { runs: Vec<Run>, tag: Option<String> },
+    /// The latest runs, newest first, and the entity tag GitHub gave this answer, which a later look sends back; none
+    /// where it gave none. `all` says whether they are every run there is: GitHub says its list holds no more than it
+    /// gave.
+    Runs {
+        runs: Vec<Run>,
+        all: bool,
+        tag: Option<String>,
+    },
+    /// The runs are as the answer whose entity tag the look sent gave them: GitHub answered 304, which costs nothing
+    /// against its limit on requests.
+    Unchanged,
+}
+
+/// What GitHub answered to a look at one run, by its number.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum One {
+    /// The run, and the entity tag GitHub gave this answer, which a later look sends back; none where it gave none.
+    Run { run: Run, tag: Option<String> },
+    /// The run is as the answer whose entity tag the look sent gave it: GitHub answered 304, which costs nothing
+    /// against its limit on requests.
+    Unchanged,
+}
+
+/// The runs by hand of a workflow created since a time, as far as GitHub gives them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Window {
+    /// The runs read, each once, newest first as GitHub lists them.
+    pub runs: Vec<Run>,
+    /// Whether every run created since the time is among them. It is not where GitHub gave the most it gives of such a
+    /// list, [`WINDOW`], since it says nothing of whether it holds more.
+    pub complete: bool,
+}
+
+/// A run of a workflow on a branch, whatever started it (a schedule, a push, a person), as the reading of a nightly
+/// workflow reads it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Past {
+    /// Its number.
+    pub id: u64,
+    /// Where a person sees it.
+    pub url: String,
+    /// The commit it ran on.
+    pub commit: String,
+    /// Whether it has completed.
+    pub completed: bool,
+    /// How GitHub says it ended, where it has completed: `success`, `failure`, `timed_out`, `cancelled`, `skipped`,
+    /// `neutral`, `startup_failure`, `action_required` or `stale`; none where it has not.
+    pub conclusion: Option<String>,
+    /// When it began, in milliseconds since 1970; for a run not yet begun, when it was made.
+    pub started: u64,
+    /// When it ended (its last change, as GitHub records it), in milliseconds since 1970, where it has completed; none
+    /// where it has not.
+    pub ended: Option<u64>,
+}
+
+/// What GitHub answered to a look at the latest runs of a workflow on a branch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Latest {
+    /// The runs, newest first as GitHub lists them, and the entity tag GitHub gave this answer, which a later look sends
+    /// back; none where it gave none.
+    Runs { runs: Vec<Past>, tag: Option<String> },
     /// The runs are as the answer whose entity tag the look sent gave them: GitHub answered 304, which costs nothing
     /// against its limit on requests.
     Unchanged,
@@ -191,14 +256,39 @@ pub trait Api: Send + Sync + 'static {
     /// Deletes the branch of the repository; a branch that is not there is no fault.
     fn delete(&self, branch: &str) -> impl Future<Output = Result<(), Failed>> + Send;
 
-    /// The latest runs by hand of the workflow asked for on the branch. Given the entity tag of an earlier answer, it is
-    /// [`Listed::Unchanged`] where they are as that answer gave them; given none, it is never that.
+    /// The latest runs by hand of the workflow asked for on the branch, a hundred of them at most, and whether they are
+    /// every run there is. Given the entity tag of an earlier answer, it is [`Listed::Unchanged`] where they are as
+    /// that answer gave them; given none, it is never that.
     fn runs(
         &self,
         workflow: &str,
         branch: &str,
         tag: Option<&str>,
     ) -> impl Future<Output = Result<Listed, Failed>> + Send;
+
+    /// The runs by hand of the workflow on the branch that GitHub made at or after the time, in milliseconds since 1970
+    /// (it is taken to the second), whichever were made since, page after page: a run made while the pages are read
+    /// moves the later pages, and is read once.
+    fn runs_since(
+        &self,
+        workflow: &str,
+        branch: &str,
+        since: u64,
+    ) -> impl Future<Output = Result<Window, Failed>> + Send;
+
+    /// The run of this number. Given the entity tag of an earlier answer, it is [`One::Unchanged`] where it is as that
+    /// answer gave it; given none, it is never that. A run GitHub does not have is a refusal.
+    fn one_run(&self, id: u64, tag: Option<&str>) -> impl Future<Output = Result<One, Failed>> + Send;
+
+    /// The latest runs of the workflow on the branch, whatever started them, but for those of pull requests. Given the
+    /// entity tag of an earlier answer, it is [`Latest::Unchanged`] where they are as that answer gave them; given none,
+    /// it is never that.
+    fn latest_runs(
+        &self,
+        workflow: &str,
+        branch: &str,
+        tag: Option<&str>,
+    ) -> impl Future<Output = Result<Latest, Failed>> + Send;
 
     /// Runs the workflow by hand on the branch, with these inputs.
     fn dispatch(

@@ -6,7 +6,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use work::Time;
 
-use crate::Fault;
+use crate::{Fault, cached, execute};
 
 /// The longest a tag may be, in characters.
 pub const TAG_CHARS: usize = 40;
@@ -50,6 +50,7 @@ impl WorkNumber {
         if !digits.bytes().all(|b| b.is_ascii_digit()) {
             return None;
         }
+        // default: it returns none for text that is not a work number, and its callers decide what to do with none.
         digits.parse().ok().map(WorkNumber)
     }
 }
@@ -78,6 +79,7 @@ impl Continues {
         if let Some(name) = text.strip_prefix("branch:") {
             return Some(Continues::Branch(name.to_string()));
         }
+        // default: it returns none for words it did not make, and `items_of` turns that into a Fault.
         text.strip_prefix("pull:")?.parse().ok().map(Continues::Pull)
     }
 
@@ -258,7 +260,8 @@ pub(crate) fn add_item(db: &Connection, new: &First, at: Time) -> Result<ItemNum
             return Err(Fault::NoSuchDependency(on));
         }
     }
-    db.execute(
+    execute(
+        db,
         "INSERT INTO items (title, added, level, project, continues) VALUES (?1, ?2, ?3, ?4, ?5)",
         params![
             new.title,
@@ -270,14 +273,19 @@ pub(crate) fn add_item(db: &Connection, new: &First, at: Time) -> Result<ItemNum
     )?;
     let number = ItemNumber(db.last_insert_rowid().cast_unsigned());
     for on in depends_on {
-        db.execute(
+        execute(
+            db,
             "INSERT INTO depends (item, on_item) VALUES (?1, ?2)",
             params![number.0, on.0],
         )?;
     }
     let tags: BTreeSet<&String> = new.tags.iter().collect();
     for tag in tags {
-        db.execute("INSERT INTO tagged (item, tag) VALUES (?1, ?2)", params![number.0, tag])?;
+        execute(
+            db,
+            "INSERT INTO tagged (item, tag) VALUES (?1, ?2)",
+            params![number.0, tag],
+        )?;
     }
     Ok(number)
 }
@@ -303,10 +311,10 @@ pub(crate) fn change(
             table: "item_changes",
             message: e.to_string(),
         })?;
-        let n: u64 = db.query_row("SELECT count(*) FROM item_changes WHERE item = ?1", [item.0], |row| {
-            row.get(0)
-        })?;
-        db.execute(
+        let n: u64 =
+            cached(db, "SELECT count(*) FROM item_changes WHERE item = ?1")?.query_row([item.0], |row| row.get(0))?;
+        execute(
+            db,
             "INSERT INTO item_changes (item, n, at, change, why) VALUES (?1, ?2, ?3, ?4, ?5)",
             params![item.0, n + 1, at.0, what, why],
         )?;
@@ -400,10 +408,13 @@ pub(crate) fn items_of(db: &Connection, only: Option<&[u64]>) -> Result<Vec<Item
             title,
             level,
             project,
+            // default: an item with no rows of dependencies depends on none.
             depends_on: depends.remove(&number).unwrap_or_default(),
+            // default: an item with no rows of tags has none.
             tags: tagged.remove(&number).unwrap_or_default(),
             continues,
         };
+        // default: an item with no rows of changes has none.
         let changes = changes.remove(&number).unwrap_or_default();
         items.push(Item::new(ItemNumber(number), Time(added), first, changes));
     }
@@ -412,7 +423,8 @@ pub(crate) fn items_of(db: &Connection, only: Option<&[u64]>) -> Result<Vec<Item
 
 /// Adds the work of an item that was added in the same transaction.
 pub(crate) fn add_work(db: &Connection, item: ItemNumber, flow: &str, at: Time) -> Result<WorkNumber, Fault> {
-    db.execute(
+    execute(
+        db,
         "INSERT INTO works (item, flow, added) VALUES (?1, ?2, ?3)",
         params![item.0, flow, at.0],
     )?;
@@ -420,7 +432,7 @@ pub(crate) fn add_work(db: &Connection, item: ItemNumber, flow: &str, at: Time) 
 }
 
 pub(crate) fn works(db: &Connection) -> Result<Vec<WorkHead>, Fault> {
-    let mut query = db.prepare("SELECT number, item, flow, added FROM works ORDER BY number")?;
+    let mut query = cached(db, "SELECT number, item, flow, added FROM works ORDER BY number")?;
     let rows = query.query_map([], |row| {
         Ok(WorkHead {
             number: WorkNumber(row.get(0)?),
@@ -443,5 +455,5 @@ pub(crate) fn known(db: &Connection, work: WorkNumber) -> Result<(), Fault> {
 
 /// Whether the query finds a row for the number.
 fn exists(db: &Connection, sql: &str, number: u64) -> Result<bool, Fault> {
-    Ok(db.query_row(sql, [number], |_| Ok(())).optional()?.is_some())
+    Ok(cached(db, sql)?.query_row([number], |_| Ok(())).optional()?.is_some())
 }

@@ -1,4 +1,4 @@
-// The stamp of the page's sources: `dist/source.sha256`, which crates/web/build_support/stamp.rs reads again when the
+// The stamp of the page's sources: `dist/source.sha256`, which crates/page/build_support/stamp.rs reads again when the
 // program is built. A line for each file the build read outside `node_modules` (the page's sources, its configuration,
 // the lock file, the entry page, the files copied as they are), the SHA-256 of its bytes in hex, two spaces, its path
 // from `client/` with `/` between the parts. A file the build does not read, such as a test or the type checker's

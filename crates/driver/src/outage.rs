@@ -9,23 +9,26 @@
 //! The agents' wait stands from the first round of an agent, of any work, that failed so after the last that came
 //! back, until a round of an agent that began after the latest that failed so comes back, or the service answers it
 //! while it is under way. A usage limit is its account's own: it stands from the first round under that account that
-//! met it after the last round under it that came back, only a round under it ends it, and it holds the rounds only
-//! while its account is in use; taking another ends the wait at once, and taking it back before its reset holds the
-//! rounds again. From the first round that failed so, no agent's round of any work begins, and no work's
+//! met it after the last round under it that came back, and a round under it ends it. While its account is in use it
+//! holds the rounds as any cause does. Once another account is taken, the limit holds the rounds only until that account
+//! is checked, at once and not at the reset, and then one round goes first as after any cause ([`Outage::moved`]); any
+//! round that began after the limit and came back, or that the service answered, ends it for the accounts not in
+//! use. Taking its account back before its reset holds the rounds again. From the first round that failed so, no
+//! agent's round of any work begins, and no work's
 //! session is touched: the engine checks the outside by itself instead ([`Found`]), with no round, until a check finds
-//! it well. Then one round goes first (decision `one-goes-first-after-a-wait`): the first to begin, the driver giving
-//! the turn first to the work whose round met the failure first in the wait. While it is under way the wait holds every
-//! other round; once it comes back, or the service answers it, the wait is over and every work goes on from where it
-//! was. A round that fails so again holds every round again, until the next check finds it well; one that fails for a
-//! cause of its own work lets the next go first. The checks are spaced from half a minute after
-//! the latest round that failed so, each next one twice as long after the one before, up to [`LONGEST_CHECK`], and
-//! counted over the whole wait: a cause the check does not find, which the rounds meet again, is met no more often
-//! than the checks are taken. At a usage limit whose reset was said, by the round that met it or by the latest check,
-//! none is taken before the reset. A check speaks only of the account it was taken under: once the owner takes another,
-//! the outside is checked at once under the account taken, and what was found under the one before is no check of it.
-//! Where the owner has let the engine move, a usage limit of the account in use is also ended by the engine's taking
-//! another account that a check under it found well ([`move_on`]): the others are checked one at a time, in the order
-//! added, each check kept with the `since` of the wait it was taken in.
+//! it well. Then one round goes first: the first to begin, the driver giving the turn first to the work whose round met
+//! the failure first in the wait. While it is under way the wait holds every other round; once it comes back, or the
+//! service answers it, the wait is over and every work goes on from where it was. A round that fails so again holds
+//! every round again, until the next check finds it well; one that fails for a cause of its own work lets the next go
+//! first. The checks are spaced from half a minute after the latest round that failed so, each next one twice as long
+//! after the one before, up to [`LONGEST_CHECK`], and counted over the whole wait: a cause the check does not find,
+//! which the rounds meet again, is met no more often than the checks are taken. At a usage limit whose reset was said,
+//! by the round that met it or by the latest check, none is taken before the reset. A check speaks only of the account
+//! it was taken under: once the owner takes another, the outside is checked at once under the account taken, and what
+//! was found under the one before is no check of it. Where the owner has let the engine move, a usage limit of the
+//! account in use is also ended by the engine's taking another account that a check under it found well ([`move_on`]):
+//! the others are checked one at a time, in the order added, each check kept with the `since` of the wait it was taken
+//! in.
 //!
 //! The acts' wait stands from the latest act, of any work, that failed for want of the network, until an act that began
 //! after it comes back, or the host answers it while it is under way: an act says so at the first of its requests that
@@ -46,6 +49,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use decide::run::Failure;
 use decide::{RunId, Seq};
+use engine::Refused;
 use flow::Outline;
 use store::WorkNumber;
 use work::{Back, Time, Work};
@@ -97,6 +101,16 @@ pub enum Found {
     },
 }
 
+/// A check of the outside of the agents' rounds that was taken: under which account (none where none was in use), when
+/// it began, and what it found. What it found speaks of the outside as it was when the check began: a check that began
+/// before the latest round of a wait failed says nothing of that wait.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Check {
+    pub under: Option<String>,
+    pub began: Time,
+    pub found: Found,
+}
+
 /// The checks of the outside of the agents' rounds taken while their wait stands: how many, and the latest, when and
 /// what it found.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -144,6 +158,10 @@ pub struct Outage {
     /// Whether the owner has let the engine move to another account at a usage limit and some other account may yet be
     /// moved to in this wait ([`may_move`]); the agents' wait alone has it.
     pub may_move: bool,
+    /// Whether the latest round that failed so met the usage limit of an account that is not the one in use: the
+    /// account was taken after it, or while the round was under way, and the limit still holds the rounds, as no round
+    /// began after it has come back. The agents' wait alone has it.
+    pub moved: bool,
 }
 
 /// The usage limit of an account, while it stands: since the first round under the account that met it after the last
@@ -181,15 +199,20 @@ impl Outage {
                 }),
             ) => Until::Well { at: *at },
             (Service::Agents, checked) => {
+                // default: no check taken yet means 0 taken.
                 let taken = self.checked.as_ref().map_or(0, |checked| checked.taken);
+                // default: with no check taken the wait's own met time is where it begins.
                 let from = checked.map_or(self.met, |checked| checked.at);
-                // Taken since the latest check, another account is checked at once.
+                // Taken since the latest check, another account is checked at once; so is the account in use where the
+                // limit that holds the rounds is another's and none was taken since it was met.
                 let spaced = match self.switched {
                     Some(at) if checked.is_none_or(|checked| checked.at < at) => at,
+                    _ if self.unchecked() => self.met,
                     _ => Time(from.0.saturating_add(spacing(taken))),
                 };
                 // The reset the later of the round and the check said: no check is taken before it.
                 Until::Checked {
+                    // default: a limit that names no reset time leaves the spaced time as it is.
                     at: self.reset().map_or(spaced, |reset| reset.max(spaced)),
                 }
             }
@@ -218,8 +241,15 @@ impl Outage {
                 ..
             }) => *resets,
             Some(_) => None,
-            None => self.resets.filter(|_| self.failure == Failure::UsageLimit),
+            // The reset the round said is its account's, and the account in use is not.
+            None => (self.resets).filter(|_| self.failure == Failure::UsageLimit && !self.moved),
         }
+    }
+
+    /// Whether the usage limit that holds the rounds is another account's than the one in use, which no check has
+    /// spoken of since the latest round that failed so: the account in use is not known to be well or down.
+    pub fn unchecked(&self) -> bool {
+        self.moved && self.latest().is_none()
     }
 
     /// Whether the rounds it holds are held now: until a check of the outside finds it well, or a look at the acts'
@@ -303,7 +333,12 @@ pub fn candidates(
     let Some(in_use) = accounts.in_use() else {
         return Vec::new();
     };
-    if outage.service != Service::Agents || !outage.holds() || outage.down().0 != Failure::UsageLimit {
+    // Another account's limit holds the rounds until the account in use is checked: it is not moved on from before.
+    if outage.service != Service::Agents
+        || !outage.holds()
+        || outage.down().0 != Failure::UsageLimit
+        || outage.unchecked()
+    {
         return Vec::new();
     }
     // The standing limits are worked out from every round of every work, and only for an account no check of this wait
@@ -377,6 +412,7 @@ pub fn move_on(
     (candidates.iter())
         .filter_map(|(name, candidate)| due(candidate).map(|at| (at, name)))
         .min_by_key(|(at, _)| *at)
+        // default: with no account to take or check the engine stays, which is the documented result.
         .map_or(Move::Stay, |(at, name)| Move::Check { name: name.clone(), at })
 }
 
@@ -434,10 +470,10 @@ impl Rounds {
     /// The rounds of the work of this number, from its records, each served as the version the work is on has its cell,
     /// with the account its last try ran under: none of a work on no version kept, of whose cells that version does not
     /// say which an agent carries out.
-    pub fn of(number: WorkNumber, outline: Option<&Outline>, work: &Work) -> Rounds {
+    pub fn of(number: WorkNumber, outline: Option<&Outline>, work: &Work) -> Result<Rounds, Refused> {
         let mut rounds = Rounds::default();
         let Some(outline) = outline else {
-            return rounds;
+            return Ok(rounds);
         };
         let r = &work.records;
         // The account of each round, by its run and number, as its last try recorded it: the tries in the order they
@@ -464,13 +500,26 @@ impl Rounds {
                 true => &mut rounds.agents,
                 false => &mut rounds.host,
             };
+            // default: a run with no recorded end has none to pair with its begins, and a round whose time the records
+            // lack is refused elsewhere.
             let ends = ended.get(&started.run).map_or(&[][..], Vec::as_slice);
             for (i, at) in began.get(&started.run).into_iter().flatten().enumerate() {
                 let key = (started.run, i + 1);
                 let account = accounts.get(&key).copied().flatten();
-                let time = work.time_of(*at).unwrap_or_default();
+                // The records time every entry: one that has no time is not the records of a work, and no round is
+                // placed at the start of 1970 for it.
+                let time_of = |place: Seq| {
+                    work.time_of(place).ok_or(Refused::RunLacks {
+                        run: started.run,
+                        what: "the time of one of its rounds",
+                    })
+                };
+                let time = time_of(*at)?;
                 served.began.push(time);
-                let end = (ends.get(i)).map(|end| (work.time_of(*end).unwrap_or_default(), *end, work.back.get(&key)));
+                let end = match ends.get(i) {
+                    Some(end) => Some((time_of(*end)?, *end, work.back.get(&key))),
+                    None => None,
+                };
                 match end {
                     Some((_, _, Some(Back::Asked(_) | Back::HandedIn(_) | Back::Returned { .. }))) => {
                         served.came_back(account, time, *at);
@@ -487,7 +536,7 @@ impl Rounds {
                 }
             }
         }
-        rounds
+        Ok(rounds)
     }
 
     /// The rounds of the cells the service serves.
@@ -541,9 +590,11 @@ pub fn outage<'a>(
 ) -> Option<Outage> {
     #[cfg(test)]
     WORKED_OUT.with(|worked_out| worked_out.set(worked_out.get() + 1));
-    // A usage limit holds the rounds only while its account is in use.
+    // A usage limit of the account in use holds the rounds until a round under it comes back; one of another account
+    // holds them, until the account in use is checked and one round goes first, only until any round that began after it
+    // comes back.
     let standing: Vec<Met> = (standing(service, works.clone(), answered).into_iter())
-        .filter(|m| m.failure != Failure::UsageLimit || m.round.account.as_deref() == in_use)
+        .filter(|m| m.failure != Failure::UsageLimit || m.round.account.as_deref() == in_use || !m.later)
         .collect();
     // The latest of those not over, which says the cause; of two that ended at one time, the later in its work, and of
     // two works, the one numbered higher, as the driver takes works in their order. Where the latest is over, every
@@ -573,6 +624,9 @@ pub fn outage<'a>(
         first: first.round.work,
         trying,
         may_move: false,
+        moved: service == Service::Agents
+            && latest.failure == Failure::UsageLimit
+            && latest.round.account.as_deref() != in_use,
     })
 }
 
@@ -722,6 +776,11 @@ fn standing<'r>(
             None => latest.push((account, began)),
         }
     }
+    // Whether a round of any account, of any work, that came back or was answered began after the failure: later, or
+    // later in the failure's own work.
+    let after = |m: &Met| {
+        (latest.iter()).any(|(_, began)| *began > m.time) || (m.served.back(answered)).any(|(_, _, at)| at > m.at)
+    };
     let over = |m: &Met| {
         let same = |account: Option<&str>| m.failure != Failure::UsageLimit || account == m.round.account.as_deref();
         (latest.iter()).any(|(account, began)| same(*account) && *began > m.time)
@@ -743,10 +802,12 @@ fn standing<'r>(
                 why,
                 failure: *failure,
                 resets: *resets,
+                later: false,
             }),
             _ => None,
         })
         .filter(|m| !over(m))
+        .map(|m| Met { later: after(&m), ..m })
         .collect()
 }
 
@@ -761,6 +822,9 @@ struct Met<'a> {
     why: &'a String,
     failure: Failure,
     resets: Option<Time>,
+    /// Whether a round of any account, of any work, that came back or was answered began after it: what ends the usage
+    /// limit of an account that is not in use.
+    later: bool,
 }
 
 #[cfg(test)]
@@ -789,6 +853,7 @@ mod tests {
             first: WorkNumber(1),
             trying: None,
             may_move: false,
+            moved: false,
         }
     }
 
@@ -1038,6 +1103,63 @@ mod tests {
         ));
     }
 
+    // Microseconds, nothing run: where the limit that holds the rounds is the account left's, the account in use is checked
+    // when it was taken, not at the left account's reset, and the engine moves on from it only once a check has spoken
+    // of it.
+    #[test]
+    fn at_another_accounts_limit_the_account_in_use_is_checked_at_once_and_moved_on_from_only_once_checked() {
+        let accounts = accounts(&["use", "a"]);
+        let (limits, now) = (BTreeMap::new(), Time(5_000));
+        let reset = Time(9_000);
+        let moved = Outage {
+            moved: true,
+            switched: Some(Time(3_000)),
+            ..at_limit(Some(reset))
+        };
+        assert!(moved.holds() && moved.unchecked());
+        assert_eq!(moved.until(), Until::Checked { at: Time(3_000) }, "not at the reset");
+        assert_eq!(moved.reset(), None, "the reset is the account left's");
+        // Taken before the round that met the limit ended, it is checked when the round ended.
+        let before = Outage {
+            switched: None,
+            ..moved.clone()
+        };
+        assert_eq!(before.until(), Until::Checked { at: before.met });
+        let never = || -> BTreeMap<String, Limit> { panic!("the standing limits are not asked for") };
+        assert_eq!(move_on(&moved, &accounts, never, &BTreeMap::new(), now), Move::Stay);
+        assert!(!may_move(&moved, &accounts, never, &BTreeMap::new(), now));
+        // Once a check found the account in use at its own limit, it is read as any wait at the limit of the account in
+        // use, and the engine moves on: the next account is checked.
+        let at_its_own = Outage {
+            checked: Some(Checked {
+                taken: 1,
+                at: Time(3_500),
+                found: found_down(Failure::UsageLimit, Some(Time(9_500))),
+            }),
+            ..moved.clone()
+        };
+        assert!(!at_its_own.unchecked());
+        assert_eq!(at_its_own.reset(), Some(Time(9_500)));
+        assert_eq!(
+            move_on(&at_its_own, &accounts, || limits.clone(), &BTreeMap::new(), now),
+            Move::Check {
+                name: "a".to_string(),
+                at: at_its_own.met
+            }
+        );
+        // A check that found it well ends the hold: nothing moves.
+        let well = Outage {
+            checked: Some(Checked {
+                taken: 1,
+                at: Time(3_500),
+                found: Found::Well,
+            }),
+            ..moved
+        };
+        assert!(!well.holds());
+        assert_eq!(move_on(&well, &accounts, never, &BTreeMap::new(), now), Move::Stay);
+    }
+
     /// The accounts a round's try runs under in these tests.
     const ACCOUNTS: [Option<&str>; 3] = [None, Some("p"), Some("q")];
 
@@ -1175,7 +1297,11 @@ mod tests {
         /// The round of the run under way ends at this time, with what came back; none where its run was abandoned.
         fn end(&mut self, run: RunId, round: usize, back: Option<Back>, at: u64) {
             let place = self.place(at);
-            self.work.records.returned.push(decide::Returned { run, at: place });
+            self.work.records.returned.push(decide::Returned {
+                run,
+                at: place,
+                calls_line: None,
+            });
             if let Some(back) = back {
                 self.work.back.insert((run, round), back);
             }
@@ -1315,16 +1441,19 @@ mod tests {
         rounds
     }
 
+    /// Whether the round came back, or the service answered it while it was under way.
+    fn plain_back(r: &Plain, answered: &BTreeSet<(WorkNumber, RunId, usize)>) -> bool {
+        let came = matches!(
+            &r.ended,
+            Some((_, _, Some(Back::Asked(_) | Back::HandedIn(_) | Back::Returned { .. })))
+        );
+        came || answered.contains(&(r.work, r.run, r.number))
+    }
+
     /// Each round that failed for a cause every work shares, with no round that came back, or that the service
     /// answered, beginning after it: later, or later in its own work; under the same account, for a usage limit.
     fn plain_standing<'r>(rounds: &'r [Plain], answered: &BTreeSet<(WorkNumber, RunId, usize)>) -> Vec<PlainMet<'r>> {
-        let back = |r: &Plain| {
-            let came = matches!(
-                &r.ended,
-                Some((_, _, Some(Back::Asked(_) | Back::HandedIn(_) | Back::Returned { .. })))
-            );
-            came || answered.contains(&(r.work, r.run, r.number))
-        };
+        let back = |r: &Plain| plain_back(r, answered);
         (rounds.iter())
             .filter_map(|round| match &round.ended {
                 Some((
@@ -1360,8 +1489,16 @@ mod tests {
         in_use: Option<&str>,
     ) -> Option<Outage> {
         let rounds = plain(service, works);
+        // A usage limit of the account in use stands as `plain_standing` says; one of another account stands only while
+        // no round of any account that came back, or that the service answered, began after it.
         let standing: Vec<PlainMet> = (plain_standing(&rounds, answered).into_iter())
-            .filter(|m| m.failure != Failure::UsageLimit || m.round.account.as_deref() == in_use)
+            .filter(|m| {
+                m.failure != Failure::UsageLimit
+                    || m.round.account.as_deref() == in_use
+                    || !(rounds.iter())
+                        .filter(|b| plain_back(b, answered))
+                        .any(|b| b.began > m.time || (b.work == m.round.work && b.began_at > m.at))
+            })
             .collect();
         let key = |m: &&PlainMet| (m.time, m.round.work, m.at);
         let latest = standing.iter().max_by_key(key)?;
@@ -1386,6 +1523,9 @@ mod tests {
             first: first.round.work,
             trying,
             may_move: false,
+            moved: service == Service::Agents
+                && latest.failure == Failure::UsageLimit
+                && latest.round.account.as_deref() != in_use,
         })
     }
 
@@ -1465,7 +1605,7 @@ mod tests {
             let works = drawn(&mut draw);
             let answered = answered_of(&mut draw, &works);
             let kept: Vec<Rounds> = (works.iter())
-                .map(|(number, on, work)| Rounds::of(*number, on.as_ref(), work))
+                .map(|(number, on, work)| Rounds::of(*number, on.as_ref(), work).expect("the rounds are timed"))
                 .collect();
             for service in [Service::Agents, Service::Host] {
                 for in_use in ACCOUNTS {
@@ -1505,7 +1645,7 @@ mod tests {
             growing.end(run, round, Some(offline), 1_001);
             let round = growing.begin(run, &[None], 1_002);
             let works = vec![(WorkNumber(1), Some(outline()), growing.work)];
-            let kept = [Rounds::of(WorkNumber(1), Some(&outline()), &works[0].2)];
+            let kept = [Rounds::of(WorkNumber(1), Some(&outline()), &works[0].2).expect("the rounds are timed")];
             for answered in [BTreeSet::new(), BTreeSet::from([(WorkNumber(1), run, round)])] {
                 let wait = outage(service, kept.iter(), &answered, None);
                 assert_eq!(wait, plain_outage(service, &works, &answered, None), "{service:?}");
@@ -1536,7 +1676,7 @@ mod tests {
         };
         growing.end(run, round, Some(failed.clone()), 3_001);
         let work = growing.work;
-        let rounds = Rounds::of(WorkNumber(1), Some(&outline()), &work);
+        let rounds = Rounds::of(WorkNumber(1), Some(&outline()), &work).expect("the rounds are timed");
         let latest = |account: &str, nth: usize| Latest {
             account: Some(account.to_string()),
             began: when(&work, work.records.rounds[nth].at),
@@ -1557,8 +1697,29 @@ mod tests {
         assert_eq!(rounds.host, Served::default());
         assert_eq!(
             Rounds::of(WorkNumber(1), None, &work),
-            Rounds::default(),
+            Ok(Rounds::default()),
             "on no version kept"
         );
+    }
+
+    // The records time every entry; a round the records give no time is refused, naming the run, and is not placed at the
+    // start of 1970, where every wait that counts from when a round began would count a century.
+    #[test]
+    fn a_round_the_records_give_no_time_is_refused_and_not_placed_at_the_start_of_1970() {
+        let mut growing = Growing::default();
+        let run = growing.start("a", 1_000);
+        growing.begin(run, &[None], 1_001);
+        let mut work = growing.work;
+        assert!(Rounds::of(WorkNumber(1), Some(&outline()), &work).is_ok());
+        work.moments.clear();
+        assert_eq!(
+            Rounds::of(WorkNumber(1), Some(&outline()), &work),
+            Err(Refused::RunLacks {
+                run,
+                what: "the time of one of its rounds"
+            })
+        );
+        // A work on no version kept has no rounds to place, and is let be.
+        assert_eq!(Rounds::of(WorkNumber(1), None, &work), Ok(Rounds::default()));
     }
 }

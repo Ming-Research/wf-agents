@@ -8,17 +8,19 @@ publish.workspace = true
 repository.workspace = true
 
 [dependencies]
-flate2 = "1.1.9"
+flate2.workspace = true
 rusqlite.workspace = true
 serde.workspace = true
 store = { path = "../store" }
-tokio = { version = "1.53.1", features = ["rt", "time"] }
+tokio = { workspace = true, features = ["rt", "time"] }
 work = { path = "../work" }
 
 [dev-dependencies]
 tempfile.workspace = true
+test_support = { path = "../test_support" }
+third-party = { path = "../third-party" }
 # Time paused in the tests, so that the hour between two steps passes at once.
-tokio = { version = "1.53.1", features = ["macros", "rt", "sync", "test-util", "time"] }
+tokio = { workspace = true, features = ["macros", "rt", "sync", "test-util", "time"] }
 
 [lints]
 workspace = true

@@ -19,7 +19,7 @@
 //! - [`DoingPage`], [`Done`]: what the agent of a round did, as its carrier keeps it as it comes.
 //! - [`ChangesPage`], [`DiffPage`]: what a work changed, as git in its project's repository says.
 //! - [`Act`], [`NewItem`]: what the owner does on the pages.
-//! - [`Engine`], [`EngineAct`]: the engine as a whole, its slots, the pause of everything and whether the sessions of
+//! - [`Engine`], [`EngineAct`]: the engine as a whole, its slots, the works paused together and whether the sessions of
 //!   works that wait are kept warm, and what the owner does to it.
 //!
 //! A work whose records name what it does not hold, which the engine never writes, is not shown as something it is
@@ -113,6 +113,11 @@ pub struct Outage {
     /// moved to in this wait: then the wait ends when the engine moves as well as when the limit resets.
     #[serde(default)]
     pub may_move: bool,
+    /// Whether the limit that holds the rounds is the usage limit of the account the owner or the engine has left, and
+    /// the account now in use has not been checked: the check is due at once, and one round goes first once it finds the
+    /// account well.
+    #[serde(default)]
+    pub unchecked: bool,
 }
 
 /// The latest check of the outside of the agents' rounds in a wait: when, how many were taken in the wait, and what it
@@ -373,8 +378,16 @@ pub struct Summary {
     /// Who paused the work, where it is paused: no round of it begins but those of a run that answers a note, a
     /// person's words to its cell. A round under way goes on, and what it hands in is taken.
     pub paused: Option<Pauser>,
+    /// The batch its pause was written in, where it was one of the pauses of a press of Pause all or of the engine's
+    /// pause as it started: the owner lets such a pause on with the work's switch, whoever pressed it, for it has no
+    /// card of the engine's to let it on by.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub batch: Option<u64>,
     /// What the work does now.
     pub now: Now,
+    /// Which state the work is in, worked out once here from `now`, `waits` and `cells` ([`State::of`]): the page and the
+    /// command line read it and say it each in its own words. Without a default: a summary that lacks it is refused.
+    pub state: State,
     /// The engine could not read the records the rest of this summary is made from, so `cells`, `spent`, `pinged`,
     /// `forked`, `from`, `bar`, `sent_back` and `ahead` are not worked out and hold nothing; `waits` is what the work's
     /// view says, none where it has none. False of every other summary, whose `now` may still be [`Now::Broken`].
@@ -403,7 +416,7 @@ pub struct Summary {
     /// character each in order: `m` where an agent's rounds ran most of the cell, `t` where an engine cell's rounds or
     /// the tools' calls did; where less than half of it was run by either, what the work waited for at the cell's
     /// middle, on the records as they stood then: `o` where it waited on the owner, as the one definition of that says
-    /// ([`driver::owner`]), `p` where a pause held it, its own or the owner's pause of everything, `w` where it waited
+    /// ([`driver::owner`]), `p` where a pause held it, its own or the retired pause of everything, `w` where it waited
     /// for the items its item depends on, `q` where it waited for its project's turn to check and merge, `s` where it
     /// waited for a slot, where a cause outside every work held its round: `l` the account's usage limit, `n` no
     /// network, `u` the agents' service not serving, and where the engine held a call or an act's round for the host:
@@ -465,9 +478,14 @@ pub struct Summary {
     /// What it changed: the files touched and the lines added and removed between where its branch left main and its
     /// latest head, together with what its worktree holds not yet committed while the worktree is there, as git in the
     /// project's repository says ([`Summary::saw`]). None where nothing of it is there to tell, as before its branch is
-    /// made, and where git could not say, which the engine's standard error says.
+    /// made, and where git could not say, which `look_failed` says.
     #[serde(default)]
     pub changed: Option<Diffstat>,
+    /// Why git could not say what the work changed, where the engine's last look at its repository failed: none where
+    /// the look ended well or none has ended ([`Summary::look_failed`]). The page says it where it would show what git
+    /// says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub look_failed: Option<String>,
 }
 
 /// What held a cell below the level its line asks it to run at: how many levels above its item's the line asks, and the
@@ -534,26 +552,33 @@ pub struct DiffPage {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Region {
-    /// A section of the item's card, by its block, that has a new version.
-    Section { block: String },
-    /// A cell's reply to the owner: a version of its words block, by the place of the entry that wrote it.
-    Reply { block: String, at: u64 },
+    /// A section of the item's card, by its block, that has a new version. `read` is the place of the entry that wrote
+    /// the version of the block the engine counts as read, which the section is compared with; none where nothing is
+    /// read or the block had nothing then.
+    Section { block: String, read: Option<u64> },
+    /// A cell's reply to the owner: a version of its words block, by the place of the entry that wrote it and by its
+    /// number among the block's versions.
+    Reply { block: String, at: u64, version: u64 },
     /// A message the architect said in the item's talk, by its number in the talk.
     Talk { n: u64 },
 }
 
 impl Region {
-    pub(crate) fn of(region: &driver::unread::Region) -> Region {
-        match region {
-            driver::unread::Region::Section { block } => Region::Section {
+    /// The area as the page gives it, a reply by its version's number among its block's versions in `records`, which
+    /// is refused where the records hold no such version.
+    pub(crate) fn of(region: &driver::unread::Region, records: &Records) -> Result<Region, Broken> {
+        Ok(match region {
+            driver::unread::Region::Section { block, read } => Region::Section {
                 block: block.to_string(),
+                read: read.map(|at| at.0),
             },
-            driver::unread::Region::Reply { block, version } => Region::Reply {
+            driver::unread::Region::Reply { block, at } => Region::Reply {
                 block: block.to_string(),
-                at: version.0,
+                at: at.0,
+                version: numbered(records, block, *at)?,
             },
             driver::unread::Region::Talk { n } => Region::Talk { n: *n },
-        }
+        })
     }
 }
 
@@ -665,17 +690,6 @@ pub enum Now {
         waits_for: Vec<u64>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         open: Vec<u64>,
-    },
-    /// The pause of everything holds it back, and what it would do next is begin a round at this cell; its own pause
-    /// does not hold it. `by` is who set it: the owner, or the engine as it started with works going on, which holds
-    /// every work until the owner lifts it. An engine of a build before the cell was said gives none, read as empty.
-    /// `ran` is as it is of [`Now::Paused`].
-    Everything {
-        #[serde(default)]
-        at: String,
-        by: Pauser,
-        #[serde(default = "ran")]
-        ran: bool,
     },
     /// It waits at this cell, for each of these.
     Waits { at: String, on: Vec<Waited> },
@@ -1067,8 +1081,9 @@ impl Speaking {
                 let chosen = engine::spoken::receiver(kept.flow, kept.work, &to.clone().taken());
                 Speaking {
                     to,
+                    // default: the cell is none where the receiver is refused, and the refusal is given beside it.
                     cell: chosen.as_ref().ok().map(|cell| cell.to_string()),
-                    refused: chosen.err().map(|why| service::no_one_words(&why)),
+                    refused: chosen.err().map(|why| driver::no_one_clause(&kept.flow.waits, &why)),
                 }
             })
             .collect()
@@ -1089,8 +1104,6 @@ pub struct QuestionPage {
     /// The engine itself asked it, and not the cell's agent.
     pub engine: bool,
     pub waits: bool,
-    /// Its latest version is marked `tree`: the option taken goes into the design tree.
-    pub tree: bool,
     /// The latest version withdraws it, for this reason; none while it stands.
     pub withdrawn: Option<String>,
     /// What it asks, its options and the one it recommends, counted from one; of a question withdrawn, none.
@@ -1099,6 +1112,8 @@ pub struct QuestionPage {
     pub recommends: Option<u64>,
     /// The owner's answer to the latest version.
     pub answer: Option<AnswerPage>,
+    /// The architect's remark on it, the latest, on whichever of its versions; none while it has none.
+    pub remark: Option<RemarkPage>,
     /// Why its cell does not run now, said as a stalled work says it, where its condition does not hold; none while it
     /// does. A question of a cell that does not run holds the work at no cell.
     #[serde(default)]
@@ -1122,21 +1137,40 @@ pub struct AnswerPage {
     pub why: Option<String>,
 }
 
+/// The architect's remark on a question: the version it is on, by its number among the versions of the questions of the
+/// cell the question belongs to, none where that version is another cell's; when it was written, in milliseconds since
+/// the start of 1970; and what it says.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemarkPage {
+    pub version: Option<u64>,
+    pub at: u64,
+    pub text: String,
+}
+
 impl QuestionPage {
-    /// How many of `questions` stand to be answered and hold the work at nothing that `waits` lists: each not withdrawn,
-    /// asking something, of a version an answer names and not answered, with no wait of the key `answer-<name>`. The
-    /// item window reads a question so, from the work's page and the work's waits, to draw it as holding the work or not.
+    /// How many of `questions` the owner may answer ahead ([`QuestionPage::is_ahead`]).
     pub(crate) fn ahead(questions: &[QuestionPage], waits: &[Wait]) -> usize {
-        QuestionPage::ahead_of(questions, waits).len()
+        (questions.iter()).filter(|q| q.is_ahead(waits)).count()
     }
 
-    /// The questions of `questions` [`QuestionPage::ahead`] counts, in their order: what `wf-agents wait` names of
-    /// them is what the page counts.
-    pub(crate) fn ahead_of<'a>(questions: &'a [QuestionPage], waits: &[Wait]) -> Vec<&'a QuestionPage> {
-        let open =
-            |q: &&QuestionPage| q.withdrawn.is_none() && q.ask.is_some() && q.version.is_some() && q.answer.is_none();
-        let holds = |q: &QuestionPage| (waits.iter()).any(|w| w.key == format!("answer-{}", q.name));
-        (questions.iter()).filter(open).filter(|q| !holds(q)).collect()
+    /// Whether the owner may answer it ahead: it stands to be answered ([`QuestionPage::open`]) and holds the work at
+    /// nothing that `waits` lists, with no wait of the key `answer-<name>`. The item window reads a question so, from
+    /// the work's page and the work's waits, to draw it as holding the work or not; what `wf-agents wait` names of them
+    /// is what the page counts.
+    pub(crate) fn is_ahead(&self, waits: &[Wait]) -> bool {
+        self.open() && !(waits.iter()).any(|w| w.key == format!("answer-{}", self.name))
+    }
+
+    /// Whether it stands to be answered, now or ahead: it is not withdrawn, asks something, and is of a version an
+    /// answer names and not answered.
+    pub(crate) fn open(&self) -> bool {
+        self.withdrawn.is_none() && self.ask.is_some() && self.version.is_some() && self.answer.is_none()
+    }
+
+    /// Whether its latest version has a remark of the architect's.
+    pub fn remarked(&self) -> bool {
+        (self.remark.as_ref()).is_some_and(|remark| remark.version.is_some() && remark.version == self.version)
     }
 
     /// Each question of the work, as it stands, numbered as the version the work is on names each cell's questions.
@@ -1145,12 +1179,11 @@ impl QuestionPage {
         let skipped = decide::skipped(&kept.flow.flow, &work.records);
         (decide::questions::questions(&work.records).into_iter())
             .map(|(name, q)| {
-                let (ask, options, recommends, withdrawn, tree) = match work.question(q.latest) {
+                let (ask, options, recommends, withdrawn) = match work.question(q.latest) {
                     Some(work::Question::Asked {
                         ask,
                         options,
                         recommends,
-                        tree,
                         ..
                     }) => {
                         let options = (options.iter())
@@ -1159,10 +1192,17 @@ impl QuestionPage {
                                 follows: o.follows.clone(),
                             })
                             .collect();
-                        (Some(ask.clone()), options, *recommends, None, *tree == Some(true))
+                        (Some(ask.clone()), options, *recommends, None)
                     }
-                    Some(work::Question::Withdrawn { why, .. }) => (None, Vec::new(), None, Some(why.clone()), false),
-                    None => (None, Vec::new(), None, None, false),
+                    Some(work::Question::Withdrawn { why, .. }) => (None, Vec::new(), None, Some(why.clone())),
+                    // A question the work names and does not keep is no question with nothing to ask: the work's page
+                    // cannot be worked out.
+                    None => {
+                        return Err(Broken(format!(
+                            "the work keeps no question {name} at place {}, which its records name",
+                            q.latest.at.0
+                        )));
+                    }
                 };
                 // Why its cell does not run says why a question that stands holds nothing: one answered or withdrawn
                 // holds nothing and has nothing to be answered, so it says none.
@@ -1175,13 +1215,27 @@ impl QuestionPage {
                     }
                     _ => None,
                 };
+                let remark = match work::remark::latest(work, name) {
+                    Some(remark) => Some(RemarkPage {
+                        version: kept.question_version(&q.latest.cell, remark.version),
+                        at: (work.time_of(remark.at))
+                            .ok_or_else(|| {
+                                Broken(format!(
+                                    "the work has no time its remark on the question {name} was written at, at place {}",
+                                    remark.at.0
+                                ))
+                            })?
+                            .0,
+                        text: remark.text.clone(),
+                    }),
+                    None => None,
+                };
                 Ok(QuestionPage {
                     name: name.to_string(),
                     cell: q.latest.cell.to_string(),
                     version: kept.question_version(&q.latest.cell, q.latest.at),
                     engine: q.latest.engine,
                     waits: q.latest.waits,
-                    tree,
                     withdrawn: withdrawn.or_else(|| q.latest.withdrawn.then(String::new)),
                     ask,
                     options,
@@ -1191,6 +1245,7 @@ impl QuestionPage {
                         at: a.at.0,
                         why: a.why.clone(),
                     }),
+                    remark,
                     skipped,
                 })
             })
@@ -1282,8 +1337,8 @@ pub struct Version {
     pub read: bool,
 }
 
-/// Who wrote a version of a block, as a round is told it (decision a-version-is-told-by-the-line-that-wrote-it): the
-/// owner, by a person's write, by words to a cell or by an answer; the outside, or an act of the engine; or a cell.
+/// Who wrote a version of a block, as a round is told it: the owner, by a person's write, by words to a cell or by an
+/// answer; the outside, or an act of the engine; or a cell.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Writer {
@@ -1484,8 +1539,8 @@ pub struct Against {
     pub past: bool,
 }
 
-/// The line of a measure's history, which stands past the largest of the values of its kind by as much as that is
-/// past their median.
+/// The line of a measure's history, which stands past the largest of the values of its kind that are left once the top
+/// one in twenty is set aside, by as much as that is past their median.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Line {
@@ -2078,8 +2133,9 @@ pub struct CallPage {
     pub result: Option<String>,
 }
 
-/// What the owner does to a work on the pages. Each kind is a struct, those with no field too, so that a field it
-/// does not know is refused: a kind with no field at all would take any.
+/// What the owner does to a work on the pages, and what the owner or the architect does to it by a command. Each kind
+/// is a struct, those with no field too, so that a field it does not know is refused: a kind with no field at all would
+/// take any.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
     tag = "kind",
@@ -2126,6 +2182,13 @@ pub enum Act {
     /// Says words to a cell of the work's flow, or to a line of it: to the cell the engine chooses, which the work's
     /// page shows (`speaking`), and which the act answers with ([`Said`]).
     Say { to: SpokenTo, words: String },
+    /// Writes the architect's remark on a version of a question, by its number among the versions of its cell's
+    /// questions, for the owner to read with it.
+    Remark {
+        question: String,
+        version: u64,
+        text: String,
+    },
     /// Follows the work's item, saying why where a reason is given: what is written to it from now on is new to the
     /// owner. An item followed already is left as it is.
     Follow {
@@ -2255,12 +2318,12 @@ pub struct NewItem {
     #[serde(default)]
     pub waits_for: Vec<u64>,
     /// Whether the owner follows it from the start: the command line sets it, so that what the architect adds is in the
-    /// items the owner follows; the owner's page does not (decision the-items-the-architect-adds-are-followed).
+    /// items the owner follows; the owner's page does not.
     #[serde(default)]
     pub follow: bool,
 }
 
-/// The engine as a whole: its slots, the pause of everything, and the stop it was asked for.
+/// The engine as a whole: its slots, the works paused together, and the stop it was asked for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Engine {
@@ -2268,8 +2331,10 @@ pub struct Engine {
     pub slots: u64,
     /// How many are under way; more than there are slots where the slots were fewer when the engine started again.
     pub taken: u64,
-    /// The pause of everything, while it holds; none while works go on.
-    pub paused: Option<EverythingPaused>,
+    /// How many works are going on: not ended, and not paused, so that Pause all has something to pause.
+    pub going: u64,
+    /// The works that stand paused in a batch, which Start all lets on.
+    pub paused_together: PausedTogether,
     /// Whether the sessions of works that wait are kept warm: the engine's own state, which the owner switches, on
     /// until they switch it off.
     pub keep_warm: bool,
@@ -2287,17 +2352,22 @@ pub struct Stopping {
     pub at_once: bool,
 }
 
-/// The pause of everything: when it began, and who set it, the owner, or the engine as it started with works going on,
-/// which holds everything until the owner has seen how things stand and lifts it as they lift their own.
+/// The works that stand paused in a batch, by who pressed it: the owner's Pause all, or the engine's as it started with
+/// works going on, which holds those works until the owner has seen how things stand and lets them on, all at once or
+/// one by one. A work paused or let on by hand since is none of them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct EverythingPaused {
-    pub since: u64,
-    pub by: Pauser,
+pub struct PausedTogether {
+    /// How many works stand paused in a batch the owner pressed.
+    pub by_owner: u64,
+    /// How many works stand paused in a batch the engine pressed.
+    pub by_engine: u64,
+    /// When the earliest batch that still holds a work was pressed, in milliseconds; none where none does.
+    pub since: Option<u64>,
 }
 
-/// What is done to the engine as a whole through its interface, each kind a struct as an [`Act`] is: the pause of
-/// everything and the switch that keeps sessions warm are the owner's on the pages, and the stop is asked for on the
+/// What is done to the engine as a whole through its interface, each kind a struct as an [`Act`] is: Pause all, Start
+/// all and the switch that keeps sessions warm are the owner's on the pages, and the stop is asked for on the
 /// command line alone, by whoever installs a new build.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
@@ -2307,9 +2377,11 @@ pub struct EverythingPaused {
     deny_unknown_fields
 )]
 pub enum EngineAct {
-    /// Pauses everything: no work begins a round but those of a run that answers a note, until it is lifted.
+    /// Pauses every work that is going on, each by its own pause, together in one batch: none begins a round but those
+    /// of a run that answers a note, until it is let on.
     Pause {},
-    /// Lifts the pause of everything, the owner's or the engine's: every work goes on that its own pause does not hold.
+    /// Lets on every work whose latest pause is one of a batch's, the owner's or the engine's: a work paused or let on
+    /// by hand since, and one that has ended, are left as they are.
     Resume {},
     /// Keeps the sessions of works that wait warm, or keeps them so no longer, as `on` says: one act for a switch the
     /// owner sets either way, so that it says where the switch now stands and not which way it was moved.
@@ -2356,7 +2428,8 @@ pub fn warnings(crowded: &[service::Crowded]) -> Vec<String> {
 /// `copies`, the accounts, their usage or their usage limits changed where `accounts`, and an observation was added or
 /// changed where `observations`. What an agent's round under way has come to so far changed where `going`: no work's
 /// records hold it, and a notice that holds it alone names no work and sets no other flag, so that the page's parts that
-/// read a work, the items or the engine have nothing to read for it; only `GET /api/v1/system/under-way` shows it.
+/// read a work, the items or the engine have nothing to read for it; only `GET /api/v1/system/under-way` shows it. What the
+/// engine read of a project's nightly workflows changed where `nightly`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Changed {
@@ -2367,6 +2440,9 @@ pub struct Changed {
     pub observations: bool,
     #[serde(default)]
     pub going: bool,
+    /// What the engine read of a project's nightly workflows changed. Left out where it did not.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub nightly: bool,
 }
 
 /// Why something asked of the interface was refused, in words.
@@ -2400,6 +2476,7 @@ impl Item {
         };
         let work = match viewed_at(driver, number, &every.at_once) {
             Ok(view) => Summary::of(kept, &view, driver, every, levels, now)
+                // default: a state that cannot be worked out is given as `Broken` with the reason.
                 .unwrap_or_else(|broken| Summary::broken(kept, broken, levels, waits_of(&view))),
             Err(broken) => Summary::broken(kept, broken, levels, Vec::new()),
         };
@@ -2460,6 +2537,104 @@ impl ItemChanged {
     }
 }
 
+/// Which state a work is in, the one classification the page and the command line both read, each saying it in its
+/// own words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum State {
+    /// Something waits on the owner, whatever the work does otherwise.
+    Owner,
+    /// An agent's round is under way, or one is about to begin.
+    Running,
+    /// The work waits for the calls of tools the engine carries out, or for the act of an engine cell under way.
+    Calling,
+    /// The work waits only for the items its item depends on.
+    Items,
+    /// The work waits for whoever gives it what it waits for.
+    Waiting,
+    /// A pause holds a work that has begun a round.
+    Paused,
+    /// A pause holds a work that has begun no round.
+    NotStarted,
+    /// The records are not those of a work, or nothing can move it.
+    Halted,
+    /// The engine could not work out what the work does.
+    Broken,
+    Merged,
+    Cancelled,
+}
+
+impl State {
+    /// Where the state stands among the states in a count of them: the order the command line says them in. An
+    /// exhaustive match, so that a state added is not built until it is given its place.
+    pub const fn place(self) -> usize {
+        match self {
+            State::Owner => 0,
+            State::Running => 1,
+            State::Calling => 2,
+            State::Items => 3,
+            State::Waiting => 4,
+            State::Paused => 5,
+            State::NotStarted => 6,
+            State::Halted => 7,
+            State::Broken => 8,
+            State::Merged => 9,
+            State::Cancelled => 10,
+        }
+    }
+
+    /// The state of a work that does `now`, waits on the owner for `waits` and has these `cells`, the first of these
+    /// that is so: a wait on the owner is `Owner`; a round under way or about to begin is `Calling` where the cell it
+    /// stands at carries out a call, else `Running`; a wait is `Calling` where it is for the result of a tool the engine
+    /// runs, `Items` where it is for items alone, else `Waiting`; a pause is `Paused` where a round of the work has begun,
+    /// else `NotStarted`; a fault and a stalled work are `Halted`; and the rest by their names.
+    pub(crate) fn of(now: &Now, waits: &[Wait], cells: &[CellNow]) -> State {
+        if !waits.is_empty() {
+            return State::Owner;
+        }
+        match now {
+            Now::Round { cell, .. } => {
+                if (cells.iter()).any(|c| c.cell == *cell && c.state == CellState::Calling) {
+                    State::Calling
+                } else {
+                    State::Running
+                }
+            }
+            Now::Next { .. } => State::Running,
+            Now::Waits { on, .. } => {
+                let tool = |waited: &Waited| {
+                    matches!(
+                        waited,
+                        Waited::Call {
+                            who: None,
+                            what: Call::Tool { .. },
+                            ..
+                        }
+                    )
+                };
+                if on.iter().any(tool) {
+                    State::Calling
+                } else if !on.is_empty() && on.iter().all(|waited| matches!(waited, Waited::Items { .. })) {
+                    State::Items
+                } else {
+                    State::Waiting
+                }
+            }
+            Now::Paused { ran, .. } => {
+                if *ran {
+                    State::Paused
+                } else {
+                    State::NotStarted
+                }
+            }
+            Now::Fault { .. } | Now::Stalled { .. } => State::Halted,
+            Now::Broken { .. } => State::Broken,
+            Now::Merged { .. } => State::Merged,
+            Now::Cancelled { .. } => State::Cancelled,
+        }
+    }
+}
+
 impl Summary {
     /// The work in brief, from what the driver holds of it, the deciding code's view of it, what every work reads
     /// alike as the driver works it out, and what the driver says of the rest: what holds back the round it would
@@ -2479,7 +2654,7 @@ impl Summary {
         let runs = runs(kept)?;
         let engine = |cell: &CellId| kept.cell(cell).is_some_and(|cell| !cell.agent);
         // A state that cannot be worked out is said as such, and the rest of the summary is worked out as it is.
-        let now = Now::of_work(kept, view, held, driver, &every.outages, &every.at_once);
+        let now = Now::of_work(kept, view, held, driver, &every.outages);
         // The cell the work waits at for a tool's call the engine runs.
         let calling = match &now {
             Now::Waits { at, on } => (on.iter())
@@ -2514,7 +2689,7 @@ impl Summary {
                 open: None,
             }
         };
-        let cells = match &view.decision {
+        let cells: Vec<CellNow> = match &view.decision {
             Decision::Ended(_) => {
                 let came_from = |id: &CellId| kept.came_from(id).cloned();
                 let outline = OutlineView::of(kept.on.outline(), &kept.flow.card, &work.records, &came_from);
@@ -2551,6 +2726,7 @@ impl Summary {
         let ahead = QuestionPage::ahead(&QuestionPage::all(&kept)?, &waits);
         let beside = spent_beside_rounds(work, &|_| true)?;
         let news = driver::unread::of_work(&kept);
+        let state = State::of(&now, &waits, &cells);
         Ok(Summary {
             number: kept.head.number.0,
             item: kept.head.item.0,
@@ -2558,12 +2734,16 @@ impl Summary {
             delivers: delivers(kept),
             added: kept.head.added.0,
             paused: decide::pause(&work.records).map(|pause| Pauser::of(pause.by)),
+            batch: decide::pause(&work.records).and_then(|pause| pause.batch),
             waits,
             ahead,
             followed: news.followed,
-            news: news.regions.iter().map(Region::of).collect(),
+            news: (news.regions.iter())
+                .map(|region| Region::of(region, &work.records))
+                .collect::<Result<Vec<_>, _>>()?,
             seen: news.seen.0,
             now,
+            state,
             cells,
             spent: (runs.iter().fold(Spent::default(), |sum, run| sum.with(run.spent)))
                 .with(beside.all().as_no_round()),
@@ -2582,6 +2762,7 @@ impl Summary {
             pull,
             // What git says of it is worked out off the loop, after this ([`Summary::saw`]).
             changed: None,
+            look_failed: None,
             unread: false,
         })
     }
@@ -2594,6 +2775,7 @@ impl Summary {
         let work = kept.work;
         let now = Now::Broken { words: why.0 };
         let (level, cell_level, raise, capped) = levels_of(levels, kept.item.level.as_deref(), kept.flow, &now);
+        let state = State::of(&now, &waits, &[]);
         Summary {
             number: kept.head.number.0,
             item: kept.head.item.0,
@@ -2601,7 +2783,9 @@ impl Summary {
             delivers: delivers(kept),
             added: kept.head.added.0,
             paused: decide::pause(&work.records).map(|pause| Pauser::of(pause.by)),
+            batch: decide::pause(&work.records).and_then(|pause| pause.batch),
             now,
+            state,
             unread: true,
             cells: Vec::new(),
             spent: Spent::default(),
@@ -2622,7 +2806,13 @@ impl Summary {
             held: capped,
             pull: own_pull(work),
             changed: None,
+            look_failed: None,
         }
+    }
+
+    /// The summary with why the look at the repository of its work's project could not say what the work changed.
+    pub fn look_failed(&mut self, why: String) {
+        self.look_failed = Some(why);
     }
 
     /// The summary with what the repository of its work's project says of the work beside its records: what it
@@ -2689,11 +2879,15 @@ fn levels_of(
     flow: &flow::Compiled,
     now: &Now,
 ) -> (Option<String>, Option<String>, Option<u32>, Option<Held>) {
+    // default: an item level that is not a level shows no level (not a made-up one), and the refusal in words is given
+    // where a round is run.
     let level = levels.of_round(item, 0).ok().map(|round| round.level);
     let cell = now
         .cell()
         .and_then(|cell| (flow.cells.iter()).find(|spec| spec.id.as_str() == cell));
     let agent = cell.filter(|spec| spec.kind == Kind::Agent);
+    // default: an item level that is not a level shows no level (not a made-up one), and the refusal in words is given
+    // where a round is run.
     let round = agent.and_then(|spec| levels.of_round(item, spec.levels_above).ok());
     let held = (round.as_ref())
         .filter(|round| round.asks > round.raised)
@@ -2705,15 +2899,15 @@ fn levels_of(
     (level, round.map(|round| round.level), raise, held)
 }
 
-/// What holds every work at once, as the bar reads it at a moment: each stretch the pause of everything held, from the
-/// store's record of every pause set and lifted; each stretch a stop of the engine stood, from its record of each stop
+/// What holds every work at once, as the bar reads it at a moment: each stretch the retired pause of everything held,
+/// from the store's record of every pause set and lifted; each stretch a stop of the engine stood, from its record of each stop
 /// and each start after one; each stretch a cause every work shares held the rounds of a service, from the rounds that
 /// failed so and the next round of the service that began, the one that stands now included; and each stretch each
-/// work of a project held the turn to check and merge, by the project and the work, as the work kept it or as it is
-/// worked out.
+/// work of a project held or wanted the turn to check and merge, by the project and the work, as the work kept it or as
+/// it is worked out.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct HeldAll {
-    pub(crate) everything: Vec<driver::Span>,
+    pub(crate) retired: Vec<driver::Span>,
     pub(crate) stops: Vec<driver::StopSpan>,
     pub(crate) outside: Vec<driver::OutsideSpan>,
     pub(crate) turns: Vec<(Option<String>, store::WorkNumber, Vec<work::TurnSpan>)>,
@@ -2722,19 +2916,20 @@ pub(crate) struct HeldAll {
 impl HeldAll {
     pub(crate) fn of(driver: &Driver) -> HeldAll {
         HeldAll {
-            everything: driver.everything_spans().to_vec(),
+            retired: driver.retired_spans().to_vec(),
             stops: driver.stop_spans(),
             outside: driver.outside_spans(),
             turns: driver.turn_spans(),
         }
     }
 
-    /// Each stretch another work of the work's project held the turn, which the work's own bar is read by.
-    pub(crate) fn turns_of_others(&self, kept: &Kept<'_>) -> Vec<work::TurnSpan> {
-        let (project, number) = (kept.item.project.as_ref(), kept.head.number);
+    /// Each stretch each work of the work's project, its own among them, held or wanted the turn, which the work's own
+    /// bar is read by.
+    pub(crate) fn turns_of_project(&self, kept: &Kept<'_>) -> Vec<(store::WorkNumber, Vec<work::TurnSpan>)> {
+        let project = kept.item.project.as_ref();
         (self.turns.iter())
-            .filter(|(of, work, _)| of.as_ref() == project && *work != number)
-            .flat_map(|(_, _, spans)| spans.iter().copied())
+            .filter(|(of, _, _)| of.as_ref() == project)
+            .map(|(_, work, spans)| (*work, spans.clone()))
             .collect()
     }
 }
@@ -2760,14 +2955,15 @@ impl<'a> TimeOf<'a> {
         if kept.on.installed() {
             return TimeOf::Decided(Box::new(driver::time::Waits::new(
                 kept,
-                &all.everything,
+                &all.retired,
                 &all.stops,
                 &all.outside,
-                all.turns_of_others(&kept),
+                all.turns_of_project(&kept),
                 now,
             )));
         }
         let tried = |run: RunId| work.ran.iter().any(|ran| ran.run == run);
+        // default: `Item::of` gives a work whose summary cannot be worked out as `Now::Broken` with the reason.
         let end = work.moments.last().map_or(now, |moment| moment.at);
         TimeOf::Ran(driver::time::ran(work, &tried, end))
     }
@@ -2801,6 +2997,7 @@ impl<'a> TimeOf<'a> {
             TimeOf::Decided(waits) => waits.at(at),
             TimeOf::Ran(_) => return '?',
         };
+        // default: `.` is what the bar says where nothing is waited for, and `?` says what is not known.
         went.map_or('.', mark)
     }
 }
@@ -2888,22 +3085,20 @@ fn bar(kept: Kept<'_>, all: &HeldAll, now: Time) -> String {
 }
 
 /// What other works decide for a work, which holds it back or says what it waits for: the items its item depends on
-/// that it waits for, the items its pause waits for, and whose the project's turn to check and merge is, with since
-/// when the work has wanted it.
+/// that it waits for, and the items its pause waits for. Whose the project's turn to check and merge is, with since
+/// when the work has wanted it, the work's decision says.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Others {
     waited_for: Vec<ItemNumber>,
     paused_for: Vec<ItemNumber>,
-    turn: Option<(store::WorkNumber, Time)>,
 }
 
 impl Others {
     /// What the driver says of them for this work, at once with every other work.
-    pub(crate) fn of(driver: &Driver, work: store::WorkNumber, at_once: &driver::AtOnce) -> Others {
+    pub(crate) fn of(driver: &Driver, work: store::WorkNumber) -> Others {
         Others {
             waited_for: driver.items_waited_for(work),
             paused_for: driver.items_paused_for(work),
-            turn: driver.turn_waited_at(work, at_once),
         }
     }
 }
@@ -2914,9 +3109,7 @@ impl Now {
     pub(crate) fn cell(&self) -> Option<&str> {
         match self {
             Now::Round { cell, .. } | Now::Next { cell } => Some(cell.as_str()),
-            Now::Paused { at, .. } | Now::Everything { at, .. } | Now::Waits { at, .. } | Now::Stalled { at, .. } => {
-                Some(at.as_str())
-            }
+            Now::Paused { at, .. } | Now::Waits { at, .. } | Now::Stalled { at, .. } => Some(at.as_str()),
             Now::Fault { .. } | Now::Broken { .. } | Now::Merged { .. } | Now::Cancelled { .. } => None,
         }
     }
@@ -2924,6 +3117,7 @@ impl Now {
     /// What the work does now where it could be worked out, else [`Now::Broken`] with what it could not be worked out
     /// by, so that one work whose state cannot be read does not keep the others from being shown.
     pub(crate) fn or_broken(worked: Result<Now, Broken>) -> Now {
+        // default: a state that cannot be worked out is given as `Now::Broken` with the words.
         worked.unwrap_or_else(|Broken(words)| Now::Broken { words })
     }
 
@@ -2936,7 +3130,6 @@ impl Now {
         held: Option<Holder>,
         driver: &Driver,
         outages: &Outages,
-        at_once: &driver::AtOnce,
     ) -> Now {
         let number = kept.head.number;
         Now::or_broken(Now::of(
@@ -2945,13 +3138,13 @@ impl Now {
             held,
             outages,
             &driver.along_of(number),
-            &Others::of(driver, number, at_once),
+            &Others::of(driver, number),
         ))
     }
 
-    /// What the work does now. Of what holds it back, its own pause is said first, then the owner's pause of
-    /// everything, then the stop of the engine, then the wait every work shares, then the turn to check and merge,
-    /// which `others` says whose it is and since when the work has wanted it, then a slot.
+    /// What the work does now. Of what holds it back, its own pause is said first, then the stop of the engine, then the
+    /// wait every work shares, then the turn to check and merge, which the decision or what holds the work back says
+    /// whose it is and since when the work has wanted it, then a slot.
     pub(crate) fn of(
         kept: Kept<'_>,
         decision: &Decision,
@@ -2961,16 +3154,7 @@ impl Now {
         others: &Others,
     ) -> Result<Now, Broken> {
         let work = kept.work;
-        let (waited_for, paused_for, turn) = (&others.waited_for[..], &others.paused_for[..], others.turn);
-        // Held by the pause of everything, which holds while the driver says it holds the work.
-        let everything = |at: &CellId| -> Result<Now, Broken> {
-            let by = (outages.everything).ok_or_else(|| Broken("the pause of everything holds no work".to_string()))?;
-            Ok(Now::Everything {
-                at: at.to_string(),
-                by,
-                ran: ran_a_round(work),
-            })
-        };
+        let (waited_for, paused_for) = (&others.waited_for[..], &others.paused_for[..]);
         // The wait that holds the rounds of a cell now: the agents' for an agent's, the host's for an act's.
         let holding = |cell: &CellId| {
             let agent = kept.cell(cell).is_some_and(|cell| cell.agent);
@@ -2985,15 +3169,15 @@ impl Now {
                 on: vec![Waited::Stopping { since }],
             })
         };
-        // The turn to check and merge, whose it is, and since when the work has wanted it.
-        let turned = || -> Result<Waited, Broken> {
-            let (holder, since) = turn.ok_or_else(|| {
-                Broken("the driver says neither whose turn the work waits for nor since when".to_string())
-            })?;
-            Ok(Waited::Turn {
-                holder: holder.0,
-                since: since.0,
-            })
+        // The turn to check and merge, whose it is, and since when the work has wanted it, as the walk or what holds
+        // the work back says it.
+        let turned = |turn: &decide::TurnWait| Waited::Turn {
+            holder: turn.holder,
+            since: turn.since,
+        };
+        let held_by_turn = match held {
+            Some(Holder::Turn(turn)) => Some(turn),
+            _ => None,
         };
         let waits_shared = |cell: &CellId| Now::Waits {
             at: cell.to_string(),
@@ -3038,12 +3222,10 @@ impl Now {
                     queued_for,
                 }
             }
-            Decision::Paused { cell } if held == Some(Holder::Everything) => everything(cell)?,
             Decision::Paused { cell } => Now::paused(work, cell, paused_for)?,
             // A run at rest that goes on holds its next round while something holds it back: the engine leaves a work
             // so only then, as when the run's last round failed and the work was paused.
             Decision::GoOn { cell, .. } if held == Some(Holder::Pause) => Now::paused(work, cell, paused_for)?,
-            Decision::GoOn { cell, .. } if held == Some(Holder::Everything) => everything(cell)?,
             // A cell that would run or go on, and does not, is held by the stop of the engine where one stands, else by
             // the wait every work shares, where it holds now and holds the cell's rounds: the engine leaves a work so
             // only then. Each is said before a slot.
@@ -3051,17 +3233,19 @@ impl Now {
                 stopped(cell).ok_or_else(|| Broken("no stop stands".to_string()))?
             }
             Decision::Wait { at, on }
-                if (on == &[WaitedOf::Slot] || on == &[WaitedOf::Turn]) && outages.stopping.is_some() =>
+                if matches!(on.as_slice(), [WaitedOf::Slot] | [WaitedOf::Turn(_)]) && outages.stopping.is_some() =>
             {
                 stopped(at).ok_or_else(|| Broken("no stop stands".to_string()))?
             }
             Decision::Run { cell, .. } | Decision::GoOn { cell, .. } if shared(cell) => waits_shared(cell),
-            Decision::Wait { at, on } if (on == &[WaitedOf::Slot] || on == &[WaitedOf::Turn]) && shared(at) => {
+            Decision::Wait { at, on }
+                if matches!(on.as_slice(), [WaitedOf::Slot] | [WaitedOf::Turn(_)]) && shared(at) =>
+            {
                 waits_shared(at)
             }
-            Decision::GoOn { cell, .. } if held == Some(Holder::Turn) => Now::Waits {
+            Decision::GoOn { cell, .. } if held_by_turn.is_some() => Now::Waits {
                 at: cell.to_string(),
-                on: vec![turned()?],
+                on: held_by_turn.iter().map(turned).collect(),
             },
             Decision::GoOn { cell, .. } if held == Some(Holder::Slot) => Now::Waits {
                 at: cell.to_string(),
@@ -3073,7 +3257,7 @@ impl Now {
                     .map(|waited| {
                         Ok(match waited {
                             WaitedOf::Call { call, on } => {
-                                let held = held_call(work, *call);
+                                let held = held_call(work, *call)?;
                                 let said = (along.iter())
                                     .find(|(under, _)| *under == Under::Call(*call))
                                     .map(|(_, said)| *said);
@@ -3104,7 +3288,7 @@ impl Now {
                             WaitedOf::Limit { runs } => Waited::Limit { runs: *runs },
                             WaitedOf::Calls { runs } => Waited::Calls { runs: *runs },
                             WaitedOf::Slot => Waited::Slot {},
-                            WaitedOf::Turn => turned()?,
+                            WaitedOf::Turn(turn) => turned(turn),
                             WaitedOf::Answer { question } => Waited::Answer {
                                 question: question.clone(),
                             },
@@ -3498,6 +3682,7 @@ impl WorkPage {
             steps.push(Step::Reopened {
                 at: at.0,
                 time: time(work, *at)?,
+                // default: a reopen always has its entry of why in `why_reopened`.
                 why: work.why_reopened.get(at).cloned().unwrap_or_default(),
             });
         }
@@ -3709,6 +3894,15 @@ impl Act {
                 option,
             },
             Act::Say { to, words } => service::Act::Say { to: to.taken(), words },
+            Act::Remark {
+                question,
+                version,
+                text,
+            } => service::Act::Remark {
+                question,
+                version,
+                text,
+            },
             Act::Follow { why } => service::Act::Follow { why },
             Act::Unfollow { why } => service::Act::Unfollow { why },
             Act::Clear { upto } => service::Act::Clear { upto },
@@ -3751,6 +3945,17 @@ impl NewItem {
     }
 }
 
+impl PausedTogether {
+    /// The works paused in a batch as the driver counts them.
+    pub fn of(together: driver::PausedTogether) -> PausedTogether {
+        PausedTogether {
+            by_owner: together.by_owner as u64,
+            by_engine: together.by_engine as u64,
+            since: together.since().map(|since| since.0),
+        }
+    }
+}
+
 impl Engine {
     /// The engine as the driver holds it.
     pub fn of(driver: &Driver) -> Engine {
@@ -3758,10 +3963,8 @@ impl Engine {
         Engine {
             slots: slots.slots as u64,
             taken: slots.taken as u64,
-            paused: driver.everything_paused().map(|paused| EverythingPaused {
-                since: paused.since.0,
-                by: Pauser::of(paused.by),
-            }),
+            going: driver.works_going_on() as u64,
+            paused_together: PausedTogether::of(driver.paused_together()),
             keep_warm: driver.keeping_warm(),
             stopping: driver.stopping().map(|stop| Stopping {
                 since: stop.since.0,
@@ -3780,6 +3983,7 @@ impl Changed {
             accounts: changed.accounts,
             observations: changed.observations,
             going: changed.going,
+            nightly: changed.nightly,
         }
     }
 }
@@ -3907,20 +4111,29 @@ fn outside(work: &Work, source: &str, run: RunId, block: &BlockId) -> Result<Wai
 
 /// The call as held, where the host could not carry it out for now and the engine's wait for asking again is not over:
 /// the wait it was last held until, how many times it was held in a row, and why.
-fn held_call(work: &Work, call: CallId) -> Option<HeldCall> {
+fn held_call(work: &Work, call: CallId) -> Result<Option<HeldCall>, Broken> {
     let records = &work.records;
     if !records.is_held(call) {
-        return None;
+        return Ok(None);
     }
-    let held = records.held.iter().rev().find(|held| held.call == call)?;
-    let Some(CallOf::Wait { until, .. }) = work.calls.get(&held.wait) else {
-        return None;
+    let Some(held) = records.held.iter().rev().find(|held| held.call == call) else {
+        return Err(Broken(format!(
+            "the call {} is held, and no hold of it is kept",
+            call.0
+        )));
     };
-    Some(HeldCall {
+    let Some(CallOf::Wait { until, .. }) = work.calls.get(&held.wait) else {
+        return Err(Broken(format!(
+            "the call {} is held until the wait {}, which the work does not keep as a wait",
+            call.0, held.wait.0
+        )));
+    };
+    Ok(Some(HeldCall {
         until: until.0,
+        // default: the count of holds clamps at the largest u32, which only a count beyond four billion reaches.
         failed: u32::try_from(records.holds(call)).unwrap_or(u32::MAX),
         obstacle: Obstacle::of(held.obstacle),
-    })
+    }))
 }
 
 /// What kept the host from running the act's round that the engine's wait is for, where the round the wait follows was
@@ -4025,6 +4238,8 @@ fn in_detail(
         }
         for round in &mut r.rounds {
             let number = round.number;
+            // default: a round or call with no judgment of its history is unjudged, and the line of a cell is none
+            // where its version puts it on none.
             round.judged = (judged.rounds.get(&(of_work, run, number))).map_or_else(Judged::default, Judged::of);
             round.estimated = work::measured::of_round(&work.measured, run, number).is_some_and(|m| m.priced);
             round.missed = (misses.iter())
@@ -4145,6 +4360,7 @@ pub(crate) fn runs(kept: Kept<'_>) -> Result<Vec<Run>, Broken> {
                 back,
                 spent,
                 context: took.and_then(|t| t.context_tokens),
+                // default: a round under way has no spend yet, so it has taken no compactions.
                 compactions: took.map_or(0, |t| t.compactions),
                 session: None,
                 tries: Vec::new(),
@@ -4221,8 +4437,6 @@ pub(crate) fn runs(kept: Kept<'_>) -> Result<Vec<Run>, Broken> {
 pub struct Outages {
     pub agents: Option<Outage>,
     pub host: Option<Outage>,
-    /// Who set the pause of everything, where it holds; none where it does not.
-    pub everything: Option<Pauser>,
     /// When the engine was asked to stop, where a stop stands; none where none does.
     pub stopping: Option<u64>,
 }
@@ -4235,7 +4449,6 @@ impl Outages {
         Outages {
             agents: at_once.agents.as_ref().map(|outage| Outage::of(outage, agents)),
             host: at_once.host.as_ref().map(|outage| Outage::of(outage, host)),
-            everything: at_once.everything.map(|paused| Pauser::of(paused.by)),
             stopping: at_once.stopping.map(|stop| stop.since.0),
         }
     }
@@ -4300,6 +4513,7 @@ impl Outage {
                 .flatten()
                 .map(|work| work.0),
             may_move: outage.may_move,
+            unchecked: outage.unchecked(),
         }
     }
 }
@@ -4336,6 +4550,296 @@ pub(crate) mod tests {
 
     use super::*;
 
+    /// A cell of a work that stands as `state`, for the tests of the work's state.
+    fn cell_in(cell: &str, state: CellState) -> CellNow {
+        CellNow {
+            cell: cell.to_string(),
+            state,
+            finished: 0,
+            record: None,
+            open: Some(1),
+        }
+    }
+
+    // Microseconds, nothing run: the page's wait says `unchecked` as the driver's wait does, which the driver tests hold
+    // for the waits worked out from real records: where the limit is another account's than the one in use and no check
+    // has spoken of the one in use, and not once a check has, nor where the limit is the account in use's own. Fails
+    // where the page's wait never says it, or always does.
+    #[test]
+    fn a_wait_says_that_the_account_in_use_is_unchecked_as_long_as_the_driver_says_it() {
+        let moved = driver::Outage {
+            service: driver::Service::Agents,
+            failure: decide::run::Failure::UsageLimit,
+            why: "You've hit your limit".to_string(),
+            work: store::WorkNumber(1),
+            run: decide::RunId(1),
+            round: 1,
+            since: work::Time(1_000),
+            met: work::Time(2_000),
+            resets: None,
+            checked: None,
+            reached: None,
+            switched: Some(work::Time(3_000)),
+            first: store::WorkNumber(1),
+            trying: None,
+            may_move: false,
+            moved: true,
+        };
+        assert!(Outage::of(&moved, true).unchecked);
+        let checked = driver::Outage {
+            checked: Some(driver::Checked {
+                taken: 1,
+                at: work::Time(3_500),
+                found: driver::Found::Well,
+            }),
+            ..moved.clone()
+        };
+        assert!(
+            !Outage::of(&checked, false).unchecked,
+            "a check has spoken of the account in use"
+        );
+        let own = driver::Outage { moved: false, ..moved };
+        assert!(
+            !Outage::of(&own, true).unchecked,
+            "the limit is the account in use's own"
+        );
+    }
+
+    /// A wait on the owner, whatever it is for.
+    fn owner_wait() -> Wait {
+        Wait {
+            key: "pause".to_string(),
+            why: "The engine paused the work.".to_string(),
+            ends: Ends::Resume {},
+        }
+    }
+
+    /// A call of a tool the engine carries out, which a work waits at its cell for.
+    fn tool_call() -> Waited {
+        Waited::Call {
+            call: 2,
+            who: None,
+            what: Call::Tool {
+                name: "run_tests".to_string(),
+                input: "{}".to_string(),
+            },
+            made: 0,
+            at: None,
+            queued_for: None,
+            machine: None,
+            held: None,
+        }
+    }
+
+    // Reference: the page's own cases of its state, which the engine now works out once (`words.test.ts`: an owner wait
+    // beats everything, a round whose cell carries out a call waits for it, a pause that has begun no round is not
+    // started, a fault and a stall halt, and what waits for items alone is told from what waits for another). Fails where
+    // a state is another, or the order of the cases is.
+    #[test]
+    fn a_works_state_is_worked_out_once_in_the_order_the_page_held() {
+        let round = |cell: &str| Now::Round {
+            cell: cell.to_string(),
+            run: 3,
+            round: 1,
+            since: 5,
+            at: None,
+            queued_for: None,
+        };
+        let waits = |on: Vec<Waited>| Now::Waits {
+            at: "merge".to_string(),
+            on,
+        };
+        let paused = |ran: bool| Now::Paused {
+            at: "plan".to_string(),
+            by: Pauser::Owner,
+            ran,
+            why: None,
+            waits_for: Vec::new(),
+            open: Vec::new(),
+        };
+        let nothing: Vec<Wait> = Vec::new();
+        let at = |now: &Now, cells: &[CellNow]| State::of(now, &nothing, cells);
+        // What waits on the owner is that, whatever the work does besides.
+        let asked = [owner_wait()];
+        for now in [
+            round("plan"),
+            waits(vec![tool_call()]),
+            paused(true),
+            Now::Merged { time: None },
+        ] {
+            assert_eq!(State::of(&now, &asked, &[]), State::Owner, "{now:?}");
+        }
+        // A round under way runs; where its cell carries out a call, the work waits for the call.
+        assert_eq!(
+            at(&round("plan"), &[cell_in("plan", CellState::Running)]),
+            State::Running
+        );
+        assert_eq!(
+            at(&round("plan"), &[cell_in("merge", CellState::Calling)]),
+            State::Running
+        );
+        assert_eq!(
+            at(&round("merge"), &[cell_in("merge", CellState::Calling)]),
+            State::Calling
+        );
+        assert_eq!(
+            at(
+                &Now::Next {
+                    cell: "plan".to_string()
+                },
+                &[]
+            ),
+            State::Running
+        );
+        // A call of a tool the engine runs is waited for; one for a person, the items alone, and the rest are told apart.
+        assert_eq!(at(&waits(vec![tool_call()]), &[]), State::Calling);
+        let items = Waited::Items { items: vec![3] };
+        assert_eq!(at(&waits(vec![items.clone()]), &[]), State::Items);
+        assert_eq!(at(&waits(vec![items.clone(), Waited::Slot {}]), &[]), State::Waiting);
+        assert_eq!(at(&waits(vec![Waited::Slot {}]), &[]), State::Waiting);
+        assert_eq!(at(&waits(Vec::new()), &[]), State::Waiting);
+        let person = Waited::Call {
+            call: 2,
+            who: Some(Person::Owner),
+            what: Call::Question {
+                who: Person::Owner,
+                question: "Which?".to_string(),
+            },
+            made: 0,
+            at: None,
+            queued_for: None,
+            machine: None,
+            held: None,
+        };
+        assert_eq!(at(&waits(vec![person]), &[]), State::Waiting);
+        // A pause that has begun no round is not started, whoever paused it; one that has begun a round is paused.
+        assert_eq!(at(&paused(false), &[]), State::NotStarted);
+        assert_eq!(at(&paused(true), &[]), State::Paused);
+        // A fault and a stall halt; a state that cannot be worked out is broken; and the rest by name.
+        assert_eq!(at(&Now::Fault { words: "x".to_string() }, &[]), State::Halted);
+        let stalled = Now::Stalled {
+            at: "merge".to_string(),
+            on: Vec::new(),
+            by: Vec::new(),
+            why: String::new(),
+        };
+        assert_eq!(at(&stalled, &[]), State::Halted);
+        assert_eq!(at(&Now::Broken { words: "x".to_string() }, &[]), State::Broken);
+        assert_eq!(at(&Now::Merged { time: None }, &[]), State::Merged);
+        assert_eq!(at(&Now::Cancelled { time: None }, &[]), State::Cancelled);
+    }
+
+    // The state is given with the summary under the names the page and the command line read.
+    #[test]
+    fn a_state_is_given_by_the_name_the_page_reads() {
+        let said = |state: State| serde_json::to_value(state).expect("the state is given as JSON");
+        // Each of the eleven, as the page's `StateOf` names it.
+        for (state, name) in [
+            (State::Owner, "owner"),
+            (State::Running, "running"),
+            (State::Calling, "calling"),
+            (State::Items, "items"),
+            (State::Waiting, "waiting"),
+            (State::Paused, "paused"),
+            (State::NotStarted, "notStarted"),
+            (State::Halted, "halted"),
+            (State::Broken, "broken"),
+            (State::Merged, "merged"),
+            (State::Cancelled, "cancelled"),
+        ] {
+            assert_eq!(said(state), serde_json::json!(name));
+        }
+    }
+
+    // A reply is given with its version's number among its block's versions beside the place of the entry that wrote
+    // it, and where the records hold no such version the area is refused. Fails where the number is the place.
+    #[test]
+    fn a_reply_is_given_with_its_version_number_and_refused_where_the_records_hold_none() {
+        let mut records = Records::default();
+        for at in [3, 9] {
+            records.written.push(Written {
+                block: "r1_words".into(),
+                by: Outsider::Person,
+                matters: true,
+                value: None,
+                empty: false,
+                said_to: None,
+                at: Seq(at),
+            });
+        }
+        let reply = |at| driver::unread::Region::Reply {
+            block: BlockId::from("r1_words"),
+            at: Seq(at),
+        };
+        assert_eq!(
+            Region::of(&reply(9), &records),
+            Ok(Region::Reply {
+                block: "r1_words".to_string(),
+                at: 9,
+                version: 2
+            })
+        );
+        assert!(Region::of(&reply(5), &records).is_err());
+    }
+
+    /// A section with a version read is given with the place of that version as `read`, and one with none with `read`
+    /// null, so that the page knows what to compare it with.
+    #[test]
+    fn a_new_section_is_given_the_place_of_the_version_read() {
+        let given = |read: Option<u64>| {
+            let region = driver::unread::Region::Section {
+                block: BlockId::from("plan"),
+                read: read.map(Seq),
+            };
+            let region = Region::of(&region, &Records::default()).expect("a section needs no version");
+            serde_json::to_value(region).expect("the region is given as JSON")
+        };
+        assert_eq!(
+            given(Some(5)),
+            serde_json::json!({ "kind": "section", "block": "plan", "read": 5 })
+        );
+        assert_eq!(
+            given(None),
+            serde_json::json!({ "kind": "section", "block": "plan", "read": null })
+        );
+    }
+
+    /// A remark is on the question's latest version where the two have one number: not one on an earlier version, not
+    /// one on a version that has no number among the questions of the question's cell, and none of a question of no
+    /// number.
+    #[test]
+    fn a_question_is_remarked_on_while_its_remark_is_on_its_latest_version() {
+        let remarked = |latest: Option<u64>, on: Option<Option<u64>>| {
+            QuestionPage {
+                name: "scope".to_string(),
+                cell: "plan".to_string(),
+                version: latest,
+                engine: false,
+                waits: false,
+                withdrawn: None,
+                ask: Some("Which scope?".to_string()),
+                options: Vec::new(),
+                recommends: None,
+                answer: None,
+                remark: on.map(|version| RemarkPage {
+                    version,
+                    at: 1,
+                    text: "Take 1.".to_string(),
+                }),
+                skipped: None,
+            }
+            .remarked()
+        };
+        assert!(remarked(Some(2), Some(Some(2))));
+        assert!(!remarked(Some(2), None), "no remark at all");
+        assert!(!remarked(Some(2), Some(Some(1))), "on the version before");
+        assert!(
+            !remarked(Some(2), Some(None)),
+            "on a version of another cell's questions"
+        );
+        assert!(!remarked(None, Some(None)), "of no number to be on");
+    }
+
     /// A question is one to answer ahead while it stands unanswered and no wait of the work names it: not once it is
     /// answered or withdrawn, and not while the work waits for it, where the waits alone count it.
     #[test]
@@ -4346,12 +4850,12 @@ pub(crate) mod tests {
             version: Some(1),
             engine: false,
             waits: false,
-            tree: false,
             withdrawn: None,
             ask: Some("Let it merge?".to_string()),
             options: Vec::new(),
             recommends: None,
             answer: None,
+            remark: None,
             skipped: None,
         };
         let answered = QuestionPage {
@@ -4400,7 +4904,7 @@ pub(crate) mod tests {
                 failed: 1,
             },
         );
-        assert_eq!(held_call(&work, CallId(2)), None, "never held");
+        assert_eq!(held_call(&work, CallId(2)), Ok(None), "never held");
         work.records.held = vec![Held {
             call: CallId(2),
             wait: CallId(3),
@@ -4409,17 +4913,26 @@ pub(crate) mod tests {
         }];
         assert_eq!(
             held_call(&work, CallId(2)),
-            Some(HeldCall {
+            Ok(Some(HeldCall {
                 until: 9_000,
                 failed: 1,
                 obstacle: Obstacle::Fault,
-            })
+            }))
         );
         work.records.done.push(Done {
             call: CallId(3),
             at: Seq(5),
         });
-        assert_eq!(held_call(&work, CallId(2)), None, "its wait has its result");
+        assert_eq!(held_call(&work, CallId(2)), Ok(None), "its wait has its result");
+        // A hold whose wait the work does not keep is a record that cannot be read, which is not a call that is not held.
+        work.records.done.pop();
+        work.calls.remove(&CallId(3));
+        let broken = held_call(&work, CallId(2)).expect_err("the wait of the hold is not kept");
+        assert!(
+            broken.0.contains("which the work does not keep as a wait"),
+            "{}",
+            broken.0
+        );
     }
 
     /// A call recorded as a question for a person, which the engine no longer makes, is read as it was recorded.
@@ -4739,6 +5252,35 @@ pub(crate) mod tests {
 
     // A question of a cell whose condition does not hold says why its cell does not run, in the words a stalled work
     // says it in; one of a cell that runs says nothing, and the cell applying again takes what was said away.
+    /// The work keeps the question this name, as the return of the first round of the run asked it.
+    fn keeps_question(work: &mut Work, run: u64, name: &str) {
+        work.back.insert(
+            (RunId(run), 1),
+            work::Back::Returned {
+                dealt_with: Vec::new(),
+                handed: Vec::new(),
+                asks: Vec::new(),
+                found: Vec::new(),
+                said: work::Said {
+                    questions: vec![work::Question::Asked {
+                        name: name.to_string(),
+                        waits: true,
+                        recommends: None,
+                        ask: format!("Which of {name}?"),
+                        options: Vec::new(),
+                        about: None,
+                        reasons: BTreeMap::new(),
+                    }],
+                    observations: Vec::new(),
+                },
+                engine: Vec::new(),
+                waits_for: None,
+                read: Vec::new(),
+                protected: BTreeMap::new(),
+            },
+        );
+    }
+
     #[test]
     fn a_question_of_a_skipped_cell_is_drawn_with_why_and_one_of_a_cell_that_runs_with_none() {
         use decide::{Questioned, Started};
@@ -4775,8 +5317,21 @@ pub(crate) mod tests {
             withdrawn: false,
             at: Seq(at),
         };
-        r.questions.push(asked("how", "design", 1, 5));
-        r.questions.push(asked("which", "write", 2, 6));
+        // Each run's first round returned, asking its question, before the question is recorded.
+        r.returned.push(decide::Returned {
+            run: RunId(1),
+            at: Seq(8),
+            calls_line: None,
+        });
+        r.returned.push(decide::Returned {
+            run: RunId(2),
+            at: Seq(9),
+            calls_line: None,
+        });
+        r.questions.push(asked("how", "design", 1, 10));
+        r.questions.push(asked("which", "write", 2, 11));
+        keeps_question(&mut work, 1, "how");
+        keeps_question(&mut work, 2, "which");
         let said = |work: &Work| -> BTreeMap<String, Option<String>> {
             let stored = Stored::new("skipping");
             let on = driver::On::installed_flow(&flow);
@@ -4794,21 +5349,75 @@ pub(crate) mod tests {
         let mut answered = work.clone();
         answered.records.answers.push(decide::Answered {
             question: "how".to_string(),
-            version: Seq(5),
+            version: Seq(10),
             option: 1,
             why: None,
-            at: Seq(7),
+            at: Seq(12),
         });
         assert_eq!(said(&answered)["how"], None);
         // The owner turns the design on: its cell applies, and its question says nothing of why it does not run.
-        work.records.written.push(wrote("deep", Some("yes"), 8));
+        work.records.written.push(wrote("deep", Some("yes"), 13));
         assert_eq!(said(&work)["how"], None);
     }
 
-    // Each version is named by who wrote it as a round is told it (decision a-version-is-told-by-the-line-that-wrote-it),
-    // worked out from the records as the engine writes them: what a person writes, the owner's words to a cell and the
-    // owner's answer by the owner; a question a cell's run asks by that run, as what it hands in is; the engine's own
-    // question, and what the outside writes, put into a round as main is taken in or not, by the outside.
+    // A question the work's records name and the work does not keep is no question with nothing to ask: the page of the
+    // work cannot be worked out, and the refusal names the question and where the records put it. Fails where it is drawn
+    // with no ask and no options.
+    #[test]
+    fn a_question_the_records_name_and_the_work_does_not_keep_is_refused_naming_it_and_not_drawn_with_no_ask() {
+        use decide::{Questioned, Started};
+
+        let flow = skipping();
+        let mut work = Work::default();
+        let r = &mut work.records;
+        r.written.push(Written {
+            block: "request".into(),
+            by: Outsider::Person,
+            matters: true,
+            value: None,
+            empty: false,
+            said_to: None,
+            at: Seq(1),
+        });
+        r.started.push(Started {
+            run: RunId(1),
+            cell: "design".into(),
+            at: Seq(2),
+            because: Vec::new(),
+            basis: BTreeMap::new(),
+        });
+        r.returned.push(decide::Returned {
+            run: RunId(1),
+            at: Seq(3),
+            calls_line: None,
+        });
+        r.questions.push(Questioned {
+            name: "how".to_string(),
+            cell: "design".into(),
+            run: RunId(1),
+            engine: false,
+            waits: true,
+            withdrawn: false,
+            at: Seq(4),
+        });
+        let stored = Stored::new("skipping");
+        let on = driver::On::installed_flow(&flow);
+        let broken = |work: &Work| QuestionPage::all(&stored.kept(&flow, &on, work)).expect_err("the page is broken");
+        let Broken(why) = broken(&work);
+        assert!(
+            why.contains("the work keeps no question how at place 4"),
+            "the refusal names the question and its place: {why}"
+        );
+        // Kept, it is drawn: the refusal is for the question the work lacks, and no other.
+        keeps_question(&mut work, 1, "how");
+        let pages = QuestionPage::all(&stored.kept(&flow, &on, &work)).expect("the question is drawn");
+        assert_eq!(pages.len(), 1);
+    }
+
+    // Each version is named by who wrote it as a round is told it, worked out from the records as the engine writes
+    // them: what a person writes, the owner's words to a cell and the owner's answer by the owner; a question a cell's
+    // run asks by that run, as what it hands in is; the engine's own question, and what the outside writes, put into a
+    // round as main is taken in or not, by the outside.
     #[test]
     fn each_version_is_named_by_who_wrote_it_as_a_round_is_told_it() {
         use decide::{Answered, Finished, PutIn, Questioned, Round, Started, Write};
@@ -4903,8 +5512,7 @@ pub(crate) mod tests {
 
     // What a return was sent back for is given as the key its words have in `sent_back.toml` and the values recorded,
     // each under the name of the field that holds it: a recorded block stays `block` where the file's words name the
-    // datum or group the cell watches, and a version is the number it has among its datum's versions (decision
-    // a-sent-back-reason-is-shown-by-its-key).
+    // datum or group the cell watches, and a version is the number it has among its datum's versions.
     #[test]
     fn a_return_sent_back_is_given_by_its_key_and_the_values_recorded() {
         let mut records = Records::default();
@@ -4973,6 +5581,7 @@ pub(crate) mod tests {
             r.returned.push(Returned {
                 run: RunId(run),
                 at: Seq(begun + 1),
+                calls_line: None,
             });
         }
         // The first round ran from 0 to 1 s, the second from 2 s to 3 s, and nothing ran between.
@@ -5000,7 +5609,7 @@ pub(crate) mod tests {
         let on = driver::On::NotKept { end: End::Merged };
         let kept = stored.kept(&flow, &on, &work);
         let all = HeldAll {
-            everything: Vec::new(),
+            retired: Vec::new(),
             stops: Vec::new(),
             outside: Vec::new(),
             turns: Vec::new(),
@@ -5046,7 +5655,11 @@ pub(crate) mod tests {
         });
         r.rounds.push(Round { run, at: Seq(3) });
         r.written.push(wrote("write_words", Outsider::Outside, 4));
-        r.returned.push(Returned { run, at: Seq(5) });
+        r.returned.push(Returned {
+            run,
+            at: Seq(5),
+            calls_line: None,
+        });
         r.questions.push(Questioned {
             name: "which".to_string(),
             cell: "write".into(),
@@ -5058,7 +5671,8 @@ pub(crate) mod tests {
         });
         r.written.push(wrote("write_questions", Outsider::Outside, 7));
         work.given.insert((run, 1), GivenOf::Task);
-        work.spent.insert((run, 1), work::Spent::default());
+        keeps_question(&mut work, 1, "which");
+        work.spent.insert((run, 1), work::Spent::NOTHING);
         work.moments.push(Moment {
             from: Seq(1),
             at: Time(0),
@@ -5155,7 +5769,7 @@ pub(crate) mod tests {
             cache_written_tokens,
             cached_tokens: 100,
             output_tokens: 3,
-            ..Default::default()
+            ..work::Spent::NOTHING
         };
         let told = |spent: Spent| {
             (
@@ -5204,7 +5818,7 @@ pub(crate) mod tests {
                 cache_written_tokens: None,
                 cached_tokens: 100,
                 output_tokens: 1,
-                ..Default::default()
+                ..work::Spent::NOTHING
             },
             failed: None,
         });
@@ -5265,8 +5879,8 @@ pub(crate) mod tests {
     // The bar of a work going on is the one it keeps as it ends (decision a-work-keeps-what-its-time-went-to): drawn
     // live, each cell less than half of which ran is decided at its middle alone, and drawn from what the work kept,
     // read in the stretch that holds the middle. Seven times the writer's round fails, the owner lets the work on while
-    // the agents' wait holds its round back, and pauses everything a while within that wait, each a little longer than
-    // the last, so that the waits begin and end within cells. Milliseconds; the one test that the two drawings agree.
+    // the agents' wait holds its round back, and the retired pause of everything held it a while within that wait, each a
+    // little longer than the last, so that the waits begin and end within cells. Milliseconds; the one test that the two drawings agree.
     #[test]
     fn the_bar_of_a_work_going_on_is_the_one_it_keeps_as_it_ends() {
         use decide::run::Failure;
@@ -5289,7 +5903,7 @@ pub(crate) mod tests {
         };
         let effects = engine::handle(&flow, &mut work, Time(0), wrote).expect("the request is taken");
         let mut run = round(&effects).expect("the writer's round begins");
-        let mut everything = Vec::new();
+        let mut retired = Vec::new();
         let mut t = 0;
         for i in 0..7_u64 {
             t += 700 + 130 * i;
@@ -5299,16 +5913,15 @@ pub(crate) mod tests {
                 failure: Failure::Other,
                 resets: None,
                 hindrance: None,
-                spent: work::Spent::default(),
+                spent: work::Spent::NOTHING,
             };
             engine::handle(&flow, &mut work, Time(t), failed).expect("the round fails");
             t += 400 + 90 * i;
             let free = decide::Room::FREE;
             engine::handle_held(&flow, &mut work, Time(t), Event::Resumed, free, Gate::Agents).expect("it is let on");
-            everything.push(driver::Span {
+            retired.push(driver::Span {
                 from: Time(t + 150),
                 until: Some(Time(t + 350 + 50 * i)),
-                by: decide::Pauser::Owner,
             });
             t += 600 + 70 * i;
             let effects =
@@ -5317,7 +5930,7 @@ pub(crate) mod tests {
         }
         let now = Time(t + 500);
         let all = HeldAll {
-            everything,
+            retired,
             stops: Vec::new(),
             outside: Vec::new(),
             turns: Vec::new(),
@@ -5327,7 +5940,7 @@ pub(crate) mod tests {
         let live = bar(stored.kept(&flow, &on, &work), &all, now);
         let stretches = driver::time::stretches(
             &stored.kept(&flow, &on, &work),
-            &all.everything,
+            &all.retired,
             &all.stops,
             &[],
             Vec::new(),
@@ -5347,12 +5960,11 @@ pub(crate) mod tests {
     }
 
     // The bar begins where the owner first let the work on, and draws each wait on the outside by its cause, live and as
-    // kept alike (principle state-from-records and decision the-bar-begins-when-the-work-is-first-let-on): the
-    // owner paused the work at once, a request was written at 1000, the owner let it on at 3000 while the agents' wait
-    // held its round back, and its round began at 9000 and ended at 12_000. A usage limit held the agents' rounds from
-    // 4000 to 6000 and no network from 7000 to 8000; between, the work waited for a slot. Fails where the bar begins at
-    // the round, or the time the work stood paused is drawn, or a cause is drawn as another or as a slot, or the live
-    // bar and the kept differ.
+    // kept alike (principle state-from-records): the owner paused the work at once, a request was written at 1000, the
+    // owner let it on at 3000 while the agents' wait held its round back, and its round began at 9000 and ended at
+    // 12_000. A usage limit held the agents' rounds from 4000 to 6000 and no network from 7000 to 8000; between, the
+    // work waited for a slot. Fails where the bar begins at the round, or the time the work stood paused is drawn, or a
+    // cause is drawn as another or as a slot, or the live bar and the kept differ.
     #[test]
     fn the_bar_begins_where_the_work_was_first_let_on_and_draws_each_wait_on_the_outside_by_its_cause() {
         use decide::run::Failure;
@@ -5365,6 +5977,7 @@ pub(crate) mod tests {
             by: decide::Pauser::Owner,
             why: None,
             waits_for: Vec::new(),
+            batch: None,
         };
         engine::handle_held(&flow, &mut work, Time(0), paused, free, Gate::Open).expect("the owner pauses it");
         let wrote = Event::Wrote {
@@ -5391,7 +6004,7 @@ pub(crate) mod tests {
             failure: Failure::Other,
             resets: None,
             hindrance: None,
-            spent: work::Spent::default(),
+            spent: work::Spent::NOTHING,
         };
         engine::handle(&flow, &mut work, Time(12_000), failed).expect("the round fails");
         let span = |from: u64, until: u64, failure| driver::OutsideSpan {
@@ -5401,7 +6014,7 @@ pub(crate) mod tests {
             failures: vec![(Time(from), failure, "why".to_string())],
         };
         let all = HeldAll {
-            everything: Vec::new(),
+            retired: Vec::new(),
             stops: Vec::new(),
             outside: vec![
                 span(4000, 6000, Failure::UsageLimit),
@@ -5504,7 +6117,7 @@ pub(crate) mod tests {
                 failure,
                 resets: None,
                 hindrance,
-                spent: work::Spent::default(),
+                spent: work::Spent::NOTHING,
             };
             let at = Time(1_000 * (n as u64 + 1));
             let effects = engine::handle(&flow, &mut work, at, failed).expect("the round fails");
@@ -5563,7 +6176,7 @@ pub(crate) mod tests {
             failure: Failure::Other,
             resets: None,
             hindrance: None,
-            spent: work::Spent::default(),
+            spent: work::Spent::NOTHING,
         };
         engine::handle(&flow, &mut work, Time(1000), failed()).expect("the round fails");
         let free = decide::Room::FREE;
@@ -5571,7 +6184,7 @@ pub(crate) mod tests {
         engine::handle_held(&flow, &mut work, Time(6000), Event::Look, free, Gate::Open).expect("it is looked at");
         engine::handle(&flow, &mut work, Time(7000), failed()).expect("the round fails again");
         let held = |turns| HeldAll {
-            everything: Vec::new(),
+            retired: Vec::new(),
             stops: Vec::new(),
             outside: Vec::new(),
             turns,
@@ -5580,9 +6193,19 @@ pub(crate) mod tests {
         let span = work::TurnSpan {
             from: Time(2000),
             until: Some(Time(6000)),
+            stand: work::Stand::Holds,
+        };
+        // The work itself wants the turn from the time it was let on until its round began.
+        let wants = work::TurnSpan {
+            from: Time(3000),
+            until: Some(Time(6000)),
+            stand: work::Stand::Wants {
+                since: Time(3000),
+                passed_over: false,
+            },
         };
         let elsewhere = (Some("other".to_string()), WorkNumber(3), vec![span]);
-        let own = (None, WorkNumber(1), vec![span]);
+        let own = (None, WorkNumber(1), vec![wants]);
         let all = held(vec![(None, WorkNumber(2), vec![span]), elsewhere.clone(), own.clone()]);
         let stored = Stored::new(&flow.name);
         let on = driver::On::installed_flow(&flow);
@@ -5599,7 +6222,7 @@ pub(crate) mod tests {
         let none = bar(stored.kept(&flow, &on, &work), &held(vec![elsewhere, own]), now);
         assert_eq!(shape(none), "mosm");
         let kept = stored.kept(&flow, &on, &work);
-        let stretches = driver::time::stretches(&kept, &[], &[], &[], all.turns_of_others(&kept), now);
+        let stretches = driver::time::stretches(&kept, &[], &[], &[], all.turns_of_project(&kept), now);
         let mut ended = work.clone();
         ended.kept_time.push(work::KeptTime {
             at: work.tick(),
@@ -5611,10 +6234,10 @@ pub(crate) mod tests {
     }
 
     // What the page says of a work that waits for its project's turn to check and merge: that it waits for it, whose it
-    // is and since when the work has wanted it, as the driver gives them, said at a cell the walk waits at and at one
-    // whose run at rest the engine holds. The stop of the engine, which holds every round, is said in its place. Where
-    // the driver names no turn, the page's data is at fault and the work is not shown as waiting for one. Fails where
-    // the page says the wait as another, drops what the driver gave, or says it before the stop.
+    // is and since when the work has wanted it, as the walk or what holds the run at rest back says them, said at a cell
+    // the walk waits at and at one whose run at rest the engine holds. The stop of the engine, which holds every round,
+    // is said in its place. Fails where the page says the wait as another, drops what the walk gave, or says it before
+    // the stop.
     #[test]
     fn a_work_that_waits_for_the_turn_is_said_to_wait_for_it_with_whose_it_is_and_since_when_and_the_stop_comes_first()
     {
@@ -5632,8 +6255,9 @@ pub(crate) mod tests {
         let stored = Stored::new(&flow.name);
         let on = driver::On::installed_flow(&flow);
         // Another work of the project holds the turn: the walk of this one waits for it at the writer.
+        let theirs = decide::TurnWait { holder: 7, since: 500 };
         let room = decide::Room {
-            turn: false,
+            turn: Some(theirs),
             ..decide::Room::FREE
         };
         let waits = decide::decide_in(&flow.flow, &work.records, room);
@@ -5641,47 +6265,42 @@ pub(crate) mod tests {
             waits,
             Decision::Wait {
                 at: "write".into(),
-                on: vec![WaitedOf::Turn]
+                on: vec![WaitedOf::Turn(theirs)]
             }
         );
         let at_rest = Decision::GoOn {
             cell: "write".into(),
             run: RunId(1),
         };
-        let now = |decision: &Decision, held: Option<Holder>, stopping: Option<u64>, turn| {
+        let now = |decision: &Decision, held: Option<Holder>, stopping: Option<u64>| {
             let outages = Outages {
                 agents: None,
                 host: None,
-                everything: None,
                 stopping,
             };
             let others = Others {
                 waited_for: Vec::new(),
                 paused_for: Vec::new(),
-                turn,
             };
             Now::of(stored.kept(&flow, &on, &work), decision, held, &outages, &[], &others)
         };
-        let turn = Some((WorkNumber(7), Time(500)));
         let waits_for_it = Now::Waits {
             at: "write".to_string(),
             on: vec![Waited::Turn { holder: 7, since: 500 }],
         };
-        assert_eq!(now(&waits, None, None, turn), Ok(waits_for_it.clone()));
-        assert_eq!(now(&at_rest, Some(Holder::Turn), None, turn), Ok(waits_for_it));
+        assert_eq!(now(&waits, None, None), Ok(waits_for_it.clone()));
+        assert_eq!(now(&at_rest, Some(Holder::Turn(theirs)), None), Ok(waits_for_it));
         // The stop of the engine holds every round, and is said instead.
         let stopped = Now::Waits {
             at: "write".to_string(),
             on: vec![Waited::Stopping { since: 900 }],
         };
-        assert_eq!(now(&waits, None, Some(900), turn), Ok(stopped.clone()));
-        assert_eq!(now(&at_rest, Some(Holder::Turn), Some(900), turn), Ok(stopped));
-        // A work the driver gives no turn that is another's waits for none.
-        assert!(matches!(now(&waits, None, None, None), Err(Broken(_))));
+        assert_eq!(now(&waits, None, Some(900)), Ok(stopped.clone()));
+        assert_eq!(now(&at_rest, Some(Holder::Turn(theirs)), Some(900)), Ok(stopped));
     }
 
-    // A state the driver gives no turn for, which `Now::of` refuses, is said to be broken with the words it refused by,
-    // and the work in brief keeps every other part as worked out; a summary that cannot be read at all is given with only
+    // A state `Now::of` refuses, as a run busy with no round, is said to be broken with the words it refused by, and the
+    // work in brief keeps every other part as worked out; a summary that cannot be read at all is given with only
     // what its head, item, moments and pull request say, set unread, so that it is not read as a work that did nothing.
     // Fails where either is given as the state of a work that ended, or as no work.
     #[test]
@@ -5708,26 +6327,24 @@ pub(crate) mod tests {
         });
         let stored = Stored::new(&flow.name);
         let on = driver::On::installed_flow(&flow);
-        let room = decide::Room {
-            turn: false,
-            ..decide::Room::FREE
+        // The walk says a run is busy, and its records have no round of it.
+        let busy = Decision::Busy {
+            cell: "write".into(),
+            run: RunId(1),
         };
-        let waits = decide::decide_in(&flow.flow, &work.records, room);
         let outages = Outages {
             agents: None,
             host: None,
-            everything: None,
             stopping: None,
         };
         let others = Others {
             waited_for: Vec::new(),
             paused_for: Vec::new(),
-            turn: None,
         };
         let kept = stored.kept(&flow, &on, &work);
-        let worked = Now::of(kept, &waits, None, &outages, &[], &others);
+        let worked = Now::of(kept, &busy, None, &outages, &[], &others);
         let Err(Broken(words)) = worked.clone() else {
-            panic!("a work the driver gives no turn for was worked out: {worked:?}");
+            panic!("a run busy with no round was worked out: {worked:?}");
         };
         assert_eq!(Now::or_broken(worked), Now::Broken { words: words.clone() });
         assert_eq!(
@@ -5746,7 +6363,11 @@ pub(crate) mod tests {
         )
         .expect("the levels are made");
         let summary = Summary::broken(kept, Broken(words.clone()), &levels, Vec::new());
-        assert_eq!(summary.now, Now::Broken { words });
+        assert_eq!(summary.now, Now::Broken { words: words.clone() });
+        assert_eq!(summary.state, State::Broken);
+        // What waits on the owner is what the state is, as it is for every summary.
+        let waiting = Summary::broken(kept, Broken(words.clone()), &levels, vec![owner_wait()]);
+        assert_eq!(waiting.state, State::Owner);
         assert!(summary.unread);
         assert_eq!((summary.number, summary.item, summary.flow.as_str()), (1, 1, "small"));
         assert_eq!(summary.last, Some(1500));
@@ -5759,8 +6380,8 @@ pub(crate) mod tests {
         assert_eq!(json["now"]["kind"], serde_json::json!("broken"));
     }
 
-    // Where the deciding code says a work waits for its project's turn and the driver names none, the summary is still
-    // given: its state is broken, with the words of what could not be worked out, and every other part of it is worked
+    // Where the deciding code says a run is busy and its records have no round of it, the summary is still given: its
+    // state is broken, with the words of what could not be worked out, and every other part of it is worked
     // out as it is for a work that can be, by `Now::of_work`, the one reading of it, which a line of what waits takes
     // from the summary. Fails where the error of the state is given as the error of the summary, or the rest is left
     // out.
@@ -5804,24 +6425,27 @@ pub(crate) mod tests {
         let every = EveryWork::with(&driver, at_once);
         let read = Summary::of(kept, &view, &driver, &every, &levels, Time(2000)).expect("the summary is read");
         assert!(!matches!(read.now, Now::Broken { .. }), "{:?}", read.now);
-        // The walk says it waits for the turn, and the driver names none: the one thing `Now::of` refuses.
+        // A work added and not let on has begun no round, which is its state.
+        assert!(matches!(read.now, Now::Paused { ran: false, .. }), "{:?}", read.now);
+        assert_eq!(read.state, State::NotStarted);
+        // The walk says a run is busy, and the records have no round of it: the state `Now::of` refuses.
         let mut turned = view.clone();
-        turned.decision = Decision::Wait {
-            at: "write".into(),
-            on: vec![WaitedOf::Turn],
+        turned.decision = Decision::Busy {
+            cell: "write".into(),
+            run: RunId(1),
         };
         let broken = Summary::of(kept, &turned, &driver, &every, &levels, Time(2000))
             .expect("a state that cannot be worked out does not keep the summary from being given");
         let Now::Broken { words } = &broken.now else {
             panic!("the state is not said broken: {:?}", broken.now);
         };
-        assert!(words.contains("whose turn"), "{words}");
+        assert!(words.contains("busy with no round"), "{words}");
         // The state is the one reading of it.
         let held = driver.held_at(number, &every.at_once);
-        assert_eq!(
-            Now::of_work(kept, &turned, held, &driver, &every.outages, &every.at_once),
-            broken.now
-        );
+        assert_eq!(Now::of_work(kept, &turned, held, &driver, &every.outages), broken.now);
+        // The state a summary gives is the one worked out of what the summary says, a state that cannot be worked out
+        // being broken.
+        assert_eq!(broken.state, State::Broken);
         assert!(!broken.unread);
         assert!(!broken.cells.is_empty());
         assert_eq!(
@@ -5858,8 +6482,9 @@ pub(crate) mod tests {
 
     // What a return was sent back for reaches the page as the key its words have and every value the reason records,
     // each under the name of its field and in the order the reason holds them: a list is one value for each of its
-    // elements, and what a gate or a dialogue names, the changes a round left and the answer marked `tree` that changed
-    // nothing of the tree are given as the page reads them (`Unmet` of `client/src/works-api.ts`). Milliseconds.
+    // elements, and what a gate or a dialogue names, the changes a round left and, of a return kept before, the question
+    // whose answer it left out of the tree are given as the page reads them (`Unmet` of `client/src/works-api.ts`).
+    // Milliseconds.
     #[test]
     fn each_reason_a_return_was_sent_back_reaches_the_page_by_its_key_with_every_value_it_records() {
         let block = |name: &str| BlockId::from(name);
@@ -6135,14 +6760,11 @@ pub(crate) mod tests {
     fn a_pause_written_before_ran_was_said_reads_as_one_of_a_work_that_ran() {
         let read = |said: serde_json::Value| serde_json::from_value::<Now>(said).expect("a state");
         let ran = |now: Now| match now {
-            Now::Paused { ran, .. } | Now::Everything { ran, .. } => ran,
+            Now::Paused { ran, .. } => ran,
             other => panic!("not a pause: {other:?}"),
         };
         assert!(ran(read(
             serde_json::json!({ "kind": "paused", "at": "plan", "by": "owner", "why": null })
-        )));
-        assert!(ran(read(
-            serde_json::json!({ "kind": "everything", "at": "plan", "by": "owner" })
         )));
         let said = serde_json::json!({ "kind": "paused", "at": "plan", "by": "owner", "ran": false, "why": null });
         assert!(!ran(read(said)));

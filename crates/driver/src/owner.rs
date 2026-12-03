@@ -35,8 +35,8 @@ pub const PAUSE: &str = "pause";
 pub const LIMIT: &str = "limit";
 /// The key of the agents' command line that cannot run.
 pub const AGENTS: &str = "agents";
-/// The key of the engine's pause of every work, the one wait of the installation.
-pub const EVERYTHING: &str = "everything";
+/// The key of the engine's pause of the works that were going on as it started, the one wait of the installation.
+pub const BATCH: &str = "batch";
 
 /// One thing a work waits on the owner for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -64,8 +64,8 @@ pub enum Ends {
     /// Writes the block with this value, which makes the precondition hold; none where the block's values do not make
     /// that plain, and the owner says to the cell what is to be done.
     Write { block: BlockId, value: Option<String> },
-    /// Lets the work go on, lifting the engine's pause; of the installation's wait, lets every work go on, lifting the
-    /// engine's pause of every work.
+    /// Lets the work go on, lifting the engine's pause; of the installation's wait, lets every work paused in a batch
+    /// go on.
     Resume,
     /// Does what this says, which no control of the page does; the engine sees it done by itself.
     Outside { what: String },
@@ -78,49 +78,47 @@ pub struct InstallationWaiting {
     pub since: work::Time,
 }
 
-/// What the installation waits on the owner for, as the pause of every work stands: where the engine set it, as it
-/// started with works going on, one wait, however many works it holds, said in the words beside the flows; where the
-/// owner set it, or none holds, none, since it is the owner's own and ends when they say. The owner lifts it with Start
-/// all.
-pub fn installation_waits(everything: Option<store::EverythingPaused>, words: &OwnerWords) -> Vec<InstallationWaiting> {
-    match everything {
-        Some(paused) if paused.by == Pauser::Engine => vec![InstallationWaiting {
+/// What the installation waits on the owner for, as the works paused in a batch stand: where the engine pressed it, as
+/// it started with works going on, and some work still stands paused in it, one wait, however many works that is, said
+/// in the words beside the flows with how many; where the owner pressed it, or none stands, none, since it is the
+/// owner's own and ends when they say. The owner lifts it with Start all, or work by work.
+pub fn installation_waits(together: crate::PausedTogether, words: &OwnerWords) -> Vec<InstallationWaiting> {
+    match together.engine_since.filter(|_| together.by_engine > 0) {
+        Some(since) => vec![InstallationWaiting {
             waiting: Waiting {
-                key: EVERYTHING.to_string(),
-                why: words.held.clone(),
+                key: BATCH.to_string(),
+                why: fill(&words.held, &[("works", &together.by_engine.to_string())]),
                 ends: Ends::Resume,
             },
-            since: paused.since,
+            since,
         }],
-        _ => Vec::new(),
+        None => Vec::new(),
     }
 }
 
-/// What holds every work at once at a moment: who set the pause of everything, while it holds, which no work waits on
-/// the owner for and which whoever reads a work's stretches reads; and what the agents' command line said, where it
-/// cannot run and their wait holds their rounds, which the owner mends.
+/// What holds every work at once at a moment, which whoever reads a work's stretches reads: what the agents' command
+/// line said, where it cannot run and their wait holds their rounds, which the owner mends.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Shared<'a> {
-    pub everything: Option<Pauser>,
     pub cannot_run: Option<&'a str>,
 }
 
 /// The cell whose round the work would begin on this decision, were nothing outside the work to hold it: the one that
-/// would run, or go on, its own pause and the pause of everything (`held`) not holding it. What the wait every work
-/// shares holds is read by this in the owner's count ([`waits`]) and in the time bar (module `time`), so that the two
-/// cannot read it differently.
+/// would run, or go on, its own pause (`held`) not holding it. What the wait every work shares holds is read by this in
+/// the owner's count ([`waits`]) and in the time bar (module `time`), so that the two cannot read it differently.
 pub fn would_begin(decision: &Decision, held: Option<Holder>) -> Option<&CellId> {
     match decision {
         Decision::Run { cell, .. } => Some(cell),
-        Decision::GoOn { cell, .. } if !matches!(held, Some(Holder::Pause | Holder::Everything)) => Some(cell),
+        Decision::GoOn { cell, .. } if !matches!(held, Some(Holder::Pause)) => Some(cell),
         _ => None,
     }
 }
 
 /// Everything the work, on these records and so decided, waits on the owner for, in the order it waits for them: the
 /// engine's pause, then what it waits for at its cell, then the agents' command line. `held` is what holds back the
-/// round it would begin next, where anything does: the pause of everything is none of the work's own waits, and is
-/// read here only to tell whether the wait every work shares holds a round the work would otherwise begin.
+/// round it would begin next, where anything does, and is read here only to tell whether the wait every work shares
+/// holds a round the work would otherwise begin. The engine's pause of the works that were going on as it started is
+/// none of the work's own waits: the one wait of the installation says it ([`installation_waits`]).
 pub fn waits(
     kept: &Kept<'_>,
     records: &Records,
@@ -142,7 +140,7 @@ pub fn waits(
         _ => None,
     };
     if pause_holds
-        && let Some(pause) = decide::pause(records).filter(|pause| pause.by == Pauser::Engine)
+        && let Some(pause) = decide::pause(records).filter(|pause| pause.by == Pauser::Engine && pause.batch.is_none())
         && ended.is_none_or(|at| at.is_some_and(|at| pause.at > at))
     {
         let why = match &pause.why {
@@ -159,7 +157,7 @@ pub fn waits(
     // round ([`would_begin`]), or that waits for a slot or for the turn alone, which the owner's mend of the wait ends
     // for it as for every other.
     let shared_holds = would_begin(decision, held).or(match decision {
-        Decision::Wait { at, on } if on.as_slice() == [Waited::Slot] || on.as_slice() == [Waited::Turn] => Some(at),
+        Decision::Wait { at, on } if matches!(on.as_slice(), [Waited::Slot] | [Waited::Turn(_)]) => Some(at),
         _ => None,
     });
     if let Decision::Wait { at, on } = decision {
@@ -250,7 +248,21 @@ fn at_cell(
         }
         Waited::Calls { runs } => {
             let runs = runs.to_string();
-            let why = fill(&words.calls, &[("cell", cell), ("runs", runs.as_str())]);
+            let (text, samples, allowed) = match decide::calls_line(records, at) {
+                Some(line) if line.whole_flow => (&words.calls_flow, line.samples, line.allowed),
+                Some(line) => (&words.calls_own, line.samples, line.allowed),
+                None => (&words.calls, 0, 0),
+            };
+            let (samples, allowed) = (samples.to_string(), allowed.to_string());
+            let why = fill(
+                text,
+                &[
+                    ("cell", cell),
+                    ("runs", runs.as_str()),
+                    ("samples", samples.as_str()),
+                    ("allowed", allowed.as_str()),
+                ],
+            );
             push(waits, LIMIT.to_string(), why, Ends::LetGo { cell: at.clone() });
         }
         Waited::Answer { question: name } => {
@@ -258,7 +270,7 @@ fn at_cell(
                 question(kept, name, standing, waits);
             }
         }
-        Waited::Precondition { .. } | Waited::Slot | Waited::Turn | Waited::Outside { .. } => {}
+        Waited::Precondition { .. } | Waited::Slot | Waited::Turn(_) | Waited::Outside { .. } => {}
     }
 }
 
@@ -301,6 +313,8 @@ fn key_words(key: &Condition) -> String {
 fn holding(kept: &Kept<'_>, key: &Condition, block: &BlockId) -> Option<String> {
     let values: &[String] = (kept.flow.blocks.get(block))
         .and_then(|b| b.values.as_deref())
+        // default: a block that declares no values gives an empty list and so no value to write, which the Write end
+        // carries as none.
         .unwrap_or_default();
     let has = |value: &str| values.iter().any(|v| v == value).then(|| value.to_string());
     match key {
@@ -463,12 +477,12 @@ mod tests {
         work.records.returned.push(Returned {
             run: RunId(1),
             at: Seq(2),
+            calls_line: None,
         });
         let questions = (asked.iter())
             .map(|(name, waits)| Question::Asked {
                 name: name.to_string(),
                 waits: *waits,
-                tree: None,
                 recommends: Some(1),
                 ask: format!("Which way for {name}?"),
                 options: Vec::new(),
@@ -538,6 +552,18 @@ mod tests {
             by,
             why: why.map(str::to_string),
             waits_for: Vec::new(),
+            batch: None,
+        });
+    }
+
+    fn batch_paused(work: &mut Work, by: Pauser, why: &str) {
+        work.records.pauses.push(Pause {
+            paused: true,
+            at: Seq(30),
+            by,
+            why: Some(why.to_string()),
+            waits_for: Vec::new(),
+            batch: Some(1),
         });
     }
 
@@ -646,6 +672,53 @@ mod tests {
         assert_eq!(cell[0].ends, Ends::LetGo { cell: "write".into() });
         let calls = of(&work, &at("write", vec![Waited::Calls { runs: 3 }]));
         assert_eq!(keys(&calls), [LIMIT]);
+        assert!(
+            calls[0].why.contains("the flow's"),
+            "no line was given: {}",
+            calls[0].why
+        );
+    }
+
+    #[test]
+    fn a_limit_of_calls_says_whose_history_gave_the_line_it_stands_at() {
+        let kept_with = |whole_flow| {
+            let mut work = Work::default();
+            work.records.started.push(decide::Started {
+                run: RunId(1),
+                cell: "write".into(),
+                at: Seq(1),
+                because: Vec::new(),
+                basis: BTreeMap::new(),
+            });
+            work.records.returned.push(Returned {
+                run: RunId(1),
+                at: Seq(2),
+                calls_line: Some(decide::CallsLine {
+                    allowed: 5,
+                    samples: 30,
+                    whole_flow,
+                }),
+            });
+            work.records.finished.push(decide::Finished {
+                run: RunId(1),
+                at: Seq(3),
+                writes: Vec::new(),
+                dealt_with: Some(Vec::new()),
+                waits_for: None,
+            });
+            work
+        };
+        let wait = at("write", vec![Waited::Calls { runs: 5 }]);
+        assert_eq!(
+            of(&kept_with(false), &wait)[0].why,
+            "The cell ran 5 times in a row asking for calls and dealing with nothing, which is past its limit: the \
+             line of its own 30 such rows of runs allows 5 at most."
+        );
+        assert_eq!(
+            of(&kept_with(true), &wait)[0].why,
+            "The cell ran 5 times in a row asking for calls and dealing with nothing, which is past its limit: the \
+             line of 30 such rows of runs of every cell of the flow allows 5 at most, the cell's own being too few."
+        );
     }
 
     #[test]
@@ -686,28 +759,25 @@ mod tests {
     }
 
     #[test]
-    fn the_pause_of_every_work_is_no_wait_of_a_works_own() {
-        // The pause of everything is one thing, said and lifted where it is set: a work it holds waits on the owner
-        // for nothing of it, whoever set it, so that one pause of five works is one thing waiting and not five, and
-        // no work carries the button that lifts it over every work.
-        let work = Work::default();
-        let by = |pauser: Pauser| Shared {
-            everything: Some(pauser),
-            cannot_run: None,
-        };
+    fn a_pause_written_in_a_batch_is_no_wait_of_the_works_own_whoever_pressed_it() {
+        // The pause of the works that were going on as the engine started is one thing, said and lifted where it stands:
+        // a work it holds waits on the owner for nothing of it, so that one press over five works is one thing waiting
+        // and not five (the wait of the installation, below), while the engine's pause of one work alone is its own.
+        let held = Decision::Paused { cell: "write".into() };
         for pauser in [Pauser::Engine, Pauser::Owner] {
-            let held = of_with(&work, &going("write"), Some(Holder::Everything), by(pauser));
-            assert_eq!(held, [], "{pauser:?}");
-            let waits_for_a_slot = of_with(&work, &at("write", vec![Waited::Slot]), None, by(pauser));
-            assert_eq!(waits_for_a_slot, [], "{pauser:?}");
+            let mut work = Work::default();
+            batch_paused(&mut work, pauser, "Paused together.");
+            assert_eq!(of(&work, &held), Vec::<Waiting>::new(), "{pauser:?}");
         }
+        let mut alone = Work::default();
+        paused(&mut alone, Pauser::Engine, Some("It spent more than it may."));
+        assert_eq!(keys(&of(&alone, &held)), [PAUSE]);
     }
 
     #[test]
     fn the_agents_command_line_that_cannot_run_is_the_owners_and_says_what_to_do() {
         let work = Work::default();
         let cannot = Shared {
-            everything: None,
             cannot_run: Some("No account is in use: choose one on the Settings view."),
         };
         let waits = of_with(&work, &going("write"), None, cannot);
@@ -753,39 +823,55 @@ mod tests {
             assert_eq!(of(&work, &decision), Vec::<Waiting>::new(), "{decision:?}");
         }
     }
-    /// The pause of every work as the store keeps it, since this time, set by this one.
-    fn everything(by: Pauser, since: u64) -> Option<store::EverythingPaused> {
-        Some(store::EverythingPaused { since: Time(since), by })
+    /// The works paused in a batch, by who pressed it, the engine's earliest batch pressed at this time.
+    fn together(by_owner: usize, by_engine: usize, since: Option<u64>) -> crate::PausedTogether {
+        crate::PausedTogether {
+            by_owner,
+            by_engine,
+            owner_since: None,
+            engine_since: since.map(Time),
+        }
     }
 
     #[test]
-    fn the_engines_pause_of_every_work_is_one_wait_of_the_installation_which_no_work_waits_on_the_owner_for() {
+    fn the_works_the_engine_paused_together_are_one_wait_of_the_installation_which_no_work_waits_on_the_owner_for() {
         let flow = flow();
         let words = &flow.waits.owner;
-        let waits = installation_waits(everything(Pauser::Engine, 4000), words);
+        let waits = installation_waits(together(0, 93, Some(4000)), words);
         assert_eq!(
             waits,
             vec![InstallationWaiting {
                 waiting: Waiting {
-                    key: EVERYTHING.to_string(),
-                    why: words.held.clone(),
+                    key: BATCH.to_string(),
+                    why: fill(&words.held, &[("works", "93")]),
                     ends: Ends::Resume,
                 },
                 since: Time(4000),
             }]
         );
-        assert!(
-            !words.held.trim().is_empty(),
-            "the sentence is the engine's words beside the flows"
-        );
-        // It is the one wait however many works it holds: no work waits on the owner for it (the test before this).
+        assert!(words.held.contains("{works}"), "the sentence says how many still stand");
+        assert!(waits[0].waiting.why.contains("93") && !waits[0].waiting.why.contains("{works}"));
+        // It is one wait however many works it holds: no work waits on the owner for it (the test before this), and
+        // one let on makes it say one fewer.
+        let fewer = installation_waits(together(0, 92, Some(4000)), words);
+        assert_eq!(fewer.len(), 1);
+        assert!(fewer[0].waiting.why.contains("92"));
     }
 
     #[test]
-    fn the_owners_own_pause_of_every_work_and_no_pause_are_no_wait_of_the_installation() {
+    fn the_owners_own_batch_and_none_standing_are_no_wait_of_the_installation() {
         let flow = flow();
         let words = &flow.waits.owner;
-        assert_eq!(installation_waits(everything(Pauser::Owner, 4000), words), Vec::new());
-        assert_eq!(installation_waits(None, words), Vec::new());
+        assert_eq!(installation_waits(together(7, 0, None), words), Vec::new());
+        assert_eq!(installation_waits(together(0, 0, None), words), Vec::new());
+    }
+
+    #[test]
+    fn the_engines_batch_stays_a_wait_while_the_owner_has_paused_more_works_in_a_batch_of_their_own() {
+        let flow = flow();
+        let words = &flow.waits.owner;
+        let waits = installation_waits(together(1, 93, Some(4000)), words);
+        assert_eq!(waits.len(), 1);
+        assert_eq!(waits[0].since, Time(4000));
     }
 }

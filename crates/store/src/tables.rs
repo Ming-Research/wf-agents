@@ -4,19 +4,20 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use decide::{
-    Abandoned, Answered, BlockId, CallId, Called, CellId, Cleared, Done, Finished, Follow, FollowCause, Held, Hurried,
-    LetGo, OutsideMerge, Pause, PutIn, Questioned, Returned, Round, RunId, Seq, Started, Write, Written, holds_nothing,
+    Abandoned, Answered, BlockId, CallId, Called, CallsLine, CellId, Cleared, Done, Finished, Follow, FollowCause,
+    Held, Hurried, LetGo, OutsideMerge, Pause, PutIn, Questioned, Returned, Round, RunId, Seq, Started, Write, Written,
+    holds_nothing,
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use work::timed::{Job, Reading, Short, ShortHow, ShortOfTime, Source, Test};
 use work::{
-    Filled, Forked, KeptTime, LeftBehind, Measured, Measures, Moment, Observed, OnFlow, Pinged, Pulled, Ran, RanOn,
-    SaidSession, Session, Spent, Talked, Time, Timed, Work,
+    Filled, Forked, KeptTime, LeftBehind, Measured, Measures, Merged, Moment, Observed, OnFlow, Pinged, Pulled, Ran,
+    RanOn, Remark, SaidSession, Session, Spent, Talked, Time, Timed, Work,
 };
 
-use crate::{Divergence, Entry, Fault, WorkNumber};
+use crate::{Divergence, Entry, Fault, WorkNumber, cached, execute};
 
 /// Everything kept of the work.
 pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
@@ -53,6 +54,7 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
             cell,
             at,
             because: parse("started", &because)?,
+            // default: a run with no rows of basis has no basis, which is a legal list.
             basis: basis.remove(&run).unwrap_or_default(),
         });
     }
@@ -65,12 +67,24 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     })?;
     r.returned = rows(
         db,
-        "SELECT at, run FROM returned WHERE work = ?1 ORDER BY at",
+        "SELECT at, run, calls_allowed, calls_samples, calls_whole_flow FROM returned WHERE work = ?1 ORDER BY at",
         w,
         |row| {
+            let allowed: Option<u32> = row.get(2)?;
+            let samples: Option<u32> = row.get(3)?;
+            let whole_flow: Option<bool> = row.get(4)?;
             Ok(Returned {
                 at: Seq(row.get(0)?),
                 run: RunId(row.get(1)?),
+                calls_line: match (allowed, samples, whole_flow) {
+                    (Some(allowed), Some(samples), Some(whole_flow)) => Some(CallsLine {
+                        allowed,
+                        samples,
+                        whole_flow,
+                    }),
+                    // default: the schema holds the three null together, which no line is.
+                    _ => None,
+                },
             })
         },
     )?;
@@ -154,6 +168,7 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
         },
     )?;
     for (at, run, dealt_with, waits_for) in finished {
+        // default: a finish with no rows of writes wrote nothing, which is a legal list.
         let writes = writes.remove(&run).unwrap_or_default();
         let dealt_with = dealt_with.map(|names| parse("finished", &names)).transpose()?;
         r.finished.push(Finished {
@@ -321,7 +336,7 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     )?;
     let pauses = rows(
         db,
-        "SELECT at, paused, pauser, why FROM pauses WHERE work = ?1 ORDER BY at",
+        "SELECT at, paused, pauser, why, batch FROM pauses WHERE work = ?1 ORDER BY at",
         w,
         |row| {
             Ok((
@@ -329,6 +344,7 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
                 row.get::<_, bool>(1)?,
                 row.get::<_, String>(2)?,
                 row.get::<_, Option<String>>(3)?,
+                row.get::<_, Option<u64>>(4)?,
             ))
         },
     )?;
@@ -338,7 +354,7 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
         w,
         |row| Ok((Seq(row.get(0)?), row.get::<_, u64>(1)?)),
     )?;
-    for (at, paused, pauser, why) in pauses {
+    for (at, paused, pauser, why, batch) in pauses {
         r.pauses.push(Pause {
             paused,
             at,
@@ -348,6 +364,7 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
                 .filter(|(of, _)| *of == at)
                 .map(|(_, item)| *item)
                 .collect(),
+            batch,
         });
     }
     let cancels = rows(
@@ -607,6 +624,18 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
             })
         },
     )?;
+    out.merges = rows(
+        db,
+        "SELECT at, checked, commit_id FROM merges WHERE work = ?1 ORDER BY at",
+        w,
+        |row| {
+            Ok(Merged {
+                at: Seq(row.get(0)?),
+                checked: row.get(1)?,
+                commit: row.get(2)?,
+            })
+        },
+    )?;
     out.pulls = rows(
         db,
         "SELECT at, number, url FROM pulls WHERE work = ?1 ORDER BY at",
@@ -636,7 +665,8 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     let mut jobs: BTreeMap<Seq, Vec<Job>> = BTreeMap::new();
     for (at, job) in rows(
         db,
-        "SELECT at, name, millis, queued_millis FROM timed_jobs WHERE work = ?1 ORDER BY at, name",
+        "SELECT at, name, millis, queued_millis, passed, named_check FROM timed_jobs WHERE work = ?1 \
+         ORDER BY at, name",
         w,
         |row| {
             Ok((
@@ -645,6 +675,8 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
                     name: row.get(1)?,
                     millis: row.get(2)?,
                     queued_millis: row.get(3)?,
+                    passed: row.get(4)?,
+                    named_check: row.get(5)?,
                 },
             ))
         },
@@ -683,7 +715,9 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
                 source,
                 commit,
                 workflow,
+                // default: a timed entry with no rows of jobs has no jobs, which is a legal list.
                 jobs: jobs.remove(&at).unwrap_or_default(),
+                // default: a timed entry with no rows of tests has no tests, which is a legal list.
                 tests: tests.remove(&at).unwrap_or_default(),
             },
         });
@@ -722,6 +756,7 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
         },
     )?;
     for s in &mut out.short_of_time {
+        // default: a short-of-time entry with no rows of tests has none, which is a legal list.
         s.tests = short.remove(&s.at).unwrap_or_default();
     }
     out.flows = rows(
@@ -793,6 +828,19 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
             text,
         });
     }
+    out.remarks = rows(
+        db,
+        "SELECT at, question, version, text FROM remarks WHERE work = ?1 ORDER BY at",
+        w,
+        |row| {
+            Ok(Remark {
+                at: Seq(row.get(0)?),
+                question: row.get(1)?,
+                version: Seq(row.get(2)?),
+                text: row.get(3)?,
+            })
+        },
+    )?;
     // In the order they were kept, which their numbers keep.
     out.observed = rows(
         db,
@@ -806,6 +854,14 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
             })
         },
     )?;
+    // Every entry has a time, as readers of the work take it: where one has none, it would be read as when nothing
+    // happened or as now.
+    if let Some(at) = out.untimed() {
+        return Err(Fault::Value {
+            table: "moments",
+            message: format!("the entry at place {} of {work} has no moment that covers it", at.0),
+        });
+    }
     Ok(out)
 }
 
@@ -883,12 +939,14 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
     let pinged = grown("pinged", &held.pinged, &given.pinged, |p| Entry::At(p.at))?;
     let forked = grown("forked", &held.forked, &given.forked, |f| Entry::At(f.at))?;
     let pulls = grown("pulls", &held.pulls, &given.pulls, |p| Entry::At(p.at))?;
+    let merges = grown("merges", &held.merges, &given.merges, |m| Entry::At(m.at))?;
     let timed = grown("timed", &held.timed, &given.timed, |t| Entry::At(t.at))?;
     let short_of_time = grown("short_of_time", &held.short_of_time, &given.short_of_time, |s| {
         Entry::At(s.at)
     })?;
     let on_flow = grown("on_flow", &held.flows, &given.flows, |f| Entry::At(f.at))?;
     let kept_time = grown("kept_time", &held.kept_time, &given.kept_time, |k| Entry::At(k.at))?;
+    let remarks = grown("remarks", &held.remarks, &given.remarks, |r| Entry::At(r.at))?;
     let talked = grown("item_talk", &held.talked, &given.talked, |t| Entry::At(t.at))?;
     // A message was said at the time of the thing that happened its place belongs to, and is kept in the talk of the
     // work's item.
@@ -906,7 +964,8 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
     let item: Option<u64> = match talked.is_empty() {
         true => None,
         false => Some(
-            db.query_row("SELECT item FROM works WHERE number = ?1", [w], |row| row.get(0))
+            cached(db, "SELECT item FROM works WHERE number = ?1")?
+                .query_row([w], |row| row.get(0))
                 .optional()?
                 .ok_or(Fault::NoSuchWork(work))?,
         ),
@@ -915,45 +974,60 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
     // Each table after those its rows name.
     for s in started {
         let because = json("started", &s.because)?;
-        db.execute(
+        execute(
+            db,
             "INSERT INTO started (work, at, run, cell, because) VALUES (?1, ?2, ?3, ?4, ?5)",
             params![w, s.at.0, s.run.0, s.cell.0, because],
         )?;
         for (block, version) in &s.basis {
-            db.execute(
+            execute(
+                db,
                 "INSERT INTO basis (work, run, block, version) VALUES (?1, ?2, ?3, ?4)",
                 params![w, s.run.0, block.0, version.map(|v| v.0)],
             )?;
         }
     }
     for e in rounds {
-        db.execute(
+        execute(
+            db,
             "INSERT INTO rounds (work, at, run) VALUES (?1, ?2, ?3)",
             params![w, e.at.0, e.run.0],
         )?;
     }
     for e in returned {
-        db.execute(
-            "INSERT INTO returned (work, at, run) VALUES (?1, ?2, ?3)",
-            params![w, e.at.0, e.run.0],
+        execute(
+            db,
+            "INSERT INTO returned (work, at, run, calls_allowed, calls_samples, calls_whole_flow) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                w,
+                e.at.0,
+                e.run.0,
+                e.calls_line.map(|l| l.allowed),
+                e.calls_line.map(|l| l.samples),
+                e.calls_line.map(|l| l.whole_flow)
+            ],
         )?;
     }
     for c in called {
         let who = c.on.as_ref().map(|who| name("called", who)).transpose()?;
-        db.execute(
+        execute(
+            db,
             "INSERT INTO called (work, at, call, run, who) VALUES (?1, ?2, ?3, ?4, ?5)",
             params![w, c.at.0, c.call.0, c.run.0, who],
         )?;
     }
     for d in done {
-        db.execute(
+        execute(
+            db,
             "INSERT INTO done (work, at, call) VALUES (?1, ?2, ?3)",
             params![w, d.at.0, d.call.0],
         )?;
     }
     for h in held_calls {
         let obstacle = name("held", &h.obstacle)?;
-        db.execute(
+        execute(
+            db,
             "INSERT INTO held (work, at, call, wait, obstacle) VALUES (?1, ?2, ?3, ?4, ?5)",
             params![w, h.at.0, h.call.0, h.wait.0, obstacle],
         )?;
@@ -961,12 +1035,14 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
     for f in finished {
         let dealt_with = f.dealt_with.as_ref().map(|names| json("finished", names)).transpose()?;
         let waits_for = f.waits_for.as_ref().map(|block| block.0.as_str());
-        db.execute(
+        execute(
+            db,
             "INSERT INTO finished (work, at, run, dealt_with, waits_for) VALUES (?1, ?2, ?3, ?4, ?5)",
             params![w, f.at.0, f.run.0, dealt_with, waits_for],
         )?;
         for (n, write) in (1..).zip(&f.writes) {
-            db.execute(
+            execute(
+                db,
                 "INSERT INTO writes (work, run, n, block, matters, value, empty) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                 params![
                     w,
@@ -981,26 +1057,30 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
         }
     }
     for a in abandoned {
-        db.execute(
+        execute(
+            db,
             "INSERT INTO abandoned (work, at, run) VALUES (?1, ?2, ?3)",
             params![w, a.at.0, a.run.0],
         )?;
     }
     for d in put_in {
-        db.execute(
+        execute(
+            db,
             "INSERT INTO put_in (work, at, run, block, version) VALUES (?1, ?2, ?3, ?4, ?5)",
             params![w, d.at.0, d.run.0, d.block.0, d.version.0],
         )?;
     }
     for d in hurried {
-        db.execute(
+        execute(
+            db,
             "INSERT INTO hurried (work, at, run, block, version) VALUES (?1, ?2, ?3, ?4, ?5)",
             params![w, d.at.0, d.run.0, d.block.0, d.version.0],
         )?;
     }
     for e in written {
         let writer = name("written", &e.by)?;
-        db.execute(
+        execute(
+            db,
             "INSERT INTO written (work, at, block, writer, matters, value, said_to, empty) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
@@ -1016,20 +1096,30 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
         )?;
     }
     for q in questions {
-        db.execute(
+        execute(
+            db,
             "INSERT INTO questions (work, at, name, cell, run, engine, waits, withdrawn) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![w, q.at.0, q.name, q.cell.0, q.run.0, q.engine, q.waits, q.withdrawn],
         )?;
     }
     for a in answers {
-        db.execute(
+        execute(
+            db,
             "INSERT INTO answers (work, at, question, version, option, why) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![w, a.at.0, a.question, a.version.0, a.option, a.why],
         )?;
     }
+    for r in remarks {
+        execute(
+            db,
+            "INSERT INTO remarks (work, at, question, version, text) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![w, r.at.0, r.question, r.version.0, r.text],
+        )?;
+    }
     for e in let_go {
-        db.execute(
+        execute(
+            db,
             "INSERT INTO let_go (work, at, cell) VALUES (?1, ?2, ?3)",
             params![w, e.at.0, e.cell.0],
         )?;
@@ -1041,96 +1131,111 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
             FollowCause::Upgraded => ("upgraded", None),
             FollowCause::Talked => ("talked", None),
         };
-        db.execute(
+        execute(
+            db,
             "INSERT INTO follows (work, at, followed, cause, why, baseline) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![w, e.at.0, e.followed, cause, why, e.baseline.map(|b| b.0)],
         )?;
     }
     for e in clears {
-        db.execute(
+        execute(
+            db,
             "INSERT INTO clears (work, at, upto) VALUES (?1, ?2, ?3)",
             params![w, e.at.0, e.upto.0],
         )?;
     }
     for e in outside_merges {
-        db.execute(
+        execute(
+            db,
             "INSERT INTO merged_outside (work, at, pull, why) VALUES (?1, ?2, ?3, ?4)",
             params![w, e.at.0, e.pull, e.why],
         )?;
     }
     for e in pauses {
         let pauser = name("pauses", &e.by)?;
-        db.execute(
-            "INSERT INTO pauses (work, at, paused, pauser, why) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![w, e.at.0, e.paused, pauser, e.why],
+        execute(
+            db,
+            "INSERT INTO pauses (work, at, paused, pauser, why, batch) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![w, e.at.0, e.paused, pauser, e.why, e.batch],
         )?;
         for item in &e.waits_for {
-            db.execute(
+            execute(
+                db,
                 "INSERT INTO pause_waits (work, at, item) VALUES (?1, ?2, ?3)",
                 params![w, e.at.0, item],
             )?;
         }
     }
     for (at, why) in cancels {
-        db.execute(
+        execute(
+            db,
             "INSERT INTO cancelled (work, at, why) VALUES (?1, ?2, ?3)",
             params![w, at.0, why],
         )?;
     }
     for (at, why) in reopens {
-        db.execute(
+        execute(
+            db,
             "INSERT INTO reopened (work, at, why) VALUES (?1, ?2, ?3)",
             params![w, at.0, why],
         )?;
     }
     for at in releases {
-        db.execute("INSERT INTO released (work, at) VALUES (?1, ?2)", params![w, at.0])?;
+        execute(db, "INSERT INTO released (work, at) VALUES (?1, ?2)", params![w, at.0])?;
     }
     for ((block, version), content) in contents {
-        db.execute(
+        execute(
+            db,
             "INSERT INTO contents (work, block, version, content) VALUES (?1, ?2, ?3, ?4)",
             params![w, block.0, version.0, content],
         )?;
     }
     for ((run, round), what) in given_rounds {
-        db.execute(
+        execute(
+            db,
             "INSERT INTO given (work, run, round, given) VALUES (?1, ?2, ?3, ?4)",
             params![w, run.0, round, json("given", what)?],
         )?;
     }
     for f in filled {
-        db.execute(
+        execute(
+            db,
             "INSERT INTO filled (work, at, run, round, attempt, filled) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![w, f.at.0, f.run.0, f.round, f.attempt, json("filled", &f.fills)?],
         )?;
     }
     for ((run, round), what) in back {
-        db.execute(
+        execute(
+            db,
             "INSERT INTO back (work, run, round, back) VALUES (?1, ?2, ?3, ?4)",
             params![w, run.0, round, json("back", what)?],
         )?;
     }
     // Each observation after what came back, which it names, and numbered by the store as it is kept.
     for o in observed {
-        db.execute(
+        execute(
+            db,
             "INSERT INTO observations (work, run, round, n) VALUES (?1, ?2, ?3, ?4)",
             params![w, o.run.0, o.round, o.n],
         )?;
     }
     for (call, what) in calls {
-        db.execute(
+        execute(
+            db,
             "INSERT INTO calls (work, call, what) VALUES (?1, ?2, ?3)",
             params![w, call.0, json("calls", what)?],
         )?;
     }
     for (call, result) in results {
-        db.execute(
+        execute(
+            db,
             "INSERT INTO results (work, call, result) VALUES (?1, ?2, ?3)",
             params![w, call.0, result],
         )?;
     }
     for ((run, round), s) in spent {
-        db.execute(
+        execute(
+            db,
             "INSERT INTO spent (work, run, round, usd_micros, uncached_tokens, cache_written_tokens, cached_tokens, \
              output_tokens, context_tokens, compactions, unpriced) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
@@ -1150,13 +1255,15 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
         )?;
     }
     for s in sessions {
-        db.execute(
+        execute(
+            db,
             "INSERT INTO sessions (work, at, line, why) VALUES (?1, ?2, ?3, ?4)",
             params![w, s.at.0, s.line, json("sessions", &s.why)?],
         )?;
     }
     for r in ran {
-        db.execute(
+        execute(
+            db,
             "INSERT INTO ran (work, at, run, round, attempt, level, model, effort, directory, account, program) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             params![
@@ -1176,7 +1283,8 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
     }
     for m in measured {
         let n = &m.measures;
-        db.execute(
+        execute(
+            db,
             "INSERT INTO measured (work, at, run, round, attempt, input_tokens, cache_read_tokens, \
              cache_written_tokens, thinking_tokens, turns, calls, first_read, first_context, added, given, before, \
              received, crossed, priced) \
@@ -1205,21 +1313,24 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
         )?;
     }
     for s in said_sessions {
-        db.execute(
+        execute(
+            db,
             "INSERT INTO said_sessions (work, at, run, round, attempt, id) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![w, s.at.0, s.run.0, s.round, s.attempt, s.id],
         )?;
     }
     for l in left_behind {
         let of = json("left_behind", &l.of)?;
-        db.execute(
+        execute(
+            db,
             "INSERT INTO left_behind (work, at, of, processes) VALUES (?1, ?2, ?3, ?4)",
             params![w, l.at.0, of, l.processes],
         )?;
     }
     for p in pinged {
         let s = &p.spent;
-        db.execute(
+        execute(
+            db,
             "INSERT INTO pinged (work, at, line, session, usd_micros, uncached_tokens, cache_written_tokens, \
              cached_tokens, output_tokens, context_tokens, compactions, failed, unpriced) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
@@ -1241,7 +1352,8 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
         )?;
     }
     for f in forked {
-        db.execute(
+        execute(
+            db,
             "INSERT INTO forked (work, at, run, round, usd_micros, uncached_tokens, cache_written_tokens, \
              cached_tokens, output_tokens, unpriced) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
@@ -1259,30 +1371,51 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
         )?;
     }
     for p in pulls {
-        db.execute(
+        execute(
+            db,
             "INSERT INTO pulls (work, at, number, url) VALUES (?1, ?2, ?3, ?4)",
             params![w, p.at.0, p.number, p.url],
         )?;
     }
+    for m in merges {
+        execute(
+            db,
+            "INSERT INTO merges (work, at, checked, commit_id) VALUES (?1, ?2, ?3, ?4)",
+            params![w, m.at.0, m.checked, m.commit],
+        )?;
+    }
     for t in timed {
         let r = &t.reading;
-        db.execute(
+        execute(
+            db,
             "INSERT INTO timed (work, at, asking, source, commit_id, workflow) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![w, t.at.0, r.asking, r.source.as_str(), r.commit, r.workflow],
         )?;
         for job in &r.jobs {
-            db.execute(
-                "INSERT INTO timed_jobs (work, at, name, millis, queued_millis) VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![w, t.at.0, job.name, job.millis, job.queued_millis],
+            execute(
+                db,
+                "INSERT INTO timed_jobs (work, at, name, millis, queued_millis, passed, named_check) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![
+                    w,
+                    t.at.0,
+                    job.name,
+                    job.millis,
+                    job.queued_millis,
+                    job.passed,
+                    job.named_check
+                ],
             )?;
         }
         for test in &r.tests {
-            db.execute(
+            execute(
+                db,
                 "INSERT OR IGNORE INTO test_names (unit, name) VALUES (?1, ?2)",
                 params![test.unit, test.name],
             )?;
             // A test that a run reports twice (as a run that ran it again) keeps its first reading.
-            db.execute(
+            execute(
+                db,
                 "INSERT OR IGNORE INTO timed_tests (work, at, test, passed, millis) \
                  VALUES (?1, ?2, (SELECT test FROM test_names WHERE unit = ?3 AND name = ?4), ?5, ?6)",
                 params![w, t.at.0, test.unit, test.name, test.passed, test.millis],
@@ -1290,25 +1423,29 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
         }
     }
     for s in short_of_time {
-        db.execute(
+        execute(
+            db,
             "INSERT INTO short_of_time (work, at, call, budget) VALUES (?1, ?2, ?3, ?4)",
             params![w, s.at.0, s.call.0, s.budget],
         )?;
         for (n, test) in s.tests.iter().enumerate() {
-            db.execute(
+            execute(
+                db,
                 "INSERT INTO short_tests (work, at, n, name, how, millis) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                 params![w, s.at.0, n, test.name, test.how.as_str(), test.millis],
             )?;
         }
     }
     for f in on_flow {
-        db.execute(
+        execute(
+            db,
             "INSERT INTO on_flow (work, at, version) VALUES (?1, ?2, ?3)",
             params![w, f.at.0, f.version],
         )?;
     }
     for k in kept_time {
-        db.execute(
+        execute(
+            db,
             "INSERT INTO kept_time (work, at, stretches, turn, separated) VALUES (?1, ?2, ?3, ?4, ?5)",
             params![
                 w,
@@ -1321,14 +1458,16 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
     }
     if let Some(item) = item {
         for (t, said) in talked {
-            db.execute(
+            execute(
+                db,
                 "INSERT INTO item_talk (item, n, at, who, after, text, place) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                 params![item, t.n, said.0, crate::talks::kept(t.who), t.after, t.text, t.at.0],
             )?;
         }
     }
     for m in moments {
-        db.execute(
+        execute(
+            db,
             "INSERT INTO moments (work, place, time) VALUES (?1, ?2, ?3)",
             params![w, m.from.0, m.at.0],
         )?;
@@ -1343,7 +1482,7 @@ fn rows<T>(
     work: u64,
     read: impl FnMut(&Row<'_>) -> rusqlite::Result<T>,
 ) -> Result<Vec<T>, Fault> {
-    let mut query = db.prepare(sql)?;
+    let mut query = cached(db, sql)?;
     let rows = query.query_map([work], read)?;
     Ok(rows.collect::<Result<_, _>>()?)
 }
@@ -1429,11 +1568,11 @@ pub(crate) fn from_name<T: DeserializeOwned>(table: &'static str, name: String) 
     })
 }
 
-/// The step of migration 18: fills the tables `writes` and `written` that its SQL made anew, from the rows it put aside
-/// in `writes_before_18` and `written_before_18`. Each row is carried whole, with `empty` set from the content its
-/// version has, by the test the engine applies as it writes one; no row is changed where it stands. The old tables are
-/// then taken out. A version with no content, or a write of a run that did not finish, is a fault that says which,
-/// not a version that holds something.
+/// The step of the migration that says whether a version holds anything: fills the tables `writes` and `written` that
+/// its SQL made anew, from the rows it put aside in `writes_before_18` and `written_before_18`. Each row is carried
+/// whole, with `empty` set from the content its version has, by the test the engine applies as it writes one; no row
+/// is changed where it stands. The old tables are then taken out. A version with no content, or a write of a run that
+/// did not finish, is a fault that says which, not a version that holds something.
 pub(crate) fn fill_empty(db: &Connection) -> Result<(), Fault> {
     let mut query = db.prepare(
         "SELECT w.work, w.at, w.block, w.writer, w.matters, w.value, w.said_to, c.content FROM written_before_18 w \
@@ -1445,7 +1584,8 @@ pub(crate) fn fill_empty(db: &Connection) -> Result<(), Fault> {
         let value: Option<String> = row.get(5)?;
         let content: String = row.get::<_, Option<String>>(7)?.ok_or_else(|| {
             Fault::Database(format!(
-                "migration 18: the content of the version of {block} written at {at} of {} is missing",
+                "the migration of the writes: the content of the version of {block} written at \
+                 {at} of {} is missing",
                 WorkNumber(work.unsigned_abs())
             ))
         })?;
@@ -1477,13 +1617,15 @@ pub(crate) fn fill_empty(db: &Connection) -> Result<(), Fault> {
         let value: Option<String> = row.get(5)?;
         let at: i64 = row.get::<_, Option<i64>>(6)?.ok_or_else(|| {
             Fault::Database(format!(
-                "migration 18: the write of {block} by run {run} of {} has no finished run to take its place from",
+                "the migration of the writes: the write of {block} by run {run} of {} has \
+                 no finished run to take its place from",
                 WorkNumber(work.unsigned_abs())
             ))
         })?;
         let content: String = row.get::<_, Option<String>>(7)?.ok_or_else(|| {
             Fault::Database(format!(
-                "migration 18: the content of the version of {block} written by run {run} at {at} of {} is missing",
+                "the migration of the writes: the content of the version of {block} written by \
+                 run {run} at {at} of {} is missing",
                 WorkNumber(work.unsigned_abs())
             ))
         })?;
@@ -1506,13 +1648,14 @@ pub(crate) fn fill_empty(db: &Connection) -> Result<(), Fault> {
     Ok(())
 }
 
-/// The step of migration 41: follows each work with a reply the owner had not read, as of the table `owner_read` the
-/// SQL put aside as `owner_read_before_41`, and takes the table out. A reply is a version a run wrote with something in
-/// it to a cell's words block after the first version written there from outside with something in it, a block being a
-/// cell's words by the outline of a version of the flow the work ran on, as the engine reads them, and leaving out a
-/// version whose answer says nothing, as the item window left it out of the talk. The follow is an entry at the first
-/// place after the work's latest, `upgraded`, with its baseline just before the earliest reply unread, so that this
-/// reply and what follows it are new. A work with no such reply is not followed, and what it holds is read.
+/// The step of the migration that keeps what the owner follows and clears: follows each work with a reply the owner had
+/// not read, as of the table `owner_read` the SQL put aside as `owner_read_before_41`, and takes the table out. A reply
+/// is a version a run wrote with something in it to a cell's words block after the first version written there from
+/// outside with something in it, a block being a cell's words by the outline of a version of the flow the work ran on,
+/// as the engine reads them, and leaving out a version whose answer says nothing, as the item window left it out of the
+/// talk. The follow is an entry at the first place after the work's latest, `upgraded`, with its baseline just before
+/// the earliest reply unread, so that this reply and what follows it are new. A work with no such reply is not
+/// followed, and what it holds is read.
 pub(crate) fn follow_what_has_unread_replies(db: &Connection) -> Result<(), Fault> {
     // The blocks the outlines of the versions of each work declare as words, and the text each cell puts its answer in
     // (`reply`) where its outline says one, that of the version the work was on last first.
@@ -1584,7 +1727,8 @@ pub(crate) fn follow_what_has_unread_replies(db: &Connection) -> Result<(), Faul
         let Some(earliest) = unread else {
             continue;
         };
-        // The place after the latest entry of the work, over the tables of version 39 that hold a place.
+        // The place after the latest entry of the work, over the tables of the file before the talks were kept that
+        // hold a place.
         let latest: i64 = db.query_row(
             "SELECT max(at) FROM (\
              SELECT at FROM on_flow WHERE work = ?1 UNION ALL SELECT at FROM kept_time WHERE work = ?1 UNION ALL \
@@ -1615,11 +1759,11 @@ pub(crate) fn follow_what_has_unread_replies(db: &Connection) -> Result<(), Faul
     Ok(())
 }
 
-/// The step of migration 43: carries each message of the talks kept before into the table that gives it a place,
-/// `item_talk_placed`, and puts that table in the place of the one kept before. The messages of an item are placed
-/// after the latest entry of its work, over the tables of version 42 that hold a place, one after another in the order
-/// of their numbers. A message of an item that has no work is no entry of any work, and is refused: an item is added
-/// with its work.
+/// The step of the migration that places each message of a talk: carries each message of the talks kept before into the
+/// table that gives it a place, `item_talk_placed`, and puts that table in the place of the one kept before. The
+/// messages of an item are placed after the latest entry of its work, over the tables of the file before the messages
+/// were placed that hold a place, one after another in the order of their numbers. A message of an item that has no
+/// work is no entry of any work, and is refused: an item is added with its work.
 pub(crate) fn place_the_talks_messages(db: &Connection) -> Result<(), Fault> {
     let mut query = db.prepare(
         "SELECT t.item, (SELECT w.number FROM works w WHERE w.item = t.item) FROM item_talk t \
@@ -1661,6 +1805,8 @@ pub(crate) fn place_the_talks_messages(db: &Connection) -> Result<(), Fault> {
         db.execute(
             "INSERT INTO item_talk_placed (item, n, at, who, after, text, place) \
              SELECT item, n, at, who, after, text, ?2 + row_number() OVER (ORDER BY n) FROM item_talk WHERE item = ?1",
+            // default: a work with no entries at all is placed after place 0, the start; an item with a talk and no
+            // work is refused with a Fault.
             params![item, latest.unwrap_or(0)],
         )?;
     }
@@ -1678,5 +1824,7 @@ fn answer_of<'a>(template: Option<&str>, content: &'a str) -> &'a str {
     };
     (content.strip_prefix(before))
         .and_then(|rest| rest.strip_suffix(after))
+        // default: a content that does not read as the cell's reply template is the answer whole, as the doc says the
+        // rule was.
         .unwrap_or(content)
 }

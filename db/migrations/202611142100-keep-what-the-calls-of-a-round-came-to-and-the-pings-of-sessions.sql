@@ -1,7 +1,6 @@
--- From version 14 of the schema to version 15: what the calls of each try of an agent's round came to is kept, the
--- tokens written to the prompt cache apart from those sent fresh and those read from it, and so is each keep-warm ping
--- of a line's session. A try kept before says nothing of its calls, and is no part of the history a later round is
--- judged by; no ping was sent before. The version's one row is replaced last.
+-- What the calls of each try of an agent's round came to is kept, the tokens written to the prompt cache apart from
+-- those sent fresh and those read from it, and so is each keep-warm ping of a line's session. A try kept before says
+-- nothing of its calls, and is no part of the history a later round is judged by; no ping was sent before.
 CREATE TABLE measured (
     work INTEGER NOT NULL,
     at INTEGER NOT NULL,
@@ -39,4 +38,3 @@ CREATE TABLE pinged (
     failed TEXT, -- Hidden from agents.
     PRIMARY KEY (work, at)
 );
-UPDATE schema_version SET version = 15;

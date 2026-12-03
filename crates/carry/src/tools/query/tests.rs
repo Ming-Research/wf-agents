@@ -428,8 +428,13 @@ fn a_query_told_to_stop_is_stopped_where_it_runs() {
     let cancel = Arc::new(Cancel::default());
     let told = cancel.clone();
     let began = Instant::now();
+    // The stop is told once the query runs on its connection, which it gives the stop as it begins.
     let stopper = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(200));
+        let began = Instant::now();
+        while told.handle.lock().expect("the handle is read").is_none() {
+            assert!(began.elapsed() < Duration::from_secs(10), "the query never ran");
+            std::thread::sleep(Duration::from_millis(1));
+        }
         told.tell();
     });
     let answer = kept.querying.answer(
@@ -701,33 +706,36 @@ fn no_table_of_the_store_is_named_as_the_descriptions() {
     assert_eq!(taken, Vec::<String>::new());
 }
 
-// The talk between the owner and the architect is the owner's and the architect's alone: its table is not described to the
-// agents, and a query of the real store that names it, reads all of it or counts it is refused. Fails where the schema's
-// table is not marked hidden from agents, which lets an agent read what the owner said to the architect.
+// The talk between the owner and the architect, and the architect's remarks on the questions put to the owner, are the
+// owner's and the architect's alone: their tables are not described to the agents, and a query of the real store that
+// names one, reads all of it or counts it is refused. Fails where the schema does not mark either table hidden from
+// agents, which lets an agent read what the architect said to the owner.
 #[test]
-fn the_talk_between_the_owner_and_the_architect_is_hidden_from_agents_and_a_query_of_it_is_refused() {
+fn the_talk_and_the_remarks_of_the_architect_are_hidden_from_agents_and_a_query_of_them_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     let _store = store::Store::open(dir.path().join(store::FILE)).unwrap();
     let all = tables(store::SCHEMA);
-    let talk = all
-        .iter()
-        .find(|t| t.name == "item_talk")
-        .expect("the schema keeps the talk");
-    assert!(talk.hidden(), "{}", talk.comment);
     let querying = Querying::new(on(), Some(&tool("Words. {store}")), dir.path(), store::SCHEMA);
-    assert!(!querying.words().contains("item_talk"), "{}", querying.words());
-    let described = ask(
-        &querying,
-        "SELECT name FROM table_descriptions WHERE name = 'item_talk'",
-    );
-    assert_eq!(rows(&described), Vec::<Value>::new(), "{described}");
-    for sql in [
-        "SELECT text FROM item_talk",
-        "SELECT * FROM item_talk",
-        "SELECT count(*) FROM item_talk",
-    ] {
-        let said = ask(&querying, sql);
-        assert!(said.starts_with("The query failed: "), "{sql}: {said}");
+    for name in ["item_talk", "remarks"] {
+        let table = all
+            .iter()
+            .find(|t| t.name == name)
+            .unwrap_or_else(|| panic!("the schema keeps {name}"));
+        assert!(table.hidden(), "{}", table.comment);
+        assert!(!querying.words().contains(name), "{}", querying.words());
+        let described = ask(
+            &querying,
+            &format!("SELECT name FROM table_descriptions WHERE name = '{name}'"),
+        );
+        assert_eq!(rows(&described), Vec::<Value>::new(), "{described}");
+        for sql in [
+            format!("SELECT text FROM {name}"),
+            format!("SELECT * FROM {name}"),
+            format!("SELECT count(*) FROM {name}"),
+        ] {
+            let said = ask(&querying, &sql);
+            assert!(said.starts_with("The query failed: "), "{sql}: {said}");
+        }
     }
 }
 

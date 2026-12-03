@@ -1,8 +1,9 @@
 # The permission mode under `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`
 
-This note holds the facts behind decision permissions-are-rules-not-a-mode, taken on 2026-11-22 on `claude` 2.1.327
-(measured: `probe.sh` here, run on this machine). It serves whoever asks why `agents.args` and the program's settings
-file may name no permission mode, and is deleted when the probe gives `acceptEdits` for it under the variable.
+This note holds the facts behind giving an agent its permissions as rules and not as a mode, taken on 2026-11-22 on
+`claude` 2.1.327 (measured: `probe.sh` here, run on this machine). It serves whoever asks why `agents.args` and the
+program's settings file may name no permission mode, and is deleted when the probe gives `acceptEdits` for it under the
+variable.
 
 ## The question
 

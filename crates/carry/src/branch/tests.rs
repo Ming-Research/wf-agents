@@ -147,6 +147,41 @@ async fn the_tree_and_the_head_are_read_in_one_step_each_a_version_only_where_it
     assert_eq!(again.head(), Some(built.as_str()));
 }
 
+// A branch that cannot be read is an error to whoever asks what it holds, to hand in as a round ends, and not a list of
+// no new versions, which would take the round for one that changed nothing. The worktree is taken away, which no git
+// command run in it can read. Fails where a failed read is given as nothing new.
+#[tokio::test]
+async fn a_branch_that_cannot_be_read_is_an_error_to_hand_in_and_not_a_list_of_nothing_new() {
+    let (_repo, place) = started().await;
+    let mut looking = Looking::of(&reading_the_branch(), &Work::default(), reading(), None);
+    write(&place.dir, "design/a.md", "One.\n");
+    std::fs::remove_dir_all(&place.dir).expect("the worktree is taken away");
+    let why = looking.handed_in(&place).await.expect_err("the read fails");
+    assert!(!why.is_empty(), "the error says why");
+}
+
+// A branch that cannot be read is an error to whoever tells the round what the outside wrote, as the round of a line that
+// only reads ends and as the first round takes main in, and not a read that told nothing: no other read of the branch
+// follows the first for such a round, so that nothing else would say it. The worktree is taken away. Fails where the
+// read's failure is printed and given as done, which tells nothing.
+#[tokio::test]
+async fn a_branch_that_cannot_be_read_is_an_error_to_tell_and_not_a_read_that_told_nothing() {
+    let (_repo, place) = started().await;
+    let mut looking = Looking::of(&reading_the_branch(), &Work::default(), reading(), None);
+    write(&place.dir, "design/a.md", "One.\n");
+    std::fs::remove_dir_all(&place.dir).expect("the worktree is taken away");
+    let (to, mut heard) = tokio::sync::mpsc::unbounded_channel();
+    let teller = service::RoundReply::new(WORK, RunId(1), to).teller();
+    for for_round in [false, true] {
+        let why = looking
+            .tell(&place, &teller, for_round)
+            .await
+            .expect_err("the read fails");
+        assert!(!why.is_empty(), "the error says why");
+    }
+    assert!(heard.try_recv().is_err(), "nothing is told of what could not be read");
+}
+
 // Each new head is kept under the engine's own reference as it is read, so that what the work committed outlives its
 // worktree and its branch, and git's collecting of what no reference holds.
 #[tokio::test]
@@ -192,7 +227,7 @@ async fn each_new_head_is_kept_under_the_engines_own_reference_and_outlives_the_
 
 #[tokio::test]
 async fn a_round_is_given_what_changed_from_each_earlier_version_of_the_tree_and_the_head_to_the_latest() {
-    let (_repo, place) = started().await;
+    let (repo, place) = started().await;
     let dir = &place.dir;
     let first = write(dir, "design/a.md", "One.\n");
     let second = write(dir, "design/b.md", "Two.\n");
@@ -215,9 +250,14 @@ async fn a_round_is_given_what_changed_from_each_earlier_version_of_the_tree_and
             });
         }
     }
-    let changes = changes(&reading_the_branch(), &work, RunId(1), 1, dir, &reading())
-        .await
-        .unwrap();
+    let changes = changes(
+        (&reading_the_branch(), &work),
+        (RunId(1), 1),
+        (&repo.project, &place),
+        &reading(),
+    )
+    .await
+    .unwrap();
     let (tree, head) = (BlockId::from("tree"), BlockId::from("head"));
     let expected = [
         ((tree.clone(), Seq(1)), "design/b.md\ndesign/c.md".to_string()),
@@ -249,7 +289,11 @@ fn asked_for_a_call(entered: bool) -> Work {
         basis: Default::default(),
     });
     records.rounds.push(Round { run, at: Seq(2) });
-    records.returned.push(Returned { run, at: Seq(3) });
+    records.returned.push(Returned {
+        run,
+        at: Seq(3),
+        calls_line: None,
+    });
     records.called.push(Called {
         call,
         run,
@@ -274,7 +318,11 @@ fn asked_for_a_call(entered: bool) -> Work {
             basis: Default::default(),
         });
         records.rounds.push(Round { run, at: Seq(8) });
-        records.returned.push(Returned { run, at: Seq(9) });
+        records.returned.push(Returned {
+            run,
+            at: Seq(9),
+            calls_line: None,
+        });
         records.finished.push(Finished {
             run,
             at: Seq(10),
@@ -323,7 +371,11 @@ fn asked_by(mut work: Work, run: u64, cell: &str, call: u64) -> Work {
         basis: Default::default(),
     });
     work.records.rounds.push(Round { run, at: Seq(12) });
-    work.records.returned.push(Returned { run, at: Seq(13) });
+    work.records.returned.push(Returned {
+        run,
+        at: Seq(13),
+        calls_line: None,
+    });
     work.records.called.push(Called {
         call,
         run,
@@ -440,4 +492,47 @@ async fn a_cell_that_only_reads_holds_nothing_back_while_it_waits_for_its_calls(
     let reading_only = reading_the_branch_on("[lines.engineer]\nreads_only = true");
     let looking = Looking::of(&reading_only, &asked_for_a_call(false), reading(), None);
     assert!(!looking.awaiting && !looking.held);
+}
+
+// What the work's head changed between two of its versions, which a round is given as it begins, is worked out through
+// the agent's merge of main on the branch, which runs a merge driver the repository's configuration names: the
+// configuration is refused before that look, and the driver does not run.
+#[tokio::test]
+async fn a_merge_driver_named_before_a_round_refuses_the_look_at_what_the_head_changed() {
+    let (repo, place) = started().await;
+    let dir = &place.dir;
+    let was = commit(dir, "greeting.txt", "Hello, you.\n");
+    commit(&repo.project.repo, "greeting.txt", "Good day.\n");
+    run(dir, &["merge", "-q", "-s", "ours", "-m", "Take main in", "main"]);
+    let now = run(dir, &["rev-parse", "HEAD"]);
+    let mut work = Work::default();
+    for (at, content) in [(1, was), (2, now)] {
+        work.contents.insert((BlockId::from("head"), Seq(at)), content);
+        work.records.written.push(Written {
+            block: BlockId::from("head"),
+            by: Outsider::Outside,
+            matters: true,
+            value: None,
+            said_to: None,
+            empty: false,
+            at: Seq(at),
+        });
+    }
+    let (program, marked) = (repo.data.join("driver"), repo.data.join("driver-ran"));
+    crate::git::tests::marking(&program, &marked);
+    std::fs::write(repo.project.repo.join(".git/info/attributes"), "* merge=x\n").unwrap();
+    run(
+        &repo.project.repo,
+        &["config", "merge.x.driver", &program.display().to_string()],
+    );
+    let looked = changes(
+        (&reading_the_branch(), &work),
+        (RunId(1), 1),
+        (&repo.project, &place),
+        &reading(),
+    )
+    .await;
+    assert!(!marked.exists(), "the merge driver was run");
+    let refused = looked.expect_err("the look is refused");
+    assert!(refused.contains("merge.x.driver"), "{refused}");
 }

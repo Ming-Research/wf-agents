@@ -1,7 +1,7 @@
 //! The accounts the agents' program may run under, as the store keeps them: each a name the owner gives, whose token is
-//! kept outside the engine, added, removed and taken by the owner as the one the agents run under (decision
-//! the-account-in-use-is-the-engines-own-state). They are the engine's own state, as the pause of everything is: the
-//! driver reads them as it opens and changes them as the owner acts, and the page asks the driver.
+//! kept outside the engine, added, removed and taken by the owner as the one the agents run under. They are the
+//! engine's own state, as the switches are: the driver reads them as it opens and changes them as the owner acts, and the
+//! page asks the driver.
 //!
 //! The account in use is the latest taken that has not been removed since; the program runs under no credential but
 //! the owner's accounts (decision no-default-credential). With none in use, a round, a ping or a fork that needs it is

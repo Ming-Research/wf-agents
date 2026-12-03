@@ -7,12 +7,18 @@ rust-version.workspace = true
 publish.workspace = true
 repository.workspace = true
 
+# The library's sources hold no test, so Cargo builds no test program from the library.
+[lib]
+test = false
+
 [dependencies]
 serde.workspace = true
 
 [dev-dependencies]
 # The tests judge the deciding code by the records read as the design tree says, apart from the walk.
 reading = { path = "../reading" }
+test_support = { path = "../test_support" }
+third-party = { path = "../third-party" }
 
 [lints]
 workspace = true

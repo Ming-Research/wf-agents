@@ -5,17 +5,20 @@
 //! from ([`ItemsCache`]), so that the two never disagree: each thing a work waits on the owner for, as the page counts
 //! them in red, and each question of a work that has not ended the owner may answer ahead, as the page counts them in
 //! orange; a work at fault, stalled, or whose state cannot be worked out, which the page marks halted; and, from the
-//! records of every work ([`driver::attention`]), the pause of everything, the wait every work shares, a project's red
-//! main, and a pause of the owner's whose items have all ended. Beside them, what holds work back without anyone being
+//! records of every work ([`driver::attention`]), the works paused together, the wait every work shares, a project's red
+//! main (its tests, or a nightly workflow that failed), a nightly workflow that has not run on main as it usually does,
+//! and a pause of the owner's whose items have all ended. Beside them, what holds work back without anyone being
 //! asked: a project's turn to check and merge, held by a work whose round or call has been under way longer than
 //! [`Times::turn`] while other works wait for it; a round or call that has waited for a runner longer than
 //! [`Times::queued`]; a measurement that has waited for its turn on its machine longer than [`Times::machine`], read
 //! from the same summary the page draws the wait from, so that it is never one the page counts as waiting on the owner;
 //! slots free while items could be let on, as `wf-agents candidates` counts them; an item that has
 //! not ended, is not a deliverable, and that no item that has not ended depends on, so that it stands at a root; and a
-//! work the owner paused without saying why; and, from the talks between the owner and the architect ([`Talks`]), an
-//! item whose owner's words the architect has not answered. Two things are said once, as they come, and never again: a work that
-//! ended, and a work that came to wait for items none of which is going on.
+//! work the owner paused without saying why; and what the owner waits on the architect for: from the talks between the
+//! two ([`Talks`]), an item whose owner's words the architect has not answered, and, of a work that has not ended, the
+//! questions the owner may answer whose latest version has no remark of the architect's. Neither is the owner's to end,
+//! and the page counts neither. Two things are said once, as they come, and never again: a work that ended, and a work
+//! that came to wait for items none of which is going on.
 //!
 //! Everything else stands until it is handled. Each thing is given at once where it came to stand since the read the
 //! mark was given at, and everything that stands is given whole, most pressing first, at the first request and again
@@ -43,6 +46,7 @@ use axum::extract::rejection::QueryRejection;
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json, Response};
+use decide::questions::Standing;
 use driver::Driver;
 use driver::attention::{self as of, Heed};
 use serde::{Deserialize, Serialize};
@@ -55,9 +59,9 @@ use work::Time;
 
 use crate::interface::{fail, refused};
 use crate::items_cache::ItemsCache;
-use crate::system::RedTest;
+use crate::system::{NightlyReason, NightlyRed, RedCheck, RedTest};
 use crate::talks::Talks;
-use crate::works::{Broken, Call, Item, ItemChanged, Now, Outage, Outages, Pauser, QuestionPage, Wait, Waited};
+use crate::works::{Broken, Call, Item, ItemChanged, Now, Outage, Outages, QuestionPage, Wait, Waited};
 
 /// The most lines an answer holds; how many more there are is said, and they come at the next request.
 pub const LINES: usize = 20;
@@ -98,9 +102,10 @@ pub struct Attention {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Line {
-    /// Everything was paused, at this time, by the owner or by the engine as it started with works going on: no work
-    /// begins a round but to answer a person's words to its cell, until the owner lifts it. It is about no work.
-    Everything { since: u64, by: Pauser },
+    /// Works stand paused in a batch, the earliest pressed at this time, by the owner's Pause all or by the engine as it
+    /// started with works going on, so many of each: none begins a round but to answer a person's words to its cell,
+    /// until the owner lets it on, which Start all does for them all. It is about no work.
+    Together { since: u64, by_owner: u64, by_engine: u64 },
     /// No agent's round of any work begins: a round failed for a cause every work shares. It is about no work. Where
     /// the cause is the agents' command line, which cannot run until the owner mends it, what the owner does, in the
     /// words beside the flow of the work whose round met it (`owner.mend`), said here alone.
@@ -116,7 +121,31 @@ pub enum Line {
         since: u64,
         project: String,
         tests: Vec<RedTest>,
+        /// The checks the project's fast workflow runs by name that the check found failing on its head as well.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        checks: Vec<RedCheck>,
         works: Vec<Of>,
+        /// The nightly workflows of the project that failed on main, which no work waits for; what a job's failed step
+        /// printed is left out, which only the System view carries.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        nightly: Vec<NightlyRed>,
+    },
+    /// A nightly workflow of the project has not run on main as it usually does, or GitHub refused what the engine asked
+    /// of it, which no wait mends. It is about no work.
+    NightlyUnknown {
+        since: u64,
+        project: String,
+        workflow: String,
+        reason: NightlyReason,
+    },
+    /// The engine added this observation, at this time, for the work, which had ended and could not take what happened
+    /// to it, so that the engine could not pause it; it stands until an item takes it in or it is deleted.
+    Observed {
+        of: Of,
+        since: u64,
+        observation: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
     },
     /// The work's records cannot be those of a work.
     Fault { of: Of, since: u64, now: Now },
@@ -192,6 +221,13 @@ pub enum Line {
     /// The owner said something in the item's talk that the architect has not answered, since this time: so many
     /// messages, the oldest said then. The talk is no work's: the item's work may be going on, paused or ended.
     Talk { of: Of, since: u64, messages: u64 },
+    /// These questions of the work the owner may answer, now or ahead, have no remark of the architect's on their
+    /// latest version, since the oldest of those versions was asked.
+    Unremarked {
+        of: Of,
+        since: u64,
+        questions: Vec<Unremarked>,
+    },
     /// The work ended, merged or cancelled.
     Ended { of: Of, since: u64, now: Now },
 }
@@ -210,6 +246,16 @@ pub struct Of {
 #[serde(rename_all = "camelCase")]
 pub struct Asked {
     pub name: String,
+    pub since: u64,
+}
+
+/// A question whose latest version has no remark of the architect's: its name, that version, by its number among the
+/// versions of its cell's questions, and when it was asked.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Unremarked {
+    pub name: String,
+    pub version: u64,
     pub since: u64,
 }
 
@@ -280,6 +326,8 @@ impl Mark {
             ))
         };
         let mut pieces = text.trim().split('-');
+        // default: `Mark::read` takes the first piece of a split, which always exists, and an empty or odd piece is
+        // refused as `Unreadable` (the `_` arm refuses too).
         let numbers = pieces.next().unwrap_or_default();
         let seen = pieces
             .map(
@@ -362,14 +410,20 @@ impl Line {
     /// What tells this thing from every other that stands at once: its kind, its work, and the project or runner where
     /// it names one, as 32 bits of their FNV-1a hash. A mark names by it what it gave in the millisecond of its read.
     pub fn key(&self) -> u32 {
+        let joined: String;
         let (kind, work, name): (u8, u64, &str) = match self {
-            Line::Everything { .. } => (0, 0, ""),
+            Line::Together { .. } => (0, 0, ""),
             Line::Agents { outage, .. } => (1, outage.work, ""),
             Line::MainRed { project, .. } => (2, 0, project.as_str()),
+            Line::NightlyUnknown { project, workflow, .. } => {
+                joined = format!("{project}\n{workflow}");
+                (20, 0, joined.as_str())
+            }
             Line::Fault { of, .. } => (3, of.work, ""),
             Line::Broken { of, .. } => (4, of.work, ""),
             Line::Stalled { of, .. } => (5, of.work, ""),
             Line::ForAPerson { of, .. } => (6, of.work, ""),
+            // default: `Line::Turn` has an optional project, and a turn with none hashes with an empty name.
             Line::Turn { holder, project, .. } => (7, holder.work, project.as_deref().unwrap_or_default()),
             Line::Queued { of, runner, .. } => (8, of.work, runner.as_str()),
             Line::Ahead { of, .. } => (9, of.work, ""),
@@ -381,6 +435,9 @@ impl Line {
             Line::Ended { of, .. } => (15, of.work, ""),
             Line::Machine { of, machine, .. } => (16, of.work, machine.as_str()),
             Line::Talk { of, .. } => (17, of.work, ""),
+            Line::Unremarked { of, .. } => (18, of.work, ""),
+            // An observation is told from the work's others by its number, which the hash takes as the work's.
+            Line::Observed { observation, .. } => (19, *observation, ""),
         };
         let bytes = std::iter::once(kind).chain(work.to_le_bytes()).chain(name.bytes());
         let hash = bytes.fold(0xcbf2_9ce4_8422_2325u64, |hash, byte| {
@@ -392,9 +449,11 @@ impl Line {
     /// Since when it stands.
     pub fn since(&self) -> u64 {
         match self {
-            Line::Everything { since, .. }
+            Line::Together { since, .. }
             | Line::Agents { since, .. }
             | Line::MainRed { since, .. }
+            | Line::NightlyUnknown { since, .. }
+            | Line::Observed { since, .. }
             | Line::Fault { since, .. }
             | Line::Broken { since, .. }
             | Line::Stalled { since, .. }
@@ -409,6 +468,7 @@ impl Line {
             | Line::Root { since, .. }
             | Line::Idle { since, .. }
             | Line::Talk { since, .. }
+            | Line::Unremarked { since, .. }
             | Line::Ended { since, .. } => *since,
         }
     }
@@ -432,6 +492,8 @@ pub(crate) fn answer(things: Vec<Thing>, mark: Option<&Mark>, now: Time, again: 
     stands.sort_by_key(|thing| (thing.rank, thing.line.since(), thing.work));
     once.sort_by_key(|thing| (thing.came, thing.work));
     let whole = mark.is_none_or(|mark| mark.from > 0 || now >= mark.due);
+    // default: no mark means "from the start", and a mark with no `told` pair is the pre-`told` mark format, so the
+    // defaults are the mark's meaning.
     let from = mark.map_or(0, |mark| mark.from);
     let due: Vec<(usize, &Thing)> = (stands.iter().enumerate())
         .filter(|(at, thing)| (whole && *at >= from) || mark.is_some_and(|mark| mark.gives_new(thing)))
@@ -450,9 +512,13 @@ pub(crate) fn answer(things: Vec<Thing>, mark: Option<&Mark>, now: Time, again: 
         (true, false) => (Time(now.0.saturating_add(again)), 0),
         // What came is more than an answer holds: what stands comes whole at once, which holds it.
         (false, true) => (now, 0),
+        // default: no mark means "from the start", and a mark with no `told` pair is the pre-`told` mark format, so the
+        // defaults are the mark's meaning.
         (false, false) => (mark.map_or(now, |mark| mark.due), 0),
     };
     let told_next = (told_left > 0).then(|| match told_given {
+        // default: no mark means "from the start", and a mark with no `told` pair is the pre-`told` mark format, so the
+        // defaults are the mark's meaning.
         0 => mark.map_or((now, 0), |mark| mark.told.unwrap_or((mark.read, 0))),
         n => (told[n - 1].came, told[n - 1].work + 1),
     });
@@ -527,10 +593,11 @@ pub(crate) fn gather(
     for heeded in heeds {
         let since = heeded.since;
         match heeded.heed {
-            Heed::Everything { by } => things.push(thing(
-                Line::Everything {
+            Heed::Together { by_owner, by_engine } => things.push(thing(
+                Line::Together {
                     since: since.0,
-                    by: Pauser::of(by),
+                    by_owner: by_owner as u64,
+                    by_engine: by_engine as u64,
                 },
                 0,
                 since,
@@ -552,7 +619,14 @@ pub(crate) fn gather(
                     outage.work.0,
                 ));
             }
-            Heed::MainRed { project, tests, works } => {
+            Heed::MainRed {
+                project,
+                tests,
+                checks,
+                works,
+                nightly,
+                came,
+            } => {
                 let works = (works.iter())
                     .map(|work| item_of(&by_work, work.0).map(of_item))
                     .collect::<Result<_, _>>()?;
@@ -561,12 +635,48 @@ pub(crate) fn gather(
                         since: since.0,
                         project,
                         tests: tests.iter().map(RedTest::of).collect(),
+                        checks: checks.iter().map(RedCheck::of).collect(),
                         works,
+                        nightly: (nightly.iter())
+                            .map(|failure| NightlyRed::of(failure).without_tails())
+                            .collect(),
+                    },
+                    0,
+                    // A nightly run ends before the engine reads it, and a nightly failure may join a red that stood:
+                    // what is new to a request held open is when the red last came to be news, not since when it is red.
+                    came,
+                    0,
+                ));
+            }
+            Heed::NightlyUnknown {
+                project,
+                workflow,
+                reason,
+            } => {
+                things.push(thing(
+                    Line::NightlyUnknown {
+                        since: since.0,
+                        project,
+                        workflow,
+                        reason: NightlyReason::of(&reason),
                     },
                     0,
                     since,
                     0,
                 ));
+            }
+            Heed::Observed {
+                observation,
+                title,
+                work,
+            } => {
+                let line = Line::Observed {
+                    of: of_item(item_of(&by_work, work.0)?),
+                    since: since.0,
+                    observation,
+                    title,
+                };
+                things.push(thing(line, 2, since, work.0));
             }
             Heed::Fault { work } => {
                 let item = item_of(&by_work, work.0)?;
@@ -634,6 +744,7 @@ pub(crate) fn gather(
     }
     let shared_since = outages.agents.as_ref().map(|outage| Time(outage.since));
     let mut next: Option<Time> = None;
+    // default: no wake time yet means the first time given is the earliest.
     let mut wake = |at: Time| next = Some(next.map_or(at, |next: Time| next.min(at)));
     // Who waits for each work's turn to check and merge, with since when each has wanted it.
     let mut turns: BTreeMap<u64, Vec<(Of, Time)>> = BTreeMap::new();
@@ -641,10 +752,12 @@ pub(crate) fn gather(
         let s = &item.work;
         let work = s.number;
         let going = !matches!(s.now, Now::Merged { .. } | Now::Cancelled { .. });
+        // default: a work with no activity yet was last active when it was added.
         let last = Time(s.last.unwrap_or(s.added));
         if !s.waits.is_empty() {
             let since = (owner_since.get(&work).copied())
                 .or_else(|| shared_since.filter(|_| s.waits.iter().any(|wait| wait.key == driver::owner::AGENTS)))
+                // default: a work waiting for nothing in particular has waited since its last activity.
                 .unwrap_or(last);
             let line = Line::ForAPerson {
                 of: of_item(item),
@@ -677,6 +790,22 @@ pub(crate) fn gather(
                     questions,
                 };
                 things.push(thing(line, 4, Time(newest), work));
+            }
+        }
+        // A work at fault takes no remark and no answer, and one whose state cannot be worked out has questions that
+        // cannot be read: each has its own line.
+        if !matches!(s.now, Now::Fault { .. } | Now::Broken { .. }) {
+            let questions = unremarked(driver, item)?;
+            if let (Some(oldest), Some(newest)) = (
+                questions.iter().map(|q| q.since).min(),
+                questions.iter().map(|q| q.since).max(),
+            ) {
+                let line = Line::Unremarked {
+                    of: of_item(item),
+                    since: oldest,
+                    questions,
+                };
+                things.push(thing(line, 2, Time(newest), work));
             }
         }
         if let Some(since) = unexplained(driver, work) {
@@ -775,6 +904,7 @@ pub(crate) fn gather(
         let Some(under_way) = under_way(&held.work.now) else {
             continue;
         };
+        // default: no one waiting for the turn means it is wanted from when the work came under way.
         let wanted = waiting.iter().map(|(_, since)| *since).min().unwrap_or(under_way);
         let came = Time(under_way.0.saturating_add(times.turn)).max(wanted);
         if came > now {
@@ -827,27 +957,61 @@ fn of_item(item: &Item) -> Of {
     }
 }
 
+/// The questions of the item's work, as the page has them, each with when its latest version was asked.
+fn questions(driver: &Driver, item: &Item) -> Result<Vec<(QuestionPage, u64)>, Failed> {
+    let kept = kept_of(driver, item)?;
+    let standing = decide::questions::questions(&kept.work.records);
+    (QuestionPage::all(&kept).map_err(Failed::Broken)?.into_iter())
+        .map(|q| -> Result<(QuestionPage, u64), Failed> {
+            let asked = (standing.get(q.name.as_str())).and_then(|standing| kept.work.time_of(standing.latest.at));
+            match asked {
+                Some(at) => Ok((q, at.0)),
+                None => {
+                    let (work, name) = (kept.head.number, &q.name);
+                    Err(Failed::Broken(Broken(format!(
+                        "{work} has no time its question {name} was asked at"
+                    ))))
+                }
+            }
+        })
+        .collect()
+}
+
+/// The item's work, as the driver holds it.
+fn kept_of<'a>(driver: &'a Driver, item: &Item) -> Result<driver::Kept<'a>, Failed> {
+    let work = WorkNumber(item.work.number);
+    (driver.work(work)).ok_or_else(|| Failed::Broken(Broken(format!("there is no work {work}"))))
+}
+
 /// The questions of the item's work the owner may answer ahead, as the page counts them ([`QuestionPage::ahead`]),
 /// each with when its latest version was asked.
 fn ahead(driver: &Driver, item: &Item) -> Result<Vec<Asked>, Failed> {
-    let work = WorkNumber(item.work.number);
-    let kept = (driver.work(work)).ok_or_else(|| Failed::Broken(Broken(format!("there is no work {work}"))))?;
-    let questions = QuestionPage::all(&kept).map_err(Failed::Broken)?;
-    let standing = decide::questions::questions(&kept.work.records);
-    let asked = |name: &str| -> Result<u64, Failed> {
-        (standing.get(name))
-            .and_then(|q| kept.work.time_of(q.latest.at))
-            .map(|at| at.0)
-            .ok_or_else(|| Failed::Broken(Broken(format!("{work} has no time its question {name} was asked at"))))
-    };
-    (QuestionPage::ahead_of(&questions, &item.work.waits).into_iter())
-        .map(|q| -> Result<Asked, Failed> {
-            Ok(Asked {
-                name: q.name.clone(),
-                since: asked(&q.name)?,
+    Ok((questions(driver, item)?.into_iter())
+        .filter(|(q, _)| q.is_ahead(&item.work.waits))
+        .map(|(q, since)| Asked { name: q.name, since })
+        .collect())
+}
+
+/// The questions of the item's work the owner may answer, now or ahead, whose latest version has no remark of the
+/// architect's.
+fn unremarked(driver: &Driver, item: &Item) -> Result<Vec<Unremarked>, Failed> {
+    // The records say whether there can be one, and most works have none: the page of a work's questions is worked out
+    // of the whole work, and is not, for every work at every read, where there can be none.
+    let kept = kept_of(driver, item)?;
+    let lacks = |q: &Standing<'_>| q.unanswered() && work::remark::on_version(kept.work, q.latest.at).is_none();
+    if !decide::questions::questions(&kept.work.records).values().any(lacks) {
+        return Ok(Vec::new());
+    }
+    Ok((questions(driver, item)?.into_iter())
+        .filter(|(q, _)| q.open() && !q.remarked())
+        .filter_map(|(q, since)| {
+            Some(Unremarked {
+                version: q.version?,
+                name: q.name,
+                since,
             })
         })
-        .collect()
+        .collect())
 }
 
 /// When the owner paused the work and said no reason, where that is its pause.
@@ -921,6 +1085,7 @@ fn ready_since(
     let kept = driver.work(WorkNumber(of.work.number));
     let pause = kept.as_ref().and_then(|kept| decide::pause(&kept.work.records));
     let paused = (kept.as_ref()).and_then(|kept| paused_since(&kept.work.records).and_then(|at| kept.work.time_of(at)));
+    // default: a work that is not paused waits for none.
     let waits_for = pause.map(|pause| pause.waits_for.clone()).unwrap_or_default();
     Ok((of.depends_on.iter().chain(waits_for.iter()))
         .filter_map(|on| by_item.get(on))
@@ -1076,6 +1241,7 @@ enum Woken {
 async fn woken(changes: &mut broadcast::Receiver<Changed>, until: Instant) -> Woken {
     loop {
         match tokio::time::timeout_at(until, changes.recv()).await {
+            // default: the `Err(_)` of `timeout_at` is exactly the time having run out, which is `Woken::TimedOut`.
             Err(_) => return Woken::TimedOut,
             Ok(Ok(changed)) if changed.only_going() => {}
             Ok(Ok(_) | Err(RecvError::Lagged(_))) => return Woken::Changed,
@@ -1096,6 +1262,7 @@ mod tests {
             accounts: false,
             observations: false,
             going,
+            nightly: false,
         }
     }
 
@@ -1264,7 +1431,7 @@ mod tests {
         );
     }
 
-    // A red main is a line of its own kind, about no work, which names the tests, the head and the works that wait, and
+    // A red main is a line of its own kind, about no work, which names the tests and checks, the head and the works that wait, and
     // is read back as it was said. Milliseconds; the one test of this line's wire shape.
     #[test]
     fn a_red_main_is_a_line_of_its_own_kind_that_is_read_back_as_it_was_said() {
@@ -1276,11 +1443,16 @@ mod tests {
                 name: "tools::tests::b".to_string(),
                 head: "9f8e7d6c".to_string(),
             }],
+            checks: vec![RedCheck {
+                name: "lint".to_string(),
+                head: "9f8e7d6c".to_string(),
+            }],
             works: vec![Of {
                 work: 184,
                 item: 90,
                 title: "Greet".to_string(),
             }],
+            nightly: Vec::new(),
         };
         let said = serde_json::to_value(&line).expect("it is said");
         assert_eq!(
@@ -1290,10 +1462,176 @@ mod tests {
                 "since": 1_700_000_000_000u64,
                 "project": "Firn-wf",
                 "tests": [{ "unit": "carry", "name": "tools::tests::b", "head": "9f8e7d6c" }],
+                "checks": [{ "name": "lint", "head": "9f8e7d6c" }],
                 "works": [{ "work": 184, "item": 90, "title": "Greet" }],
             })
         );
         assert_eq!(serde_json::from_value::<Line>(said).expect("it is read"), line);
+    }
+
+    // A nightly workflow that has not run or that GitHub refused is a line of its own kind, about no work, which names
+    // the project and the workflow and is read back as it was said; two workflows of one project are two things, each with
+    // a key of its own, and neither has the key of the project's red main. Milliseconds; the one test of this line's wire
+    // shape.
+    #[test]
+    fn a_nightly_workflow_not_known_is_a_line_of_its_own_kind_with_a_key_of_its_own() {
+        let line = |workflow: &str| Line::NightlyUnknown {
+            since: 1_700_000_000_000,
+            project: "Firn-wf".to_string(),
+            workflow: workflow.to_string(),
+            reason: NightlyReason::NotRun {
+                why: "it has no run on main".to_string(),
+                last: None,
+            },
+        };
+        let said = serde_json::to_value(line("nightly.yml")).expect("it is said");
+        assert_eq!(
+            said,
+            serde_json::json!({
+                "kind": "nightlyUnknown",
+                "since": 1_700_000_000_000u64,
+                "project": "Firn-wf",
+                "workflow": "nightly.yml",
+                "reason": { "kind": "notRun", "why": "it has no run on main" },
+            })
+        );
+        assert_eq!(
+            serde_json::from_value::<Line>(said).expect("it is read"),
+            line("nightly.yml")
+        );
+        assert_eq!(line("nightly.yml").since(), 1_700_000_000_000);
+        let red = Line::MainRed {
+            since: 1_700_000_000_000,
+            project: "Firn-wf".to_string(),
+            tests: Vec::new(),
+            checks: Vec::new(),
+            works: Vec::new(),
+            nightly: Vec::new(),
+        };
+        let keys = [line("nightly.yml").key(), line("soak.yml").key(), red.key()];
+        assert!(
+            keys[0] != keys[1] && keys[0] != keys[2] && keys[1] != keys[2],
+            "{keys:?}"
+        );
+    }
+
+    // An observation the engine added is a line of its own kind, about the work it was added for, which names the
+    // observation and its title and is read back as it was said; two observations of one work are two lines, told apart
+    // by their numbers in the keys a mark names what it gave by. Milliseconds; the one test of this line's wire shape.
+    #[test]
+    fn an_observation_the_engine_added_is_a_line_of_its_own_kind_told_apart_by_its_number() {
+        let of = Of {
+            work: 184,
+            item: 90,
+            title: "Greet".to_string(),
+        };
+        let line = |observation, title: Option<&str>| Line::Observed {
+            of: of.clone(),
+            since: 1_700_000_000_000,
+            observation,
+            title: title.map(str::to_string),
+        };
+        let said = serde_json::to_value(line(7, Some("A refusal for a work that had ended"))).expect("it is said");
+        assert_eq!(
+            said,
+            serde_json::json!({
+                "kind": "observed",
+                "of": { "work": 184, "item": 90, "title": "Greet" },
+                "since": 1_700_000_000_000u64,
+                "observation": 7,
+                "title": "A refusal for a work that had ended",
+            })
+        );
+        assert_eq!(
+            serde_json::from_value::<Line>(said).expect("it is read"),
+            line(7, Some("A refusal for a work that had ended"))
+        );
+        // A title it has none of is not said.
+        let bare = serde_json::to_value(line(7, None)).expect("it is said");
+        assert!(bare.get("title").is_none(), "{bare}");
+        assert_ne!(line(7, None).key(), line(8, None).key());
+        assert_eq!(line(7, None).since(), 1_700_000_000_000);
+    }
+
+    /// An observation the engine added for this work, kept at this time, as a thing that stands.
+    fn observed(observation: u64, work: u64, since: u64) -> Thing {
+        Thing {
+            line: Line::Observed {
+                of: Of {
+                    work,
+                    item: work,
+                    title: format!("item {work}"),
+                },
+                since,
+                observation,
+                title: None,
+            },
+            rank: 2,
+            came: Time(since),
+            once: false,
+            work,
+        }
+    }
+
+    /// The numbers of the observations the lines are of, in their order.
+    fn observations(given: &Given) -> Vec<u64> {
+        (given.lines.iter())
+            .map(|line| match line {
+                Line::Observed { observation, .. } => *observation,
+                other => panic!("no such line was made: {other:?}"),
+            })
+            .collect()
+    }
+
+    // The observations the engine added stand as any thing does, until one handles them, and a mark gives what is new to
+    // it: with none, all of them; with one read before they were kept, all; with one read after, none, until it is due;
+    // and two kept for one work in the very millisecond of a read, one of which that answer gave, are told apart by
+    // their numbers, so that the next answer gives the other. Fails where the key of the line names the work and not the
+    // observation, so that one given hides the other. Milliseconds.
+    #[test]
+    fn observations_the_engine_added_are_given_by_a_mark_each_by_its_own_number() {
+        const AT: u64 = 1_000;
+        let both = || vec![observed(7, 3, AT), observed(8, 3, AT)];
+        assert_eq!(observations(&answer(both(), None, Time(AT + 10), AGAIN)), [7, 8]);
+        let early = answer(Vec::new(), None, Time(500), AGAIN).mark;
+        assert_eq!(
+            observations(&answer(both(), Some(&early), Time(AT + 10), AGAIN)),
+            [7, 8]
+        );
+        let late = answer(Vec::new(), None, Time(2_000), AGAIN).mark;
+        assert_eq!(
+            observations(&answer(both(), Some(&late), Time(2_010), AGAIN)),
+            Vec::<u64>::new()
+        );
+        // A read in the millisecond they were kept in, that gave the first of them alone, is followed by the second.
+        let first = answer(vec![observed(7, 3, AT)], None, Time(AT), AGAIN);
+        assert_eq!(observations(&first), [7]);
+        let next = answer(both(), Some(&first.mark), Time(AT + 1), AGAIN);
+        assert_eq!(observations(&next), [8]);
+        // And none is given twice after it.
+        assert_eq!(
+            observations(&answer(both(), Some(&next.mark), Time(AT + 2), AGAIN)),
+            Vec::<u64>::new()
+        );
+    }
+
+    // More observations of the engine's than an answer holds are cut like any other thing that stands: the next answer,
+    // at once, gives those left out, each once.
+    #[test]
+    fn observations_the_engine_added_that_an_answer_cannot_hold_come_in_the_next_each_once() {
+        let things: Vec<Thing> = (1..=(LINES as u64 + 3)).map(|n| observed(n, 3, 10)).collect();
+        let first = answer(things.clone(), None, Time(1_000), AGAIN);
+        assert_eq!(observations(&first), (1..=LINES as u64).collect::<Vec<_>>());
+        assert_eq!(first.left_out, 3);
+        let rest = answer(things.clone(), Some(&first.mark), Time(1_001), AGAIN);
+        assert_eq!(
+            observations(&rest),
+            (LINES as u64 + 1..=LINES as u64 + 3).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            observations(&answer(things, Some(&rest.mark), Time(1_002), AGAIN)),
+            Vec::<u64>::new()
+        );
     }
 
     // A held request is woken by a change that names a work or sets another flag, also where `going` is set with it,

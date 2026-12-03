@@ -1,11 +1,9 @@
-//! The histories' own reading of a work's records, written from the design tree and not from the walk: the versions of
-//! each block, the meaning of each, what each cell consumed, what is new to it, what calls it is owed, which questions
-//! hold the work and why a run would start (design document `data-and-context`). The properties are judged by this
-//! reading, so that a fault in the walk's own reading is not repeated in the judging. It reads only the records and the
-//! flow, with its named tests, never what the deciding code works out of them: it takes the deciding code's types and
-//! calls none of its walk. It is read by every test that judges the deciding code by the records, the histories of
-//! crate `decide`, those of the engineer's flow (crate `engine`, `tests/engineer`, which takes its file in) and the
-//! exploration of the repository's own flow (crate `flow`, `tests/explored`), so it is one reading they share.
+//! A reading of a work's records that is apart from the walk's, written from the design tree and not from the walk: the
+//! versions of each block, the meaning of each, what each cell consumed, what is new to it, what calls it is owed,
+//! which questions hold the work and why a run would start (design document `data-and-context`). A test that judges the
+//! deciding code by the records judges by this reading, so that a fault in the walk's own reading is not repeated in
+//! the judging. It reads only the records and the flow, with its named tests, never what the deciding code works out of
+//! them: it takes the deciding code's types and calls none of its walk. The tests of crate `decide` read it.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -192,6 +190,7 @@ impl<'a> Reading<'a> {
     }
 
     pub fn of(&self, block: &BlockId) -> &[Version] {
+        // default: a block never written has no versions, so an empty list is the true answer.
         self.versions.get(block).map_or(&[], Vec::as_slice)
     }
 
@@ -397,7 +396,7 @@ impl<'a> Reading<'a> {
     /// While one has no result, or a question of its that it waits for holds it, only the owner turning to it (a block
     /// that interrupts: the owner's words or answer) enters it, by a version no run of the cell started before the
     /// place and not abandoned before it was told; once every result is in, a cell its question holds is entered for
-    /// them with every version of the owner's turning to it new to it (decision a-question-that-waits-holds-its-cell).
+    /// them with every version of the owner's turning to it new to it.
     pub fn entering(&self, flow: &Flow, cell: &Cell, place: Seq) -> Vec<Reason> {
         let mut reasons = self.reasons(cell, place);
         let owed = self.owed(&cell.id, place);
@@ -598,11 +597,10 @@ impl Reading<'_> {
     /// question it waits for holds the work, the owner turning to it excepted; a precondition that does not hold holds
     /// the work at its cell, whether or not something new runs it; and a cell with something new runs, at its limit
     /// waiting for the owner. A work held at a precondition is stalled where each block it waits for is written by
-    /// cells alone, and none of them said what it wrote waits for a source outside the work (decisions
-    /// a-work-no-cell-can-move-is-stalled and what-a-run-wrote-may-wait-for-the-outside). A precondition that only a
+    /// cells alone, and none of them said what it wrote waits for a source outside the work. A precondition that only a
     /// source outside the work can make hold, of a cell a run of which has finished, does not stop the walk at its
     /// cell: it holds back what the walk comes to after it, which waits where it stands, for whatever else it waits for
-    /// besides (decision dependencies-hold-a-started-work-where-it-would-run).
+    /// besides.
     pub fn rest(&self, flow: &Flow) -> Rest {
         let now = Seq(u64::MAX);
         let cells = flow.cells();
@@ -682,6 +680,8 @@ impl Reading<'_> {
                 let open = (records.called.iter())
                     .filter(|c| c.run == run.run && !self.done(c.call, now))
                     .collect();
+                // default: a run at rest, or a gated cell, with no open call goes on (moving), as the stated rule says;
+                // an unknown cell reads as moving, not normal.
                 return stands(with_gate(calls(open), gate).unwrap_or(Rest::Moving { at: cell.id.clone() }));
             }
             let reasons = self.entering(flow, cell, now);
@@ -695,6 +695,8 @@ impl Reading<'_> {
                 continue;
             }
             if let Some(gate) = gate {
+                // default: a run at rest, or a gated cell, with no open call goes on (moving), as the stated rule says;
+                // an unknown cell reads as moving, not normal.
                 return stands(with_gate(owed_open, Some(gate)).unwrap_or(Rest::Moving { at: cell.id.clone() }));
             }
             return if self.at_limit(flow, i, &reasons) || held {

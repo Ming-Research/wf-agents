@@ -162,7 +162,9 @@ impl<H: Host> ToolsTrait for Tools<H> {
         let mut stop = (stop.saying(saying).hosting(hosting))
             .test_time(call.test_time)
             .fast_medians(call.fast_medians.clone())
-            .red_on_main(call.red_on_main.clone());
+            .red_on_main(call.red_on_main.clone())
+            .red_checks_on_main(call.red_checks_on_main.clone())
+            .began(began(&call));
         let inner = self.inner.clone();
         tokio::spawn(async move {
             let answered = if call.name == QUERY {
@@ -173,6 +175,8 @@ impl<H: Host> ToolsTrait for Tools<H> {
                 let told = cancel.clone();
                 let mut running = tokio::task::spawn_blocking(move || asked.query.answer(&input, &told));
                 tokio::select! {
+                    // default: a query thread that fails to join is answered with the tool's own "unavailable" words,
+                    // which the agent reads.
                     said = &mut running => Answer::Result(said.unwrap_or_else(|_| inner.query.unavailable())),
                     () = stop.told() => {
                         cancel.tell();
@@ -356,20 +360,32 @@ pub async fn keep_wholes(work: &work::Work, tools: &BTreeMap<String, Tool>, dir:
 /// [`KEPT_DAYS`] days before `now`, and each work's directory left empty. What cannot be removed is left.
 pub async fn sweep(root: &Path, now: std::time::SystemTime) {
     let old = std::time::Duration::from_secs(KEPT_DAYS * 24 * 3600);
+    // default: it is a best-effort removal of old copies of results, and what cannot be listed, read or removed is left
+    // to the next sweep, as its doc says.
     let Ok(mut works) = tokio::fs::read_dir(root).await else {
         return;
     };
+    // default: it is a best-effort removal of old copies of results, and what cannot be listed, read or removed is left
+    // to the next sweep, as its doc says.
     while let Ok(Some(work)) = works.next_entry().await {
+        // default: it is a best-effort removal of old copies of results, and what cannot be listed, read or removed is
+        // left to the next sweep, as its doc says.
         let Ok(mut files) = tokio::fs::read_dir(work.path()).await else {
             continue;
         };
+        // default: it is a best-effort removal of old copies of results, and what cannot be listed, read or removed is
+        // left to the next sweep, as its doc says.
         while let Ok(Some(file)) = files.next_entry().await {
             let written = file.metadata().await.and_then(|m| m.modified());
             if written.is_ok_and(|at| now.duration_since(at).is_ok_and(|age| age > old)) {
+                // default: it is a best-effort removal of old copies of results, and what cannot be listed, read or
+                // removed is left to the next sweep, as its doc says.
                 let _ = tokio::fs::remove_file(file.path()).await;
             }
         }
         // Fails where a file is left, which is what keeps it.
+        // default: it is a best-effort removal of old copies of results, and what cannot be listed, read or removed is
+        // left to the next sweep, as its doc says.
         let _ = tokio::fs::remove_dir(work.path()).await;
     }
 }
@@ -416,6 +432,18 @@ struct Call<'a> {
     may_change: bool,
 }
 
+/// When the call began, as the work's records say it: the time of the entry that recorded it. None where the records do
+/// not hold the call, or have no time for its entry.
+fn began(call: &ToolCall) -> Option<work::Time> {
+    let called = call
+        .kept
+        .records
+        .called
+        .iter()
+        .find(|called| called.call == call.call)?;
+    call.kept.time_of(called.at)
+}
+
 /// Whether the cell whose run makes the call may change the work's branch: the cell of its run is found in the work's
 /// records and in the flow. A cell whose agents only read, or change only the project's tests, may not; nor may a call
 /// whose run or cell is not found, which is never taken for one that may.
@@ -447,6 +475,8 @@ async fn answer(
             told.said
                 .unread
                 .as_deref()
+                // default: where the words for an unread request are none the error itself is the answer, so it is
+                // still said.
                 .map_or(why.clone(), |words| fill(words, &[("error", &why)])),
         )),
         Ok(named) => {
@@ -509,8 +539,8 @@ async fn run_tests(
 }
 
 /// A request of `run_tests`: the tests, the checks and the measurements it names, each list left out where it names none,
-/// the commit to run them on, left out for the last commit of the work's branch, and `publish`, left out for no
-/// publishing of that commit.
+/// the commit to run them on, left out for the last commit of the work's branch, and `lock`, left out for the lock files
+/// as they are.
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Request {
@@ -522,8 +552,6 @@ struct Request {
     measure: Vec<MeasureAsked>,
     #[serde(default)]
     commit: Option<String>,
-    #[serde(default)]
-    publish: bool,
     #[serde(default)]
     lock: bool,
 }
@@ -588,7 +616,6 @@ fn asked(input: &str) -> Result<Named, String> {
         checks: once(request.checks),
         measure,
         commit: (request.commit.map(|c| c.trim().to_string())).filter(|c| !c.is_empty()),
-        publish: request.publish,
         lock: request.lock,
     })
 }
@@ -730,7 +757,10 @@ pub(crate) mod tests {
         run_tests.given.as_mut().expect("run_tests is given cut").bound = 20_000;
         let tool = tools[RUN_TESTS].clone();
         let words = tool.result.clone().expect("run_tests says a result");
-        let long = (0..40_000).map(|n| format!("state {n:06}\n")).collect::<String>();
+        // What one test says is over ten times what the words give of a test, so that it is cut, and ten tests cut are
+        // still longer than the bound of the result.
+        let long = (0..4_000).map(|n| format!("state {n:06}\n")).collect::<String>();
+        assert!(long.len() > 10 * words.output_bytes && 10 * words.output_bytes > 20_000);
         let one = format!(
             "{}\n{}\n{}",
             failed_saying(&tool, "tests::a", "a panicked"),
@@ -1053,7 +1083,10 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn withdrawn_tests_are_stopped_where_they_run() {
-        let repo = Repo::new("sleep 30");
+        let mut repo = Repo::new("true");
+        // The tests are withdrawn once their command runs, which the command says by a file.
+        let runs = repo.data.join("runs");
+        repo.check = format!("touch '{}'; exec sleep 30", runs.display());
         git::start(&repo.project, &repo.place(WORK), "main", "main")
             .await
             .unwrap();
@@ -1061,7 +1094,7 @@ pub(crate) mod tests {
         let mut stop = held.hold(1, ()).expect("held");
         let began = Instant::now();
         let withdrawing = async {
-            tokio::time::sleep(Duration::from_millis(200)).await;
+            crate::git::tests::appears(&runs).await;
             assert!(held.stop(1, ()).is_none(), "what runs it is told to stop");
         };
         let host = local(&repo);
@@ -1123,6 +1156,7 @@ pub(crate) mod tests {
             test_time: None,
             fast_medians: Arc::default(),
             red_on_main: Vec::new(),
+            red_checks_on_main: Vec::new(),
         }
     }
 
@@ -1151,6 +1185,106 @@ pub(crate) mod tests {
         said.recv().await.expect("the call is answered");
         assert_eq!(tools.inner.host.titles(), ["Work W1"]);
         assert_eq!(tools.inner.host.askings(), [Asking::Call(CallId(2))]);
+    }
+
+    // The tests and the named checks the call says are red on main reach the host's request to run tests, as the host
+    // reads them to say a failure of the agent's request also fails on main: the route from the call the service built to
+    // the host's stop. Fails where the stop is built without either, or with one in the other's place. Well under a
+    // second alone: a repository on disk and the fake host; no other test holds the call to the stop.
+    #[tokio::test]
+    async fn the_tests_and_checks_red_on_main_that_a_call_says_reach_the_host_that_runs_the_tests() {
+        use crate::host::fake::Told;
+        use driver::red_main::{RedCheck, RedTest};
+        let repo = Repo::new("true");
+        git::start(&repo.project, &repo.place(WORK), "main", "main")
+            .await
+            .unwrap();
+        let tools = Tools::new(
+            Fake::new("unused").runs("The tests passed."),
+            repo.project.clone(),
+            repo.data.clone(),
+            TAG.to_string(),
+            Arc::new(Mutex::new(())),
+            Querying::new(Limits::FIXED, None, &repo.data, ""),
+            said(),
+        );
+        let mut call = run_tests_call();
+        let test = RedTest {
+            unit: "carry".to_string(),
+            name: "a_test".to_string(),
+            head: "m1".to_string(),
+        };
+        let check = RedCheck {
+            name: "lint".to_string(),
+            head: "m1".to_string(),
+        };
+        call.red_on_main = vec![test.clone()];
+        call.red_checks_on_main = vec![check.clone()];
+        let (to, mut said) = tokio::sync::mpsc::unbounded_channel();
+        tools.call(call, CallReply::new(WORK, CallId(2), to));
+        said.recv().await.expect("the call is answered");
+        assert_eq!(
+            tools.inner.host.told(),
+            [Told {
+                known: None,
+                red_tests: vec![test],
+                red_checks: vec![check],
+            }]
+        );
+    }
+
+    // The host is told when the call began, as the work's records say it: the time of the entry that recorded the call,
+    // so that it finds the runs it asked for before the engine started again, however long ago they were made. A call
+    // the records do not hold has none.
+    #[tokio::test]
+    async fn the_host_is_given_the_time_the_works_records_say_the_call_began() {
+        let repo = Repo::new("true");
+        git::start(&repo.project, &repo.place(WORK), "main", "main")
+            .await
+            .unwrap();
+        let host = Fake::new("unused").runs("The tests passed.");
+        let tools = Tools::new(
+            host,
+            repo.project.clone(),
+            repo.data.clone(),
+            TAG.to_string(),
+            Arc::new(Mutex::new(())),
+            Querying::new(Limits::FIXED, None, &repo.data, ""),
+            said(),
+        );
+        let mut held = work::Work::default();
+        let called = |call, at| decide::Called {
+            call: CallId(call),
+            run: decide::RunId(1),
+            on: None,
+            at: decide::Seq(at),
+        };
+        held.records.called = vec![called(1, 2), called(2, 6)];
+        held.moments = vec![
+            work::Moment {
+                from: decide::Seq(1),
+                at: work::Time(1_000),
+            },
+            work::Moment {
+                from: decide::Seq(5),
+                at: work::Time(5_000),
+            },
+            work::Moment {
+                from: decide::Seq(9),
+                at: work::Time(9_000),
+            },
+        ];
+        let (to, mut said) = tokio::sync::mpsc::unbounded_channel();
+        let mut recorded = run_tests_call();
+        recorded.kept = Arc::new(held);
+        tools.call(recorded, CallReply::new(WORK, CallId(2), to.clone()));
+        said.recv().await.expect("the call is answered");
+        // Another call, which the records do not hold.
+        let mut unrecorded = run_tests_call();
+        unrecorded.call = CallId(3);
+        tools.call(unrecorded, CallReply::new(WORK, CallId(3), to));
+        said.recv().await.expect("the call is answered");
+        assert_eq!(tools.inner.host.began(), [Some(work::Time(5_000)), None]);
     }
 
     // A call the host could not carry out for now is not answered with the failure: it is said to be held, with why and
@@ -1280,11 +1414,10 @@ pub(crate) mod tests {
     }
 
     // The tools and the acts of a project are made holding one lock of its repository, so that a call of `run_tests`
-    // that makes a checkout there waits where an act holds it (decision the-repository-is-worked-in-one-act-at-a-time).
-    // The test holds the acts' lock, as an act does, and a call of the local host, made by the same function that makes
-    // the installation's tools, says what it runs on and then waits: it is not answered, and makes no checkout, for a
-    // half second, and is answered once the lock is let go. Given a lock of its own, it would be answered in a few tens
-    // of milliseconds.
+    // that makes a checkout there waits where an act holds it. The test holds the acts' lock, as an act does, and a
+    // call of the local host, made by the same function that makes the installation's tools, says what it runs on and
+    // then waits: it is not answered, and makes no checkout, until it waits for the lock, and is answered once the lock is
+    // let go. Given a lock of its own, it would be answered and never wait for this one.
     #[tokio::test]
     async fn a_call_of_the_local_host_waits_for_the_lock_the_acts_of_its_project_hold() {
         use std::time::Duration;
@@ -1326,16 +1459,22 @@ pub(crate) mod tests {
         })
         .await
         .expect("the call says what it runs on");
-        let early = tokio::time::timeout(Duration::from_millis(500), result_of(&mut came)).await;
-        assert!(
-            early.is_err(),
-            "the call was answered while the acts held the lock: {early:?}"
-        );
-        assert!(
-            !git::checking_of(&started.place, "call-2").exists(),
-            "the call made its checkout while the acts held the lock"
-        );
-        drop(held);
+        crate::git::tests::held_until_waited_for(&lock, held, || {
+            while let Ok(message) = came.try_recv() {
+                if let service::Message::Happened {
+                    event: engine::Event::Done { result, .. },
+                    ..
+                } = message
+                {
+                    panic!("the call was answered while the acts held the lock: {result}");
+                }
+            }
+            assert!(
+                !git::checking_of(&started.place, "call-2").exists(),
+                "the call made its checkout while the acts held the lock"
+            );
+        })
+        .await;
         let result = tokio::time::timeout(Duration::from_secs(10), result_of(&mut came))
             .await
             .expect("the call is answered once the lock is let go");
@@ -1411,16 +1550,18 @@ pub(crate) mod tests {
         }
     }
 
-    // `publish` asks for the commit to be left on the host, and by itself it is a request to do that: only a boolean is
-    // read. Well under a millisecond alone; no other test reads this field.
+    // `publish`, with which an agent once asked for a commit to be left on GitHub for a workflow it started itself, is no
+    // field of a request: the agent has no way to start one, and a request that names it is not read, in either form
+    // it was read in. Well under a millisecond alone; no other test reads this field.
     #[test]
-    fn a_request_to_publish_a_commit_is_a_request_by_itself_and_only_a_boolean_asks_for_it() {
-        let named = asked(r#"{"publish": true, "commit": "HEAD~1"}"#).expect("read");
-        assert!(named.publish && !named.is_empty() && named.commit.as_deref() == Some("HEAD~1"));
-        assert!(!asked(r#"{"publish": false}"#).expect("read").publish);
-        assert!(asked(r#"{"publish": false}"#).expect("read").is_empty());
-        for wrong in [r#"{"publish": "yes"}"#, r#"{"publish": 1}"#, r#"{"publish": ["a"]}"#] {
-            assert!(asked(wrong).is_err(), "{wrong:?}");
+    fn a_request_that_names_publish_is_not_read() {
+        for wrong in [
+            r#"{"publish": true}"#,
+            r#"{"publish": false}"#,
+            r#"{"tests": ["a"], "publish": true, "commit": "HEAD~1"}"#,
+        ] {
+            let why = asked(wrong).expect_err(wrong);
+            assert!(why.contains("unknown field `publish`"), "{wrong}: {why}");
         }
     }
 
@@ -1572,22 +1713,6 @@ pub(crate) mod tests {
         ));
         let tool: flow::agents::Tool = toml::from_str(text).expect("the file of run_tests reads");
         assert!(!tool.words_local.expect("words for the local host").contains("measure"));
-    }
-
-    // Where the host is the local repository there is no host to leave a commit on: a request to publish is refused and
-    // the command is not run. Milliseconds alone, as the tests beside it; the one test of the local host's refusal of
-    // publishing.
-    #[tokio::test]
-    async fn a_commit_to_publish_where_the_host_is_the_local_repository_is_refused_and_the_command_is_not_run() {
-        let repo = Repo::new("echo all is well");
-        git::start(&repo.project, &repo.place(WORK), "main", "main")
-            .await
-            .unwrap();
-        let said = answered_with(&repo, RUN_TESTS, r#"{"publish": true}"#, &[]).await;
-        assert_eq!(
-            said,
-            "Nothing was run: this repository has no host to leave a commit on, so none can be published."
-        );
     }
 
     #[tokio::test]

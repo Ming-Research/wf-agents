@@ -21,10 +21,7 @@
 //! where the declaration puts it, one after the other and after the fast workflow where tests or checks are named too;
 //! on a machine of the project's own each waits for its turn, one measurement at a time there across the projects
 //! (`machines`). A workflow the project cannot run, or a measurement it does not declare as named, is refused before
-//! anything is pushed. A request may also ask to publish the commit: it is pushed to a branch of the work's own, one
-//! for each commit, which stays on GitHub until the work ends, so that a workflow the agent starts itself can be given
-//! it, and a request that asks for nothing else pushes nothing more and runs nothing. A request that names no test, no
-//! check, no measurement and no publishing runs nothing.
+//! anything is pushed. A request that names no test, no check and no measurement runs nothing.
 //!
 //! - `app`: the engine's GitHub App, as which every call of GitHub is made, pushes and fetches as well.
 //! - `api`: what is asked of GitHub besides pushing and fetching, and `gh`, which asks it with the `gh` command line.
@@ -34,6 +31,7 @@
 //! - `looks`: the looks at a workflow's runs, which every wait for a run of that workflow shares.
 //! - `machines`: the turns on the machines measurements run on, which every project's host shares.
 //! - `metrics`: what a measurement's run measured, as the CSV file it uploads holds it.
+//! - `nightly`: the workflows the project's schedule runs on main, whose latest results the engine reads and never runs.
 //! - `fake`: GitHub for the tests, with a bare repository on disk to push to.
 
 mod api;
@@ -44,6 +42,7 @@ mod log;
 mod looks;
 pub mod machines;
 mod metrics;
+mod nightly;
 mod output;
 mod results;
 mod workflow;
@@ -67,6 +66,7 @@ pub use api::{Api, Pull, State};
 pub use app::{App, Credential};
 pub use gh::{Gh, GhOffsite, UPLOAD_RATE};
 pub use machines::Machines;
+pub use nightly::{NIGHTLY_EVERY, Nightly};
 
 use super::{Asking, Branch, Failed, Host, Named, NotMerged, ToRun, Verdict, commit_to_run, continuing};
 use crate::git::{self, With};
@@ -168,6 +168,9 @@ pub struct GitHub<A> {
     config: Config,
     /// The last look at the runs of each workflow, which every wait for a run shares.
     looks: looks::Looks,
+    /// What this process read on each head of main of the tests and checks that failed a check, which the checks that
+    /// wait on the same head share, so that the head is read once.
+    flights: fast::Flights,
 }
 
 /// The variable of a git command's environment that holds the token for its credential helper.
@@ -179,14 +182,15 @@ const GITHUB: &str = "github.com";
 impl GitHub<Gh> {
     /// GitHub as the installation's settings and the project's declaration say (its workflows `ci` and how its pull
     /// requests are merged, `merging`), for the installation of this id, reached with `gh` and git as the engine's
-    /// GitHub App the settings name (`app`), whose tokens are judged by the time the clock reads; `env` gives the
-    /// engine's environment, of which the home directory is read. `gh` keeps its configuration in the data directory,
-    /// which is an absolute path. Says why where the settings name no App or its private key cannot be read.
+    /// GitHub App (`app`), the one App every project on GitHub shares, made from the settings, so that its
+    /// installation's token is got once for all of them. `env` gives the engine's environment, of which the home
+    /// directory is read. `gh` keeps its configuration in the data directory, which is an absolute path. Says why where
+    /// the settings name no App.
     pub fn from_settings(
-        (github, app): (&settings::GitHub, Option<&settings::GitHubApp>),
+        (github, app): (&settings::GitHub, Option<Arc<App>>),
         project: &Project,
         data: &Path,
-        (installation, machines, clock): (Uuid, Arc<Machines>, Arc<dyn service::Clock>),
+        (installation, machines): (Uuid, Arc<Machines>),
         env: impl Fn(&str) -> Option<String>,
         (ci, merging): (Option<flow::agents::Ci>, &flow::agents::Merging),
         (tool, check, words): (
@@ -198,7 +202,7 @@ impl GitHub<Gh> {
         let app = app.ok_or(NO_APP)?;
         let dir = data.join("gh");
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        let credential = Credential::App(Arc::new(App::new(app, clock)?));
+        let credential = Credential::App(app);
         let config = Config {
             url: github.url(),
             remote: github.remote.clone(),
@@ -229,6 +233,7 @@ impl<A: Api> GitHub<A> {
             project,
             config,
             looks: looks::Looks::default(),
+            flights: fast::Flights::default(),
         }
     }
 
@@ -272,13 +277,16 @@ impl<A: Api> GitHub<A> {
     /// HTTP goes (`http.*`: a proxy, the checking of certificates), or is set for an address itself (`remote.<address>.*`:
     /// another address, a program to run for the transfer) could send the token to another server or run a program
     /// with it, and is refused. The token is the one the credential gives now; where it gives none, git is not run,
-    /// and why is said.
+    /// and why is said. The configuration is read here at each use of the token, and not taken from the act's own
+    /// read of it: this is the check nearest to the token.
     async fn network(&self) -> Result<With, Failed> {
         let listed = git::git(&self.project.repo, &["config", "--list", "--show-scope", "--includes"]).await?;
         let found: Vec<String> = (listed.lines())
             .filter_map(|line| line.split_once('\t'))
             .filter(|(scope, _)| *scope == "local" || *scope == "worktree")
             .map(|(scope, entry)| {
+                // default: lines of `config --list --show-scope` with no tab are the continuation of a value, not a
+                // key, and any key that could send the token elsewhere refuses.
                 let key = entry.split_once('=').map_or(entry, |(key, _)| key).to_ascii_lowercase();
                 (scope, key)
             })
@@ -322,16 +330,19 @@ impl<A: Api> GitHub<A> {
         if pushed.ok {
             return Ok(());
         }
+        // default: `unwrap_or(reference)` only shortens the name shown in the message of a push that was refused.
         let name = reference.strip_prefix("refs/heads/").unwrap_or(reference);
         let what = if commit.is_empty() {
             format!("the deletion of the branch {name}")
         } else {
             format!("the push of {commit} to the branch {name}")
         };
-        Err(Failed::from(format!(
-            "{what} on GitHub was refused: {}",
-            if pushed.err.is_empty() { pushed.out } else { pushed.err }
-        )))
+        let words = if pushed.err.is_empty() { pushed.out } else { pushed.err };
+        let why = format!("{what} on GitHub was refused: {words}");
+        Err(match push_fault(&words) {
+            Some(obstacle) => Failed::held(why, obstacle, None),
+            None => Failed::from(why),
+        })
     }
 
     /// The work's open pull request into main, opened where the branch has none; or why the work cannot be checked
@@ -392,7 +403,9 @@ impl<A: Api> GitHub<A> {
         }
         let args = [
             "fetch",
-            "--quiet",
+            // `--verbose`: the line of a reference already up to date is printed only with it.
+            "--porcelain",
+            "--verbose",
             "--no-tags",
             "--no-recurse-submodules",
             url,
@@ -400,15 +413,15 @@ impl<A: Api> GitHub<A> {
         ];
         let fetched = git::said_with(repo, &with, &args).await?;
         if !fetched.ok {
-            let words = if fetched.err.is_empty() {
-                fetched.out
-            } else {
-                fetched.err
-            };
-            return Err(format!("{reference} could not be fetched from GitHub: {words}").into());
+            return Err(format!(
+                "{reference} could not be fetched from GitHub: {}",
+                fetch_failed(fetched)
+            )
+            .into());
         }
-        let head = git::git(repo, &["rev-parse", "--verify", "FETCH_HEAD^{commit}"]).await?;
-        Ok(Some(head))
+        // What was fetched is the commit the reference holds: git writes no other object to a branch, and a pull
+        // request's head is a branch's.
+        Ok(Some(fetched_into(&fetched.out, "FETCH_HEAD")?))
     }
 
     /// The head of the branch for a work that continues it: what the local repository and GitHub hold of it, as
@@ -474,8 +487,8 @@ impl<A: Api> GitHub<A> {
         Ok(())
     }
 
-    /// The branches on GitHub that calls of `run_tests` of the work pushed commits to, and those of the commits it
-    /// published, as their names there; the branches a call deleted already are not among them.
+    /// The branches on GitHub that calls of `run_tests` of the work pushed commits to, as their names there; the branches a
+    /// call deleted already are not among them.
     async fn trials(&self, branch: &Branch<'_>) -> Result<Vec<String>, String> {
         let pattern = format!("refs/heads/{}", trial_pattern(branch));
         let args = ["ls-remote", "--heads", &self.config.url, &pattern];
@@ -505,8 +518,7 @@ impl<A: Api> GitHub<A> {
     }
 
     /// Deletes the branches the work's calls of `run_tests` left on GitHub: those of calls the engine stopped before it
-    /// read the result, which it found no more to delete, and those of the commits the work published, which stay on
-    /// purpose until the work ends. They are the work's, whether or not it merged.
+    /// read the result, which it found no more to delete. They are the work's, whether or not it merged.
     async fn sweep_trials(&self, branch: &Branch<'_>) -> Result<(), String> {
         for left in self.trials(branch).await? {
             (self.api.delete(&left).await).map_err(|why| format!("GitHub did not delete the branch {left}: {why}"))?;
@@ -547,7 +559,9 @@ impl<A: Api> Host for GitHub<A> {
         let spec = format!("+refs/heads/{main}:{tracking}");
         let args = [
             "fetch",
-            "--quiet",
+            // `--verbose`: the line of a reference already up to date is printed only with it.
+            "--porcelain",
+            "--verbose",
             "--no-tags",
             "--no-recurse-submodules",
             &self.config.url,
@@ -557,14 +571,10 @@ impl<A: Api> Host for GitHub<A> {
         if !fetched.ok {
             return Err(format!(
                 "{main} could not be fetched from GitHub: {}",
-                if fetched.err.is_empty() {
-                    fetched.out
-                } else {
-                    fetched.err
-                }
+                fetch_failed(fetched)
             ));
         }
-        git::git(&self.project.repo, &["rev-parse", "--verify", &tracking]).await
+        fetched_into(&fetched.out, &tracking)
     }
 
     async fn verdict(
@@ -692,8 +702,7 @@ impl<A: Api> Host for GitHub<A> {
     }
 
     async fn end(&self, branch: &Branch<'_>, merged: bool) -> Result<(), String> {
-        // The pull request is closed first, and the branches the calls left and the work published are swept whether or
-        // not that went well: they are harmless leftovers, and what fails is said, not hidden by what comes before it.
+        // The pull request is closed first, and the branches the calls left are swept whether or not that went well: they are harmless leftovers, and what fails is said, not hidden by what comes before it.
         let closed = match merged {
             true => Ok(()),
             false => self.close_pulls(branch).await,
@@ -747,8 +756,7 @@ impl<A: Api> machines::Busy for GitHub<A> {
 }
 
 /// The pattern of git's that takes the name of every branch a call of `run_tests` of the work pushes a commit to, a place
-/// no work's own branch is in: `wf-try/<the work's branch>/` and anything after it, the branches of its calls and those
-/// of the commits it published.
+/// no work's own branch is in: `wf-try/<the work's branch>/` and anything after it, the branches of its calls.
 fn trial_pattern(branch: &Branch<'_>) -> String {
     format!("wf-try/{}/*", branch.place.branch)
 }
@@ -759,16 +767,60 @@ fn trial_branch(branch: &Branch<'_>, asking: Asking) -> String {
     format!("wf-try/{}/{}", branch.place.branch, asking.name())
 }
 
-/// The branch on GitHub that a commit the agent asked to publish is pushed to: one for each commit, which no push moves,
-/// so that a workflow started on it runs what was published, and which stays until the work ends.
-fn published_branch(branch: &Branch<'_>, commit: &str) -> String {
-    format!("wf-try/{}/commit/{commit}", branch.place.branch)
+/// Whether what git said of a push GitHub refused is GitHub failing on its own, which passes: the push is asked again
+/// after a wait, as a request GitHub answers with a 5xx is. It is, as the engine's records of 86 refused pushes show
+/// (`research/transient-github-failures.md`), where a line that says `[remote rejected]` gives as its reason exactly
+/// `failed` (what GitHub says where it gives none) or `Internal Server Error`, or a line GitHub's own server prints
+/// (`remote:`) says it could not write a file. A reason GitHub names (a permission, a protected branch, a missing
+/// scope, a hook that declined, a branch that is not a fast forward), one no push was seen to pass after, and words not
+/// known, are a refusal as it was, since a wait would hide what is wrong behind what is expected.
+fn push_fault(words: &str) -> Option<decide::Obstacle> {
+    let fails = words.lines().any(|line| {
+        let line = line.trim();
+        (line.contains("[remote rejected]")
+            && (line.ends_with("(failed)") || line.ends_with("(Internal Server Error)")))
+            || (line.starts_with("remote:") && line.contains("unable to write file"))
+    });
+    fails.then_some(decide::Obstacle::Fault)
 }
 
 /// The reference that holds main's head as GitHub last gave it, fetched there from the remote of this name, main of
 /// this name.
 pub(crate) fn kept_main(remote: &str, main: &str) -> String {
     format!("refs/remotes/{remote}/{main}")
+}
+
+/// The commit a fetch run with `--porcelain --verbose` left at `reference`, the local reference or `FETCH_HEAD` it
+/// wrote, as the line it printed for it says: `<flag> <old> <new> <reference>`, the new commit the third word. Why where
+/// it printed no such line, with what it printed.
+fn fetched_into(out: &str, reference: &str) -> Result<String, String> {
+    // The flag is one character, a space for a fast-forward, and a space follows it.
+    let written = out.lines().find_map(|line| {
+        let (flag, rest) = (line.get(..1)?, line.get(1..)?.strip_prefix(' ')?);
+        let mut words = rest.split(' ');
+        let (_, new, at) = (words.next()?, words.next()?, words.next()?);
+        (at == reference && flag != "!" && flag != "-").then_some(new)
+    });
+    match written {
+        Some(new) if !new.is_empty() => Ok(new.to_string()),
+        _ => Err(format!(
+            "the fetch printed no line that says what it wrote at {reference}; it printed: {out:?}"
+        )),
+    }
+}
+
+/// What a fetch that failed said, saying where git did not know an option the fetch is given, as a git older than
+/// 2.41, which has no `--porcelain`, exits with 129 and says.
+fn fetch_failed(fetched: git::Said) -> String {
+    let words = if fetched.err.is_empty() {
+        fetched.out
+    } else {
+        fetched.err
+    };
+    match fetched.code == Some(129) && words.contains("unknown option") {
+        true => format!("{words} (the fetch is run with --porcelain, which needs git 2.41 or newer)"),
+        false => words,
+    }
 }
 
 /// Whether the key is one of a remote named by an address rather than a name, `remote.<address>.<name>`, which git
@@ -898,7 +950,7 @@ impl<A: Api> GitHub<A> {
             },
         };
         // Tests known by the project's earlier fast runs to take longer than the budget refuse the whole request
-        // before anything is pushed or run, measurements and the commit to publish included.
+        // before anything is pushed or run, measurements included.
         if fast.is_some()
             && let Some(refused) = self.refused_for_time(named, asking, stop)?
         {
@@ -918,18 +970,6 @@ impl<A: Api> GitHub<A> {
                     refused.said(commit_words),
                     words.nothing_pushed
                 )));
-            }
-        };
-        // A commit to publish is left on a branch of the work's own that no call deletes, for the agent to start a workflow
-        // on, whether or not the request runs anything: it stays until the work ends ([`Host::end`]). A commit that is
-        // there already is pushed as nothing.
-        let published = match named.publish {
-            false => None,
-            true => {
-                let kept = published_branch(branch, &commit);
-                (self.push_to(&commit, &format!("refs/heads/{kept}"), false).await)
-                    .map_err(crate::acts::failing::told)?;
-                Some(fill(&words.published, &[("commit", &commit), ("branch", &kept)]))
             }
         };
         let mut said: Vec<String> = Vec::new();
@@ -967,11 +1007,13 @@ impl<A: Api> GitHub<A> {
             // The branch is kept until the run has ended and its result is read: a run the engine stopped waiting for
             // returned above, and is found again by the same call, which checks the commit out when it starts. One that
             // could not be deleted is deleted as the work ends ([`Host::end`]).
+            // default: the trial branch that could not be deleted is deleted as the work ends, as the comment there
+            // says.
             let _ = self.api.delete(&trying).await;
         }
         let untracked = (!untracked.is_empty()).then(|| fill(&commit_words.untracked, &[("files", &untracked)]));
         let said = (!said.is_empty()).then(|| said.join("\n\n"));
-        let parts: Vec<String> = [published, untracked, said].into_iter().flatten().collect();
+        let parts: Vec<String> = [untracked, said].into_iter().flatten().collect();
         Ok(Some(parts.join("\n\n")))
     }
 
@@ -987,15 +1029,18 @@ impl<A: Api> GitHub<A> {
         cut
     }
 
-    /// The message under the title of the work's merge: what the work's own commits say, made [`neutral`] as what the
-    /// work writes is, and the lines that name its item and its work ([`crate::commit_lines::squashed`]); given, for the
-    /// repository's settings not to choose it, which would leave the lines out.
+    /// The message under the title of the work's merge: what the work wrote of itself, as the pull request's body has
+    /// it, made [`neutral`] as what the work writes is; the co-authors its commits name, which are read from the commits'
+    /// messages alone; and the lines that name its item and its work ([`crate::commit_lines::squashed`]). It is given,
+    /// for the repository's settings not to choose it, which would leave the lines out. What the commits say is not in
+    /// it, so a commit that was a scratch, a revert or work in progress leaves nothing there.
     async fn message(&self, branch: &Branch<'_>, main: &str, checked: &str) -> Result<String, String> {
         let messages = git::work_messages(&self.project.repo, main, checked).await?;
         let tidy = |text: &str| neutral(text, &self.config.withheld, &self.config.words.cut);
         Ok(crate::commit_lines::squashed(
             &self.project.commits,
             branch.whose(),
+            branch.about,
             &messages,
             &tidy,
         ))

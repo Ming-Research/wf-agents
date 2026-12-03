@@ -1,0 +1,135 @@
+# The groups of tests that run every night on main and, before a merge, only where the change touches what the group
+# reads. A test that is in no group runs before every merge. It is read by `.config/nightly_groups.py`, which the full
+# workflow (`.github/workflows/ci.yml`) runs to leave out of a merge's run the groups the change does not touch; the
+# nightly run (`.github/workflows/nightly.yml`) runs every group. `python3 .config/nightly_groups.py check` says what
+# is wrong with this file.
+#
+# Moving a test here is a step of a change that its review sees and judges: the group's `why` says what the group
+# catches that the tests run before every merge do not, and why it cannot be smaller or faster.
+#
+# A group has:
+#   why   what it catches that no test run before every merge catches, and what `paths` holds.
+#   paths the files and directories (a name ending in `/` is a directory and everything in it) that the group's tests
+#         read: a merge that changes one runs the group before it. A change to `.config/` or `.github/workflows/`
+#         counts as touching every group. Where a group's tests read a file that is not listed here, the merge that
+#         changes it does not run them and the night after it finds the fault.
+#   rust  nextest filtersets, each of which matches at least one test; a test that one matches is in the group. Each is
+#         checked by the full workflow's test job, so that a renamed test shows at the merge that renames it.
+#   page  files of the page's tests, from `client/`, all of whose tests are in the group.
+
+[group.console]
+why = "The console's browser tests draw the page in a real Chromium, each taking seconds, and catch what a page in Node does not: layout, the pointer and the keys. They read all of the page's sources and styles, so `paths` is `client/` whole."
+paths = ["client/"]
+page = [
+  "src/console/console.browser.test.tsx",
+  "src/console/named.browser.test.tsx",
+  "src/console/replies.browser.test.tsx",
+]
+
+[group.build-scripts]
+why = "Builds of a small package with the real build scripts of `crates/page` and `crates/wf-agents`, several cargo builds of a tenth of a second each to a test. They catch cargo not doing with the scripts' lines what its documentation says: running a script again where a variable it watches comes, goes or changes, or a file or directory it watches changes, and not where nothing did. What the scripts decide (the lines they say, what they build in, what they refuse) is held before every merge without a build. `paths` holds the scripts and the code they include, these tests, the configuration of cargo the scripts' lines rely on, and the toolchain, whose cargo may do otherwise."
+paths = [
+  "crates/page/build.rs",
+  "crates/page/build_support/",
+  "crates/page/tests/all/shared_target.rs",
+  "crates/wf-agents/build.rs",
+  "crates/wf-agents/build_support/",
+  "crates/wf-agents/tests/all/build_script.rs",
+  ".cargo/",
+  "rust-toolchain.toml",
+]
+rust = [
+  "package(page) & test(/^shared_target::/)",
+  "package(wf-agents) & test(/^build_script::the_commit_a_build_is_given_is_the_commit_the_program_says/)",
+]
+
+[group.work-build]
+why = "Three tests that take a work's directory with the real `.github/work-build.sh`, call after call, with the real git, flock and rsync on a machine of the test's own: a copy of main's build to a new work's, with the files it links and the files it copies; the commit a lint job is measured against; and a directory made again once its work has caught up with main. They catch the script's calls not coming to what its comments say when taken one after the other, which the tests run before every merge do not: each of those takes one or two calls, and here every state is the result of the calls before it. A call takes 20 to 36 ms and a copy more, since rsync waits two polls of 20 ms at the end of every start however little it copies, so the three take 0.33 to 0.46 s each; splitting one repeats the calls that make its state and costs every merge more. `paths` holds the script, the file of the tests (the tools are the runner's, whose change the night after finds)."
+paths = [
+  ".github/work-build.sh",
+  "crates/carry/tests/all/workflows.rs",
+]
+rust = [
+  "binary_id(=carry::all) & test(=workflows::work_build::a_shared_file_written_into_after_mains_build_stops_the_next_copy_and_mains_build)",
+  "binary_id(=carry::all) & test(=workflows::work_build::a_lint_job_is_given_the_commit_of_mains_its_change_is_measured_against)",
+  "binary_id(=carry::all) & test(=workflows::work_build::a_work_caught_up_with_main_is_made_again_from_mains_build)",
+]
+
+[group.backup-stops]
+why = "The backup's test that stops a step of the copies at each write it makes (clearing the leavings, making the copy whole by a rename, recording it, recording its upload), with the place off the machine failing at none of its calls and at each of the first three, and checks after each stop that the steps after it come to one whole copy, uploaded once, with no leaving and no stop recorded as a failure. It catches a write that leaves a copy not whole or a record missing, the window between the rename and the record above all. The tests run before every merge stop the step at chosen writes; none reaches each write with each call failing. It makes 20 passes of a new store, a stopped step, three steps and a check of the copy, 0.29 s run alone, of which the new stores are 45 ms; a smaller history would lose a kind of write. `paths` holds the crates its program is built from, the schema its stores are made with, and the workspace's manifest and lock."
+paths = [
+  "Cargo.lock",
+  "Cargo.toml",
+  "crates/backup/",
+  "crates/decide/",
+  "crates/reading/",
+  "crates/store/",
+  "crates/test_support/",
+  "crates/third-party/",
+  "crates/work/",
+  "db/",
+]
+rust = ["package(backup) and test(=tests::a_step_stopped_at_each_write_and_a_call_failing_anywhere_come_to_one_whole_copy_uploaded_once)"]
+
+[group.driver-stops]
+why = "The driver's test that stops one history of seven items at every call of the store that each of its steps makes, once with the call failing and once with the process stopping after it, and checks that each of the 118 stops ends as the history with no stop. It catches a call of the store that leaves the records half kept, at any step of the kinds a work takes: adding, letting on, cancelling, a question, a tool's call and its withdrawal, a write while a round is under way. The tests run before every merge stop the driver at chosen calls, and at every call only of the steps of two works that take the turn. Each stop opens the driver anew on the whole store and checks everything the store holds, so the test takes about 3.4 seconds on one core, the only test of the workspace over a second: the stops are its cases, and a smaller history would lose kinds of steps. `paths` holds the crates its program is built from, the schema and the words of the flows it reads, and the workspace's manifest and lock."
+paths = [
+  "Cargo.lock",
+  "Cargo.toml",
+  "crates/decide/",
+  "crates/driver/",
+  "crates/engine/",
+  "crates/flow/",
+  "crates/reading/",
+  "crates/store/",
+  "crates/test_support/",
+  "crates/third-party/",
+  "crates/work/",
+  "db/",
+  "flow/agents/",
+]
+rust = ["package(driver) and test(=driver::stops::a_history_stopped_at_any_call_of_the_store_ends_as_it_does_with_no_stop)"]
+
+[group.sources]
+why = "The four guards that read every source of the workspace and of the page to hold a rule of the sources: no default taken for a failed or missing value without its reason, no name of a flow's cell, line, group or block in a source, no number of a work or an item written into a sentence by a place holder, and git started from one place. Each reads and parses some 200 to 280 files, 0.45 to 0.8 s of one core, and nothing smaller holds a rule of every source. `paths` holds what they read: the crates, the page's sources, the flows and the two manifests the rules take their lists from; a merge that changes none of them cannot break a rule."
+paths = [
+  "Cargo.toml",
+  "client/src/",
+  "crates/",
+  "flow/",
+  "wf-agents.toml",
+]
+rust = [
+  "binary_id(=wf-agents::bin/wf-agents) & test(=silent::no_source_takes_a_failed_or_missing_value_for_a_default_without_saying_why)",
+  "binary_id(=wf-agents::bin/wf-agents) & test(=names::no_source_names_a_cell_line_group_or_block_of_a_flow)",
+  "binary_id(=wf-agents::bin/wf-agents) & test(=names::no_source_writes_the_number_of_a_work_or_an_item_into_a_sentence_by_a_place_that_names_nothing)",
+  "binary_id(=wf-agents::bin/wf-agents) & test(=git_sites::git_is_started_from_one_place_which_gives_every_command_its_settings)",
+]
+
+[group.carriers]
+why = "The tests that take works through the loop with the real carriers, real git and the tests' stand-in for the agents' program. Each starts some sixty programs, fifty of them git, and a round of the carriers looks at its processes with `ps` twice, so a case takes 0.1 to 0.3 s of one core and the whole module about 14 s; no faster test holds the carriers, git and the loop together. `paths` holds the crates the carriers and the loop are made of, the flows, the store's tables, the declaration and what decides how they are built."
+paths = [
+  ".cargo/",
+  "Cargo.lock",
+  "Cargo.toml",
+  "crates/backup/",
+  "crates/carry/",
+  "crates/claude/",
+  "crates/context/",
+  "crates/decide/",
+  "crates/driver/",
+  "crates/engine/",
+  "crates/flow/",
+  "crates/program/",
+  "crates/reading/",
+  "crates/service/",
+  "crates/store/",
+  "crates/test_support/",
+  "crates/third-party/",
+  "crates/work/",
+  "db/",
+  "flow/",
+  "rust-toolchain.toml",
+  "wf-agents.toml",
+]
+rust = ["binary_id(=carry::all) & test(/^real::/)"]

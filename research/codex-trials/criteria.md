@@ -69,7 +69,7 @@ Method: on the session t8 made (a real-size round), one call each: `resume`; `re
 and a `resume` after a gap. A gap is whatever time has passed since the session's last call, read from the session
 file; no trial waits.
 - `t3.reads`: for each call YES if `cached_input_tokens` of its first model call is at least half of the
-  `input_tokens` of the session's previous last call (the line of decision a-miss-is-told-from-the-records). The
+  `input_tokens` of the session's previous last call (the line the engine tells a miss by). The
   fraction is reported with the gap in minutes.
 - `t3.effort_change`: YES if the call with another effort reads at least half, with `cache_write_input_tokens` given.
 - `t3.fork_shares`: YES if a second fork of the same parent reads at least half of its own input.

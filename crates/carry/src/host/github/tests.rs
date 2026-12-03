@@ -6,16 +6,27 @@
 //! - `again`: a check or a call of `run_tests` given again after the engine started again, which finds the runs it
 //!   asked for.
 //! - `red`: a check whose full workflows failed tests alone, which are run again on the commit and on main's head.
+//! - `failures`: what a failed test says and the kind of its failure, as the results of a run write them.
+//! - `found`: a call's run found however many runs were made after it, by its number or in the runs made since the
+//!   call began, and said not to be found where GitHub's list cannot show it.
 //! - `looks`: what the waits for runs of a workflow cost GitHub's limit on requests.
+//! - `nightly`: the nightly workflows of the project, whose latest runs on main the engine reads.
 //! - `queued`: a run that waits for a runner, which waits on while one is online and is cancelled where none is.
+//! - `pushed`: a push GitHub refuses, which only holds what asked where GitHub fails on its own.
 
 mod again;
 mod continued;
 mod ended;
 mod ends;
+mod failures;
+mod found;
 mod looks;
+mod nightly;
+mod nightly_edges;
+mod pushed;
 mod queued;
 mod red;
+mod starts;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -30,7 +41,7 @@ use super::app::stand_in;
 use super::fake::{Asked, Fake};
 use super::*;
 use crate::git::Place;
-use crate::git::tests::{Repo, commit, run};
+use crate::git::tests::{Repo, commit, no_maintenance, run};
 use crate::held::Held;
 
 mod agents;
@@ -76,7 +87,7 @@ fn ci() -> flow::agents::Ci {
             budget: None,
             checks: vec!["lint".to_string()],
             results: "test-results".to_string(),
-            too_long: "2s".to_string(),
+            too_long: "1m".to_string(),
         },
         full: CiFull {
             workflows: vec!["ci.yml".to_string()],
@@ -85,9 +96,12 @@ fn ci() -> flow::agents::Ci {
             commit_input: "commit".to_string(),
             call_input: "call".to_string(),
             test_stop_input: "test_stop".to_string(),
+            work_input: String::new(),
             results: "test-results".to_string(),
         },
         measure: std::collections::BTreeMap::new(),
+        nightly: None,
+        test_too_long: None,
     }
 }
 
@@ -102,26 +116,26 @@ fn merging() -> flow::agents::Merging {
 
 /// What the engine writes on a pull request, as the files of this repository's flows say it.
 fn words() -> flow::agents::PullRequest {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
-    flow::agents::read(&root)
-        .expect("what is written beside the flows is read")
-        .pull_request
+    crate::acts::beside().pull_request
 }
 
-/// How the tests' host judges the CI: the checks `lint` and `test`, and short waits.
+/// How the tests' host judges the CI: the checks `lint` and `test`, and a look at the runs every millisecond, as the
+/// host may run git between its looks and the clock cannot be stopped for it. The time a run may take and the window a
+/// run may wait to be taken are long, a minute each: a test that goes through one of them sets its own short, and every
+/// other test is not cut by a machine that is slow for a moment.
 fn config(bare: &std::path::Path) -> Config {
     Config {
         url: bare.display().to_string(),
         remote: "origin".to_string(),
-        start: Duration::from_millis(300),
+        start: Duration::from_secs(60),
         merge_method: "squash".to_string(),
         delete_branch: false,
         ci: Some(ci()),
         runners: vec!["github".to_string()],
         tool: Some(tool()),
         check: Some(crate::acts::words().check),
-        fast_poll: Duration::from_millis(10),
-        slow_poll: Duration::from_millis(10),
+        fast_poll: Duration::from_millis(1),
+        slow_poll: Duration::from_millis(1),
         credential: None,
         withheld: Vec::new(),
         words: words(),
@@ -136,11 +150,18 @@ fn machines() -> Arc<Machines> {
 }
 
 impl Hub {
+    /// A hub whose repository and bare repository on GitHub are copies of the ones made once for their content
+    /// ([`Repo::made_once`]): the bare repository holds the repository's main branch, and runs no maintenance of
+    /// git's own after a push.
     fn new() -> Hub {
-        let repo = Repo::new("false");
+        let repo = Repo::made_once("false", "hub", include_str!("tests.rs"), |made| {
+            let data = made.join("data");
+            run(&data, &["init", "-q", "--bare", "-b", "main", "github.git"]);
+            no_maintenance(&data.join("github.git"));
+            let bare = data.join("github.git").display().to_string();
+            run(&made.join("repo"), &["push", "-q", &bare, "main"]);
+        });
         let bare = repo.data.join("github.git");
-        run(&repo.data, &["init", "-q", "--bare", "-b", "main", "github.git"]);
-        run(&repo.project.repo, &["push", "-q", &bare.display().to_string(), "main"]);
         let mut config = config(&bare);
         config.withheld = withheld(&repo.data, &repo.project.repo, None, &config.words.withheld);
         let host = Arc::new(GitHub::new(Fake::new(bare.clone()), repo.project.clone(), config));
@@ -446,6 +467,8 @@ async fn the_full_workflows_are_run_once_on_the_commit_checked_by_mains_file() {
     };
     assert_eq!((workflow.as_str(), branch.as_str()), ("ci.yml", "main"));
     assert_eq!(inputs[0], ("commit".to_string(), head));
+    let given: Vec<&str> = inputs.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(given, ["commit", "call"], "only the inputs the declaration names");
 }
 
 #[tokio::test]
@@ -688,14 +711,7 @@ async fn a_skipped_job_fails_nothing_and_every_job_of_a_passing_check_is_given_w
 async fn a_run_of_only_the_design_tree_passes_with_the_jobs_of_the_code_told_as_not_run() {
     let hub = Hub::new();
     let head = hub.committed().await;
-    let skipped = [
-        "page",
-        "page tests",
-        "lint",
-        "test 1 of 3",
-        "test 2 of 3",
-        "test 3 of 3",
-    ];
+    let skipped = ["page", "page tests", "lint", "test"];
     let jobs: Vec<Check> = [passed("scope"), passed("tree")]
         .into_iter()
         .chain(skipped.iter().map(|name| check(name, Outcome::Skipped)))
@@ -741,6 +757,65 @@ async fn a_run_that_uploads_no_junit_holds_the_work_and_a_job_that_ended_without
     );
 }
 
+/// Waits until `held` is true, for as long as it takes up to a minute, and fails saying what it waited for. A test that
+/// has the fake GitHub change after the engine has done something waits on that with this, never for a time: the
+/// machine that runs the tests runs other work too, and the engine and the test are both late together or not at all.
+async fn until(what: &str, held: impl FnMut() -> bool) {
+    until_within(what, Duration::from_secs(60), held).await;
+}
+
+/// [`until`] with the bound given, looking every millisecond.
+async fn until_within(what: &str, bound: Duration, mut held: impl FnMut() -> bool) {
+    let began = tokio::time::Instant::now();
+    while !held() {
+        assert!(began.elapsed() < bound, "{bound:?} passed and still not: {what}");
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+}
+
+// A wait for what never happens fails once its bound has passed, saying what it waited for: it does not hang, and it
+// does not return as though what it waited for had happened. The bound passes on the stopped clock.
+#[tokio::test(start_paused = true)]
+#[should_panic(expected = "still not: a thing that never happens")]
+async fn a_wait_for_what_never_happens_fails_saying_what_it_waited_for() {
+    until_within("a thing that never happens", Duration::from_millis(50), || false).await;
+}
+
+/// Stops the runtime's clock once GitHub has been asked for this many runs in all. From then on the clock moves on only
+/// when nothing else is to be done, straight to the next time anything waits for: the time a run may take, a window and
+/// the host's looks pass at once, and the same in each run of the test, however busy the machine. What the host does
+/// once it has asked talks only to the fake of GitHub, in memory, so no program runs that the clock could cut short;
+/// the test starts the clock again (`tokio::time::resume`) once the host has given what it was asked, before the host
+/// runs git again.
+async fn stopped_once_asked(hub: &Hub, runs: usize) {
+    again::asked_for(hub, runs).await;
+    tokio::time::pause();
+}
+
+// A wait for what happens ends once it has, asking after it only as often as it takes.
+#[tokio::test]
+async fn a_wait_for_what_happens_ends_once_it_has() {
+    let asked = std::cell::Cell::new(0);
+    until("the third question", || {
+        asked.set(asked.get() + 1);
+        asked.get() == 3
+    })
+    .await;
+    assert_eq!(asked.get(), 3);
+}
+
+/// Lets `time` pass, then waits until the engine has looked at the runs once more: what it decides about a window or a
+/// time it may take it has decided with the time passed. The time is the runtime's: real, which a slow machine only
+/// lengthens, or, once the clock is stopped ([`stopped_once_asked`]), the clock moved on as nothing else is to be done.
+async fn passed_and_looked_again(hub: &Hub, time: Duration) {
+    tokio::time::sleep(time).await;
+    let seen = hub.github().looked().len();
+    until("a look at the runs after the time passed", || {
+        hub.github().looked().len() > seen
+    })
+    .await;
+}
+
 /// The runs GitHub was asked to cancel, in order.
 fn cancelled(hub: &Hub) -> Vec<u64> {
     (hub.github().asked().into_iter())
@@ -753,13 +828,15 @@ fn cancelled(hub: &Hub) -> Vec<u64> {
 
 // A full run no runner took is the engine's own to cancel, and is held, not failed: what stops it is no work's,
 // and asked for again after a wait it may start. A project that declares no workflows has no check, which only its
-// owner mends.
+// owner mends. The window passes on the stopped clock.
 #[tokio::test]
 async fn a_full_run_no_runner_took_is_cancelled_and_held_and_a_project_with_no_workflows_has_no_check() {
     let hub = queued::on_14900k(Hub::new());
     let head = hub.committed().await;
     hub.github().queue_runs();
-    let failed = hub.failing(&head).await.expect_err("the round fails");
+    let (failed, ()) = tokio::join!(hub.failing(&head), stopped_once_asked(&hub, 1));
+    tokio::time::resume();
+    let failed = failed.expect_err("the round fails");
     assert!(
         failed.why.starts_with(&format!(
             "the run of ci.yml asked for on {head} never started: no runner took it after"
@@ -793,7 +870,7 @@ async fn a_full_run_no_runner_took_is_cancelled_and_held_and_a_project_with_no_w
 
 // A full run not complete in the time the project gives it is cancelled, and is what it is once it has ended: the check
 // fails, its jobs said as they ended (the job GitHub cancelled says so, not "not complete", which was only what it was
-// when the cancel was asked), and no round of the check is failed for it.
+// when the cancel was asked), and no round of the check is failed for it. The time passes on the stopped clock.
 #[tokio::test]
 async fn a_full_run_past_its_time_is_cancelled_and_fails_the_check_with_its_jobs_as_they_ended() {
     let hub = Hub::new().with(|config| config.ci.as_mut().expect("a declaration").full.too_long = "1s".to_string());
@@ -802,7 +879,9 @@ async fn a_full_run_past_its_time_is_cancelled_and_fails_the_check_with_its_jobs
     let jobs = vec![passed("lint"), check("test", Outcome::Pending)];
     hub.github()
         .fast(&head, jobs, Some(("test-results", fast::junit_green())));
-    let verdict = hub.failing(&head).await.expect("judged").expect("nothing stopped it");
+    let (verdict, ()) = tokio::join!(hub.failing(&head), stopped_once_asked(&hub, 1));
+    tokio::time::resume();
+    let verdict = verdict.expect("judged").expect("nothing stopped it");
     let failed = verdict.failed.expect("it fails");
     assert!(
         failed.contains("the run did not complete within 1 second, the time it may take, and the engine cancelled it"),
@@ -891,7 +970,7 @@ async fn a_stopped_wait_gives_nothing() {
     let mut stop = held.hold(1, ()).expect("held");
     let place = hub.place();
     let stopping = async {
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        until("a look at the runs", || !hub.github().looked().is_empty()).await;
         held.stop(1, ());
     };
     let (branch, main, repository) = (branch(&place), hub.main_on_github(), Mutex::new(()));
@@ -937,7 +1016,7 @@ async fn the_merge_merges_the_pull_request_only_at_the_commit_the_check_passed_a
     assert_eq!(hub.merge(&later).await, Ok(merged));
     assert_eq!(
         run(&hub.github().bare, &["log", "-1", "--format=%B", "main"]),
-        "Greet the user (#1)\n\n* Write farewell.txt\n\n* Write later.txt\n\nItem: 36\nWork: W1",
+        "Greet the user (#1)\n\nGreets the user by name.\n\nItem: 36\nWork: W1",
         "the squash names the item and the work"
     );
     assert_eq!(
@@ -947,7 +1026,7 @@ async fn the_merge_merges_the_pull_request_only_at_the_commit_the_check_passed_a
             head: later,
             method: "squash".to_string(),
             title: "Greet the user (#1)".to_string(),
-            message: "* Write farewell.txt\n\n* Write later.txt\n\nItem: 36\nWork: W1".to_string(),
+            message: "Greets the user by name.\n\nItem: 36\nWork: W1".to_string(),
         }]
     );
     assert!(
@@ -957,36 +1036,45 @@ async fn the_merge_merges_the_pull_request_only_at_the_commit_the_check_passed_a
 }
 
 // The settings of the repository choose what GitHub writes under a squash's title where it is given none, and it would
-// leave the lines out: the engine writes the message, from the work's own commits, made fit to publish as the pull
-// request's body is, with the co-authors once at its end where GitHub reads them.
+// leave the lines out: the engine writes the message, from what the work wrote of itself, made fit to publish as the
+// pull request's body is, with the co-authors its commits name once at its end where GitHub reads them. A commit that
+// says it is temporary (a scratch, a work in progress, a revert) is not read for anything but its co-author.
 #[tokio::test]
-async fn the_squash_message_is_the_commits_bodies_made_neutral_with_the_co_authors_and_the_lines_at_its_end() {
+async fn the_squash_message_is_what_the_work_wrote_with_the_co_authors_its_commits_name_and_the_lines_and_no_commits_words()
+ {
     let hub = Hub::new();
     let first = hub.committed().await;
     let dir = hub.place().dir;
-    run(
-        &dir,
-        &[
-            "commit",
-            "-q",
-            "--allow-empty",
-            "-m",
-            "Say why",
-            "-m",
-            "Fixes #12 for @bob.\n\nCo-Authored-By: Ada <ada@example.org>\n\nItem: 36\nWork: W1",
-        ],
+    let say = |subject: &str, body: &str| {
+        run(&dir, &["commit", "-q", "--allow-empty", "-m", subject, "-m", body]);
+    };
+    say(
+        "Scratch: time the search (to be taken out, not merged)",
+        "Co-Authored-By: Ada <ada@example.org>\n\nItem: 36\nWork: W1",
     );
+    say(
+        "Revert \"Scratch: time the search (to be taken out, not merged)\"",
+        "Item: 36\nWork: W1",
+    );
+    say("Work in progress", "Co-authored-by: Ada <ada@example.org>");
+    say("Say why", "Fixes the search.\n\nItem: 36\nWork: W1");
     let checked = run(&dir, &["rev-parse", "HEAD"]);
     assert_ne!(checked, first);
     hub.green(&checked);
     hub.verdict(&checked).await.unwrap().unwrap();
-    hub.merge(&checked).await.expect("it merges");
+    let place = hub.place();
+    let wrote = "Fixes #12 for @bob.\n\nItem: 99\nWork: W99\nCo-authored-by: Eve <eve@example.org>";
+    let branch = Branch {
+        about: wrote,
+        ..branch(&place)
+    };
+    hub.host.merge(&branch, Some(&checked)).await.expect("it merges");
     let said = run(&hub.github().bare, &["log", "-1", "--format=%B", "main"]);
     let unseen = '\u{200B}';
     assert_eq!(
         said,
         format!(
-            "Greet the user (#1)\n\n* Write farewell.txt\n\n* Say why\n\nF{unseen}ixes #{unseen}12 for @{unseen}bob.\n\n\
+            "Greet the user (#1)\n\nF{unseen}ixes #{unseen}12 for @{unseen}bob.\n\n\
              Co-authored-by: Ada <ada@example.org>\nItem: 36\nWork: W1"
         )
     );
@@ -1233,20 +1321,21 @@ fn a_length_of_time_is_said_in_minutes_or_seconds() {
     assert_eq!(span(Duration::from_millis(300)), "0 seconds");
 }
 
-// GitHub as the settings say is reached as the engine's GitHub App they name, and is not made where they name none or
-// its key cannot be read: there is no other way to reach it. A key made for the test; a second or so.
+// GitHub as the settings say is reached as the engine's GitHub App it is given, and is not made where the settings name
+// none: there is no other way to reach it. The App is the one given, which every project's host shares, and no App of
+// its own. A key made for the test; a second or so.
 #[test]
 fn github_as_the_settings_say_needs_the_engines_app() {
     let repo = Repo::new("true");
     let text = "repository = \"owner/name\"\n";
     let github: settings::GitHub = toml::from_str(text).unwrap();
     let clock: Arc<dyn service::Clock> = stand_in::Set::at(NOON);
-    let made = |app: Option<&settings::GitHubApp>, ci: Option<flow::agents::Ci>| {
+    let made = |app: Option<Arc<App>>, ci: Option<flow::agents::Ci>| {
         GitHub::from_settings(
             (&github, app),
             &repo.project,
             &repo.data,
-            (INSTALLATION, machines(), clock.clone()),
+            (INSTALLATION, machines()),
             |_| None,
             (ci, &merging()),
             (None, None, words()),
@@ -1258,11 +1347,9 @@ fn github_as_the_settings_say_needs_the_engines_app() {
         "{refused}"
     );
     let keys = tempfile::tempdir().unwrap();
-    let missing = stand_in::settings(&keys.path().join("missing.pem"));
-    let refused = made(Some(&missing), None).err().expect("refused");
-    assert!(refused.starts_with("github_app.private_key: "), "{refused}");
     let (key, _) = stand_in::key(keys.path());
-    let host = made(Some(&stand_in::settings(&key)), Some(ci()));
+    let app = Arc::new(App::new(&stand_in::settings(&key), clock.clone()).expect("the App is made"));
+    let host = made(Some(app.clone()), Some(ci()));
     let host = host.expect("made");
     let config = &host.config;
     assert_eq!(config.url, "https://github.com/owner/name.git");
@@ -1283,7 +1370,7 @@ fn github_as_the_settings_say_needs_the_engines_app() {
         "the project's workflows are the project's declaration"
     );
     assert!(
-        matches!(&config.credential, Some(Credential::App(_))),
+        matches!(&config.credential, Some(Credential::App(given)) if Arc::ptr_eq(given, &app)),
         "{:?}",
         config.credential
     );
@@ -1292,4 +1379,46 @@ fn github_as_the_settings_say_needs_the_engines_app() {
         repo.data.join("gh").is_dir(),
         "gh keeps its configuration in the data directory"
     );
+}
+
+// What a fetch run with `--porcelain --verbose` wrote is read from the line it printed for the reference: a new, an
+// updated, a forced, a tag's or an unchanged reference gives its new commit, and one it rejected or pruned, or none
+// printed for it, is an error that says what it printed, and no head is read in its place.
+#[test]
+fn the_head_a_fetch_wrote_is_read_from_its_porcelain_line() {
+    let (old, new) = ("a".repeat(40), "b".repeat(40));
+    let at = "refs/remotes/origin/main";
+    for flag in ["*", " ", "+", "t", "="] {
+        let out = format!("{flag} {old} {new} {at}");
+        assert_eq!(fetched_into(&out, at), Ok(new.clone()), "{flag:?}");
+    }
+    let other = format!("* {old} {new} refs/remotes/origin/other");
+    for out in [
+        format!("! {old} {new} {at}"),
+        format!("- {old} {new} {at}"),
+        other,
+        String::new(),
+    ] {
+        let refused = fetched_into(&out, at).expect_err(&out);
+        assert!(
+            refused.contains("printed no line") && refused.contains(&format!("{out:?}")),
+            "{refused}"
+        );
+    }
+}
+
+// A git older than 2.41 does not know `--porcelain`: it exits with 129 and says the option is unknown, and the failure
+// says which git is needed. Any other failure is said as git said it.
+#[test]
+fn a_fetch_that_fails_says_which_git_is_needed_only_where_git_did_not_know_the_option() {
+    let said = |code: i32, err: &str| git::Said {
+        ok: false,
+        code: Some(code),
+        out: String::new(),
+        err: err.to_string(),
+    };
+    let old = fetch_failed(said(129, "error: unknown option `porcelain'"));
+    assert!(old.contains("needs git 2.41 or newer"), "{old}");
+    let other = "fatal: could not read from remote repository; the porcelain is fine";
+    assert_eq!(fetch_failed(said(128, other)), other);
 }

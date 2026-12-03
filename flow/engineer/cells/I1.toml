@@ -7,10 +7,9 @@ effort = "xhigh"
 takes_main = true
 task = '''
 Implement `plan_agent`, changing only what this work needs. Read the design tree as its rules say, beyond
-`tree_entries`, for what the change touches. For each question put to the owner, follow the option the
-owner took, or else the one it recommends. For each answered question marked `tree`, write the option taken into the
-design tree, as its rules say. If main's tree has changed since, an entry may follow its wording and place, but not
-change its meaning.
+`tree_entries`, for what the change touches. For each question put to the owner, follow the option the owner took, or
+else the one it recommends. Write into the design tree each choice that a question of the work asks about and that its
+rules record. If main's tree has changed since, an entry may follow its wording and place, but not change its meaning.
 
 Where a test can show what the change is for, start from one that is red on the code before the change: use the
 research's test where it left one. Run each test you add or extend both on the change and on the code before it. A test
@@ -18,9 +17,9 @@ that you remove, skip or weaken needs a technical reason. Where the cost per ope
 what could get slower as well as what the change is for.
 
 If the plan does not hold (its direction is wrong, a condition of `acceptance` is wrong, or it needs a decision of the
-tree changed, or a choice the owner has not made, such as accepting a slowdown), do not work around it. Say where and
-why in `plan_doubts`. The answer comes there too: judge it, and write `plan_doubts` again only where a doubt still
-stands.
+tree changed that `plan_owner` does not tell of, or a choice between approaches that the plan does not make, such as
+accepting a slowdown), do not work around it. Say where and why in `plan_doubts`. The answer comes there too: judge it,
+and write `plan_doubts` again only where a doubt still stands.
 
 Commit everything in the worktree, and hand in `code`, `decisions` and `evidence` once what you ran through
 `run_tests` for the change passes on your last commit. Hand in `title` with your first `code`, and again when what the
@@ -29,8 +28,6 @@ change does changes, and `decisions` only where there is one.
 If main does not merge into the branch, merge it in yourself and run the check again. Fix a point its judge insists
 on, or have the owner rule on it. If what the item asks needs no change, ask the owner.
 '''
-# Run only on a plan its reviews passed (decision the-implementation-waits-for-the-plans-verdicts).
-requires = { plan_ok = "yes", tree_ok = "yes" }
 watches = [
   "plan",
   "plan_doubts",
@@ -39,6 +36,7 @@ watches = [
   "design_review",
   "testing",
   "check",
+  "mergeable_found",
   "i1_questions",
   "i1_words",
 ]
@@ -67,6 +65,7 @@ test_review = """Answer each point in `test_review` there: fixed, with its commi
 design_review = """Answer each point in `design_review` there: fixed, with its commit, or why not. Settle a dispute over a fact with a run."""
 testing = """Answer each point in `testing` there: fixed, with its commit, or why not. Settle a dispute over a fact with a run."""
 check = """Fix what `check` found and commit. If you judge it is not this change's to fix, ask the owner."""
+mergeable_found = """Fix what `mergeable_found` found and commit."""
 
 # `all` for a dialogue, `last_and_latest` where the cell works from what changed, `latest` for the rest. The cell's own
 # questions and words are of the kind every agent cell takes them in.
@@ -86,3 +85,4 @@ test_review = "all"
 design_review = "all"
 testing = "all"
 check = "latest"
+mergeable_found = "latest"

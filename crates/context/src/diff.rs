@@ -68,6 +68,7 @@ pub fn apply(a: &str, change: &str) -> Option<String> {
         let ranges = header.strip_prefix("@@ -")?.strip_suffix(" @@")?;
         let (old_range, _) = ranges.split_once(" +")?;
         let (start, len) = old_range.split_once(',')?;
+        // default: numbers that do not read give no change, as the doc says, and the caller takes none as no rebuild.
         let (start, len): (usize, usize) = (start.parse().ok()?, len.parse().ok()?);
         let begins = if len == 0 { start } else { start.checked_sub(1)? };
         if begins < at || begins > old.len() {
@@ -76,6 +77,7 @@ pub fn apply(a: &str, change: &str) -> Option<String> {
         out.extend(&old[at..begins]);
         at = begins;
         while let Some(line) = lines.next_if(|l| !l.starts_with("@@ -")) {
+            // default: a line of one character has no text after its mark, so the text begins at its end.
             let (mark, text) = line.split_at(line.char_indices().nth(1).map_or(line.len(), |(i, _)| i));
             match mark {
                 " " if old.get(at) == Some(&text) => {

@@ -9,44 +9,46 @@
 //! not hold the turn wants it. The driver alone sees every work, so it alone says whose turn it is in a project: the
 //! work that holds it; or, where none does, the one that has wanted it longest, the lower number first where two began
 //! to want it at one time. A work that its own pause holds is passed over, and keeps the place it has wanted the turn
-//! from.
+//! from, a pause of its own not breaking the stretch it has wanted it.
 //!
 //! Nothing here is kept beside the records: how a work stands is worked out again each time the work grows, and each
-//! stretch it held the turn, from the moments at which something happened to it, so that a driver opened on the store
-//! gives the same turn as the driver that ran. The stretches are what the bars of the project's other works that waited
-//! for the turn are drawn by ([`crate::time`]), kept as the work ends.
+//! stretch it held or wanted the turn, from the moments at which something happened to it, so that a driver opened on
+//! the store gives the same turn as the driver that ran. The one reading of whose turn it is and since when a work has
+//! wanted it ([`standing_of`]) is what the walk, what holds a run back, the page and the bars of the project's works
+//! take ([`crate::time`]), kept as the work ends.
 
 use std::collections::BTreeSet;
 
-use decide::{Flow, RunId, comes_to_turn, keeps_turn};
+use decide::{Flow, RunId, TurnWait, comes_to_turn, keeps_turn};
 use store::WorkNumber;
-use work::{Time, TurnSpan, Work};
+use work::{Stand, Time, TurnSpan, Work};
 
-/// How a work stands as to the turn of its project.
+/// How a work stands as to the turn of its project, from the stretches of its records.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Turned {
-    /// Whether the work holds the turn now: the last of `spans` is open.
-    pub holds: bool,
-    /// Since when the work has wanted the turn without a break, where it wants it now and its own pause does not hold
-    /// it: the time of the moment after which it came to a cell that takes the turn ([`decide::comes_to_turn`]) and did
-    /// not hold the turn, and did so after each later one.
-    pub wants: Option<Time>,
-    /// When the work's latest round of a cell that takes the turn began: of two works that hold the turn, which only
-    /// records made before the turn was worked out can give, the one that began first has it.
-    pub began: Option<Time>,
-    /// Each stretch the work held the turn, in order, the one it holds now open: from the time of the moment after
-    /// which it held the turn to the time of the moment after which it did not.
+    /// Whether the work is going on: one that is not, or that no flow decides, holds and wants nothing now.
+    going: bool,
+    /// Each stretch the work held the turn or wanted it, in order, the one it stands in now open: from the time of the
+    /// moment after which it stood so to the time of the moment after which it did not. A stretch of wanting is not
+    /// broken by the work's own pause, which it marks ([`Stand::Wants`]): the place a work has in the queue is kept
+    /// whether or not the pause lets another work have the turn before it.
     pub spans: Vec<TurnSpan>,
-    /// Since when the work has wanted the turn without a break as of the last moment worked out, whether or not its own
-    /// pause holds it now.
-    wanted: Option<Time>,
-    /// How many of the work's moments `spans` and `wanted` are worked out for.
+    /// How many of the work's moments `spans` are worked out for.
     seen: usize,
+}
+
+/// How a work stood as to the turn at a time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Stood {
+    /// It held the turn, from this time.
+    Holds { from: Time },
+    /// It wanted the turn, since this time, and its own pause held it or not.
+    Wants { since: Time, passed_over: bool },
 }
 
 impl Turned {
     /// Works out again how the work stands, as it grew: each moment added since is decided once, and what is decided of
-    /// the records now. A work that is not going on, or that no flow decides, holds and wants nothing.
+    /// the records now. A work that is not going on, or that no flow decides, holds and wants nothing now.
     pub fn update(&mut self, flow: &Flow, work: &Work, going: bool) {
         let r = &work.records;
         let moments = &work.moments;
@@ -61,56 +63,190 @@ impl Turned {
         for k in self.seen..moments.len() {
             let after = moments.get(k + 1).map(|next| next.from);
             let then = after.map(|after| r.before(after));
+            // default: the last moment has no next, so the records as they are decide it; a work no flow decides holds
+            // and wants nothing (documented).
             let then = then.as_ref().unwrap_or(r);
             // A hold begins with a round of a cell that takes the turn that began in this moment, and goes on from the
             // moment before while the walk keeps it.
             let began = (rounds.iter())
                 .any(|round| (k == 0 || round.at >= moments[k].from) && after.is_none_or(|after| round.at < after));
-            let open = self.spans.last().is_some_and(|span| span.until.is_none());
-            let held = (open || began) && keeps_turn(flow, then);
-            let at = moments[k].at;
-            match (held, open) {
-                (true, false) => self.spans.push(TurnSpan { from: at, until: None }),
-                (false, true) => {
-                    if let Some(last) = self.spans.last_mut() {
-                        last.until = Some(at);
+            let open = self.spans.last().filter(|span| span.until.is_none());
+            let holding = open.is_some_and(|span| span.stand == Stand::Holds);
+            let held = (holding || began) && keeps_turn(flow, then);
+            // Not before the time the work last came to stand otherwise: the clock may be set back between two moments, and
+            // the stretches stay in order and do not touch, which [`stood`] finds one by halving them by.
+            // default: a stretch still open is read as ending where it began, so the next one cannot begin before it.
+            let floor = self.spans.last().map(|span| span.until.unwrap_or(span.from));
+            // default: where the work has no stretch before, nothing bounds the time, and the moment's own time stands.
+            let at = floor.map_or(moments[k].at, |floor| moments[k].at.max(floor));
+            // Since when the work has wanted the turn without a break, where it did at the moment before.
+            let wanted = open.and_then(|span| match span.stand {
+                Stand::Wants { since, .. } => Some(since),
+                Stand::Holds => None,
+            });
+            let stand = if held {
+                Some(Stand::Holds)
+            } else if comes_to_turn(flow, then) {
+                Some(Stand::Wants {
+                    // default: a work that did not want the turn at the moment before comes to want it now.
+                    since: wanted.unwrap_or(at),
+                    passed_over: decide::paused(then),
+                })
+            } else {
+                None
+            };
+            if open.map(|span| span.stand) != stand {
+                // A stretch that began at this very time lasted no time and is taken back, so that no stretch is empty
+                // (the engine pauses the works going on as it opens and lets them on at the same time); the stretch
+                // before it, where it ended now and stood as the work does now, goes on.
+                if self
+                    .spans
+                    .last()
+                    .is_some_and(|span| span.until.is_none() && span.from == at)
+                {
+                    self.spans.pop();
+                } else if let Some(last) = self.spans.last_mut().filter(|span| span.until.is_none()) {
+                    last.until = Some(at);
+                }
+                if let Some(stand) = stand {
+                    match (self.spans.last_mut()).filter(|span| span.until == Some(at) && span.stand == stand) {
+                        Some(before) => before.until = None,
+                        None => self.spans.push(TurnSpan {
+                            from: at,
+                            until: None,
+                            stand,
+                        }),
                     }
                 }
-                _ => {}
             }
-            let wanting = !held && comes_to_turn(flow, then);
-            self.wanted = if wanting { self.wanted.or(Some(at)) } else { None };
         }
         self.seen = moments.len();
-        self.began = rounds
-            .iter()
-            .map(|round| round.at)
-            .max()
-            .and_then(|at| work.time_of(at));
-        self.holds = going && self.spans.last().is_some_and(|span| span.until.is_none());
-        self.wants = (going && !decide::paused(r)).then_some(self.wanted).flatten();
+        self.going = going;
     }
 
     /// Says the work holds and wants nothing, as a work that no flow decides now does.
     pub fn clear(&mut self) {
         *self = Turned::default();
     }
+
+    /// How the work stands now: none where it is not going on, or stands neither holding nor wanting the turn.
+    pub fn now(&self) -> Option<Stood> {
+        self.going.then(|| stood(&self.spans, None)).flatten()
+    }
+}
+
+/// The stretches in order and not overlapping, as [`stood`] needs them, which those made by [`Turned::update`] are: of
+/// those kept as a work ended before they were made so, a stretch that began before the one before it ended is moved to
+/// begin when that ended, and one that ended before it began ends where it began.
+pub(crate) fn in_order(spans: Vec<TurnSpan>) -> Vec<TurnSpan> {
+    let mut floor: Option<Time> = None;
+    spans
+        .into_iter()
+        .map(|mut span| {
+            if let Some(floor) = floor {
+                span.from = span.from.max(floor);
+            }
+            span.until = span.until.map(|until| until.max(span.from));
+            // default: a stretch still open is read as ending where it began, so the next one cannot begin before it.
+            floor = Some(span.until.unwrap_or(span.from));
+            span
+        })
+        .collect()
+}
+
+/// How a work stood as to the turn at a time, from its stretches in order, which do not overlap; at the stretch still
+/// open where no time is given.
+pub(crate) fn stood(spans: &[TurnSpan], at: Option<Time>) -> Option<Stood> {
+    let span = match at {
+        None => spans.last().filter(|span| span.until.is_none()),
+        Some(at) => {
+            let after = spans.partition_point(|span| span.from <= at);
+            after
+                .checked_sub(1)
+                .map(|last| &spans[last])
+                .filter(|span| span.until.is_none_or(|until| at < until))
+        }
+    }?;
+    Some(match span.stand {
+        Stand::Holds => Stood::Holds { from: span.from },
+        Stand::Wants { since, passed_over } => Stood::Wants { since, passed_over },
+    })
 }
 
 /// Whose turn it is to check and merge in a project, from how its works stand: the work that holds it, the one that
-/// began its latest round first where more than one does; else the one that has wanted it longest, the lower number
-/// first where two began to want it at one time. None where no work holds or wants it.
-pub(crate) fn whose<'a>(works: impl IntoIterator<Item = (WorkNumber, &'a Turned)>) -> Option<WorkNumber> {
-    let works: Vec<(WorkNumber, &Turned)> = works.into_iter().collect();
+/// began to hold it first where more than one does, as records kept before one work alone could hold it can say; else
+/// the one that has wanted it longest, the lower number first where two began to want it at one time, a work that its
+/// own pause holds passed over. None where no work holds or wants it.
+pub(crate) fn whose(works: impl IntoIterator<Item = (WorkNumber, Option<Stood>)>) -> Option<WorkNumber> {
+    let works: Vec<(WorkNumber, Stood)> = works
+        .into_iter()
+        .filter_map(|(number, stood)| Some((number, stood?)))
+        .collect();
     let holder = (works.iter())
-        .filter(|(_, turned)| turned.holds)
-        .min_by_key(|(number, turned)| (turned.began, *number));
+        .filter_map(|(number, stood)| match stood {
+            Stood::Holds { from } => Some((*from, *number)),
+            Stood::Wants { .. } => None,
+        })
+        .min();
     let next = || {
         (works.iter())
-            .filter(|(_, turned)| turned.wants.is_some())
-            .min_by_key(|(number, turned)| (turned.wants, *number))
+            .filter_map(|(number, stood)| match stood {
+                Stood::Wants {
+                    since,
+                    passed_over: false,
+                } => Some((*since, *number)),
+                _ => None,
+            })
+            .min()
     };
-    holder.or_else(next).map(|(number, _)| *number)
+    holder.or_else(next).map(|(_, number)| number)
+}
+
+/// What keeps the work from the turn, where `whose` is the work that has it in the work's project: that work and since
+/// when the work has wanted the turn; none where the turn is the work's, or none has it, or the work stands neither
+/// holding nor wanting it, which the walk of the records the work stands on does not bring to a cell that takes it. The
+/// one reading of both that the walk, what holds a work back, the page and the bar of a work all take.
+///
+/// Where the walk is asked of records one thing ahead of how the work stands, a thing taken at `coming`, a work that
+/// stands neither holding nor wanting is one that thing brings to a cell that takes the turn: it wants it from then.
+pub(crate) fn standing_of(
+    whose: Option<WorkNumber>,
+    work: WorkNumber,
+    stood: Option<Stood>,
+    coming: Option<Time>,
+) -> Option<TurnWait> {
+    let holder = whose.filter(|holder| *holder != work)?;
+    let since = match stood {
+        Some(Stood::Wants { since, .. }) => since,
+        // A work that holds the turn where another that began to hold it first holds it too, as records kept before one
+        // work alone could hold it can say, has waited since its hold began.
+        Some(Stood::Holds { from }) => from,
+        None => coming?,
+    };
+    Some(TurnWait {
+        holder: holder.0,
+        since: since.0,
+    })
+}
+
+/// What keeps the work from the turn at a time ([`standing_of`]), from the stretches of each work of its project, its
+/// own among them.
+pub(crate) fn standing_at<'a>(
+    works: impl IntoIterator<Item = (WorkNumber, &'a [TurnSpan])>,
+    at: Time,
+    work: WorkNumber,
+) -> Option<TurnWait> {
+    let mut mine = None;
+    let stands: Vec<(WorkNumber, Option<Stood>)> = (works.into_iter())
+        .map(|(number, spans)| {
+            let stood = stood(spans, Some(at));
+            if number == work {
+                mine = stood;
+            }
+            (number, stood)
+        })
+        .collect();
+    standing_of(whose(stands), work, mine, None)
 }
 
 #[cfg(test)]
@@ -195,7 +331,7 @@ mod tests {
         };
         let item = Item::new(ItemNumber(1), Time(0), first, Vec::new());
         let on = On::installed_flow(&flow);
-        Held::new(head, item, Arc::new(flow), on, Vec::new(), work, None)
+        Held::new(head, item, Arc::new(flow), on, Vec::new(), work, None).expect("the held work is made")
     }
 
     // A work the driver holds at fault, as it does where the deciding code goes round on its records without end, is
@@ -205,22 +341,147 @@ mod tests {
     fn a_work_held_at_fault_holds_the_turn_no_more_and_wants_none() {
         let mut held = holding();
         assert!(
-            held.turned.holds,
+            matches!(held.turned.now(), Some(Stood::Holds { .. })),
             "its round of a cell that takes the turn is under way"
         );
         let waiting = Turned {
-            wants: Some(Time(500)),
-            ..Turned::default()
+            going: true,
+            spans: vec![TurnSpan {
+                from: Time(500),
+                until: None,
+                stand: Stand::Wants {
+                    since: Time(500),
+                    passed_over: false,
+                },
+            }],
+            seen: 0,
         };
-        fn works<'a>(held: &'a Turned, waiting: &'a Turned) -> [(WorkNumber, &'a Turned); 2] {
-            [(WorkNumber(1), held), (WorkNumber(2), waiting)]
+        fn works<'a>(held: &'a Turned, waiting: &'a Turned) -> [(WorkNumber, Option<Stood>); 2] {
+            [(WorkNumber(1), held.now()), (WorkNumber(2), waiting.now())]
         }
         assert_eq!(whose(works(&held.turned, &waiting)), Some(WorkNumber(1)));
         let kept = held.work.clone();
         held.hold_at_fault(kept, None);
         assert_eq!(held.standing, Standing::AtFault);
-        assert!(!held.turned.holds);
-        assert_eq!(held.turned.wants, None);
+        assert_eq!(held.turned.now(), None);
         assert_eq!(whose(works(&held.turned, &waiting)), Some(WorkNumber(2)));
+    }
+
+    /// A stretch of wanting, from this time, which the work's own pause holds where `passed_over` says so.
+    fn wants(from: u64, until: Option<u64>, since: u64, passed_over: bool) -> TurnSpan {
+        TurnSpan {
+            from: Time(from),
+            until: until.map(Time),
+            stand: Stand::Wants {
+                since: Time(since),
+                passed_over,
+            },
+        }
+    }
+
+    // A work its own pause holds is passed over by the turn, and keeps the time it has wanted it: the turn goes to the work
+    // that came to want it after, and, where a note runs the paused work's cell, the work is kept from the turn by that
+    // work since the time before its pause. Fails where the pause breaks its stretch of wanting, or the turn goes to the
+    // paused work.
+    #[test]
+    fn a_work_its_own_pause_holds_is_passed_over_and_keeps_since_when_it_wanted_the_turn() {
+        let paused = [wants(100, Some(300), 100, false), wants(300, None, 100, true)];
+        let later = [wants(200, None, 200, false)];
+        let both = |at| [(WorkNumber(1), stood(&paused, at)), (WorkNumber(2), stood(&later, at))];
+        // Before its pause the first wants it longest; once it is paused the second has the turn.
+        assert_eq!(whose(both(Some(Time(250)))), Some(WorkNumber(1)));
+        assert_eq!(whose(both(Some(Time(350)))), Some(WorkNumber(2)));
+        // The first is kept from it by the second, since 100, whether or not its pause passes it over.
+        let kept_from = |at| {
+            let works = both(at);
+            standing_of(whose(works), WorkNumber(1), works[0].1, None)
+        };
+        let since_100 = Some(TurnWait { holder: 2, since: 100 });
+        assert_eq!(kept_from(Some(Time(350))), since_100);
+        assert_eq!(kept_from(None), since_100);
+        assert_eq!(kept_from(Some(Time(250))), None, "it has the turn itself");
+        // A work that stands neither holding nor wanting is kept by nothing, and the work that has the turn by none.
+        assert_eq!(standing_of(Some(WorkNumber(2)), WorkNumber(1), None, None), None);
+        // Unless the thing the walk is asked ahead for, taken at 400, brings it to the turn: it wants it from then.
+        assert_eq!(
+            standing_of(Some(WorkNumber(2)), WorkNumber(1), None, Some(Time(400))),
+            Some(TurnWait { holder: 2, since: 400 })
+        );
+        assert_eq!(
+            standing_of(Some(WorkNumber(1)), WorkNumber(1), stood(&paused, None), None),
+            None
+        );
+    }
+
+    // The turn goes to the work that holds it, the one that began to hold it first where records kept before one work
+    // alone could hold it have two, and else to the one that has wanted it longest, the lower number first at one time.
+    #[test]
+    fn the_turn_goes_to_the_holder_and_else_to_the_one_that_has_wanted_it_longest() {
+        let holds = |from| Some(Stood::Holds { from: Time(from) });
+        let wanting = |since, passed_over| {
+            Some(Stood::Wants {
+                since: Time(since),
+                passed_over,
+            })
+        };
+        let at = |works: [Option<Stood>; 3]| {
+            whose([
+                (WorkNumber(1), works[0]),
+                (WorkNumber(2), works[1]),
+                (WorkNumber(3), works[2]),
+            ])
+        };
+        assert_eq!(
+            at([wanting(1, false), holds(9), wanting(2, false)]),
+            Some(WorkNumber(2))
+        );
+        assert_eq!(at([holds(9), holds(5), None]), Some(WorkNumber(2)));
+        assert_eq!(
+            at([wanting(3, false), wanting(2, false), wanting(2, false)]),
+            Some(WorkNumber(2))
+        );
+        assert_eq!(at([wanting(1, true), None, wanting(7, false)]), Some(WorkNumber(3)));
+        assert_eq!(at([wanting(1, true), None, None]), None);
+    }
+
+    // Stretches kept as a work ended before they were made in order may go back, as the clock may have been set back
+    // between two moments: they are put in order, each beginning no sooner than the one before ended and ending no sooner
+    // than it began, so that what a time finds in them is one stretch. Fails where they are left as they were kept, and
+    // the halving finds a stretch the time is not in.
+    #[test]
+    fn stretches_that_go_back_in_time_are_put_in_order_so_that_a_time_finds_one_stretch() {
+        let holds = |from: u64, until: Option<u64>| TurnSpan {
+            from: Time(from),
+            until: until.map(Time),
+            stand: Stand::Holds,
+        };
+        let wants = TurnSpan {
+            from: Time(1800),
+            until: None,
+            stand: Stand::Wants {
+                since: Time(1800),
+                passed_over: false,
+            },
+        };
+        let ordered = in_order(vec![holds(1000, Some(3000)), holds(2000, Some(1500)), wants]);
+        let wanting = TurnSpan {
+            from: Time(3000),
+            ..wants
+        };
+        assert_eq!(ordered, [holds(1000, Some(3000)), holds(3000, Some(3000)), wanting]);
+        assert_eq!(
+            stood(&ordered, Some(Time(2000))),
+            Some(Stood::Holds { from: Time(1000) })
+        );
+        assert_eq!(
+            stood(&ordered, Some(Time(3500))),
+            Some(Stood::Wants {
+                since: Time(1800),
+                passed_over: false
+            })
+        );
+        // Stretches in order are left as they are.
+        let kept = [holds(1000, Some(2000)), holds(2000, None)];
+        assert_eq!(in_order(kept.to_vec()), kept);
     }
 }

@@ -3,8 +3,8 @@
 What the owner's page holds and how it treats the owner.
 
 ### principle the-console-is-where-the-owner-works
-The owner does everything day to day in the console, where each question, approval and word to a line shows and is answered on its own item; the command line is never the only way. No part of the owner's page is designed or changed without his yes.
-Why: The owner works from one place and must find everything there, and does not like a command line: editing the configuration and the database by hand failed. The page is judged by the owner's use (principle owner-taste-judges), and a change made without asking undid what he had settled. (Article 8)
+The owner does everything day to day in the console, where each question, approval and word to a line shows and is answered on its own item; the command line is never the only way.
+Why: The owner works from one place and must find everything there, and does not like a command line: editing the configuration and the database by hand failed. The page is judged by the owner's use (principle owner-taste-judges). (Article 8)
 
 ### principle owner-taste-judges
 A design on the owner's page is judged by the owner's taste and use; user research and general design guidelines are no argument against them.
