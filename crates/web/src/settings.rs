@@ -8,8 +8,10 @@
 //! - `POST /api/v1/settings`: the owner's change of a few keys ([`SettingsChange`]), answered with what was changed in
 //!   words ([`Saved`]).
 //! - `GET /api/v1/settings/accounts`: the accounts the agents' program may run under, each with what the service last
-//!   said of its usage, the one in use, and how a token to add is got ([`AccountsPage`]). Reading spends nothing.
-//! - `POST /api/v1/settings/accounts`: the owner adds, takes or removes an account, or lets the engine move to another
+//!   said of its usage, the one in use, and how a token to add is got or a login to add is made ([`AccountsPage`]).
+//!   Reading spends nothing.
+//! - `POST /api/v1/settings/accounts`: the owner adds (with a token, or with a login directory signed in), takes or
+//!   removes an account, or lets the engine move to another
 //!   account at a usage limit or does not ([`AccountAsked`]), through the engine's loop, answered with what came of it
 //!   ([`AccountDone`]).
 //! - `POST /api/v1/settings/accounts/look`: the owner opens the accounts: the engine looks under each whose usage it last
@@ -226,6 +228,12 @@ pub struct AccountsPage {
     pub moves: Vec<AccountMove>,
     /// How the owner gets a token to add, as the agents' program in use says it, each command in it between backticks.
     pub adding: String,
+    /// The command that signs the agents' program in in the login directory of an account, with `{name}` where the
+    /// account's name goes, as the program in use says it; none where it has no accounts of that kind.
+    pub login: Option<String>,
+    /// Whether the agents' program says the usage of an account: the page says so, and not that none is seen, where it
+    /// never does.
+    pub usage_reported: bool,
     /// Why no account can be added now, as where what keeps the tokens is missing; none where one can.
     pub closed: Option<String>,
 }
@@ -251,8 +259,10 @@ pub struct Account {
     pub name: String,
     /// When it was added.
     pub added: u64,
+    /// Whether its credential is a login directory, which the program renews the sign-in of itself, and not a token.
+    pub login: bool,
     /// Until when its token lasts: the life the agents' program gives a token, from when it was added; none where a
-    /// token has no end.
+    /// token has no end, and for an account of a login directory.
     pub lasts: Option<u64>,
     /// The usage limit the engine holds the account's rounds at, as its records say, where it stands: since when, and
     /// the reset it waits for, where one was said.
@@ -263,7 +273,7 @@ pub struct Account {
 
 /// What the agents' service last said of an account's usage, and when: each window it named, or, where it refused the
 /// account's calls naming none, that the account is at its limit; whether a look under it is under way; and why the
-/// latest look under it failed, where it did.
+/// latest look under it failed, where it did, and whether that was the program that could not run under the account.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AccountUsage {
@@ -272,6 +282,9 @@ pub struct AccountUsage {
     pub at_limit: Option<AtLimit>,
     pub looking: bool,
     pub failed: Option<String>,
+    /// Whether the latest look failed because the agents' program could not run under the account: the failure a new
+    /// sign-in of a login mends, and no other (a network that is down or a service that is busy mends itself).
+    pub cannot_run: bool,
 }
 
 /// That the service refused the account's calls and named no window: the account is at its limit, which resets then,
@@ -307,14 +320,18 @@ pub struct AccountLimit {
     pub resets: Option<u64>,
 }
 
-/// What the owner does to an account: adds one under a name with its token, takes one as the one the agents run under,
-/// or removes one; or lets the engine move to another account at a usage limit, or does not.
+/// What the owner does to an account: adds one under a name with its token, or one under a name whose login directory
+/// the owner has signed the program in in, takes one as the one the agents run under, or removes one; or lets the engine
+/// move to another account at a usage limit, or does not.
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum AccountAsked {
     Add {
         name: String,
         token: String,
+    },
+    AddLogin {
+        name: String,
     },
     Take {
         name: String,
@@ -471,6 +488,7 @@ async fn accounts(State(at): State<Accounted>) -> Response {
     };
     let tokens = at.handle.tokens();
     let (life, adding, closed) = (tokens.life_ms(), tokens.adding(), tokens.closed());
+    let (login, usage_reported) = (tokens.login_command(), tokens.usage_reported());
     let accounts = (live.into_iter())
         .map(|live| Account {
             limit: limits.get(&live.name).map(|limit| AccountLimit {
@@ -478,7 +496,10 @@ async fn accounts(State(at): State<Accounted>) -> Response {
                 resets: limit.resets.map(|at| at.0),
             }),
             added: live.added.0,
-            lasts: life.map(|life| live.added.0.saturating_add(life)),
+            login: live.kind == store::AccountKind::Login,
+            lasts: life
+                .filter(|_| live.kind == store::AccountKind::Token)
+                .map(|life| live.added.0.saturating_add(life)),
             usage: usage_of(usage.of(&live.name)),
             name: live.name,
         })
@@ -490,6 +511,8 @@ async fn accounts(State(at): State<Accounted>) -> Response {
         moving_on,
         moves,
         adding,
+        login,
+        usage_reported,
         closed,
     })
     .into_response()
@@ -524,6 +547,7 @@ fn usage_of(usage: Option<&driver::Usage>) -> AccountUsage {
         at_limit,
         looking: usage.looking,
         failed: usage.failed,
+        cannot_run: usage.failure == Some(decide::run::Failure::CannotRun),
     }
 }
 
@@ -549,6 +573,14 @@ async fn account(State(at): State<Accounted>, body: Bytes) -> Response {
     let done = match asked {
         AccountAsked::Add { name, token } => {
             let added = at.handle.add_account(name, service::Token::new(token)).await;
+            added.map(|added| AccountDone {
+                at_limit: added.at_limit,
+                resets: added.resets.map(|at| at.0),
+                not_let_go: None,
+            })
+        }
+        AccountAsked::AddLogin { name } => {
+            let added = at.handle.add_login_account(name).await;
             added.map(|added| AccountDone {
                 at_limit: added.at_limit,
                 resets: added.resets.map(|at| at.0),

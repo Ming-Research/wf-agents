@@ -46,6 +46,27 @@ A push to `main` that merges while the previous run is still going cancels that 
 is never cancelled. The run of a commit that is not main's head may therefore be missing or cancelled, which is no
 fault. A red run of the head is one: the commit does not build on macOS, and the work that mends it is an item.
 
+## The agents' accounts
+
+The agents' program runs under no credential but the accounts added on the Settings view (decision
+no-default-credential). An account is a name and one of two credentials:
+
+- A token, which the form takes once and the engine keeps in the macOS login keychain: Claude's, made by
+  `claude setup-token` while the browser is signed in to the account, or an OpenAI API key made on its page of API keys
+  for Codex.
+- A login, for a program whose sign-in has no token to paste (Codex's, to a ChatGPT plan). The form gives the command to
+  run in a terminal: it makes the account's directory, `logins/<name>/` in the data directory, and signs the program in
+  there (`codex login`, through the browser). Once it has run, add the account by the same name: the engine checks the
+  login with a short request before it records the account. The sign-in is the file `auth.json` in that directory,
+  which the program writes and renews itself; the directory links its `sessions` to the engine's, so that a session goes
+  on under another account. Any agent runs as the engine's own user and can read that file, as it can read the data
+  directory. Where the program says its sign-in cannot be renewed, the account's row on the Settings view shows the
+  same command to run again.
+
+A login's calls are counted in dollars at API prices, as an API key's are: a subscription does not charge by the token,
+so the figure is a conversion and not what was spent. Codex says nothing of the usage of an account, so its row says so,
+and the engine moves at a usage limit by the words of the failure, as the Settings view's switch allows.
+
 ## The engine's GitHub App
 
 The engine acts on GitHub as a GitHub App of its own, never with a person's sign-in: every call it makes there, through

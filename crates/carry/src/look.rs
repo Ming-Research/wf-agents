@@ -3,8 +3,9 @@
 //! stand-in for GitHub has made with this build; how many requests the engine's GitHub App may still make; and whether
 //! the agents' program starts and its service answers under an account, the check the engine takes of the outside, with
 //! what the service says of the account's usage. Nothing is written: not to a project, not to GitHub, and not to the
-//! data directory, whose installation id and the agents' program's directory are read, the program run in a temporary
-//! data directory of its own that holds a copy of its directory. What reaches the outside of the agents' program, the
+//! data directory, whose installation id and the agents' program's directory (and the login directory of the account,
+//! where its credential is one) are read, the program run in a temporary data directory of its own that holds a copy of
+//! them. What reaches the outside of the agents' program, the
 //! keychain that keeps the tokens and the look at the network, is given to the look ([`Under`]), so that a test gives
 //! its own.
 //!
@@ -21,7 +22,7 @@ use work::Time;
 
 use crate::host::github::{Looked as Read, Machines, look_together};
 use crate::settings::Settings;
-use crate::{Registry, keychain, outside, projects, session};
+use crate::{Registry, outside, projects, session};
 
 /// What the look found: what it read, each in a line, and what it could not, each in a line with why.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -64,8 +65,8 @@ struct Against<'a> {
 
 /// The account the agents' program is asked under.
 pub enum Account {
-    /// This one: the owner named it, or the store says it is in use.
-    Named(String),
+    /// This one, with what its credential is: the owner named it, or the store says it is in use.
+    Named(service::Account),
     /// None is in use, which the check of the agents' program says, and it makes no request.
     NoneInUse,
     /// The accounts could not be read, which is said where they were read, with how to name one: nothing is asked of
@@ -225,31 +226,9 @@ async fn of_the_agents(against: &Against<'_>, account: Account) -> Looked {
         // The settings' own check says that the program in use is none, or has no table.
         return looked;
     };
-    // What keeps the tokens: the one given, or the login keychain under the installation's id, which is read and never
-    // made, so that a data directory that holds none has no account's token to give.
-    let tokens: Arc<dyn Tokens> = match tokens {
-        Some(tokens) => tokens.clone(),
-        None => {
-            let Some(installation) = installation else {
-                looked.faults.push(format!(
-                    "agents: the data directory holds no installation id, {}, so no account's token is kept for this \
-                     installation and nothing is asked of the agents' service",
-                    session::INSTALLATION
-                ));
-                return looked;
-            };
-            let adding = program.adding(&settings.program().command);
-            Arc::new(keychain::Keychain::new(
-                Path::new(keychain::SECURITY),
-                &installation,
-                adding,
-                program.token_life_ms(),
-            ))
-        }
-    };
     // The program is run in a data directory of the check's own, in the temporary directory: its directory of settings
-    // is a copy of the data directory's files there, so that what the program writes is not written in the data
-    // directory, and its home is empty.
+    // is a copy of the data directory's files there, and so is the login directory of the account where its credential
+    // is one, so that what the program writes is not written in the data directory, and its home is empty.
     let shown = temp.join("data");
     let profile = crate::account::profile(&shown);
     match copy_files(&crate::account::profile(data), &profile) {
@@ -264,6 +243,54 @@ async fn of_the_agents(against: &Against<'_>, account: Account) -> Looked {
             return looked;
         }
     }
+    if let Account::Named(named) = &account
+        && named.kind == store::AccountKind::Login
+    {
+        let (from, to) = (
+            data.join(crate::account::LOGINS).join(&named.name),
+            shown.join(crate::account::LOGINS).join(&named.name),
+        );
+        // The name is a part of a path here, and the directory of a name that goes elsewhere is none of the data
+        // directory's.
+        if let Some(why) = driver::accounts::name_fault(&named.name) {
+            looked.faults.push(format!("agents: the account {}: {why}", named.name));
+            return looked;
+        }
+        // A login directory that is not there is not made in the copy: it is gone, as the program is told.
+        if from.is_dir() {
+            match copy_files(&from, &to) {
+                Ok(n) => looked.found.push(format!(
+                    "agents: the program ran in the login directory of the account {} as it is in the data directory, \
+                     {n} files of it",
+                    named.name
+                )),
+                Err(why) => {
+                    looked.faults.push(format!(
+                        "agents: the login directory of the account {} cannot be copied: {why}",
+                        named.name
+                    ));
+                    return looked;
+                }
+            }
+        }
+    }
+    // What keeps the credentials of the accounts: the one given, or the login keychain under the installation's id,
+    // which is read and never made, so that a data directory that holds none has no account's token to give, with the
+    // login directories in the check's own data directory.
+    let tokens: Arc<dyn Tokens> = match tokens {
+        Some(tokens) => tokens.clone(),
+        None => {
+            let Some(installation) = installation else {
+                looked.faults.push(format!(
+                    "agents: the data directory holds no installation id, {}, so no account's token is kept for this \
+                     installation and nothing is asked of the agents' service",
+                    session::INSTALLATION
+                ));
+                return looked;
+            };
+            crate::login_keychain(&installation, &shown, &program, &settings.program().command)
+        }
+    };
     if let Err(e) = std::fs::create_dir_all(crate::account::home(&shown)) {
         looked
             .faults
@@ -281,9 +308,9 @@ async fn of_the_agents(against: &Against<'_>, account: Account) -> Looked {
         }
     };
     let (account, under) = match account {
-        Account::Named(name) => {
-            let under = format!("the account {name}");
-            (Some(name), under)
+        Account::Named(account) => {
+            let under = format!("the account {}", account.name);
+            (Some(account), under)
         }
         Account::NoneInUse => (None, "no account".to_string()),
         // The accounts were not read, which was said where it was tried, with how to name one: no request is made.
@@ -497,6 +524,14 @@ mod tests {
         );
     }
 
+    /// The account of this name, whose credential is a token.
+    fn token_account(name: &str) -> service::Account {
+        service::Account {
+            name: name.to_string(),
+            kind: store::AccountKind::Token,
+        }
+    }
+
     /// A network that is reached.
     struct Reached;
 
@@ -570,7 +605,7 @@ mod tests {
         let data = installed.2.clone();
         let before = walk(&data);
         let temp = tempfile::tempdir().expect("a directory");
-        let looked = looked_under(installed, Account::Named("work".to_string()), temp.path()).await;
+        let looked = looked_under(installed, Account::Named(token_account("work")), temp.path()).await;
         assert_eq!(looked.faults, Vec::<String>::new());
         assert!(
             looked
@@ -615,7 +650,7 @@ mod tests {
         let temp = tempfile::tempdir().expect("a directory");
         let looked = looked_under(
             installed(dir.path(), &command),
-            Account::Named("work".to_string()),
+            Account::Named(token_account("work")),
             temp.path(),
         )
         .await;
@@ -636,7 +671,7 @@ mod tests {
         let temp = tempfile::tempdir().expect("a directory");
         let looked = looked_under(
             (settings, programs, data, empty),
-            Account::Named("work".to_string()),
+            Account::Named(token_account("work")),
             temp.path(),
         )
         .await;
@@ -647,6 +682,92 @@ mod tests {
             looked.faults
         );
         assert!(!dir.path().join("seen").exists(), "the program was run without a token");
+    }
+
+    /// What Codex's stream says where the service answered the short request with a message.
+    const CODEX_ANSWERED: &str = r#"{"type":"thread.started","thread_id":"t"}
+{"type":"item.completed","item":{"type":"agent_message","text":"ok"}}"#;
+
+    // A few tens of milliseconds: a shell script run once. An account whose credential is a login directory is run in a
+    // copy of its files made in the check's own data directory, with the program's variable naming the copy: what the
+    // program writes in it, and the link of its sessions the engine makes in a login directory it enters, are made there,
+    // and the data directory, whose login directory is read, is as it was. Fails where the program is run in the data
+    // directory's login directory, where the data directory is changed, or where the account is not looked under as a
+    // login.
+    #[tokio::test]
+    async fn a_login_is_run_in_a_copy_of_its_directory_and_the_data_directory_is_left_as_it_was() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().expect("a directory");
+        let command = dir.path().join("codex");
+        let body = format!(
+            "#!/bin/sh\necho \"$CODEX_HOME|$CODEX_API_KEY\" >> '{seen}'\ntouch \"$CODEX_HOME/written\"\ncat <<'STREAM'\n{CODEX_ANSWERED}\nSTREAM\n",
+            seen = dir.path().join("seen").display()
+        );
+        std::fs::write(&command, body).unwrap();
+        std::fs::set_permissions(&command, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let sample = include_str!("../install.sample.toml");
+        let start = sample
+            .find("# [agents.programs.codex]\n")
+            .expect("the sample has a Codex table");
+        let end = start + sample[start..].find("\n\n").expect("the table ends");
+        let table: Vec<String> = (sample[start..end].lines())
+            .map(|line| {
+                line.strip_prefix('#')
+                    .expect("a commented line")
+                    .replace("<dollars>", "1.25")
+            })
+            .collect();
+        let text = format!("{}{}{}", &sample[..start], table.join("\n"), &sample[end..])
+            .replacen("\nprogram = \"claude\"\n", "\nprogram = \"codex\"\n", 1)
+            .replacen(
+                " command = \"codex\"",
+                &format!("command = {:?}", command.display().to_string()),
+                1,
+            );
+        let programs = Registry::new(vec![Arc::new(claude::Claude), Arc::new(codex::Codex)], "claude").expect("two");
+        let settings = Settings::read(&text, &programs).unwrap_or_else(|why| panic!("{why}"));
+        let data = dir.path().join("data");
+        let login = data.join(crate::account::LOGINS).join("plan");
+        std::fs::create_dir_all(&login).unwrap();
+        std::fs::write(login.join("auth.json"), "{}").unwrap();
+        std::fs::create_dir_all(crate::account::profile(&data)).unwrap();
+        std::fs::write(
+            data.join(session::INSTALLATION),
+            "6a1f3c2e-8d4b-4e7a-9c5f-2b8e1d0a7f43\n",
+        )
+        .unwrap();
+        let before = walk(&data);
+        let beside =
+            flow::agents::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow")).expect("beside the flows");
+        let temp = tempfile::tempdir().expect("a directory");
+        let under = Under {
+            account: Account::Named(service::Account {
+                name: "plan".to_string(),
+                kind: store::AccountKind::Login,
+            }),
+            temp: temp.path(),
+            // The real keychain, which keeps no token of a login and is not asked for one.
+            tokens: None,
+            network: Some(Arc::new(Reached)),
+        };
+        let looked = look(&settings, &programs, &data, &beside, &[], under).await;
+        assert_eq!(looked.faults, Vec::<String>::new());
+        assert!(
+            looked
+                .found
+                .iter()
+                .any(|line| line.contains("the program started under the account plan")),
+            "{:?}",
+            looked.found
+        );
+        let copy = temp.path().join("data").join(crate::account::LOGINS).join("plan");
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("seen")).unwrap().trim(),
+            format!("{}|", copy.display()),
+            "the program was given the copy of the login directory and no key"
+        );
+        assert!(copy.join("written").exists(), "what the program wrote is in the copy");
+        assert_eq!(walk(&data), before, "the data directory was changed");
     }
 
     /// Every file under `dir`, by its path from `dir` with its size.

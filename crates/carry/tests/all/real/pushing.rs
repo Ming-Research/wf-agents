@@ -24,7 +24,7 @@ fn environment(data: &Path, refused: &BTreeMap<String, String>) -> Vec<(String, 
         engine,
         &BTreeMap::new(),
         refused,
-        &Token::new("sk-ant-oat01-secret".to_string()),
+        &carry::account::Credential::Token(Token::new("sk-ant-oat01-secret".to_string())),
     )
 }
 

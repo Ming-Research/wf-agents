@@ -31,7 +31,7 @@
 //! - [`session`]: the sessions of each line of each work, worked out from the installation's id.
 //! - `held` and `process`: what a carrier holds while it carries something out, and the programs it runs to do so.
 //! - [`account`]: the account the agents' program makes its calls under: the variables it is given of it, the token
-//!   of the account in use, the program's directory, and the usage its stream says.
+//!   or the login directory of the account in use, the program's directory, and the usage its stream says.
 //! - [`keychain`]: the tokens of the accounts, kept in the login keychain.
 
 #[cfg(test)]
@@ -184,6 +184,29 @@ fn shared_app(
     Ok(Some(app))
 }
 
+/// The login keychain of the installation of this id, which keeps the tokens of the accounts, and the login directories
+/// of the accounts whose credential is one, in the data directory `data`, for the program in use, which `command`
+/// starts. The carriers and the check of the settings ([`look`]) make it the one way.
+fn login_keychain(
+    installation: &uuid::Uuid,
+    data: &Path,
+    program: &Arc<dyn program::Program>,
+    command: &str,
+) -> Arc<dyn service::Tokens> {
+    let keychain = keychain::Keychain::new(
+        Path::new(keychain::SECURITY),
+        installation,
+        program.adding(command),
+        program.token_life_ms(),
+    )
+    .with_logins(account::Logins::new(data, program, command));
+    Arc::new(if program.reports_usage() {
+        keychain
+    } else {
+        keychain.without_usage()
+    })
+}
+
 /// The carriers, the watches and the declarations [`carry`] gives, the tokens of the accounts kept by what is given,
 /// or, with none, in the login keychain under the installation's id; the agents' program's directory, `profile` in the
 /// data directory, made where it is missing, whose settings files there the program in use finds no fault with.
@@ -204,15 +227,8 @@ fn carry_keeping(
     let installation = session::installation(&data)?;
     // default: no tokens given means use the login keychain, which the doc says, and an unset `HOME` means there is no
     // home directory to withhold from the agents' view.
-    let tokens: Arc<dyn service::Tokens> = tokens.unwrap_or_else(|| {
-        let adding = program.adding(&settings.program().command);
-        Arc::new(keychain::Keychain::new(
-            Path::new(keychain::SECURITY),
-            &installation,
-            adding,
-            program.token_life_ms(),
-        ))
-    });
+    let tokens: Arc<dyn service::Tokens> =
+        tokens.unwrap_or_else(|| login_keychain(&installation, &data, &program, &settings.program().command));
     let profile = account::profile(&data);
     std::fs::create_dir_all(&profile).map_err(|e| format!("{}: {e}", profile.display()))?;
     // The home the program is given in place of the owner's, empty (decision agents-have-a-home-of-their-own).

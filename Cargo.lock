@@ -874,6 +874,7 @@ dependencies = [
  "engine",
  "flow",
  "serde",
+ "serde_json",
  "store",
  "tempfile",
  "test_support",
