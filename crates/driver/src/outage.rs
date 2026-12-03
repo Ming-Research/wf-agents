@@ -1228,12 +1228,13 @@ mod tests {
             handed: Vec::new(),
             asks: Vec::new(),
             found: Vec::new(),
-            said: work::Said::default(),
+            said: Default::default(),
             engine: Vec::new(),
             waits_for: None,
             read: Vec::new(),
             seen: Vec::new(),
             protected: BTreeMap::new(),
+            expected: BTreeMap::new(),
         }
     }
 
