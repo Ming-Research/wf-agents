@@ -121,6 +121,24 @@ fn a_commit_seen_and_not_read_answers_the_check_and_leaves_the_head_to_the_run_t
     assert_eq!(w.round().1, "I2", "the new head runs the act");
 }
 
+// The carrier looks at the branch, where it may not read it, for the blocks the act after the cell reads, and only where
+// the return deals with what the act wrote: a return that deals with the review's points alone makes no look.
+#[test]
+fn the_look_at_a_held_branch_is_for_what_the_act_reads_where_the_return_deals_with_its_finding() {
+    let mut w = reviewed_at_c1();
+    w.hands_in("M1", &[("checked", Some("no")), ("check", None)], Vec::new());
+    let (run, cell) = w.round();
+    assert_eq!(cell, "I1");
+    let named = |names: &[&str]| -> Vec<BlockId> {
+        let names: Vec<BlockId> = names.iter().map(|&n| n.into()).collect();
+        engine::answered_by(&w.flow, &w.work, run, &names)
+    };
+    assert_eq!(named(&["check"]), ["head", "main", "asked"].map(BlockId::from));
+    assert_eq!(named(&["check", "check"]), named(&["check"]), "each block once");
+    assert_eq!(named(&["review"]), Vec::<BlockId>::new());
+    assert_eq!(named(&[]), Vec::<BlockId>::new());
+}
+
 /// What the engine sent a return of the run back for, as these effects say, where it sent one back.
 fn sent_back(effects: &[Effect], run: decide::RunId) -> Option<Vec<Unmet>> {
     (effects.iter()).find_map(|e| match e {
