@@ -10,8 +10,10 @@ name: work-builds
 # project's crates a request builds (the crate `third-party` names their features once), so what main built of them
 # serves every request.
 #
-# It runs on each push to main: it moves main's checkout to the commit pushed and brings main's build up to date with
-# it, then removes the builds of the works that have merged and those no job has taken for a day. It runs once a day
+# It runs on each push to main. Where the push is a work's merge and the check before it built the tree it landed in the
+# work's directory, main's directory becomes that one, which holds the merge built; otherwise main's checkout is moved
+# to the commit pushed and main's build is brought up to date with it. It then removes the builds of the works that
+# have merged and those no job has taken for a day. It runs once a day
 # too, for when nothing is pushed, and never for a pull request: the repository is public, and the machine is the
 # owner's.
 
@@ -65,12 +67,16 @@ jobs:
         run: |
           tree=$(git rev-parse HEAD:client)
           lock=$(git rev-parse HEAD:client/package-lock.json)
-          # The browser the page's tests draw in is installed with the packages, so that no request of a work, whose
-          # packages are main's, installs it.
+          # The packages of the lock, marked in `.wf-lock`, and the browser the page's tests draw in, marked apart in
+          # `.wf-browser` with the lock it was installed for, so that no request of a work, whose packages are main's,
+          # installs it. A directory taken from a work's check may hold the packages without the browser.
           if [ "$(cat node_modules/.wf-lock 2>/dev/null)" != "$lock" ]; then
             npm ci
-            npx --no-install playwright install --only-shell chromium
             echo "$lock" > node_modules/.wf-lock
+          fi
+          if [ "$(cat node_modules/.wf-browser 2>/dev/null)" != "$lock" ]; then
+            npx --no-install playwright install --only-shell chromium
+            echo "$lock" > node_modules/.wf-browser
           fi
           kept="$HOME/page-builds/$tree"
           # The build in the checkout is taken as it is where every file its stamp names is as the stamp says, the check
@@ -86,16 +92,28 @@ jobs:
             tmp=$(mktemp -d "$HOME/page-builds/.new.XXXXXX") && cp -a dist/. "$tmp" && chmod 755 "$tmp" && { mv -T "$tmp" "$kept" 2>/dev/null || rm -rf "$tmp"; }
             find "$HOME/page-builds" -mindepth 1 -maxdepth 1 -mtime +3 -exec rm -rf {} +
           fi
-      # What changed since the last build is built again, incrementally, as a work's job builds it.
+      # What changed since the last build is built again, incrementally, as a work's job builds it: nothing where main's
+      # directory is the merged work's. What the build took, as the processor time of the programs this step waited for
+      # and the bytes they wrote to the disk, which Linux adds to this shell's as it reaps them.
       - name: Build
         working-directory: ${{ env.CHECKOUT }}
         env:
           ROLE: ${{ matrix.role }}
         run: |
+          used() { awk '{ sub(/^.*\) /, ""); print $14 + $15 }' "/proc/$$/stat"; }
+          written() { awk '$1 == "write_bytes:" { print $2 }' "/proc/$$/io" 2>/dev/null || :; }
+          ticks=$(used) bytes=$(written)
           if [ "$ROLE" = test ]; then
             cargo nextest run --workspace --locked --cargo-profile ci --profile ci --no-run
           else
             cargo clippy --workspace --all-targets --locked -- -D warnings
+          fi
+          took=$(awk -v t="$(( $(used) - ticks ))" -v hz="$(getconf CLK_TCK)" 'BEGIN { printf "%.1f", t / hz }')
+          after=$(written)
+          if [ -n "$bytes" ] && [ -n "$after" ]; then
+            echo "Main's build took $took processor seconds and wrote $(( (after - bytes) / 1000000 )) MB"
+          else
+            echo "Main's build took $took processor seconds; what it wrote cannot be read from /proc/$$/io"
           fi
           du -sh target client/node_modules .git
       - name: Give main's checkout back
