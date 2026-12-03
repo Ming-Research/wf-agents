@@ -24,6 +24,7 @@ mod nightly_edges;
 mod pushed;
 mod queued;
 mod red;
+mod starts;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -1377,4 +1378,46 @@ fn github_as_the_settings_say_needs_the_engines_app() {
         repo.data.join("gh").is_dir(),
         "gh keeps its configuration in the data directory"
     );
+}
+
+// What a fetch run with `--porcelain --verbose` wrote is read from the line it printed for the reference: a new, an
+// updated, a forced, a tag's or an unchanged reference gives its new commit, and one it rejected or pruned, or none
+// printed for it, is an error that says what it printed, and no head is read in its place.
+#[test]
+fn the_head_a_fetch_wrote_is_read_from_its_porcelain_line() {
+    let (old, new) = ("a".repeat(40), "b".repeat(40));
+    let at = "refs/remotes/origin/main";
+    for flag in ["*", " ", "+", "t", "="] {
+        let out = format!("{flag} {old} {new} {at}");
+        assert_eq!(fetched_into(&out, at), Ok(new.clone()), "{flag:?}");
+    }
+    let other = format!("* {old} {new} refs/remotes/origin/other");
+    for out in [
+        format!("! {old} {new} {at}"),
+        format!("- {old} {new} {at}"),
+        other,
+        String::new(),
+    ] {
+        let refused = fetched_into(&out, at).expect_err(&out);
+        assert!(
+            refused.contains("printed no line") && refused.contains(&format!("{out:?}")),
+            "{refused}"
+        );
+    }
+}
+
+// A git older than 2.41 does not know `--porcelain`: it exits with 129 and says the option is unknown, and the failure
+// says which git is needed. Any other failure is said as git said it.
+#[test]
+fn a_fetch_that_fails_says_which_git_is_needed_only_where_git_did_not_know_the_option() {
+    let said = |code: i32, err: &str| git::Said {
+        ok: false,
+        code: Some(code),
+        out: String::new(),
+        err: err.to_string(),
+    };
+    let old = fetch_failed(said(129, "error: unknown option `porcelain'"));
+    assert!(old.contains("needs git 2.41 or newer"), "{old}");
+    let other = "fatal: could not read from remote repository; the porcelain is fine";
+    assert_eq!(fetch_failed(said(128, other)), other);
 }
