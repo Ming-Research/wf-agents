@@ -35,6 +35,7 @@ roxmltree.workspace = true
 rusqlite = { workspace = true, features = ["hooks", "limits"] }
 rustix = { workspace = true, features = ["process"] }
 serde.workspace = true
+serde_ignored.workspace = true
 serde_json.workspace = true
 sha1_smol.workspace = true
 syn = { workspace = true, features = ["full", "visit"] }

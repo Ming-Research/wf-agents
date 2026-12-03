@@ -383,6 +383,7 @@ version = "0.1.0"
 dependencies = [
  "decide",
  "serde",
+ "serde_ignored",
  "serde_json",
  "test_support",
  "third-party",
@@ -810,6 +811,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "serde_ignored"
+version = "0.1.14"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "115dffd5f3853e06e746965a20dcbae6ee747ae30b543d91b0e089668bb07798"
+dependencies = [
+ "serde",
+ "serde_core",
+]
+
+[[package]]
 name = "serde_json"
 version = "1.0.154"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -869,7 +880,6 @@ dependencies = [
  "test_support",
  "third-party",
  "tokio",
- "toml",
  "unicode-width",
  "work",
 ]
@@ -1009,6 +1019,7 @@ dependencies = [
  "rusqlite",
  "rustix",
  "serde",
+ "serde_ignored",
  "serde_json",
  "sha1_smol",
  "syn",
@@ -1305,6 +1316,7 @@ dependencies = [
  "tokio",
  "toml",
  "web",
+ "work",
 ]
 
 [[package]]

@@ -8,6 +8,9 @@
 //! Before it touches the store it holds the data directory and has its port, so that an engine that cannot serve
 //! hands nothing out, and two engines never drive the same works: each would give every round under way to its own
 //! carriers, and both would carry it out.
+//!
+//! `wf-agents settings check` is the engine's start without the engine: it reads what the start reads, and what the
+//! engine reads of the outside, and changes nothing.
 
 use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions, TryLockError};
@@ -16,6 +19,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
+use carry::look::Account;
 use flow::{Compiled, Has, Source};
 use service::{Carriers, Levels, Projects, Script, Scripted, Service, SystemClock};
 use store::Store;
@@ -98,7 +102,11 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
     };
     // The one project of a script's items, named before what carries the works out is read.
     let scripted = script_projects(&with);
-    let Some((flows, with)) = read(dirs, &with) else {
+    let reading = read(dirs, &with, data);
+    for line in reading.faults.iter().chain(&reading.held) {
+        eprintln!("{line}");
+    }
+    let Some((flows, with)) = reading.ready() else {
         return ExitCode::FAILURE;
     };
     // Held until the process ends.
@@ -523,6 +531,270 @@ fn holding(settings: &carry::Settings, shown: &Path) -> Option<PathBuf> {
         .cloned()
 }
 
+/// What a check of the settings found.
+#[derive(Debug, Default)]
+struct Checked {
+    /// What was read of the outside, each in a line.
+    found: Vec<String>,
+    /// Everything wrong, in the order it was found: what keeps the engine from starting, the projects it would hold, and
+    /// what could not be read of the outside.
+    wrong: Vec<String>,
+}
+
+impl Checked {
+    fn stopped(why: impl Into<String>) -> Checked {
+        Checked {
+            found: Vec::new(),
+            wrong: vec![why.into()],
+        }
+    }
+}
+
+/// `wf-agents settings check`: what the engine would find wrong with the installation's settings, the flows and each
+/// project's declaration, every fault at once, and then what it would read of the outside with this program, which no
+/// installed engine has yet read. Nothing is made, changed or written in the data directory or in a project, and
+/// nothing is asked of GitHub or of the agents' service but reads. Fails where anything is wrong, and where a project
+/// would be held.
+pub fn check(data: &Path, flows: &Flows, settings: &Path, account: Option<&str>) -> ExitCode {
+    let checked = checking(data, flows, settings, account);
+    checked.found.iter().for_each(|line| println!("{line}"));
+    checked.wrong.iter().for_each(|line| eprintln!("{line}"));
+    match checked.wrong.len() {
+        0 => {
+            println!("nothing is wrong with the settings, the flows and the declarations, and the outside answered");
+            ExitCode::SUCCESS
+        }
+        1 => {
+            eprintln!(
+                "1 fault found: the engine would not start, would hold a project, or would not reach the outside"
+            );
+            ExitCode::FAILURE
+        }
+        n => {
+            eprintln!(
+                "{n} faults found: the engine would not start, would hold a project, or would not reach the outside"
+            );
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// The check itself. The program's own flows are taken out into a directory made for the check, not into the data
+/// directory, and it is removed with all it holds when the check ends, so that no line names a place in it. `account`
+/// is the account the agents' program is asked under; where none is named, the one the data directory's store says is
+/// in use.
+fn checking(data: &Path, flows: &Flows, settings: &Path, account: Option<&str>) -> Checked {
+    if !data.is_dir() {
+        return Checked::stopped(format!(
+            "{}: no such directory: the data directory is where the settings are checked against",
+            data.display()
+        ));
+    }
+    let temp = match tempfile::tempdir() {
+        Ok(temp) => temp,
+        Err(e) => return Checked::stopped(format!("a directory for the check cannot be made: {e}")),
+    };
+    let checked = checking_in(data, flows, settings, account, temp.path());
+    Checked {
+        found: without_temp(checked.found, temp.path()),
+        wrong: without_temp(checked.wrong, temp.path()),
+    }
+}
+
+/// The lines with the directory made for the check, which is gone when the owner reads them, said in words: the place
+/// of the program's own flows in it as what they are, and any other place in it as the directory of the check. The
+/// directory is named as it was made and as the system names it, which differ where the system keeps it behind a link.
+fn without_temp(lines: Vec<String>, temp: &Path) -> Vec<String> {
+    let mut roots = vec![temp.to_path_buf()];
+    // default: a directory the system cannot resolve has no second name, and only the one it was made by is replaced.
+    roots.extend(std::fs::canonicalize(temp).ok().filter(|real| real != temp));
+    let named = |root: &Path| root.display().to_string();
+    lines
+        .into_iter()
+        .map(|line| {
+            let mut line = line;
+            for root in &roots {
+                let flows = format!("{}/{}", named(root), carried::TAKEN_INTO);
+                line = line.replace(&flows, "the flows built into the program");
+            }
+            for root in &roots {
+                line = line.replace(&named(root), "the temporary directory of the check");
+            }
+            line
+        })
+        .collect()
+}
+
+fn checking_in(data: &Path, flows: &Flows, settings: &Path, account: Option<&str>, temp: &Path) -> Checked {
+    let dirs = match flows {
+        Flows::Directories(dirs) => dirs.clone(),
+        Flows::Program(names) => match carried::take(temp, carried::FLOWS, names) {
+            Ok(dirs) => dirs,
+            Err(why) => return Checked::stopped(why),
+        },
+    };
+    if dirs.is_empty() {
+        return Checked::stopped("no flow is given: the engine runs on at least one");
+    }
+    let reading = read(&dirs, &With::Settings(settings.to_path_buf()), data);
+    let mut checked = Checked {
+        found: Vec::new(),
+        wrong: reading.faults.iter().chain(&reading.held).cloned().collect(),
+    };
+    let Some(Read::Settings(read, beside)) = &reading.with else {
+        return checked;
+    };
+    let account = match account {
+        Some(name) => match account_named(data, name) {
+            Named::Added(account) => Account::Named(account),
+            Named::Assumed(account, why) => {
+                checked.found.push(format!(
+                    "agents: the credential of the account {name} is taken to be a token: {why}"
+                ));
+                Account::Named(account)
+            }
+            Named::Wrong(why) => {
+                checked.wrong.push(why);
+                Account::Unread
+            }
+        },
+        None => match account_in_use(data) {
+            Ok(Some(account)) => Account::Named(account),
+            Ok(None) => Account::NoneInUse,
+            Err(why) => {
+                checked.wrong.push(why);
+                Account::Unread
+            }
+        },
+    };
+    let runtime = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
+        Ok(runtime) => runtime,
+        Err(e) => {
+            checked.wrong.push(format!("the check cannot read the outside: {e}"));
+            return checked;
+        }
+    };
+    let looked = runtime.block_on(carry::look::look(
+        read,
+        &crate::programs(),
+        data,
+        beside,
+        &reading.flows,
+        carry::look::Under {
+            account,
+            temp,
+            // The real ones: the login keychain and the look at the agents' service's host.
+            tokens: None,
+            network: None,
+        },
+    ));
+    checked.found.extend(looked.found);
+    checked.wrong.extend(looked.faults);
+    checked
+}
+
+/// The accounts the store of the data directory records, read without opening the store to write; none where the
+/// directory holds no store yet.
+fn accounts_recorded(data: &Path) -> Result<Option<driver::Accounts>, store::Fault> {
+    let file = data.join(store::FILE);
+    if !file.exists() {
+        return Ok(None);
+    }
+    Ok(Some(driver::Accounts::new(Store::read_accounts(&file)?)))
+}
+
+/// The refusal of the store of the data directory, said in words.
+fn accounts_unread(data: &Path, fault: &store::Fault) -> String {
+    format!(
+        "{}: the accounts cannot be read: {fault}",
+        data.join(store::FILE).display()
+    )
+}
+
+/// The account the check is asked under by its name, with what its credential is as the store of the data directory says.
+#[derive(Debug, PartialEq, Eq)]
+enum Named {
+    /// An account the store says was added and not removed.
+    Added(service::Account),
+    /// An account of which the store says nothing, with why: the directory holds no store, or its store is from before
+    /// an account could be a login, in which every account is a token, so its credential is taken to be a token.
+    Assumed(service::Account, String),
+    /// No account of the name is added, or the store that says so cannot be read, said in words.
+    Wrong(String),
+}
+
+/// The account of this name, as the store of the data directory says it was added.
+fn account_named(data: &Path, name: &str) -> Named {
+    named(data, name, accounts_recorded(data))
+}
+
+/// The account of this name, as what was read of the store of the data directory says.
+fn named(data: &Path, name: &str, recorded: Result<Option<driver::Accounts>, store::Fault>) -> Named {
+    let token = || service::Account {
+        name: name.to_string(),
+        kind: store::AccountKind::Token,
+    };
+    match recorded {
+        Ok(Some(accounts)) => match accounts.live().into_iter().find(|live| live.name == name) {
+            Some(live) => Named::Added(service::Account {
+                name: name.to_string(),
+                kind: live.kind,
+            }),
+            None => Named::Wrong(format!(
+                "{}: no account named {name} is added: the engine runs the agents' program under an account the store \
+                 says was added and not removed",
+                data.join(store::FILE).display()
+            )),
+        },
+        Ok(None) => Named::Assumed(
+            token(),
+            "the data directory holds no store that says what it was added as".to_string(),
+        ),
+        // A store of a program from before an account could be a login keeps no kind, and every account in it is a token.
+        Err(fault) if fault.lacks_account_kinds() => Named::Assumed(
+            token(),
+            format!("the store of the data directory is from before an account could be a login: {fault}"),
+        ),
+        Err(fault) => Named::Wrong(accounts_unread(data, &fault)),
+    }
+}
+
+/// The account the agents run under as the store of the data directory says, with what its credential is; none where
+/// the directory holds no store yet or none is in use.
+fn account_in_use(data: &Path) -> Result<Option<service::Account>, String> {
+    in_use(data, accounts_recorded(data))
+}
+
+/// The account the agents run under, as what was read of the store of the data directory says.
+fn in_use(
+    data: &Path,
+    recorded: Result<Option<driver::Accounts>, store::Fault>,
+) -> Result<Option<service::Account>, String> {
+    let recorded = recorded.map_err(|fault| {
+        let unread = accounts_unread(data, &fault);
+        if fault.lacks_account_kinds() {
+            // Only a store from before an account could be a login can be given the account by its name: it is a token.
+            format!(
+                "{unread}; name the account the agents' program is asked under with --account, whose credential is then \
+                 taken to be a token"
+            )
+        } else {
+            unread
+        }
+    })?;
+    let Some(accounts) = recorded else {
+        return Ok(None);
+    };
+    let Some(name) = accounts.in_use() else {
+        return Ok(None);
+    };
+    // An account in use was added, and the store keeps what its credential is on the record that added it.
+    Ok(accounts.kind_of(name).map(|kind| service::Account {
+        name: name.to_string(),
+        kind,
+    }))
+}
+
 /// The levels of the items of an engine whose agents follow a script, which run on no model: one, `1`, at which every
 /// item is added.
 fn script_levels() -> Levels {
@@ -580,81 +852,100 @@ fn directory_refusal(data: &Path, new: bool) -> Option<String> {
     }
 }
 
-/// The flows compiled and what carries the works out, checked against them; or none, having said everything wrong
-/// with them. A script is checked only against flows that all compiled, so that it is not told of a flow missing for
-/// that.
-fn read(dirs: &[PathBuf], with: &With) -> Option<(Vec<Compiled>, Read)> {
-    let mut wrong = false;
+/// What reading the flows and what carries the works out gave: every fault found, and what was read.
+struct Reading {
+    /// The flows that compiled.
+    flows: Vec<Compiled>,
+    /// What carries the works out, read; none where it could not be, as a settings file that does not fit the settings'
+    /// shape. It is there beside faults of its values, so that the rest is checked in the same pass.
+    with: Option<Read>,
+    /// Everything that keeps the engine from starting, in the order it was found, each said with where it is.
+    faults: Vec<String>,
+    /// The projects the engine holds back, each said with its key and why: the engine starts without their works.
+    held: Vec<String>,
+}
+
+impl Reading {
+    /// What the engine starts with: the flows and what carries the works out, where nothing is wrong.
+    fn ready(self) -> Option<(Vec<Compiled>, Read)> {
+        match self.with {
+            Some(with) if self.faults.is_empty() => Some((self.flows, with)),
+            _ => None,
+        }
+    }
+}
+
+/// The flows compiled and what carries the works out, checked against them, every fault said at once. A script is
+/// checked only against flows that all compiled, so that it is not told of a flow missing for that. The settings are
+/// checked against the data directory `data` as far as that is read, never changing it.
+fn read(dirs: &[PathBuf], with: &With, data: &Path) -> Reading {
+    let mut faults = Vec::new();
+    let mut held = Vec::new();
     let mut flows = Vec::new();
-    let mut compiled_all = true;
     for dir in dirs {
         let source = match flow::read(dir) {
             Ok(source) => source,
             Err(e) => {
-                eprintln!("{}: {e}", dir.display());
-                compiled_all = false;
+                faults.push(format!("{}: {e}", dir.display()));
                 continue;
             }
         };
         match flow::compile(&source, &has(dir)) {
             Ok(compiled) => flows.push(compiled),
-            Err(faults) => {
-                for fault in &faults {
-                    eprintln!("{}/{}", dir.display(), crate::line(fault));
-                }
-                compiled_all = false;
-            }
+            Err(found) => faults.extend(
+                found
+                    .iter()
+                    .map(|fault| format!("{}/{}", dir.display(), crate::line(fault))),
+            ),
         }
     }
+    let compiled_all = faults.is_empty();
     // The engine keeps its flows, and the page finds them, by their names: a name given twice would leave one of them
     // unused.
     for (at, flow) in flows.iter().enumerate() {
         if flows[..at].iter().any(|earlier| earlier.name == flow.name) {
-            eprintln!(
+            faults.push(format!(
                 "{}: two of the flows given have this name, and the engine keeps its flows by their names",
                 flow.name
-            );
-            wrong = true;
+            ));
         }
     }
     // What the driver and the watch of main write of a flow, whatever carries its works out, checked once the flows
     // compiled: a text they fill that the flow does not give would be written empty.
-    for fault in (flows.iter()).flat_map(|flow| [driver::faults(flow), carry::main_faults(flow)].concat()) {
-        eprintln!("{fault}");
-        wrong = true;
-    }
+    faults.extend((flows.iter()).flat_map(|flow| [driver::faults(flow), carry::main_faults(flow)].concat()));
     let read = match with {
-        With::Script(script) => read_script(script, &flows, compiled_all, &mut wrong).map(Read::Script),
-        With::Settings(settings) => match (
-            carry::Settings::load(settings, &crate::programs()),
-            beside(dirs, &flows),
-        ) {
-            (Ok(settings), Ok(beside)) => {
-                // What the real acts need of a flow and of their words, checked once the flows compiled; what the
-                // system prompts of its lines are made of, its texts' settings with their values and its places
-                // filled. A project whose declaration cannot be used is no fault of the engine's: it is held, and each
-                // is said here.
-                let start = start(&settings, &beside, &flows);
-                for fault in start.faults {
-                    eprintln!("{fault}");
-                    wrong = true;
+        With::Script(script) => read_script(script, &flows, compiled_all, &mut faults).map(Read::Script),
+        With::Settings(file) => {
+            let programs = crate::programs();
+            let settings = carry::settings::Settings::load_reading(file, &programs);
+            let beside = beside(dirs, &flows);
+            faults.extend(settings.faults);
+            match (settings.settings, beside) {
+                (Some(settings), Ok(beside)) => {
+                    // What the real acts need of a flow and of their words, checked once the flows compiled; what the
+                    // system prompts of its lines are made of, its texts' settings with their values and its places
+                    // filled. A project whose declaration cannot be used is no fault of the engine's: it is held, and
+                    // each is said.
+                    let start = start(&settings, &beside, &flows);
+                    faults.extend(start.faults);
+                    held.extend(start.held);
+                    // What the start after this finds and this does not look at, the settings' files outside the
+                    // flows and declarations: the GitHub App's key and the agents' program's directory.
+                    faults.extend(carry::unmade(&settings, &programs, data));
+                    Some(Read::Settings(Box::new(settings), Box::new(beside)))
                 }
-                for line in start.held {
-                    eprintln!("{line}");
+                (_, beside) => {
+                    faults.extend(beside.err());
+                    None
                 }
-                Some(Read::Settings(Box::new(settings), Box::new(beside)))
             }
-            (settings, beside) => {
-                for why in [settings.err(), beside.err()].into_iter().flatten() {
-                    eprintln!("{why}");
-                }
-                None
-            }
-        },
+        }
     };
-    match read {
-        Some(read) if !wrong && compiled_all => Some((flows, read)),
-        _ => None,
+    Reading {
+        flows,
+        with: read,
+        faults,
+        held,
     }
 }
 
@@ -738,21 +1029,22 @@ fn beside(dirs: &[PathBuf], flows: &[Compiled]) -> Result<flow::agents::Agents, 
 }
 
 /// The script, checked against the flows where they all compiled; or none, having said why it cannot be read.
-fn read_script(script: &Path, flows: &[Compiled], compiled_all: bool, wrong: &mut bool) -> Option<Script> {
+fn read_script(script: &Path, flows: &[Compiled], compiled_all: bool, faults: &mut Vec<String>) -> Option<Script> {
     match std::fs::read_to_string(script)
         .map_err(|e| e.to_string())
         .and_then(|t| Script::read(&t))
     {
         Ok(read) if !compiled_all => Some(read),
         Ok(read) => {
-            for fault in read.check(flows) {
-                eprintln!("{}: {fault}", script.display());
-                *wrong = true;
-            }
+            faults.extend(
+                read.check(flows)
+                    .into_iter()
+                    .map(|fault| format!("{}: {fault}", script.display())),
+            );
             Some(read)
         }
         Err(e) => {
-            eprintln!("{}: {e}", script.display());
+            faults.push(format!("{}: {e}", script.display()));
             None
         }
     }
@@ -760,8 +1052,10 @@ fn read_script(script: &Path, flows: &[Compiled], compiled_all: bool, wrong: &mu
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use store::Storage;
     use test_support::without_tables;
+
+    use super::*;
 
     #[test]
     fn a_second_engine_leaves_the_flows_of_the_first_as_they_are() {
@@ -907,6 +1201,440 @@ mod tests {
             git(&project.repo, &["update-ref", &kept, "refs/heads/main"]);
         }
         settings.projects.insert(name.to_string(), project);
+    }
+
+    /// The sample's settings as a file in `dir`, its project on a repository of its own whose main holds the declaration,
+    /// with a second project, `lacking`, on one that holds none, with `edit` applied to the text: the engine's data
+    /// directory is `dir/data`. Gives the path of the file and of the data directory.
+    fn installation(dir: &Path, edit: impl Fn(String) -> String) -> (PathBuf, PathBuf) {
+        let (example, lacking) = (dir.join("example"), dir.join("lacking"));
+        repository(&example, Some(&declaration()));
+        repository(&lacking, None);
+        let text = SAMPLE.replace("/path/to/the/repository", &example.display().to_string());
+        let text = format!(
+            "{}\n[projects.lacking]\nrepo = \"{}\"\nmain = \"main\"\n",
+            edit(text),
+            lacking.display()
+        );
+        let file = dir.join("install.toml");
+        std::fs::write(&file, text).unwrap();
+        let data = dir.join("data");
+        std::fs::create_dir(&data).unwrap();
+        (file, data)
+    }
+
+    // An agents' program that names no table, with a project that is held, is said and does not stop the read: nothing
+    // after the settings' values is reached with a program the settings do not have. Fails with a panic where a step of
+    // the read takes the table of the program in use.
+    #[test]
+    fn a_program_in_use_with_no_table_is_said_beside_a_held_project_and_stops_nothing() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let (file, data) = installation(dir.path(), |text| {
+            text.replace("program = \"claude\"", "program = \"nothing\"")
+        });
+        let read = read(&[flows().join("engineer")], &With::Settings(file), &data);
+        assert!(
+            read.faults
+                .iter()
+                .any(|fault| fault.contains("agents.program: there is no agents' program named")),
+            "{:?}",
+            read.faults
+        );
+        assert_eq!(read.held.len(), 1, "{:?}", read.held);
+    }
+
+    /// Every file and directory under `dir`, by its path from `dir`, with its size and the time it was changed: what a
+    /// directory holds, to see that a read left it as it was.
+    fn held_by(dir: &Path) -> Vec<(String, u64, std::time::SystemTime)> {
+        let mut held = Vec::new();
+        let mut open = vec![dir.to_path_buf()];
+        while let Some(at) = open.pop() {
+            for entry in std::fs::read_dir(&at).unwrap() {
+                let path = entry.unwrap().path();
+                let meta = std::fs::metadata(&path).unwrap();
+                if meta.is_dir() {
+                    open.push(path.clone());
+                }
+                let name = path.strip_prefix(dir).unwrap().display().to_string();
+                held.push((name, meta.len(), meta.modified().unwrap()));
+            }
+        }
+        held.sort();
+        held
+    }
+
+    // The settings that are right, on projects whose declarations are, are read with no fault and nothing held, and the
+    // engine is ready to start on them; and they say nothing wrong of themselves to the check: what it says is wrong is of
+    // the outside alone, which a data directory with no installation id cannot be read against, and that is said with
+    // why. Its flows are the program's own, taken out into a directory of the check's, and the data directory is as it was
+    // after the read and the check. Fails where a fault of the settings, the flows or a declaration is said of right ones,
+    // where the engine is not ready on them, where the program's flows are taken out into the data directory, or where
+    // either writes to it.
+    #[test]
+    fn settings_that_are_right_say_nothing_wrong_but_what_of_the_outside_cannot_be_read_and_write_nothing() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let (file, data) = installation(dir.path(), |text| text);
+        // The second project has its declaration too.
+        let lacking = dir.path().join("lacking");
+        std::fs::write(lacking.join(flow::agents::DECLARATION), declaration()).unwrap();
+        git(&lacking, &["add", "."]);
+        git(&lacking, &["commit", "-q", "-m", "Declaration"]);
+        let before = held_by(&data);
+        let read = read(&[flows().join("engineer")], &With::Settings(file.clone()), &data);
+        assert_eq!(read.faults, Vec::<String>::new());
+        assert_eq!(read.held, Vec::<String>::new());
+        assert!(read.ready().is_some());
+        let checked = checking(&data, &Flows::Program(vec!["engineer".to_string()]), &file, None);
+        assert!(
+            checked.wrong.iter().all(|line| line.starts_with("agents: ")),
+            "{:?}",
+            checked.wrong
+        );
+        assert_eq!(checked.wrong.len(), 1, "{:?}", checked.wrong);
+        assert!(
+            checked.wrong[0].contains("holds no installation id"),
+            "{:?}",
+            checked.wrong
+        );
+        assert_eq!(
+            held_by(&data),
+            before,
+            "the read or the check changed the data directory"
+        );
+        assert!(!data.join("flows").exists());
+    }
+
+    // What is wrong with the settings' values does not hide a project held for its declaration, nor the other way round:
+    // both are said by one read, with the settings read beside their fault and the engine not ready to start; and the
+    // check says them with what cannot be read of the outside, each with where it is, and is then no success. Fails where
+    // one of them stops the others from being said, where the settings are not read for a fault of their values, or
+    // where the engine is ready to start on a fault.
+    #[test]
+    fn a_fault_of_the_settings_and_a_held_project_are_said_by_one_read_and_with_the_outside_by_one_check() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let (file, data) = installation(dir.path(), |text| text.replace("slots = 2", "slots = 0"));
+        let dirs = vec![flows().join("engineer")];
+        let read = read(&dirs, &With::Settings(file.clone()), &data);
+        assert!(
+            read.faults
+                .iter()
+                .any(|fault| fault.contains("agents.slots: at least one round")),
+            "{:?}",
+            read.faults
+        );
+        assert_eq!(read.held.len(), 1, "{:?}", read.held);
+        assert!(read.held[0].starts_with("projects.lacking: held"), "{:?}", read.held);
+        assert!(read.with.is_some(), "the settings are read beside their faults");
+        assert!(read.ready().is_none(), "the engine does not start with a fault");
+        let checked = checking(&data, &Flows::Directories(dirs), &file, None);
+        let said = checked.wrong.join("\n");
+        assert!(said.contains("agents.slots: at least one round"), "{said}");
+        assert!(said.contains("projects.lacking: held"), "{said}");
+        assert!(
+            said.contains("agents: the data directory holds no installation id"),
+            "{said}"
+        );
+        assert_eq!(checked.wrong.len(), 3, "{said}");
+    }
+
+    // Every unknown key of a settings file is said at once, with its place in the file, beside every fault that follows from
+    // the file read without them: a project held, and what the outside cannot be read for. A file that does not fit its
+    // shape is not read, so that nothing of the outside is read for it. Fails where only the first unknown key is said,
+    // where a key is said twice, or where the outside is read for settings that are not.
+    #[test]
+    fn every_unknown_key_of_a_settings_file_is_said_at_once_and_the_outside_is_read_only_of_settings_that_are_read() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let flows = Flows::Directories(vec![flows().join("engineer")]);
+        let (file, data) = installation(dir.path(), |text| {
+            format!("first_unknown = 1\nsecond_unknown = 2\n{text}")
+        });
+        let checked = checking(&data, &flows, &file, None);
+        let said = checked.wrong.join("\n");
+        for key in ["first_unknown", "second_unknown"] {
+            let at = format!("{}: {key}: unknown field `{key}`", file.display());
+            assert_eq!(said.matches(&at).count(), 1, "{said}");
+        }
+        assert!(said.contains("projects.lacking: held"), "{said}");
+        assert!(
+            said.contains("agents: the data directory holds no installation id"),
+            "{said}"
+        );
+        // Settings of a value of another kind than its shape's are not read at all.
+        let other = tempfile::tempdir().expect("a directory");
+        let (file, data) = installation(other.path(), |text| text.replace("slots = 2", "slots = \"two\""));
+        let checked = checking(&data, &flows, &file, None);
+        let said = checked.wrong.join("\n");
+        assert!(said.contains("slots"), "{said}");
+        assert!(!said.contains("agents: the data directory"), "{said}");
+        assert!(!said.contains("projects.lacking"), "{said}");
+        assert!(checked.found.is_empty());
+    }
+
+    // The App's private key that cannot be read keeps the engine from starting, and is said once, in the words of the one
+    // function that says it, by the read the start goes by and by the check, whose project on GitHub is one that is not
+    // held, so that the read of its host would meet the key as well. Fails where either does not say it, says it twice,
+    // or says it in other words.
+    #[test]
+    fn a_private_key_that_cannot_be_read_is_said_once_by_the_read_of_the_start_and_by_the_check() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let key = dir.path().join("none.pem");
+        let (file, data) = installation(dir.path(), |text| {
+            format!(
+                "{text}\n[projects.example.github]\nrepository = \"owner/example\"\n\n[github_app]\napp_id = 1\n\
+                 installation_id = 2\nprivate_key = \"{}\"\n",
+                key.display()
+            )
+        });
+        // A project on GitHub branches from the main its host last gave, a reference of the remote's.
+        git(
+            &dir.path().join("example"),
+            &["update-ref", "refs/remotes/origin/main", "refs/heads/main"],
+        );
+        let said = carry::settings::GitHubApp {
+            app_id: 1,
+            installation_id: 2,
+            private_key: key.clone(),
+        }
+        .key_fault()
+        .expect("a key that is not there is a fault");
+        let dirs = vec![flows().join("engineer")];
+        let read = read(&dirs, &With::Settings(file.clone()), &data);
+        assert_eq!(
+            read.faults.iter().filter(|fault| **fault == said).count(),
+            1,
+            "{:?}",
+            read.faults
+        );
+        let checked = checking(&data, &Flows::Directories(dirs), &file, None);
+        assert!(
+            !checked
+                .wrong
+                .iter()
+                .any(|line| line.starts_with("projects.example: held")),
+            "the project is held, so its host is not read: {:?}",
+            checked.wrong
+        );
+        assert_eq!(
+            checked.wrong.iter().filter(|fault| fault.contains(&said)).count(),
+            1,
+            "{:?}",
+            checked.wrong
+        );
+    }
+
+    // Accounts that cannot be read are said once, in the store's words, and the agents' program is not also said to be
+    // asked under no account, which would say that none is in use, as is not known. Fails where the accounts are said
+    // twice or not at all, where no account is said as well, or where naming one is offered for a store it would not help.
+    #[test]
+    fn accounts_that_cannot_be_read_are_said_once_and_no_account_is_said_besides() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let (file, data) = installation(dir.path(), |text| text);
+        std::fs::write(
+            data.join(carry::session::INSTALLATION),
+            "6a1f3c2e-8d4b-4e7a-9c5f-2b8e1d0a7f43\n",
+        )
+        .unwrap();
+        std::fs::write(data.join(store::FILE), "this is no database").unwrap();
+        let flows = Flows::Directories(vec![flows().join("engineer")]);
+        for account in [Some("work"), None] {
+            let checked = checking(&data, &flows, &file, account);
+            let said = checked.wrong.join("\n");
+            let unread: Vec<&String> = (checked.wrong.iter())
+                .filter(|line| line.contains("the accounts cannot be read"))
+                .collect();
+            assert_eq!(unread.len(), 1, "{account:?}: {said}");
+            assert!(!unread[0].contains("--account"), "{account:?}: {said}");
+            assert!(!said.contains("under no account"), "{account:?}: {said}");
+            assert!(!checked.found.join("\n").contains("taken to be a token"), "{account:?}");
+        }
+    }
+
+    // A store of a program from before an account could be a login says no account's kind, and every account in it is a
+    // token: the account named is taken to be one and the check says why, and an account in use is not read and naming
+    // one is offered. A store that is refused for anything else, a migration this program does not have or one it has
+    // that is not that, is a fault said with the migrations, taking no account for a token and offering none. Fails
+    // where either is read as the other.
+    #[test]
+    fn a_store_from_before_an_account_could_be_a_login_gives_the_account_named_a_token_and_any_other_refusal_is_a_fault()
+     {
+        let dir = tempfile::tempdir().expect("a directory");
+        let before_kinds = || {
+            store::Fault::MigrationsNotDone(vec![
+                store::ACCOUNT_KINDS_MIGRATION.to_string(),
+                "209912312359-a-later-migration.sql".to_string(),
+            ])
+        };
+        let Named::Assumed(account, why) = named(dir.path(), "work", Err(before_kinds())) else {
+            panic!("a store from before the kinds says no kind");
+        };
+        assert_eq!(account.kind, store::AccountKind::Token);
+        assert!(why.contains("from before an account could be a login"), "{why}");
+        assert!(why.contains("209912312359-a-later-migration.sql"), "{why}");
+        let said = in_use(dir.path(), Err(before_kinds())).unwrap_err();
+        assert!(
+            said.contains("the accounts cannot be read") && said.contains("--account"),
+            "{said}"
+        );
+        for fault in [
+            store::Fault::MigrationsNotDone(vec!["209912312359-a-later-migration.sql".to_string()]),
+            store::Fault::UnknownMigrations(vec!["209912312359-from-a-later-program.sql".to_string()]),
+            store::Fault::NoMigrationRecord,
+        ] {
+            let Named::Wrong(said) = named(dir.path(), "work", Err(fault.clone())) else {
+                panic!("{fault:?} is a fault");
+            };
+            assert!(
+                said.contains(&format!("the accounts cannot be read: {fault}")),
+                "{said}"
+            );
+            let said = in_use(dir.path(), Err(fault)).unwrap_err();
+            assert!(!said.contains("--account"), "{said}");
+        }
+    }
+
+    // The directory the check makes is gone when its lines are read, so that none names a place in it: the program's own
+    // flows are said as what they are, and any other place as the directory of the check, whether the directory is named
+    // as it was made or as the system names it behind a link. Fails where a path of the directory is left in a line.
+    #[test]
+    fn no_line_of_the_check_names_a_place_in_the_directory_it_made() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let made = dir.path().join("check");
+        std::fs::create_dir(&made).unwrap();
+        let real = std::fs::canonicalize(&made).unwrap();
+        let lines = vec![
+            format!(
+                "projects.a: held, has no file x, which {}/flows/agents/session.toml names",
+                made.display()
+            ),
+            format!("agents: {}/profile/settings.json cannot be read", real.display()),
+            format!("{}/flows/engineer: {}/gh", real.display(), real.display()),
+            "an unrelated line".to_string(),
+        ];
+        let said = without_temp(lines, &made);
+        assert_eq!(
+            said,
+            [
+                "projects.a: held, has no file x, which the flows built into the program/agents/session.toml names",
+                "agents: the temporary directory of the check/profile/settings.json cannot be read",
+                "the flows built into the program/engineer: the temporary directory of the check/gh",
+                "an unrelated line",
+            ]
+        );
+    }
+
+    // A directory that is none, and a flow the program does not carry, are said and stop the check before anything is
+    // made. Fails where either is passed, or where something is made for them.
+    #[test]
+    fn a_data_directory_that_is_none_and_a_flow_the_program_does_not_carry_stop_the_check() {
+        let dir = tempfile::tempdir().expect("a directory");
+        // The settings file is not there: the check stops before it is read, and one that went on would say a fault more.
+        let file = dir.path().join("install.toml");
+        let data = dir.path().join("data");
+        std::fs::create_dir(&data).unwrap();
+        let programs = Flows::Program(vec!["engineer".to_string()]);
+        let none = dir.path().join("none");
+        let checked = checking(&none, &programs, &file, None);
+        assert_eq!(checked.wrong.len(), 1, "{:?}", checked.wrong);
+        assert!(checked.wrong[0].contains("no such directory"), "{:?}", checked.wrong);
+        assert!(!none.exists());
+        let before = held_by(&data);
+        let checked = checking(&data, &Flows::Program(vec!["nowhere".to_string()]), &file, None);
+        assert_eq!(checked.wrong.len(), 1, "{:?}", checked.wrong);
+        assert!(
+            checked.wrong[0].starts_with("no flow nowhere is carried by this program"),
+            "{:?}",
+            checked.wrong
+        );
+        assert_eq!(held_by(&data), before);
+    }
+
+    // The account in use is the one the store's records say, read without the store being opened to write, and none
+    // where the directory holds no store. Fails where the store is made or changed by the read.
+    #[test]
+    fn the_account_in_use_is_read_from_the_store_and_a_directory_with_no_store_has_none() {
+        let dir = tempfile::tempdir().expect("a directory");
+        assert_eq!(account_in_use(dir.path()), Ok(None));
+        assert!(!dir.path().join(store::FILE).exists(), "the read made a store");
+        let mut kept = Store::open(dir.path().join(store::FILE)).unwrap();
+        let record = |name: &str, what: store::AccountAct, at: u64| store::AccountRecord {
+            name: name.to_string(),
+            what,
+            kind: (what == store::AccountAct::Added).then_some(store::AccountKind::Login),
+            at: work::Time(1_795_000_000_000 + at),
+            taker: store::AccountTaker::Owner,
+            left_resets: None,
+        };
+        kept.keep_account(&record("work", store::AccountAct::Added, 0)).unwrap();
+        kept.keep_account(&record("work", store::AccountAct::Taken, 1000))
+            .unwrap();
+        drop(kept);
+        let before = held_by(dir.path());
+        assert_eq!(
+            account_in_use(dir.path()),
+            Ok(Some(service::Account {
+                name: "work".to_string(),
+                kind: store::AccountKind::Login,
+            })),
+            "the account in use is known by what its credential was as it was added"
+        );
+        assert_eq!(held_by(dir.path()), before, "the read changed the data directory");
+    }
+
+    // The account the check is asked under by its name is the store's record of it: an account added is known by what its
+    // credential was as it was added, one removed or never added is not one, where the directory holds no store it is
+    // taken to be a token, and a file that is no store is a fault. Fails where a login is taken for a token, a removed
+    // account is run under, a file that is no store is taken for an empty one, or the store is made or changed by the
+    // read.
+    #[test]
+    fn an_account_is_named_as_the_store_says_it_was_added_and_a_directory_with_no_store_has_a_token() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let account = |name: &str, kind| service::Account {
+            name: name.to_string(),
+            kind,
+        };
+        let token = |name: &str| account(name, store::AccountKind::Token);
+        let Named::Assumed(assumed, why) = account_named(dir.path(), "work") else {
+            panic!("a directory with no store says nothing of the account");
+        };
+        assert_eq!(assumed, token("work"));
+        assert!(why.contains("holds no store"), "{why}");
+        assert!(!dir.path().join(store::FILE).exists(), "the read made a store");
+        let mut kept = Store::open(dir.path().join(store::FILE)).unwrap();
+        let record =
+            |name: &str, what: store::AccountAct, kind: Option<store::AccountKind>, at: u64| store::AccountRecord {
+                name: name.to_string(),
+                what,
+                kind,
+                at: work::Time(1_795_000_000_000 + at),
+                taker: store::AccountTaker::Owner,
+                left_resets: None,
+            };
+        for kept_record in [
+            record("plan", store::AccountAct::Added, Some(store::AccountKind::Login), 0),
+            record("key", store::AccountAct::Added, Some(store::AccountKind::Token), 1000),
+            record("key", store::AccountAct::Removed, None, 2000),
+        ] {
+            kept.keep_account(&kept_record).unwrap();
+        }
+        drop(kept);
+        let before = held_by(dir.path());
+        assert_eq!(
+            account_named(dir.path(), "plan"),
+            Named::Added(account("plan", store::AccountKind::Login))
+        );
+        for gone in ["key", "never"] {
+            let Named::Wrong(why) = account_named(dir.path(), gone) else {
+                panic!("{gone} is no account added");
+            };
+            assert!(why.contains(&format!("no account named {gone} is added")), "{why}");
+        }
+        assert_eq!(held_by(dir.path()), before, "the read changed the data directory");
+        // A file that is no store is a fault, not an account of no kind.
+        std::fs::write(dir.path().join(store::FILE), "not a database").unwrap();
+        let Named::Wrong(why) = account_named(dir.path(), "plan") else {
+            panic!("a file that is no store says no account");
+        };
+        assert!(why.contains("the accounts cannot be read"), "{why}");
     }
 
     // A variable the flows give every agent's program that the installation's settings also keep of the engine's
