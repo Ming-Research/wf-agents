@@ -56,7 +56,7 @@ async fn checked() -> (Hub, String, u64) {
     checked_on(Hub::new()).await
 }
 
-/// The same on the hub given, as one whose host deletes the branch after a merge.
+/// A hub as [`checked`] makes it, made from the hub given, which may be one whose host deletes the branch after a merge.
 async fn checked_on(hub: Hub) -> (Hub, String, u64) {
     let head = hub.committed().await;
     hub.green(&head);
