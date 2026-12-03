@@ -39,6 +39,9 @@ struct Kept {
     /// What a run by hand of a workflow on a commit gives, by the workflow and the commit, in place of what the commit's
     /// runs give.
     of_workflow: BTreeMap<(String, String), ByHand>,
+    /// What the runs by hand of a workflow on a commit give, one after another in the order they were asked for, the last
+    /// given to each run after them, in place of what `of_workflow` and the commit's runs give.
+    in_turn: BTreeMap<(String, String), Vec<ByHand>>,
     /// Why a run by hand is refused, where every one is.
     refuses_dispatch: Option<String>,
     /// Why a run by hand of each workflow named here is refused, where it is.
@@ -107,11 +110,19 @@ pub(crate) struct Looked {
 /// What a run by hand gives: its jobs, and the artifact it uploads, with its name, where it uploads one.
 type ByHand = (Vec<Check>, Option<(String, Vec<File>)>);
 
+/// What one run by hand gives, as a test says it: its jobs, and the artifact it uploads with its name, where it uploads one.
+pub(crate) type Turn<'a> = (Vec<Check>, Option<(&'a str, Vec<File>)>);
+
 impl Kept {
     /// What the run by hand gives: what its workflow on its commit is given, or else what its commit is.
     fn given(&self, run: &Dispatched) -> Option<&ByHand> {
         let key = (run.workflow.clone(), run.commit.clone());
-        self.of_workflow.get(&key).or_else(|| self.fast.get(&run.commit))
+        let turn = self
+            .in_turn
+            .get(&key)
+            .and_then(|turns| turns.get(run.nth).or(turns.last()));
+        turn.or_else(|| self.of_workflow.get(&key))
+            .or_else(|| self.fast.get(&run.commit))
     }
 }
 
@@ -122,6 +133,8 @@ struct Dispatched {
     branch: String,
     commit: String,
     another: bool,
+    /// How many runs of the same workflow on the same commit the host asked for before it.
+    nth: usize,
     run: Run,
     /// Whether a runner has taken a job of it: its jobs are what its commit is given where one has, and each queued
     /// where none has, as GitHub lists the jobs of a run no runner took.
@@ -227,6 +240,16 @@ impl Fake {
         let artifact = artifact.map(|(name, files)| (name.to_string(), files));
         let key = (workflow.to_string(), commit.to_string());
         self.kept().of_workflow.insert(key, (jobs, artifact));
+    }
+
+    /// Gives the runs by hand of the workflow on the commit, the first these jobs and this artifact, the second the second
+    /// pair, and so on, the last pair to every run after them: for tests that read what a test took in each of its runs.
+    pub(crate) fn of_workflow_in_turn(&self, workflow: &str, commit: &str, turns: Vec<Turn<'_>>) {
+        let turns = (turns.into_iter())
+            .map(|(jobs, artifact)| (jobs, artifact.map(|(name, files)| (name.to_string(), files))))
+            .collect();
+        let key = (workflow.to_string(), commit.to_string());
+        self.kept().in_turn.insert(key, turns);
     }
 
     /// Gives the job of this id this log, as GitHub keeps it.
@@ -354,6 +377,7 @@ impl Fake {
                 branch: branch.to_string(),
                 commit: String::new(),
                 another: true,
+                nth: 0,
                 run: Run {
                     id,
                     title: format!("before {id}"),
@@ -860,11 +884,15 @@ impl Api for Fake {
         let (ran, going, requeued) = (!kept.queued && !kept.requeued, kept.going, kept.requeued);
         for (call, another) in made {
             let id = 1000 + kept.runs.len() as u64;
+            let nth = (kept.runs.iter())
+                .filter(|d| !d.another && d.workflow == workflow && d.commit == commit)
+                .count();
             kept.runs.push(Dispatched {
                 workflow: workflow.to_string(),
                 branch: branch.to_string(),
                 commit: commit.clone(),
                 another,
+                nth,
                 run: Run {
                     id,
                     title: format!("fast {call}"),

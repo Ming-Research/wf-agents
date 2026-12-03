@@ -5,7 +5,10 @@
 # is wrong with this file.
 #
 # Moving a test here is a step of a change that its review sees and judges: the group's `why` says what the group
-# catches that the tests run before every merge do not, and why it cannot be smaller or faster.
+# catches that the tests run before every merge do not, and why it cannot be smaller or faster. A test new to the
+# project that takes longer than the limit the declaration writes for one test (`test_too_long`) is sent back by the
+# check before a merge, unless a group of this file holds it: the full workflow lists the tests of the groups it ran
+# (the files ending `nightly-tests.txt`), and a test it lists is not judged by that limit.
 #
 # A group has:
 #   why   what it catches that no test run before every merge catches, and what `paths` holds.
