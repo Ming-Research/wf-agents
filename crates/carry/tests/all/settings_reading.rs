@@ -120,11 +120,13 @@ fn a_file_that_is_no_toml_is_one_fault() {
     assert_eq!(reading.faults.len(), 1, "{:?}", reading.faults);
 }
 
-// A value fault and an unknown key in one file: both said, neither hides the other. Fails where one is missing.
+// A value fault and an unknown key in one file: both said, neither hides the other. The key is written before the first
+// table header, as a key at the top of the file: after the last header it would be a key of that table. Fails where one
+// is missing.
 #[test]
 fn a_value_fault_and_an_unknown_key_are_said_together() {
     let slots = SAMPLE.replace("slots = 2", "slots = 0");
-    let faults = faults_of(&format!("{slots}\nstray_top = 1\n"));
+    let faults = faults_of(&format!("stray_top = 1\n{slots}"));
     assert!(says(&faults, "stray_top: "), "{faults:?}");
     assert!(says(&faults, "agents.slots: "), "{faults:?}");
 }

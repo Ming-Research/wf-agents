@@ -14,6 +14,7 @@ use std::sync::Arc;
 
 use driver::{Budget, Policy, Warm};
 use flow::CellSpec;
+use flow::strict::Unknown;
 use program::Registry;
 use serde::{Deserialize, Serialize};
 use service::{Levels, LevelsFault};
@@ -722,6 +723,48 @@ pub struct Reading {
     pub faults: Vec<String>,
 }
 
+/// The keys of the file that the settings do not have and that no notice tells of, within this key that they do not have:
+/// the key itself where no notice covers it or a key within it, none where one covers it, and where a notice covers
+/// only keys within it, as a table of retired keys, each key within it that no notice covers, by its place.
+fn untold(table: Option<&toml::Table>, unknown: &Unknown, covered: &[String]) -> Vec<Unknown> {
+    fn within(path: &str, covered: &[String]) -> bool {
+        let inside = format!("{path}.");
+        covered.iter().any(|key| key.starts_with(&inside))
+    }
+    fn walk(table: &toml::Table, at: &str, covered: &[String], into: &mut Vec<Unknown>) {
+        for (key, value) in table {
+            let path = format!("{at}.{key}");
+            if covered.contains(&path) {
+                continue;
+            }
+            match value.as_table() {
+                Some(inner) if within(&path, covered) => walk(inner, &path, covered, into),
+                _ => into.push(Unknown { path, key: key.clone() }),
+            }
+        }
+    }
+    let path = unknown.path.as_str();
+    if covered
+        .iter()
+        .any(|key| key == path || path.starts_with(&format!("{key}.")))
+    {
+        return Vec::new();
+    }
+    // The table the key names, found by its keys joined by `.`; none where it is no table, as where a key holds a dot.
+    let mut inner = table;
+    for key in path.split('.') {
+        inner = inner.and_then(|table| table.get(key)).and_then(toml::Value::as_table);
+    }
+    match inner {
+        Some(inner) if within(path, covered) => {
+            let mut said = Vec::new();
+            walk(inner, path, covered, &mut said);
+            said
+        }
+        _ => vec![unknown.clone()],
+    }
+}
+
 /// What the settings are told of the keys an older installation wrote that they no longer have, each key present said
 /// once, in the order the checks go; and the path of each, so that it is not said again as a key the settings do not
 /// have.
@@ -891,12 +934,12 @@ impl Settings {
         let (mut faults, covered) = retired(table.as_ref(), programs);
         let read = flow::strict::text::<Settings>(text);
         // A key the settings are told of is not said again as one they do not have, nor a table of them that holds only
-        // such keys, as `[sessions]` of old settings, which the settings no longer have a table for.
-        let told = |path: &str| {
-            let within = format!("{path}.");
-            covered.iter().any(|key| key == path || key.starts_with(&within))
-        };
-        let strays = (read.unknown.iter()).filter(|unknown| !told(&unknown.path));
+        // such keys, as `[sessions]` of old settings, which the settings no longer have a table for. A table that holds
+        // such keys and others says the others, each with its place.
+        let strays = read
+            .unknown
+            .iter()
+            .flat_map(|unknown| untold(table.as_ref(), unknown, &covered));
         faults.extend(strays.map(|unknown| format!("{}: {}", unknown.path, unknown.said())));
         faults.extend(read.error);
         if let Some(settings) = &read.value {

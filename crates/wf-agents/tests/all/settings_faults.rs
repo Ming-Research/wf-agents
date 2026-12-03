@@ -74,7 +74,7 @@ fn settings_that_are_no_toml_fail_the_check_with_words() {
     assert!(!out.status.success(), "{out:?}");
     let said = stderr(&out);
     assert!(!said.contains("panicked"), "{said}");
-    assert!(said.contains("faults found"), "{said}");
+    assert!(said.contains("1 fault found"), "{said}");
     assert_eq!(names(&data), Vec::<String>::new());
 }
 
