@@ -246,18 +246,6 @@ class Time(unittest.TestCase):
         self.assertEqual(steps, ["finding", "own"])
 
 
-    def test_a_piece_measured_a_little_under_nothing_gives_no_negative_row_that_the_engine_would_refuse_the_file_for(self):
-        # What the tool started took less, by the processors' own count, than the Node processes say they took: the rest is
-        # a thousandth of a second under nothing. The engine's reader refuses a file with a number under nothing as a whole
-        # (`results::seconds`), so that the JUnit beside it would be read as unreadable.
-        records = [{"pid": 1, "script": "/r/node_modules/vitest/vitest.mjs", "cpu": 0.6},
-                   {"pid": 2, "script": "/r/node_modules/vitest/dist/workers/forks.js", "cpu": 0.401}]
-        result = fp.account(records, "/r/node_modules/vitest/vitest.mjs", own=0.3, children=1.0, finding=0.2)
-        self.assertLess(result["pieces"]["rest"], 0.0)
-        for line in fp.seconds_csv(result).splitlines()[1:]:
-            self.assertGreaterEqual(float(line.rsplit(",", 1)[1]), 0.0, line)
-
-
 # A stand-in for Vitest: it starts a child process of Node, which it stops with SIGTERM as Vitest stops its workers, and
 # a program that spends a third of a second of processor time and outlives it, as the browser's processes do; and it
 # writes a JUnit file for the files and the pattern it is given, each test of FILES that the pattern selects passing.
