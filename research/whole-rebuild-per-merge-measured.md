@@ -24,6 +24,11 @@ build directory in memory (`/dev/shm`, as the measure workflow keeps its scratch
 --core 2`, which holds the measured build to processor 2 with one job. Every number is single-thread seconds (user
 plus system time of the processes), as `whole_rebuild.py` counts them, except where it says "by the clock".
 
+The build machine has no measurement gate installed: a first run on 3 December (run 47065293937) did its prepare phase
+and failed at the step that times, which needs the gate, and kept none of its numbers. So everything is measured in the
+prepare phase, without the gate, and the script prints a summary and ends with 1: the workflow keeps only what a
+failed step printed, and the engine gives its last 4,000 bytes. The repeats under the gate are not made.
+
 - Replay, in the prepare phase, with the machine's other jobs running: a checkout and a build directory of their own
   are made at an older commit of main, built from nothing with the tool's wrappers, and measured; then the checkout is
   moved to each later commit of main in turn (its first parents, oldest first, at most 20 in all, none older than
@@ -32,11 +37,9 @@ plus system time of the processes), as `whole_rebuild.py` counts them, except wh
   build compiles nothing, adds the private function, builds on one core, puts the file back and builds again on every
   core. Its processor seconds and its seconds by the clock, all four builds together, are the cost of one merge's
   measurement.
-- Repeats without the gate, in the prepare phase: the newest commit measured again up to 9 times, nothing changed.
-- Repeats under the gate, in the time phase: the same commit measured once in each of the phase's 15 runs, after the
-  workflow's step took the machine's gate.
-- With each measurement: the machine's load average of one minute before and after, and how many runner jobs were
-  running (`Runner.Worker` processes) before and after.
+- Repeats without the gate, in the prepare phase: the newest commit measured again up to 15 times, nothing changed.
+- With each measurement: the machine's load average of one minute before, and how many runner jobs were running
+  (`Runner.Worker` processes) before.
 
 A unit is one compile of a library, a test program or another program of the workspace, with the links it ran. The
 swing of a number over the repeats of one commit is (largest - smallest) / median.

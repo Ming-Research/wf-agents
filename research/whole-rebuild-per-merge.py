@@ -1,20 +1,16 @@
 #!/usr/bin/env -S python3 -I
 """How the numbers of `research/whole-rebuild-per-merge-measured.md` were taken. It ran once, through the measure
 workflow (`.github/workflows/measure.yml`), as the measurement `rust-build` of a commit whose `measure/rust-build` ran
-this file instead, with the workflow's environment: `MEASURE_PHASE`, `MEASURE_SIDE`, `MEASURE_PAIR`, `MEASURE_ROWS`,
-`MEASURE_SCRATCH`, `MEASURE_CANDIDATE` and `MEASURE_CORE`. It is kept as the record of the measurement, and is not run
-by anything else.
+this file instead, with the workflow's environment: `MEASURE_PHASE`, `MEASURE_SIDE`, `MEASURE_SCRATCH`,
+`MEASURE_CANDIDATE` and `MEASURE_CORE`. It is kept as the record of the measurement, and is not run by anything else.
 
-prepare (the candidate's side only; the others do nothing): in a checkout and a build directory of its own under the
-candidate's scratch directory, it measures the whole rebuild (`ci/whole_rebuild.py --lowest`) at each of main's latest
-first parents, oldest first, from a build from nothing, then the newest one again several times. It keeps every
-measurement in `samples.json` there.
-
-time (each of the phase's 15 runs, under the machine's gate): it measures the newest commit once more in the same
-directory, and writes as its pieces that measurement (`g.`) and two of the prepare phase's (`x1.`, `x2.`): run i, from
-0, in the order base, twin, candidate within each pair, carries the samples 2i and 2i + 1. Every run writes the same
-pieces, as the harness asks: a unit a sample did not compile is 0, a unit outside the units the prepare phase saw is
-added to `extra`, and a slot with no sample has `present` 0 and every other piece 0.
+It does everything in the prepare phase, on the candidate's side only (the other sides do nothing): in a checkout and a
+build directory of its own under the candidate's scratch directory, it measures the whole rebuild
+(`ci/whole_rebuild.py --lowest`) at each of main's latest first parents, oldest first, from a build from nothing, then
+the newest one again several times. It then prints a summary of what it measured, at most 45 lines, and ends with 1.
+The workflow's step that times cannot run on the build machine, which has no measurement gate installed, and the
+workflow keeps nothing a measurement prints unless it fails: the engine gives the end of what a failed step printed,
+4,000 bytes, and that is how the summary is read.
 """
 
 import json
@@ -22,6 +18,7 @@ import os
 import re
 import resource
 import shutil
+import statistics
 import subprocess
 import sys
 import time
@@ -30,18 +27,15 @@ from pathlib import Path
 # The first commit of main built with today's settings: the profile `ci` with no crate of the workspace optimised.
 START = "74753118e"
 MOST_REPLAYED = 20
-REPEATS = 9
-# Minutes from the start of the prepare phase after which no further commit is replayed, and no further repeat made,
-# so that the job ends within its hour with the time phase after it.
-REPLAY_MINUTES = 18
-REPEAT_MINUTES = 26
-SIDES = ("base", "twin", "candidate")
-ROWS = ("total", "library", "program", "test", "third-party", "links", "cargo")
-META = ("present", "sample", "commit", "kind", "cpu", "wall", "probe_wall", "catchup_units", "catchup_wall",
-        "load_before", "load_after","workers_before", "workers_after", "third_party", "page_built", "extra")
-# What a sample is: the first build from nothing, a later commit of the replay, a repeat without the gate, a repeat
-# under the gate.
-KINDS = {"first": 0, "replay": 1, "repeat": 2, "gated": 3}
+REPEATS = 15
+# Minutes from the start after which no further commit is replayed, and no further repeat made, so that the job ends
+# within its hour.
+REPLAY_MINUTES = 25
+REPEAT_MINUTES = 45
+# A unit is listed and judged where its median over the repeats is at least this many seconds.
+LISTED = 0.5
+# Each list of the summary is cut to this many lines, so that the whole summary fits in what the engine gives.
+MOST_LINES = 17
 
 
 def candidate() -> Path:
@@ -49,8 +43,8 @@ def candidate() -> Path:
 
 
 def home() -> Path:
-    """The directory this measurement keeps its checkout, build and samples in: the candidate side's scratch."""
-    return Path(os.environ["MEASURE_SCRATCH"]).parent / "candidate" / "experiment"
+    """The directory this measurement keeps its checkout and build in: the candidate side's scratch."""
+    return Path(os.environ["MEASURE_SCRATCH"]) / "experiment"
 
 
 def git(*args, cwd=None) -> str:
@@ -84,15 +78,13 @@ def environment() -> dict:
     return dict(os.environ, CARGO_TARGET_DIR=str(home() / "target"), CARGO_INCREMENTAL="1")
 
 
-def page(ws: Path) -> int:
-    """Puts the page built from the checkout's sources in `client/dist`: the one main's build kept, else built here.
-    Returns 1 where it was built here."""
+def page(ws: Path) -> None:
+    """Puts the page built from the checkout's sources in `client/dist`: the one main's build kept, else built here."""
     tree = git("rev-parse", "HEAD:client", cwd=ws)
     marker = home() / "page-tree"
     if marker.is_file() and marker.read_text() == tree and (ws / "client/dist/index.html").is_file():
-        return 0
+        return
     kept = Path.home() / "page-builds" / tree
-    built = 0
     if (kept / "index.html").is_file():
         shutil.rmtree(ws / "client/dist", ignore_errors=True)
         shutil.copytree(kept, ws / "client/dist")
@@ -101,12 +93,10 @@ def page(ws: Path) -> int:
             done = subprocess.run(command, cwd=ws / "client", capture_output=True, text=True)
             if done.returncode != 0:
                 sys.exit(f"{' '.join(command)} failed: {done.stdout[-2000:]}{done.stderr[-2000:]}")
-        built = 1
     marker.write_text(tree)
-    return built
 
 
-def measure(ws: Path, kind: str, commit: str, page_built: int) -> dict:
+def measure(ws: Path, kind: str, commit: str) -> dict:
     out = home() / "last.json"
     before_load, before_workers = load(), workers()
     spent, started = children_seconds(), time.monotonic()
@@ -130,19 +120,73 @@ def measure(ws: Path, kind: str, commit: str, page_built: int) -> dict:
         "kind": kind,
         "commit": commit,
         "units": units,
-        "rows": {name: crate["rows"][name]["seconds"] for name in ROWS},
+        "total": crate["rows"]["total"]["seconds"],
         "cpu": cpu,
         "wall": wall,
-        "probe_wall": crate["wall"],
         "catchup_units": int(found[1]) if found else -1,
-        "catchup_wall": float(found[2]) if found else -1.0,
-        "load_before": before_load,
-        "load_after": load(),
-        "workers_before": before_workers,
-        "workers_after": workers(),
+        "load": before_load,
+        "workers": before_workers,
         "third_party": len(crate["third_party"]),
-        "page_built": page_built,
     }
+
+
+def swing(values: list) -> float:
+    """(largest - smallest) / median, in a hundred."""
+    return 100 * (max(values) - min(values)) / statistics.median(values)
+
+
+def medians_of_three(values: list) -> list:
+    return [statistics.median(values[i:i + 3]) for i in range(0, len(values) - 2, 3)]
+
+
+def summary(samples: list, minutes: float) -> list:
+    machine = f"{os.cpu_count()} processors"
+    replay = [s for s in samples if s["kind"] in ("first", "replay")]
+    repeats = [s for s in samples if s["kind"] == "repeat"]
+    later = replay[1:]
+    lines = [f"SUMMARY on {machine}: {len(replay)} commits of main replayed ({replay[0]['commit'][:9]} to "
+             f"{replay[-1]['commit'][:9]}), {len(repeats)} repeats of the last, in {minutes:.1f} minutes"]
+    if later:
+        lines.append(f"cost of one merge's measurement (four builds): clock median {statistics.median(s['wall'] for s in later):.1f} s, "
+                     f"max {max(s['wall'] for s in later):.1f}; processor median {statistics.median(s['cpu'] for s in later):.1f} s, "
+                     f"max {max(s['cpu'] for s in later):.1f}; units brought up to date, median "
+                     f"{statistics.median(s['catchup_units'] for s in later)}")
+    lines.append(f"the first, from nothing: clock {replay[0]['wall']:.0f} s, processor {replay[0]['cpu']:.0f} s; "
+                 f"third-party crates compiled in a measured build: {sum(s['third_party'] for s in samples)}")
+    loads = [s["load"] for s in samples]
+    jobs = [s["workers"] for s in samples]
+    lines.append(f"load of 1 min before each: median {statistics.median(loads):.1f}, min {min(loads):.1f}, "
+                 f"max {max(loads):.1f}; runner jobs running: median {statistics.median(jobs)}, min {min(jobs)}, "
+                 f"max {max(jobs)}")
+    lines.append("totals: " + " ".join(f"{s['kind'][0]}{s['total']:.2f}" for s in samples))
+    if len(repeats) >= 3:
+        totals = [s["total"] for s in repeats]
+        keys = sorted({k for s in repeats for k in s["units"]})
+        series = {k: [s["units"].get(k, 0.0) for s in repeats] for k in keys}
+        judged = [k for k in keys if statistics.median(series[k]) >= LISTED]
+        over = [k for k in judged if swing(series[k]) > 10]
+        over3 = [k for k in judged if swing(medians_of_three(series[k])) > 10] if len(repeats) >= 6 else []
+        lines.append(f"repeats: total median {statistics.median(totals):.2f} s, swing {swing(totals):.1f}%, "
+                     f"stdev {statistics.stdev(totals):.2f} s; units >= {LISTED} s: {len(judged)}, "
+                     f"swinging > 10%: {len(over)}")
+        if len(repeats) >= 6:
+            lines.append(f"median of 3: total swing {swing(medians_of_three(totals)):.1f}%; units >= {LISTED} s "
+                         f"swinging > 10%: {len(over3)}")
+        lines.append("unit: median s, swing %, swing % of medians of 3, stdev s")
+        for k in sorted(judged, key=lambda k: -statistics.median(series[k]))[:MOST_LINES]:
+            v = series[k]
+            three = f"{swing(medians_of_three(v)):.1f}" if len(v) >= 6 else "-"
+            lines.append(f" {k[:34]}: {statistics.median(v):.2f} {swing(v):.1f} {three} {statistics.stdev(v):.3f}")
+    lines.append("replay: commit, total, change, largest unit change, units changed > 10% and > 0.1 s")
+    for before, after in list(zip(replay, replay[1:]))[-MOST_LINES:]:
+        keys = set(before["units"]) | set(after["units"])
+        changes = {k: after["units"].get(k, 0.0) - before["units"].get(k, 0.0) for k in keys}
+        largest = max(changes, key=lambda k: abs(changes[k]))
+        moved = sum(1 for k in keys if abs(changes[k]) > 0.1
+                    and abs(changes[k]) > 0.1 * max(before["units"].get(k, 0.0), 1e-9))
+        lines.append(f" {after['commit'][:9]} {after['total']:.2f} {after['total'] - before['total']:+.2f} "
+                     f"{largest[:30]} {changes[largest]:+.2f} {moved}")
+    return lines
 
 
 def prepare() -> None:
@@ -155,10 +199,6 @@ def prepare() -> None:
     free = shutil.disk_usage(base).free / 2**30
     if free < 12:
         sys.exit(f"{base} has {free:.1f} GiB free, and a build directory needs about 8")
-    machine = {"nproc": os.cpu_count(), "shm_free_gib": free}
-    for line in Path("/proc/meminfo").read_text().splitlines():
-        if line.startswith("MemTotal:"):
-            machine["mem_total_gib"] = int(line.split()[1]) / 2**20
     head = subprocess.run(["git", "rev-parse", "--verify", "-q", "refs/remotes/origin/main"], cwd=candidate(),
                           capture_output=True, text=True).stdout.strip() or os.environ["BASE"]
     parents = git("rev-list", "--first-parent", "--reverse", f"{START}^..{head}").split()
@@ -174,43 +214,17 @@ def prepare() -> None:
             break
         if number:
             git("checkout", "--detach", "-q", commit, cwd=ws)
-        samples.append(measure(ws, "first" if number == 0 else "replay", commit, page(ws)))
+        page(ws)
+        samples.append(measure(ws, "first" if number == 0 else "replay", commit))
     for _ in range(REPEATS):
         if time.monotonic() - began > REPEAT_MINUTES * 60:
             break
-        samples.append(measure(ws, "repeat", replayed[-1], 0))
-    units = sorted({key for sample in samples for key in sample["units"]})
-    (base / "samples.json").write_text(json.dumps({"machine": machine, "units": units, "samples": samples,
-                                                   "newest": replayed[-1]}, indent=1))
-
-
-def pieces(prefix: str, sample, units: list, number: int) -> list:
-    if sample is None:
-        return [(f"{prefix}.{name}", 0.0) for name in META] + \
-            [(f"{prefix}.row.{name}", 0.0) for name in ROWS] + [(f"{prefix}.u.{key}", 0.0) for key in units]
-    extra = sum(seconds for key, seconds in sample["units"].items() if key not in units)
-    values = dict(sample, present=1, sample=number, commit=int(sample["commit"][:7], 16), kind=KINDS[sample["kind"]],
-                  extra=extra)
-    return [(f"{prefix}.{name}", float(values[name])) for name in META] + \
-        [(f"{prefix}.row.{name}", sample["rows"][name]) for name in ROWS] + \
-        [(f"{prefix}.u.{key}", sample["units"].get(key, 0.0)) for key in units]
-
-
-def time_phase() -> None:
-    recorded = json.loads((home() / "samples.json").read_text())
-    units, samples = recorded["units"], recorded["samples"]
-    run = (int(os.environ["MEASURE_PAIR"]) - 1) * len(SIDES) + SIDES.index(os.environ["MEASURE_SIDE"])
-    gated = measure(home() / "ws", "gated", recorded["newest"], 0)
-    rows = [(f"m.{name}", float(value)) for name, value in sorted(recorded["machine"].items())]
-    rows += [("m.samples", float(len(samples)))]
-    rows += pieces("g", gated, units, run)
-    for slot, number in (("x1", 2 * run), ("x2", 2 * run + 1)):
-        rows += pieces(slot, samples[number] if number < len(samples) else None, units, number)
-    with open(os.environ["MEASURE_ROWS"], "a", encoding="utf-8") as out:
-        for piece, seconds in rows:
-            # The harness takes no number below zero; a count the tool's output did not give is written as 0.
-            out.write(f"{piece},{max(seconds, 0.0)}\n")
+        samples.append(measure(ws, "repeat", replayed[-1]))
+    lines = summary(samples, (time.monotonic() - began) / 60)
+    print("\n".join(lines), flush=True)
+    print("Ends with 1 on purpose: the summary above is read from the end of the failed step.", flush=True)
+    sys.exit(1)
 
 
 if __name__ == "__main__":
-    {"prepare": prepare, "time": time_phase}[os.environ["MEASURE_PHASE"]]()
+    {"prepare": prepare}[os.environ["MEASURE_PHASE"]]()
