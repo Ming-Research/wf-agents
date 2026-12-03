@@ -460,8 +460,8 @@ textarea:disabled {
 }
 
 /* The buttons that filter a list by state: drawn as a switch's choices are, side by side, each its state's sign and a
-   count; but each is pressed on its own, so a button pressed, whose state the list hides, takes the fill of a choice
-   taken itself, and is pressed again to show its state, as any button is. */
+   count; but each is pressed on its own, so a button pressed, whose state the list shows, takes the fill of a choice
+   taken itself, and is pressed again to hide its state, as any button is. A state hidden is a button not filled. */
 .state-choices {
   display: inline-flex;
   height: var(--control);
