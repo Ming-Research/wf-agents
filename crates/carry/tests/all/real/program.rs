@@ -1378,7 +1378,16 @@ async fn the_login_directory_a_round_runs_in_is_held_until_the_round_ends() {
     std::fs::write(calls(&real).join("hold"), "").expect("the script is told to hold");
     let work = real.add().await;
     real.act(work, Act::Resume);
-    real.until(|real| calls(real).join("1.held").exists()).await;
+    // The held program says nothing more to the loop, so the loop is taken from for a few milliseconds at a time until
+    // the program has begun.
+    let held = calls(&real).join("1.held");
+    for _ in 0..500 {
+        if held.exists() {
+            break;
+        }
+        let _ = tokio::time::timeout(Duration::from_millis(20), real.until(|_| held.exists())).await;
+    }
+    assert!(held.exists(), "the program did not begin");
     let removed = logins.remove("plan");
     let stays = logins.dir("plan").join("auth.json").exists();
     // The round is let go before the answers are judged, so that a wrong one does not leave it held.
