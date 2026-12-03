@@ -94,5 +94,6 @@ fn a_directory_without_flow_toml_is_no_flow() {
     let source = read(&dir);
     fs::remove_dir_all(&dir).unwrap();
 
-    assert!(source.is_err());
+    // The directory is there and so are its cells: what is missing is the file `read` starts from.
+    assert_eq!(source.unwrap_err().kind(), std::io::ErrorKind::NotFound);
 }
