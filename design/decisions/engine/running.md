@@ -64,7 +64,7 @@ A start refused for a fault of the settings or a data directory another engine h
 
 ### decision the-log-says-each-line-once-with-its-time
 Every line the engine writes to its log begins with its time in UTC, a text said once in a run is not said again, and an orderly end says how many lines were left out as repeats.
-- replaced: Lines with no time, each written as often as it happened, were on main; the owner changed it, because of 37,662 lines of the log 36,294 were one sentence and none had a time, so a fault could not be placed in time or seen among the rest.
+- replaced: Writing each line of the log as often as it happened, with no time, was on main; the owner changed it, because of 37,662 lines of the log 36,294 were one sentence and none had a time, so a fault could not be placed in time or seen among the rest.
 - rejected: an agent proposed saying a repeated text again at most once an hour, with how many times it came between; the owner rejected it, because the simplest rule leaves a fault one line at the time it began, and one that comes back is still on the store or the page, where it stands.
 
 ### decision the-program-and-its-start-are-said-where-the-owner-asks
