@@ -166,21 +166,27 @@ fn with_count(text: &str, again: u64) -> String {
     format!("{text}\n(the text above came {again} more since it was last written)")
 }
 
+/// What is to be written for the text said at `now_ms`, none where it is left out: the text as it is, the text with the
+/// number of times it came again where an hour has passed since it was written, or, where the log let go of what it
+/// remembered, the line that says so before the text.
+fn to_write(said: &mut Said, now_ms: u64, text: &str) -> Option<String> {
+    match said.take(now_ms, text) {
+        Say::NotAgain => None,
+        Say::It { again: 0 } => Some(text.to_string()),
+        Say::It { again } => Some(with_count(text, again)),
+        Say::ItAfterForgetting => Some(format!(
+            "the log said more than {REMEMBERED} different lines and forgot which: lines said before may be said again\n{text}"
+        )),
+    }
+}
+
 /// Says the text, with its time. A text said before is left out and counted until an hour has passed since it was last
 /// written; the first saying after that writes it again, with how many times it came in between.
 pub fn say(text: impl AsRef<str>) {
     let text = text.as_ref();
-    let taken = said().take(now(), text);
-    match taken {
-        Say::NotAgain => {}
-        Say::It { again: 0 } => write(text),
-        Say::It { again } => write(&with_count(text, again)),
-        Say::ItAfterForgetting => {
-            write(&format!(
-                "the log said more than {REMEMBERED} different lines and forgot which: lines said before may be said again"
-            ));
-            write(text);
-        }
+    let written = to_write(&mut said(), now(), text);
+    if let Some(lines) = written {
+        write(&lines);
     }
 }
 
@@ -257,6 +263,37 @@ mod tests {
         assert_eq!(said.take(2 * AN_HOUR, "one"), Say::It { again: 2 });
         // The other text was never written again, and kept its own count.
         assert_eq!(said.take(2 * AN_HOUR, "two"), Say::It { again: 1 });
+        // A clock set back to before the last write is no hour that passed: the saying is left out and counted, and the
+        // hour is judged from the last write once the clock is past it again.
+        assert_eq!(said.take(AN_HOUR, "one"), Say::NotAgain);
+        assert_eq!(said.take(3 * AN_HOUR, "one"), Say::It { again: 1 });
+    }
+
+    // What is written for a saying, as `say` writes it: the text the first time, nothing for a repeat within the hour, the
+    // text and the line with the count once the hour has passed, and, past the bound of what is remembered, the line that
+    // says what was let go of before the text. Fails where the count is dropped from the text written at the hour, a
+    // repeat inside the hour is written, or the arms are exchanged.
+    #[test]
+    fn what_a_saying_writes_is_the_text_then_nothing_within_the_hour_then_the_text_with_its_count() {
+        let mut said = Said::new();
+        assert_eq!(
+            to_write(&mut said, 0, "first\nsecond").as_deref(),
+            Some("first\nsecond")
+        );
+        assert_eq!(to_write(&mut said, 5, "first\nsecond"), None);
+        assert_eq!(to_write(&mut said, AN_HOUR - 1, "first\nsecond"), None);
+        assert_eq!(
+            to_write(&mut said, AN_HOUR, "first\nsecond").as_deref(),
+            Some("first\nsecond\n(the text above came 2 more since it was last written)")
+        );
+        assert_eq!(to_write(&mut said, AN_HOUR + 1, "first\nsecond"), None);
+        let mut said = Said::new();
+        for n in 0..REMEMBERED {
+            to_write(&mut said, 0, &format!("text {n}"));
+        }
+        let forgot = to_write(&mut said, 1, "one more").expect("the text is written");
+        assert!(forgot.starts_with("the log said more than"), "{forgot}");
+        assert!(forgot.ends_with("\none more"), "{forgot}");
     }
 
     // A text written again says, in a line of its own after it, how many times it came again, and each line of both has its
