@@ -68,11 +68,11 @@ fn a_stop_at_once_waits_for_its_yes_and_a_stop_with_nothing_under_way_ends_the_e
         "Nothing is stopped: no round is under way, and `wf-agents stop --now --yes` stops the engine at once.\n"
     );
     assert!(
-        engine.says(&["list"]).starts_with("Works go on; "),
+        plain(&engine.says(&["list"])).starts_with("Works go on; "),
         "the engine still answers"
     );
     assert_eq!(engine.says(&["stop"]), "The engine stopped; no round was under way.\n");
     assert!(engine.ended().success(), "a stop ends the engine with status 0");
     let again = Engine::start(&place);
-    assert!(again.says(&["list"]).starts_with("Works go on; "));
+    assert!(plain(&again.says(&["list"])).starts_with("Works go on; "));
 }

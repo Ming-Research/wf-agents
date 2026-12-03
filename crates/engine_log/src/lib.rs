@@ -199,6 +199,39 @@ mod tests {
         assert_eq!(said.left_out(), 1);
     }
 
+    // A panic is said through the log, so that each line of it has its time, as the standard library's own hook writes
+    // none. The test runs itself again in a process of its own, where the hook is set and the panic made, and reads what
+    // that process wrote to its standard error. Fails where a line of the panic has no time or the panic is not said.
+    #[test]
+    fn a_panic_is_said_with_its_time_on_each_line() {
+        const CHILD: &str = "ENGINE_LOG_TEST_PANICS";
+        if std::env::var_os(CHILD).is_some() {
+            say_panics();
+            panic!("the panic of the test");
+        }
+        let out = std::process::Command::new(std::env::current_exe().expect("the test's own program"))
+            .args(["--exact", "tests::a_panic_is_said_with_its_time_on_each_line"])
+            .env(CHILD, "1")
+            .output()
+            .expect("the test runs again");
+        let said = String::from_utf8(out.stderr).expect("the log is text");
+        assert!(said.contains("the panic of the test"), "{said:?}");
+        for line in said.lines() {
+            let (time, _) = line.split_once(' ').unwrap_or((line, ""));
+            let digits = time.bytes().enumerate().all(|(at, b)| match at {
+                4 | 7 => b == b'-',
+                10 => b == b'T',
+                13 | 16 => b == b':',
+                19 => b == b'Z',
+                _ => b.is_ascii_digit(),
+            });
+            assert!(
+                time.len() == 20 && digits,
+                "a line without its time: {line:?} in {said:?}"
+            );
+        }
+    }
+
     // What the log remembers is bounded: past the number of texts it keeps it lets them go and says so, and a text said
     // before may then be said again. Fails where the memory grows with the texts.
     #[test]

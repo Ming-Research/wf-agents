@@ -1,9 +1,10 @@
 # Installing a build of the engine
 
 How to get the program `wf-agents` that an installation runs: for whoever installs a new build, which today is the
-assistant. It covers the one command that installs a build; the GitHub App the engine acts as on GitHub; and, at its end,
-the gate a machine of self-hosted runners needs where measurements run on it. What belongs to one machine, such as how the
-engine is started again after it stops, is that installation's own and is not said here beyond what the command needs.
+assistant. It covers the one command that installs a build; what the engine keeps of each run it makes; the GitHub App
+the engine acts as on GitHub; and, at its end, the gate a machine of self-hosted runners needs where measurements run on
+it. What belongs to one machine, such as how the engine is started again after it stops, is that installation's own and
+is not said here beyond what the command needs.
 
 The program is made by the workflow `build.yml` on each push to `main`, for macOS on arm64, with the owner's page and
 the flows built into it, and kept 30 days as the artifact `wf-agents-macos-arm64-<commit>`. Nothing is compiled on the
@@ -56,6 +57,25 @@ The store is not copied by the command: the program makes a copy of the store as
 change (`backups/before-migration-*`, the latest seven kept), and the engine keeps a copy each day. A program kept beside
 the installed one cannot run on a store that a later program migrated, which refuses a store with migrations it does not
 have: to go back, put the store's copy from before the migration back with the kept program.
+
+## What the engine keeps of each run
+
+Each time the engine starts and opens its store, it keeps a launch there: the time, the program as `wf-agents --version`
+says it, the text of the settings file as the engine read it (a file changed by hand and not committed is kept as it
+was; each distinct text once), and the version of each flow it runs. `launches`, `launch_flows`, `launch_ends` and
+`settings_texts` hold them; the schema's comments say how to read them, and `settings_texts` is hidden from agents because
+the settings hold paths of the machine, so whoever reads it reads the store's file. Each thing the engine takes for a work
+(each round, try, return, cost and merge) names the launch that took it, so that a row is read to the engine that wrote
+it. A launch ends with its `how` and `why` kept where the engine can: the stop the owner asked for, a signal (`TERM`,
+`INT`, `HUP`, as `launchctl kickstart -k` sends), a fault of the loop and an end of the page's server. A launch that has no
+end, and is followed by a later launch, ended unseen: the program was killed or the machine lost power. The latest launch
+may be running.
+
+A start the engine refuses, for a fault of the settings or a data directory another engine holds, ends before the store is
+opened and keeps no launch: it is only in the log. The log is the engine's standard error: each line begins with its time
+in UTC, a line said once in a run is not said again, and as the engine ends in order it says how many lines it left out
+as repeats. `wf-agents list` says the program the engine runs and since when, and so does the owner's page, in the bar's
+engine part.
 
 What stays by hand, and is the installation's own: starting the engine where the system does not (the command then says
 `no engine answers`), and, where the architect's rules are assembled from main and the settings (`architect/assemble.py`),

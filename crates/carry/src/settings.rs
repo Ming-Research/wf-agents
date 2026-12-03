@@ -1988,24 +1988,25 @@ pub(crate) mod tests {
         );
     }
 
-    // The settings' file is read with its path said on each fault, and one that cannot be read is one fault.
+    // The settings' file is read with its path said on each fault, and one that cannot be read is one fault. The text
+    // the engine keeps of a launch is the file's, byte for byte, even where the file has faults; a file not there has
+    // none.
     #[test]
     fn a_settings_file_says_its_path_on_each_fault_and_one_that_is_not_there_is_one_fault() {
         let dir = tempfile::tempdir().expect("a directory");
         let file = dir.path().join("install.toml");
-        std::fs::write(
-            &file,
-            format!("stray = 1\n{}", SAMPLE.replace("slots = 2", "slots = 0")),
-        )
-        .unwrap();
+        let written = format!("stray = 1\n{}", SAMPLE.replace("slots = 2", "slots = 0"));
+        std::fs::write(&file, &written).unwrap();
         let reading = Settings::load_reading(&file, &programs());
         assert_eq!(reading.faults.len(), 2, "{:?}", reading.faults);
         for fault in &reading.faults {
             assert!(fault.starts_with(&format!("{}: ", file.display())), "{fault}");
         }
+        assert_eq!(reading.text.as_deref(), Some(written.as_str()));
         let missing = Settings::load_reading(&dir.path().join("none.toml"), &programs());
         assert!(missing.settings.is_none());
         assert_eq!(missing.faults.len(), 1, "{:?}", missing.faults);
+        assert_eq!(missing.text, None);
     }
 
     // The App's private key is read as the engine starts: a key that is no file, or one that does not open, is said with

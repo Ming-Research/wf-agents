@@ -53,3 +53,20 @@ The agents' program keeps its settings and sessions in the engine's `profile/`, 
 ### decision agents-run-as-the-engines-user
 The agents' program runs as the engine's own system user, and nothing the engine does keeps it out of the data directory; only the program's own rules do.
 - rejected: an agent proposed another system user for the agents, or else refusing the data directory to their file tools by path and dropping the shell commands that read files; the owner rejected it, because an agent works in its own worktree, and only some harmless commands were to be allowed.
+
+### decision each-launch-of-the-engine-is-kept-with-what-it-ran-on
+Each time the engine runs on a store, a launch is kept with its program, the text of the settings it read and the version of each flow, and later how it ended where the engine could say it.
+- replaced: The program's commit printed once to the log, with no settings kept, was on main; the owner changed it, because after a fault the owner could not tell which code or which limit was running, and wrongly recorded costs could only be mended by guessing.
+
+### decision a-start-the-engine-refuses-is-only-in-the-log
+A start refused for a fault of the settings or a data directory another engine holds ends before the store is opened and keeps no launch; it is said in the log with its time.
+- rejected: an agent proposed keeping a launch and a refused end for a start refused for the settings or flows; the owner rejected it, because every refusing path would open the store first, a restart loop would swell the records, and a launch would no longer always have flows.
+
+### decision the-log-says-each-line-once-with-its-time
+Every line the engine writes to its log begins with its time in UTC, a text said once in a run is not said again, and an orderly end says how many lines were left out as repeats.
+- replaced: Lines with no time, each written as often as it happened, were on main; the owner changed it, because of 37,662 lines of the log 36,294 were one sentence and none had a time, so a fault could not be placed in time or seen among the rest.
+- rejected: an agent proposed saying a repeated text again at most once an hour, with how many times it came between; the owner rejected it, because the simplest rule leaves a fault one line at the time it began, and one that comes back is still on the store or the page, where it stands.
+
+### decision the-program-and-its-start-are-said-where-the-owner-asks
+`wf-agents list` and the owner's page, in the bar's part for the engine, say the program the engine runs and since when, and say no digest of the settings.
+- rejected: an agent proposed saying it in `wf-agents list` alone; the owner rejected it, because after a new program is installed and the engine started again the owner has to see on the page which one runs, and the command line is not the only way.

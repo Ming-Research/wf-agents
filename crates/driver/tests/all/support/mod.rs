@@ -2713,7 +2713,11 @@ pub fn by_time(work: &Work) -> Work {
     let mut moments: Vec<Moment> = Vec::new();
     for moment in &work.moments {
         if moments.last().is_none_or(|last| last.at != moment.at) {
-            moments.push(moment.clone());
+            // Which launch took a thing is what an opening again changes, and no part of what was added and when.
+            moments.push(Moment {
+                launch: None,
+                ..moment.clone()
+            });
         }
     }
     Work {

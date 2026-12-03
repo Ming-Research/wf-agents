@@ -182,6 +182,23 @@ describe("the bar's engine part", () => {
 
   // An act the engine refuses is told where the owner sent it, beside the buttons, and the next act clears it. Fails
   // where the rejection is dropped by reading the engine again, as the owner would see the button do nothing.
+  // The bar says which program the engine runs and since when, so that the owner sees at once whether a new build is the
+  // one that answers: the commit is cut to seven characters, the full version and the time to the second are in the tip.
+  // The time is built from a local date, so that the test does not depend on the time zone. Fails where the bar leaves
+  // the program out, or says it for an engine too old to say it.
+  it('says the program the engine runs and since when, and says nothing of an engine that does not say it', async () => {
+    const since = new Date(2026, 10, 9, 14, 2, 31).getTime();
+    const program = '0.1.0 (23cde5e1f0a94b7c8d2e36a5b90f1c4d7e8a9b0c)';
+    const said = await drawn(engineWith({ running: { program, since } }));
+    const words = [...said.querySelectorAll('.muted.mono')].find((e) => e.textContent?.includes('since'));
+    expect(words?.textContent).toBe('0.1.0 (23cde5e) since 11-09 14:02');
+    expect(words?.getAttribute('title')).toContain(program);
+    expect(words?.getAttribute('title')).toContain('2026-11-09 14:02:31');
+
+    const old = await drawn(engineWith());
+    expect([...old.querySelectorAll('.muted.mono')].filter((e) => e.textContent?.includes('since'))).toEqual([]);
+  });
+
   it('says why the engine refused a pause the owner sent, and clears it once another act is sent', async () => {
     let refusing = true;
     const acts: unknown[] = [];

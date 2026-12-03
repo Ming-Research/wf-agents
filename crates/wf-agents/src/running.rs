@@ -1322,6 +1322,22 @@ mod tests {
         assert_eq!(read.held.len(), 1, "{:?}", read.held);
     }
 
+    // The text a start keeps of the settings is the file as the engine read it, a comment of it too, so that what the engine
+    // ran on is known after the file is changed by hand and never committed. Fails where the text kept is the settings
+    // written again, or none.
+    #[test]
+    fn the_settings_text_a_start_keeps_is_the_file_as_it_was_read() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let (file, data) = installation(dir.path(), |text| format!("# changed by hand\n{text}"));
+        let written = std::fs::read_to_string(&file).unwrap();
+        let read = read(&[flows().join("engineer")], &With::Settings(file), &data);
+        let Some(Read::Settings(_, _, text)) = read.with else {
+            panic!("the settings were not read: {:?}", read.faults)
+        };
+        assert_eq!(text, written);
+        assert!(text.starts_with("# changed by hand\n"), "{text}");
+    }
+
     /// Every file and directory under `dir`, by its path from `dir`, with its size and the time it was changed: what a
     /// directory holds, to see that a read left it as it was.
     fn held_by(dir: &Path) -> Vec<(String, u64, std::time::SystemTime)> {

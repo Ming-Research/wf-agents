@@ -17,6 +17,7 @@ mod failing;
 mod figures;
 mod forking;
 mod going;
+mod launches;
 mod main_unread;
 mod moving_on;
 mod pausing;
