@@ -33,14 +33,14 @@ fn time(s: usize) -> Time {
     Time(START + 1_000_000 + s as u64 * 1000)
 }
 
-/// The work of the item added at this step of the history.
+/// The work of the nth item of the history, each added under a home of its own, added before it.
 fn w(n: u64) -> WorkNumber {
-    WorkNumber(n)
+    WorkNumber(2 * n)
 }
 
 /// What is done at step `s`, or none once the history has ended.
 fn act(h: &H, s: usize) -> Option<Act> {
-    let item = ItemNumber;
+    let item = |n: u64| ItemNumber(2 * n);
     let scripted = match s {
         0 => Act::Add(NewItem {
             writes: vec![first_write("request", None)],
@@ -216,7 +216,10 @@ fn play(cut: Option<(Cut, usize)>) -> Played {
 /// The history with no stop, and how many calls of the store each of its steps made.
 fn straight() -> (Ending, Vec<usize>) {
     let Played { ending, calls, .. } = play(None);
-    let ends: Vec<Decision> = ending.works.iter().map(|(_, _, d)| d.clone()).collect();
+    let ends: Vec<Decision> = (ending.works.iter())
+        .filter(|(head, _, _)| head.flow != "deliver")
+        .map(|(_, _, d)| d.clone())
+        .collect();
     let merged = Decision::Ended(End::Merged);
     let cancelled = Decision::Ended(End::Cancelled);
     assert_eq!(

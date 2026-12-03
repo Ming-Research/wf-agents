@@ -513,9 +513,8 @@ export function mergedItems(before: Items | null, read: ItemsRead): Items {
 }
 
 /// Sets the wait for the next read of the items, or none. It is set while a part shows the items, the page is seen and
-/// a round or a call of a tool is under way in some item: the engine's time bar of such a work and its look at the
-/// work's worktree move with no record changing, so nothing tells the page, and the engine works them out anew only
-/// when it is asked.
+/// a round or a call of a tool is under way in some item: the engine's time bar of such a work moves with no record
+/// changing, so nothing tells the page, and the engine works it out anew only when it is asked.
 function arm(store: ItemsStore) {
   if (store.timer !== null) clearTimeout(store.timer);
   store.timer = null;
