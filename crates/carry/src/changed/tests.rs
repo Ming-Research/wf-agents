@@ -1,6 +1,6 @@
-//! What a work changed, against a repository made for each test: what its head and its worktree hold over where its
-//! branch left main, the same once its worktree and branch are gone and it merged, and one file's diff. Each test makes
-//! a repository of a few commits and runs a few dozen git commands, in well under a second.
+//! What a work changed, against a repository made for each test: what its head holds over where its branch left main,
+//! the same once its worktree and branch are gone and it merged, and one file's diff. Each test makes a repository of a
+//! few commits and runs a few dozen git commands, in well under a second.
 
 use super::*;
 use crate::git::tests::{Repo, commit, run};
@@ -19,15 +19,27 @@ async fn started() -> (Repo, Place) {
     (repo, started.place)
 }
 
-/// Each file changed: its path, lines added and removed, whether binary, and whether committed.
-fn files(changed: &Changed) -> Vec<(&str, u64, u64, bool, bool)> {
-    (changed.changes.files.iter())
-        .map(|f| (f.path.as_str(), f.added, f.removed, f.binary, f.committed))
+/// A look at the work, which must be made.
+async fn looked(known: &Known, repo: &Repo, place: &Place) -> Option<Diffstat> {
+    let said = known.stat(&repo.project, MAIN, (WORK, place)).await;
+    said.unwrap()
+}
+
+/// What the work changed at the head the last look recorded, which must be there.
+async fn listed(known: &Known, repo: &Repo, place: &Place) -> Changes {
+    let said = known.changed(&repo.project, MAIN, WORK, place).await;
+    said.unwrap().expect("a head")
+}
+
+/// Each file changed: its path, lines added and removed, and whether binary.
+fn files(changes: &Changes) -> Vec<(&str, u64, u64, bool)> {
+    (changes.files.iter())
+        .map(|f| (f.path.as_str(), f.added, f.removed, f.binary))
         .collect()
 }
 
 #[tokio::test]
-async fn a_work_changed_what_its_head_and_its_worktree_hold_over_where_its_branch_left_main() {
+async fn a_work_changed_what_its_head_holds_over_where_its_branch_left_main() {
     let (repo, place) = started().await;
     let r = &repo.project.repo;
     let known = Known::default();
@@ -42,37 +54,49 @@ async fn a_work_changed_what_its_head_and_its_worktree_hold_over_where_its_branc
     let left = run(r, &["rev-parse", "main"]);
     // Main moves on after the branch left it: what it brought is none of the work's change.
     commit(r, "elsewhere.txt", "Not the work's.\n");
-    let head = commit(&place.dir, "farewell.txt", "Bye.\nSee you.\n");
-    // A tracked file changed and not committed, a file git does not track whose last line has no newline, and a
-    // binary one.
-    std::fs::write(place.dir.join("greeting.txt"), "Hello.\nHi.\n").unwrap();
-    std::fs::write(place.dir.join("notes.txt"), "One\nTwo\nThree").unwrap();
-    std::fs::write(place.dir.join("blob.bin"), [0u8, 1, 2]).unwrap();
-    let changed = known
-        .changed(&repo.project, MAIN, WORK, &place)
-        .await
-        .unwrap()
-        .expect("a head");
-    let changes = &changed.changes;
+    commit(&place.dir, "farewell.txt", "Bye.\nSee you.\n");
+    let head = commit(&place.dir, "greeting.txt", "Hello.\nHi.\n");
+    let changes = listed(&known, &repo, &place).await;
     assert_eq!(
-        (changes.base.as_str(), changes.head.as_str(), changes.worktree),
-        (left.as_str(), head.as_str(), true)
+        (changes.base.as_str(), changes.head.as_str()),
+        (left.as_str(), head.as_str())
     );
     assert_eq!(
-        files(&changed),
-        [
-            ("blob.bin", 0, 0, true, false),
-            ("farewell.txt", 2, 0, false, true),
-            ("greeting.txt", 1, 0, false, false),
-            ("notes.txt", 3, 0, false, false),
-        ]
+        files(&changes),
+        [("farewell.txt", 2, 0, false), ("greeting.txt", 1, 0, false)]
     );
     let stat = Diffstat {
-        files: 4,
-        added: 6,
+        files: 2,
+        added: 3,
         removed: 0,
     };
-    assert_eq!(changed.stat(), stat);
+    assert_eq!(looked(&known, &repo, &place).await, Some(stat));
+}
+
+// What the worktree holds and is not committed is no change of the work: not counted, not listed, and no diff of it.
+// Before the look counted only what is committed, each of these was counted, listed and diffed.
+#[tokio::test]
+async fn what_the_worktree_holds_and_is_not_committed_is_no_change_of_the_work() {
+    let (repo, place) = started().await;
+    commit(&place.dir, "farewell.txt", "Bye.\n");
+    // A tracked file changed, a file git does not track, a link and a binary file.
+    std::fs::write(place.dir.join("greeting.txt"), "Hello.\nHi.\n").unwrap();
+    std::fs::write(place.dir.join("notes.txt"), "One\nTwo\nThree").unwrap();
+    std::os::unix::fs::symlink("greeting.txt", place.dir.join("link")).unwrap();
+    std::fs::write(place.dir.join("blob.bin"), [0u8, 1, 2]).unwrap();
+    let known = Known::default();
+    let only = Diffstat {
+        files: 1,
+        added: 1,
+        removed: 0,
+    };
+    assert_eq!(looked(&known, &repo, &place).await, Some(only));
+    let changes = listed(&known, &repo, &place).await;
+    assert_eq!(files(&changes), [("farewell.txt", 1, 0, false)]);
+    let diff = |path: &'static str| known.diff(&repo.project, MAIN, (WORK, &place), path);
+    for path in ["greeting.txt", "notes.txt", "link", "blob.bin"] {
+        assert_eq!(diff(path).await.unwrap(), None, "{path}");
+    }
 }
 
 #[tokio::test]
@@ -104,14 +128,13 @@ async fn once_its_worktree_and_branch_are_gone_a_merged_work_changed_what_its_ke
         .await
         .unwrap()
         .expect("the kept head");
-    let changes = &changed.changes;
     assert_eq!(
-        (changes.base.as_str(), changes.head.as_str(), changes.worktree),
-        (left.as_str(), head.as_str(), false)
+        (changed.base.as_str(), changed.head.as_str()),
+        (left.as_str(), head.as_str())
     );
     assert_eq!(
         files(&changed),
-        [("farewell.txt", 1, 0, false, true), ("greeting.txt", 1, 1, false, true)]
+        [("farewell.txt", 1, 0, false), ("greeting.txt", 1, 1, false)]
     );
 }
 
@@ -134,11 +157,10 @@ impl Drop for Hidden<'_> {
     }
 }
 
-// What a work changed is what its head holds beside main and what its worktree holds beside the head, and a look that
-// cannot be made says so; each look is made as it is asked for, since when a look is made again is the cache of the
-// items' to say.
+// What a work changed is what its head holds beside main, and a look that cannot be made says so; each look is made as
+// it is asked for, since when a look is made again is the cache of the items' to say.
 #[tokio::test]
-async fn the_numbers_of_a_work_are_what_its_head_and_its_worktree_hold_and_a_look_that_fails_says_so() {
+async fn the_numbers_of_a_work_are_what_its_head_holds_and_a_look_that_fails_says_so() {
     let (repo, place) = started().await;
     let r = &repo.project.repo;
     let known = Known::default();
@@ -153,44 +175,29 @@ async fn the_numbers_of_a_work_are_what_its_head_and_its_worktree_hold_and_a_loo
     let first = known.stat(&repo.project, MAIN, (WORK, &place)).await;
     assert_eq!(
         first,
-        stat(2, 2, 0),
-        "a look that failed is made again when it is asked for"
+        stat(1, 1, 0),
+        "a look that failed is made again when it is asked for, and counts no file only the worktree holds"
     );
     std::fs::write(place.dir.join("later.txt"), "Later.\n").unwrap();
     let later = known.stat(&repo.project, MAIN, (WORK, &place)).await;
-    assert_eq!(
-        later,
-        stat(3, 3, 0),
-        "what the worktree holds now, not what a look found before"
-    );
+    assert_eq!(later, stat(1, 1, 0), "what the worktree holds is no change");
     commit(&place.dir, "more.txt", "More.\nAnd more.\n");
     let moved = known.stat(&repo.project, MAIN, (WORK, &place)).await;
-    assert_eq!(
-        moved,
-        stat(4, 5, 0),
-        "the head moved, and what the worktree holds beside"
-    );
+    assert_eq!(moved, stat(2, 3, 0), "the head moved");
     git::remove(&repo.project, &place).await.unwrap();
     let gone = known.stat(&repo.project, MAIN, (WORK, &place)).await;
-    assert_eq!(
-        gone,
-        stat(2, 3, 0),
-        "only what the head holds, once the worktree is gone"
-    );
+    assert_eq!(gone, stat(2, 3, 0), "what the head holds, once the worktree is gone");
 }
 
 #[tokio::test]
 async fn the_diff_of_a_file_the_work_changed_is_given_and_of_no_other_path() {
     let (repo, place) = started().await;
     commit(&place.dir, "farewell.txt", "Bye.\n");
-    std::fs::write(place.dir.join("notes.txt"), "One\n").unwrap();
     let known = Known::default();
     let diff = |path: &'static str| known.diff(&repo.project, MAIN, (WORK, &place), path);
     let committed = diff("farewell.txt").await.unwrap().expect("changed");
     assert!(committed.text.contains("+Bye."), "{}", committed.text);
     assert_eq!((committed.path.as_str(), committed.cut), ("farewell.txt", None));
-    let untracked = diff("notes.txt").await.unwrap().expect("changed");
-    assert!(untracked.text.contains("+One"), "{}", untracked.text);
     assert_eq!(
         diff("greeting.txt").await.unwrap(),
         None,
@@ -256,49 +263,14 @@ async fn a_binary_file_the_work_committed_is_listed_as_binary_with_no_lines() {
         .unwrap()
         .expect("a head");
     // Git says `-` for the lines of each side of a binary file, which are no number.
-    assert_eq!(files(&changed), [("img.png", 0, 0, true, true)]);
-}
-
-#[tokio::test]
-async fn a_link_not_tracked_is_one_line_and_a_large_file_not_tracked_is_counted_whole() {
-    let (repo, place) = started().await;
-    std::os::unix::fs::symlink("greeting.txt", place.dir.join("link")).unwrap();
-    // Far more than the 64 KiB a read takes at a time, so the count crosses the end of each piece.
-    std::fs::write(place.dir.join("big.txt"), "x\n".repeat(100_000)).unwrap();
-    let changed = Known::default()
-        .changed(&repo.project, MAIN, WORK, &place)
-        .await
-        .unwrap()
-        .expect("a head");
-    assert_eq!(
-        files(&changed),
-        [("big.txt", 100_000, 0, false, false), ("link", 1, 0, false, false)]
-    );
-}
-
-#[tokio::test]
-async fn a_file_git_ignores_is_no_change_of_the_work() {
-    let (repo, place) = started().await;
-    commit(&place.dir, ".gitignore", "target/\n");
-    std::fs::create_dir(place.dir.join("target")).unwrap();
-    std::fs::write(place.dir.join("target/out.o"), "built\n").unwrap();
-    std::fs::write(place.dir.join("keep.txt"), "Kept.\n").unwrap();
-    let changed = Known::default()
-        .changed(&repo.project, MAIN, WORK, &place)
-        .await
-        .unwrap()
-        .expect("a head");
-    assert_eq!(
-        files(&changed),
-        [(".gitignore", 1, 0, false, true), ("keep.txt", 1, 0, false, false)]
-    );
+    assert_eq!(files(&changed), [("img.png", 0, 0, true)]);
 }
 
 #[tokio::test]
 async fn a_file_named_with_spaces_or_accents_is_listed_and_diffed_by_its_real_name() {
     let (repo, place) = started().await;
     commit(&place.dir, "my file.txt", "Spaced.\n");
-    std::fs::write(place.dir.join("café é.txt"), "Accented.\n").unwrap();
+    commit(&place.dir, "café é.txt", "Accented.\n");
     let known = Known::default();
     let changed = known
         .changed(&repo.project, MAIN, WORK, &place)
@@ -308,7 +280,7 @@ async fn a_file_named_with_spaces_or_accents_is_listed_and_diffed_by_its_real_na
     // Git quotes and escapes such names unless it is told to end each with a zero byte.
     assert_eq!(
         files(&changed),
-        [("café é.txt", 1, 0, false, false), ("my file.txt", 1, 0, false, true)]
+        [("café é.txt", 1, 0, false), ("my file.txt", 1, 0, false)]
     );
     for (path, line) in [("café é.txt", "+Accented."), ("my file.txt", "+Spaced.")] {
         let diff = known
@@ -342,7 +314,7 @@ async fn a_file_moved_is_a_file_removed_and_a_file_added_and_no_program_the_repo
         .expect("a head");
     assert_eq!(
         files(&changed),
-        [("greeting.txt", 0, 1, false, true), ("moved.txt", 1, 0, false, true)]
+        [("greeting.txt", 0, 1, false), ("moved.txt", 1, 0, false)]
     );
     let diff = known
         .diff(&repo.project, MAIN, (WORK, &place), "moved.txt")
@@ -354,22 +326,17 @@ async fn a_file_moved_is_a_file_removed_and_a_file_added_and_no_program_the_repo
 }
 
 #[tokio::test]
-async fn a_work_that_committed_nothing_has_its_head_for_its_base_and_shows_what_its_worktree_holds() {
+async fn a_work_that_committed_nothing_has_its_head_for_its_base_and_changed_no_file() {
     let (repo, place) = started().await;
     let r = &repo.project.repo;
     std::fs::write(place.dir.join("notes.txt"), "Note.\n").unwrap();
-    let changed = Known::default()
-        .changed(&repo.project, MAIN, WORK, &place)
-        .await
-        .unwrap()
-        .expect("a head");
+    let changes = listed(&Known::default(), &repo, &place).await;
     let main = run(r, &["rev-parse", "main"]);
-    let changes = &changed.changes;
     assert_eq!(
         (changes.base.as_str(), changes.head.as_str()),
         (main.as_str(), main.as_str())
     );
-    assert_eq!(files(&changed), [("notes.txt", 1, 0, false, false)]);
+    assert_eq!(files(&changes), []);
 }
 
 #[tokio::test]
@@ -380,13 +347,10 @@ async fn a_work_whose_head_was_never_kept_is_read_at_its_branch_once_its_worktre
         .await
         .unwrap()
         .expect("the branch");
-    assert_eq!(
-        (changed.changes.head.as_str(), changed.changes.worktree),
-        (head.as_str(), false)
-    );
+    assert_eq!(changed.head, head);
     assert_eq!(
         files(&changed),
-        [("farewell.txt", 1, 0, false, true), ("other.txt", 1, 0, false, true)]
+        [("farewell.txt", 1, 0, false), ("other.txt", 1, 0, false)]
     );
 }
 
@@ -400,7 +364,7 @@ async fn the_head_of_a_work_with_no_worktree_is_read_once_and_so_is_what_it_chan
     git::remove(&repo.project, &place).await.unwrap();
     run(r, &["branch", "-D", &place.branch]);
     let known = Known::default();
-    let head = |changed: Option<Changed>| changed.expect("the kept head").changes.head;
+    let head = |changed: Option<Changes>| changed.expect("the kept head").head;
     assert_eq!(
         head(known.changed(&repo.project, MAIN, WORK, &place).await.unwrap()),
         first
@@ -422,29 +386,36 @@ async fn the_head_of_a_work_with_no_worktree_is_read_once_and_so_is_what_it_chan
     );
 }
 
+// A look reads the head and records it; the list and a diff, which the window asks for at any time, are of that head
+// and not of one the agent committed since, so that they agree with the count the look gave. Before, each of them read
+// the branch again, and a window opened during a round listed files the count did not hold.
 #[tokio::test]
-async fn what_the_worktree_holds_is_worked_out_at_each_ask_so_the_changes_grow_as_the_agent_works() {
+async fn the_count_the_list_and_a_diff_are_of_the_head_the_last_look_read_until_the_next_look() {
     let (repo, place) = started().await;
     let known = Known::default();
-    let paths = |changed: Changed| {
-        files(&changed)
-            .iter()
-            .map(|f| (f.0.to_string(), f.1))
-            .collect::<Vec<_>>()
-    };
-    let ask = || known.changed(&repo.project, MAIN, WORK, &place);
-    assert_eq!(paths(ask().await.unwrap().expect("a head")), []);
-    std::fs::write(place.dir.join("notes.txt"), "One\n").unwrap();
+    let first = commit(&place.dir, "farewell.txt", "Bye.\n");
+    let counted = looked(&known, &repo, &place).await;
+    assert_eq!(counted.map(|stat| stat.files), Some(1));
+    commit(&place.dir, "other.txt", "Other.\n");
+    let changes = listed(&known, &repo, &place).await;
+    assert_eq!(changes.head, first);
+    assert_eq!(files(&changes), [("farewell.txt", 1, 0, false)]);
+    let diff = |path: &'static str| known.diff(&repo.project, MAIN, (WORK, &place), path);
     assert_eq!(
-        paths(ask().await.unwrap().expect("a head")),
-        [("notes.txt".to_string(), 1)]
+        diff("other.txt").await.unwrap(),
+        None,
+        "a file only the new commit changed"
     );
-    std::fs::write(place.dir.join("notes.txt"), "One\nTwo\n").unwrap();
-    std::fs::write(place.dir.join("greeting.txt"), "Hello.\nHi.\n").unwrap();
+    assert!(diff("farewell.txt").await.unwrap().is_some());
+    // The next look reads the new head, and the list and the diff go on to it with the count.
+    let counted = looked(&known, &repo, &place).await;
+    assert_eq!(counted.map(|stat| stat.files), Some(2));
+    let changes = listed(&known, &repo, &place).await;
     assert_eq!(
-        paths(ask().await.unwrap().expect("a head")),
-        [("greeting.txt".to_string(), 1), ("notes.txt".to_string(), 2)]
+        files(&changes),
+        [("farewell.txt", 1, 0, false), ("other.txt", 1, 0, false)]
     );
+    assert!(diff("other.txt").await.unwrap().is_some());
 }
 
 #[tokio::test]
@@ -487,65 +458,44 @@ async fn a_diff_over_its_bound_is_cut_at_a_character_with_its_whole_length_said(
     );
 }
 
-/// The path of the index of the work's worktree.
-fn index_of(dir: &Path) -> PathBuf {
-    dir.join(run(dir, &["rev-parse", "--git-path", "index"]))
-}
-
-/// Gives the tracked file a time newer than the index knows, its content as it was: git cannot tell the file is as it
-/// was without reading it, and a refresh would write down what it finds.
-fn touched_later(dir: &Path, file: &str) {
-    let file = std::fs::File::options().write(true).open(dir.join(file)).unwrap();
-    file.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(5_000))
-        .unwrap();
-}
-
+// The look at what a work changed reads commits in the repository and never its worktree, so a filter the configuration
+// names, which git runs on a tracked file of the worktree whose time changed, is not run, and the look is not refused.
 #[tokio::test]
-async fn a_look_at_the_worktree_leaves_its_index_as_it_was_so_an_agent_s_own_git_is_never_held_up() {
+async fn a_filter_the_configuration_names_is_not_run_by_a_look() {
     let (repo, place) = started().await;
-    let index = index_of(&place.dir);
-    touched_later(&place.dir, "greeting.txt");
-    let before = std::fs::read(&index).unwrap();
-    Known::default()
-        .changed(&repo.project, MAIN, WORK, &place)
-        .await
-        .unwrap()
-        .expect("a head");
-    assert_eq!(std::fs::read(&index).unwrap(), before, "a look wrote the index");
-}
-
-// The look at what a work changed diffs its worktree against where its branch left main, which runs the clean filter
-// the configuration names on a tracked file whose time changed, and the work's agent may name one at any time: the
-// configuration is refused before the look, and the filter does not run.
-#[tokio::test]
-async fn a_filter_refuses_the_look_at_a_worktree_and_does_not_run() {
-    let (repo, place) = started().await;
+    commit(&place.dir, "farewell.txt", "Bye.\n");
     let (program, marked) = (repo.data.join("clean"), repo.data.join("clean-ran"));
     crate::git::tests::marking(&program, &marked);
     crate::git::tests::filtering(&repo.project.repo, &program, &place.dir.join("greeting.txt"));
     let known = Known::default();
-    let refused = known
-        .stat(&repo.project, MAIN, (WORK, &place))
-        .await
-        .expect_err("refused");
-    assert!(refused.contains("filter.x.clean"), "{refused}");
+    let counted = looked(&known, &repo, &place).await;
+    assert_eq!(counted.map(|stat| stat.files), Some(1));
+    let diff = known.diff(&repo.project, MAIN, (WORK, &place), "farewell.txt").await;
+    assert!(diff.unwrap().is_some());
     assert!(!marked.exists(), "the clean filter was run");
 }
 
-// How often the look at what a work changed starts git, which the page asks for each work with something under way at
-// each of its reads: the first look at a head works out where the branch left main and what the head changed, and a
-// look at the same head again reads only the head and the worktree.
+// How often a look at what a work changed starts git, which the page asks for once for each new record of a work: the
+// first look at a head reads the head, works out where the branch left main and what the head changed; a look at the
+// same head again reads only the head. What the worktree holds, committed or not, adds no start, and the list of files
+// after a look starts none. Before, the first look started git 8 times and one at the same head 5.
 #[tokio::test]
 async fn the_look_at_what_a_work_changed_starts_git_this_often() {
     let (repo, place) = started().await;
     commit(&place.dir, "farewell.txt", "Bye.\n");
+    std::fs::write(place.dir.join("greeting.txt"), "Hello.\nHi.\n").unwrap();
+    std::fs::write(place.dir.join("notes.txt"), "One\n").unwrap();
     let known = Known::default();
     let (first, starts) =
         crate::git::tests::starts::counted(&repo, known.stat(&repo.project, MAIN, (WORK, &place))).await;
     first.expect("the work is looked at");
-    crate::git::tests::starts::made(&starts, 8);
+    crate::git::tests::starts::made(&starts, 4);
     let (again, starts) =
         crate::git::tests::starts::counted(&repo, known.stat(&repo.project, MAIN, (WORK, &place))).await;
     again.expect("the work is looked at again");
-    crate::git::tests::starts::made(&starts, 5);
+    crate::git::tests::starts::made(&starts, 1);
+    let (listing, starts) =
+        crate::git::tests::starts::counted(&repo, known.changed(&repo.project, MAIN, WORK, &place)).await;
+    listing.expect("the files are listed");
+    crate::git::tests::starts::made(&starts, 0);
 }

@@ -6,3 +6,8 @@ How the engine answers the reads of the owner's page, and when what it answers i
 The engine keeps each item's summary and gives the page, on a cursor, only the items changed since its last read; an item is worked out again only when what its summary is made from changed.
 - replaced: Working every item's summary out again at every read of the items was on main; the owner changed it, because a read took 0.75 to 1.1 s at 354 items and held every other read of the page behind it (data: `research/items-read-measured.md`).
 - replaced: The page taking the whole list of items, 716 KB at 354 items, at each notice of a change was on main; the owner changed it, because the page then read and drew what had not changed (data: `research/items-read-measured.md`).
+
+### decision a-works-changes-are-looked-at-once-for-each-record-and-count-only-what-it-committed
+The engine looks at what a work changed once for each new record of the work, counts only what its branch committed since it left main, and lists files and diffs from the head that look read.
+- replaced: Looking again every 30 seconds while a round or a call was under way was on main; the owner changed it, because each look started git 5 times, about 10 a minute for each work under way, and the number need not be live (data: `crates/carry/src/changed/tests.rs`).
+- replaced: Counting what the work's worktree holds uncommitted, files git does not track included, was on main; the owner changed it, because each look then read git's configuration and compared the worktree, and he reads only the numbers (data: `crates/carry/src/changed/tests.rs`).

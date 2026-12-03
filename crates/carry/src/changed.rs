@@ -1,24 +1,22 @@
 //! What a work changed, as its page shows it, worked out with git in the project's repository: each file between where
-//! the work's branch left main and the work's latest head, together with what its worktree holds that is not committed
-//! while the worktree is there; and the unified diff of one of them. Nothing here writes: git is told to take no lock
-//! it can do without, and a diff against the worktree is told not to write down the stat information it finds
-//! out of date ([`WRITES_NOTHING`]), so that an agent's own git in the worktree is never held up by a look.
+//! the work's branch left main and the work's latest head, and the unified diff of one of them. Only what is committed
+//! is counted: what the work's worktree holds besides is not read. Nothing here writes, and git is told to take no lock
+//! it can do without.
 //!
 //! The work's latest head is its branch while its worktree is there, which holds what it committed since its last round
 //! ended; once the worktree is gone, the reference the engine keeps each head under ([`crate::head::kept`]), or, for a
-//! work whose heads were read before they were kept so, its branch. Where the branch left main is worked out from the
+//! work whose heads were read before they were kept so, its branch. A look ([`Known::stat`]) reads the head and records
+//! it; the list of files and the diff of one ([`Known::changed`], [`Known::diff`]) take the head the last look
+//! recorded, so that a count, a list and a diff are of one head. Where the branch left main is worked out from the
 //! head and main alone ([`base`]), and is the same before the work merges and after; so what a work at a head changed
-//! is worked out once for each head and kept in memory, as is the head of a work with no worktree, whose head nothing
-//! moves until its worktree is made again ([`Known`]). What a worktree holds changes as its agent works: two git
-//! commands and a read of each file not tracked. How long what a look found holds, and when it is looked at again, is
-//! not decided here: the looks are asked for, each time, by the web crate's cache of the items.
+//! is worked out once for each head and kept in memory ([`Known`]). When a look is made, and when it is made again, is
+//! not decided here: the looks are asked for by the web crate's cache of the items, once for each new record of a work.
 //!
 //! The looks of the whole engine share one limit of how many run at once ([`LOOKS`]), whatever read or project they are
 //! for.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::collections::{BTreeMap, HashMap};
+use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use service::{Changes, Diff, Diffstat, FileChanged};
@@ -32,15 +30,6 @@ use crate::settings::Project;
 /// repository's configuration names for a diff run.
 const PLAIN: [&str; 3] = ["--no-renames", "--no-ext-diff", "--no-textconv"];
 
-/// What a diff against the worktree is given so that it writes nothing. `--no-optional-locks` does not stop it: with
-/// `diff.autoRefreshIndex`, which is on unless it is turned off, `git diff` rewrites the index with the stat
-/// information of each file whose time or size changed and whose content did not. A diff is still taken of the
-/// content of such a file, which is the same, and so it lists none. The one-file diff [`Known::diff`] takes is given
-/// it too: `git diff <base> -- <path>` writes the index only where the file's content is the base's while its time
-/// is not what the index knows, and a file is diffed only where the look just listed it as differing from the base,
-/// so that holds only where the agent put it back in the moment between the two; no test can make that moment come.
-const WRITES_NOTHING: [&str; 4] = ["--no-optional-locks", "-c", "diff.autoRefreshIndex=false", "diff"];
-
 /// The most of one file's diff that is given, in bytes: a file made by a program, such as a lock file, can change by
 /// megabytes, which no reader of the page reads whole.
 pub(crate) const DIFF: usize = 1 << 20;
@@ -53,14 +42,20 @@ const LOOKS: usize = 8;
 /// The turns of the looks, taken by every read of every project's repository.
 static LOOKING: Semaphore = Semaphore::const_new(LOOKS);
 
-/// What was worked out so far, kept in memory for the process: what a work at each head changed, by the head; the
-/// latest head of each work with no worktree, by the work; and the pull request each merge's commit names, by the
-/// commit.
+/// What was worked out so far, kept in memory for the process: what a work at each head changed, by the head; the head
+/// the last look of each work read, by the work; and the pull request each merge's commit names, by the commit.
 #[derive(Default)]
 pub(crate) struct Known {
     between: Mutex<HashMap<String, Arc<Between>>>,
-    heads: Mutex<HashMap<WorkNumber, Option<String>>>,
+    heads: Mutex<HashMap<WorkNumber, Head>>,
     pulls: Mutex<HashMap<String, Option<u64>>>,
+}
+
+/// The head a look of a work read: none where the work has no head yet, and whether its worktree was there.
+#[derive(Clone)]
+struct Head {
+    commit: Option<String>,
+    worktree: bool,
 }
 
 /// What a work at a head changed: where its branch left main, and each file changed since, by its path.
@@ -76,21 +71,18 @@ enum Lines {
     Binary,
 }
 
-/// What a work changed, with the paths of the files of it only its worktree holds, which git does not track.
-pub(crate) struct Changed {
-    pub(crate) changes: Changes,
-    untracked: BTreeSet<String>,
-}
-
-impl Changed {
-    /// How many files, and how many lines added and removed in all.
-    pub(crate) fn stat(&self) -> Diffstat {
-        let files = &self.changes.files;
-        Diffstat {
-            files: files.len() as u64,
-            added: files.iter().map(|f| f.added).sum(),
-            removed: files.iter().map(|f| f.removed).sum(),
+/// How many files a work at a head changed, and how many lines added and removed in all.
+fn stat_of(between: &Between) -> Diffstat {
+    let (mut added, mut removed) = (0, 0);
+    for lines in between.files.values() {
+        if let Lines::Text { added: a, removed: r } = lines {
+            (added, removed) = (added + a, removed + r);
         }
+    }
+    Diffstat {
+        files: between.files.len() as u64,
+        added,
+        removed,
     }
 }
 
@@ -101,66 +93,38 @@ fn known<T>(map: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 impl Known {
-    /// How many files the work at its place changed, and how many lines added and removed in them, as
-    /// [`Known::changed`] works them out: a look is made each time it is asked for.
+    /// A look: reads the work's latest head, records it, and says how many files the work at it changed, and how many
+    /// lines added and removed in them. None where the work has no head to tell it from, as before its branch is made.
     pub(crate) async fn stat(
         &self,
         project: &Project,
         main: &str,
         (work, place): (WorkNumber, &Place),
     ) -> Result<Option<Diffstat>, String> {
-        let changed = self.changed(project, main, work, place).await?;
-        Ok(changed.map(|changed| changed.stat()))
+        let _turn = LOOKING.acquire().await;
+        let Some(head) = self.head(&project.repo, work, place, true).await? else {
+            return Ok(None);
+        };
+        let between = self.between(&project.repo, main, &head).await?;
+        Ok(Some(stat_of(&between)))
     }
 
-    /// What the work at its place changed, where `main` names main's head in the repository; none where it has no
-    /// head to tell it from, as before its branch is made. It waits for its turn among the engine's looks. Where the
-    /// worktree is there, the repository's configuration is refused first: the diff against the worktree runs the
-    /// filters it names on each file whose time changed, and the work's agent may write it at any time.
+    /// What the work changed at the head the last look recorded, where `main` names main's head in the repository; at
+    /// the head read now where none is recorded. None where it has no head to tell it from, as before its branch is
+    /// made. It waits for its turn among the engine's looks.
     pub(crate) async fn changed(
         &self,
         project: &Project,
         main: &str,
         work: WorkNumber,
         place: &Place,
-    ) -> Result<Option<Changed>, String> {
-        let repo = &project.repo;
+    ) -> Result<Option<Changes>, String> {
         let _turn = LOOKING.acquire().await;
-        let worktree = place.dir.is_dir();
-        if worktree {
-            git::configuration(project, place).await?;
-        }
-        let Some(head) = self.head(repo, work, place, worktree).await? else {
+        let Some(head) = self.head(&project.repo, work, place, false).await? else {
             return Ok(None);
         };
-        let between = self.between(repo, main, &head).await?;
-        let (files, untracked) = if worktree {
-            in_worktree(&place.dir, &between.base).await?
-        } else {
-            (between.files.clone(), BTreeSet::new())
-        };
-        let files = (files.into_iter())
-            .map(|(path, lines)| {
-                let (added, removed) = match lines {
-                    Lines::Text { added, removed } => (added, removed),
-                    Lines::Binary => (0, 0),
-                };
-                FileChanged {
-                    committed: between.files.contains_key(&path),
-                    binary: lines == Lines::Binary,
-                    added,
-                    removed,
-                    path,
-                }
-            })
-            .collect();
-        let changes = Changes {
-            base: between.base.clone(),
-            head,
-            worktree,
-            files,
-        };
-        Ok(Some(Changed { changes, untracked }))
+        let between = self.between(&project.repo, main, &head).await?;
+        Ok(Some(changes_of(&between, head)))
     }
 
     /// The unified diff of the file of this path the work changed, between where [`Known::changed`] says; none where
@@ -172,34 +136,17 @@ impl Known {
         (work, place): (WorkNumber, &Place),
         path: &str,
     ) -> Result<Option<Diff>, String> {
-        let repo = &project.repo;
-        let Some(changed) = self.changed(project, main, work, place).await? else {
+        let Some(changes) = self.changed(project, main, work, place).await? else {
             return Ok(None);
         };
-        let changes = &changed.changes;
         if !changes.files.iter().any(|f| f.path == path) {
             return Ok(None);
         }
         let _turn = LOOKING.acquire().await;
-        let text = if changed.untracked.contains(path) {
-            let (lead, tail) = (["--no-optional-locks", "diff", "--no-index"], ["--", "/dev/null", path]);
-            let args = [&lead[..], &PLAIN[..], &tail[..]].concat();
-            let said = git::said(&place.dir, &args).await?;
-            match said.code {
-                // It exits with 1 where the two differ, as a file added does.
-                Some(0 | 1) => said.out,
-                _ => return Err(format!("git diff --no-index of {path} failed: {}", said.err)),
-            }
-        } else if changes.worktree {
-            let (lead, tail) = (["--literal-pathspecs"], [changes.base.as_str(), "--", path]);
-            let args = [&lead[..], &WRITES_NOTHING[..], &PLAIN[..], &tail[..]].concat();
-            git::git(&place.dir, &args).await?
-        } else {
-            let lead = ["--literal-pathspecs", "diff"];
-            let tail = [changes.base.as_str(), changes.head.as_str(), "--", path];
-            let args = [&lead[..], &PLAIN[..], &tail[..]].concat();
-            git::git(repo, &args).await?
-        };
+        let lead = ["--literal-pathspecs", "diff"];
+        let tail = [changes.base.as_str(), changes.head.as_str(), "--", path];
+        let args = [&lead[..], &PLAIN[..], &tail[..]].concat();
+        let text = git::git(&project.repo, &args).await?;
         Ok(Some(cut(path, text)))
     }
 
@@ -222,28 +169,34 @@ impl Known {
     }
 
     /// The work's latest head: its branch while its worktree is there; else the reference the engine keeps its head
-    /// under, or its branch where nothing was kept under it; none where there is neither. Of a work with no worktree it
-    /// is read once, until the worktree is made again.
-    async fn head(
-        &self,
-        repo: &Path,
-        work: WorkNumber,
-        place: &Place,
-        worktree: bool,
-    ) -> Result<Option<String>, String> {
-        if worktree {
-            known(&self.heads).remove(&work);
-            return commit_of(repo, &place.reference()).await;
+    /// under, or its branch where nothing was kept under it; none where there is neither. A look reads it again where
+    /// the worktree is there, and records it; what is not a look takes the one recorded, and reads only where none
+    /// is, or where it was read while the worktree was there and the worktree is gone since. Of a work with no worktree
+    /// it is read once, until the worktree is made again.
+    async fn head(&self, repo: &Path, work: WorkNumber, place: &Place, look: bool) -> Result<Option<String>, String> {
+        let worktree = place.dir.is_dir();
+        if !(look && worktree)
+            && let Some(head) = known(&self.heads).get(&work)
+            && head.worktree == worktree
+        {
+            return Ok(head.commit.clone());
         }
-        if let Some(head) = known(&self.heads).get(&work) {
-            return Ok(head.clone());
-        }
-        let head = match commit_of(repo, &crate::head::kept(place)).await? {
-            Some(head) => Some(head),
-            None => commit_of(repo, &place.reference()).await?,
+        let commit = if worktree {
+            commit_of(repo, &place.reference()).await?
+        } else {
+            match commit_of(repo, &crate::head::kept(place)).await? {
+                Some(head) => Some(head),
+                None => commit_of(repo, &place.reference()).await?,
+            }
         };
-        known(&self.heads).insert(work, head.clone());
-        Ok(head)
+        known(&self.heads).insert(
+            work,
+            Head {
+                commit: commit.clone(),
+                worktree,
+            },
+        );
+        Ok(commit)
     }
 
     /// What a work at this head changed, worked out once for each head.
@@ -258,6 +211,29 @@ impl Known {
         let between = Arc::new(Between { base, files });
         known(&self.between).insert(head.to_string(), between.clone());
         Ok(between)
+    }
+}
+
+/// What the work at this head changed, as the page is given it.
+fn changes_of(between: &Between, head: String) -> Changes {
+    let files = (between.files.iter())
+        .map(|(path, lines)| {
+            let (added, removed) = match lines {
+                Lines::Text { added, removed } => (*added, *removed),
+                Lines::Binary => (0, 0),
+            };
+            FileChanged {
+                binary: *lines == Lines::Binary,
+                added,
+                removed,
+                path: path.clone(),
+            }
+        })
+        .collect();
+    Changes {
+        base: between.base.clone(),
+        head,
+        files,
     }
 }
 
@@ -321,70 +297,6 @@ fn numstat(out: &str) -> BTreeMap<String, Lines> {
             Some((path.to_string(), lines))
         })
         .collect()
-}
-
-/// What the worktree holds over `base`: each tracked file whose content there differs from it, commits since the work's
-/// latest head included, and each file git does not track and does not ignore, all of whose lines are added; with the
-/// paths of the latter.
-async fn in_worktree(dir: &Path, base: &str) -> Result<(BTreeMap<String, Lines>, BTreeSet<String>), String> {
-    let args = [&WRITES_NOTHING[..], &["--numstat", "-z"][..], &PLAIN[..], &[base][..]].concat();
-    let mut files = numstat(&git::git(dir, &args).await?);
-    let others = [
-        "--no-optional-locks",
-        "ls-files",
-        "--others",
-        "--exclude-standard",
-        "-z",
-    ];
-    let listed = git::git(dir, &others).await?;
-    let untracked: BTreeSet<String> = (listed.split('\0'))
-        .filter(|path| !path.is_empty())
-        .map(str::to_string)
-        .collect();
-    let (dir_owned, paths): (PathBuf, Vec<String>) = (dir.to_path_buf(), untracked.iter().cloned().collect());
-    let counted = tokio::task::spawn_blocking(move || {
-        (paths.into_iter())
-            .map(|path| {
-                let lines = lines_of(&dir_owned.join(&path)).map_err(|e| format!("{path}: {e}"))?;
-                Ok((path, lines))
-            })
-            .collect::<Result<Vec<_>, String>>()
-    })
-    .await
-    .map_err(|e| format!("the files git does not track could not be read: {e}"))??;
-    files.extend(counted);
-    Ok((files, untracked))
-}
-
-/// How much of a file is looked at for a zero byte, as git looks to tell a binary file.
-const BINARY_AT: usize = 8000;
-
-/// The lines of a file git does not track, all of them added, as git counts them: a symbolic link is one line, its
-/// target; a file with a zero byte in its first [`BINARY_AT`] bytes is binary; the last line counts though it has no
-/// newline. The file is read in pieces, so that a large one is never held whole.
-fn lines_of(path: &Path) -> std::io::Result<Lines> {
-    if std::fs::symlink_metadata(path)?.file_type().is_symlink() {
-        return Ok(Lines::Text { added: 1, removed: 0 });
-    }
-    let mut file = std::fs::File::open(path)?;
-    let (mut piece, mut seen, mut added, mut last) = (vec![0u8; 64 << 10], 0usize, 0u64, b'\n');
-    loop {
-        let read = file.read(&mut piece)?;
-        if read == 0 {
-            break;
-        }
-        let piece = &piece[..read];
-        if seen < BINARY_AT && piece[..read.min(BINARY_AT - seen)].contains(&0) {
-            return Ok(Lines::Binary);
-        }
-        seen += read;
-        added += piece.iter().filter(|b| **b == b'\n').count() as u64;
-        last = piece[read - 1];
-    }
-    if last != b'\n' {
-        added += 1;
-    }
-    Ok(Lines::Text { added, removed: 0 })
 }
 
 /// The diff of the file of this path, cut to [`DIFF`] bytes at a character's start where it is longer, saying its whole
