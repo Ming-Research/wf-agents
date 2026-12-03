@@ -141,6 +141,7 @@ use crate::guard::{Crossing, Guard};
 use crate::held::{Failing, Held, Stop};
 use crate::permissions::{self, Permissions, Told as _};
 use crate::process::{self, Ran};
+use crate::programs::{Git, Purpose};
 use crate::settings::{Programs, Project, Settings};
 use crate::{account, acts, branch, failure, git, kept, protected, returns, session, system, tests_only, tools};
 use program::{Begin, Program, Registry, RoundStart};
@@ -1208,7 +1209,7 @@ impl Inner {
         credential: &Credential,
         lines: &[(String, String)],
     ) -> Command {
-        let mut command = crate::programs::command(&self.settings.program().command);
+        let mut command = crate::programs::command(Purpose::Round(&self.settings.program().command));
         command
             .args(&start.args)
             .env_clear()
@@ -2102,7 +2103,10 @@ impl Inner {
         // worktree, on its branch, is left to the work's end.
         let standing = if fork.ended {
             git::configuration(&of.project, &place).await?;
-            !place.dir.exists() || !git::said(&place.dir, &["symbolic-ref", "--quiet", "HEAD"]).await?.ok
+            !place.dir.exists()
+                || !git::said(Git::Read, &place.dir, &["symbolic-ref", "--quiet", "HEAD"])
+                    .await?
+                    .ok
         } else {
             false
         };
@@ -2115,9 +2119,10 @@ impl Inner {
         });
         if !place.dir.exists() {
             // A worktree whose directory was taken away is named by the repository until it is pruned.
-            git::git(&of.project.repo, &["worktree", "prune"]).await?;
+            git::git(Git::Change, &of.project.repo, &["worktree", "prune"]).await?;
             let dir = place.dir.to_string_lossy().to_string();
             let added = git::git(
+                Git::Change,
                 &of.project.repo,
                 &["worktree", "add", "--detach", &dir, &place.reference()],
             )
@@ -2609,7 +2614,7 @@ pub(crate) async fn looks_at_the_end(
     let unread = |why: String| format!("the change under the protected paths could not be looked at: {why}");
     let base = match protecting || forming {
         true => {
-            let base = git::git(&place.dir, &["merge-base", &of.main, &place.reference()]).await;
+            let base = git::git(Git::Read, &place.dir, &["merge-base", &of.main, &place.reference()]).await;
             Some(base.map_err(|why| if protecting { unread(why) } else { why })?)
         }
         false => None,
@@ -3836,7 +3841,7 @@ mod tests {
         let (ended, starts) = crate::git::tests::starts::counted(&repo, end).await;
         ended.expect("the round's end looks");
         assert!(came.found.is_empty(), "{came:?}");
-        crate::git::tests::starts::made(&starts, 14);
+        crate::git::tests::starts::made(&starts, &[("git read", 13), ("git change", 1)]);
     }
 
     /// A work whose run 7, of R2, ran its first round, its try on these at 3, and whose round ended at 4.

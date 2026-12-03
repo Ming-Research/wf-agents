@@ -509,13 +509,13 @@ async fn the_look_at_what_a_work_changed_starts_git_this_often() {
     let (first, starts) =
         crate::git::tests::starts::counted(&repo, known.stat(&repo.project, MAIN, (WORK, &place))).await;
     first.expect("the work is looked at");
-    crate::git::tests::starts::made(&starts, 4);
+    crate::git::tests::starts::made(&starts, &[("git read", 4)]);
     let (again, starts) =
         crate::git::tests::starts::counted(&repo, known.stat(&repo.project, MAIN, (WORK, &place))).await;
     again.expect("the work is looked at again");
-    crate::git::tests::starts::made(&starts, 1);
+    crate::git::tests::starts::made(&starts, &[("git read", 1)]);
     let (listing, starts) =
         crate::git::tests::starts::counted(&repo, known.changed(&repo.project, MAIN, WORK, &place)).await;
     listing.expect("the files are listed");
-    crate::git::tests::starts::made(&starts, 0);
+    crate::git::tests::starts::made(&starts, &[("git read", 0)]);
 }

@@ -19,6 +19,7 @@ use service::Clock;
 
 use super::{Acts, Host, Inner};
 use crate::git;
+use crate::programs::Git;
 
 /// How young a commit answered with no pull request is asked about again, as the time of its commit stands before the
 /// time of the look: above the look's own interval, which is the least a merge is waited for, and above the time GitHub
@@ -132,14 +133,19 @@ impl<H: Host> Inner<H> {
         let reference = self.host.kept_main();
         let spec = format!("{reference}^{{commit}}");
         let repo = &self.project.repo;
-        let head = git::git(repo, &["rev-parse", "--verify", "--end-of-options", &spec]).await?;
+        let head = git::git(Git::Read, repo, &["rev-parse", "--verify", "--end-of-options", &spec]).await?;
         if let Some((read_at, commits)) = &*held(&self.line.read)
             && *read_at == head
         {
             return Ok(commits.clone());
         }
         let format = "--format=%H%x1f%ct%x1f%an%x1f%s";
-        let log = git::git(repo, &["log", "--first-parent", "--reverse", format, &head, "--"]).await?;
+        let log = git::git(
+            Git::Read,
+            repo,
+            &["log", "--first-parent", "--reverse", format, &head, "--"],
+        )
+        .await?;
         let commits = parse(&log)?;
         *held(&self.line.read) = Some((head, commits.clone()));
         Ok(commits)
