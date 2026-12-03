@@ -60,10 +60,7 @@ impl Rounds for Repository {
             Ok((of.work.0 == 1).then(|| Changes {
                 base: "b0".to_string(),
                 head: "h1".to_string(),
-                files: vec![
-                    file("logo.png", 0, 0, true),
-                    file("src/a.rs", 10, 3, false),
-                ],
+                files: vec![file("logo.png", 0, 0, true), file("src/a.rs", 10, 3, false)],
             }))
         })
     }
