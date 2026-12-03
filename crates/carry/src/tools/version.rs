@@ -61,8 +61,9 @@ impl Words {
         let records = &kept.records;
         let started = records.started.iter().find(|started| started.run == run);
         let cell = started.and_then(|started| flow.cells.iter().find(|cell| cell.id == started.cell));
-        // What a round of the cell is given, as its message gives it: a run whose cell the flow does not hold is given
-        // nothing, and so may ask for nothing.
+        // What a round of the cell is given, as its message gives it.
+        // default: a run whose cell the flow does not hold is given no datum, and so may ask for none, as `may_change`
+        // takes such a run for one that may not change the branch.
         let given: Vec<BlockId> = cell.map_or_else(Vec::new, |cell| {
             (context::message::given(flow, &self.beside, cell).into_iter())
                 .map(|given| given.block)
