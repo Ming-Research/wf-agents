@@ -664,7 +664,7 @@ fn what_an_item_requires_is_never_made_up() {
 #[test]
 fn why_a_return_changes_each_expected_file_is_read_for_the_look_at_the_branch() {
     let flow = flow();
-    let reading = |r: &Value| came(r, &flow, cell(&flow), &words()).expect("it is read");
+    let reading = |r: &Value| came(r, &flow, cell(&flow), &beside()).expect("it is read");
     let mut r = work();
     r["outcome"]["expected_changes"] = json!({"data/a.txt": "The plan says two."});
     let said = reading(&r);
@@ -682,7 +682,7 @@ fn why_a_return_changes_each_expected_file_is_read_for_the_look_at_the_branch() 
     assert_eq!(reading(&r).expected, Some(BTreeMap::new()));
     // A reason that is no text is not of the form.
     r["outcome"]["expected_changes"] = json!({"data/a.txt": 3});
-    assert!(came(&r, &flow, cell(&flow), &words()).is_err());
+    assert!(came(&r, &flow, cell(&flow), &beside()).is_err());
     let tools = json!({"tools": {"query": [{"sql": "select 1"}]}});
     assert_eq!(reading(&tools).expected, None);
 }
