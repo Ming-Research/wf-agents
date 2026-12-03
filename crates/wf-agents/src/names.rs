@@ -1261,6 +1261,16 @@ fn a_marker_covers_what_follows_it_and_not_what_stands_before_it_or_beside_the_e
 }
 
 #[test]
+fn a_marker_inside_a_test_item_or_inside_the_item_of_another_marker_is_no_marker() {
+    let nested = "// external-format(found): a made-up file\nfn a() {\n    // external-format(plan_owner): a made-up file\n    \
+                  f(\"found\");\n    g(\"plan_owner\");\n}\n";
+    assert_eq!(faults_of(nested, true), ["x:5: plan_owner in \"plan_owner\""]);
+    let in_a_test = "#[cfg(test)]\nfn t() {\n    // external-format(found): a made-up file\n    f(\"found\");\n}\n\
+                     fn b() { f(\"found\"); }\n";
+    assert_eq!(faults_of(in_a_test, true), ["x:6: found in \"found\""]);
+}
+
+#[test]
 fn a_marker_works_in_the_pages_code_for_a_literal_and_for_a_key_that_is_no_plain_word() {
     let literal = "// external-format(found): a made-up file\nfunction f(x: any) { return x['found']; }\n\
                    function g(x: any) { return x['found']; }\n";
