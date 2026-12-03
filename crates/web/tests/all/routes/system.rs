@@ -878,8 +878,15 @@ fn a_result_of_version_is_shown_counted_and_judged_as_the_content_of_the_version
         changed: None,
         warm: None,
     };
-    let (mut driver, _) =
-        driver::Driver::open(Box::new(store), vec![flow], 10, Some(policy), None, work::Time(START)).unwrap();
+    let (mut driver, _) = driver::Driver::open(
+        Box::new(store),
+        vec![flow, crate::routes::deliver_flow()],
+        10,
+        Some(policy),
+        None,
+        work::Time(START),
+    )
+    .unwrap();
     given_its_request(&mut driver, START, 5_000);
     given_its_request(&mut driver, START + 60 * S, 10_000);
     let (third, call, request) = given_its_request(&mut driver, START + 120 * S, 60_000);
