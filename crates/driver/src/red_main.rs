@@ -19,18 +19,20 @@
 //! stands on that head. The others are not read, so that what is read does not grow with every merge made.
 //!
 //! A test or a check is red on main of a project while the latest reading of it on the current head of main, in any
-//! work of the project, failed. What the readings say of the test is its spans of failure, each from a failure to the pass that
-//! ended it. Main has been red since the start of the run of such spans, of all the tests, that overlap or touch, up to
-//! the spans still open: one passing while another goes on failing leaves main red, and a new red is one that
-//! begins after every span had ended. A reading is on the current head where its commit, the whole id, is in the latest
-//! version of the block of main of a work that has not ended: the engine writes that block into each of them each time
-//! the head changes ([`crate::Driver::outside`]) with the head in its words, and every version of the words holds it.
-//! The comparison is of heads and not of times, so a reading kept after main moved on, of a run on the head it left, is
-//! not a reading of the head main has, and a move of main is a move whatever else happened to the work as it moved.
-//! Where the latest reading of a test failed on a head that main has left, what the project's main is is not known
-//! until a check runs the test on the new head, and it is not said to be red or green; a red that comes back so is the
-//! same one, since the same time. The same holds where no work of the project has not ended, and so nothing tells which
-//! head main has.
+//! work of the project, failed; a test is red as well where the check judged it, a test new to the project, to have
+//! taken longer than the project's limit for one test (`over_line` of its reading, which says that and nothing of
+//! whether the results say it passed). What the readings say of a test or a check is its spans of failure, each from a
+//! failure to the pass that ended it. Main has been red since the start of the run of such spans, of all the tests,
+//! that overlap or touch, up to the spans still open: one passing while another goes on failing leaves main red, and a
+//! new red is one that begins after every span had ended. A reading is on the current head where its commit, the whole
+//! id, is in the latest version of the block of main of a work that has not ended: the engine writes that block into
+//! each of them each time the head changes ([`crate::Driver::outside`]) with the head in its words, and every version
+//! of the words holds it. The comparison is of heads and not of times, so a reading kept after main moved on, of a run
+//! on the head it left, is not a reading of the head main has, and a move of main is a move whatever else happened to
+//! the work as it moved. Where the latest reading of a test failed on a head that main has left, what the project's
+//! main is is not known until a check runs the test on the new head, and it is not said to be red or green; a red that
+//! comes back so is the same one, since the same time. The same holds where no work of the project has not ended, and
+//! so nothing tells which head main has.
 //!
 //! The works of a project that wait for main to pass are given beside it, as what the planner may look at first; main
 //! is red whether any work waits or not.
@@ -123,7 +125,7 @@ struct Seen {
     head: String,
 }
 
-/// A test a reading says, by its unit and its name, and whether it passed.
+/// A test a reading says, by its unit and its name, and whether it passed and was not judged over the line.
 type TestSaid<'a> = (&'a str, &'a str, bool);
 
 /// A named check a reading says, by its name, and whether it passed.
@@ -143,7 +145,7 @@ struct Said<'a> {
 /// The tests and the named checks a reading says, each as it came to.
 fn says_of(reading: &Reading) -> (Vec<TestSaid<'_>>, Vec<CheckSaid<'_>>) {
     let tests = (reading.tests.iter())
-        .map(|t| (t.unit.as_str(), t.name.as_str(), t.passed))
+        .map(|t| (t.unit.as_str(), t.name.as_str(), t.passed && !t.over_line))
         .collect();
     let checks = (reading.jobs.iter())
         .filter(|job| job.named_check)
@@ -696,6 +698,7 @@ mod tests {
             source,
             commit: commit.to_string(),
             workflow: "ci.yml".to_string(),
+            again: 0,
             jobs: Vec::new(),
             tests: (tests.iter())
                 .map(|(name, passed)| Test {
@@ -703,6 +706,8 @@ mod tests {
                     name: name.to_string(),
                     passed: *passed,
                     millis: Some(10),
+                    over_line: false,
+                    machine: None,
                 })
                 .collect(),
         }
@@ -1005,6 +1010,41 @@ mod tests {
         check(&mut work, 15, "10", "D", "A", &[("t", false)], &[("t", false)]);
         let red = red_of(&[member(1, &work, &block, false)]).expect("the later check failed");
         assert_eq!(red.since, Time(100));
+    }
+
+    // A test the check judged to take longer than the project's limit on the head of main is red there though the run's
+    // results say it passed; the same test judged under the limit there is not.
+    #[test]
+    fn a_test_judged_over_the_line_on_the_head_of_main_is_red_though_it_passed() {
+        let block = BlockId(MAIN_BLOCK.to_string());
+        let on_main = |over_line: bool| {
+            let mut work = work_of(20);
+            says(&mut work, 1, "main at A");
+            let mut slow = reading("run/1/round/1", Source::Fast, "A", &[("t", true)]);
+            slow.tests[0].over_line = over_line;
+            let full = reading("run/1/round/1", Source::Full, "C", &[("t", true)]);
+            work.timed.push(Timed {
+                at: Seq(5),
+                reading: full,
+            });
+            work.timed.push(Timed {
+                at: Seq(6),
+                reading: slow,
+            });
+            work
+        };
+        let over = on_main(true);
+        let red = red_of(&[member(1, &over, &block, false)]).expect("main is red on `t`");
+        assert_eq!(
+            red.tests,
+            [RedTest {
+                unit: "unit".to_string(),
+                name: "t".to_string(),
+                head: "A".to_string()
+            }]
+        );
+        let under = on_main(false);
+        assert_eq!(red_of(&[member(1, &under, &block, false)]), None);
     }
 
     // The works that wait are given beside it.

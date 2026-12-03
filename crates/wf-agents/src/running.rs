@@ -1059,9 +1059,13 @@ mod tests {
             true,
         );
         with_project(&mut settings, dir.path(), "unprotected", Some(&unprotected), false);
-        // A GitHub project that declares no workflows is carried.
-        let no_ci = without_tables(&good, &["[ci.fast]", "[ci.full]"]);
-        assert!(!no_ci.contains("[ci."), "{no_ci}");
+        // A GitHub project that declares no workflows, neither the fast and the full nor a measurement's, is carried.
+        let ci: Vec<&str> = good
+            .lines()
+            .map(str::trim_end)
+            .filter(|line| *line == "[ci]" || line.starts_with("[ci."))
+            .collect();
+        let no_ci = without_tables(&good, &ci);
         with_project(&mut settings, dir.path(), "noci", Some(&no_ci), true);
         // A fast workflow given less time than the CI is given to start (the settings' `github.start_minutes`, 10 for a
         // project that names none) is held; one given exactly that time is carried. The first `too_long` of the

@@ -6,10 +6,15 @@
 //! - `again`: a check or a call of `run_tests` given again after the engine started again, which finds the runs it
 //!   asked for.
 //! - `red`: a check whose full workflows failed tests alone, which are run again on the commit and on main's head.
+//! - `slow`: a check where a test new to the project passed and took longer than the limit the project declares for one
+//!   test, which is run again twice and fails the commit where it takes longer each time.
+//! - `slow_edges`: the same check at its edges: a reading of exactly the line, one name in two units, and tests that
+//!   are not judged for their time.
 //! - `failures`: what a failed test says and the kind of its failure, as the results of a run write them.
 //! - `found`: a call's run found however many runs were made after it, by its number or in the runs made since the
 //!   call began, and said not to be found where GitHub's list cannot show it.
 //! - `looks`: what the waits for runs of a workflow cost GitHub's limit on requests.
+//! - `measured`: the file this repository's measure workflow writes, read as the engine reads a measurement's file.
 //! - `nightly`: the nightly workflows of the project, whose latest runs on main the engine reads.
 //! - `queued`: a run that waits for a runner, which waits on while one is online and is cancelled where none is.
 //! - `pushed`: a push GitHub refuses, which only holds what asked where GitHub fails on its own.
@@ -21,11 +26,14 @@ mod ends;
 mod failures;
 mod found;
 mod looks;
+mod measured;
 mod nightly;
 mod nightly_edges;
 mod pushed;
 mod queued;
 mod red;
+mod slow;
+mod slow_edges;
 mod starts;
 
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -324,6 +332,7 @@ fn check(name: &str, outcome: Outcome) -> Check {
         url: Some(format!("https://github.example/checks/{name}")),
         took,
         queued,
+        labels: Vec::new(),
     }
 }
 

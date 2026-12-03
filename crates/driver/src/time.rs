@@ -1910,6 +1910,7 @@ mod tests {
                 source: work::Source::Fast,
                 commit: "c".to_string(),
                 workflow: "w.yml".to_string(),
+                again: 0,
                 jobs: Vec::new(),
                 tests: Vec::new(),
             },

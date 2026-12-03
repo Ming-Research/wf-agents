@@ -40,14 +40,16 @@ expected = ["crates/carry/tests/fixtures/", "crates/flow/tests/project/"]
 
 # The longest one test run before every merge, by the fast and the full workflows, may take: a time of a millisecond or
 # more, such as `200ms`, `2s` or `1m`, which the engine reads from the declaration. A project that writes none has no
-# limit, and nothing is judged against one. This project writes none yet. It is written so, in the `[ci]` table itself,
-# before the tables of the fast and the full workflow:
-#
-# [ci]
-# test_too_long = "200ms"
+# limit, and nothing is judged against one. A test new to the project (one the merged checks have no record of by its unit
+# and its name) that takes longer than this in the full workflows is run again twice by name; one that takes longer in all
+# three runs fails the check before the merge, and the work is sent back. It is written so, in the `[ci]` table itself,
+# before the tables of the fast and the full workflow.
+[ci]
+test_too_long = "200ms"
 
-# The project's workflows, which the engine runs by hand on main's file with a commit given: the fast and the full. They
-# report every test as JUnit XML, named as an agent asks for it, in the artifact `test-results`.
+# The project's workflows, which the engine runs by hand on main's file with a commit given: the fast and the full, and
+# those of its measurements. The fast and the full report every test as JUnit XML, named as an agent asks for it, in
+# the artifact `test-results`.
 [ci.fast]
 # Builds and runs only the tests and checks it is given.
 workflow = "fast.yml"
@@ -79,6 +81,43 @@ work_input = "work"
 workflows = ["nightly.yml"]
 # The artifact the runs upload their JUnit files in; `test-results` where left out.
 results = "test-results"
+
+# The measurements an agent may name to `run_tests`, each a table `[ci.measure.<name>]` named by the name the agent gives
+# it: a workflow the engine runs by hand on main's file, which uploads what it measured as a CSV file in an artifact. On
+# a self-hosted runner the engine runs one measurement at a time on the machine, of whatever project names that runner,
+# and a request waits for its turn; on `github` each run has a machine of its own. On a self-hosted runner, the step
+# that times first sources the machine's gate, `$HOME/.wf-agents-runner/measure-gate.sh`, and calls
+# `wait_for_a_quiet_machine`, which holds the machine's other jobs off until the step ends; the step fails, naming
+# wf-agents' `docs/installing.md`, where the gate is not installed. This project's measurements all run through its
+# measure workflow, which times the measurement the input `measure` names, the file `measure/<name>`, on the commit
+# its change began from, a twin of that commit and the commit measured, and writes the medians and their differences
+# first (`.github/workflows/measure.yml`, `ci/measure.py`).
+[ci.measure.rust-build]
+# What it measures, which an agent is told beside its name.
+about = """single-thread seconds on one core: the whole rebuild after a change of the lowest crate, and, given \
+`file=PATH tests=NAME,NAME` (and `candidate_file=PATH` where the change moved the file), a fast check's request \
+after a line put on top of that Rust file; the medians and their differences from the base first \
+(`ci/measure_rust_build.py`)"""
+workflow = "measure.yml"
+runner = "14900k"
+# How long a run may take once it has started: one not complete by then is cancelled, and said so. The wait for the
+# machine and for a runner do not count. Its first builds, of each side from nothing, and 15 timed runs of about a
+# minute each come to about 25 minutes (worked out, not measured), and a longer limit takes a merge to set.
+too_long = "1h"
+# The inputs the workflow is always given. The engine fills `{commit}`, the commit measured; `{base}`, the commit the
+# work's change began from; and `{call}`, a value only the request knows, which the workflow's `run-name` holds, so
+# that the engine finds the run. One input holds `{call}`, and one holds `{commit}`.
+inputs = { commit = "{commit}", base = "{base}", call = "{call}", measure = "rust-build" }
+# The inputs an agent may set; one it does not set takes the workflow's default. What an agent gives holds only
+# letters, digits, spaces and `_-.,/:=+`.
+open = ["arguments"]
+# The artifact, and the CSV file in it, that hold what the run measured: a header line naming the columns, then a row
+# for each thing measured.
+artifact = "measurement"
+file = "measurement.csv"
+# The columns of the file that hold a metric, each with its unit: each holds a number in every row. Every other column
+# says what a row measured.
+metrics = { seconds = "s" }
 
 # How a pull request of the project is merged where GitHub is its host: squash, merge or rebase; and whether a work's
 # branch on GitHub is deleted once it is merged.

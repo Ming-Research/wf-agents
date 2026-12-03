@@ -7,5 +7,6 @@ extern crate test_support;
 
 mod cost;
 mod gate;
+mod logins;
 mod real;
 mod workflows;

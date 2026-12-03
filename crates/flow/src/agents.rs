@@ -1892,6 +1892,9 @@ pub struct ResultWords {
     /// time of a job is said the same way.
     pub test: String,
     pub time: String,
+    /// The time of a test that passed and took longer than the limit the project declares for one test (`test_too_long`
+    /// of `[ci]`): `{time}` as `time` has it, and `{line}` that limit in seconds. Said instead of `time`, and only then.
+    pub time_over: String,
     pub passed: String,
     pub failed: String,
     /// A test that failed where its results call the kind of its failure (`type`), said as `{became}` of `test`:
@@ -2573,6 +2576,34 @@ pub struct Check {
     /// A check, as it is named among `{tests}`: `{check}` its name.
     pub check_named: String,
     pub tests_between: String,
+    /// A test new to the project that took longer than the limit the project declares for one test (`test_too_long` of
+    /// `[ci]`) in the full workflows and in both runs again, which fails the commit: `{test}` its name, `{times}` what it
+    /// took in the three runs, in seconds, joined by commas, and `{line}` the limit in seconds.
+    pub too_slow: String,
+    /// The tests that are too slow, as `only_here` and `on_main_too` say the tests that failed again: those that took
+    /// longer than the limit on the commit and not on the head of main, and those that took longer there as well;
+    /// `{main}`, `{head}` and `{tests}` as they have them.
+    pub slow_only_here: String,
+    pub slow_on_main_too: String,
+    /// A test new to the project that took longer than that limit in the full workflows, which is not judged yet because
+    /// the commit failed before it was run again: `{test}`, `{time}` what it took, in seconds, and `{line}`.
+    pub unconfirmed: String,
+    /// What the check before a merge says of how long the tests that passed took, against the history of the machine
+    /// each ran on. Where the tests of a machine took longer together than its own history says, the check fails with
+    /// `slower`: `{machine}`, `{tests}` how many tests the commit shares with each of the machine's last `{checks}`
+    /// merged checks, `{sum}` what they took in the commit and `{median}` what they took in those checks at the
+    /// median, `{line}` the line the sum is judged by, all in milliseconds, and `{slowest}` the tests furthest above
+    /// their own median, each as `slower_test` says it, `{test}`, `{unit}`, `{millis}` and `{median}` of the test,
+    /// joined by `slower_between`. Among its notes, a machine with too few merged checks to judge is said with
+    /// `not_judged` (`{machine}`, `{checks}` it has, `{needed}`), a machine none of whose tests in the commit is in each
+    /// of its last `{checks}` merged checks with `unshared` (`{machine}`, `{checks}`), and the tests that said no machine
+    /// with `unnamed` (`{count}`).
+    pub slower: String,
+    pub slower_test: String,
+    pub slower_between: String,
+    pub not_judged: String,
+    pub unshared: String,
+    pub unnamed: String,
     pub values: CheckValues,
     pub found: Found,
     pub refused: CheckRefused,

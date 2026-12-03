@@ -34,7 +34,7 @@ The engine finds the run it dispatched among the latest runs of the workflow, el
 - rejected: an agent proposed having GitHub return the new run's number at the dispatch, so a wait reads it by number from the start; the owner rejected it, because it is a second way beside the list read, which a 204 answer and a restarted engine still need, and the gap it closes is a few seconds.
 
 ### decision a-red-the-change-did-not-make-is-not-sent-back
-Where only tests and checks run by name failed in the full workflows, the check runs them again: one that passes is flaky, one red on main too holds the work and is main's red, any other fails it.
+Where only tests and checks run by name failed, or new tests ran over the limit, the check reruns them: a failed one that passes is flaky, one red on main too holds the work as main's red, else fails.
 - replaced: Any red in the check holding the work until the owner let it go was on main; the owner changed it, because a red the change did not cause, such as a test that sometimes hangs, held every work it met for the owner.
 - replaced: Running again on main only the tests that failed, and failing the work at once for a check run by name that was red, was on main; the owner changed it, because while main's lint was red every work was sent back with a red it had not made.
 - rejected: an agent proposed letting through every red the change did not cause, with an item to fix it; the owner rejected it, because while main is red, a change that broke the same test would not be seen.
@@ -61,3 +61,10 @@ A measurement on a self-hosted machine takes the machine's gate and waits for th
 The engine reads each `[ci.nightly]` workflow's latest runs on main as it starts and once an hour, one request each, and runs none; what it reads is kept in the installation's records, not a work's.
 - rejected: an agent proposed dispatching the nightly workflow once after each merge to main while it is red, so that a red goes sooner; the owner rejected it, because the engine would need a dispatch, a read of that run and a time limit for it, and every merge while red would cost a full run.
 - rejected: an agent proposed dispatching the nightly workflow after every merge to main; the owner rejected it, because the checks the project moved to the night would then run on every merge, against why they were moved, at the highest cost.
+
+### decision a-check-is-sent-back-where-the-tests-main-has-took-longer-on-their-machine
+The check before a merge sends a work back where its tests that main has took past 1.7 times the median of the same machine's last merged checks; a machine with fewer than 19 is not judged.
+- replaced: Judging that a test got slower by the line twice its largest time minus its median was on main; the owner changed it, because an extreme value lifts that line: on the sum of the tests' times it is 3.1 times the median (data: `research/merge-check-time-by-machine.md`).
+- replaced: Only reporting the tests that got slower and the series of the CI's times that grew, holding no work, was on main; the owner changed it, because the tests main already has slower as a whole should hold the work that makes them so.
+- rejected: an agent proposed running the full workflows again where the first check is past the line, and holding the work only where both are; the owner rejected it, because a check judged once costs no further run (data: `research/merge-check-time-by-machine.md`).
+- rejected: an agent proposed judging by processor time and instruction counts and by another run of the full workflows on main's head; the owner rejected it, because it is too complex, and the machine is stable: what is slow is the eight runners competing for the processor.

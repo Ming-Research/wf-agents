@@ -308,6 +308,20 @@ pub(crate) fn before_follows_were_kept(mut work: Work) -> Work {
     work
 }
 
+/// The rows of a table as a dump gives them, each with the value 0 after its last column, as a column a migration adds
+/// with the default 0 gives them: in the order a dump gives rows.
+fn with_a_zero_added(rows: &[Vec<String>]) -> Vec<Vec<String>> {
+    let mut rows: Vec<Vec<String>> = (rows.iter())
+        .map(|row| {
+            let mut row = row.clone();
+            row.push("Integer(0)".to_string());
+            row
+        })
+        .collect();
+    rows.sort();
+    rows
+}
+
 /// The work as a file made before the migration written at this minute holds it, and a current file that holds it: the rows a store of this version keeps, each copied into the earlier file in the columns its table has there.
 pub(crate) fn kept_in(minute: &str, work: &Work) -> (Db, Db) {
     kept_in_works(minute, &[work])
@@ -514,10 +528,10 @@ fn a_file_before_pause_all_was_a_pause_of_each_work_is_migrated_keeping_each_pau
 }
 
 // A file made before the conclusion of a job was kept is migrated: each test of a run it kept stays as it was, with its
-// time, each job stays with its time and reads as one with no conclusion that is no named check, and the table of the
-// merges is added, empty. Fails where the rebuild of the tables of a run's jobs and tests loses a row or a time, where a
-// job kept before reads as one that passed or failed or as a named check, or where the table of the merges is left out.
-// Milliseconds.
+// time and with no machine (the machines are kept by a later migration, which adds the column), each job stays with its
+// time and reads as one with no conclusion that is no named check, and the table of the merges is added, empty. Fails
+// where the rebuild of the tables of a run's jobs and tests loses a row or a time, where a job kept before reads as one
+// that passed or failed or as a named check, or where the table of the merges is left out. Milliseconds.
 #[test]
 fn a_file_before_the_conclusion_of_a_job_was_kept_is_migrated_keeping_its_tests_and_jobs_and_reading_each_job_as_without_a_conclusion()
  {
@@ -540,7 +554,21 @@ fn a_file_before_the_conclusion_of_a_job_was_kept_is_migrated_keeping_its_tests_
     let store = old.open();
     assert_eq!(done(&old.path), all_migrations());
     let after = dump(&old.path);
-    assert_eq!(after["timed_tests"], before["timed_tests"], "no test lost or changed");
+    // A test kept before the machines were kept has no machine, and one kept before the check judged tests by the
+    // line was judged by none: the columns added after the others are none and 0, in the order they were added.
+    let mut with_no_machine: Vec<Vec<String>> = (before["timed_tests"].iter())
+        .map(|row| {
+            let mut row = row.clone();
+            row.push("Null".to_string());
+            row
+        })
+        .collect();
+    with_no_machine.sort();
+    assert_eq!(
+        after["timed_tests"],
+        with_a_zero_added(&with_no_machine),
+        "no test lost or changed"
+    );
     assert_eq!(after["timed_jobs"].len(), before["timed_jobs"].len(), "no job lost");
     assert_eq!(after["merges"], Vec::<Vec<String>>::new());
     assert_eq!(
@@ -554,6 +582,84 @@ fn a_file_before_the_conclusion_of_a_job_was_kept_is_migrated_keeping_its_tests_
         "a job kept before reads as one with no conclusion that is no named check"
     );
     assert_eq!(loaded, work, "the rest is read as it was kept");
+}
+
+// A file made before the runs of one commit were told apart is migrated: each run it kept reads as the first run of its
+// commit and each test it kept as one the check before a merge judged for its time in none of them, which is what the
+// file recorded, and a run again of the same commit and a test judged over the line, written to the file afterwards,
+// are kept beside them and read back. Fails where the migration leaves a column out, fills one in with another value,
+// or makes the checks of the new columns refuse what a store of this version writes. Milliseconds.
+#[test]
+fn a_file_before_the_runs_again_of_a_commit_were_told_apart_is_migrated_and_reads_each_run_as_the_first_and_each_test_as_not_judged()
+ {
+    let mut d = Driver::new();
+    history(&mut d);
+    let work = d.work;
+    assert!(
+        work.timed.iter().any(|t| !t.reading.tests.is_empty()),
+        "the history has no run with tests"
+    );
+    assert!(
+        work.timed
+            .iter()
+            .all(|t| t.reading.again == 0 && t.reading.tests.iter().all(|test| !test.over_line)),
+        "the history holds no run again and no test judged"
+    );
+    let (old, new) = kept_in("202612010900", &work);
+    let before = dump(&old.path);
+    let file = Connection::open(&old.path).expect("the database opens");
+    let lacks = |sql: &str| file.prepare(sql).is_err();
+    assert!(
+        lacks("SELECT again FROM timed"),
+        "a file made before the migration has no column for the run again"
+    );
+    assert!(
+        lacks("SELECT over_line FROM timed_tests"),
+        "a file made before the migration has no column for the line"
+    );
+    drop(file);
+    let mut store = old.open();
+    assert_eq!(done(&old.path), all_migrations());
+    assert_eq!(
+        shape(&old.path),
+        shape(&new.path),
+        "the migrated file has other tables than a new one"
+    );
+    let after = dump(&old.path);
+    assert_eq!(
+        after["timed"],
+        with_a_zero_added(&before["timed"]),
+        "each run is kept, as the first of its commit"
+    );
+    assert_eq!(
+        after["timed_tests"],
+        with_a_zero_added(&before["timed_tests"]),
+        "each test is kept, as one the check judged none of"
+    );
+    let mut loaded = store.load(WorkNumber(1)).expect("the work loads");
+    assert_eq!(loaded, work, "the work is read as it was kept");
+    // A run again of the same commit, and a test judged over the line, written afterwards.
+    let with_tests = loaded.timed.iter().find(|t| !t.reading.tests.is_empty());
+    let first = with_tests.expect("a run with tests").reading.clone();
+    let again = work::Reading {
+        again: 1,
+        tests: (first.tests.iter().cloned())
+            .map(|test| work::timed::Test {
+                over_line: true,
+                ..test
+            })
+            .collect(),
+        ..first
+    };
+    let last_timed = loaded.timed.last().map_or(0, |t| t.at.0 + 1);
+    let at = Seq(last_timed.max(loaded.records.next_place().0));
+    loaded.timed.push(work::Timed { at, reading: again });
+    store.save(WorkNumber(1), &loaded).expect("the work is saved");
+    assert_eq!(
+        store.load(WorkNumber(1)),
+        Ok(loaded.clone()),
+        "what is written after is read back"
+    );
 }
 
 #[test]

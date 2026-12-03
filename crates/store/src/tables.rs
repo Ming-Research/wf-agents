@@ -650,7 +650,7 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     )?;
     let runs = rows(
         db,
-        "SELECT at, asking, source, commit_id, workflow FROM timed WHERE work = ?1 ORDER BY at",
+        "SELECT at, asking, source, commit_id, workflow, again FROM timed WHERE work = ?1 ORDER BY at",
         w,
         |row| {
             Ok((
@@ -659,6 +659,7 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
                 row.get::<_, String>(2)?,
                 row.get::<_, String>(3)?,
                 row.get::<_, String>(4)?,
+                row.get::<_, u32>(5)?,
             ))
         },
     )?;
@@ -686,7 +687,8 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     let mut tests: BTreeMap<Seq, Vec<Test>> = BTreeMap::new();
     for (at, test) in rows(
         db,
-        "SELECT t.at, n.unit, n.name, t.passed, t.millis FROM timed_tests t JOIN test_names n ON n.test = t.test \
+        "SELECT t.at, n.unit, n.name, t.passed, t.millis, m.name, t.over_line FROM timed_tests t \
+         JOIN test_names n ON n.test = t.test LEFT JOIN machines m ON m.machine = t.machine \
          WHERE t.work = ?1 ORDER BY t.at, n.unit, n.name",
         w,
         |row| {
@@ -697,13 +699,15 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
                     name: row.get(2)?,
                     passed: row.get(3)?,
                     millis: row.get(4)?,
+                    machine: row.get(5)?,
+                    over_line: row.get(6)?,
                 },
             ))
         },
     )? {
         tests.entry(at).or_default().push(test);
     }
-    for (at, asking, source, commit, workflow) in runs {
+    for (at, asking, source, commit, workflow, again) in runs {
         let source = Source::named(&source).ok_or_else(|| Fault::Value {
             table: "timed",
             message: format!("{source:?} is no source of a run's times"),
@@ -715,6 +719,7 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
                 source,
                 commit,
                 workflow,
+                again,
                 // default: a timed entry with no rows of jobs has no jobs, which is a legal list.
                 jobs: jobs.remove(&at).unwrap_or_default(),
                 // default: a timed entry with no rows of tests has no tests, which is a legal list.
@@ -1388,8 +1393,9 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
         let r = &t.reading;
         execute(
             db,
-            "INSERT INTO timed (work, at, asking, source, commit_id, workflow) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![w, t.at.0, r.asking, r.source.as_str(), r.commit, r.workflow],
+            "INSERT INTO timed (work, at, asking, source, commit_id, workflow, again) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![w, t.at.0, r.asking, r.source.as_str(), r.commit, r.workflow, r.again],
         )?;
         for job in &r.jobs {
             execute(
@@ -1413,12 +1419,29 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
                 "INSERT OR IGNORE INTO test_names (unit, name) VALUES (?1, ?2)",
                 params![test.unit, test.name],
             )?;
+            if let Some(machine) = &test.machine {
+                execute(
+                    db,
+                    "INSERT OR IGNORE INTO machines (name) VALUES (?1)",
+                    params![machine],
+                )?;
+            }
             // A test that a run reports twice (as a run that ran it again) keeps its first reading.
             execute(
                 db,
-                "INSERT OR IGNORE INTO timed_tests (work, at, test, passed, millis) \
-                 VALUES (?1, ?2, (SELECT test FROM test_names WHERE unit = ?3 AND name = ?4), ?5, ?6)",
-                params![w, t.at.0, test.unit, test.name, test.passed, test.millis],
+                "INSERT OR IGNORE INTO timed_tests (work, at, test, passed, millis, machine, over_line) \
+                 VALUES (?1, ?2, (SELECT test FROM test_names WHERE unit = ?3 AND name = ?4), ?5, ?6, \
+                         (SELECT machine FROM machines WHERE name = ?7), ?8)",
+                params![
+                    w,
+                    t.at.0,
+                    test.unit,
+                    test.name,
+                    test.passed,
+                    test.millis,
+                    test.machine,
+                    test.over_line
+                ],
             )?;
         }
     }

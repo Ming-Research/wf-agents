@@ -16,7 +16,8 @@
 //! the latest runs alone.
 //!
 //! - fast: runs only the tests and checks a request names, and builds only what they need; every `run_tests` that names
-//!   a test or a check is run by it, and so is what the check before a merge runs again of what failed.
+//!   a test or a check is run by it, and so is what the check before a merge runs again of what failed and of the tests
+//!   new to the project that took longer in the full workflows than the project's limit for one test.
 //! - a measurement: the workflow a measurement the project declares names (`ci.measure.<name>`), run for each
 //!   measurement a request names, on the commit, with the commit the work's change began from among its inputs where
 //!   the declaration puts it there; it reports what it measured as a CSV file, which the engine gives as the file holds
@@ -43,6 +44,7 @@ use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
 use driver::red_main::{Known, RedCheck, RedTest};
+use driver::timed::{Judged, Merge, slower};
 use flow::agents::{Ci, CiFast, CiFull, Measurement, MeasurementWords, ResultWords, Tool, fill};
 use store::WorkNumber;
 use uuid::Uuid;
@@ -65,6 +67,9 @@ pub(super) struct Request<'a> {
     pub(super) work: WorkNumber,
     pub(super) commit: &'a str,
     pub(super) asking: Asking,
+    /// Which run again of the same tests on the same commit this asks for: none for the first run, and one more for
+    /// each after it, so that each is a run of its own, found again and kept as such.
+    pub(super) again: u32,
 }
 
 /// The workflow to run, the artifact its results are in, and what it is run with.
@@ -302,21 +307,48 @@ pub(super) fn unexplained<'a>(
 
 /// The full workflows red with failed tests and failed checks the fast workflow runs by name alone: what they found,
 /// said as the check says it, the names of the tests they failed, the names of the checks they failed, and their runs'
-/// links.
+/// links. Where nothing failed, and the tests run again are those that took long, `first` is none, and `tests` and
+/// `checks` are empty.
 struct Failing {
-    first: String,
+    first: Option<String>,
     tests: Vec<String>,
     checks: Vec<String>,
     urls: String,
 }
 
-/// What the tests and the checks the full workflows failed came to when they were run again: what fails the commit, or
-/// what holds it, in words, and neither where it passes; and each test or check that failed and then passed, in words.
+/// A test new to the project that passed in the full workflows and took longer there than the project's limit for one
+/// test: the unit it is in, its name, and its time, the slowest where more than one run gave one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Candidate {
+    unit: String,
+    name: String,
+    millis: u64,
+}
+
+/// The tests new to the project that took longer in the full workflows than the project's limit for one test, which
+/// the check runs again to judge, and that limit in milliseconds. With no limit declared there is no candidate.
+struct Slow {
+    limit: u64,
+    candidates: Vec<Candidate>,
+}
+
+/// What a run made again to judge the time of the tests it names is read for: the limit, and the tests that were
+/// candidates, of which a reading over the limit is kept as such ([`Test::over_line`](work::timed::Test::over_line)).
+struct Judging<'a> {
+    limit: u64,
+    tests: &'a [Candidate],
+}
+
+/// What the tests and the checks the full workflows failed, and the new tests that took long there, came to when they
+/// were run again: what fails the commit, or what holds it, in words, and neither where it passes; each test or check
+/// that failed and then passed, in words; and what is said beside, of the new tests that took long and are not judged
+/// yet.
 #[derive(Default)]
 struct Again {
     failed: Option<String>,
     held: Option<String>,
     flaky: Vec<String>,
+    notes: Vec<String>,
 }
 
 impl Again {
@@ -326,6 +358,99 @@ impl Again {
             failed: Some(said.join("\n\n")),
             ..Again::default()
         }
+    }
+}
+
+/// The paragraphs of a failure of the commit: what the full workflows found where they found something, then these.
+fn lead(first: &Option<String>, rest: Vec<String>) -> Vec<String> {
+    first.iter().cloned().chain(rest).collect()
+}
+
+/// The tests that took long in the full workflows, as the check says each of them is not judged yet.
+fn unconfirmed(check: &flow::agents::Check, slow: &Slow) -> Vec<String> {
+    let line = seconds(slow.limit);
+    (slow.candidates.iter())
+        .map(|c| {
+            let time = seconds(c.millis);
+            fill(
+                &check.unconfirmed,
+                &[("test", &c.name), ("time", &time), ("line", &line)],
+            )
+        })
+        .collect()
+}
+
+/// A time in milliseconds as seconds, as a number says it: `0.35`, `2`.
+fn seconds(millis: u64) -> String {
+    format!("{}", millis as f64 / 1000.0)
+}
+
+/// The tests of the passed cases of the runs that took longer than the limit and that the project's merged checks do
+/// not have (`stop`), so that they are new to it, and that no file of the artifact lists as a test run every night: each
+/// once, at its slowest, in the order of its unit and name. A run whose results could not be read has none.
+fn slow_new(ran: &[Ran], limit: u64, stop: &Stop) -> Vec<Candidate> {
+    let nightly = |unit: &str, name: &str| {
+        ran.iter()
+            .any(|one| one.results.as_ref().is_ok_and(|run| run.night.has(unit, name)))
+    };
+    let mut slowest: BTreeMap<(String, String), u64> = BTreeMap::new();
+    for one in ran {
+        // default: a run whose results could not be read has no test to judge, and the check fails for it as a run it
+        // could not read, whatever its tests were.
+        let Ok(run) = &one.results else {
+            continue;
+        };
+        for case in &run.cases {
+            let Some(millis) = case.millis else {
+                continue;
+            };
+            let (unit, name) = (case.test.unit.as_str(), case.test.name.as_str());
+            if case.outcome != results::Outcome::Passed
+                || millis <= limit
+                || stop.is_known(unit, name)
+                || nightly(unit, name)
+            {
+                continue;
+            }
+            let at = slowest.entry((unit.to_string(), name.to_string())).or_insert(0);
+            *at = (*at).max(millis);
+        }
+    }
+    (slowest.into_iter())
+        .map(|((unit, name), millis)| Candidate { unit, name, millis })
+        .collect()
+}
+
+/// What one candidate's run again says of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Reread {
+    /// It took the limit or less.
+    Under,
+    /// It took longer, this many milliseconds.
+    Over(u64),
+    /// A test of its name failed.
+    Failed,
+    /// The run gave no passed test of its unit and name with a time.
+    Unjudged,
+}
+
+/// What the run again says of the candidate, from what became of the tests it named.
+fn judge_candidate(rows: &[results::Row<'_>], candidate: &Candidate, limit: u64) -> Reread {
+    let Some(row) = rows.iter().find(|row| row.named == candidate.name) else {
+        return Reread::Unjudged;
+    };
+    match row.became {
+        Became::Failed => Reread::Failed,
+        Became::Passed => {
+            let own = (row.matched.iter())
+                .find(|case| case.test.unit == candidate.unit && case.outcome == results::Outcome::Passed);
+            match own.and_then(|case| case.millis) {
+                Some(millis) if millis > limit => Reread::Over(millis),
+                Some(_) => Reread::Under,
+                None => Reread::Unjudged,
+            }
+        }
+        _ => Reread::Unjudged,
     }
 }
 
@@ -394,11 +519,90 @@ fn judged<'a>(ran: &'a [Ran], tests: &'a [String]) -> Option<Vec<results::Row<'a
     Some(results::rows(tests, run))
 }
 
+/// The machine the job that reported a test ran on: where it ran on a self-hosted runner, the project's declared runner
+/// name among the labels it asked for; none where it asked for none of that name; where it ran on a machine of the
+/// host's, what its results file says of it, which is none where the file says none.
+fn machine_of(job: Option<&Check>, declared: &str, said: Option<&String>) -> Option<String> {
+    match job {
+        Some(job) if job.labels.iter().any(|label| label == "self-hosted") => {
+            job.labels.iter().find(|label| *label == declared).cloned()
+        }
+        _ => said.cloned(),
+    }
+}
+
+/// What the check before a merge says of how long the tests that passed took, against the history of the machine each
+/// ran on: the failure, where a machine's tests took longer together than its own history says, one for each such
+/// machine; and a note for each machine too young in merged checks to judge, and for the tests that said no machine.
+/// `needed` is how many merged checks a machine needs to be judged.
+fn by_time(words: &flow::agents::Check, needed: usize, judged: &Judged) -> (Option<String>, Vec<String>) {
+    let said: Vec<String> = (judged.slower.iter())
+        .map(|slower| {
+            let slowest: Vec<String> = (slower.slowest.iter())
+                .map(|test| {
+                    fill(
+                        &words.slower_test,
+                        &[
+                            ("test", &test.name),
+                            ("unit", &test.unit),
+                            ("millis", &test.millis.to_string()),
+                            ("median", &test.median.to_string()),
+                        ],
+                    )
+                })
+                .collect();
+            fill(
+                &words.slower,
+                &[
+                    ("machine", &slower.machine),
+                    ("tests", &slower.tests.to_string()),
+                    ("checks", &slower.checks.to_string()),
+                    ("sum", &slower.sum.to_string()),
+                    ("median", &slower.median.to_string()),
+                    ("line", &slower.line.to_string()),
+                    ("slowest", &slowest.join(&words.slower_between)),
+                ],
+            )
+        })
+        .collect();
+    let mut notes: Vec<String> = (judged.unjudged.iter())
+        .map(|young| {
+            fill(
+                &words.not_judged,
+                &[
+                    ("machine", &young.machine),
+                    ("checks", &young.checks.to_string()),
+                    ("needed", &needed.to_string()),
+                ],
+            )
+        })
+        .collect();
+    notes.extend((judged.unshared.iter()).map(|alone| {
+        fill(
+            &words.unshared,
+            &[("machine", &alone.machine), ("checks", &alone.checks.to_string())],
+        )
+    }));
+    if judged.unnamed > 0 {
+        notes.push(fill(&words.unnamed, &[("count", &judged.unnamed.to_string())]));
+    }
+    ((!said.is_empty()).then(|| said.join("\n\n")), notes)
+}
+
 /// What the jobs and the tests of a run came to, as the work's records keep it: each job that ran to a conclusion or
 /// that GitHub gave a time for, with whether it passed and whether its name is one of the checks the fast workflow runs
-/// by name (`named`), and each test the run ran, with its time where it gave one. A run whose results could not be
-/// read has its jobs only.
-fn reading(ran: &Ran, source: Source, workflow: &str, request: Request<'_>, named: &[String]) -> Reading {
+/// by name (`named`), and each test the run ran, with its time where it gave one and the machine it ran on, by the
+/// runner the project's declaration names for the workflow (`declared`); one of the candidates `judging` gives that
+/// took longer than its limit said so. A run whose results could not be read has its jobs only.
+fn reading(
+    ran: &Ran,
+    source: Source,
+    workflow: &str,
+    declared: &str,
+    request: Request<'_>,
+    named: &[String],
+    judging: Option<&Judging<'_>>,
+) -> Reading {
     let jobs = (ran.jobs.iter())
         .filter_map(|job| {
             let passed = match job.outcome {
@@ -427,6 +631,15 @@ fn reading(ran: &Ran, source: Source, workflow: &str, request: Request<'_>, name
                 name: case.test.name.clone(),
                 passed: case.outcome == results::Outcome::Passed,
                 millis: case.millis,
+                machine: machine_of(
+                    ran.jobs.iter().find(|job| job.name == case.job),
+                    declared,
+                    case.machine.as_ref(),
+                ),
+                over_line: judging.is_some_and(|judging| {
+                    case.millis.is_some_and(|millis| millis > judging.limit)
+                        && (judging.tests.iter()).any(|c| c.unit == case.test.unit && c.name == case.test.name)
+                }),
             })
             .collect(),
         // default: this builds the record of how long jobs and tests took, so a run with unreadable results keeps only
@@ -438,6 +651,7 @@ fn reading(ran: &Ran, source: Source, workflow: &str, request: Request<'_>, name
         source,
         commit: request.commit.to_string(),
         workflow: workflow.to_string(),
+        again: request.again,
         jobs,
         tests,
     }
@@ -856,7 +1070,7 @@ impl<A: Api> GitHub<A> {
         named: &Named,
         stop: &Stop,
     ) -> Result<Option<String>, Failed> {
-        let Some(ran) = self.execute_role(&role, request, named, stop).await? else {
+        let Some(ran) = self.execute_role(&role, request, named, None, stop).await? else {
             return Ok(None);
         };
         let words = &self
@@ -869,7 +1083,16 @@ impl<A: Api> GitHub<A> {
             red: stop.red_tests(),
             checks: stop.red_checks(),
         };
-        Ok(Some(said(words, &role, request.commit, &ran, named, Some(&on_main))))
+        let limit = self.config.ci.as_ref().and_then(Ci::test_limit_millis);
+        Ok(Some(said(
+            words,
+            &role,
+            request.commit,
+            &ran,
+            named,
+            Some(&on_main),
+            limit,
+        )))
     }
 
     /// The jobs of the full workflows that did not pass may be let through with no failed test of their own, as the
@@ -923,23 +1146,29 @@ impl<A: Api> GitHub<A> {
     /// the work, the request, the workflow and the commit, in the namespace of this installation, so that the request
     /// given again works out the same, and no other request, of this installation or another, has it.
     pub(super) fn call(&self, request: Request<'_>, workflow: &str) -> String {
-        let name = format!(
+        let mut name = format!(
             "work/{}/{}/workflow/{workflow}/commit/{}",
             request.work.0,
             request.asking.name(),
             request.commit
         );
+        // The first run of the tests on the commit is named as it was before a run could be asked for again.
+        if request.again > 0 {
+            name.push_str(&format!("/again/{}", request.again));
+        }
         let call = Uuid::new_v5(&self.config.installation, name.as_bytes());
         call.simple().to_string()
     }
 
     /// Runs the workflows of the role and gives what each came to, in the order they are declared; none where it was
-    /// told to stop. The fast workflow is one run; the full workflows are asked for, and waited for, all together.
+    /// told to stop. The fast workflow is one run; the full workflows are asked for, and waited for, all together. A run
+    /// of the fast workflow that judges the time of tests ([`Judging`]) keeps each that took longer than its limit as such.
     async fn execute_role(
         &self,
         role: &Role<'_>,
         request: Request<'_>,
         named: &Named,
+        judging: Option<&Judging<'_>>,
         stop: &Stop,
     ) -> Result<Option<Vec<Ran>>, Failed> {
         let commit = request.commit;
@@ -979,7 +1208,15 @@ impl<A: Api> GitHub<A> {
                 };
                 match self.execute(&plan, commit, stop, &Junit).await? {
                     Some(one) => {
-                        stop.timed(reading(&one, Source::Fast, &fast.workflow, request, self.fast_checks()));
+                        stop.timed(reading(
+                            &one,
+                            Source::Fast,
+                            &fast.workflow,
+                            &fast.runner,
+                            request,
+                            self.fast_checks(),
+                            judging,
+                        ));
                         // default: a run whose results could not be read has no tests to count as short of time; the
                         // failure to read them is told in the result the agent gets.
                         if let (Some(budget), Ok(run)) = (budget, &one.results) {
@@ -1023,7 +1260,15 @@ impl<A: Api> GitHub<A> {
                 for (workflow, one) in full.workflows.iter().zip(waited) {
                     match one {
                         Ok(Some(one)) => {
-                            stop.timed(reading(&one, Source::Full, workflow, request, self.fast_checks()));
+                            stop.timed(reading(
+                                &one,
+                                Source::Full,
+                                workflow,
+                                &full.runner,
+                                request,
+                                self.fast_checks(),
+                                None,
+                            ));
                             ran.push(one);
                         }
                         Ok(None) => {}
@@ -1045,7 +1290,10 @@ impl<A: Api> GitHub<A> {
     /// project's full workflows run on it, once, and judged by what they uploaded and by their jobs: it failed where a
     /// test failed, where a job did not pass, or where a run uploaded no JUnit the engine can read, said as `run_tests`
     /// says what a run found, of what did not pass; but where tests failed and nothing else did, they are run again
-    /// ([`GitHub::again`]). None where it was told to stop.
+    /// ([`GitHub::again`]), as are the tests new to the project that passed and took longer than the limit the project
+    /// declares for one test ([`Slow`]), which are run again though nothing failed. Where the tests passed, how long the
+    /// tests main already has took is judged as well, by the history of the machine each ran on ([`slower`]); a commit
+    /// that took longer by it fails, and says that beside what the new tests came to. None where it was told to stop.
     pub(super) async fn judge_full(
         &self,
         request: Request<'_>,
@@ -1057,7 +1305,7 @@ impl<A: Api> GitHub<A> {
             Ok(role) => role,
             Err(refused) => return Err(Failed::refused(refused)),
         };
-        let Some(ran) = self.execute_role(&role, request, &named, stop).await? else {
+        let Some(ran) = self.execute_role(&role, request, &named, None, stop).await? else {
             return Ok(None);
         };
         let words = &self
@@ -1087,47 +1335,118 @@ impl<A: Api> GitHub<A> {
             notes,
             ..Verdict::default()
         };
+        let slow = match self.config.ci.as_ref().and_then(Ci::test_limit_millis) {
+            Some(limit) => Slow {
+                limit,
+                candidates: slow_new(&ran, limit, stop),
+            },
+            // No limit is declared, so no test is judged for its time, and the limit is never read.
+            None => Slow {
+                limit: 0,
+                candidates: Vec::new(),
+            },
+        };
+        // How long the tests main already has took is judged by the history of the machine each ran on, where the tests
+        // passed; a commit that fails by it fails whatever the new tests came to, and says both.
+        let mut by_history = None;
         if !red {
+            let readings: Vec<Reading> = match &role {
+                Role::Full(full) => (full.workflows.iter().zip(&ran))
+                    .map(|(workflow, one)| {
+                        reading(
+                            one,
+                            Source::Full,
+                            workflow,
+                            &full.runner,
+                            request,
+                            self.fast_checks(),
+                            None,
+                        )
+                    })
+                    .collect(),
+                Role::Fast(_) => Vec::new(),
+            };
+            let check = Merge::of_runs(request.work, None, readings.iter());
+            let judged = slower(stop.merged_suites(), &check);
+            if judged != Judged::default() {
+                let check_words = (self.config.check.as_ref())
+                    .ok_or("the words of the check before a merge (agents/acts/check.toml) are not given")?;
+                let (failed, notes) = by_time(check_words, stop.merged_suites().samples, &judged);
+                verdict.notes.extend(notes);
+                by_history = failed;
+            }
+        }
+        if !red && slow.candidates.is_empty() {
+            verdict.failed = by_history;
             return Ok(Some(verdict));
         }
-        let first = said(words, &role, commit, &ran, &named, None);
-        let accounted = self.accounted(main).await;
-        let Some((tests, checks)) = failed_alone(&ran, &accounted, self.fast_checks()) else {
-            verdict.failed = Some(first);
-            return Ok(Some(verdict));
+        let check = (self.config.check.as_ref())
+            .ok_or("the words of the check before a merge (agents/acts/check.toml) are not given")?;
+        let first = red.then(|| said(words, &role, commit, &ran, &named, None, None));
+        let (tests, checks) = if red {
+            let accounted = self.accounted(main).await;
+            let Some(failed) = failed_alone(&ran, &accounted, self.fast_checks()) else {
+                verdict.failed = first;
+                verdict.notes.extend(unconfirmed(check, &slow));
+                return Ok(Some(verdict));
+            };
+            failed
+        } else {
+            (Vec::new(), Vec::new())
         };
-        let failed = Failing {
+        let failing = Failing {
             first,
             tests,
             checks,
             urls: urls.join(", "),
         };
-        let Some(again) = self.again(request, main, failed, words, stop).await? else {
+        let Some(again) = self.again(request, main, failing, &slow, words, stop).await? else {
             return Ok(None);
         };
-        verdict.failed = again.failed;
-        verdict.held = again.held;
+        match by_history {
+            // The commit fails by its own change whatever the new tests came to, and says all it found: a test too slow
+            // on main's head as well does not hold it.
+            Some(history) => {
+                let said: Vec<String> = [history].into_iter().chain(again.failed).chain(again.held).collect();
+                verdict.failed = Some(said.join("\n\n"));
+            }
+            None => {
+                verdict.failed = again.failed;
+                verdict.held = again.held;
+            }
+        }
         verdict.notes.extend(again.flaky.iter().cloned());
+        verdict.notes.extend(again.notes);
         verdict.observations = again.flaky;
         Ok(Some(verdict))
     }
 
     /// Runs again by the fast workflow the tests and the checks run by name the full workflows failed, they alone having
-    /// failed: on the commit, beside every check the fast workflow runs by name, so that what else the full workflows
-    /// found red is found red again; and what failed again there, on the head of main `main`, where no reading of it on
-    /// that head is known already, from the records the round was given or from the checks of other works that waited on
-    /// the same head ([`GitHub::flight`]). A test or a check that passed on the commit again may be flaky, and is said so.
-    /// Where everything that failed passed there, the commit passes; where everything that failed again failed on main as
-    /// well, the commit is held, its change not being what fails it; and otherwise it failed, said as the full
+    /// failed, and the tests new to the project that took longer than its limit there ([`Slow`]): on the commit, beside
+    /// every check the fast workflow runs by name where something failed, so that what else the full workflows found red
+    /// is found red again; and what failed again there, on the head of main `main`, where no reading of it on that head
+    /// is known already, from the records the round was given or from the checks of other works that waited on the same
+    /// head ([`GitHub::flight`]). A test or a check that passed on the commit again, having failed, may be flaky, and is
+    /// said so.
+    ///
+    /// A test new to the project that took longer than the limit again is run once more, on the commit, and one that
+    /// took longer in all three runs is too slow; one that took the limit or less in either is not, and nothing more is
+    /// said of it. A test that failed in a run again fails as one the full workflows failed. What failed again, and what
+    /// is too slow, is then run on the head of main, where what failed again fails as before and a test that is too slow
+    /// is red if it took longer than the limit there too.
+    ///
+    /// Where everything passed there, the commit passes; where everything that failed again or is too slow is red on main
+    /// as well, the commit is held, its change not being what fails it; and otherwise it failed, said as the full
     /// workflows found it, then as each run again found it. A run again that judged nothing, as one whose results cannot
     /// be read, and tests or checks that could not be run again, not run, skipped or not built on the commit, fail the
     /// commit as the full workflows found it and as that run found it, which says why; such a test is not said to have
-    /// failed again. None where it was told to stop.
+    /// failed again, and a test too slow to be judged is said not to be judged yet. None where it was told to stop.
     async fn again(
         &self,
         request: Request<'_>,
         main: &str,
         failing: Failing,
+        slow: &Slow,
         words: &ResultWords,
         stop: &Stop,
     ) -> Result<Option<Again>, Failed> {
@@ -1140,47 +1459,74 @@ impl<A: Api> GitHub<A> {
         let check = (self.config.check.as_ref())
             .ok_or("the words of the check before a merge (agents/acts/check.toml) are not given")?;
         let ci = self.config.ci.as_ref();
+        // The checks the fast workflow runs by name are run again beside what failed, so that what else the full workflows
+        // found red is found red again; where nothing failed, and only tests that took long are read again, the full
+        // workflows have just passed them and they are not run.
+        let checks = match tests.is_empty() && failed_checks.is_empty() {
+            true => Vec::new(),
+            false => self.fast_checks().to_vec(),
+        };
+        // The tests run again: those that failed, then the candidates that are not among them, each name once.
+        let mut names = tests.clone();
+        for candidate in &slow.candidates {
+            if !names.contains(&candidate.name) {
+                names.push(candidate.name.clone());
+            }
+        }
         let named = Named {
-            tests: tests.clone(),
-            checks: self.fast_checks().to_vec(),
+            tests: names.clone(),
+            checks,
             ..Named::default()
+        };
+        // What is said of the candidates where the commit fails before they are judged.
+        let not_judged = unconfirmed(check, slow);
+        let early = |said: Vec<String>, flaky: Vec<String>| Again {
+            flaky,
+            notes: not_judged.clone(),
+            ..Again::failed(said)
         };
         let role = match self.role(ci, &named)? {
             Ok(role) => role,
             Err(why) => {
-                return Ok(Some(Again::failed(vec![
-                    first,
-                    fill(&check.again_not_run, &[("why", &why)]),
-                ])));
+                let said = lead(&first, vec![fill(&check.again_not_run, &[("why", &why)])]);
+                return Ok(Some(early(said, Vec::new())));
             }
         };
         let commit = request.commit;
-        let Some(on_commit) = self.execute_role(&role, request, &named, stop).await? else {
+        let judging = Judging {
+            limit: slow.limit,
+            tests: &slow.candidates,
+        };
+        let Some(on_commit) = self.execute_role(&role, request, &named, Some(&judging), stop).await? else {
             return Ok(None);
         };
         let section = |word: &str, head: &str, ran: &[Ran], named: &Named| {
-            let run = said(words, &role, head, ran, named, None);
+            let run = said(words, &role, head, ran, named, None, None);
             let slots = [("main", self.project.main.as_str()), ("head", head), ("run", &run)];
             fill(word, &slots)
         };
         let again_on_commit = section(&check.again_on_commit, commit, &on_commit, &named);
-        let Some(rows) = judged(&on_commit, &tests) else {
-            return Ok(Some(Again::failed(vec![first, again_on_commit])));
+        let Some(rows) = judged(&on_commit, &names) else {
+            return Ok(Some(early(lead(&first, vec![again_on_commit]), Vec::new())));
         };
         let again_url: Vec<&str> = on_commit.iter().map(|r| r.run.url.as_str()).collect();
         let again_url = again_url.join(", ");
         let came: Vec<(&str, CheckCame)> = (named.checks.iter())
             .map(|name| (name.as_str(), check_came(&on_commit, name)))
             .collect();
-        let flaky_tests = (rows.iter()).filter(|row| row.became == Became::Passed).map(|row| {
-            let slots = [
-                ("test", row.named),
-                ("commit", commit),
-                ("failed", &urls),
-                ("again", &again_url),
-            ];
-            fill(&check.flaky, &slots)
-        });
+        // A test that passed in the run again is flaky where it failed in the full workflows; a test that took long there
+        // and passed is no flaky one.
+        let flaky_tests = (rows.iter())
+            .filter(|row| row.became == Became::Passed && tests.iter().any(|t| t.as_str() == row.named))
+            .map(|row| {
+                let slots = [
+                    ("test", row.named),
+                    ("commit", commit),
+                    ("failed", &urls),
+                    ("again", &again_url),
+                ];
+                fill(&check.flaky, &slots)
+            });
         let flaky_checks = (came.iter())
             .filter(|(name, came)| *came == CheckCame::Passed && failed_checks.iter().any(|f| f.as_str() == *name))
             .map(|(name, _)| {
@@ -1193,7 +1539,7 @@ impl<A: Api> GitHub<A> {
                 fill(&check.flaky_check, &slots)
             });
         let flaky: Vec<String> = flaky_tests.chain(flaky_checks).collect();
-        let red_tests: Vec<String> = (rows.iter())
+        let mut red_tests: Vec<String> = (rows.iter())
             .filter(|row| row.became == Became::Failed)
             .map(|row| row.named.to_string())
             .collect();
@@ -1201,25 +1547,89 @@ impl<A: Api> GitHub<A> {
             .filter(|(_, came)| *came == CheckCame::Failed)
             .map(|(name, _)| name.to_string())
             .collect();
-        // A test the run again did not run, skipped or could not build, and a check it did not run, was not run again,
-        // and has not failed again: the commit fails as the run again found it, which says what became of it, and
-        // nothing is run on main.
+        // A test the run again did not run, skipped or could not build, and a check it did not run, was not run again, and
+        // has not failed again: the commit fails as the run again found it, which says what became of it, and nothing is
+        // run on main.
         let not_run_again = (rows.iter()).any(|row| !matches!(row.became, Became::Passed | Became::Failed))
             || came.iter().any(|(_, came)| *came == CheckCame::NotRun);
-        if not_run_again {
-            return Ok(Some(Again {
-                flaky,
-                ..Again::failed(vec![first, again_on_commit])
-            }));
+        // Each candidate that took longer than the limit in the run again as well, with its times so far.
+        let mut over: Vec<(&Candidate, Vec<u64>)> = Vec::new();
+        let mut unjudged = false;
+        for candidate in &slow.candidates {
+            match judge_candidate(&rows, candidate, slow.limit) {
+                Reread::Over(millis) => over.push((candidate, vec![candidate.millis, millis])),
+                Reread::Unjudged => unjudged = true,
+                Reread::Under | Reread::Failed => {}
+            }
         }
-        if red_tests.is_empty() && red_checks.is_empty() {
+        if not_run_again || unjudged {
+            return Ok(Some(early(lead(&first, vec![again_on_commit]), flaky)));
+        }
+        let mut confirmed: Vec<(&Candidate, Vec<u64>)> = Vec::new();
+        if !over.is_empty() {
+            let mut again_names: Vec<String> = Vec::new();
+            for (candidate, _) in &over {
+                if !again_names.contains(&candidate.name) {
+                    again_names.push(candidate.name.clone());
+                }
+            }
+            let second_named = Named {
+                tests: again_names.clone(),
+                ..Named::default()
+            };
+            let second = Request {
+                again: request.again + 1,
+                ..request
+            };
+            let Some(on_commit_again) = self
+                .execute_role(&role, second, &second_named, Some(&judging), stop)
+                .await?
+            else {
+                return Ok(None);
+            };
+            let Some(rows_again) = judged(&on_commit_again, &again_names) else {
+                return Ok(Some(early(lead(&first, vec![again_on_commit]), flaky)));
+            };
+            for (candidate, mut seen) in over {
+                match judge_candidate(&rows_again, candidate, slow.limit) {
+                    Reread::Over(millis) => {
+                        seen.push(millis);
+                        confirmed.push((candidate, seen));
+                    }
+                    Reread::Failed => {
+                        if !red_tests.contains(&candidate.name) {
+                            red_tests.push(candidate.name.clone());
+                        }
+                    }
+                    Reread::Unjudged => unjudged = true,
+                    Reread::Under => {}
+                }
+            }
+            if unjudged {
+                return Ok(Some(early(lead(&first, vec![again_on_commit]), flaky)));
+            }
+        }
+        if red_tests.is_empty() && red_checks.is_empty() && confirmed.is_empty() {
             return Ok(Some(Again {
                 flaky,
                 ..Again::default()
             }));
         }
+        let line = seconds(slow.limit);
+        let too_slow: Vec<String> = (confirmed.iter())
+            .map(|(candidate, seen)| {
+                let times: Vec<String> = seen.iter().map(|millis| seconds(*millis)).collect();
+                let slots = [
+                    ("test", candidate.name.as_str()),
+                    ("times", &times.join(", ")),
+                    ("line", &line),
+                ];
+                fill(&check.too_slow, &slots)
+            })
+            .collect();
+        let slow_ones: Vec<Candidate> = confirmed.iter().map(|(candidate, _)| (*candidate).clone()).collect();
         // What failed again is read on main's head once for every check that waits on it: this one waits its turn, and
-        // finds what the one before it read.
+        // finds what the one before it read. A test that is too slow is read on main's head by this check alone.
         let flight = self.flight(main);
         let mut seen = tokio::select! {
             held = flight.lock() => held,
@@ -1234,38 +1644,71 @@ impl<A: Api> GitHub<A> {
             .filter(|name| failed_there(&seen, known, name, false).is_none())
             .cloned()
             .collect();
+        let mut main_tests = unknown_tests.clone();
+        for candidate in &slow_ones {
+            if !main_tests.contains(&candidate.name) {
+                main_tests.push(candidate.name.clone());
+            }
+        }
         let mut again_on_main = None;
-        if !unknown_tests.is_empty() || !unknown_checks.is_empty() {
+        // Whether each test that is too slow, in the order of `confirmed`, is red on main's head too.
+        let mut slow_red_there = vec![false; confirmed.len()];
+        if !main_tests.is_empty() || !unknown_checks.is_empty() {
             let at_main = Request {
                 work: request.work,
                 commit: main,
                 asking: request.asking,
+                again: 0,
             };
             let named_main = Named {
-                tests: unknown_tests.clone(),
+                tests: main_tests.clone(),
                 checks: unknown_checks.clone(),
                 ..Named::default()
             };
-            let Some(on_main) = self.execute_role(&role, at_main, &named_main, stop).await? else {
+            let judging_main = Judging {
+                limit: slow.limit,
+                tests: &slow_ones,
+            };
+            let Some(on_main) = self
+                .execute_role(&role, at_main, &named_main, Some(&judging_main), stop)
+                .await?
+            else {
                 return Ok(None);
             };
             let said_main = section(&check.again_on_main, main, &on_main, &named_main);
             let came_main: Vec<(&String, CheckCame)> = (unknown_checks.iter())
                 .map(|name| (name, check_came(&on_main, name)))
                 .collect();
-            let rows_main = judged(&on_main, &unknown_tests);
+            let rows_main = judged(&on_main, &main_tests);
             let Some(rows_main) = rows_main.filter(|_| came_main.iter().all(|(_, came)| *came != CheckCame::NotRun))
             else {
+                let mut failures = lead(&first, vec![again_on_commit, said_main]);
+                failures.extend(too_slow);
                 return Ok(Some(Again {
                     flaky,
-                    ..Again::failed(vec![first, again_on_commit, said_main])
+                    ..Again::failed(failures)
                 }));
             };
             for row in &rows_main {
-                seen.tests.insert(row.named.to_string(), row.became == Became::Failed);
+                if unknown_tests.iter().any(|name| name == row.named) {
+                    seen.tests.insert(row.named.to_string(), row.became == Became::Failed);
+                }
             }
             for (name, came) in &came_main {
                 seen.checks.insert((*name).clone(), *came == CheckCame::Failed);
+            }
+            // A test that is too slow is red on main's head where it failed there or took longer than the limit there.
+            for ((candidate, _), red) in confirmed.iter().zip(slow_red_there.iter_mut()) {
+                *red = (rows_main.iter())
+                    .find(|row| row.named == candidate.name)
+                    .is_some_and(|row| {
+                        row.became == Became::Failed
+                            || (row.matched.iter()).any(|case| {
+                                case.test.unit == candidate.unit
+                                    && case.outcome == results::Outcome::Passed
+                                    && case.millis.is_some_and(|millis| millis > slow.limit)
+                            })
+                    });
             }
             again_on_main = Some(said_main);
         }
@@ -1280,7 +1723,8 @@ impl<A: Api> GitHub<A> {
             fill(word, &[("main", &self.project.main), ("head", main), ("tests", &items)])
         };
         // A test or a check that failed again and did not fail on main, passing there or not run there, as a test the
-        // change adds, is no red of main's: it fails the commit.
+        // change adds, is no red of main's: it fails the commit. So is a test that is too slow and is not too slow on
+        // main's head.
         let mut here: Vec<(bool, &str)> = Vec::new();
         let mut also: Vec<(bool, &str)> = Vec::new();
         for (is_check, names) in [(false, &red_tests), (true, &red_checks)] {
@@ -1291,21 +1735,44 @@ impl<A: Api> GitHub<A> {
                 }
             }
         }
-        if here.is_empty() {
-            let mut held = vec![filled(&check.on_main_too, &also), first, again_on_commit];
+        let mut slow_here: Vec<(bool, &str)> = Vec::new();
+        let mut slow_also: Vec<(bool, &str)> = Vec::new();
+        for ((candidate, _), red) in confirmed.iter().zip(&slow_red_there) {
+            match red {
+                true => slow_also.push((false, candidate.name.as_str())),
+                false => slow_here.push((false, candidate.name.as_str())),
+            }
+        }
+        if here.is_empty() && slow_here.is_empty() {
+            let mut held = Vec::new();
+            if !also.is_empty() {
+                held.push(filled(&check.on_main_too, &also));
+            }
+            if !slow_also.is_empty() {
+                held.push(filled(&check.slow_on_main_too, &slow_also));
+            }
+            held.extend(lead(&first, vec![again_on_commit]));
             held.extend(again_on_main);
+            held.extend(too_slow);
             return Ok(Some(Again {
                 held: Some(held.join("\n\n")),
                 flaky,
                 ..Again::default()
             }));
         }
-        let mut failures = vec![first, again_on_commit];
+        let mut failures = lead(&first, vec![again_on_commit]);
         failures.extend(again_on_main);
-        failures.push(filled(&check.only_here, &here));
+        failures.extend(too_slow);
         // What failed on main as well is said so, that what the change did not make is not looked for in the change.
-        if !also.is_empty() {
-            failures.push(filled(&check.on_main_too, &also));
+        for (word, items) in [
+            (&check.only_here, &here),
+            (&check.slow_only_here, &slow_here),
+            (&check.on_main_too, &also),
+            (&check.slow_on_main_too, &slow_also),
+        ] {
+            if !items.is_empty() {
+                failures.push(filled(word, items));
+            }
         }
         Ok(Some(Again {
             flaky,
@@ -1752,6 +2219,8 @@ impl OnMain<'_> {
 /// that failed, and the jobs that did not pass. A run whose results could not be read says no test's result is known.
 ///
 /// A test that failed and is red on the main of the project as well, which `on_main` gives, is said so beneath its line.
+/// A test that passed and took longer than `limit`, the limit the project declares for one test, is said so beside its
+/// time.
 fn said(
     words: &ResultWords,
     role: &Role<'_>,
@@ -1759,6 +2228,7 @@ fn said(
     ran: &[Ran],
     named: &Named,
     on_main: Option<&OnMain<'_>>,
+    limit: Option<u64>,
 ) -> String {
     let which = match role {
         Role::Fast(_) => &words.which_fast,
@@ -1784,7 +2254,7 @@ fn said(
                 for row in results::rows(&named.tests, run) {
                     total += 1;
                     passed += usize::from(row.became == Became::Passed);
-                    let lines = test_lines(words, &row, run, on_main);
+                    let lines = test_lines(words, &row, run, on_main, limit);
                     match row.became {
                         Became::Passed => green.extend(lines),
                         Became::Stopped | Became::NotStarted => short.extend(lines),
@@ -1798,7 +2268,7 @@ fn said(
                     if case.outcome == results::Outcome::Passed {
                         passed += 1;
                     } else {
-                        tests.extend(case_lines(words, case, None));
+                        tests.extend(case_lines(words, case, None, None));
                     }
                 }
                 tests.extend(run.unbuilt.iter().map(|u| {
@@ -2031,17 +2501,25 @@ fn red_job(job: &Check) -> bool {
     !matches!(job.outcome, Outcome::Passed | Outcome::Skipped)
 }
 
-/// How long a test took, as the results give it, in the words of the file; nothing where they give none.
-fn time(words: &ResultWords, case: &Case) -> String {
+/// How long a test took, as the results give it, in the words of the file; nothing where they give none. A test that
+/// passed and took longer than `limit` says the limit too, in the words of the file.
+fn time(words: &ResultWords, case: &Case, limit: Option<u64>) -> String {
+    let over = match (limit, case.millis) {
+        (Some(limit), Some(millis)) => case.outcome == results::Outcome::Passed && millis > limit,
+        _ => false,
+    };
     case.time
         .as_ref()
         // default: a test the results gave no time for is shown with no time words, the time being an optional detail
         // of the line.
-        .map_or(String::new(), |time| fill(&words.time, &[("time", time)]))
+        .map_or(String::new(), |time| match (over, limit) {
+            (true, Some(limit)) => fill(&words.time_over, &[("time", time), ("line", &seconds(limit))]),
+            _ => fill(&words.time, &[("time", time)]),
+        })
 }
 
 /// A test as a line of what became of it and how long it took, and what a failed one said beneath it.
-fn case_lines(words: &ResultWords, case: &Case, also: Option<String>) -> Vec<String> {
+fn case_lines(words: &ResultWords, case: &Case, also: Option<String>, limit: Option<u64>) -> Vec<String> {
     let failed_as;
     let became = match case.outcome {
         results::Outcome::Passed => &words.passed,
@@ -2061,7 +2539,7 @@ fn case_lines(words: &ResultWords, case: &Case, also: Option<String>) -> Vec<Str
         &[
             ("name", &case.test.name),
             ("became", became),
-            ("time", &time(words, case)),
+            ("time", &time(words, case, limit)),
         ],
     )];
     lines.extend(also);
@@ -2080,6 +2558,7 @@ fn test_lines(
     row: &results::Row<'_>,
     run: &results::Run,
     on_main: Option<&OnMain<'_>>,
+    limit: Option<u64>,
 ) -> Vec<String> {
     let mut lines = Vec::new();
     match row.became {
@@ -2121,9 +2600,107 @@ fn test_lines(
         }
         Became::Passed | Became::Failed | Became::Stopped => {
             for case in &row.matched {
-                lines.extend(case_lines(words, case, on_main.and_then(|red| red.said(words, case))));
+                lines.extend(case_lines(
+                    words,
+                    case,
+                    on_main.and_then(|red| red.said(words, case)),
+                    limit,
+                ));
             }
         }
     }
     lines
+}
+
+#[cfg(test)]
+mod machines {
+    use decide::RunId;
+
+    use super::*;
+
+    fn job(name: &str, labels: &[&str]) -> Check {
+        Check {
+            id: 1,
+            name: name.to_string(),
+            outcome: Outcome::Passed,
+            url: None,
+            took: Some(60),
+            queued: Some(2),
+            labels: labels.iter().map(|label| label.to_string()).collect(),
+        }
+    }
+
+    fn case(job: &str, name: &str, machine: Option<&str>) -> Case {
+        Case {
+            test: results::Reported {
+                unit: "carry".to_string(),
+                name: name.to_string(),
+            },
+            job: job.to_string(),
+            outcome: results::Outcome::Passed,
+            ended: None,
+            kind: None,
+            said: None,
+            time: Some("0.1".to_string()),
+            millis: Some(100),
+            machine: machine.map(str::to_string),
+        }
+    }
+
+    // Reference: the file's convention (results.rs, header): a test is of the machine its job ran on: the declared runner
+    // name where the job ran on a self-hosted runner that has the label, none where it ran on a self-hosted runner that
+    // does not, and what its file says where it ran on a machine of the host's. Fails where a hosted job is given the
+    // declared name, or a self-hosted job takes what its file says, or a self-hosted job without the label is given one.
+    #[test]
+    fn a_test_is_of_the_machine_its_job_ran_on_by_the_runners_label_or_by_what_its_file_says() {
+        let run = Run {
+            id: 1,
+            title: "run".to_string(),
+            started: true,
+            completed: true,
+            cancelled: false,
+            url: "https://github.example/actions/runs/1".to_string(),
+            took: Some(90),
+            created: 0,
+        };
+        let ran = Ran {
+            run,
+            jobs: vec![
+                job("test 1 of 3", &["self-hosted", "14900k"]),
+                job("elsewhere", &["self-hosted", "other"]),
+                job("tree", &["ubuntu-24.04"]),
+            ],
+            results: Ok(results::Run {
+                cases: vec![
+                    case("test 1 of 3", "a", Some("said by its own file")),
+                    case("elsewhere", "b", Some("said by its own file")),
+                    case("tree", "c", Some("AMD EPYC 7763, ubuntu-24.04 20261101.1")),
+                    case("tree", "d", None),
+                    case("not a job of the run", "e", Some("a file of no job")),
+                ],
+                ..results::Run::default()
+            }),
+            ends: Vec::new(),
+        };
+        let request = Request {
+            work: WorkNumber(1),
+            commit: "0123abc",
+            asking: Asking::Round(RunId(1), 1),
+            again: 0,
+        };
+        let read = reading(&ran, Source::Full, "ci.yml", "14900k", request, &[], None);
+        let machines: Vec<(&str, Option<&str>)> = (read.tests.iter())
+            .map(|t| (t.name.as_str(), t.machine.as_deref()))
+            .collect();
+        assert_eq!(
+            machines,
+            [
+                ("a", Some("14900k")),
+                ("b", None),
+                ("c", Some("AMD EPYC 7763, ubuntu-24.04 20261101.1")),
+                ("d", None),
+                ("e", Some("a file of no job")),
+            ]
+        );
+    }
 }

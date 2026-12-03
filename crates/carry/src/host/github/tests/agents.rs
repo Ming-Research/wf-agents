@@ -155,6 +155,8 @@ async fn the_agents_run_says_how_long_its_jobs_and_tests_took_as_the_fast_workfl
         name: name.to_string(),
         passed,
         millis,
+        over_line: false,
+        machine: None,
     };
     assert_eq!(
         super::ends::timed(&mut said),
@@ -163,6 +165,7 @@ async fn the_agents_run_says_how_long_its_jobs_and_tests_took_as_the_fast_workfl
             source: work::Source::Fast,
             commit: head,
             workflow: "fast.yml".to_string(),
+            again: 0,
             jobs: vec![work::timed::Job {
                 name: "test".to_string(),
                 millis: Some(60_000),
