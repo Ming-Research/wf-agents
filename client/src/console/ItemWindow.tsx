@@ -1,7 +1,8 @@
 // What the window beside the console shows of the item selected: its number, its title, which brings the item into view
-// in the tree, and its project; a line of where the item stands, with the level the work's cell runs at, the works
-// page's strip of the work's cells and where its time went at its right, and a line of what its work does, the lines it
-// changed at its right end; what the owner does to the work (let it on, pause it, cancel it); four tabs, Item, Work,
+// in the tree, grey and struck through where the item was cancelled, and its project; a line of where the item stands,
+// with the level the work's cell runs at, the works page's strip of the work's cells and where its time went at its
+// right, and a line of what its work does, with why where its item was cancelled, the lines it changed at its right end;
+// what the owner does to the work (let it on, pause it, cancel it); four tabs, Item, Work,
 // Step and Usage, the same on the console and on a work's page; and under them, while something in the item is new to
 // the owner, a strip that says how many areas are new, as the item's card counts them, with a link to mark them read.
 // The first tab holds the body (a section for each datum the work's flow's card names, in its order and by its name,
@@ -90,6 +91,7 @@ import { type Wait, actOf, aheadOf, drawnInBody, waitsOf } from '../works/waitin
 import {
   CANCEL_DOES,
   CANCEL_WHY,
+  CANCELLED_WHY,
   ENDS_WORDS,
   FOLD_WORDS,
   MESSAGE_BOX,
@@ -955,11 +957,11 @@ function ItemView({
           <h2 className="drawer-title">
             {titleHref !== undefined ? (
               <a className="cw-title-link" href={titleHref} title="Open it in the console">
-                {item.title}
+                <ItemTitle item={item} />
               </a>
             ) : (
               <button type="button" className="cw-title-link" title="Show it in the tree" onClick={onTitle}>
-                {item.title}
+                <ItemTitle item={item} />
               </button>
             )}
           </h2>
@@ -1134,6 +1136,12 @@ function CrossSign() {
   );
 }
 
+/// The item's title, in the look the page gives a cancelled item's title everywhere (`.title-cancelled`) where it was
+/// cancelled, so that the window says it as the item's card in the tree does.
+function ItemTitle({ item }: { item: Item }) {
+  return <span className={standingOf(item) === 'cancelled' ? 'title-cancelled' : undefined}>{item.title}</span>;
+}
+
 /// The item's line: where it stands, and when it was added; at its right, what follows it (its work's progress). The
 /// items it waits for are said once, on its work's line.
 function ItemLine({
@@ -1177,17 +1185,29 @@ function Progress({ w, page }: { w: Summary; page: WorkPage | null }) {
   );
 }
 
+/// Why the work's item was cancelled, as its latest cancel in the work's records says: the reason, or none where whoever
+/// cancelled gave none, or the records hold no cancel. Nothing while the work's page is not read, or was read before the
+/// cancel, so that no reason is said, nor that none was given, before the page knows.
+function cancelOf(page: WorkPage | null): { why: string | null } | null {
+  if (page === null || page.summary.now.kind !== 'cancelled') return null;
+  const cancel = page.steps.findLast((s) => s.kind === 'cancelled');
+  if (cancel === undefined || cancel.kind !== 'cancelled' || cancel.why === null) return { why: null };
+  return { why: cancel.why.trim() === '' ? null : cancel.why };
+}
+
 /// The work's state line, one line, the same part for every state: its dot and the word of its state, the calls of
 /// tools it waits for with a link to where each runs, and how long it has waited for them; the cell it stands at where
 /// the engine's state names one, as a cell is shown everywhere; where it waits for the items its item depends on,
-/// which, as the engine gives them, those cancelled said so; the work; its pull request, where it has one, a link to it
-/// on the host of its repository; and at its right end, where the work changed lines, those it added and removed, as
-/// its card says them.
+/// which, as the engine gives them, those cancelled said so; where its item was cancelled, why, as what it waits for is
+/// said, in the text's colour as the reason the engine keeps, or that none was given, muted as the page's own words; the
+/// work; its pull request, where it has one, a link to it on the host of its repository; and at its right end, where the
+/// work changed lines, those it added and removed, as its card says them.
 function WorkLine({ w, page }: { w: Summary; page: WorkPage | null }) {
   const { tone, cell } = stateOf(w);
   const time = useNow(tone === 'calling');
   const now = w.now;
   const items = now.kind === 'waits' ? now.on.filter((x) => x.kind === 'items') : [];
+  const cancel = now.kind === 'cancelled' ? cancelOf(page) : null;
   const lines = linesOf(w);
   return (
     <Line tone={tone} word={<Parts parts={stateParts(w, time)} />}>
@@ -1198,6 +1218,14 @@ function WorkLine({ w, page }: { w: Summary; page: WorkPage | null }) {
           {waitedWords(x)}
         </span>
       ))}
+      {cancel !== null &&
+        (cancel.why === null ? (
+          <span className="muted">{CANCELLED_WHY.none}</span>
+        ) : (
+          <span title={CANCELLED_WHY.title}>
+            <Coded text={cancel.why} />
+          </span>
+        ))}
       <a href={`#/works/${w.number}`} className="link mono" title={`Open ${workName(w.number)}`}>
         {workName(w.number)}
       </a>

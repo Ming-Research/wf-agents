@@ -646,24 +646,31 @@ export function fixtureItems(start = Date.now()): Items {
 /// the talk is read, from how far each side had read, as the engine works it out.
 type TalkSaid = Omit<TalkMessage, 'answered'>;
 
+/// The name of the made-up project of every state a work can stand in.
+export const STATES_PROJECT = 'States';
+
 /// The made-up project of every state a work can stand in (`?fixtures&states`): the items numbered from 3000 and their
 /// works from 30000, each titled by the state it stands in, so that how each is drawn can be looked at side by side;
 /// groups of an item over items in mixed states, to look at what an item over others takes from them; and a larger
 /// tree of a hundred or so items in states drawn at random, the same each time, to look at the tree as a whole. With
-/// them, by the item, what was said in the talks of some of them and the question each work that waits for one asks.
+/// them, by the item, what was said in the talks of some of them, the question each work that waits for one asks, and
+/// why each cancelled with a reason was cancelled.
 export function stateItems(start = Date.now()): {
   items: Item[];
   talks: Map<number, TalkSaid[]>;
   questions: Map<number, Question[]>;
+  cancels: Map<number, string>;
 } {
-  const project = 'States';
+  const project = STATES_PROJECT;
   let number = 3000;
   let workNumber = 30000;
   let seed = 11;
   const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   const items: Item[] = [];
-  // The questions put to the owner, by the item whose work waits for them.
+  // The questions put to the owner, by the item whose work waits for them; and why each item cancelled with a reason was
+  // cancelled.
   const questions = new Map<number, Question[]>();
+  const cancels = new Map<number, string>();
   const call = (o: Partial<Extract<Waited, { kind: 'call' }>> = {}): Waited => ({
     kind: 'call',
     call: 7,
@@ -689,8 +696,9 @@ export function stateItems(start = Date.now()): {
       unchecked: false,
     },
   };
-  /// How a work stands, and the question it waits for the owner to answer, where it waits for one.
-  type State = { now: Now; cells: CellNow[]; waits?: Wait[]; paused?: Pauser; asks?: Question };
+  /// How a work stands, the question it waits for the owner to answer, where it waits for one, and why its item was
+  /// cancelled, where it was and a reason was given.
+  type State = { now: Now; cells: CellNow[]; waits?: Wait[]; paused?: Pauser; asks?: Question; why?: string };
   /// A work that waits at `cell` for the owner's answer to the question `q`, as it stands at its version, which
   /// recommends the first option; `why` is what the wait says.
   const asking = (
@@ -841,7 +849,12 @@ export function stateItems(start = Date.now()): {
       paused: 'owner',
     },
     合并了: { now: { kind: 'merged', time: start - 2 * HOUR }, cells: cellsAt(null, 'done') },
-    取消了: { now: { kind: 'cancelled', time: start - 26 * HOUR }, cells: cellsAt('implement', 'notYet') },
+    取消了: {
+      now: { kind: 'cancelled', time: start - 26 * HOUR },
+      cells: cellsAt('implement', 'notYet'),
+      why: 'Joined into the item that moves the timer out of `client/src/console`, which does the same.',
+    },
+    取消了没给原因: { now: { kind: 'cancelled', time: start - 30 * HOUR }, cells: cellsAt('research', 'notYet') },
   };
   const waitsFor = (on: number[]): { now: Now; cells: CellNow[] } => ({
     now: { kind: 'waits', at: ORDER[0], on: [{ kind: 'items', items: on }] },
@@ -851,6 +864,7 @@ export function stateItems(start = Date.now()): {
   const add = (title: string, state: State, on: number[] = []) => {
     const n = number++;
     if (state.asks !== undefined) questions.set(n, [structuredClone(state.asks)]);
+    if (state.why !== undefined) cancels.set(n, state.why);
     const begun = state.now.kind === 'round' || state.cells.some((c) => c.state !== 'notYet' && c.state !== 'skipped');
     const summary: Summary = {
       number: workNumber++,
@@ -889,7 +903,7 @@ export function stateItems(start = Date.now()): {
   over('蓝：系统在干活', each(of('代理这一轮在跑', '测量在跑')));
   over('黄：在排队', each(of('等空槽位', '引擎正在重启')));
   over('灰：不会自己动', [...each(of('还没开始', '做到一半被你暂停')), over('在等依赖的条目', each(['还没开始']))]);
-  over('结束', each(of('合并了', '取消了')));
+  over('结束', each(of('合并了', '取消了没给原因')));
   // What an item over others takes from them.
   const s = (name: string) => add(name, states[name]);
   const blueRed = over('下面有蓝有红：取蓝', [s('代理这一轮在跑'), s('问题等你回答')]);
@@ -979,7 +993,7 @@ export function stateItems(start = Date.now()): {
     over('下面有跟进的条目，都不动', [follow(s('做到一半被你暂停')), s('还没开始')]),
     over('下面没有跟进的条目，都不动', [s('做到一半被你暂停'), s('还没开始')]),
   ]);
-  return { items, talks, questions };
+  return { items, talks, questions, cancels };
 }
 
 /// The latest place of each made-up work the owner follows: the areas new in it stand before it, and a clear up to it
@@ -1083,8 +1097,22 @@ function aheadOf(questions: Question[], waits: Wait[]): number {
   return questions.filter((q) => open(q) && !waits.some((w) => w.key === `answer-${q.name}`)).length;
 }
 
-/// A work as its page gives it: the details the console does not read are left empty.
-function pageOf(item: Item, summary: Summary, questions: Record<number, Question[]>): WorkPage {
+/// Why the made-up items that were cancelled were cancelled, by the item, as whoever cancelled each said it; a cancelled
+/// item not here was cancelled with no reason given.
+const CANCEL_REASONS: Record<number, string> = {
+  16: "Not needed: the flow's compiler already names the tests a precondition reads.",
+  22: 'The measurement of #23 showed the tree fast enough as it is.',
+  34: 'Joined into #33, which lists the cancelled items apart.',
+};
+
+/// A work as its page gives it: the details the console does not read are left empty, and its records hold only its
+/// cancel, where its item was cancelled, with the reason `why` where one was given.
+function pageOf(
+  item: Item,
+  summary: Summary,
+  questions: Record<number, Question[]>,
+  why: string | null = null,
+): WorkPage {
   const cells: CellDetail[] = FLOW.cells.map((c) => ({
     cell: c.id,
     needs: [],
@@ -1101,7 +1129,10 @@ function pageOf(item: Item, summary: Summary, questions: Record<number, Question
     flow: FLOW,
     cells,
     blocks: [],
-    steps: [],
+    steps:
+      summary.now.kind === 'cancelled'
+        ? [{ kind: 'cancelled', at: 1, time: summary.now.time ?? item.added, why }]
+        : [],
     questions: questions[item.number] ?? [],
   };
 }
@@ -1111,8 +1142,18 @@ export function fixtureSource(start = Date.now(), projects = 1, states = false):
   const made = withProjects(fixtureItems(start), projects);
   const stated = states
     ? stateItems(start)
-    : { items: [], talks: new Map<number, TalkSaid[]>(), questions: new Map<number, Question[]>() };
+    : {
+        items: [],
+        talks: new Map<number, TalkSaid[]>(),
+        questions: new Map<number, Question[]>(),
+        cancels: new Map<number, string>(),
+      };
   const data = states ? { items: withMains([...made.items, ...stated.items]) } : made;
+  // Why each item cancelled with a reason was cancelled, by the item; a cancel the owner makes here keeps its reason too.
+  const cancels = new Map<number, string>([
+    ...Object.entries(CANCEL_REASONS).map(([n, why]): [number, string] => [Number(n), why]),
+    ...stated.cancels,
+  ]);
   // What was said in each item's talk, by the item; what the owner says from the page is kept here too.
   const talks = stated.talks;
   const itemFound = (item: number) => {
@@ -1186,6 +1227,8 @@ export function fixtureSource(start = Date.now(), projects = 1, states = false):
       case 'cancel':
         if (ended) throw new Error('The work has ended');
         s.now = { kind: 'cancelled', time: Date.now() };
+        if (what.why != null && what.why.trim() !== '') cancels.set(s.item, what.why);
+        else cancels.delete(s.item);
         return;
       case 'write':
         if (!FLOW.blocks.some((b) => b.name === what.block && b.writtenBy.people))
@@ -1230,7 +1273,8 @@ export function fixtureSource(start = Date.now(), projects = 1, states = false):
     loadWork: (work) => {
       try {
         const { item, summary } = find(work);
-        return Promise.resolve(structuredClone(pageOf(item, summary, questions)));
+        // default: an item cancelled with no reason given has none.
+        return Promise.resolve(structuredClone(pageOf(item, summary, questions, cancels.get(item.number) ?? null)));
       } catch (e) {
         return Promise.reject(e instanceof Error ? e : new Error(String(e)));
       }
