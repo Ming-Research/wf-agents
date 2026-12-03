@@ -68,24 +68,35 @@ fetch() {
 # did not change, rustc puts a link to that file in the place of the crate's `.rmeta`, and after a check, as clippy's,
 # cargo sets the time of the `.rmeta`; linked, the file is main's, and a work's lint sets the time of main's. A kind
 # written so that is missing here stops the next copy (written_into).
+#
+# The links are made first and one rsync then copies what is to be copied. It starts once: rsync 3.5.2 waits two 20 ms
+# polls for its own child at the end of every start, about 44 ms, however little it copies, where `cp` takes 1.5 ms
+# (research/work-build-test-times-measured.md). A linked file has the times of the one it stands for, so rsync is told
+# to copy whatever the times say; it puts a new file in the place of the link, and main's file is left as it was. The
+# rules are read in order: the directories are entered first, so that the files a linked directory holds that are to be
+# copied are reached; what else a linked directory holds is left to its link.
 copy_build() {
-    local from=$1 to=$2 profile
-    rsync -a --exclude=/.git/objects --exclude=/client/node_modules --exclude='/target/*/deps' \
-        --exclude='/target/*/incremental' "$from/" "$to/"
+    local from=$1 to=$2 profile made
+    mkdir -p "$to/.git"
     cp -al "$from/.git/objects" "$to/.git/"
-    [ ! -d "$from/client/node_modules" ] || cp -al "$from/client/node_modules" "$to/client/"
+    if [ -d "$from/client/node_modules" ]; then
+        mkdir -p "$to/client"
+        cp -al "$from/client/node_modules" "$to/client/"
+    fi
     for profile in "$from"/target/*/; do
         profile=${profile%/}
         profile=${profile#"$from/"}
+        [ -d "$from/$profile" ] || continue
+        mkdir -p "$to/$profile"
         for made in deps incremental; do
             [ -d "$from/$profile/$made" ] || continue
             cp -al "$from/$profile/$made" "$to/$profile/"
-            # A linked file has the times of the one it stands for, so rsync is told to copy whatever the times say.
-            rsync -a --ignore-times --include='*/' --include='*.d' --include='*.lock' --include='*.bc' \
-                --include='thin-lto-past-keys.bin' --include='metadata.rmeta' --exclude='*' \
-                "$from/$profile/$made/" "$to/$profile/$made/"
         done
     done
+    rsync -a --ignore-times --exclude=/.git/objects --exclude=/client/node_modules --include='*/' \
+        --include='*.d' --include='*.lock' --include='*.bc' --include='thin-lto-past-keys.bin' \
+        --include='metadata.rmeta' --exclude='/target/*/deps/**' --exclude='/target/*/incremental/**' \
+        "$from/" "$to/"
 }
 
 # Stops the job, naming them, where files of main's directory DIR that a copy links were written into after main's own
