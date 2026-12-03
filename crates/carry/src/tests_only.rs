@@ -172,15 +172,8 @@ mod tests {
         commits(&place.dir, "Cargo.lock", "# A lock.\n");
         commits(&place.dir, "src/lib.rs", "pub fn greet() { todo!() }\n");
         removes(&place.dir, "greeting.txt");
-        let now = work_head(&place).await;
-        let look = outside(
-            &repo.project,
-            &place,
-            "main",
-            began.as_deref(),
-            now.as_deref(),
-            &tests(),
-        );
+        let (now, tests) = (work_head(&place).await, tests());
+        let look = outside(&repo.project, &place, "main", began.as_deref(), now.as_deref(), &tests);
         let (named, starts) = crate::git::tests::starts::counted(&repo, look).await;
         let mut named = named.unwrap();
         named.sort();
