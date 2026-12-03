@@ -16,7 +16,7 @@ The longest a test may run in the project's CI is the line of the history of the
 - replaced: A line drawn from the times of every test of the latest merged checks together, past the largest value by as much as that is past the median, was on main; the owner changed it, because it left two ways of drawing a line side by side, and one extreme test still lifted it.
 
 ### decision the-guard-stops-on-growth-alone
-The run guard stops a round only when its context grows, or its first prompt jumps, past two threshold lines at once; what a round costs and how long it takes stop nothing.
+The run guard stops an agent's round only when its context grows, or its first prompt jumps, past two threshold lines at once; what an agent's round costs and how long it takes stop nothing.
 - rejected: an agent proposed cutting off a long round at a threshold line and handing its session over to a new one in the same cell; the owner rejected it, because how an agent uses its own tools is not the system's efficiency, and the system's efficiency is what needs fixing.
 
 ### decision a-miss-nothing-expects-pauses-its-work
@@ -31,3 +31,6 @@ A program that reports no cost has its calls priced at its table's API prices, s
 - rejected: an agent proposed keeping a Codex call's cost as not known, pausing no work for a program that never reports one; the owner rejected it, because a work's budget and the dollars of the System view would then not hold for Codex, leaving only tokens.
 - rejected: an agent proposed counting a subscription account's spend in OpenAI's credits; the owner rejected it, because a second unit needs its own budget, System view and price settings, and the spends of the two kinds of account cannot be added.
 - rejected: an agent proposed counting no spend for a subscription account and showing only its usage windows; the owner rejected it, because its works would have no spend limit, and a work's budget and the System view's dollars would not hold for it.
+
+### decision an-act-round-that-waits-for-no-ci-run-is-stopped-at-the-line-of-its-cells-history
+A round of an engine act that waits for no CI run is stopped at the line of its cell's history and fails in passing; the check is left out, and a cell with too short a history has no line.

@@ -287,12 +287,19 @@ fn unchangeable_words(item: ItemNumber, why: &Unchangeable) -> String {
             "{item} was ended as merged outside the engine: an item that has ended takes no change, and is what it \
              ended as"
         ),
-        Unchangeable::MergingItself => format!(
-            "the work of {item} is merging, and a merge outside the engine would end it twice: wait until it has merged"
-        ),
         Unchangeable::MergeUnderWay => format!(
             "the merge of the work of {item} is under way and counts if it lands, so it is not cancelled now: cancel \
              again if the work does not merge"
+        ),
+        Unchangeable::MergeInDoubt => format!(
+            "the engine sent the request to merge the work of {item} and does not know whether it landed: the merge may \
+             be on main, so the work is not cancelled now. Its next round of the merge reads the pull request and finds \
+             out, so let the work go on; to keep it from merging, close its pull request on GitHub first, let the work \
+             go on so that the merge reads that, and cancel it then"
+        ),
+        Unchangeable::MergeLanded => format!(
+            "the merge of the work of {item} has landed on main, so it is neither cancelled nor ended as merged outside \
+             the engine: the work ends as merged once its round of the merge has finished"
         ),
         Unchangeable::Merging(on) => format!(
             "the work of {item} is merging, and a merged item depends on nothing that has not ended: {item} cannot \
@@ -470,15 +477,11 @@ mod tests {
         let item = ItemNumber(7);
         let on = ItemNumber(3);
         let n = |numbers: &[u64]| numbers.iter().map(|n| ItemNumber(*n)).collect::<Vec<_>>();
-        let cases: [(Unchangeable, &[&str]); 16] = [
+        let cases: [(Unchangeable, &[&str]); 17] = [
             (Unchangeable::Ended(End::Merged), &["#7 has merged", "takes no change"]),
             (
                 Unchangeable::Ended(End::MergedOutside),
                 &["#7 was ended as merged outside the engine", "takes no change"],
-            ),
-            (
-                Unchangeable::MergingItself,
-                &["work of #7 is merging", "merge outside the engine would end it twice"],
             ),
             (
                 Unchangeable::MergeUnderWay,
@@ -486,6 +489,21 @@ mod tests {
                     "merge of the work of #7 is under way",
                     "counts if it lands",
                     "cancel again",
+                ],
+            ),
+            (
+                Unchangeable::MergeInDoubt,
+                &[
+                    "request to merge the work of #7",
+                    "does not know whether it landed",
+                    "close its pull request on GitHub first",
+                ],
+            ),
+            (
+                Unchangeable::MergeLanded,
+                &[
+                    "merge of the work of #7 has landed on main",
+                    "neither cancelled nor ended as merged outside",
                 ],
             ),
             (

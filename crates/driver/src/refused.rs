@@ -62,7 +62,11 @@ impl Source {
                 round: *round,
             },
             Event::Pinged { line, .. } => Source::Ping { line: line.clone() },
-            Event::Pulled { .. } | Event::Merged { .. } | Event::Timed { .. } => Source::Host,
+            Event::Pulled { .. }
+            | Event::Merged { .. }
+            | Event::MergeSent { .. }
+            | Event::MergeSettled { .. }
+            | Event::Timed { .. } => Source::Host,
             _ => Source::Carrier,
         }
     }

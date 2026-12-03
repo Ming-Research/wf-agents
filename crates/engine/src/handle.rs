@@ -17,8 +17,8 @@ use crate::handed_in;
 use crate::remark::{self, NoRemark};
 use crate::spoken;
 use work::{
-    Ask, Back, Call, Filled, Forked, Given, Left, LeftBehind, Measured, Merged, Moment, Pinged, Pulled, Ran,
-    SaidSession, Session, ShortOfTime, Talked, Time, Timed, Work,
+    Ask, Back, Call, Filled, Forked, Given, Left, LeftBehind, Measured, MergeSent, MergeSettled, Merged, Moment,
+    Pinged, Pulled, Ran, SaidSession, Session, ShortOfTime, Talked, Time, Timed, Work,
 };
 
 /// Takes one thing that happened to the work, at the time the driver's clock gives, and gives what is to be done for
@@ -421,6 +421,8 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
         | Event::Forked { .. }
         | Event::Pulled { .. }
         | Event::Merged { .. }
+        | Event::MergeSent { .. }
+        | Event::MergeSettled { .. }
         | Event::Timed { .. }
         | Event::ShortOfTime { .. }
         | Event::NotReleased { .. }
@@ -541,13 +543,17 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
             }
         }
         Event::MergedOutside { pull, why } => {
-            // A work that is stopped, or whose last cell has a run, takes no merge outside the engine: it has ended, or
-            // merges as that run finishes.
+            // A work that is stopped takes no merge outside the engine: it has ended. Nor does one whose last cell has a
+            // round under way, which merges the work as it ends, or whose merge the engine made and landed, which ends
+            // the work as merged once its round has finished. One whose merge failed and waits, or whose request has no
+            // answer, takes it: its run is abandoned, as a cancel's is.
             let r = &work.records;
-            let merged = flow.flow.cells().last().is_some_and(|last| {
+            let last = flow.flow.cells().last();
+            let merging = last.is_some_and(|last| {
                 (r.started.iter()).any(|s| s.cell == last.id && !r.abandoned.iter().any(|a| a.run == s.run))
             });
-            if work.records.stopped().is_some() || merged {
+            let under_way = last.is_some_and(|last| work.run_under_way(&last.id).is_some());
+            if work.records.stopped().is_some() || under_way || (merging && work.merge_landed()) {
                 return Err(Refused::AlreadyStopped);
             }
             let at = work.tick();
@@ -1005,6 +1011,25 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
             }
             let at = work.tick();
             work.merges.push(Merged { at, checked, commit });
+        }
+        Event::MergeSent { pull, checked } => {
+            let at = work.tick();
+            work.merge_sent.push(MergeSent { at, pull, checked });
+        }
+        Event::MergeSettled { pull, checked, landed } => {
+            // The latest request for this pull request that has no answer, and that asked to merge the commit where one is
+            // named, is the one answered: said where there is none, nothing is kept.
+            let unanswered = (work.merge_sent.iter().rev())
+                .find(|m| {
+                    m.pull == pull
+                        && checked.as_ref().is_none_or(|checked| *checked == m.checked)
+                        && !work.merge_settled.iter().any(|s| s.sent == m.at)
+                })
+                .map(|m| m.at);
+            if let Some(sent) = unanswered {
+                let at = work.tick();
+                work.merge_settled.push(MergeSettled { at, sent, landed });
+            }
         }
         Event::Timed { reading } => {
             // Read again after the engine started again, the same run is kept once.

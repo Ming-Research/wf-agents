@@ -307,6 +307,53 @@ fn a_merge_the_engine_made_is_kept_once_for_each_pair_of_commits_and_starts_noth
     assert_eq!(w.work.records.started.len(), started, "no cell runs for it");
 }
 
+// A merge request the engine is about to send is kept at a place and a moment of its own for each request, and runs no
+// cell; its answer is kept for the latest request of the pull request that has none, which asked to merge the commit
+// where one is named, and for none where there is no such request: said again, it is not kept twice.
+#[test]
+fn a_merge_request_and_its_answer_are_kept_each_at_a_place_of_its_own_and_an_answer_with_no_request_is_kept_for_none() {
+    let (mut w, ..) = W::requested();
+    let sent = |pull: u64, checked: &str| Event::MergeSent {
+        pull,
+        checked: checked.to_string(),
+    };
+    let settled = |pull: u64, checked: Option<&str>, landed: bool| Event::MergeSettled {
+        pull,
+        checked: checked.map(str::to_string),
+        landed,
+    };
+    let started = w.work.records.started.len();
+    let moments = w.work.moments.len();
+    // An answer with no request is kept for none.
+    let before = w.work.clone();
+    assert_eq!(w.on(settled(7, None, false)), vec![]);
+    assert!(w.work.merge_settled.is_empty());
+    assert_eq!(w.work.merge_sent, before.merge_sent);
+    assert_eq!(w.on(sent(7, "c0ffee")), vec![]);
+    let first = w.work.tick().0 - 1;
+    assert_eq!(w.work.moments.len(), moments + 1, "kept as a moment of its own");
+    assert!(w.work.merge_may_have_landed(), "the request has no answer");
+    // An answer for another commit, or another pull request, is the answer of no request.
+    w.on(settled(7, Some("beef"), true));
+    w.on(settled(8, None, true));
+    assert!(w.work.merge_settled.is_empty());
+    // A refusal answers the latest request of the pull request whatever commit it asked for, once.
+    w.on(settled(7, None, false));
+    let answered = w.work.tick().0 - 1;
+    w.on(settled(7, None, true));
+    assert_eq!(w.work.tick().0 - 1, answered, "answered once");
+    let kept: Vec<(u64, u64, bool)> = (w.work.merge_settled.iter())
+        .map(|s| (s.at.0, s.sent.0, s.landed))
+        .collect();
+    assert_eq!(kept, [(answered, first, false)]);
+    assert!(!w.work.merge_may_have_landed(), "answered as not landed");
+    // A second request is another request, and its answer says it landed.
+    w.on(sent(7, "c0ffee"));
+    w.on(settled(7, Some("c0ffee"), true));
+    assert!(w.work.merge_landed());
+    assert_eq!(w.work.records.started.len(), started, "no cell runs for it");
+}
+
 // A fork of a round's session that ended is kept with the run and the round it was asked of and what it took, at a place
 // and a moment of its own, and runs no cell: for a work under way and for one that has ended, whose fork cost as much.
 // A fork of a round that never began, or of no run, is refused and changes nothing.

@@ -135,6 +135,14 @@ pub type Reader = Box<dyn FnOnce(&Driver, Time) + Send>;
 pub enum Message {
     /// Something happened to a work: what came of a round or a call, said by what carried it out.
     Happened { work: WorkNumber, event: Event },
+    /// Something happened to a work that what carries it out waits to see kept before it goes on: answered `true`
+    /// once the event is kept with the work, and `false` where the work did not keep it, as where the work refused it
+    /// or the store did not take it. An answer that never comes, as the loop ends, is no answer that it was kept.
+    HappenedAndKept {
+        work: WorkNumber,
+        event: Event,
+        kept: oneshot::Sender<bool>,
+    },
     /// The owner acts on a work.
     Act {
         work: WorkNumber,
@@ -548,6 +556,21 @@ impl Service {
                         self.pinging.remove(&work);
                     }
                 }
+                self.hand(now, todos)?;
+            }
+            Message::HappenedAndKept { work, event, kept } => {
+                let now = self.now()?;
+                // The work keeps the request where its list of merge requests grew and the event was not held to be
+                // given again: a work that refused it or a store that did not take it leaves it as it was.
+                let counted = |this: &Self| {
+                    let sent = (this.driver.work(work)).map_or(0, |held| held.work.merge_sent.len());
+                    (sent, this.held_events.get(&work).map_or(0, Vec::len))
+                };
+                let before = counted(self);
+                let todos = self.give_event(now, work, event)?;
+                let after = counted(self);
+                // default: the carrier that asked has gone where its channel is closed, and the work has its record.
+                let _ = kept.send(after.0 > before.0 && after.1 == before.1);
                 self.hand(now, todos)?;
             }
             Message::Outside {

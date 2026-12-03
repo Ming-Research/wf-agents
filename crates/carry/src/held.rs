@@ -232,6 +232,24 @@ impl Stop {
         }
     }
 
+    /// Says that the engine is about to send a merge request for the work's pull request of this number, asking to merge
+    /// the commit `checked`, and waits until the engine has kept the request: gives whether it was kept, which a request
+    /// is sent only after. Where nothing is told, as in a test of the host alone, it is kept.
+    pub(crate) async fn merge_sent(&self, pull: u64, checked: &str) -> bool {
+        match &self.hosting {
+            Some(hosting) => hosting.merge_sent(pull, checked.to_string()).await,
+            None => true,
+        }
+    }
+
+    /// Says that the engine learned for certain whether a merge request it sent for this pull request landed: the one
+    /// that asked to merge `checked` where that is named, else the latest sent for the pull request that has no answer.
+    pub(crate) fn merge_settled(&self, pull: u64, checked: Option<&str>, landed: bool) {
+        if let Some(hosting) = &self.hosting {
+            hosting.merge_settled(pull, checked.map(str::to_string), landed);
+        }
+    }
+
     /// Says how long the tests and jobs of a run of the project's CI took, as the host read it.
     pub(crate) fn timed(&self, reading: work::Reading) {
         if let Some(hosting) = &self.hosting {

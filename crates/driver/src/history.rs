@@ -267,6 +267,57 @@ pub fn streaks_read(work: &Work, now: &dyn Fn(&CellId) -> Option<CellId>) -> Vec
         .collect()
 }
 
+/// A round that came back, of a cell that is an engine act: how long it took, in milliseconds, one value of the history
+/// of the line a round of the cell's act is stopped at ([`act_line`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ActRound {
+    /// Its cell, as `now` reads it on the flow installed: none where it has no id there, which keeps the round out of
+    /// the history of every cell.
+    pub cell: Option<CellId>,
+    pub ms: u64,
+}
+
+/// The rounds of a work that came back, each with how long it took as the work's moments tell, and its cell as `now`
+/// reads it on the flow installed. A round that failed or was dropped with its run, as one stopped at the line, is no
+/// measure of what is usual.
+pub fn act_rounds_read(work: &Work, now: &dyn Fn(&CellId) -> Option<CellId>) -> Vec<ActRound> {
+    let r = &work.records;
+    let mut counted: Vec<RunId> = Vec::new();
+    let mut out = Vec::new();
+    for round in &r.rounds {
+        counted.push(round.run);
+        let number = counted.iter().filter(|run| **run == round.run).count();
+        if !matches!(work.back.get(&(round.run, number)), Some(Back::Returned { .. })) {
+            continue;
+        }
+        let Some(started) = r.started.iter().find(|s| s.run == round.run) else {
+            continue;
+        };
+        let Some(ended) = (r.returned.iter()).filter(|e| e.run == round.run).nth(number - 1) else {
+            continue;
+        };
+        let (Some(from), Some(to)) = (work.time_of(round.at), work.time_of(ended.at)) else {
+            continue;
+        };
+        out.push(ActRound {
+            cell: now(&started.cell),
+            ms: to.0.saturating_sub(from.0),
+        });
+    }
+    out
+}
+
+/// The line a round of the cell's act is stopped at, in milliseconds: the line of the history of the cell's own rounds
+/// ([`line`]), where at least `least` of them are history and their median is above nothing; none otherwise, so that a
+/// cell with too short a history has no limit.
+pub fn act_line(history: &[&ActRound], cell: &CellId, least: usize) -> Option<f64> {
+    let own: Vec<f64> = (history.iter())
+        .filter(|round| round.cell.as_ref() == Some(cell))
+        .map(|round| round.ms as f64)
+        .collect();
+    judged(&own, &[], least, Scope::Cell, Scope::Flow).map(|line| line.value)
+}
+
 /// The most runs in a row of the cell, each asking for calls and dealing with nothing, that the history of such rows
 /// holds as usual: the whole number the line of the cell's own rows reaches where at least `least` of them are
 /// history, else that of every row of the flow, at least one; none where fewer than `least` of those are.
@@ -306,6 +357,9 @@ pub struct Lines {
     /// For the engine's own rounds: how long one test of the project's CI may run before it is stopped, in
     /// milliseconds, as the history of the project's merged checks says it ([`crate::timed::test_time`]).
     pub test_time: Option<f64>,
+    /// For the engine's own rounds of an act that waits for no CI run: how long the round may run before it is stopped,
+    /// in milliseconds, as the history of the cell's own rounds says it ([`act_line`]).
+    pub act_time: Option<f64>,
     /// For the engine's own rounds: the merged checks of the project by machine, which the check before a merge judges
     /// the tests' times in by ([`crate::timed::slower`]).
     pub suites: Suites,
@@ -354,6 +408,7 @@ impl Lines {
             work_spent: None,
             work_time: None,
             test_time: None,
+            act_time: None,
             suites: Suites::default(),
             on_main: Vec::new(),
         }
