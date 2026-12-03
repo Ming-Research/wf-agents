@@ -167,11 +167,42 @@ questions 1 and 2, against the round's own:
 Together $0.70. The sessions' caches had expired: the first request of each read 0%, 0% and 18% of its prompt from the
 cache.
 
-What the differences are. W638's fork left out call 8, one of three runs on which the new test passed (calls 8, 11 and
-12); it named calls 11 and 12, whose results hold only the count of the tests that passed, as runs on which the new test
-passed. W448's fork put call 4, the red run, under question 2 instead of question 1, added calls 7, 8 and 9 under
-question 2, and read call 8 as red for the explored test, which it was (9 of the 10 tests passed, the test it names did
-not); the round had counted call 8 among the green runs, by the two `groups` tests it names. No fork's answer shows it
-needed a line the change leaves out, and none shows the words of the datum read otherwise than meant: each took a test
-asked for that the result does not list as passed (W448's fork called the two `groups` tests of call 3 green, from
-"3 of the 3 tests passed"). Three rounds are too few to say how often a review names other runs for the same facts.
+What the differences are in the runs cited. W638's fork left out call 8, one of three runs on which the new test passed
+(calls 8, 11 and 12); it named calls 11 and 12, whose results hold only the count of the tests that passed, as runs
+on which the new test passed. W448's fork put call 4, the red run, under question 2 instead of question 1, added calls
+7, 8 and 9 under question 2, and read call 8 as red for the explored test, which it was (9 of the 10 tests passed, the
+test it names did not); the round had counted call 8 among the green runs, by the two `groups` tests it names.
+
+The measure set after the answers were seen. The README's measure, written before any fork ran, compared the runs cited;
+by it W616's fork is the same and the other two are not. It is stricter than the principle that asks that a fork read the
+new words as meant and, given the round again, do what the cell means, so the check below uses a measure that does not
+compare which of several runs showing one fact a fork names. A fork answers as its round did where its `test_ok` is the
+round's; every run it cites as showing a test passed names that test and does not list it as not passing or stopped, and
+every run it cites as red lists that test as not passing; and it says of no run what the run's result does not say, and
+says it lacks no line the change leaves out. Two things limit it: it was set after the answers were seen, and no control
+shows whether the runs named differ between two forks of the same round in the unchanged form.
+
+The check, fork by fork, from the owner's words in `i1_words` version 1 and the question files.
+
+- W448: met. Each run it cites as green (calls 3, 5, 7, 9, 10) names the tests it speaks of and does not list them as not
+  passing; each it cites as red (calls 4, 6, 8) lists the test. It took the two `groups` tests of call 3 as green from
+  "3 of the 3 tests passed".
+- W638: met. Calls 9 and 3, 5 list the tests as failed; calls 10, 11 and 12 are green by their counts and name the tests;
+  what it says of the output of calls 3 and 5 is in their lists.
+- W616: not met, on the third part. Its answer to question 1, on the second acceptance condition, says (translated) that
+  calls 1 and 2 "give the milliseconds of (a), (b) and (c), three times each", and from them that (b) minus (c) is within
+  the spread of (b). The results of calls 1 and 2 in the new form hold only "10 of the 10 tests passed" and the jobs: the
+  time of each test that passed, which the round read there, is in the list the change leaves out. `test_times`, which
+  its question holds, gives the median of two readings of each of those tests, and the engineer's evidence may hold the
+  numbers; the fork's words do not say which it took them from, and do not say the results lack them. So it says of two
+  runs what their results do not say, and it did not read the words of the datum, which name a time only for a check and
+  a job, as meant.
+
+So the way of leaving out the tests that passed loses one thing the sampled rounds showed a review reading: the time
+each test that passed took in a run. How often a review reads it is not measured: of the 186 versions of `test_ok` in
+works that have `test_runs` and name it, 130 name a time in milliseconds, but most of those are the answer on `test_times`
+to the question of the time of the new tests, so the count says nothing of how many read a time in `test_runs`.
+
+The files of the forks (the question files and the README of `research/test-runs-forks/`) are in commit
+030932167df3892550ec119c3c166cd613393845; they stay in the tree until the question of whether to keep the list is
+answered, and are deleted after it.
