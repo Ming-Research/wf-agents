@@ -37,12 +37,6 @@ fn flow() -> Compiled {
         runs = 3
         returns = 2
         calls = 3
-        [lines.main]
-        [blocks.request]
-        people = true
-        [blocks.text]
-        [blocks.merged]
-        shown = true
     "#;
     let write = "title = \"Write\"\nkind = \"agent\"\neffort = \"high\"\nline = \"main\"\ntask = \"Write.\"\n\
                  takes_turn = true\nwatches = [\"request\"]\noutputs = [\"text\"]\n\
@@ -54,8 +48,12 @@ fn flow() -> Compiled {
             .iter()
             .map(|(id, text)| (id.to_string(), text.to_string()))
             .collect(),
-        files: support::beside(),
-        ..Source::default()
+        files: support::beside_with(&[
+            ("lines/main.toml", ""),
+            ("blocks/request.toml", "from = \"owner\"\n"),
+            ("blocks/text.toml", ""),
+            ("blocks/merged.toml", "shown = true\n"),
+        ]),
     };
     let has = Has {
         acts: ["merge".to_string()].into(),
@@ -320,7 +318,10 @@ fn what_holds_a_work_inside_a_long_wait_is_what_deciding_each_time_gives_whateve
     }
     // The cases hold the work in many ways, not one.
     assert!(kinds.len() >= 4, "the cases made the work wait for {kinds:?}");
-    assert!(kinds.contains(&Went::Stopping), "no case made the work wait for a stop: {kinds:?}");
+    assert!(
+        kinds.contains(&Went::Stopping),
+        "no case made the work wait for a stop: {kinds:?}"
+    );
 }
 
 // What the engine held back for the host inside a long wait of many records is what it held, from the time it began up
