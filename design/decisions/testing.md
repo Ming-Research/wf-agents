@@ -22,3 +22,7 @@ Each work's jobs build in a checkout of its own on the owner's machine, copied f
 - replaced: The Rust tests split over three jobs was on main; the owner changed it, because all three run on the one machine and each compiles every test binary, 133 s together against 67 s for the longest (data: `research/build-per-work-measured.md`).
 - rejected: an agent proposed that the three jobs share one compile; the owner rejected it, because it is a stopgap beside a build of each work's own.
 - rejected: an agent proposed starting a new work's directory from main's third-party crates alone; the owner rejected it, because its first request then cost 142 s against 1 to 5 s for each later one (data: `research/build-per-work-measured.md`).
+
+### decision after-a-merge-main-takes-the-build-its-check-made
+After a merge, main's directory for each role becomes the merged work's that its full check built at the merged tree, kept to what main's job makes; where none is, main builds again.
+- replaced: Main's build compiling each merge again was on main; the owner changed it, because it compiled again the change the check had just built: 321 processor seconds for the tests and 50 for the lint after one merge (data: `research/build-per-work-measured.md`).
