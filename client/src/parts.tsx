@@ -1,5 +1,5 @@
-// The page's parts, its own small design system: the bar, the view's line, a button, a segmented switch, a
-// label, a list row, a panel, the window that floats over a view and shows it, the head of a project's group in a list,
+// The page's parts, its own small design system: the bar, the view's line, a button, a segmented switch, the buttons
+// that filter a list by state, a label, a list row, a panel, the window that floats over a view and shows it, the head of a project's group in a list,
 // and the few signs the chart's heads use.
 // Each is drawn by its class in styles/parts.css from the tokens in styles/tokens.css.
 
@@ -197,6 +197,39 @@ export function Switch<T extends string>({ label, choices, value, onChange }: {
           {c.name}
         </button>
       ))}
+    </span>
+  );
+}
+
+/// The buttons that filter a list by state, one part for every list that has them: a button for each state that
+/// something of the list is in, and for each state hidden though nothing is in it, so that the choice can be taken back;
+/// in the order given. A button is the state's sign, with no words, and how many of the list are in it; it says on
+/// pointing at it what it counts and what a press does. A press hides what is in its state, or shows it again: a button
+/// pressed is a state shown, filled as the choice taken of a switch is, and a state hidden is a button not filled.
+export function StateButtons<T extends string>({ label, states, hidden, onTurn }: {
+  label: string;
+  states: { value: T; sign: ReactNode; count: number; says: string }[];
+  hidden: ReadonlySet<T>;
+  onTurn: (value: T, hide: boolean) => void;
+}) {
+  return (
+    <span className="state-choices" role="group" aria-label={label}>
+      {states
+        .filter((s) => s.count > 0 || hidden.has(s.value))
+        .map((s) => (
+          <button
+            key={s.value}
+            type="button"
+            className="switch-choice"
+            aria-pressed={!hidden.has(s.value)}
+            aria-label={s.says}
+            title={s.says}
+            onClick={() => onTurn(s.value, !hidden.has(s.value))}
+          >
+            {s.sign}
+            <span className="mono">{s.count}</span>
+          </button>
+        ))}
     </span>
   );
 }

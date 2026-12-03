@@ -772,6 +772,65 @@ export function stateOf(s: Pick<Summary, 'state' | 'now' | 'cells' | 'waits'>, t
   }
 }
 
+/// The states the list of works tells apart, in the order of its column of states and of the buttons that filter it:
+/// waiting for the owner, halted (a state that cannot be worked out with it), running, waiting for another (the calls
+/// of tools among it), paused, not started, merged and cancelled. Each is a key of the catalogue, which names it.
+export const LISTED_STATES = [
+  'owner',
+  'halted',
+  'running',
+  'waiting',
+  'paused',
+  'notStarted',
+  'merged',
+  'cancelled',
+] as const;
+
+export type ListedState = (typeof LISTED_STATES)[number];
+
+/// Which of the states the list tells apart a work is in, by its state's tone and key (`stateOf`).
+export function listedState(s: Pick<Summary, 'state' | 'now' | 'cells' | 'waits'>): ListedState {
+  const { tone, which } = stateOf(s);
+  if (tone === 'owner') return 'owner';
+  if (tone === 'failed') return 'halted';
+  if (tone === 'running') return 'running';
+  if (tone === 'done') return 'merged';
+  if (which === 'cancelled' || which === 'notStarted' || which === 'paused') return which;
+  return 'waiting';
+}
+
+/// The tone of the dot each state the list tells apart is drawn with on its button, the tone its works' state lines
+/// take; the calls of tools, among those waiting for another, take a tone of their own.
+export const LISTED_TONES: Record<ListedState, Tone> = {
+  owner: 'owner',
+  halted: 'failed',
+  running: 'running',
+  waiting: 'quiet',
+  paused: 'quiet',
+  notStarted: 'quiet',
+  merged: 'done',
+  cancelled: 'quiet',
+};
+
+/// How many works, in words: `1 work`, `7 works`.
+export const worksCounted = (n: number): string => `${n} ${n === 1 ? 'work' : 'works'}`;
+
+/// The words of the list of works' filter by state: the name of its buttons together; what a button says on pointing
+/// at it, the state, how many works are in it and what a press does; how many works it hides, after the count of the
+/// works; what the head of a project's group says on pointing at its count and at its cost, where the filter hides some
+/// of its works; and what the group says where it hides them all.
+export const HIDDEN_WORDS = {
+  label: 'The states whose works the list shows or hides',
+  button: (state: ListedState, n: number, hidden: boolean): string => {
+    const them = n === 1 ? 'it' : 'them';
+    return `${STATE[state]}: ${worksCounted(n)}${hidden ? `, hidden. Press to show ${them}` : `. Press to hide ${them}`}`;
+  },
+  count: (n: number): string => `${n} hidden by state`,
+  groupCount: (shown: number, hidden: number): string => `${worksCounted(shown)} shown, ${hidden} hidden by state`,
+  groupCost: 'What all its works cost, those hidden too',
+  all: (n: number): string => (n === 1 ? 'Its one work is hidden by state' : `Its ${n} works are all hidden by state`),
+} as const;
+
 /// The cell a work is stopped at, for the owner or by the engine, whose mark is drawn as `stopped` wherever the work's
 /// cells are drawn (state-marks.ts); none while it is not so stopped. Where the engine names no cell, the cell with a
 /// run open.
@@ -951,6 +1010,10 @@ export const CANCEL_DOES = 'Nothing of it goes on until its item is reopened, an
 
 /// What the owner is asked for as they cancel a work, which is kept with the cancel.
 export const CANCEL_WHY = 'Why it is cancelled, in a sentence, such as the item it was joined into';
+
+/// The reason a cancel was given, as a work's state line and the System view's list of cancels say it: on pointing at
+/// it, what it is; and where whoever cancelled gave none, that.
+export const CANCELLED_WHY = { title: 'Why its item was cancelled', none: 'no reason given' } as const;
 
 /// Whether a work has ended: merged, or its item cancelled.
 export function hasEnded(summary: Pick<Summary, 'now'>): boolean {

@@ -178,12 +178,15 @@ function Row({ o }: { o: Observation }) {
           )}
           {o.reportedBy !== null && o.reportedBy !== o.project && <Attr name="reported by" value={o.reportedBy} />}
           {o.takenInBy !== null && (
-            <span className={o.handled ? 'observation-item' : 'observation-item observation-taken-cancelled'}>
+            <span className="observation-item">
               <span className="muted mono">taken in by</span> <ItemLink item={o.takenInBy} title={titles.get(o.takenInBy)} />
               {titles.has(o.takenInBy) && (
                 <>
                   {' '}
-                  <span className="observation-taken-title" title={o.handled ? undefined : 'Its work was cancelled'}>
+                  <span
+                    className={o.handled ? 'observation-taken-title' : 'observation-taken-title title-cancelled'}
+                    title={o.handled ? undefined : 'Its work was cancelled'}
+                  >
                     {titles.get(o.takenInBy)}
                   </span>
                 </>
