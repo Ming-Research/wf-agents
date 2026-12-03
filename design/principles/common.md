@@ -68,7 +68,7 @@ Why: The same bare number may be an item's, a work's or an observation's, and on
 
 ### principle the-machine-is-always-on
 Nothing is designed for the machine going to sleep or its lid being closed.
-Why: The machine that runs the engine is always on.
+Why: The machine that runs the engine is always on, so handling for sleep or a closed lid (catching up after a wake, mending a gap in the clock) would be code and states for a case that never happens, and nothing would exercise them.
 
 ### principle protected-files-are-the-owners
 The paths a project protects, such as the agents' guide, constitution, flow and how checks run, are the owner's. The engine holds an agent's change to one at the merge: the agent takes it back or says why, and the engine asks the owner, again for each new change; after a yes it governs that work.
