@@ -34,6 +34,7 @@ use flow::{Compiled, Kind};
 use uuid::Uuid;
 
 use crate::git;
+use crate::programs::Git;
 use crate::settings::{Project, Settings};
 
 /// The directory in the data directory where what each session began with is kept.
@@ -368,7 +369,7 @@ pub fn faults(settings: &Settings, beside: &Agents, declaration: &Declaration, f
 pub fn project_files(project: &Project, beside: &Agents, declaration: &Declaration) -> Vec<String> {
     let repo = &project.repo;
     let main = crate::host::kept_main(project);
-    let git = |args: &[&str]| crate::git::blocking(repo, args);
+    let git = |args: &[&str]| crate::git::blocking(Git::Read, repo, args);
     match git(&["rev-parse", "--verify", "--quiet", &format!("{main}^{{commit}}")]) {
         Ok(found) if found.status.success() => {}
         Ok(_) => {

@@ -14,6 +14,7 @@ use super::{Asking, Branch, Failed, Host, Named, NotMerged, ToRun, Verdict, comm
 use crate::git;
 use crate::held::Stop;
 use crate::process::{self, Ran};
+use crate::programs::Git;
 use crate::settings::Project;
 
 /// The project's local repository, as its own host.
@@ -94,7 +95,12 @@ impl Local {
 
 impl Host for Local {
     async fn main(&self) -> Result<String, String> {
-        git::git(&self.project.repo, &["rev-parse", "--verify", &self.kept_main()]).await
+        git::git(
+            Git::Read,
+            &self.project.repo,
+            &["rev-parse", "--verify", &self.kept_main()],
+        )
+        .await
     }
 
     /// The branch's head in the repository. The local repository has no pull requests.

@@ -8,19 +8,20 @@
 //! - `situations`: `wf-agents flow situations`, what each agent's cell is sent in every situation a search of works of
 //!   the flow found it in.
 //! - `names`, a test: no source names a cell, a line, a group or a block of a flow.
-//! - `git_sites`, a test: git is started from one place, which gives every command the engine's settings for it.
 //! - `silent`, a test: no source takes a failed or missing value for a default without saying why beside the code.
 //! - `test_programs`, a test: each crate has one test program, built from its `tests/` directory.
 //! - `third_party`, a test: every crate has the crate `third-party` as a dev-dependency, which names each third-party
 //!   crate with every feature the crates ask for.
 
+#![cfg_attr(
+    test,
+    allow(clippy::disallowed_methods, reason = "the tests start programs of their own")
+)]
 #[cfg(test)]
 #[macro_use]
 extern crate test_support;
 
 mod carried;
-#[cfg(test)]
-mod git_sites;
 mod installing;
 #[cfg(test)]
 mod names;
