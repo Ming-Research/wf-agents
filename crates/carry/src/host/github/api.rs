@@ -4,6 +4,7 @@
 //! the runners the repository's workflows may run on. [`Gh`](super::gh::Gh) asks GitHub with the `gh` command line;
 //! the tests ask a fake.
 
+use std::collections::BTreeMap;
 use std::future::Future;
 
 use crate::host::Failed;
@@ -38,6 +39,10 @@ pub struct Pull {
 
 /// The most open pull requests of a repository [`Api::open_pulls`] reads.
 pub const OPEN_PULLS: usize = 1000;
+
+/// The most commits [`Api::commit_pulls`] is asked about at once: GitHub's GraphQL answers a hundred aliased lookups in one
+/// request.
+pub const COMMITS: usize = 100;
 
 /// The most runs GitHub gives of a list of a workflow's runs that is cut by a branch, an event or a time.
 pub const WINDOW: usize = 1000;
@@ -246,6 +251,15 @@ pub trait Api: Send + Sync + 'static {
     fn open_pulls(&self) -> impl Future<Output = Result<Vec<Pull>, Failed>> + Send;
     /// The pull request of this number; none where the repository has none so numbered.
     fn pull(&self, number: u64) -> impl Future<Output = Result<Option<Pull>, Failed>> + Send;
+
+    /// For each of these commits, at most [`COMMITS`] of them, the numbers of the pull requests merged into the branch
+    /// `base` that GitHub says the commit is part of, the smallest first; none for a commit with none. A commit GitHub
+    /// does not have, or that is no commit, is a refusal, as is a list of pull requests longer than GitHub gave.
+    fn commit_pulls(
+        &self,
+        base: &str,
+        commits: &[String],
+    ) -> impl Future<Output = Result<BTreeMap<String, Vec<u64>>, Failed>> + Send;
 
     /// Opens a pull request of the branch into the base, with this title and body, as a draft.
     fn open(

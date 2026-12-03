@@ -1453,6 +1453,7 @@ pub(crate) mod tests {
                 said(),
                 Locking::none(),
             ),
+            std::sync::Arc::new(service::SystemClock),
         );
         let lock = acts.repository();
         let held = lock.lock().await;
