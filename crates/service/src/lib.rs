@@ -266,11 +266,6 @@ pub enum Act {
     Cancel {
         why: Option<String>,
     },
-    /// Gives a call that waits for a person its result.
-    Result {
-        call: CallId,
-        result: String,
-    },
     /// Says these words to a cell of the work's flow, or to a line of it: to the cell the engine chooses.
     Say {
         to: engine::spoken::To,
@@ -395,10 +390,6 @@ pub enum Missing {
 pub enum Refusal {
     /// The driver did not do it.
     Failed(Failed),
-    /// The call is a tool's: the tool gives its result, not a person.
-    NotAPersonsCall(CallId),
-    /// The call is a run at its limit: the owner lets it go on, and gives it no words.
-    AtItsLimit(CallId),
     /// The call is no run at its limit, which is all the owner lets go on.
     NotAtItsLimit(CallId),
     /// The token of an account to be added was not kept, or the login of one did not pass its check, for this reason, in
@@ -1153,27 +1144,6 @@ impl Service {
                 }
                 acted.said = Some(latest + 1);
                 return Ok((todos, acted));
-            }
-            Act::Result { call, result } => {
-                // A call the engine makes has its result from what makes it: a person's answer to it would be a
-                // second one.
-                let by_engine = (self.driver.work(work)).is_some_and(|kept| {
-                    kept.work
-                        .records
-                        .called
-                        .iter()
-                        .any(|c| c.call == call && c.on.is_none())
-                });
-                if by_engine {
-                    return Err(Refusal::NotAPersonsCall(call));
-                }
-                // A run at its limit is let go on, which the engine writes the result of; words to its cell are said.
-                let at_limit = (self.driver.work(work))
-                    .is_some_and(|kept| matches!(kept.work.calls.get(&call), Some(Call::AtLimit(_))));
-                if at_limit {
-                    return Err(Refusal::AtItsLimit(call));
-                }
-                Event::Done { call, result }
             }
         };
         let todos = self.driver.happened(now, work, event).map_err(Refusal::Failed)?;
@@ -2602,7 +2572,31 @@ mod tests {
             let trial = flow::compile(&source, &has).expect("the trial flow compiles");
             let carriers = Scripted::new(Script::default()).carriers();
             let clock = Arc::new(TokioClock::new(Time(1_800_000_000_000)));
-            let (mut service, inbox) = Service::open(Box::new(store), vec![trial], carriers, clock).expect("it opens");
+            let source = flow::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/deliver"))
+                .expect("the deliver flow is read");
+            let has = Has {
+                sources: [driver::DEPENDENCIES.to_string()].into(),
+                texts: driver::texts(),
+                acts: ["deliver".to_string()].into(),
+                ..Has::default()
+            };
+            let deliver = flow::compile(&source, &has).expect("the deliver flow compiles");
+            let (mut service, inbox) =
+                Service::open(Box::new(store), vec![trial, deliver], carriers, clock).expect("it opens");
+            let home = NewItem {
+                title: "Home".to_string(),
+                level: "1".to_string(),
+                project: "trial".to_string(),
+                flow: "deliver".to_string(),
+                why: Some("The work stands under it.".to_string()),
+                root: true,
+                ..NewItem::default()
+            };
+            let (reply, mut answer) = oneshot::channel();
+            service
+                .take(Message::Add { item: home, reply })
+                .expect("the loop takes it");
+            let (home, _, _) = answer.try_recv().expect("answered").expect("the home is added");
             let item = NewItem {
                 title: "Greet the user".to_string(),
                 level: "1".to_string(),
@@ -2619,6 +2613,8 @@ mod tests {
                 why: None,
                 waits_for: Vec::new(),
                 follow: false,
+                under: vec![home],
+                root: false,
             };
             let (reply, mut answer) = oneshot::channel();
             service.take(Message::Add { item, reply }).expect("the loop takes it");

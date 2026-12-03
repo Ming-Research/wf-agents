@@ -35,30 +35,26 @@ fn two_flows_of_one_name_are_refused() {
 #[test]
 fn a_block_the_driver_writes_that_is_no_choice_of_waiting_and_merged_is_refused() {
     for (values, is) in [("[\"yes\", \"no\"]", "yes"), ("[\"waiting\", \"done\"]", "done")] {
-        let flow = format!(
-            r#"
+        let flow = r#"
             name = "odd"
             order = ["write", "merge"]
             [limits]
             runs = 2
             returns = 2
             calls = 3
-            [lines.main]
-            [blocks.deps]
-            values = {values}
-            outside = "dependencies"
-            [blocks.text]
-            [tests.ready]
-            says = "Ready"
-            kind = "all"
-            reads = ["deps"]
-            is = "{is}"
-            "#
-        );
+            "#;
+        let deps = format!("values = {values}\nfrom = \"dependencies\"\n");
+        let ready = format!("says = \"Ready\"\nkind = \"all\"\nreads = [\"deps\"]\nis = \"{is}\"\n");
+        let parts = [
+            ("lines/main.toml", ""),
+            ("blocks/deps.toml", deps.as_str()),
+            ("blocks/text.toml", ""),
+            ("tests/ready.toml", ready.as_str()),
+        ];
         let write = "title = \"Write\"\nkind = \"agent\"\neffort = \"high\"\nline = \"main\"\ntask = \"Write the text.\"\n\
                      requires = { test = \"ready\" }\nwatches = [\"deps\"]\noutputs = [\"text\"]\nkinds = { deps = \"latest\" }\n";
         let merge = "title = \"Merge\"\nkind = \"engine\"\nact = \"merge\"\nwatches = [\"text\"]\n";
-        let odd = compiled(&flow, &[("write", write), ("merge", merge)]);
+        let odd = compiled(flow, &parts, &[("write", write), ("merge", merge)]);
         let db = Db::new();
         let opened = open_with(&db, vec![judged(), odd]);
         let fault = Fault::NotDependencies {
@@ -73,7 +69,7 @@ fn a_block_the_driver_writes_that_is_no_choice_of_waiting_and_merged_is_refused(
 fn a_stored_work_whose_flow_was_not_given_is_refused() {
     let mut h = H::new();
     let (_, work) = h.add(new_item("the item", &[], "short"));
-    let opened = open_with(&h.db, vec![judged(), plain()]);
+    let opened = open_with(&h.db, vec![judged(), plain(), deliver()]);
     let fault = Fault::NoSuchFlow {
         work,
         flow: "short".into(),
@@ -88,8 +84,9 @@ fn a_store_holding_an_item_with_no_work_is_refused() {
     let db = Connection::open(&h.db.path).expect("the database opens");
     db.execute("INSERT INTO items (title, added) VALUES ('b', ?1)", params![START])
         .expect("an item is added behind the driver's back");
-    let opened = open_with(&h.db, flows());
-    assert_eq!(opened.err(), Some(Fault::NotOneWork(ItemNumber(2))));
+    let opened = open_with(&h.db, [flows(), vec![deliver()]].concat());
+    // The home of a is the first item, a the second.
+    assert_eq!(opened.err(), Some(Fault::NotOneWork(ItemNumber(3))));
 }
 
 #[test]
@@ -103,7 +100,7 @@ fn a_store_holding_an_item_with_two_works_is_refused() {
         params![START],
     )
     .expect("a work is added behind the driver's back");
-    let opened = open_with(&h.db, flows());
+    let opened = open_with(&h.db, [flows(), vec![deliver()]].concat());
     assert_eq!(opened.err(), Some(Fault::NotOneWork(ItemNumber(2))));
 }
 
@@ -223,11 +220,25 @@ fn a_store_that_fails_as_the_driver_opens_is_the_fault_and_opening_again_gives_w
             n: at,
             on: false,
         };
-        let opened = Driver::open(Box::new(store), flows(), SLOTS, None, None, Time(h.clock));
+        let opened = Driver::open(
+            Box::new(store),
+            [flows(), vec![deliver()]].concat(),
+            SLOTS,
+            None,
+            None,
+            Time(h.clock),
+        );
         assert_eq!(opened.err(), Some(Fault::Store(failure())), "the call {at} failed");
         let (store, _) = Failing::new(h.db.open());
-        let (driver, todos) =
-            Driver::open(Box::new(store), flows(), SLOTS, None, None, Time(h.clock)).expect("the driver opens");
+        let (driver, todos) = Driver::open(
+            Box::new(store),
+            [flows(), vec![deliver()]].concat(),
+            SLOTS,
+            None,
+            None,
+            Time(h.clock),
+        )
+        .expect("the driver opens");
         assert_eq!(todos, pending, "opened after the call {at} failed");
         // Each work going on is paused by the engine, in the batch of the failed opening where it got so far, or in the
         // one of this: none is left going on, none is paused twice.
@@ -254,23 +265,18 @@ fn a_store_that_fails_as_the_driver_opens_is_the_fault_and_opening_again_gives_w
     h.check();
 }
 
-/// A flow of a writer and the merge with these blocks beside the writer's text, the writer waiting on the named test
-/// `ready` where `tests` declares it, and writing these outputs.
-fn with_blocks(blocks: &str, tests: &str, requires: &str, outputs: &str) -> flow::Compiled {
-    let flow = format!(
-        r#"
+/// A flow of a writer and the merge with these files of blocks beside the writer's text, the writer waiting on the
+/// named test `ready` where `tests` declares it, and writing these outputs.
+fn with_blocks(blocks: &[(&str, &str)], tests: &[(&str, &str)], requires: &str, outputs: &str) -> flow::Compiled {
+    let flow = r#"
         name = "odd"
         order = ["write", "merge"]
         [limits]
         runs = 2
         returns = 2
         calls = 3
-        [lines.main]
-        [blocks.text]
-        {blocks}
-        {tests}
-        "#
-    );
+        "#;
+    let parts = [&[("lines/main.toml", ""), ("blocks/text.toml", "")][..], blocks, tests].concat();
     // The named test it waits on, where it waits on one.
     let requires = if requires.is_empty() {
         String::new()
@@ -282,72 +288,61 @@ fn with_blocks(blocks: &str, tests: &str, requires: &str, outputs: &str) -> flow
          {requires}watches = [\"deps\"]\noutputs = [{outputs}]\n[kinds]\ndeps = \"last_and_latest\"\n"
     );
     let merge = "title = \"Merge\"\nkind = \"engine\"\nact = \"merge\"\nwatches = [\"text\"]\n";
-    compiled(&flow, &[("write", write.as_str()), ("merge", merge)])
+    compiled(flow, &parts, &[("write", write.as_str()), ("merge", merge)])
 }
 
-const READY: &str = r#"
-        [tests.ready]
-        says = "Ready"
-        kind = "all"
-        reads = ["deps"]
-        is = "merged"
-"#;
+/// The named test that every item the work's item depends on has merged.
+const READY: (&str, &str) = (
+    "tests/ready.toml",
+    "says = \"Ready\"\nkind = \"all\"\nreads = [\"deps\"]\nis = \"merged\"\n",
+);
 
 #[test]
 fn a_flow_with_two_dependencies_blocks_is_refused() {
-    let blocks = r#"
-        [blocks.deps]
-        values = ["waiting", "merged"]
-        outside = "dependencies"
-        [blocks.again]
-        values = ["waiting", "merged"]
-        outside = "dependencies"
-        shown = true
-    "#;
-    let odd = with_blocks(blocks, READY, "\"ready\"", "\"text\"");
+    let blocks = [
+        (
+            "blocks/deps.toml",
+            "values = [\"waiting\", \"merged\"]\nfrom = \"dependencies\"\n",
+        ),
+        (
+            "blocks/again.toml",
+            "values = [\"waiting\", \"merged\"]\nfrom = \"dependencies\"\nshown = true\n",
+        ),
+    ];
+    let odd = with_blocks(&blocks, &[READY], "\"ready\"", "\"text\"");
     let db = Db::new();
     let opened = open_with(&db, vec![judged(), odd]);
     assert_eq!(opened.err(), Some(Fault::DependenciesTwice { flow: "odd".into() }));
 }
 
 #[test]
-fn a_dependencies_block_people_or_a_cell_may_write_or_that_lacks_a_value_is_refused() {
-    let people = r#"
-        [blocks.deps]
-        values = ["waiting", "merged"]
-        outside = "dependencies"
-        people = true
-    "#;
-    let plain = r#"
-        [blocks.deps]
-        values = ["waiting", "merged"]
-        outside = "dependencies"
-    "#;
-    let lacking = r#"
-        [blocks.deps]
-        values = ["waiting", "done", "merged-not"]
-        outside = "dependencies"
-    "#;
-    let lacking_test = READY.replace("is = \"merged\"", "is = \"done\"");
-    let none = r#"
-        [blocks.deps]
-        outside = "dependencies"
-    "#;
+fn a_dependencies_block_a_cell_may_write_or_that_lacks_a_value_is_refused() {
+    let plain = [(
+        "blocks/deps.toml",
+        "values = [\"waiting\", \"merged\"]\nfrom = \"dependencies\"\n",
+    )];
+    let lacking = [(
+        "blocks/deps.toml",
+        "values = [\"waiting\", \"done\", \"merged-not\"]\nfrom = \"dependencies\"\n",
+    )];
+    let lacking_test = READY.1.replace("is = \"merged\"", "is = \"done\"");
+    let none = [("blocks/deps.toml", "from = \"dependencies\"\n")];
     let cases = [
-        (
-            "people may write it",
-            with_blocks(people, READY, "\"ready\"", "\"text\""),
-        ),
         (
             "a cell writes it",
             // A cell's precondition may not read what the cell writes: here the cell reads the block as an input.
-            with_blocks(plain, "", "", "\"text\", \"deps\""),
+            with_blocks(&plain, &[], "", "\"text\", \"deps\""),
         ),
         (
             "it lacks the value merged",
-            with_blocks(lacking, &lacking_test, "\"ready\"", "\"text\""),
+            with_blocks(
+                &lacking,
+                &[("tests/ready.toml", lacking_test.as_str())],
+                "\"ready\"",
+                "\"text\"",
+            ),
         ),
-        ("it is no choice", with_blocks(none, "", "", "\"text\"")),
+        ("it is no choice", with_blocks(&none, &[], "", "\"text\"")),
     ];
     for (why, odd) in cases {
         let db = Db::new();

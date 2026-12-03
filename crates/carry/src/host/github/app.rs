@@ -122,22 +122,13 @@ impl App {
     /// The App the settings name, its installation's tokens judged by the time this clock reads; or why not, where the
     /// private key is no file that can be read.
     pub fn new(app: &settings::GitHubApp, clock: Arc<dyn Clock>) -> Result<App, String> {
-        let key = &app.private_key;
-        let unreadable = |why: String| {
-            format!(
-                "github_app.private_key: the private key of the engine's GitHub App cannot be read at {}: {why}",
-                key.display()
-            )
-        };
-        let found = std::fs::metadata(key).map_err(|e| unreadable(e.to_string()))?;
-        if !found.is_file() {
-            return Err(unreadable("it is no file".to_string()));
+        if let Some(why) = app.key_fault() {
+            return Err(why);
         }
-        std::fs::File::open(key).map_err(|e| unreadable(e.to_string()))?;
         Ok(App {
             id: app.app_id,
             installation: app.installation_id,
-            key: key.clone(),
+            key: app.private_key.clone(),
             curl: CURL.to_string(),
             api: API.to_string(),
             clock,

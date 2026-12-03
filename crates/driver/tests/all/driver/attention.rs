@@ -28,6 +28,8 @@ fn heeds(answer: &Answer) -> Vec<Heed> {
 fn since(h: &H, mark: Option<&Time>) -> Answer {
     let lines = h.d().attention().expect("the driver answers");
     let lines = (lines.into_iter())
+        // The home of an item that a test adds with no place stands over an item that nobody lets on: not what the test reads.
+        .filter(|line| !matches!(&line.heed, Heed::Idle { work, .. } if h.home_works.contains(work)))
         .filter(|line| match mark {
             None => !matches!(line.heed, Heed::Ended { .. }),
             Some(mark) => line.since >= *mark,
@@ -233,6 +235,31 @@ fn a_run_at_its_limit_is_a_line() {
             heed: Heed::ForAPerson { work: w },
             since: Time(h.clock),
         }]
+    );
+}
+
+// An item depends on items added after it as well as before it: it stands under the items that wait for it as they are
+// added. A work that waits for one added after its own is idle as one that waits for an item added before it is, which
+// is read first. Fails where the work that waits for the later item is left out of the lines, for its item was read
+// before the one it waits for.
+#[test]
+fn a_work_waiting_for_an_item_added_after_its_own_is_idle_as_one_waiting_for_an_item_added_before_it_is() {
+    let mut h = H::new();
+    let (a, wa) = h.add(new_item("a", &[], "short"));
+    let (b, _) = h.add(new_item("b", &[], "short"));
+    assert!(a < b);
+    assert!(h.change(a, ItemChange::DependsOn(b)).0);
+    h.let_on(wa);
+    assert_eq!(h.decision(wa), waits_for_dependencies("draft"));
+    assert_eq!(
+        since(&h, None).lines.first().map(|line| line.heed.clone()),
+        Some(Heed::Idle {
+            work: wa,
+            items: vec![Idle {
+                item: b,
+                why: Stuck::Paused
+            }],
+        })
     );
 }
 
@@ -577,24 +604,22 @@ fn a_work_waiting_for_a_precondition_the_owner_makes_hold_is_a_line() {
         runs = 2
         returns = 2
         calls = 3
-        [lines.main]
-        [blocks.request]
-        people = true
-        [blocks.text]
-        [blocks.go]
-        values = ["yes", "no"]
-        people = true
-        [blocks.merged]
-        shown = true
-        [blocks.start]
-        outside = "start"
-        writes = { text = "The owner started the work." }
-        [tests.may_merge]
-        says = "The owner let the work merge"
-        kind = "all"
-        reads = ["go"]
-        is = "yes"
     "#;
+    let parts = [
+        ("lines/main.toml", ""),
+        ("blocks/request.toml", "from = \"owner\"\n"),
+        ("blocks/text.toml", ""),
+        ("blocks/go.toml", "values = [\"yes\", \"no\"]\nfrom = \"owner\"\n"),
+        ("blocks/merged.toml", "shown = true\n"),
+        (
+            "blocks/start.toml",
+            "from = \"start\"\nwrites = { text = \"The owner started the work.\" }\n",
+        ),
+        (
+            "tests/may_merge.toml",
+            "says = \"The owner let the work merge\"\nkind = \"all\"\nreads = [\"go\"]\nis = \"yes\"\n",
+        ),
+    ];
     let write = r#"
         title = "Write"
         kind = "agent"
@@ -616,7 +641,7 @@ fn a_work_waiting_for_a_precondition_the_owner_makes_hold_is_a_line() {
         watches = ["text"]
         outputs = ["merged"]
     "#;
-    let mut h = H::with(vec![compiled(flow, &[("write", write), ("merge", merge)])]);
+    let mut h = H::with(vec![compiled(flow, &parts, &[("write", write), ("merge", merge)])]);
     let (_, w) = h.add(new_item("a", &[], "gated"));
     h.let_on(w);
     let mark = since(&h, None).mark;
@@ -644,33 +669,31 @@ fn checked() -> flow::Compiled {
 
 /// The same flow, its writer waiting for the items its item depends on to have merged where `after_items`.
 fn checked_flow(after_items: bool) -> flow::Compiled {
-    let mut flow = r#"
+    let flow = r#"
         name = "checked"
         order = ["write", "check", "merge"]
         [limits]
         runs = 3
         returns = 2
         calls = 3
-        [lines.main]
-        [blocks.request]
-        people = true
-        [blocks.text]
-        [blocks.checked]
-        values = ["yes", "no"]
-        [blocks.main]
-        outside = "main"
-        [blocks.merged]
-        shown = true
-        [blocks.start]
-        outside = "start"
-        writes = { text = "The owner started the work." }
-        [tests.passed]
-        says = "The check passed"
-        kind = "all"
-        reads = ["checked"]
-        is = "yes"
     "#
     .to_string();
+    let mut parts = vec![
+        ("lines/main.toml", ""),
+        ("blocks/request.toml", "from = \"owner\"\n"),
+        ("blocks/text.toml", ""),
+        ("blocks/checked.toml", "values = [\"yes\", \"no\"]\n"),
+        ("blocks/main.toml", "from = \"main\"\n"),
+        ("blocks/merged.toml", "shown = true\n"),
+        (
+            "blocks/start.toml",
+            "from = \"start\"\nwrites = { text = \"The owner started the work.\" }\n",
+        ),
+        (
+            "tests/passed.toml",
+            "says = \"The check passed\"\nkind = \"all\"\nreads = [\"checked\"]\nis = \"yes\"\n",
+        ),
+    ];
     let mut write = r#"
         title = "Write"
         kind = "agent"
@@ -686,19 +709,8 @@ fn checked_flow(after_items: bool) -> flow::Compiled {
     "#
     .to_string();
     if after_items {
-        flow.push_str(
-            r#"
-        [blocks.deps]
-        values = ["waiting", "merged"]
-        outside = "dependencies"
-        writes = { merged = "Every item this one depends on has merged.", waiting = "Waits for the items {items} to merge.", between = ", " }
-        [tests.ready]
-        says = "Every item this one depends on has merged"
-        kind = "all"
-        reads = ["deps"]
-        is = "merged"
-    "#,
-        );
+        parts.push(DEPENDENCIES_BLOCK);
+        parts.push(READY_TEST);
         write = write.replace(
             "effort = \"high\"",
             "effort = \"high\"\n        requires = { test = \"ready\" }",
@@ -725,7 +737,11 @@ fn checked_flow(after_items: bool) -> flow::Compiled {
         watches = ["text", "checked"]
         outputs = ["merged"]
     "#;
-    compiled(&flow, &[("write", write.as_str()), ("check", check), ("merge", merge)])
+    compiled(
+        &flow,
+        &parts,
+        &[("write", write.as_str()), ("check", check), ("merge", merge)],
+    )
 }
 
 // A work whose check says that what it wrote waits for main waits for main, no one's to answer, and is no line for

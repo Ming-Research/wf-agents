@@ -170,7 +170,7 @@ pub fn made(
             }
             SessionPart::Line(LinePart { line: OfTheLine::Rules }) => {
                 for name in &cell.system {
-                    match rules(agents, flow, name) {
+                    match rules(agents, name) {
                         Ok(part) => out.push(part),
                         Err(why) => wrong.push(why),
                     }
@@ -245,19 +245,15 @@ pub fn made(
     (out, once)
 }
 
-/// A set of rules the line takes, by its name: one beside the flows, in `rules.toml`; of a flow written before it was
-/// laid out one thing to a file, its own, in its `rules/`.
-fn rules(agents: &Agents, flow: &Compiled, name: &str) -> Result<Part, String> {
-    let (text, source) = match (flow.rules.get(name), agents.rules.get(name)) {
-        (Some(text), _) => (text.as_str(), format!("rules/{name}.md")),
-        (None, Some(set)) => {
-            // default: the directory label of the constant rules path only builds the name of a file in a message, and
-            // a set that is missing is refused.
-            let dir = RULES_FILE.rsplit_once('/').map_or("", |(dir, _)| dir);
-            (set.text.as_str(), agents.source(&format!("{dir}/{}", set.file)))
-        }
-        (None, None) => return Err(format!("{RULES_FILE} has no set `{name}`, which a line takes")),
+/// A set of rules the line takes, by its name: one beside the flows, in `rules.toml`.
+fn rules(agents: &Agents, name: &str) -> Result<Part, String> {
+    let Some(set) = agents.rules.get(name) else {
+        return Err(format!("{RULES_FILE} has no set `{name}`, which a line takes"));
     };
+    // default: the directory label of the constant rules path only builds the name of a file in a message, and a set
+    // that is missing is refused.
+    let dir = RULES_FILE.rsplit_once('/').map_or("", |(dir, _)| dir);
+    let (text, source) = (set.text.as_str(), agents.source(&format!("{dir}/{}", set.file)));
     Ok(Part {
         of: Of::Rules,
         name: name.to_string(),

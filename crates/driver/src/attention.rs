@@ -31,7 +31,7 @@
 //! each time: the works paused together, the waits every work shares, a red main, the items a work or its pause waits
 //! for, and the observations the engine added.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use decide::{CellId, Decision, End, Maker, RecordFault, Records, Seq, Waited, decide};
 
@@ -166,10 +166,8 @@ impl Driver {
             since: BTreeMap::new(),
         };
         let numbers: Vec<WorkNumber> = reader.works.keys().copied().collect();
-        // In the order of the items, so that an item a work waits for is read before the work.
-        let mut by_item: Vec<WorkNumber> = numbers.clone();
-        by_item.sort_by_key(|number| reader.works[number].item.number);
-        for number in by_item {
+        // In the order of what each depends on, so that an item a work waits for is read before the work.
+        for number in reader.dependencies_first() {
             let idle = reader.idle_of(number);
             reader.idle.insert(number, idle);
         }
@@ -573,8 +571,40 @@ impl Reader<'_> {
         })
     }
 
+    /// The works in an order in which a work comes after the work of each item its item depends on: an item depends on
+    /// items of higher numbers as well as lower, as an item comes to stand under the items that wait for it. The items
+    /// are visited in the order of their numbers, each after what it depends on; no item depends on itself through
+    /// others, so that each is visited once.
+    fn dependencies_first(&self) -> Vec<WorkNumber> {
+        let mut order = Vec::with_capacity(self.works.len());
+        let mut visited = BTreeSet::new();
+        for start in self.of_item.keys() {
+            // Each item is put on the stack to be left after what it depends on is, and again to be put in the order.
+            let mut stack = vec![(*start, false)];
+            while let Some((item, leaving)) = stack.pop() {
+                let Some(work) = self.of_item.get(&item) else {
+                    continue;
+                };
+                if leaving {
+                    order.push(*work);
+                    continue;
+                }
+                if !visited.insert(item) {
+                    continue;
+                }
+                stack.push((item, true));
+                stack.extend(
+                    (self.works[work].item.depends_on.iter())
+                        .filter(|on| !visited.contains(on))
+                        .map(|on| (*on, false)),
+                );
+            }
+        }
+        order
+    }
+
     /// The items the work waits for, where it waits for items and none of them is going on. An item waited for is read
-    /// before the work, its item having a lower number.
+    /// before the work ([`Reader::dependencies_first`]).
     fn idle_of(&self, number: WorkNumber) -> Option<Vec<Idle>> {
         if !matches!(self.standing(number), Standing::Items { .. }) {
             return None;
@@ -630,15 +660,6 @@ mod tests {
             runs = 2
             returns = 2
             calls = 3
-            [lines.main]
-            [blocks.request]
-            people = true
-            [blocks.deps]
-            values = ["waiting", "merged"]
-            outside = "dependencies"
-            [blocks.text]
-            [blocks.merged]
-            shown = true
             "#
         );
         let write = r#"
@@ -667,12 +688,17 @@ mod tests {
                 .iter()
                 .map(|(id, text)| (id.to_string(), text.to_string()))
                 .collect(),
-            files: [(
-                flow::waits_file(),
-                include_str!("../../../flow/agents/waits.toml").to_string(),
-            )]
-            .into(),
-            ..Source::default()
+            files: test_support::texts(&[
+                (&flow::waits_file(), include_str!("../../../flow/agents/waits.toml")),
+                ("lines/main.toml", ""),
+                ("blocks/request.toml", "from = \"owner\"\n"),
+                (
+                    "blocks/deps.toml",
+                    "values = [\"waiting\", \"merged\"]\nfrom = \"dependencies\"\n",
+                ),
+                ("blocks/text.toml", ""),
+                ("blocks/merged.toml", "shown = true\n"),
+            ]),
         };
         let has = Has {
             sources: [DEPENDENCIES.to_string()].into(),

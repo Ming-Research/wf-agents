@@ -53,50 +53,50 @@ fn a_deliverable_made_of_an_engineers_item_is_delivered_once_it_merges_and_lets_
             "background=What it is to deliver.",
         ];
         args.extend(after.map(|after| ["--depends-on", after]).into_iter().flatten());
-        engine.says(&args)
+        engine.add(&args)
     };
     add("Build it", "engineer", None);
     assert_eq!(
-        add("Deliver it", "deliver", Some("1")),
-        "Added item #2 with its work W2, paused: let it on with `wf-agents resume 2`.\n"
+        add("Deliver it", "deliver", Some("2")),
+        "Added item #4 with its work W4, paused: let it on with `wf-agents resume 4`.\n"
     );
-    add("Build on it", "engineer", Some("2"));
-    engine.says(&["resume", "3"]);
-    engine.says(&["resume", "2"]);
+    add("Build on it", "engineer", Some("4"));
+    engine.says(&["resume", "6"]);
+    engine.says(&["resume", "4"]);
     let list = plain(&engine.says(&["list"]));
     assert!(
         list.contains(
-            "\n#2 (project script) \"Deliver it\" at level 1, W2 on deliver, after #1: waits at V1 for the items it \
-             depends on to merge: #1\n"
+            "\n#4 (project script) \"Deliver it\" at level 1, W4 on deliver, after #2: waits at V1 for the items it \
+             depends on to merge: #2\n"
         ),
         "{list}"
     );
     // The items it depends on merging, not the owner, let it start.
     assert!(
         list.contains(
-            "\n#3 (project script) \"Build on it\" at level 1, W3 on engineer, after #2: waits at S1 for the items it \
-             depends on to merge: #2\n"
+            "\n#6 (project script) \"Build on it\" at level 1, W6 on engineer, after #4: waits at S1 for the items it \
+             depends on to merge: #4\n"
         ),
         "{list}"
     );
 
-    // Once #1 merges, the deliverable is delivered and lets #3 on: it no longer waits for #2. Its own run to its merge
-    // goes as #1's did.
-    engine.says(&["resume", "1"]);
+    // Once #2 merges, the deliverable is delivered and lets #6 on: it no longer waits for #4. Its own run to its merge
+    // goes as #2's did.
+    engine.says(&["resume", "2"]);
     engine.until(&["list", "--all"], |line| {
-        plain_line(line).starts_with("#3 (project script) \"Build on it\" at level 1, W3 on engineer, after #2: ")
+        plain_line(line).starts_with("#6 (project script) \"Build on it\" at level 1, W6 on engineer, after #4: ")
             && !line.contains("for the items it depends on to merge")
     });
     let list = plain(&engine.says(&["list", "--all"]));
     assert!(
-        list.contains("#1 (project script) \"Build it\" at level 1, W1 on engineer: merged\n"),
+        list.contains("#2 (project script) \"Build it\" at level 1, W2 on engineer: merged\n"),
         "{list}"
     );
     assert!(
-        list.contains("#2 (project script) \"Deliver it\" at level 1, W2 on deliver, after #1: merged\n"),
+        list.contains("#4 (project script) \"Deliver it\" at level 1, W4 on deliver, after #2: merged\n"),
         "{list}"
     );
-    let shown = engine.says(&["show", "2"]);
+    let shown = engine.says(&["show", "4"]);
     assert!(shown.contains("\n  V1: done, its record being run "), "{shown}");
     assert!(shown.contains("\n  delivered: 1 version, the latest "), "{shown}");
     assert!(

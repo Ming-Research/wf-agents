@@ -27,28 +27,25 @@ fn flow() -> Compiled {
         runs = 3
         returns = 2
         calls = 3
-        [lines.engineer]
-        [lines.review]
-        [tests.going]
-        says = "Nobody stopped the build"
-        kind = "none"
-        reads = ["stop"]
-        is = "yes"
-        [blocks.request]
-        people = true
-        [blocks.stop]
-        values = ["yes", "no"]
-        people = true
-        shown = true
-        [blocks.tree]
-        outside = "tree"
-        shown = true
-        [blocks.context]
-        [blocks.code]
-        [blocks.verdict]
-        [blocks.merged]
-        shown = true
     "#;
+    let parts = [
+        ("lines/engineer.toml", ""),
+        ("lines/review.toml", ""),
+        (
+            "tests/going.toml",
+            "says = \"Nobody stopped the build\"\nkind = \"none\"\nreads = [\"stop\"]\nis = \"yes\"\n",
+        ),
+        ("blocks/request.toml", "from = \"owner\"\n"),
+        (
+            "blocks/stop.toml",
+            "values = [\"yes\", \"no\"]\nfrom = \"owner\"\nshown = true\n",
+        ),
+        ("blocks/tree.toml", "from = \"tree\"\nshown = true\n"),
+        ("blocks/context.toml", ""),
+        ("blocks/code.toml", ""),
+        ("blocks/verdict.toml", ""),
+        ("blocks/merged.toml", "shown = true\n"),
+    ];
     let cell = |line: &str, watches: &str, outputs: &str| {
         // Each datum it watches given as it last worked from it and as it is now.
         let kinds: Vec<String> = (watches.split('"').skip(1).step_by(2))
@@ -75,8 +72,7 @@ fn flow() -> Compiled {
         .into_iter()
         .map(|(id, text)| (id.to_string(), text))
         .collect(),
-        files: beside(),
-        ..Default::default()
+        files: beside_with(&parts),
     };
     let has = Has {
         sources: ["tree".to_string()].into(),
@@ -99,18 +95,18 @@ fn two_lines() -> Compiled {
         runs = 3
         returns = 2
         calls = 3
-        [lines.engineer]
-        [lines.review]
-        [blocks.request]
-        people = true
-        [blocks.context]
-        [blocks.code]
-        [blocks.notes]
-        [blocks.verdict]
-        [blocks.merged]
-        shown = true
     "#
     .to_string();
+    let parts = [
+        ("lines/engineer.toml", ""),
+        ("lines/review.toml", ""),
+        ("blocks/request.toml", "from = \"owner\"\n"),
+        ("blocks/context.toml", ""),
+        ("blocks/code.toml", ""),
+        ("blocks/notes.toml", ""),
+        ("blocks/verdict.toml", ""),
+        ("blocks/merged.toml", "shown = true\n"),
+    ];
     let cell = |line: &str, watches: &str, outputs: &str| {
         // Each datum it watches given as it last worked from it and as it is now.
         let kinds: Vec<String> = (watches.split('"').skip(1).step_by(2))
@@ -135,8 +131,7 @@ fn two_lines() -> Compiled {
         .into_iter()
         .map(|(id, text)| (id.to_string(), text))
         .collect(),
-        files: beside(),
-        ..Default::default()
+        files: beside_with(&parts),
     };
     let has = Has {
         acts: ["merge".to_string()].into(),
@@ -156,20 +151,19 @@ fn remarks() -> Compiled {
         runs = 3
         returns = 2
         calls = 3
-        [lines.engineer]
-        [lines.review]
-        [blocks.request]
-        people = true
-        [blocks.remarks]
-        people = true
-        [blocks.context]
-        [blocks.notes]
-        [blocks.code]
-        [blocks.verdict]
-        [blocks.merged]
-        shown = true
     "#
     .to_string();
+    let parts = [
+        ("lines/engineer.toml", ""),
+        ("lines/review.toml", ""),
+        ("blocks/request.toml", "from = \"owner\"\n"),
+        ("blocks/remarks.toml", "from = \"owner\"\n"),
+        ("blocks/context.toml", ""),
+        ("blocks/notes.toml", ""),
+        ("blocks/code.toml", ""),
+        ("blocks/verdict.toml", ""),
+        ("blocks/merged.toml", "shown = true\n"),
+    ];
     let cell = |line: &str, watches: &str, outputs: &str| {
         // Each datum it watches given as it last worked from it and as it is now.
         let kinds: Vec<String> = (watches.split('"').skip(1).step_by(2))
@@ -197,8 +191,7 @@ fn remarks() -> Compiled {
         .into_iter()
         .map(|(id, text)| (id.to_string(), text))
         .collect(),
-        files: beside(),
-        ..Default::default()
+        files: beside_with(&parts),
     };
     let has = Has {
         acts: ["merge".to_string()].into(),
@@ -225,7 +218,7 @@ fn reopened(s: &mut S, policy: Policy) -> Vec<Todo> {
     let now = Time(s.clock);
     let (mut driver, mut todos) = Driver::open(
         Box::new(s.db.open()),
-        vec![s.flow.clone()],
+        vec![s.flow.clone(), deliver()],
         SLOTS,
         Some(policy),
         None,
@@ -281,6 +274,8 @@ struct S {
     usd: u64,
     /// How often the program compacted the session during each round of the work that ends.
     compactions: u32,
+    /// The root of the tree the items of the tests stand under.
+    home: ItemNumber,
 }
 
 impl S {
@@ -314,13 +309,23 @@ impl S {
         let db = Db::new();
         let (mut driver, _) = Driver::open(
             Box::new(db.open()),
-            vec![flow.clone()],
+            vec![flow.clone(), deliver()],
             SLOTS,
             Some(policy),
             None,
             Time(START),
         )
         .unwrap();
+        let home = NewItem {
+            title: "Home".to_string(),
+            level: "1".to_string(),
+            project: PROJECT.to_string(),
+            flow: "deliver".to_string(),
+            why: Some("The works of the tests stand under it.".to_string()),
+            root: true,
+            ..NewItem::default()
+        };
+        let (home, _, _, _) = driver.add(Time(START), home).unwrap();
         // A work before, whose one round, of the line `engineer`, said what its calls came to and failed with a
         // context of 500 tokens, pausing it: the line's history, whose one value gives a line of 500 tokens. It
         // took no tokens, so that its session is not kept warm. The rounds of the work the tests run
@@ -341,6 +346,8 @@ impl S {
             why: None,
             waits_for: Vec::new(),
             follow: false,
+            under: vec![home],
+            root: false,
         };
         let (_, before, _, _) = driver.add(Time(START), earlier).unwrap();
         let todos = driver.happened(Time(START), before, Event::Resumed).unwrap();
@@ -396,6 +403,8 @@ impl S {
             why: None,
             waits_for: Vec::new(),
             follow: false,
+            under: vec![home],
+            root: false,
         };
         let (_, work, _, _) = driver.add(Time(START), new).unwrap();
         driver.happened(Time(START), work, Event::Resumed).unwrap();
@@ -409,6 +418,7 @@ impl S {
             account: account.map(str::to_string),
             usd: 0,
             compactions: 0,
+            home,
         }
     }
 
@@ -434,6 +444,8 @@ impl S {
             why: None,
             waits_for: Vec::new(),
             follow: false,
+            under: vec![self.home],
+            root: false,
         };
         self.clock += 1000;
         let (_, work, _, _) = self.driver.add(Time(self.clock), new).expect("the work is added");
@@ -1274,6 +1286,8 @@ fn a_model_the_service_does_not_have_pauses_every_work_whose_rounds_run_on_it() 
             why: None,
             waits_for: Vec::new(),
             follow: false,
+            under: vec![s.home],
+            root: false,
         };
         let (_, work, _, _) = s.driver.add(Time(s.clock), new).expect("added");
         s.driver.happened(Time(s.clock), work, Event::Resumed).expect("let on");
@@ -1424,7 +1438,7 @@ fn waiting(policy: Policy) -> (S, u64) {
 fn opened_again(s: &mut S, policy: Policy) {
     let (driver, _) = Driver::open(
         Box::new(s.db.open()),
-        vec![s.flow.clone()],
+        vec![s.flow.clone(), deliver()],
         SLOTS,
         Some(policy),
         None,

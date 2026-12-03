@@ -16,17 +16,21 @@ fn runs() -> Compiled {
         runs = 3
         returns = 8
         calls = 8
-        [lines.main]
-        [blocks.text]
-        [blocks.merged]
-        shown = true
-        [blocks.start]
-        outside = "start"
-        writes = { text = "The owner started the work." }
-        [blocks.calls]
-        outside = "test_runs"
-        writes = { call = "Call {n}, asked as {request}. It gave:\n{result}", cut = "(cut: {given} of {size})" }
     "#;
+    let waits = flow::waits_file();
+    let parts = [
+        (waits.as_str(), include_str!("../../../../../flow/agents/waits.toml")),
+        ("lines/main.toml", ""),
+        ("blocks/text.toml", ""),
+        ("blocks/merged.toml", "shown = true\n"),
+        START_BLOCK,
+        (
+            "blocks/calls.toml",
+            "from = \"test_runs\"\n\n[writes]\n\
+             call = \"Call {n}, asked as {request}. It gave:\\n{result}\"\n\
+             cut = \"(cut: {given} of {size})\"\n",
+        ),
+    ];
     let write = r#"
         title = "Write"
         kind = "agent"
@@ -55,12 +59,7 @@ fn runs() -> Compiled {
             ("merge".to_string(), merge.to_string()),
         ]
         .into(),
-        files: [(
-            flow::waits_file(),
-            include_str!("../../../../../flow/agents/waits.toml").to_string(),
-        )]
-        .into(),
-        ..Default::default()
+        files: test_support::texts(&parts),
     };
     let has = Has {
         sources: [driver::START.to_string(), driver::timed::TEST_RUNS.to_string()].into(),

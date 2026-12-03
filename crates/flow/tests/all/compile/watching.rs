@@ -8,12 +8,12 @@ use decide::{BlockId, CellId};
 use flow::FaultKind::*;
 use flow::{CellSpec, Compiled, FLOW_FILE, Has, InputKind, Listed, Source, Taken, Watched};
 
-use crate::support::{at, compiled, edit, faults, faults_with, has, laid_out, set, unreadable};
+use crate::support::{at, compiled, edit, faults, faults_with, has, set, unknown_key, valid};
 
-/// What the planning cell of the twin laid out one thing to a file watches.
+/// What the planning cell of the small flow watches.
 const PLAN_TAKES: &str = "watches = [\"request\", \"opinions\"]";
 
-/// What the answering cell of the twin watches.
+/// What the answering cell of the small flow watches.
 const ANSWER_TAKES: &str = "watches = [\"comments\", \"plan\"]";
 
 fn cell<'a>(compiled: &'a Compiled, id: &str) -> &'a CellSpec {
@@ -45,12 +45,12 @@ fn runs_on(spec: &CellSpec) -> Vec<&str> {
     blocks
 }
 
-/// The twin laid out one thing to a file, its planning cell taking this in place of what it watches.
+/// The small flow, its planning cell taking this in place of what it watches.
 fn plan_takes(takes: &str) -> Source {
-    edit(laid_out(), "cells/plan.toml", PLAN_TAKES, takes)
+    edit(valid(), "cells/plan.toml", PLAN_TAKES, takes)
 }
 
-/// What the engine has for the twin, and besides the sources of the owner's answers and words.
+/// What the engine has for the small flow, and besides the sources of the owner's answers and words.
 fn has_all() -> Has {
     let mut has = has();
     for source in ["answer", "words"] {
@@ -65,11 +65,11 @@ fn compiled_all(source: &Source) -> Compiled {
         .unwrap_or_else(|faults| panic!("the definition should compile: {}", test_support::short(&faults)))
 }
 
-/// The twin with the data each cell has its own of, the questions it asks the owner and the owner's words to it, and
+/// The small flow with the data each cell has its own of, the questions it asks the owner and the owner's words to it, and
 /// its answering cell watching its own of both, which it writes.
 fn answer_asks() -> Source {
     let source = set(
-        laid_out(),
+        valid(),
         "../data/of_a_cell/questions.toml",
         "name = \"{cell}_questions\"\nfrom = \"answer\"\nshown = true\nwhat = \"What {cell} asks the owner.\"\n",
     );
@@ -167,13 +167,45 @@ fn a_key_of_a_form_before_watches_is_none_of_a_cell_s_file() {
         ("input", "input = { plan = { kind = \"latest\" } }"),
     ] {
         let source = edit(
-            laid_out(),
+            valid(),
             "cells/design.toml",
             "outputs = [\"design\"]",
             &format!("outputs = [\"design\"]\n{text}"),
         );
-        let message = unreadable(&source, "cells/design.toml");
-        assert!(message.contains(&format!("unknown field `{key}`")), "{key}: {message}");
+        unknown_key(&source, "cells/design.toml", key);
+    }
+}
+
+// A flow's files are read into their shapes by one reader, so that each key of them the format does not have is named by
+// one compile, each as a fault of its file with its path: two in a cell's file and one in the flow's own. A compile that
+// stopped at the first would say them one a time. Fails where a key is left out, said twice, or said as another fault.
+#[test]
+fn every_key_of_the_files_of_a_flow_that_its_format_does_not_have_is_named_by_one_compile() {
+    let mut source = edit(
+        valid(),
+        "cells/design.toml",
+        "outputs = [\"design\"]",
+        "outputs = [\"design\"]\nfirst = 1\nsecond = 2",
+    );
+    source.flow = format!("third = 3\n{}", source.flow);
+    let found = faults(&source);
+    let unknown = |file: &str, key: &str| {
+        let what = Unreadable {
+            message: format!("unknown field `{key}`"),
+        };
+        at(file, key, what)
+    };
+    assert_eq!(found.len(), 3, "{}", test_support::short(&found));
+    for expected in [
+        unknown("cells/design.toml", "first"),
+        unknown("cells/design.toml", "second"),
+        unknown(FLOW_FILE, "third"),
+    ] {
+        assert!(
+            found.contains(&expected),
+            "{expected:?} is not said: {}",
+            test_support::short(&found)
+        );
     }
 }
 
@@ -241,8 +273,7 @@ fn what_every_agent_cell_takes_is_only_read() {
     source
         .flow
         .push_str("\n[every_agent]\nwatches = [\"request\"]\n\n[every_agent.kinds]\nrequest = \"latest\"\n");
-    let message = unreadable(&source, FLOW_FILE);
-    assert!(message.contains("unknown field `watches`"), "{message}");
+    unknown_key(&source, FLOW_FILE, "watches");
 }
 
 // Nor does `[every_agent]` say what a cell does when a datum is new: it runs no cell, so there is nothing to do.
@@ -250,14 +281,13 @@ fn what_every_agent_cell_takes_is_only_read() {
 fn what_every_agent_cell_takes_has_no_say_of_what_to_do() {
     let mut source = plan_takes("watches = [\"request\"]\nreads = [\"opinions\"]");
     source.flow.push_str("\n[every_agent.do]\nrequest = \"Read it.\"\n");
-    let message = unreadable(&source, FLOW_FILE);
-    assert!(message.contains("unknown field `do`"), "{message}");
+    unknown_key(&source, FLOW_FILE, "do");
 }
 
 #[test]
 fn an_engine_cell_watches_and_is_given_nothing_nor_told_what_to_do() {
     let mut source = edit(
-        laid_out(),
+        valid(),
         "cells/check.toml",
         "watches = [\"main\", \"design\"]",
         "watches = [\"main\", \"design\"]\nreads = [\"request\"]",
@@ -281,7 +311,7 @@ fn a_datum_watched_that_no_writer_can_write_where_the_cell_runs_is_refused() {
     // The check runs only where the judge chose no, the design is written only where it chose yes, and the judge, the
     // one writer of the choice, runs only where it has chosen no.
     let source = edit(
-        laid_out(),
+        valid(),
         "cells/check.toml",
         "watches = [\"main\", \"design\"]",
         "when = { needs_design = \"no\" }\nwatches = [\"design\", \"main\"]",
@@ -343,7 +373,7 @@ fn a_datum_a_cell_has_its_own_of_takes_its_kind_from_what_every_agent_cell_takes
 #[test]
 fn what_every_agent_cell_reads_is_refused_where_a_name_is_twice_unknown_without_a_kind_or_a_kind_has_no_name() {
     let given = |text: &str| {
-        let mut source = laid_out();
+        let mut source = valid();
         source.flow.push_str(text);
         faults(&source)
     };
@@ -627,7 +657,7 @@ fn the_engine_asks_in_a_cell_that_can_change_the_work_and_be_spoken_to() {
 #[test]
 fn the_item_s_card_shows_data_of_the_flow_in_the_order_it_names_them() {
     let source = edit(
-        laid_out(),
+        valid(),
         FLOW_FILE,
         "data = [\"request\", \"main\"]",
         "data = [\"request\", \"main\"]\ncard = [\"request\", \"plan\"]",
@@ -637,7 +667,7 @@ fn the_item_s_card_shows_data_of_the_flow_in_the_order_it_names_them() {
         [BlockId::from("request"), BlockId::from("plan")]
     );
     let unknown = edit(
-        laid_out(),
+        valid(),
         FLOW_FILE,
         "data = [\"request\", \"main\"]",
         "data = [\"request\", \"main\"]\ncard = [\"request\", \"nowhere\"]",
@@ -648,7 +678,7 @@ fn the_item_s_card_shows_data_of_the_flow_in_the_order_it_names_them() {
     assert_eq!(faults(&unknown), [at(FLOW_FILE, "card[1]", what)]);
     // A datum named twice is refused at its second naming.
     let twice = edit(
-        laid_out(),
+        valid(),
         FLOW_FILE,
         "data = [\"request\", \"main\"]",
         "data = [\"request\", \"main\"]\ncard = [\"request\", \"plan\", \"request\"]",
@@ -669,7 +699,7 @@ fn the_name_a_file_of_a_datum_of_a_cell_s_own_writes_holds_what_stands_for_whose
         let what = MissingPlaceholder {
             placeholder: "{cell}".to_string(),
         };
-        let source = set(laid_out(), questions, text);
+        let source = set(valid(), questions, text);
         assert_eq!(
             faults_with(&source, &has_all()),
             [at(questions, "name", what)],
@@ -683,7 +713,7 @@ fn the_name_a_file_of_a_datum_of_a_cell_s_own_writes_holds_what_stands_for_whose
 fn two_files_of_data_of_a_cell_s_own_that_write_one_name_are_refused_on_the_second() {
     let questions = "../data/of_a_cell/questions.toml";
     let words = "../data/of_a_cell/words.toml";
-    let source = set(laid_out(), questions, "name = \"{cell}_asked\"\nfrom = \"answer\"\n");
+    let source = set(valid(), questions, "name = \"{cell}_asked\"\nfrom = \"answer\"\n");
     let source = set(source, words, "name = \"{cell}_asked\"\nfrom = \"words\"\n");
     let what = DefinedTwice {
         name: "{cell}_asked".to_string(),
@@ -695,7 +725,7 @@ fn two_files_of_data_of_a_cell_s_own_that_write_one_name_are_refused_on_the_seco
 // An engine cell has no kinds: it is given nothing, so a kind of a datum it watches is refused beside the datum.
 #[test]
 fn an_engine_cell_that_names_a_kind_of_what_it_watches_is_refused_at_the_kind() {
-    let mut source = laid_out();
+    let mut source = valid();
     source
         .cells
         .get_mut("check")

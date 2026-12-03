@@ -12,7 +12,8 @@ use store::Store;
 
 use crate::routes::{START, edit, get_json, running_flow, trial_flow, trial_has, trial_script};
 
-/// Keeps in the store at this path two works on the trial flow as it is, before the loop's clock starts: the first ran
+/// Keeps in the store at this path two works on the trial flow as it is, before the loop's clock starts, each under a home
+/// of its own, so that they are W2 and W4: the first ran
 /// its plan, the owner pausing it as the plan ran, was let on a second after the plan ended, and was cancelled a second
 /// into its build, so that its time went to a model, the owner's pause and a model again, a second each; the second
 /// added and not let on.
@@ -20,7 +21,15 @@ fn kept(path: &Path) {
     let at = |ms: u64| work::Time(START - 10_000 + ms);
     let flow = flow::compile(&trial_flow(), &trial_has(&flow::Source::default())).unwrap();
     let store = Store::open(path).unwrap();
-    let (mut driver, _) = driver::Driver::open(Box::new(store), vec![flow], 2, None, None, at(0)).unwrap();
+    let (mut driver, _) = driver::Driver::open(
+        Box::new(store),
+        vec![flow, crate::routes::deliver_flow()],
+        2,
+        None,
+        None,
+        at(0),
+    )
+    .unwrap();
     for title in ["First", "Second"] {
         let new = driver::NewItem {
             title: title.to_string(),
@@ -38,10 +47,12 @@ fn kept(path: &Path) {
             why: None,
             waits_for: Vec::new(),
             follow: false,
+            under: Vec::new(),
+            root: false,
         };
-        driver.add(at(0), new).unwrap();
+        crate::routes::add_under_home(&mut driver, at(0), new).unwrap();
     }
-    let first = store::WorkNumber(1);
+    let first = store::WorkNumber(2);
     let round = |todos: &[driver::Todo]| {
         (todos.iter())
             .find_map(|todo| match todo.effect {
@@ -70,7 +81,7 @@ fn kept(path: &Path) {
         .happened(at(2000), first, Event::Returned { run: plan, came, spent })
         .unwrap();
     let build = round(&driver.happened(at(3000), first, Event::Resumed).unwrap());
-    let cancel = vec![(store::ItemNumber(1), driver::Asked::Cancel)];
+    let cancel = vec![(store::ItemNumber(2), driver::Asked::Cancel)];
     driver.change(at(4000), Some("Not wanted"), cancel).unwrap();
     // The build's round, stopped, ends, and the work lets go of what it held.
     let came = Came::default();
@@ -106,7 +117,7 @@ async fn the_page_of_a_work_that_ended_reads_the_version_it_ended_on_and_of_one_
     // The review is called otherwise in the version installed since.
     let source = edit(
         trial_flow(),
-        Some("review"),
+        "cells/review.toml",
         "title = \"Review\"",
         "title = \"Judge the build\"",
     );
@@ -114,7 +125,7 @@ async fn the_page_of_a_work_that_ended_reads_the_version_it_ended_on_and_of_one_
     let running = running_flow(Box::new(Store::open(&path).unwrap()), dir, carriers, &source);
     let router = &running.router;
 
-    let ended = get_json(router, "/api/v1/works/1").await;
+    let ended = get_json(router, "/api/v1/works/2").await;
     assert_eq!(title(&ended, "review"), "Review", "{}", ended["outline"]);
     assert_eq!(ended["outline"]["kept"], true);
     // A work that ended is given no flow, and no cell as the walk reads it now; each cell no run of which finished did
@@ -129,7 +140,7 @@ async fn the_page_of_a_work_that_ended_reads_the_version_it_ended_on_and_of_one_
     let bar = ["m", "p", "m"].map(|mark| mark.repeat(32)).concat();
     assert_eq!(ended["summary"]["bar"], bar.as_str());
 
-    let going = get_json(router, "/api/v1/works/2").await;
+    let going = get_json(router, "/api/v1/works/4").await;
     assert_eq!(title(&going, "review"), "Judge the build");
     let flow_title = (going["flow"]["cells"].as_array().expect("the flow's cells").iter())
         .find(|c| c["id"] == "review")

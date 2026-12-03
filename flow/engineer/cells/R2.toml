@@ -1,7 +1,6 @@
 # Why this cell exists: a plan, once written, is thought through again by its writer, in the same session: asked so, a
-# writer most often finds a better way (the old flow's cell that asked it, on the line that wrote the design, found one
-# 40 times in 52). It runs once a work, until it has handed in, and hands the better way it finds to the plan's writer
-# in the dialogue of the two, writing no plan itself.
+# writer often finds a better way. It runs once a work, until it has handed in, and hands the better way it finds to the
+# plan's writer in the dialogue of the two, writing no plan itself.
 title = "Is there a better way"
 kind = "agent"
 line = "engineer"
