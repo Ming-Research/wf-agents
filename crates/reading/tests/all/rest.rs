@@ -413,12 +413,46 @@ fn a_cell_at_its_limit_of_ways_round_waits_for_the_owner_and_moves_once_let_go()
     let mut w = World::with_gate(cells);
     w.person_writes("plan");
     w.run("implement", &[("code", Matters)]);
-    // The review sends the code back three times, as many as the cell's limit, and a fourth opinion has the cell wait.
-    for _ in 0..3 {
+    // The review sends the code back twice, and its third opinion in a row, as many as the cell's limit, has the cell
+    // wait.
+    for _ in 0..2 {
         w.run("review", &[("opinions", Matters)]);
         w.run("implement", &[("code", Matters)]);
     }
     w.run("review", &[("opinions", Matters)]);
+    assert_eq!(rest(&w), Rest::Waiting { at: id("implement") });
+    w.let_go("implement");
+    assert_eq!(rest(&w), Rest::Moving { at: id("implement") });
+}
+
+// A cell is at its limit where one cell has sent it back as many times in a row as the limit: a cell that passed between
+// its sends starts its count anew, and the sends of different cells are not added (decision
+// every-way-round-has-a-limit).
+#[test]
+fn a_cell_is_at_its_limit_of_ways_round_only_where_one_cell_sent_it_back_as_often_in_a_row() {
+    let mut implement = cell("implement", &["plan", "opinions", "notes"], &["code"]);
+    implement.limit = 2;
+    let cells = vec![
+        implement,
+        cell("review", &["code"], &["opinions"]),
+        cell("audit", &["code"], &["notes"]),
+    ];
+    let mut w = World::with_gate(cells);
+    w.person_writes("plan");
+    w.run("implement", &[("code", Matters)]);
+    // The review says no, the audit says no after the review passes, and the review says no again: the review passed
+    // between its two no's, and the work is not at a limit, though the cell has gone round twice.
+    w.run("review", &[("opinions", Matters)]);
+    w.run("implement", &[("code", Matters)]);
+    w.run("review", &[]);
+    w.run("audit", &[("notes", Matters)]);
+    w.run("implement", &[("code", Matters)]);
+    w.run("review", &[("opinions", Matters)]);
+    assert_eq!(rest(&w), Rest::Moving { at: id("implement") });
+    // The audit's second no in a row, its runs in between being none, is as many as the limit.
+    w.run("implement", &[("code", Matters)]);
+    w.run("review", &[]);
+    w.run("audit", &[("notes", Matters)]);
     assert_eq!(rest(&w), Rest::Waiting { at: id("implement") });
     w.let_go("implement");
     assert_eq!(rest(&w), Rest::Moving { at: id("implement") });

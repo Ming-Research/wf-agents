@@ -860,7 +860,7 @@ function build(now: number, projects: number): { works: Map<number, Built>; item
     h.ran('review', [{ block: 'opinions_implement', content: 'Finding 4: the arrow points the wrong way.' }, { block: 'content', content: '', value: 'no' }]);
     const limit: Wait = {
       key: 'limit',
-      why: 'The cell ran 3 times in a row for what a cell after it wrote, which is its limit.',
+      why: '`review` sent the cell back, 3 in a row, which is its limit.',
       ends: { kind: 'letGo', cell: 'implement' },
     };
     keep({
@@ -868,7 +868,7 @@ function build(now: number, projects: number): { works: Map<number, Built>; item
         45,
         145,
         'Draw the way back',
-        { kind: 'waits', at: 'implement', on: [{ kind: 'limit', runs: 3 }] },
+        { kind: 'waits', at: 'implement', on: [{ kind: 'limit', runs: 3, by: 'review' }] },
         { waits: [limit] },
       ),
       history: h,

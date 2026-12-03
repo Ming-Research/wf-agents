@@ -814,9 +814,9 @@ pub enum Waited {
         words: String,
         by: Vec<Maker>,
     },
-    /// The cell's last runs, this many in a row, were each for what a cell after it wrote, and so would the next be:
-    /// the owner lets it go on or cancels the work.
-    Limit { runs: u32 },
+    /// A cell after this one, `by`, has sent it back this many times in a row, and so would the next run be: the owner
+    /// lets it go on or cancels the work.
+    Limit { runs: u32, by: String },
     /// The cell's last runs, this many in a row, each asked for calls and dealt with nothing, and it would be entered
     /// again for their results: the owner lets it go on or cancels the work.
     Calls { runs: u32 },
@@ -3269,7 +3269,10 @@ impl Now {
                                 block: block.to_string(),
                                 by: by.iter().map(Maker::of).collect(),
                             },
-                            WaitedOf::Limit { runs } => Waited::Limit { runs: *runs },
+                            WaitedOf::Limit { runs, by } => Waited::Limit {
+                                runs: *runs,
+                                by: by.to_string(),
+                            },
                             WaitedOf::Calls { runs } => Waited::Calls { runs: *runs },
                             WaitedOf::Slot => Waited::Slot {},
                             WaitedOf::Turn(turn) => turned(turn),

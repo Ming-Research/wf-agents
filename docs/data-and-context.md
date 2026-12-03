@@ -325,7 +325,9 @@ new session lacks it.
 43. A maker woken by anything else, such as what the item asks, an answer or a session reopened, that finds nothing to
     change hands in nothing, and no judge runs (9). Woken by the owner's words, it answers them (35).
 
-44. Two sides that each keep to their own come to the limit of the maker's rounds, and the owner rules (39).
+44. Two sides that each keep to their own come to the limit of the maker's rounds, and the owner rules (39). The limit
+    counts one side's sends back in a row, and a pass of that side starts its count anew: sends back by different sides
+    do not add up (decision every-way-round-has-a-limit).
 
 ## The engineer flow, laid out by this design
 

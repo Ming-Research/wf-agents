@@ -555,28 +555,45 @@ impl Reading<'_> {
         runs.into_iter().map(|(_, s)| s).collect()
     }
 
-    /// How many of the cell's last finished runs before this place, since the owner last let it go on, were in a row
-    /// ways round that dealt with something: a run one of whose reasons someone other than a cell after it wrote ends
-    /// the row, and one that dealt with nothing or was entered for no block is passed over.
-    pub fn ways_round_in_a_row(&self, flow: &Flow, i: usize, place: Seq) -> usize {
+    /// How many times in a row the cell `sender` sent the cell at place `i` back before this place (decision
+    /// every-way-round-has-a-limit): its last runs that finished and dealt with something, after the owner last let the
+    /// cell go on and after the start of the cell's latest run that had a reason from before it, each of which wrote a
+    /// version, changing its meaning and not ruled on, of a block that runs the cell. A run of it that wrote none is a
+    /// pass and ends the row; a run that dealt with nothing is passed over.
+    pub fn sent_back_in_a_row(&self, flow: &Flow, i: usize, sender: &CellId, place: Seq) -> usize {
         let cell = &flow.cells()[i];
-        let mut count = 0;
-        for s in self.finished_since_let_go(&cell.id, place).into_iter().rev() {
-            let forward = s.because.iter().any(|c| match c {
+        let let_go = (self.records.let_go.iter())
+            .filter(|l| l.cell == cell.id && l.at < place)
+            .map(|l| l.at)
+            .max();
+        let forward = |s: &Started| {
+            s.because.iter().any(|c| match c {
                 Cause::NoRecord => true,
                 Cause::Changed { behind, .. } => !behind,
                 Cause::Results { .. } => false,
-            });
-            if forward {
-                break;
-            }
-            let changed = s.because.iter().any(|c| matches!(c, Cause::Changed { .. }));
-            let dealt = self.finished[&s.run].dealt_with.as_ref().is_none_or(|d| !d.is_empty());
-            if changed && dealt {
-                count += 1;
-            }
-        }
-        count
+            })
+        };
+        let before = (self.finished_since_let_go(&cell.id, place).into_iter())
+            .filter(|s| forward(s))
+            .map(|s| s.at)
+            .max();
+        let cut = before.max(let_go);
+        let sent = |run: RunId| {
+            (cell.runs_on.iter()).any(|block| {
+                (self.of(block).iter()).any(|v| {
+                    matches!(&v.by, Writer::Cell(_, r) if *r == run)
+                        && v.changed_meaning()
+                        && !self.ruled(block, v, place)
+                })
+            })
+        };
+        let mut runs: Vec<&Finished> = (self.finished.values())
+            .filter(|f| f.at < place && cut.is_none_or(|at| f.at > at))
+            .filter(|f| &self.started[&f.run].cell == sender)
+            .filter(|f| f.dealt_with.as_ref().is_none_or(|d| !d.is_empty()))
+            .collect();
+        runs.sort_by_key(|f| std::cmp::Reverse(f.at));
+        runs.into_iter().take_while(|f| sent(f.run)).count()
     }
 
     /// How many of the cell's last finished runs before this place, since the owner last let it go on, each asked for
@@ -596,14 +613,25 @@ impl Reading<'_> {
             .count()
     }
 
-    /// Whether the cell at place `i`, entered for these reasons, is at a limit: its next run would be a way round after
-    /// as many in a row as its limit, or would be for results after as many runs in a row that only asked as its limit
-    /// of calls.
+    /// Whether the cell at place `i`, entered for these reasons, is at a limit: its next run would be a way round that a
+    /// cell sent it back for as many times in a row as its limit, or would be for results after as many runs in a row
+    /// that only asked as its limit of calls.
     pub fn at_limit(&self, flow: &Flow, i: usize, reasons: &[Reason]) -> bool {
         let now = Seq(u64::MAX);
         let cell = &flow.cells()[i];
-        let ways =
-            self.way_round(flow, i, reasons, now) && self.ways_round_in_a_row(flow, i, now) >= cell.limit as usize;
+        let senders: BTreeSet<&CellId> = (reasons.iter())
+            .filter_map(|r| match r {
+                Reason::Changed { block, .. } => Some(self.new_to(&cell.id, block, now)),
+                Reason::Results { .. } => None,
+            })
+            .flatten()
+            .filter_map(|v| match &v.by {
+                Writer::Cell(c, _) => Some(c),
+                Writer::Person | Writer::Outside => None,
+            })
+            .collect();
+        let ways = self.way_round(flow, i, reasons, now)
+            && (senders.iter()).any(|sender| self.sent_back_in_a_row(flow, i, sender, now) >= cell.limit as usize);
         let calls = reasons.iter().any(|r| matches!(r, Reason::Results { .. }))
             && self.asked_in_a_row(&cell.id, now) >= cell.calls as usize;
         ways || calls

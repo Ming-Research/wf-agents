@@ -1,11 +1,27 @@
-//! The limit of ways round: runs in a row each for what cells after it wrote, each dealing with something.
+//! The limit of ways round: one cell's sends back in a row, each a run of it that wrote what runs the cell, with no
+//! run of it that passed between them.
 
 use super::*;
 
+/// The implementation, a review and an audit, which each write their own opinions for it; the implementation ran once.
+/// The walk goes through the cells from the first, so that the implementation answers the review's opinions before the
+/// audit judges.
+fn audited(limit: u32) -> World {
+    let cells = vec![
+        with_limit(limit, cell("implement", &["plan", "opinions", "notes"], &["code"])),
+        cell("review", &["code"], &["opinions"]),
+        cell("audit", &["code"], &["notes"]),
+    ];
+    let mut w = World::with_gate(cells);
+    w.person_writes("plan");
+    w.run("implement", &[("code", Matters)]);
+    w
+}
+
 #[test]
-fn a_cell_may_run_as_many_ways_round_in_a_row_as_its_limit_and_the_next_waits_for_the_owner() {
+fn a_cell_that_sent_another_back_as_many_times_in_a_row_as_its_limit_makes_the_work_wait_for_the_owner() {
     let (mut w, ..) = judged();
-    for _ in 0..3 {
+    for _ in 0..2 {
         send_back(&mut w);
     }
     w.run("review", &[("opinions", Matters)]);
@@ -18,9 +34,49 @@ fn a_cell_may_run_as_many_ways_round_in_a_row_as_its_limit_and_the_next_waits_fo
 }
 
 #[test]
+fn a_pass_of_a_cell_starts_its_count_anew_and_the_cells_counts_are_apart() {
+    let mut w = audited(2);
+    // The review says no; the implementation answers; the review passes and the audit says no; the implementation
+    // answers; the review says no again: its row is one, since it passed between, and the audit has not said no twice.
+    w.run("review", &[("opinions", Matters)]);
+    w.run("implement", &[("code", Matters)]);
+    w.run("review", &[]);
+    w.run("audit", &[("notes", Matters)]);
+    w.run("implement", &[("code", Matters)]);
+    w.run("review", &[("opinions", Matters)]);
+    w.run("implement", &[("code", Matters)]);
+    // The audit says no a second time in a row, of the two runs it has had: the work waits, naming it.
+    w.run("review", &[]);
+    w.run("audit", &[("notes", Matters)]);
+    assert_eq!(
+        w.decide(),
+        wait(
+            "implement",
+            vec![Waited::Limit {
+                runs: 2,
+                by: "audit".into()
+            }]
+        )
+    );
+}
+
+#[test]
+fn a_run_of_the_sender_that_dealt_with_nothing_is_passed_over() {
+    let (mut w, ..) = judged();
+    w.run("review", &[("opinions", Matters)]);
+    w.run("implement", &[("code", Matters)]);
+    w.start("review");
+    w.finish_dealing("review", &[], &[]);
+    w.run("review", &[("opinions", Matters)]);
+    w.run("implement", &[("code", Matters)]);
+    w.run("review", &[("opinions", Matters)]);
+    at_limit(&w, 3);
+}
+
+#[test]
 fn letting_a_cell_go_on_starts_its_count_anew() {
     let (mut w, ..) = judged();
-    for _ in 0..3 {
+    for _ in 0..2 {
         send_back(&mut w);
     }
     w.run("review", &[("opinions", Matters)]);
@@ -36,13 +92,21 @@ fn letting_a_cell_go_on_starts_its_count_anew() {
 #[test]
 fn a_run_with_a_reason_a_person_wrote_starts_the_count_anew() {
     let (mut w, ..) = judged();
-    for _ in 0..3 {
+    for _ in 0..2 {
         send_back(&mut w);
     }
+    w.run("review", &[("opinions", Matters)]);
+    at_limit(&w, 3);
     w.person_writes("plan");
-    assert_eq!(reasons(&w.decide()), ("implement".into(), vec![("plan".into(), false)]));
+    assert_eq!(
+        reasons(&w.decide()),
+        (
+            "implement".into(),
+            vec![("plan".into(), false), ("opinions".into(), true)]
+        )
+    );
     w.run("implement", &[("code", Matters)]);
-    for _ in 0..3 {
+    for _ in 0..2 {
         send_back(&mut w);
     }
     w.run("review", &[("opinions", Matters)]);
@@ -52,16 +116,17 @@ fn a_run_with_a_reason_a_person_wrote_starts_the_count_anew() {
 #[test]
 fn a_persons_opinion_starts_the_count_anew() {
     let (mut w, ..) = judged();
-    for _ in 0..3 {
+    for _ in 0..2 {
         send_back(&mut w);
     }
+    w.run("review", &[("opinions", Matters)]);
     w.person_writes("opinions");
     assert_eq!(
         reasons(&w.decide()),
         ("implement".into(), vec![("opinions".into(), false)])
     );
     w.run("implement", &[("code", Matters)]);
-    for _ in 0..3 {
+    for _ in 0..2 {
         send_back(&mut w);
     }
     w.run("review", &[("opinions", Matters)]);
@@ -79,7 +144,7 @@ fn a_run_with_a_reason_from_outside_through_a_cell_before_it_is_no_way_round_eve
     w.outside_writes("main");
     w.run("research", &[("plan", Matters)]);
     w.run("implement", &[("code", Matters)]);
-    for _ in 0..3 {
+    for _ in 0..2 {
         send_back(&mut w);
     }
     w.run("review", &[("opinions", Matters)]);
@@ -96,7 +161,7 @@ fn a_run_with_a_reason_from_outside_through_a_cell_before_it_is_no_way_round_eve
         )
     );
     w.run("implement", &[("code", Matters)]);
-    for _ in 0..3 {
+    for _ in 0..2 {
         send_back(&mut w);
     }
     w.run("review", &[("opinions", Matters)]);
@@ -130,65 +195,46 @@ fn two_cells_in_a_circle_are_bounded_by_the_earlier_ones_limit() {
             &[("x", Some(x2)), ("y", Some(y1))]
         )
     );
-    let y2 = w.run("b", &[("y", Matters)]);
+    w.run("b", &[("y", Matters)]);
     assert_eq!(
         w.decide(),
-        runs(
+        wait(
             "a",
-            vec![changed("y", Some(y1), true)],
-            &[("brief", Some(brief)), ("y", Some(y2)), ("x", Some(x2))]
+            vec![Waited::Limit {
+                runs: 2,
+                by: "b".into()
+            }]
         )
     );
-    w.run("a", &[("x", Matters)]);
-    w.run("b", &[("y", Matters)]);
-    assert_eq!(w.decide(), wait("a", vec![Waited::Limit { runs: 2 }]));
 }
 
 #[test]
-fn a_run_that_dealt_with_nothing_is_passed_over_in_the_count_of_ways_round() {
-    let mut w = World::with_gate(vec![
-        with_limit(1, cell("a", &["brief", "y"], &["x"])),
-        cell("b", &["x"], &["y"]),
-    ]);
-    w.person_writes("brief");
-    w.run("a", &[("x", Matters)]);
-    w.run("b", &[("y", Matters)]);
-    // A way round that deals with nothing: the cell would run at once again, and it is counted as no way round.
-    w.start("a");
-    w.finish_dealing("a", &[], &[]);
-    w.run("a", &[("x", Matters)]);
-    w.run("b", &[("y", Matters)]);
-    assert_eq!(w.decide(), wait("a", vec![Waited::Limit { runs: 1 }]));
-}
-
-#[test]
-fn an_abandoned_run_is_not_counted_toward_the_limit() {
+fn an_abandoned_run_of_the_sender_does_not_end_its_row() {
     let cells = vec![
-        with_limit(
-            2,
-            on_test("implementing", cell("implement", &["brief", "opinions"], &["code"])),
-        ),
-        cell("review", &["code"], &["opinions"]),
+        with_limit(2, cell("implement", &["brief", "opinions"], &["code"])),
+        on_test("reviewing", cell("review", &["code"], &["opinions"])),
     ];
     let mut w = World::with_gate(cells);
-    let brief = w.person_writes("brief");
+    w.person_writes("brief");
     w.run("implement", &[("code", Matters)]);
-    let o1 = w.run("review", &[("opinions", Matters)]);
-    let c2 = w.run("implement", &[("code", Matters)]);
-    let o2 = w.run("review", &[("opinions", Matters)]);
-    // The second way round starts and is abandoned when its cell is skipped.
-    let run = w.start("implement");
-    w.returns("implement");
-    w.says("implementing", false);
-    assert_eq!(w.decide(), abandon("implement", run, Abandoning::NoLongerApplies));
+    w.run("review", &[("opinions", Matters)]);
+    w.run("implement", &[("code", Matters)]);
+    // The review's second run starts and is abandoned when its cell is skipped; the run after it is its second send.
+    let run = w.start("review");
+    w.returns("review");
+    w.says("reviewing", false);
+    assert_eq!(w.decide(), abandon("review", run, Abandoning::NoLongerApplies));
     w.abandon();
-    w.says("implementing", true);
+    w.says("reviewing", true);
+    w.run("review", &[("opinions", Matters)]);
     assert_eq!(
         w.decide(),
-        runs(
+        wait(
             "implement",
-            vec![changed("opinions", Some(o1), true)],
-            &[("brief", Some(brief)), ("opinions", Some(o2)), ("code", Some(c2))]
+            vec![Waited::Limit {
+                runs: 2,
+                by: "review".into()
+            }]
         )
     );
 }
@@ -205,7 +251,7 @@ fn a_limit_of_zero_is_refused() {
 #[test]
 fn a_persons_confirmation_of_a_choice_a_later_cell_made_does_not_lift_the_limit() {
     let cells = vec![
-        with_limit(1, cell("implement", &["brief", "verdict"], &["code"])),
+        with_limit(2, cell("implement", &["brief", "verdict"], &["code"])),
         cell("review", &["code"], &["verdict"]),
     ];
     let mut w = World::with_gate(cells);
@@ -214,17 +260,24 @@ fn a_persons_confirmation_of_a_choice_a_later_cell_made_does_not_lift_the_limit(
     w.run("review", &[("verdict", Value("no"))]);
     w.run("implement", &[("code", Matters)]);
     w.run("review", &[("verdict", Value("yes"))]);
-    assert_eq!(w.decide(), wait("implement", vec![Waited::Limit { runs: 1 }]));
+    let limit = wait(
+        "implement",
+        vec![Waited::Limit {
+            runs: 2,
+            by: "review".into(),
+        }],
+    );
+    assert_eq!(w.decide(), limit);
     // The confirmation is the latest version, but the meaning is still the one the review gave.
     w.person_confirms("verdict", "yes");
-    assert_eq!(w.decide(), wait("implement", vec![Waited::Limit { runs: 1 }]));
+    assert_eq!(w.decide(), limit);
 }
 
 #[test]
 fn a_persons_change_is_no_way_round_though_a_later_cell_rewrote_it_as_not_mattering() {
     let cells = vec![
         with_limit(
-            1,
+            2,
             on_test("implementing", cell("implement", &["brief", "opinions"], &["code"])),
         ),
         cell("review", &["code", "rules"], &["opinions"]),
@@ -260,14 +313,13 @@ fn a_persons_change_is_no_way_round_though_a_later_cell_rewrote_it_as_not_matter
 }
 
 #[test]
-fn letting_a_cell_go_on_starts_its_count_anew_whenever_the_owner_does_it() {
+fn letting_a_cell_go_on_before_its_limit_forgets_the_sends_back_so_far() {
     let (mut w, ..) = judged();
-    for _ in 0..2 {
-        send_back(&mut w);
-    }
-    // The owner lets the implementation go on before it has reached its limit: the two ways round are forgotten.
-    w.let_go("implement");
     send_back(&mut w);
+    w.run("review", &[("opinions", Matters)]);
+    // The owner lets the implementation go on before it has reached its limit: the two sends back are forgotten.
+    w.let_go("implement");
+    w.run("implement", &[("code", Matters)]);
     w.run("review", &[("opinions", Matters)]);
     let next = w.decide();
     assert!(
