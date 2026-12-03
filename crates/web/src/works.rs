@@ -2085,7 +2085,8 @@ impl DiffPage {
 pub struct CallPage {
     pub call: u64,
     pub what: Call,
-    /// Its result; none while it has none.
+    /// Its result, as the work reads it (`work::Work::result_text`): of a call of `version`, the version's content;
+    /// none while it has none.
     pub result: Option<String>,
 }
 
@@ -3837,7 +3838,7 @@ impl CallPage {
         Ok(CallPage {
             call: call.0,
             what: call_of(work, call)?,
-            result: work.results.get(&call).cloned(),
+            result: work.result_text(call).map(|r| r.into_owned()),
         })
     }
 }
@@ -4354,7 +4355,7 @@ pub(crate) fn runs(kept: Kept<'_>) -> Result<Vec<Run>, Broken> {
                 what: call_of(work, called.call)?,
                 made: time(work, called.at)?,
                 done: done.map(|done| time(work, done.at)).transpose()?,
-                chars: work.results.get(&called.call).map(|result| result.chars().count()),
+                chars: work.result_text(called.call).map(|result| result.chars().count()),
                 time: None,
                 size: None,
             });

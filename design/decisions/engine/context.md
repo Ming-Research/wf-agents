@@ -14,6 +14,7 @@ Every round of an agent's cell, the first included, is sent the contents of the 
 A cell gives each datum it watches or reads as its latest version, as the version it last worked from and the latest, or as all its versions; each is filled by its own kind, which the cell chooses.
 - rejected: an agent proposed that where one datum of a round is of the first kind, the cell redo everything and the other data be given as their latest; the owner rejected it, because each input is filled by its own kind, so a cell may take a dialogue whole and the plan as what changed in it.
 - rejected: the owner proposed giving nearly every cell only what changed in the data it works from; the owner rejected it, because the kinds already do that where a cell works from what changed, and give a dialogue whole and the rest as their latest.
+- replaced: Giving a datum of the second kind as its latest alone where the session lacked the version the cell last worked from was on main; the owner changed it, because a review must see what changed since the version it last reviewed, however its session began.
 
 ### decision the-entries-a-block-names-are-given-whole
 A block marked `names_tree_entries` is given as each entry it names, whole within the bound, from the tree's latest version on the branch, by the tree's format; a line naming none is sent back.
