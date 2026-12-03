@@ -492,3 +492,37 @@ fn a_first_cell_that_has_not_finished_a_run_holds_the_work_at_itself_for_the_ite
     w.outside_sets("dependencies", "no");
     assert_eq!(rest(&w), Rest::Waiting { at: id("start") });
 }
+
+// Reference for the two tests below: design decision `a-work-is-ended-only-when-no-round-of-it-is-under-way`, which
+// the walk's own tests state too: the reading must say moving while a round of a stopped work is under way, and ended
+// after.
+
+#[test]
+fn a_work_merged_outside_the_engine_with_a_round_under_way_is_moving_until_the_round_has_returned() {
+    let mut w = World::with_gate(vec![cell("first", &["brief"], &["b0"])]);
+    w.person_writes("brief");
+    let run = w.start("first");
+    w.merge_outside(559);
+    w.abandon();
+    assert_eq!(rest(&w), Rest::Moving { at: id("first") });
+    assert!(matches!(w.decide(), Decision::Busy { .. }));
+    w.stopped(run);
+    assert_eq!(rest(&w), Rest::Ended);
+    assert!(matches!(w.decide(), Decision::Ended(_)));
+}
+
+#[test]
+fn a_cancelled_work_whose_run_has_a_later_round_under_way_is_moving_though_an_earlier_round_returned() {
+    let mut w = World::with_gate(vec![cell("first", &["brief"], &["b0"])]);
+    w.person_writes("brief");
+    let run = w.start("first");
+    let call = w.calls("first", None);
+    w.done(call);
+    w.go_on("first");
+    w.cancel();
+    w.abandon();
+    assert_eq!(rest(&w), Rest::Moving { at: id("first") });
+    assert!(matches!(w.decide(), Decision::Busy { .. }));
+    w.stopped(run);
+    assert_eq!(rest(&w), Rest::Ended);
+}

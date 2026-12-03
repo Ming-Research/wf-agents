@@ -174,3 +174,97 @@ fn an_ended_work_stays_ended_whatever_is_written_after() {
     w.pause();
     assert_eq!(w.decide(), Decision::Ended(End::Merged));
 }
+
+// Reference for the three tests below: design decision `a-work-is-ended-only-when-no-round-of-it-is-under-way`, which
+// says a work stopped from outside has ended only once no round of it is under way, whichever way it was stopped and
+// however many rounds its run had.
+
+#[test]
+fn a_work_merged_outside_the_engine_with_a_round_under_way_has_ended_only_once_the_round_has() {
+    let mut w = World::with_gate(vec![cell("a", &["brief"], &[])]);
+    w.person_writes("brief");
+    let a = w.start("a");
+    w.merge_outside(559);
+    assert_eq!(w.decide(), abandon("a", a, Abandoning::MergedOutside));
+    w.abandon();
+    assert_eq!(w.decide(), busy("a", a));
+    assert_eq!(decide::ended(&"a".into(), &w.records), None);
+    w.stopped(a);
+    assert_eq!(w.decide(), Decision::Ended(End::MergedOutside));
+    assert_eq!(decide::ended(&"a".into(), &w.records), Some(End::MergedOutside));
+}
+
+#[test]
+fn a_cancelled_work_whose_run_had_an_earlier_round_back_is_not_ended_while_its_later_round_is_under_way() {
+    let mut w = World::with_gate(vec![cell("a", &["brief"], &[])]);
+    w.person_writes("brief");
+    let a = w.start("a");
+    // The first round returned asking for a call, the call came back, and a second round began.
+    let call = w.calls("a", None);
+    w.done(call);
+    w.go_on("a");
+    w.cancel();
+    assert_eq!(w.decide(), abandon("a", a, Abandoning::Cancelled));
+    w.abandon();
+    // One round came back and one did not: a count of returns against the run's rounds is what is under way.
+    assert_eq!(w.decide(), busy("a", a));
+    w.stopped(a);
+    assert_eq!(w.decide(), Decision::Ended(End::Cancelled));
+}
+
+#[test]
+fn a_cancelled_work_stays_busy_for_the_round_of_one_run_though_another_run_has_none_under_way() {
+    let mut w = World::with_gate(vec![cell("a", &["x"], &[]), cell("b", &["y"], &[])]);
+    w.person_writes("x");
+    w.person_writes("y");
+    w.start("a");
+    w.returns("a");
+    let b = w.start("b");
+    w.cancel();
+    // `a` has no round under way, `b` has: the work has ended only when both runs are abandoned and the round of `b`
+    // is back.
+    while !matches!(w.decide(), Decision::Busy { .. }) {
+        assert!(matches!(w.decide(), Decision::Abandon { .. }), "{:?}", w.decide());
+        w.abandon();
+    }
+    assert_eq!(w.decide(), busy("b", b));
+    w.stopped(b);
+    assert_eq!(w.decide(), Decision::Ended(End::Cancelled));
+}
+
+// Reference: the doc of `decide::stopping`, and decision `a-work-is-ended-only-when-no-round-of-it-is-under-way`: a
+// work is being stopped from the stop until its round is back, and neither before nor after, nor if never stopped.
+
+#[test]
+fn a_work_is_being_stopped_only_from_its_stop_until_its_round_is_back() {
+    let mut w = World::with_gate(vec![cell("a", &["brief"], &[])]);
+    w.person_writes("brief");
+    let a = w.start("a");
+    // Not stopped, though a round is under way.
+    assert_eq!(decide::stopping(&w.records), None);
+    w.cancel();
+    assert_eq!(decide::stopping(&w.records), Some(End::Cancelled));
+    w.abandon();
+    assert_eq!(decide::stopping(&w.records), Some(End::Cancelled));
+    w.stopped(a);
+    // Back: it has ended, and is no longer being stopped.
+    assert_eq!(decide::stopping(&w.records), None);
+    assert_eq!(w.decide(), Decision::Ended(End::Cancelled));
+}
+
+#[test]
+fn a_work_merged_outside_is_being_stopped_as_that_while_its_round_is_under_way_and_a_stopped_work_with_none_is_not() {
+    let mut w = World::with_gate(vec![cell("a", &["brief"], &[])]);
+    w.person_writes("brief");
+    let a = w.start("a");
+    w.merge_outside(559);
+    assert_eq!(decide::stopping(&w.records), Some(End::MergedOutside));
+    w.abandon();
+    w.stopped(a);
+    assert_eq!(decide::stopping(&w.records), None);
+    // A work cancelled with nothing under way was never being stopped.
+    let mut v = World::with_gate(vec![cell("a", &["brief"], &[])]);
+    v.person_writes("brief");
+    v.cancel();
+    assert_eq!(decide::stopping(&v.records), None);
+}
