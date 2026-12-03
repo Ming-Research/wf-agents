@@ -1312,14 +1312,12 @@ fn words(what: &FaultKind, field: &str) -> String {
         F::EngineHasTools => "an engine's cell names tools, which no agent asks for".to_string(),
         F::UnknownAct { act } => format!("the engine has no act named \"{act}\""),
         F::UnknownTool { tool } => format!("the engine has no tool named \"{tool}\""),
-        F::NoSuchRules { name } => format!("the line names the rules {name}, but the flow has no rules/{name}.md"),
+        F::NoSuchRules { name } => {
+            format!("the line names the rules {name}, but rules.toml beside the flows has no set {name}")
+        }
         F::EnginePart { name } => {
             format!("the engine places {name} in every system prompt itself: a line names only its own sets of rules")
         }
-        F::RulesNamedAsEnginePart { name } => {
-            format!("a set of rules is named {name}, which is a part the engine places in every system prompt itself")
-        }
-        F::UnusedRules { name } => format!("no line names the rules {name}, so no agent would be given them"),
         F::ReadsOnlyAndTestsOnly => {
             "the line says its agents change only the project's tests, and that they only read, which changes no file"
                 .to_string()

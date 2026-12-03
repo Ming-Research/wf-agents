@@ -157,13 +157,9 @@ export function faultWords(fault: Fault): string {
     case 'unknownTool':
       return `The engine has no tool named "${w.tool}".`;
     case 'noSuchRules':
-      return `The line names the rules ${w.name}, but the flow has no rules/${w.name}.md.`;
+      return `The line names the rules ${w.name}, but rules.toml beside the flows has no set ${w.name}.`;
     case 'enginePart':
       return `The engine places ${w.name} in every system prompt itself: a line names only its own sets of rules.`;
-    case 'rulesNamedAsEnginePart':
-      return `A set of rules is named ${w.name}, which is a part the engine places in every system prompt itself.`;
-    case 'unusedRules':
-      return `No line names the rules ${w.name}, so no agent would be given them.`;
     case 'readsOnlyAndTestsOnly':
       return "The line says its agents change only the project's tests, and that they only read, which changes no file.";
     case 'valuesEmpty':

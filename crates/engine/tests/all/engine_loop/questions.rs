@@ -906,10 +906,9 @@ fn what_stands_for_the_questions_the_answers_and_the_words_is_the_engine_s_alone
     }
 }
 
-/// A flow laid out one thing to a file: a cell `ask` that what people ask for runs, with questions and words of its
-/// own made from the files beside the flows, the engine writing each version of its questions in the words of that
-/// file; and the merge.
-fn laid_out() -> Compiled {
+/// A flow with a cell `ask` that what people ask for runs, with questions and words of its own made from the files
+/// beside the flows, the engine writing each version of its questions in the words of that file; and the merge.
+fn asking() -> Compiled {
     let flow = "name = \"laid\"\norder = [\"ask\", \"merge\"]\ndata = [\"request\"]\n\
                 [limits]\nruns = 3\nreturns = 2\ncalls = 3\n";
     let ask = "title = \"Ask\"\nkind = \"agent\"\neffort = \"high\"\nline = \"main\"\ntask = \"Plan, and ask.\"\n\
@@ -940,7 +939,6 @@ fn laid_out() -> Compiled {
         ),
     ];
     let source = Source {
-        laid_out: true,
         flow: flow.to_string(),
         cells: [("ask", ask), ("merge", merge)]
             .iter()
@@ -961,7 +959,7 @@ fn laid_out() -> Compiled {
 #[test]
 fn each_question_and_each_answer_is_a_version_of_the_asking_cell_s_questions_in_the_words_of_their_file() {
     let mut w = W {
-        flow: laid_out(),
+        flow: asking(),
         work: Work::default(),
         clock: START,
     };

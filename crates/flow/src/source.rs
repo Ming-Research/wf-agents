@@ -1,14 +1,12 @@
 //! The definition of a flow as it is written: the text of its files, and the shape each file must have.
 //!
-//! A flow is a directory. Laid out one thing to a file, it holds `flow.toml` for what is the flow's as a whole, and one
-//! file to each cell, line, block and named test, in `cells/`, `lines/`, `blocks/` (in directories of their own, as
-//! deep as is useful) and `tests/`, each named by the thing it defines. What every flow shares is beside the flows,
-//! defined once: the engine's own data in `../data/`, which a flow names among those it uses, and those each cell
-//! has its own of, made where a cell names them; and the sets of rules for the agents that a line names, in
-//! `../agents/rules/rules.toml`. Written
-//! before that layout, a flow is `flow.toml` holding its lines, blocks and named tests, one `<cell id>.toml` beside it
-//! for each cell, and in `rules/` one `<name>.md` for each set of rules for the agents that a line's system prompt
-//! names. A field a file does not know is refused, so that every new kind of field is added on purpose.
+//! A flow is a directory laid out one thing to a file: `flow.toml` for what is the flow's as a whole, and one file to
+//! each cell, line, block and named test, in `cells/`, `lines/`, `blocks/` (in directories of their own, as deep as is
+//! useful) and `tests/`, each named by the thing it defines. What every flow shares is beside the flows, defined once:
+//! the engine's own data in `../data/`, which a flow names among those it uses, and those each cell has its own of,
+//! made where a cell names them; and the sets of rules for the agents that a line names, in
+//! `../agents/rules/rules.toml`. A field a file does not know is refused, so that every new kind of field is added on
+//! purpose.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -22,19 +20,15 @@ use crate::agents;
 /// The name of the file that holds what belongs to the flow as a whole.
 pub const FLOW_FILE: &str = "flow.toml";
 
-/// The name of the directory, beside the files of a flow written before it was laid out one thing to a file, that
-/// holds its sets of rules for the agents.
-pub const RULES_DIR: &str = "rules";
-
-/// The directories of a flow laid out one thing to a file, each holding the files of one kind of thing: its cells, its
-/// lines, its blocks, as deep as is useful, and its named tests. A flow is laid out so where it has `cells/`.
+/// The directories of a flow, each holding the files of one kind of thing: its cells, its lines, its blocks, as deep as
+/// is useful, and its named tests.
 pub const CELLS_DIR: &str = "cells";
 pub const LINES_DIR: &str = "lines";
 pub const BLOCKS_DIR: &str = "blocks";
 pub const TESTS_DIR: &str = "tests";
 
-/// The extension of a Markdown file in the directory of a flow laid out one thing to a file, as deep as is useful, which
-/// a cell's task may be written in (`tasks/<name>.md`).
+/// The extension of a Markdown file in the directory of a flow, as deep as is useful, which a cell's task may be written
+/// in (`tasks/<name>.md`).
 pub const TASK_EXTENSION: &str = "md";
 
 /// The directory beside the flows, from a flow's directory, that holds the engine's own data, as deep as is useful:
@@ -59,70 +53,46 @@ pub fn waits_file() -> String {
 /// The text of a flow's files.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Source {
-    /// The flow is laid out one thing to a file; else it is written as it was before that layout.
-    pub laid_out: bool,
     /// The text of `flow.toml`.
     pub flow: String,
     /// The text of each cell's file, by the cell's id: the file's name without `.toml`.
     pub cells: BTreeMap<String, String>,
-    /// Of a flow written before it was laid out one thing to a file, the text of each set of rules for the agents, by
-    /// its name: the name of its file in `rules/` without `.md`.
-    pub rules: BTreeMap<String, String>,
-    /// Of a flow laid out one thing to a file, the text of each of its files but `flow.toml` and its cells', and of
-    /// each file beside the flows that it may use, by its path from the flow's directory: `lines/<name>.toml`,
-    /// `blocks/.../<name>.toml`, `tests/<name>.toml`, `../data/.../<name>.toml`, [`rules_file`] and [`waits_file`].
+    /// The text of each of its files but `flow.toml` and its cells', and of each file beside the flows that it may use,
+    /// by its path from the flow's directory: `lines/<name>.toml`, `blocks/.../<name>.toml`, `tests/<name>.toml`,
+    /// `../data/.../<name>.toml`, [`rules_file`] and [`waits_file`].
     pub files: BTreeMap<String, String>,
 }
 
-/// Reads the flow in this directory. Laid out one thing to a file where it has `cells/`: `flow.toml`; each `.toml` file
-/// directly in `cells/`, `lines/` and `tests/`; each in `blocks/` and `../data/` or in a directory in them;
-/// [`rules_file`] and [`waits_file`]. Else as it was written before: `flow.toml`, every other `.toml` file
-/// directly in it as the file of the cell its name gives, every `.md` file directly in its `rules/`, where it has one,
-/// as the set of rules its name gives, and [`waits_file`]. Other files and directories are not read.
+/// Reads the flow in this directory: `flow.toml`; each `.toml` file directly in `cells/`, `lines/` and `tests/`; each in
+/// `blocks/` and `../data/` or in a directory in them; [`rules_file`] and [`waits_file`]; and each Markdown file in it,
+/// as deep as is useful, a task may be written in. Other files and directories are not read.
 pub fn read(dir: &Path) -> io::Result<Source> {
     let mut source = Source {
-        laid_out: dir.join(CELLS_DIR).is_dir(),
         flow: fs::read_to_string(dir.join(FLOW_FILE))?,
         ..Source::default()
     };
-    if source.laid_out {
-        for (sub, deep) in [
-            (CELLS_DIR, false),
-            (LINES_DIR, false),
-            (BLOCKS_DIR, true),
-            (TESTS_DIR, false),
-            (DATA_DIR, true),
-        ] {
-            let at = dir.join(sub);
-            if at.is_dir() {
-                for (path, text) in files(&at, "toml", deep)? {
-                    source.add(&format!("{sub}/{path}"), text);
-                }
+    for (sub, deep) in [
+        (CELLS_DIR, false),
+        (LINES_DIR, false),
+        (BLOCKS_DIR, true),
+        (TESTS_DIR, false),
+        (DATA_DIR, true),
+    ] {
+        let at = dir.join(sub);
+        if at.is_dir() {
+            for (path, text) in files(&at, "toml", deep)? {
+                source.add(&format!("{sub}/{path}"), text);
             }
         }
-        for beside in [rules_file(), waits_file()] {
-            let at = dir.join(&beside);
-            if at.is_file() {
-                source.add(&beside, fs::read_to_string(at)?);
-            }
-        }
-        for (path, text) in files(dir, TASK_EXTENSION, true)? {
-            source.add(&path, text);
-        }
-        return Ok(source);
     }
-    for (name, text) in files(dir, "toml", false)? {
-        source.add(&name, text);
-    }
-    let rules_dir = dir.join(RULES_DIR);
-    if rules_dir.is_dir() {
-        for (name, text) in files(&rules_dir, "md", false)? {
-            source.add(&format!("{RULES_DIR}/{name}"), text);
+    for beside in [rules_file(), waits_file()] {
+        let at = dir.join(&beside);
+        if at.is_file() {
+            source.add(&beside, fs::read_to_string(at)?);
         }
     }
-    let waits = dir.join(waits_file());
-    if waits.is_file() {
-        source.add(&waits_file(), fs::read_to_string(waits)?);
+    for (path, text) in files(dir, TASK_EXTENSION, true)? {
+        source.add(&path, text);
     }
     Ok(source)
 }
@@ -155,59 +125,21 @@ fn files(dir: &Path, extension: &str, deep: bool) -> io::Result<Vec<(String, Str
 }
 
 impl Source {
-    /// The flow these files make, each by its path from the flow's directory and its text, as [`read`] takes the files
-    /// of a directory: laid out one thing to a file where a file of `cells/` is among them, else as it was written
-    /// before. Other files are left out. None where there is no `flow.toml` among them.
-    pub fn of_files(files: impl IntoIterator<Item = (String, String)>) -> Option<Source> {
-        let files: Vec<(String, String)> = files.into_iter().collect();
-        let mut source = Source {
-            laid_out: (files.iter()).any(|(path, _)| matches!(laid_out(path), Some(Kept::Cell(_)))),
-            ..Source::default()
-        };
-        let mut flow = None;
-        for (path, text) in files {
-            if path == FLOW_FILE {
-                flow = Some(text);
-            } else {
-                source.add(&path, text);
-            }
-        }
-        source.flow = flow?;
-        Some(source)
-    }
-
-    /// The flow's files, each by its path from the flow's directory and its text, in the order of the paths: the files
-    /// [`Source::of_files`] takes this flow back from.
+    /// The flow's files, each by its path from the flow's directory and its text, in the order of the paths.
     pub fn files(&self) -> Vec<(String, String)> {
-        let cell = |id: &str| {
-            if self.laid_out {
-                format!("{CELLS_DIR}/{id}.toml")
-            } else {
-                format!("{id}.toml")
-            }
-        };
         let mut files: Vec<(String, String)> = std::iter::once((FLOW_FILE.to_string(), self.flow.clone()))
-            .chain(self.cells.iter().map(|(id, text)| (cell(id), text.clone())))
-            .chain((self.rules.iter()).map(|(name, text)| (format!("{RULES_DIR}/{name}.md"), text.clone())))
+            .chain((self.cells.iter()).map(|(id, text)| (format!("{CELLS_DIR}/{id}.toml"), text.clone())))
             .chain(self.files.iter().map(|(path, text)| (path.clone(), text.clone())))
             .collect();
         files.sort();
         files
     }
 
-    /// Keeps a file, by its path from the flow's directory, where it is one that a flow of its layout is made of.
+    /// Keeps a file, by its path from the flow's directory, where it is one that a flow is made of.
     fn add(&mut self, path: &str, text: String) {
-        let kept = if self.laid_out {
-            laid_out(path)
-        } else {
-            written_before(path)
-        };
-        match kept {
+        match kept(path) {
             Some(Kept::Cell(id)) => {
                 self.cells.insert(id.to_string(), text);
-            }
-            Some(Kept::Rules(name)) => {
-                self.rules.insert(name.to_string(), text);
             }
             Some(Kept::File) => {
                 self.files.insert(path.to_string(), text);
@@ -221,15 +153,13 @@ impl Source {
 enum Kept<'a> {
     /// The file of the cell of this id.
     Cell(&'a str),
-    /// The set of rules of this name, of a flow written before it was laid out one thing to a file.
-    Rules(&'a str),
-    /// Another file of a flow laid out one thing to a file, kept by its path.
+    /// Another file of the flow, kept by its path.
     File,
 }
 
-/// What a file of a flow laid out one thing to a file is kept as, by its path from the flow's directory; none where it
-/// is none that the flow is made of.
-fn laid_out(path: &str) -> Option<Kept<'_>> {
+/// What a file of a flow is kept as, by its path from the flow's directory; none where it is none that the flow is made
+/// of.
+fn kept(path: &str) -> Option<Kept<'_>> {
     // A Markdown file in the flow's directory, as deep as it is, which a task may be written in.
     if !path.starts_with("../") && path.ends_with(&format!(".{TASK_EXTENSION}")) {
         return Some(Kept::File);
@@ -246,24 +176,10 @@ fn laid_out(path: &str) -> Option<Kept<'_>> {
     }
 }
 
-/// What a file of a flow written before it was laid out one thing to a file is kept as, by its path from the flow's
-/// directory: every `.toml` file directly in it but `flow.toml` as a cell's, every `.md` file directly in `rules/` as
-/// a set of rules, and [`waits_file`] beside the flows as it is; none where it is none that the flow is made of.
-fn written_before(path: &str) -> Option<Kept<'_>> {
-    match path.split_once('/') {
-        None if path == FLOW_FILE => None,
-        None => path.strip_suffix(".toml").map(Kept::Cell),
-        Some((RULES_DIR, name)) if !name.contains('/') => name.strip_suffix(".md").map(Kept::Rules),
-        Some(_) if path == waits_file() => Some(Kept::File),
-        Some(_) => None,
-    }
-}
-
-/// `flow.toml` of a flow written before it was laid out one thing to a file: what belongs to the flow as a whole, its
-/// lines, its blocks and its named tests among it.
-#[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct FlowFile {
+/// The flow as the compiler holds it: what `flow.toml` says of the flow as a whole, with the lines, blocks and named
+/// tests gathered from the files of their own.
+#[derive(Clone, Debug)]
+pub struct FlowDef {
     /// The flow's name.
     pub name: String,
     /// The ids of the cells, in the order the walk takes them.
@@ -271,31 +187,25 @@ pub struct FlowFile {
     /// The limits of everything that repeats, for each cell that sets none of its own.
     pub limits: LimitsFile,
     /// The lines: the cells of a work that share one session.
-    #[serde(default)]
     pub lines: BTreeMap<String, LineFile>,
     /// Every block of a work's state.
-    #[serde(default)]
-    pub blocks: BTreeMap<String, BlockFile>,
+    pub blocks: BTreeMap<String, BlockDef>,
     /// The named tests the cells use, by name.
-    #[serde(default)]
     pub tests: BTreeMap<String, TestFile>,
     /// The groups of the flow's blocks, by name, each with its blocks: a cell watches or reads a group by its name, a
     /// new version of any of its blocks being new to a cell that watches it.
-    #[serde(default)]
     pub groups: BTreeMap<String, Vec<String>>,
-    /// The cell in whose questions the engine asks what it asks of a work, as in a flow laid out one thing to a file;
-    /// none where the flow names none.
+    /// The cell in whose questions the engine asks what it asks of a work, as `flow.toml` names it; none where it names
+    /// none.
     pub engine_asks_in: Option<String>,
-    /// The table of earlier ids, as in a flow laid out one thing to a file.
-    #[serde(default)]
+    /// The table of earlier ids, as `flow.toml` writes it.
     pub earlier_ids: Vec<RenumberingFile>,
 }
 
-/// `flow.toml` of a flow laid out one thing to a file: what is the flow's as a whole. Its lines, blocks and named tests
-/// are each in a file of its own.
+/// `flow.toml`: what is the flow's as a whole. Its lines, blocks and named tests are each in a file of its own.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct LaidOutFlowFile {
+pub struct FlowFile {
     /// The flow's name.
     pub name: String,
     /// The ids of the cells, in the order the walk takes them.
@@ -372,34 +282,10 @@ pub struct LimitsFile {
     pub calls: i64,
 }
 
-/// A line as written.
+/// The file of a line, `lines/<name>.toml`.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LineFile {
-    /// The line's agents only read: they edit no file and change nothing of the repository. A line that writes code,
-    /// tests or anything else it commits leaves it out.
-    #[serde(default)]
-    pub reads_only: bool,
-    /// The line's agents change only the project's tests, the files `paths` of `[tests]` in the project's declaration
-    /// matches: a round of the line is sent back for any other file its run changed. A line that writes anything else
-    /// leaves it out.
-    #[serde(default)]
-    pub tests_only: bool,
-    /// How many levels above its item's the line's rounds run at, none above the highest level the installation lets
-    /// one round run at; none where it is left out.
-    #[serde(default)]
-    pub levels_above: u32,
-    /// The flow's sets of rules for the agents that the system prompt of the line's session holds, each `rules/<name>.md`
-    /// by its name, in the order they stand in it; none where it is left out. The other parts of the system prompt, and
-    /// where these stand among them, are those `agents/session.toml` beside the flows names.
-    #[serde(default)]
-    pub system: Vec<String>,
-}
-
-/// The file of a line, in a flow laid out one thing to a file.
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct LaidOutLineFile {
     /// The line's agents only read: they edit no file and change nothing of the repository. A line that writes code,
     /// tests or anything else it commits leaves it out.
     #[serde(default)]
@@ -425,23 +311,19 @@ pub struct LaidOutLineFile {
 /// nothing a source outside writes.
 pub const OWNER: &str = "owner";
 
-/// A block as written in the `flow.toml` of a flow written before it was laid out one thing to a file.
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct BlockFile {
+/// A block as the compiler holds it, from the file of its own or of the engine's own data.
+#[derive(Clone, Debug, Default)]
+pub struct BlockDef {
     /// The values of a block that is a choice; a block with none is not one.
     pub values: Option<Vec<String>>,
     /// People write the block.
-    #[serde(default)]
     pub people: bool,
     /// The block is a note: what people write in it are their words to the cells that read it, which a paused work
     /// still answers. Only a block people write, and no choice, is one.
-    #[serde(default)]
     pub note: bool,
     /// The source outside the work that writes the block, where one does: a name of a source the engine has.
     pub outside: Option<String>,
     /// The owner's page reads the block, so it needs no other reader.
-    #[serde(default)]
     pub shown: bool,
     /// Of a choice, the value it counts as before anyone has written it, wherever a cell's `when` or `requires` or a
     /// named test reads it: one of its values. None where it has no value until it is written.
@@ -458,23 +340,19 @@ pub struct BlockFile {
     pub shape: Option<toml::Table>,
     /// Of a block a source of the engine's writes, what it writes: each text by its name, in the order written, a
     /// `{name}` in it a place the engine fills in a run.
-    #[serde(default)]
     pub writes: Texts,
     /// Of a block a source outside the work writes, who changes what it writes by their acts, where only one does.
     pub changed_by: Option<ChangedBy>,
     /// Of a choice, by a value of it, the other blocks a return that writes it with that value may hold, and no more
     /// of what its cell may write; none where it says none.
-    #[serde(default)]
     pub with_nothing_but: BTreeMap<String, Vec<String>>,
     /// Its lines name entries of the project's design tree, one to a line, as the tree's format (`agents/tree.toml`)
     /// refers to one: a return that writes it is sent back for a line that names none the tree on the work's branch
     /// holds, and a round is given each entry named whole in place of the names, as the tree's latest version has it.
-    #[serde(default)]
     pub names_tree_entries: bool,
     /// Its text is what the project's CI found of the tests, as the words of the tool `run_tests` write a result
     /// (`[result]` of its file): a round is given each test's output cut as those words say, the records keeping it
     /// whole.
-    #[serde(default)]
     pub holds_test_results: bool,
 }
 
@@ -486,11 +364,11 @@ pub enum ChangedBy {
     Owner,
 }
 
-/// A block as written in a file of a flow's `blocks/`, or, of the engine's own data, in a file of `../data/`: as in
-/// `flow.toml` before, but that who writes it from outside the cells is said by one key, `from`.
+/// A block as written in a file of a flow's `blocks/`, or, of the engine's own data, in a file of `../data/`: who
+/// writes it from outside the cells is said by one key, `from`.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct LaidOutBlockFile {
+pub struct BlockFile {
     /// The values of a block that is a choice; a block with none is not one.
     pub values: Option<Vec<String>>,
     /// Who writes the block from outside the cells, where anyone does: [`OWNER`], or a name of a source outside the
@@ -549,10 +427,10 @@ pub fn who_writes(from: Option<&str>) -> (bool, Option<String>) {
     }
 }
 
-impl From<LaidOutBlockFile> for BlockFile {
-    fn from(block: LaidOutBlockFile) -> Self {
+impl From<BlockFile> for BlockDef {
+    fn from(block: BlockFile) -> Self {
         let (people, outside) = who_writes(block.from.as_deref());
-        BlockFile {
+        BlockDef {
             values: block.values,
             people,
             note: block.note,

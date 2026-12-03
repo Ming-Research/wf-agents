@@ -149,8 +149,6 @@ pub struct Line {
     pub reads_only: bool,
     /// Its agents change only the project's tests.
     pub tests_only: bool,
-    /// Of a flow written before it was laid out one thing to a file, its `system`, as written.
-    pub system: Vec<String>,
     /// Its `rules`, as written.
     pub rules: Vec<String>,
 }
@@ -609,20 +607,12 @@ pub enum What {
     UnknownTool {
         tool: String,
     },
-    /// A line names a set of rules the flow has no file for.
+    /// A line names a set of rules there is none of.
     NoSuchRules {
         name: String,
     },
     /// A line names among its sets of rules a part the engine places in every system prompt itself.
     EnginePart {
-        name: String,
-    },
-    /// A set of the flow's rules has the name of a part the engine places in every system prompt itself.
-    RulesNamedAsEnginePart {
-        name: String,
-    },
-    /// A set of the flow's rules that no line names.
-    UnusedRules {
         name: String,
     },
     /// A line says its agents change only the project's tests, and that they only read.
@@ -903,9 +893,6 @@ impl Flow {
                         reads_only: written.is_some_and(|l| l.reads_only),
                         tests_only: written.is_some_and(|l| l.tests_only),
                         // default: a cell with no line is in no line, and each line an agent cell names exists in a
-                        // compiled flow, so the empty system is never taken.
-                        system: written.map(|l| l.system.clone()).unwrap_or_default(),
-                        // default: a cell with no line is in no line, and each line an agent cell names exists in a
                         // compiled flow, so the empty rules are never taken.
                         rules: written.map(|l| l.rules.clone()).unwrap_or_default(),
                     });
@@ -1089,8 +1076,6 @@ impl What {
             F::UnknownTool { tool } => What::UnknownTool { tool },
             F::NoSuchRules { name } => What::NoSuchRules { name },
             F::EnginePart { name } => What::EnginePart { name },
-            F::RulesNamedAsEnginePart { name } => What::RulesNamedAsEnginePart { name },
-            F::UnusedRules { name } => What::UnusedRules { name },
             F::ReadsOnlyAndTestsOnly => What::ReadsOnlyAndTestsOnly,
             F::ValuesEmpty => What::ValuesEmpty,
             F::NoteNotByPeople { block } => What::NoteNotByPeople { block },

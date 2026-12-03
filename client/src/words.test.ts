@@ -135,7 +135,7 @@ describe('the words of the page', () => {
         field: 'lines.engineer.system[1]',
         what: { kind: 'noSuchRules', name: 'general' },
       }),
-    ).toBe('The line names the rules general, but the flow has no rules/general.md.');
+    ).toBe('The line names the rules general, but rules.toml beside the flows has no set general.');
     expect(
       faultWords({ file: 'lines/review.toml', field: 'tests_only', what: { kind: 'readsOnlyAndTestsOnly' } }),
     ).toBe("The line says its agents change only the project's tests, and that they only read, which changes no file.");
