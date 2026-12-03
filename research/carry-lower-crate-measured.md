@@ -80,3 +80,72 @@ split is kept only if all three hold:
 which reads the sources and builds nothing, must give the same test names on the base and on the split, with the moved
 tests under the new crate's program. A trial split on a commit that is not merged is measured first. Where it holds, the
 product-grade split is made and measured again, and the criterion must hold again.
+
+## What #658 found and measured
+
+Everything from here on was added by #658. Each number is a measurement of 3 December 2026 by `rust-build` on the build
+machine, in single-thread seconds from the median rows, unless it is said to be worked out.
+
+### The measurement can see a difference
+
+Both runs measured scenario (i) against main at f306d670.
+
+| Candidate | `request-total` of the base, the twin and the candidate | The noise (`twin-base`) | The change (`candidate-base`) |
+|---|---|---|---|
+| 5,003 lines in a module of carry's tests: 250 functions that nothing calls and 250 tests that the request does not name | 3.960, 3.967, 4.185 | 0.007 | 0.225 more |
+| The base's own tree | 3.958, 3.968, 3.953 | 0.010 | 0.005 less |
+
+Both conditions hold. The added lines show as 33 times the noise, 5.7 in a hundred of the base, all of it in
+`request-compiling` (0.212) and `request-linking` (0.008). The base measured against itself stays within the noise. One
+run took 795 and 810 seconds of its job.
+
+### What the measurement's whole rebuild is
+
+`whole-total` of the base was 10.64 and 10.65, not the 16.9 written above. `ci/whole_rebuild.py --lowest` changes the
+member that the most members use, and counts a member whose tests alone use it. Worked out from the manifests by that
+rule, the member is `third-party`: the tests of all 18 other crates use it and no library does, where 15 crates use
+`decide`. So the whole rebuild that `rust-build` measures compiles and links every test program again and compiles no
+library (`whole-library` 0.008, `whole-test` 7.41, `whole-links` 3.06). The 16.9 above is the whole rebuild after a
+change of `decide`, which compiles the libraries too. Criterion 2 is judged on `whole-total` as it is written. What the
+split costs the libraries, which `whole-total` cannot show, is worked out apart from the other rows.
+
+### What is split
+
+Read at acca0be1, which holds main at ba8124b5. Twelve of carry's 31 modules use no other module of carry in their
+code, not ten: the ten named above, and `failure` and `returns`, which name modules above them only in their
+documentation. Seven of the twelve use none at all, not five.
+
+`commit_lines` is not moved. Every one of its tests needs the test repository of `git`, and some need `git::start` and
+the host's `neutral`; they cannot go down, and a module is not parted from its tests for 179 lines.
+
+The trial moves the other eleven into a crate `round` beneath carry, which carry uses and names again as its own
+modules, so that no path in carry or in the binary changes: `account`, `cli`, `cost`, `failure`, `guard`, `keychain`,
+`permissions`, `programs`, `returns`, `session` and `settings`. They are 3,938 lines of code and 6,126 lines of tests,
+10,064 of the 71,983 lines of carry's sources, 14 in a hundred. `round` uses `decide`, `driver`, `engine`, `flow`,
+`program`, `service`, `store` and `work`.
+
+What the move needed:
+
+- Nine items restricted to the crate became public: `cli::HOME`, `cli::GITHUB_LOGIN`, `cli::usage`, and the six
+  functions of `programs`. The modules `cost` and `programs`, private in carry, are public modules of `round`.
+- No test stayed behind: all 195 tests of the eleven modules moved with them. The tests of `cli` and `permissions` read
+  the words beside the repository's flows through a helper of `acts`; `round` has the same helper of its own.
+- Three tests of carry used test helpers of moved modules. Two read the words of the flow crate's test project through
+  `returns::tests::words`; carry has that reader of its own now. One used the stand-in program
+  `settings::tests::Uncached`; it uses Codex's program instead, which reports no cost either.
+- The fixtures and the sample settings stay where they are, and the tests of `round` read them in carry's directory.
+
+`ci/fast_rust_tests.py --list` gives the same 4,283 names at acca0be1 and on the trial; 195 of them are under `round`
+where they were under `carry`.
+
+### Expected of the trial, written before it was measured
+
+Worked out from the calibration, where 1,000 lines cost a request 0.045, and from the base, where carry's 72,000 lines
+cost 3.33 of compiling, 0.046 for each 1,000:
+
+| | Expected |
+|---|---|
+| (i) `request-total` | 0.40 to 0.47 less, 10 to 12 in a hundred of 3.96 |
+| `whole-total` | 0.1 to 0.3 more of 10.64: one more test program is started and linked, and the lines compiled are the same |
+| (iii) `request-total` | within 0.1 of the base: `round`'s library is compiled besides, and carry's test program is 10,000 lines shorter |
+| (iv) `request-total` | under 1, where the base compiles all of carry's test program |
