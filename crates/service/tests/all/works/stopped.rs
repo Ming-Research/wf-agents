@@ -691,8 +691,8 @@ async fn a_loop_whose_recovery_of_the_forks_the_engine_ended_on_fails_on_the_sto
     // A round of the work runs, and a fork of it begins that the engine ends on.
     let run = loop {
         let kept = service.driver().work(work).expect("the work");
-        if let Some(ran) = kept.work.ran.first() {
-            break ran.run;
+        if let Some(round) = kept.work.records.rounds.first() {
+            break round.run;
         }
         let message = tokio::time::timeout(Duration::from_secs(3600), inbox.recv())
             .await
