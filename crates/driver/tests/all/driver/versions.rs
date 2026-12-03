@@ -594,7 +594,11 @@ fn a_work_cancelled_as_its_round_runs_keeps_what_its_time_went_to_once_the_round
     let (item, work) = h.add_let_on(new_item("a", &[], "staged"));
     let (run, ..) = h.round(work);
     h.changes(vec![(item, Asked::Cancel)]).expect("the item is cancelled");
-    assert!(matches!(h.decision(work), Decision::Busy { .. }), "{:?}", h.decision(work));
+    assert!(
+        matches!(h.decision(work), Decision::Busy { .. }),
+        "{:?}",
+        h.decision(work)
+    );
     let kept = |h: &H| h.d().work(work).expect("the work is there").work.kept_time.clone();
     assert!(kept(&h).is_empty(), "nothing is kept while the round is still stopping");
     let back = h.now();

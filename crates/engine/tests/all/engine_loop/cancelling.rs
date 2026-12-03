@@ -59,7 +59,10 @@ fn a_cancel_stops_every_open_run_in_the_order_the_runs_started_and_withdraws_the
     };
     assert_eq!((*c, *run, *stopped), (call, judge, again));
     // The round has come back: the work has ended, and the call is withdrawn as it does.
-    assert_eq!(w.returns(again, hands_in(&[("text", None)])), vec![Effect::Withdraw { call }]);
+    assert_eq!(
+        w.returns(again, hands_in(&[("text", None)])),
+        vec![Effect::Withdraw { call }]
+    );
 }
 
 #[test]
@@ -67,7 +70,10 @@ fn a_stop_and_a_withdrawal_are_pending_until_the_round_has_ended_and_the_call_ha
     let (mut w, _, call, again) = two_open();
     w.on(Event::Cancelled { why: None });
     // The work has ended as its round came back, and withdraws the call it waited for the result of.
-    assert_eq!(w.returns(again, hands_in(&[("text", None)])), vec![Effect::Withdraw { call }]);
+    assert_eq!(
+        w.returns(again, hands_in(&[("text", None)])),
+        vec![Effect::Withdraw { call }]
+    );
     assert_eq!(pending(&w.flow, &w.work), vec![Effect::Withdraw { call }]);
     // Nothing of it is under way then, and what it holds is let go.
     let release = vec![Effect::Release {

@@ -14,7 +14,11 @@ async fn cancelling_in_a_round_stops_it() {
     trial.act(work, Act::Resume).unwrap();
     trial.act(work, Act::Cancel { why: None }).unwrap();
     // The work has not ended while its round is being stopped.
-    assert!(matches!(trial.decision(work), Decision::Busy { .. }), "{:?}", trial.decision(work));
+    assert!(
+        matches!(trial.decision(work), Decision::Busy { .. }),
+        "{:?}",
+        trial.decision(work)
+    );
     // The round's end comes from its stop, and once.
     trial.step().await.unwrap();
     assert_eq!(trial.decision(work), Decision::Ended(End::Cancelled));

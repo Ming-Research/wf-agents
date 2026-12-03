@@ -193,7 +193,10 @@ fn a_store_holding_works_gives_exactly_what_was_to_be_done_and_is_not_known_as_d
     // Once the round of the cancelled work has stopped it has ended, and what it held is let go.
     assert!(matches!(h.decision(c), Decision::Busy { .. }), "{:?}", h.decision(c));
     let todos = h.stops(c);
-    assert!(todos.iter().any(|t| matches!(t.effect, Effect::Release { .. })), "{todos:?}");
+    assert!(
+        todos.iter().any(|t| matches!(t.effect, Effect::Release { .. })),
+        "{todos:?}"
+    );
     h.released(todos);
     assert_eq!(h.decision(c), Decision::Ended(End::Cancelled));
     assert_eq!(h.d().paused_together().by_engine, 3);

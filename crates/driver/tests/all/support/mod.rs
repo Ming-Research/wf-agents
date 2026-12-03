@@ -1276,7 +1276,10 @@ impl H {
                     .find(|f| f.name == head.flow)
                     .expect("the work's flow");
                 let decision = decide::decide(&flow.flow, &work.records);
-                !matches!(decision, Decision::Ended(_) | Decision::Fault(_)) && !decide::paused(&work.records)
+                // A work whose round is being stopped has nothing to hold back, and is not paused as the driver opens.
+                !matches!(decision, Decision::Ended(_) | Decision::Fault(_))
+                    && decide::stopping(&work.records).is_none()
+                    && !decide::paused(&work.records)
             })
             .map(|(number, _)| *number)
             .collect();
