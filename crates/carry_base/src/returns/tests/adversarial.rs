@@ -238,7 +238,7 @@ fn a_cell_with_a_block_named_as_a_field_of_the_form_keeps_what_it_wrote_in_outpu
         let block = format!("blocks/{field}.toml");
         let flow = compiled(FLOW, &write, &[(block.as_str(), "shown = true\n")]);
         let r = work();
-        let came = came(&r, &flow, cell(&flow), &words()).map(|reading| reading.came);
+        let came = came(&r, &flow, cell(&flow), &beside()).map(|reading| reading.came);
         assert_eq!(came, Ok(worked()), "a block named {field}");
     }
 }
