@@ -31,6 +31,28 @@ hundredth, the columns that keep the commit are not added, and if it is at or ab
 The total is over the standard by a factor of about 190, so the commit, its time and its work are kept with each run
 (`timed.base_commit`, `timed.base_time`, `timed.base_work`), worked out once, as the run is kept.
 
+## What judging the steps of the runs costs
+
+The engine judges the steps of a project's runs each time it keeps a fast run that has steps, in the loop that takes
+everything the engine is told. The runs are 3,805 each with 30 steps (a stand-in for the 3,874 kept, with the 3,382
+commits), judged in a test of the driver on the CI's runners, three readings of each way, on 2026-12-03 (measured; the test
+was taken out after it, and the commits of the work that hold it are in the history of the branch):
+
+| What is judged | Readings (ms) |
+|---|---|
+| All the runs, each step grouped by its commit of main, strings as keys, a sorted list for each line | 125, 132, 184 |
+| The same, with the keys borrowed and the lines drawn from a tree of counts | 110, 111, 119 |
+| The same, over the newest 200 commits of main of the project (`STEP_HISTORY`) | 7.2, 7.2, 7.8 |
+| The steps of the run kept only, over the newest 200 | 9.4, 9.4, 9.4 |
+
+The cost of the first two grows with every run kept, as the number of runs does; the third does not. A judgment over the
+latest 200 commits costs 0.02% of the median fast job of 50 s, and the stall of the loop it causes is under 10 ms, where
+the whole of the history would have stalled it for 0.11 s now and 1.1 s with ten times the runs.
+
+What is not measured: whether 200 commits of main are enough for a step that few runs take (a crate that is compiled
+once in ten runs has about 20 groups of values in them, which is what a line needs); that is judged on the records of the
+first weeks, as is the number of groups that say a step is slower.
+
 ## What is not known
 
 - Whether the groups of runs on one commit of main hold enough runs for their median to be steady, and whether two groups

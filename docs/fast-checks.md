@@ -420,7 +420,8 @@ the same crate or file. The runs are grouped by the commit of main they stood on
 step is slower from the earliest group from which every group, two at least, is past the line of the history of the
 groups before it (decision `a-line-comes-from-the-history-of-its-kind`), and it is said with the merge that made that
 commit, however long the step has been slower when the runs are looked at. A step with fewer than 19 groups before that
-commit is not judged. The engine says it once, in
+commit is not judged, and the groups are those of the newest 200 commits of main a project's runs stood on, so that what a
+judgment costs does not grow with the runs kept (`research/fast-step-bases-measured.md`). The engine says it once, in
 an observation for the architect; it holds no work for it, since what a request costs follows what the work changed
 (decision `the-seconds-of-each-step-of-a-fast-run-are-judged-by-the-history-of-the-same-step-and-unit`).
 

@@ -2032,30 +2032,4 @@ mod tests {
         let slower = steps_slower(readings.iter().map(|r| (Some("p"), r)), None);
         assert_eq!((slower[0].base.as_str(), slower[0].work), ("c025", None));
     }
-
-    // Measurement of what a judgment of the fast runs costs on a history of the size the records hold; to be removed.
-    #[test]
-    fn scale_measure() {
-        let units: Vec<String> = (0..30).map(|i| format!("crate{i}")).collect();
-        let mut readings = Vec::new();
-        for n in 0..3_382u64 {
-            for _ in 0..(if n % 8 == 0 { 2 } else { 1 }) {
-                let steps: Vec<(&str, &str, u64)> = (units.iter().enumerate())
-                    .map(|(i, u)| ("compiling", u.as_str(), 1_000 + (n * 7 + i as u64) % 50))
-                    .collect();
-                readings.push(stepped((&format!("c{n:05}"), n, Some(n)), &steps));
-            }
-        }
-        let last = readings.last().expect("a reading");
-        let mut took = Vec::new();
-        for _ in 0..3 {
-            let started = std::time::Instant::now();
-            let all = steps_slower(readings.iter().map(|r| (Some("p"), r)), None);
-            let every = started.elapsed();
-            let started = std::time::Instant::now();
-            let one = steps_slower(readings.iter().map(|r| (Some("p"), r)), Some((Some("p"), last)));
-            took.push((every, all.len(), started.elapsed(), one.len()));
-        }
-        panic!("readings {}: {took:?}", readings.len());
-    }
 }
