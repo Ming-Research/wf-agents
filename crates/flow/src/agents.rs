@@ -1748,7 +1748,8 @@ pub struct SentBackFaults {
     /// `agents/tree.toml` words it, where the round's line may change the work, its return asks for no call, and the
     /// work's change against main changes the tree.
     pub tree_form: String,
-    /// `{block}` what an act of the engine's wrote, dealt with by a return that leaves nothing new that runs the act.
+    /// `{block}` what an act of the engine's wrote, dealt with by a return that leaves nothing new that runs the act,
+    /// and `{runs}` the blocks that run the act, each between backticks, joined by `between`.
     pub unanswered: String,
     /// `{name}` a dialogue the cell answers as the maker, named as dealt with and answered in nothing, and `{watched}`
     /// what the other side watches, each between backticks, joined by `between` (design document `data-and-context`,

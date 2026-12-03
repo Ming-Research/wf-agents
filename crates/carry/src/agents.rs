@@ -343,7 +343,9 @@ impl Of {
 
 /// What came of running a round's program.
 enum Carried {
-    Came(Came, Spent),
+    /// It came back with this, boxed: a return holds what the branch held new and what it read of it, which a failure
+    /// does not.
+    Came(Box<Came>, Spent),
     /// It failed, for this reason, of this kind of cause, with what its stream said of the service's errors, having
     /// taken this, as the result it printed says, or nothing where it printed none.
     Failed(String, Failure, program::Fields, Spent),
@@ -431,8 +433,8 @@ impl Rounds for Agents {
                         return;
                     };
                     match inner.to_wait(&round, &spent) {
-                        Some(why) => reply.ended_and_paused(came, spent, why),
-                        None => reply.ended(came, spent),
+                        Some(why) => reply.ended_and_paused(*came, spent, why),
+                        None => reply.ended(*came, spent),
                     }
                 }
                 Ok(Carried::Stopped(spent)) => {
@@ -1166,14 +1168,7 @@ impl Inner {
                 // nothing handed in would lose what the round committed.
                 let committed = match committed {
                     Ok(committed) => committed,
-                    Err(why) => {
-                        return Ok(Carried::Failed(
-                            format!("the work's branch could not be read: {why}"),
-                            Failure::Other,
-                            program::Fields::default(),
-                            read.spent,
-                        ));
-                    }
+                    Err(why) => return Ok(branch_unread(&why, read.spent)),
                 };
                 // The work's head as the round ended.
                 let ended = looking.head().map(str::to_string);
@@ -1188,6 +1183,22 @@ impl Inner {
                 } else {
                     Default::default()
                 };
+                // While another cell that may change the work waits for results, nothing of the branch is taken, but a
+                // return that deals with what an act of the engine's after the cell wrote, itself or in the returns it
+                // completes, is told whether the branch holds what the act reads (decision
+                // a-version-read-at-a-rounds-end-is-that-rounds).
+                if let Err(why) = see_what_a_held_read_leaves(
+                    &place,
+                    &looking,
+                    round.cell.reads_only,
+                    &mut came,
+                    &carried.dealt_with,
+                    |named| engine::answered_by(flow, work, round.run, named),
+                )
+                .await
+                {
+                    return Ok(branch_unread(&why, read.spent));
+                }
                 let mut said_why = reading.protected.clone();
                 if let Some(said) = said_why.as_mut() {
                     for (path, why) in &carried.protected {
@@ -1212,7 +1223,7 @@ impl Inner {
                         read.spent,
                     ));
                 }
-                Ok(Carried::Came(came, read.spent))
+                Ok(Carried::Came(Box::new(came), read.spent))
             }
             Err(why) => Ok(Carried::Failed(
                 why,
@@ -2683,6 +2694,53 @@ pub(crate) async fn read_at_the_end(
     } else {
         looking.handed_in(place).await
     }
+}
+
+/// A round that ended where its branch could not be read: it fails, since what the branch holds is not nothing, and a
+/// return taken with nothing handed in would lose what the round committed.
+fn branch_unread(why: &str, spent: Spent) -> Carried {
+    Carried::Failed(
+        format!("the work's branch could not be read: {why}"),
+        Failure::Other,
+        program::Fields::default(),
+        spent,
+    )
+}
+
+/// What a round's end sees of the work's branch where it may not read it ([`branch::Looking::awaiting`]: another cell
+/// that may change the work waits for the results of calls, and what the branch holds is that cell's to hand in): set
+/// in `came.seen`, the blocks of the branch's data that the branch holds new and that an act of the engine's after the
+/// cell reads, for a return that deals with what such an act wrote, since it is held to leaving one of them new. Nothing
+/// of the branch is taken. What the return deals with is what the returns before it that it completes dealt with
+/// (`carried`) and what it deals with itself, as the deciding code takes them together, so a return that commits after
+/// one sent back, and names nothing again, is looked at for what the run dealt with. `answered_by` names the blocks the
+/// act reads for those names. Done only for a round of a line that may change the work, whose return asks for no call
+/// and deals with a block an act answers: every other round starts nothing more. The look is git's alone to make, so it
+/// must start git, as the read of the head does: 3 starts for a plain commit on the head.
+pub(crate) async fn see_what_a_held_read_leaves(
+    place: &git::Place,
+    looking: &branch::Looking,
+    reads_only: bool,
+    came: &mut Came,
+    carried: &[BlockId],
+    answered_by: impl FnOnce(&[BlockId]) -> Vec<BlockId>,
+) -> Result<(), String> {
+    if !looking.awaiting() || reads_only || !came.asks.is_empty() {
+        return Ok(());
+    }
+    let mut named = carried.to_vec();
+    // default: a return that does not say what it dealt with is an act of the engine's, never the return of an
+    // agent's round, which `returns::came` always gives the names it deals with; so here it names nothing of its own,
+    // and the names the run dealt with before it stand.
+    for own in came.dealt_with.as_deref().unwrap_or_default() {
+        if !named.contains(own) {
+            named.push(own.clone());
+        }
+    }
+    // Where no act answers what the run deals with, no block is named, and nothing is looked at.
+    let reads = answered_by(&named);
+    came.seen = looking.seen(place, &reads).await?;
+    Ok(())
 }
 
 /// What a round's end finds of the work in git once its return is read, added to what the round came back with
