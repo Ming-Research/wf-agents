@@ -235,7 +235,15 @@ fn read_only(path: &Path) -> Result<Connection, Fault> {
         .to_str()
         .ok_or_else(|| Fault::Database(format!("{}: the path is not text", path.display())))?;
     // The characters a URI sets apart its parts by are written as the URI says.
-    let escaped = named.replace('%', "%25").replace('?', "%3f").replace('#', "%23");
+    let mut escaped = String::with_capacity(named.len());
+    for c in named.chars() {
+        match c {
+            '%' => escaped.push_str("%25"),
+            '?' => escaped.push_str("%3f"),
+            '#' => escaped.push_str("%23"),
+            c => escaped.push(c),
+        }
+    }
     let uri = format!("file:{escaped}?immutable=1");
     Ok(Connection::open_with_flags(
         uri,

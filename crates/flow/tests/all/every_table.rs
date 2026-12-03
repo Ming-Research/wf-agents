@@ -216,6 +216,16 @@ fn missed_beside_the_flows() -> Missed {
     missed
 }
 
+/// A table of the declaration, with the name of a measurement written as `<name>`: every measurement has the same
+/// tables, so a measurement the declaration gains is not another table to list.
+fn declared(place: &Place) -> Place {
+    let mut place = place.clone();
+    if place.len() > 2 && place[0] == "ci" && place[1] == "measure" {
+        place[2] = "<name>".to_string();
+    }
+    place
+}
+
 /// What the read of the repository's declaration says with the key planted in each of its tables.
 fn missed_in_the_declaration() -> Missed {
     let beside = agents::read(&root()).expect("the files beside the flows are read");
@@ -230,7 +240,7 @@ fn missed_in_the_declaration() -> Missed {
         if named(&said) != 1 {
             missed.insert(format!(
                 "{} ({} lines name it)",
-                label("wf-agents.toml", &place),
+                label("wf-agents.toml", &declared(&place)),
                 named(&said)
             ));
         }
@@ -381,7 +391,13 @@ const EXPECTED_BESIDE: &[&str] = &[
     "agents/waits.toml: stray_why (0 lines name it)",
 ];
 
+// Each is a table whose keys are names the declaration gives, so that a planted key is a name and not an unknown field:
+// the measurements (`ci.measure`) and the inputs and metrics of each, the project's files, its settings (`project`), its
+// environment variables, and the words said of a change to each protected path (`protected.say`).
 const EXPECTED_DECLARATION: &[&str] = &[
+    "wf-agents.toml: ci.measure (0 lines name it)",
+    "wf-agents.toml: ci.measure.<name>.inputs (0 lines name it)",
+    "wf-agents.toml: ci.measure.<name>.metrics (0 lines name it)",
     "wf-agents.toml: environment (0 lines name it)",
     "wf-agents.toml: files (0 lines name it)",
     "wf-agents.toml: project (0 lines name it)",

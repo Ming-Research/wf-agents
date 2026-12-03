@@ -464,6 +464,35 @@ fn the_accounts_a_process_has_kept_in_its_log_are_read_while_it_has_the_store_op
     drop(store);
 }
 
+// A database with no log beside it is opened as a URI, so that a path holding the characters a URI sets apart its parts
+// by must have each written as the URI says. Fails where the path is cut at `?` or `#`, or where `%41` is read as `A`:
+// the read then opens another file or none.
+#[test]
+fn the_accounts_of_a_file_whose_path_holds_the_characters_of_a_uri_are_read() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let inside = dir.path().join("a%41?b#c");
+    std::fs::create_dir(&inside).expect("a directory with those characters in its name");
+    let path = inside.join("store.db");
+    let record = AccountRecord {
+        name: "work".to_string(),
+        what: AccountAct::Added,
+        kind: Some(AccountKind::Token),
+        at: Time(START),
+        taker: AccountTaker::Owner,
+        left_resets: None,
+    };
+    let mut store = Store::open(&path).expect("the store opens");
+    store.keep_account(&record).expect("it is kept");
+    drop(store);
+    let mut log = path.clone().into_os_string();
+    log.push("-wal");
+    assert!(
+        !Path::new(&log).exists(),
+        "a store closed leaves no log, so the read is of a file open in no process"
+    );
+    assert_eq!(Store::read_accounts(&path), Ok(vec![record]));
+}
+
 /// The files of the directory that holds the database, with the size and the time each was changed.
 fn files_beside(path: &Path) -> Vec<(String, (u64, std::time::SystemTime))> {
     let dir = path.parent().expect("a directory holds the database");
