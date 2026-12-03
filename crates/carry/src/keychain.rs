@@ -165,9 +165,9 @@ fn waited(child: &mut Child, wait: Duration) -> Option<std::process::ExitStatus>
             return Some(status);
         }
         if Instant::now() >= until {
-            // default: the kill and the wait after the time is up are a best-effort clean-up of a process already
-            // given up on.
+            // default: the kill after the time is up is a best-effort clean-up of a process already given up on.
             let _ = child.kill();
+            // default: the wait after the kill only reaps the process given up on; a failure leaves nothing to do.
             let _ = child.wait();
             return None;
         }
