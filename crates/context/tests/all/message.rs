@@ -1112,9 +1112,9 @@ fn a_datum_given_last_and_latest_whose_session_holds_its_latest_and_not_the_vers
     let first = sim.version("code");
     carry(&mut sim, &[("plan", "Greet by name, and say why.", None)]);
     let changed = CODE.replace("print(what)", "print(what, \"!\")");
-    // The reviewer's line begins a new session, which the review's next round fills with the latest code; its return
-    // is sent back, and the round after it runs in that session, which holds the latest and not the version the
-    // review last worked from.
+    // The reviewer's line begins a new session, which the review's next round fills with the latest code and what
+    // changed since the version the review last worked from; its return is sent back, and the round after it runs in
+    // that session, which holds the latest and that change, and not the version the review last worked from.
     sim.anew_before_the_next_round("reviewer", Why::Owner);
     carry(&mut sim, &[("code", &changed, None)]);
     carry(&mut sim, &[("opinions", "Name it.", None)]);
@@ -1132,6 +1132,241 @@ fn a_datum_given_last_and_latest_whose_session_holds_its_latest_and_not_the_vers
         "{}",
         test_support::short(&entered.fills)
     );
+}
+
+/// Whether the fill is of this block, whole or as a change.
+fn of_block(fill: &Fill, name: &str) -> bool {
+    matches!(fill, Fill::Whole { block, .. } | Fill::Change { block, .. } if block.as_str() == name)
+}
+
+// A round in a session begun anew, of a cell that last worked from an earlier version of a datum given
+// `last_and_latest`, is given the latest whole, saying which version the cell last worked from, and then what changed
+// since that one. The run that the result of `version` it asked for begins, in the same session, is given neither
+// again, and is given the version it asked for. Fails where the round is given the latest alone, as a session begun
+// anew was before, where the change is given again, or where the result is given as it is kept.
+#[test]
+fn a_round_in_a_new_session_is_given_what_changed_since_the_version_its_cell_last_worked_from_once() {
+    let mut sim = reviewed();
+    let first = Seq(sim.version("code"));
+    carry(&mut sim, &[("plan", "Greet by name, and say why.", None)]);
+    let changed = CODE.replace("print(what)", "print(what, \"!\")");
+    sim.anew_before_the_next_round("reviewer", Why::Owner);
+    carry(&mut sim, &[("code", &changed, None)]);
+    let round = sim.round().expect("the review is entered again");
+    assert_eq!(round.cell.as_str(), "review");
+    let entered = sim.enter(&round, sim.begins(&round));
+    assert_eq!(entered.situation.data["code"], Stands::LacksLast, "{}", entered.text);
+    let code = Seq(sim.version("code"));
+    let diff = entered.run.data[&BlockId::from("code")].diff.clone().expect("a change");
+    assert_eq!(context::diff::apply(CODE, &diff).as_deref(), Some(changed.as_str()));
+    let given = format!(
+        "## `code`, version 2, written on the line `engineer`; last worked from 1\n\n{}\n\n\
+         ## `code`, what changed from version 1 to version 2, written on the line `engineer`\n\n{}",
+        fence(&changed),
+        fence(&diff)
+    );
+    assert!(
+        entered.text.contains(&given),
+        "{}",
+        test_support::cut(&entered.text, 3_000)
+    );
+    let of_code: Vec<&Fill> = entered.fills.iter().filter(|f| of_block(f, "code")).collect();
+    let change = Fill::Change {
+        block: BlockId::from("code"),
+        version: code,
+        since: first,
+    };
+    assert_eq!(of_code, [&whole("code", code.0), &change]);
+    shown_as_sent(&sim, &round, &entered);
+    // The round asks for the version it last worked from; the run the result begins runs in the same session, which
+    // holds the latest and the change. With no result given by a carrier, it is given the version's content, not what
+    // the result keeps in its place.
+    sim.tries(&round, 1, entered.fills);
+    let ask = Ask::Tool {
+        name: work::VERSION.to_string(),
+        input: r#"{"block": "code", "version": 1}"#.to_string(),
+    };
+    sim.returns(&round, Came::asks(vec![ask]), 0);
+    let gave = work::Gave::Version {
+        block: BlockId::from("code"),
+        at: first,
+    };
+    sim.done(sim.calls()[0], &gave.kept());
+    let next = sim.round().expect("the review is entered for the result of its call");
+    assert_eq!(next.cell.as_str(), "review");
+    assert!(!sim.begins(&next), "the review goes on in the session it began");
+    let again = sim.enter(&next, false);
+    assert_eq!(again.situation.data["code"], Stands::HoldsLatest, "{}", again.text);
+    assert!(
+        !again.fills.iter().any(|f| of_block(f, "code")),
+        "{}",
+        test_support::short(&again.fills)
+    );
+    assert!(
+        again.text.contains(CODE.trim_end()) && !again.text.contains(&gave.kept()),
+        "{}",
+        test_support::cut(&again.text, 3_000)
+    );
+}
+
+// A round whose session holds the latest version of a datum given `last_and_latest`, filled for another cell of its
+// line that never worked from it, and not the version its cell last worked from, is given what changed since that one,
+// and not the latest again: here the design tree, what changed in which the carrier says. The plan's first round
+// begins before the tree is written, so the plan worked from none of it. Fails where it is given nothing of the datum,
+// as it was before.
+#[test]
+fn a_round_whose_session_holds_the_latest_and_not_the_version_last_worked_from_is_given_what_changed_since() {
+    let mut sim = support::small();
+    sim.writes("request", "Greet the user.");
+    sim.writes("tree", "c1 t1");
+    carry(&mut sim, &[("plan", "Greet by name.", None)]);
+    carry(&mut sim, &[("code", CODE, None)]);
+    let first = Seq(sim.version("tree"));
+    sim.writes("tree", "c2 t2");
+    // The engineer's line begins a new session as the plan's round begins, which is filled with the latest tree.
+    sim.anew_before_the_next_round("engineer", Why::Owner);
+    carry(
+        &mut sim,
+        &[("opinions", "Name the error.", None), ("verdict", "no", Some("no"))],
+    );
+    carry(&mut sim, &[("plan", "Greet by name, and say why.", None)]);
+    let round = sim.round().expect("the build is entered again");
+    assert_eq!(round.cell.as_str(), "build");
+    let entered = sim.enter(&round, false);
+    let latest = Seq(sim.version("tree"));
+    assert_eq!(
+        entered.situation.data["tree"],
+        Stands::HoldsLatestLacksLast,
+        "{}",
+        entered.text
+    );
+    let change = format!(
+        "## `tree`, what changed from version 1 to version 2, written by the owner\n\n{}",
+        fence(&changed(first, latest))
+    );
+    assert!(
+        entered.text.contains(&change),
+        "{}",
+        test_support::cut(&entered.text, 3_000)
+    );
+    let of_tree: Vec<&Fill> = entered.fills.iter().filter(|f| of_block(f, "tree")).collect();
+    let fill = Fill::Change {
+        block: BlockId::from("tree"),
+        version: latest,
+        since: first,
+    };
+    assert_eq!(of_tree, [&fill]);
+    shown_as_sent(&sim, &round, &entered);
+}
+
+// A round in a session begun anew, which holds none of a datum the carrier compares itself, of a cell that last worked
+// from an earlier version of it, is given its latest whole, saying the session has read none of it, and then what the
+// carrier says changed since that version: here the design tree, as a review of the head would be given the commits
+// since the one it last reviewed. The build, entered next in the same session, which last worked from the same version,
+// is given neither again. Fails where the round is given the latest alone, or the build is given the change again.
+#[test]
+fn a_round_in_a_new_session_holding_none_of_a_compared_datum_is_given_its_latest_and_what_changed_since_last_worked() {
+    let mut sim = support::small();
+    sim.writes("tree", "c1 t1");
+    sim.writes("request", "Greet the user.");
+    carry(&mut sim, &[("plan", "Greet by name.", None)]);
+    carry(&mut sim, &[("code", CODE, None)]);
+    let first = Seq(sim.version("tree"));
+    sim.writes("tree", "c2 t2");
+    // The engineer's line begins a new session as the plan's round begins: the session holds none of the tree.
+    sim.anew_before_the_next_round("engineer", Why::Owner);
+    carry(
+        &mut sim,
+        &[("opinions", "Name the error.", None), ("verdict", "no", Some("no"))],
+    );
+    let round = sim.round().expect("the plan is entered again");
+    assert_eq!(round.cell.as_str(), "plan");
+    let entered = sim.enter(&round, sim.begins(&round));
+    let latest = Seq(sim.version("tree"));
+    assert_eq!(
+        entered.situation.data["tree"],
+        Stands::UnreadLacksLast,
+        "{}",
+        entered.text
+    );
+    let given = format!(
+        "## `tree`, version 2, written by the owner: this session has read none of it\n\n{}\n\n\
+         ## `tree`, what changed from version 1 to version 2, written by the owner\n\n{}",
+        fence("c2 t2"),
+        fence(&changed(first, latest))
+    );
+    assert!(
+        entered.text.contains(&given),
+        "{}",
+        test_support::cut(&entered.text, 3_000)
+    );
+    let of_tree: Vec<&Fill> = entered.fills.iter().filter(|f| of_block(f, "tree")).collect();
+    let change = Fill::Change {
+        block: BlockId::from("tree"),
+        version: latest,
+        since: first,
+    };
+    assert_eq!(of_tree, [&whole("tree", latest.0), &change]);
+    shown_as_sent(&sim, &round, &entered);
+    sim.tries(&round, 1, entered.fills.clone());
+    sim.hands_in(&round, &[("plan", "Greet by name, and say why.", None)]);
+    let round = sim.round().expect("the build is entered again");
+    assert_eq!(round.cell.as_str(), "build");
+    assert!(!sim.begins(&round), "the build goes on in the session the plan began");
+    let build = sim.enter(&round, false);
+    assert_eq!(build.situation.data["tree"], Stands::HoldsLatest, "{}", build.text);
+    assert!(
+        !build.fills.iter().any(|f| of_block(f, "tree")),
+        "{}",
+        test_support::short(&build.fills)
+    );
+}
+
+// Where what changed since the version the cell last worked from would be longer than the latest, a session that lacks
+// both is given the latest whole, its heading saying which version the cell last worked from by that block's own
+// number, though the cell is run by a group whose numbers are others. Fails where the heading does not say it, or says
+// the group's number.
+#[test]
+fn a_latest_given_whole_in_place_of_a_longer_change_says_the_number_of_the_version_last_worked_from() {
+    let mut sim = support::sim_of(support::grouped(), support::words());
+    sim.writes("request", "Greet the user.");
+    carry(&mut sim, &[("plan", "Greet by name.", None)]);
+    carry(&mut sim, &[("code", CODE, None)]);
+    carry(
+        &mut sim,
+        &[("opinions", "Name the error.", None), ("verdict", "no", Some("no"))],
+    );
+    carry(&mut sim, &[("plan", "Greet by name, and say why.", None)]);
+    let short = "fn main() {}\n";
+    sim.anew_before_the_next_round("reviewer", Why::Owner);
+    carry(&mut sim, &[("code", short, None)]);
+    let round = sim.round().expect("the review is entered again");
+    assert_eq!(round.cell.as_str(), "review");
+    let entered = sim.enter(&round, sim.begins(&round));
+    assert_eq!(entered.situation.data["code"], Stands::Lacks, "{}", entered.text);
+    // The group's version the review last worked from is its second, the code's first.
+    assert!(
+        entered.text.contains("- `change`, new since version 2,"),
+        "{}",
+        test_support::cut(&entered.text, 3_000)
+    );
+    let given = format!(
+        "## `code`, version 2, written on the line `engineer`; last worked from 1\n\n{}",
+        fence(short)
+    );
+    assert!(
+        entered.text.contains(&given),
+        "{}",
+        test_support::cut(&entered.text, 3_000)
+    );
+    assert!(
+        !entered.text.contains("## `code`, what changed"),
+        "{}",
+        test_support::cut(&entered.text, 3_000)
+    );
+    let of_code: Vec<&Fill> = entered.fills.iter().filter(|f| of_block(f, "code")).collect();
+    assert_eq!(of_code, [&whole("code", sim.version("code"))]);
+    shown_as_sent(&sim, &round, &entered);
 }
 
 #[test]
@@ -1520,9 +1755,6 @@ fn a_judge_s_point_the_owner_ruled_on_is_held_as_no_change_to_its_maker() {
 /// The bytes a version is given in, in the words of the tests: `content_bytes` of their `given.toml`.
 const BOUND: usize = 4000;
 
-/// The bytes `query` is said to read, in the words of the tests: `readable_bytes` of their `given.toml`.
-const READABLE: usize = 8000;
-
 /// Lines of ten bytes each, each different.
 fn lines_of(n: usize) -> String {
     (0..n).map(|i| format!("line {i:04}\n")).collect()
@@ -1558,13 +1790,12 @@ fn left_out(body: &str) -> usize {
 }
 
 // A version longer than the bytes the words allow is given as its beginning and its end, with the bytes left out said
-// where they were, and after the fence, as the message's own words, how many and where the whole is: a place the tool
-// `query` reads where the version is no longer than it reads, and else the words say it cannot. The session is filled
-// with the version as before: the records hold it whole.
+// where they were, and after the fence, as the message's own words, how many and that the tool `version` gives it
+// whole, however long. The session is filled with the version as before: the records hold it whole.
 #[test]
 fn a_version_longer_than_the_bound_is_given_as_its_beginning_and_its_end_and_a_line_says_what_was_left_out() {
     // The second is of the size of the check that no round could take: three and a half million bytes.
-    for (lines, readable) in [(700, true), (350_000, false)] {
+    for lines in [700, 350_000] {
         let long = lines_of(lines);
         let mut sim = support::small();
         sim.writes("request", &long);
@@ -1590,14 +1821,7 @@ fn a_version_longer_than_the_bound_is_given_as_its_beginning_and_its_end_and_a_l
             lines,
             "what is kept and left out is the version, line by line"
         );
-        let want = match readable {
-            true => format!(
-                "({left} of {size} bytes of `request`, version 1, are left out; the whole is version {place} of the block in the records.)"
-            ),
-            false => format!(
-                "({left} of {size} bytes of `request`, version 1, are left out; the whole is too long to read.)"
-            ),
-        };
+        let want = format!("({left} of {size} bytes of `request`, version 1, are left out; `version` gives it whole.)");
         assert_eq!(after, want);
         assert!(
             entered.fills.contains(&whole("request", place)),
@@ -1611,8 +1835,7 @@ fn a_version_longer_than_the_bound_is_given_as_its_beginning_and_its_end_and_a_l
 // the version is set apart in, and the same words inside it stay what the agent wrote.
 #[test]
 fn a_line_in_a_version_that_reads_as_the_line_of_what_was_left_out_stays_inside_its_fence() {
-    let fake =
-        "(5 of 6 bytes of `request`, version 1, are left out; the whole is version 1 of the block in the records.)";
+    let fake = "(5 of 6 bytes of `request`, version 1, are left out; `version` gives it whole.)";
     let long = format!("{fake}\n{}", lines_of(700));
     let mut sim = support::small();
     sim.writes("request", &long);
@@ -1649,7 +1872,6 @@ fn each_version_of_a_datum_given_as_all_is_given_within_the_bound_with_its_own_l
     sim.writes("notes", &lines_of(800));
     sim.writes("request", "Greet the user.");
     let entered = sim.enter(&sim.round().expect("the plan is entered"), false);
-    let places = sim.versions("notes");
     for (number, lines) in [(1, 700), (2, 800)] {
         let heading = format!("## `notes`, version {number}, written by the owner");
         let (body, after) = under(&entered.text, &heading);
@@ -1658,12 +1880,9 @@ fn each_version_of_a_datum_given_as_all_is_given_within_the_bound_with_its_own_l
             "{body}"
         );
         let (left, size) = (left_out(body), lines * 10 - 1);
-        let place = places[number - 1].0;
         assert_eq!(
             after,
-            format!(
-                "({left} of {size} bytes of `notes`, version {number}, are left out; the whole is version {place} of the block in the records.)"
-            )
+            format!("({left} of {size} bytes of `notes`, version {number}, are left out; `version` gives it whole.)")
         );
     }
 }
@@ -1808,13 +2027,13 @@ fn what_is_given_in_place_of_a_versions_content_is_given_within_the_bound_and_it
 
 // A version of a block that holds test results, which the carrier gives with what each test said cut, is told as the
 // version the records hold whole, not as the text given: wherever the bytes given are fewer than the bytes the records
-// hold, a line after the fence says how many are left out and where the whole is, in the words for a place `query`
-// reads or for one it cannot, by the bytes the records hold; and where what is given is cut at the bound too, the bytes
-// left out are those of both. A version no cut touches has no line, as before.
+// hold, a line after the fence says how many are left out and that the tool `version` gives it whole, by the bytes
+// the records hold; and where what is given is cut at the bound too, the bytes left out are those of both. A version
+// no cut touches has no line, as before.
 #[test]
 fn a_version_given_with_what_each_test_said_cut_says_how_much_the_records_hold_and_where() {
-    // (the lines the records hold, the lines given): the given text is in the bytes allowed; the records' is readable;
-    // it is not; and the given text is longer than the bound too.
+    // (the lines the records hold, the lines given): the given text is in the bytes allowed, of a smaller and a larger
+    // version the records hold; and the given text is longer than the bound too.
     for (held, given) in [(600, 50), (900, 50), (1000, 700)] {
         let mut sim = support::small();
         let stored = lines_of(held);
@@ -1853,21 +2072,14 @@ fn a_version_given_with_what_each_test_said_cut_says_how_much_the_records_hold_a
         let shown = shorter.len() - if cut_at_bound { left_out(body) } else { 0 };
         assert_eq!(cut_at_bound, given == 700, "the third is cut at the bound too");
         let left = size - shown;
-        let want = match size <= READABLE {
-            true => format!(
-                "({left} of {size} bytes of `request`, version 1, are left out; the whole is version {place} of the block in the records.)"
-            ),
-            false => format!(
-                "({left} of {size} bytes of `request`, version 1, are left out; the whole is too long to read.)"
-            ),
-        };
+        let want = format!("({left} of {size} bytes of `request`, version 1, are left out; `version` gives it whole.)");
         assert_eq!(after, want, "the records hold {held} lines, {given} are given");
     }
 }
 
 // A version of one very long line, which has no whole line to leave out, is given as the beginning and the end of that
 // line cut at characters, in the bytes allowed, with no line of it counted as left out, and the line after the fence says
-// the whole is too long to read.
+// the tool `version` gives it whole.
 #[test]
 fn a_version_of_one_line_of_three_and_a_half_million_bytes_is_given_as_two_ends_of_it_at_characters() {
     let long = "é".repeat(1_750_000);
@@ -1885,41 +2097,29 @@ fn a_version_of_one_line_of_three_and_a_half_million_bytes_is_given_as_two_ends_
     assert_eq!(
         after,
         format!(
-            "({left} of {} bytes of `request`, version 1, are left out; the whole is too long to read.)",
+            "({left} of {} bytes of `request`, version 1, are left out; `version` gives it whole.)",
             long.len()
         )
     );
 }
 
-// The two edges of the words: a version of exactly the bytes allowed is given whole, one byte more is cut; one of
-// exactly the bytes `query` reads is said to be readable at its place in the records, one byte more is said to be too
-// long to read.
+// The edge of the words: a version of exactly the bytes allowed is given whole, one byte more is cut, and the line after
+// the fence says the tool `version` gives it whole.
 #[test]
-fn a_version_at_the_bytes_allowed_is_whole_and_one_byte_more_is_cut_and_the_same_at_the_bytes_query_reads() {
+fn a_version_at_the_bytes_allowed_is_whole_and_one_byte_more_is_cut_and_said_to_be_given_whole_by_version() {
     let at = |bytes: usize| {
         let mut sim = support::small();
         sim.writes("request", &"x".repeat(bytes));
         let entered = sim.enter(&sim.round().expect("the plan is entered"), false);
-        let place = sim.version("request");
         let (body, after) = under(&entered.text, "## `request`, version 1, written by the owner");
-        (body.to_string(), after.to_string(), place)
+        (body.to_string(), after.to_string())
     };
-    let (body, after, _) = at(BOUND);
+    let (body, after) = at(BOUND);
     assert_eq!(body.len(), BOUND);
     assert!(!after.starts_with('('), "{after}");
-    let (body, after, place) = at(BOUND + 1);
+    let (body, after) = at(BOUND + 1);
     assert!(body.len() <= BOUND && left_out(&body) > 0, "{body}");
-    assert!(
-        after.ends_with(&format!("the whole is version {place} of the block in the records.)")),
-        "{after}"
-    );
-    let (_, after, place) = at(READABLE);
-    assert!(
-        after.ends_with(&format!("the whole is version {place} of the block in the records.)")),
-        "{after}"
-    );
-    let (_, after, _) = at(READABLE + 1);
-    assert!(after.ends_with("the whole is too long to read.)"), "{after}");
+    assert!(after.ends_with("are left out; `version` gives it whole.)"), "{after}");
 }
 
 // The line after the fence says how many of the bytes the records hold are not in the message. What the carrier gave of
@@ -1984,9 +2184,7 @@ fn the_line_after_the_fence_counts_the_bytes_of_the_records_that_are_not_in_the_
     assert_eq!(size, 4999);
     assert_eq!(
         after,
-        format!(
-            "({left} of {size} bytes of `request`, version 1, are left out; the whole is version {place} of the block in the records.)"
-        )
+        format!("({left} of {size} bytes of `request`, version 1, are left out; `version` gives it whole.)")
     );
 }
 
@@ -2055,7 +2253,7 @@ fn the_bytes_left_out_are_counted_where_the_bound_keeps_the_marker_of_one_cut_an
     assert_eq!(
         after,
         format!(
-            "({} of {size} bytes of `request`, version 1, are left out; the whole is too long to read.)",
+            "({} of {size} bytes of `request`, version 1, are left out; `version` gives it whole.)",
             size - shown
         )
     );

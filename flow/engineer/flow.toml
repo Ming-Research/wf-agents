@@ -19,7 +19,7 @@ engine_asks_in = "I1"
 
 # The engine's tools every agent cell of the flow may ask for, each defined once in `../agents/tools/`. The form of a
 # return holds them, the same for every line of the flow (`../agents/return/return.toml`).
-tools = ["query", "run_tests"]
+tools = ["query", "run_tests", "version"]
 
 # The table of earlier ids: each time cells are numbered anew, a renumbering added at the end, oldest first, naming each
 # cell whose id changed by the id it had, with the id it takes, and each cell taken out by the id it had, a stage's last

@@ -27,10 +27,17 @@ pub enum Stands {
     Unwritten,
     /// The session lacks its latest version and the version the cell last worked from.
     Lacks,
+    /// The session lacks its latest version, the version the cell last worked from, an earlier one, and what changed
+    /// from that one to the latest, which is no longer than the latest: the latest is sent whole, saying which version
+    /// the cell last worked from, and then what changed since it.
+    LacksLast,
     /// The session holds the version the cell last worked from, and lacks a later one.
     HoldsLast,
     /// The session holds its latest version, and it is new to the cell since the version the cell last worked from.
     HoldsLatest,
+    /// The session holds its latest version, new to the cell, and lacks both the version the cell last worked from and
+    /// what changed from it to the latest, which is no longer than the latest: what changed is sent.
+    HoldsLatestLacksLast,
     /// The session holds its latest version, and the cell never worked from it: all of it is new to the cell.
     HoldsNew,
     /// The session holds its latest version, and nothing of it is new to the cell since it last worked from it: nothing
@@ -39,6 +46,10 @@ pub enum Stands {
     /// The session holds no version of a datum whose versions the carrier compares itself, as the design tree, given
     /// `last_and_latest`: its latest is sent whole, saying so (design document `data-and-context`, 23).
     Unread,
+    /// The session holds no version of a datum the carrier compares itself, given `last_and_latest`, nor what changed
+    /// to its latest from the version the cell last worked from, an earlier one: its latest is sent whole, saying so,
+    /// and then what changed since that version, as the carrier says it.
+    UnreadLacksLast,
 }
 
 impl Stands {
@@ -47,11 +58,14 @@ impl Stands {
         match self {
             Stands::Unwritten => "unwritten",
             Stands::Lacks => "lacks",
+            Stands::LacksLast => "lacks_last",
             Stands::HoldsLast => "holds_last",
             Stands::HoldsLatest => "holds_latest",
+            Stands::HoldsLatestLacksLast => "holds_latest_lacks_last",
             Stands::HoldsNew => "holds_new",
             Stands::Holds => "holds",
             Stands::Unread => "unread",
+            Stands::UnreadLacksLast => "unread_lacks_last",
         }
     }
 }
@@ -140,6 +154,9 @@ pub struct Datum {
     pub latest: Version,
     /// The number of the version the cell last worked from; none where it worked from none.
     pub last: Option<u64>,
+    /// The session lacks the version the cell last worked from, an earlier one than the latest: a heading of the latest
+    /// given whole says which it was.
+    pub lacks_last: bool,
     /// What changed from the version last worked from to the latest, where it is sent so.
     pub diff: Option<String>,
     /// Of a datum given `all`, each version sent, the first first.
@@ -560,6 +577,42 @@ pub fn kept(flow: &Compiled, words: &Agents, cell: &CellSpec, values: Values<'_>
         .filter(|p| p.kind.is_some() && p.part != Part::Context)
         .filter_map(|p| Some((p.part.name().to_string(), text::as_written(&build.text(p)?))))
         .collect()
+}
+
+/// A version of a datum whole, as the tool `version` gives it: in the words of a datum given `latest`, its content set
+/// apart in its fence as a message sets it, and not cut, the tool's result being cut where it is given.
+pub fn whole_version(flow: &Compiled, words: &Agents, block: &BlockId, version: &Version) -> String {
+    let given = &words.given;
+    let choice = match flow.blocks.get(block) {
+        Some(declared) if declared.values.is_some() => given.choice.as_str(),
+        _ => "",
+    };
+    let pieces = fill(
+        &given.latest.text.replace("{choice}", choice),
+        &[("block", block.as_str())],
+    );
+    let content = match version.content.trim_end_matches('\n') {
+        "" => String::new(),
+        content => text::fenced(content),
+    };
+    let (number, by) = (version.number.to_string(), by_words(given, &version.by));
+    let places = [
+        ("by", by.as_str()),
+        ("number", number.as_str()),
+        // default: a version with no value fills the place empty, which is what it is for such a version.
+        ("value", version.value.as_deref().unwrap_or_default()),
+        ("content", content.as_str()),
+    ];
+    text::as_written(&filled(pieces, &places))
+}
+
+/// Who wrote a version, in the words a heading of it says it in: nothing where nobody is told.
+fn by_words(given: &flow::agents::Given, by: &By) -> String {
+    match by {
+        By::Line(line) => given.by_line.replace("{line}", line),
+        By::Owner => given.by_owner.clone(),
+        By::Nobody => String::new(),
+    }
 }
 
 /// The message as one text: its parts in order, each without the line breaks it ends with, a blank line between two of
@@ -1138,15 +1191,31 @@ impl Build<'_> {
     fn datum_as(&self, block: &BlockId, kind: InputKind, stands: Stands) -> Option<(Form, Vec<Piece>)> {
         let forms = self.datum(block, kind);
         let whole = !forms.whole.is_empty();
+        // The latest whole in these words, and after it what changed since the version last worked from, one datum's
+        // part.
+        let then_change = |mut pieces: Vec<Piece>, text: Vec<Piece>| {
+            pieces.push(Piece::Text {
+                text: "\n\n".to_string(),
+            });
+            pieces.extend(text);
+            Some((Form::Whole, join(pieces)))
+        };
         match stands {
             Stands::Unwritten | Stands::Holds => None,
             Stands::HoldsLatest => Some((Form::Held, forms.held)),
             Stands::HoldsNew => Some((Form::Held, forms.held_new)),
             Stands::Lacks if whole => Some((Form::Whole, forms.whole)),
+            Stands::LacksLast if whole => then_change(forms.whole, forms.text),
             Stands::Unread if !forms.unread.is_empty() => Some((Form::Whole, forms.unread)),
             Stands::Unread if whole => Some((Form::Whole, forms.whole)),
+            Stands::UnreadLacksLast if !forms.unread.is_empty() => then_change(forms.unread, forms.text),
+            Stands::UnreadLacksLast if whole => then_change(forms.whole, forms.text),
             Stands::Unread => Some((Form::Text, forms.text)),
-            Stands::Lacks | Stands::HoldsLast => Some((Form::Text, forms.text)),
+            Stands::Lacks
+            | Stands::LacksLast
+            | Stands::UnreadLacksLast
+            | Stands::HoldsLast
+            | Stands::HoldsLatestLacksLast => Some((Form::Text, forms.text)),
         }
     }
 
@@ -1168,7 +1237,6 @@ impl Build<'_> {
     fn filled_by(&self, pieces: Vec<Piece>, block: &BlockId, datum: &Datum, version: &Version) -> Vec<Piece> {
         let bound = &self.words.given.bound;
         let number = version.number.to_string();
-        let place = version.place.to_string();
         // A text in its fence, and beneath it, where something was left out, the line that says so in these words: of
         // what the records hold of it, `held` with the bytes in what is given of it where each cut put what it added to
         // it, how many of its bytes the fence leaves out; or else of the text itself.
@@ -1202,20 +1270,15 @@ impl Build<'_> {
                     ("size", size.as_str()),
                     ("block", block.as_str()),
                     ("number", number.as_str()),
-                    ("place", place.as_str()),
                 ];
                 format!("{fence}\n\n{}", text::as_written(&text::fill(cut, &slots)))
             }
         };
-        // What the records hold of the version, which `query` reads where it is no longer than `readable_bytes`.
+        // What the records hold of the version, which the tool `version` gives whole.
         let (cut, held) = match &version.standing {
             Standing::InPlace => (&bound.cut_given, None),
-            Standing::Own if version.content.len() <= bound.readable_bytes => (&bound.cut, None),
-            Standing::Own => (&bound.cut_unread, None),
-            Standing::Shortened { stored, added } if *stored <= bound.readable_bytes => {
-                (&bound.cut, Some((*stored, added.as_slice())))
-            }
-            Standing::Shortened { stored, added } => (&bound.cut_unread, Some((*stored, added.as_slice()))),
+            Standing::Own => (&bound.cut, None),
+            Standing::Shortened { stored, added } => (&bound.cut, Some((*stored, added.as_slice()))),
         };
         // default: a datum with no diff fills the place empty, which is what it is for such a version.
         let diff = apart(datum.diff.as_deref().unwrap_or_default(), &bound.cut_change, None);
@@ -1223,13 +1286,14 @@ impl Build<'_> {
         // default: a datum with no last version fills the place empty, which is what it is for such a version.
         let last = datum.last.map(|l| l.to_string()).unwrap_or_default();
         let given = &self.words.given;
-        let by = match &version.by {
-            By::Line(line) => given.by_line.replace("{line}", line),
-            By::Owner => given.by_owner.clone(),
-            By::Nobody => String::new(),
+        let since = match datum.lacks_last {
+            true => given.since.replace("{last_number}", &last),
+            false => String::new(),
         };
+        let by = by_words(given, &version.by);
         let places = [
             ("by", by.as_str()),
+            ("since", since.as_str()),
             ("number", number.as_str()),
             ("last_number", last.as_str()),
             ("first_number", number.as_str()),

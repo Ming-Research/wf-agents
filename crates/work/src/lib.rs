@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 
 pub mod filled;
 pub mod flows;
+pub mod gave;
 pub mod measured;
 pub mod observations;
 pub mod remark;
@@ -26,6 +27,7 @@ pub mod timed;
 
 pub use filled::{Fill, FillFault, Filled};
 pub use flows::{OnFlow, Read, Version, version_of};
+pub use gave::{Gave, VERSION};
 pub use measured::{BesideKind, Forked, Measured, Measures, Pinged, SpentBeside};
 pub use observations::Observed;
 pub use remark::Remark;
