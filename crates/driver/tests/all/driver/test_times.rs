@@ -85,6 +85,7 @@ fn reading(asking: &str) -> Reading {
             name: "a".to_string(),
             passed: true,
             millis: Some(120),
+            machine: None,
         }],
     }
 }

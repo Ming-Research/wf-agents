@@ -703,6 +703,7 @@ mod tests {
                     name: name.to_string(),
                     passed: *passed,
                     millis: Some(10),
+                    machine: None,
                 })
                 .collect(),
         }
