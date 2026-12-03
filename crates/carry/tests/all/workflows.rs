@@ -2133,7 +2133,9 @@ fn the_jobs_that_run_tests_are_given_what_scope_outputs_for_the_groups() {
 
 // Each filterset of the groups matches at least one test, which the job of the Rust tests says after they have
 // run: one that matches none is told by its text, the others after it are still looked at, and a filterset that
-// matches while another does not is not taken for the group's. A file of groups that cannot be read fails it.
+// matches while another does not is not taken for the group's. A file of groups that cannot be read fails it. The tests
+// the filtersets match are written, each as its binary's id and its name after a tab, in the file the engine reads as
+// the tests of the groups.
 #[test]
 fn the_test_job_fails_a_filterset_of_a_group_that_matches_no_test_and_says_which() {
     let step = script_of("ci.yml", "nightly_groups.py selectors");
@@ -2141,26 +2143,55 @@ fn the_test_job_fails_a_filterset_of_a_group_that_matches_no_test_and_says_which
         let dir = with_groups(groups);
         let calls = dir.path().join("calls");
         let cargo = dir.path().join("cargo.sh");
-        // `cargo nextest list` prints a line for each test the filterset it is given matches: here, one of those whose
-        // text holds `matching`, as nextest prints one for a test it lists.
+        std::fs::create_dir(dir.path().join("temp")).unwrap();
+        // `cargo nextest list` prints the listing of every test it knows, each marked as the filterset it is given matches
+        // it or not: here, the one test `a_test` of `binary::test` matches where the text of the call holds `matching`,
+        // and `other` of it never does.
+        let listing = |status: &str| {
+            format!(
+                r#"{{"rust-suites":{{"binary::test":{{"binary-id":"binary::test","testcases":{{
+                "a_test":{{"ignored":false,"filter-match":{{"status":"{status}"}}}},
+                "other":{{"ignored":false,"filter-match":{{"status":"mismatch"}}}}}}}}}}}}"#
+            )
+        };
+        for status in ["matches", "mismatch"] {
+            std::fs::write(dir.path().join(format!("{status}.json")), listing(status)).unwrap();
+        }
         std::fs::write(
             &cargo,
             format!(
-                "cargo() {{\n  echo \"$*\" >> '{0}'\n  case \"$*\" in *'{1}'*) echo 'binary::test a_test' ;; esac\n}}\n",
+                "cargo() {{\n  echo \"$*\" >> '{0}'\n  status=mismatch\n  case \"$*\" in *'{1}'*) status=matches ;; esac\n  \
+                 cat \"{2}/$status.json\"\n}}\n",
                 calls.display(),
-                matching
+                matching,
+                dir.path().display()
             ),
         )
         .unwrap();
-        let env = [("BASH_ENV", cargo.to_str().unwrap())];
+        let temp = dir.path().join("temp");
+        let env = [
+            ("BASH_ENV", cargo.to_str().unwrap()),
+            ("RUNNER_TEMP", temp.to_str().unwrap()),
+        ];
         let (ok, said) = try_script(&as_a_step(&step), dir.path(), &env);
-        (ok, said, if calls.exists() { read(&calls) } else { String::new() })
+        let listed = temp.join("rust-nightly-tests.txt");
+        let listed = if listed.exists() { read(&listed) } else { String::new() };
+        (
+            ok,
+            said,
+            if calls.exists() { read(&calls) } else { String::new() },
+            listed,
+        )
     };
     // `test(=slow)` also begins `test(=slower)`, so the stand-in names a word that tells them apart.
-    let (ok, said, calls) = run(GROUPS, "(=slow");
+    let (ok, said, calls, listed) = run(GROUPS, "(=slow");
     assert!(ok, "every filterset matches a test: {said}");
     assert_eq!(calls.lines().count(), 2, "each filterset is looked at: {calls}");
-    let (ok, said, calls) = run(GROUPS, "slower)");
+    assert_eq!(
+        listed, "binary::test\ta_test\nbinary::test\ta_test\n",
+        "the test each filterset matches is listed, and the one no filterset matches is not: {listed:?}"
+    );
+    let (ok, said, calls, listed) = run(GROUPS, "slower)");
     assert!(!ok, "`test(=slow)` matches no test: {said}");
     assert!(
         said.contains("No test matches the filterset of a nightly group: test(=slow)"),
@@ -2175,16 +2206,86 @@ fn the_test_job_fails_a_filterset_of_a_group_that_matches_no_test_and_says_which
         2,
         "the filterset after the one that failed is looked at too: {calls}"
     );
+    assert_eq!(
+        listed, "binary::test\ta_test\n",
+        "the one that matches is listed: {listed:?}"
+    );
     for call in calls.lines() {
         assert!(call.starts_with("nextest list "), "{call}");
         assert!(
-            call.contains("--message-format oneline") && call.contains(" -E "),
+            call.contains("--message-format json") && call.contains(" -E "),
             "{call}"
         );
     }
-    let (ok, said, calls) = run("[group", "x");
+    let (ok, said, calls, listed) = run("[group", "x");
     assert!(!ok && said.contains("nightly.toml cannot be read"), "{said}");
     assert_eq!(calls, "", "no filterset is looked at where the file cannot be read");
+    assert_eq!(listed, "", "no test is listed where the file cannot be read");
+}
+
+/// A repository with the groups' script and this file of groups, and in it the directory of the page and a temporary
+/// directory, where a step of the page's job runs and writes.
+fn page_and_temp(groups: &str) -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
+    let dir = with_groups(groups);
+    let (client, temp) = (dir.path().join("client"), dir.path().join("temp"));
+    std::fs::create_dir_all(&client).unwrap();
+    std::fs::create_dir_all(&temp).unwrap();
+    (dir, client, temp)
+}
+
+// The page files of the groups are written one to a line, in the file the engine reads as the tests of the groups, from
+// the directory of the page, which is where the job's steps run.
+#[test]
+fn the_page_job_lists_the_page_files_of_the_groups_for_the_engine() {
+    let step = script_of("ci.yml", "nightly_groups.py page-files");
+    let (_dir, client, temp) = page_and_temp(GROUPS);
+    let env = [("RUNNER_TEMP", temp.to_str().unwrap())];
+    run_script(&as_a_step(&step), &client, &env);
+    assert_eq!(read(&temp.join("page-nightly-tests.txt")), "src/b.browser.test.tsx\n");
+}
+
+// Where the file of groups cannot be read the step fails, and does not leave an empty list as if no group held a test.
+#[test]
+fn the_page_job_fails_where_the_groups_cannot_be_read() {
+    let step = script_of("ci.yml", "nightly_groups.py page-files");
+    let (_dir, client, temp) = page_and_temp("[group");
+    let env = [("RUNNER_TEMP", temp.to_str().unwrap())];
+    let (ok, said) = try_script(&as_a_step(&step), &client, &env);
+    assert!(!ok && said.contains("nightly.toml cannot be read"), "{said}");
+}
+
+// The two files that list the tests of the groups are uploaded as artifacts the merge in `check` takes (`junit-*`), from
+// the places the steps write them, each by a job whose own results are another artifact's, and in names the engine reads
+// them by (`nightly-tests.txt`, which `crates/carry/src/host/github/results.rs` holds): an upload of another path, or an
+// artifact the merge leaves out, leaves every test of a group to be judged as new.
+#[test]
+fn the_files_that_list_the_tests_of_the_groups_are_uploaded_into_the_results_the_engine_reads() {
+    let text = workflow("ci.yml");
+    let jobs = block(&text, "jobs");
+    for (job, artifact, file) in [
+        ("test", "junit-nightly-rust", "rust-nightly-tests.txt"),
+        ("page-tests", "junit-nightly-page", "page-nightly-tests.txt"),
+    ] {
+        let lines = under(&jobs, job);
+        let upload = lines
+            .iter()
+            .position(|l| l.trim() == format!("name: {artifact}"))
+            .unwrap_or_else(|| panic!("{job}: no upload of {artifact}"));
+        let path = lines[upload..]
+            .iter()
+            .find(|l| l.trim().starts_with("path:"))
+            .unwrap_or_else(|| panic!("{job}: {artifact} has no path"));
+        assert_eq!(path.trim(), format!("path: ${{{{ runner.temp }}}}/{file}"), "{job}");
+        assert!(
+            file.ends_with("nightly-tests.txt") && artifact.starts_with("junit-"),
+            "{job}"
+        );
+        let written = lines.join("\n");
+        assert!(
+            written.contains(&format!("\"$RUNNER_TEMP/{file}\"")),
+            "{job} writes no {file}"
+        );
+    }
 }
 
 // `check` knows the jobs of the full workflow when it is called, which GitHub may list by the name of the job that calls

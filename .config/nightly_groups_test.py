@@ -8,9 +8,11 @@ import contextlib
 import importlib.util
 import io
 import json
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 # The script, read as a module so that each case runs it in this process: a case is then a few milliseconds.
 _spec = importlib.util.spec_from_file_location("nightly_groups", Path(__file__).resolve().parent / "nightly_groups.py")
@@ -165,6 +167,42 @@ class Selectors(unittest.TestCase):
         self.assertEqual(
             out.splitlines(), ["binary_id(=a::b) & test(=slow)", "test(=other)", "test(=night)"]
         )
+
+
+class Listed(unittest.TestCase):
+    """The tests of the groups, as the workflow tells them to the check before a merge."""
+
+    def test_each_page_file_of_the_file_is_one_line_in_the_file_s_order(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out, err = run(repository(Path(tmp)), "page-files")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(out.splitlines(), CONSOLE)
+
+    def matched(self, answer: str):
+        """What `matched` says of this answer of `cargo nextest list --message-format json`, as (exit code, lines, what
+        it said)."""
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(sys, "stdin", io.StringIO(answer)):
+            code, out, err = run(repository(Path(tmp)), "matched")
+        return code, out.splitlines(), err
+
+    def test_the_tests_a_filterset_matches_are_each_a_binary_s_id_and_a_name_after_a_tab(self):
+        def case(status):
+            return {"ignored": False, "filter-match": {"status": status}}
+
+        listing = {
+            "rust-suites": {
+                "a::b": {"binary-id": "a::b", "testcases": {"slow": case("matches"), "quick": case("mismatch")}},
+                "carry": {"binary-id": "carry", "testcases": {"tests::a_row": case("matches")}},
+                "none": {"binary-id": "none", "testcases": {"x": case("mismatch")}},
+            }
+        }
+        self.assertEqual(self.matched(json.dumps(listing)), (0, ["a::b\tslow", "carry\ttests::a_row"], ""))
+
+    def test_an_answer_that_is_no_listing_is_an_error_and_not_no_test(self):
+        for answer in ["", "not json", "[]", '{"rust-suites":[]}', '{"rust-suites":{"a":{"binary-id":"a"}}}']:
+            code, out, err = self.matched(answer)
+            self.assertEqual((code, out), (1, []), answer)
+            self.assertIn("is not the JSON listing it is read as", err, answer)
 
 
 class Check(unittest.TestCase):
