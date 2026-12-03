@@ -747,7 +747,8 @@ fn every_test_of_a_run_is_reported_as_junit_in_the_artifact_test_results() {
     let fast = workflow("fast.yml");
     assert!(fast.contains("name: test-results"), "fast.yml uploads no test-results");
     assert!(
-        fast.lines().any(|l| l.trim() == "path: ${{ runner.temp }}/test-results"),
+        fast.lines()
+            .any(|l| l.trim() == "path: ${{ runner.temp }}/test-results"),
         "fast.yml uploads the directory of the results, which holds the directory of the job `test`"
     );
     for command in ["ci/fast_rust_tests.py", "ci/fast_page_tests.py"] {

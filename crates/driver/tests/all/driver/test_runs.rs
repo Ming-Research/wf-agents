@@ -281,7 +281,10 @@ fn what_each_test_said_is_cut_in_the_version_as_in_a_round_and_the_records_keep_
 fn result_with_passed_tests(tool: &flow::agents::Tool) -> (String, String) {
     let words = tool.result.as_ref().expect("run_tests says a result");
     let line = |name: &str| {
-        flow::agents::fill(&words.test, &[("name", name), ("became", &words.passed), ("time", " in 0.1 s")])
+        flow::agents::fill(
+            &words.test,
+            &[("name", name), ("became", &words.passed), ("time", " in 0.1 s")],
+        )
     };
     let kept = format!(
         "The fast workflow ran on the commit c0ffee: 2 of the 3 tests passed.\n\n{}\n- lint: passed in 60 s\n\n{}\n{}",

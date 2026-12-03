@@ -511,7 +511,10 @@ fn did_not_pass(words: &agents::ResultWords) -> String {
 
 /// The paragraph that lists the tests that passed, in the words of the file.
 fn passed(words: &agents::ResultWords) -> String {
-    format!("{}\n- tests::a: passed in 0.1 s\n- tests::c: passed in 0.2 s", words.passed_title)
+    format!(
+        "{}\n- tests::a: passed in 0.1 s\n- tests::c: passed in 0.2 s",
+        words.passed_title
+    )
 }
 
 // The paragraph that lists the tests that passed, which begins a paragraph and is the last of a result, is left out with
@@ -553,7 +556,10 @@ fn a_paragraph_of_the_tests_that_passed_inside_what_a_test_said_is_kept() {
         failed_saying(&words, "tests::outer", &quoted)
     );
     assert_eq!(words.without_passed(&format!("{rest}\n\n{}", passed(&words))), rest);
-    assert!(rest.contains(&passed(&words)), "the quoted paragraph is in what is kept");
+    assert!(
+        rest.contains(&passed(&words)),
+        "the quoted paragraph is in what is kept"
+    );
 }
 
 // A result is first given as `given` says, what each test said cut, and then the paragraph is left out: the markers of
