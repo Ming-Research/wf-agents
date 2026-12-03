@@ -30,6 +30,7 @@ mod refusals;
 mod roots;
 mod scheduling;
 mod sessions;
+mod slower;
 mod starting;
 mod stopped;
 mod stopping;

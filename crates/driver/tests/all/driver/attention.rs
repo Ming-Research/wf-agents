@@ -800,6 +800,7 @@ fn read_test(h: &mut H, work: WorkNumber, asking: &str, source: work::Source, co
             name: "t".to_string(),
             passed,
             millis: Some(10),
+            machine: None,
         }],
     };
     h.on(work, Event::Timed { reading });
@@ -1309,6 +1310,7 @@ fn read_tests(h: &mut H, work: WorkNumber, asking: &str, source: work::Source, c
                 name: name.to_string(),
                 passed: *passed,
                 millis: Some(10),
+                machine: None,
             })
             .collect(),
     };

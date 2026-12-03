@@ -518,10 +518,10 @@ fn a_file_before_pause_all_was_a_pause_of_each_work_is_migrated_keeping_each_pau
 }
 
 // A file made before the conclusion of a job was kept is migrated: each test of a run it kept stays as it was, with its
-// time, each job stays with its time and reads as one with no conclusion that is no named check, and the table of the
-// merges is added, empty. Fails where the rebuild of the tables of a run's jobs and tests loses a row or a time, where a
-// job kept before reads as one that passed or failed or as a named check, or where the table of the merges is left out.
-// Milliseconds.
+// time and with no machine (the machines are kept by a later migration, which adds the column), each job stays with its
+// time and reads as one with no conclusion that is no named check, and the table of the merges is added, empty. Fails
+// where the rebuild of the tables of a run's jobs and tests loses a row or a time, where a job kept before reads as one
+// that passed or failed or as a named check, or where the table of the merges is left out. Milliseconds.
 #[test]
 fn a_file_before_the_conclusion_of_a_job_was_kept_is_migrated_keeping_its_tests_and_jobs_and_reading_each_job_as_without_a_conclusion()
  {
@@ -544,7 +544,16 @@ fn a_file_before_the_conclusion_of_a_job_was_kept_is_migrated_keeping_its_tests_
     let store = old.open();
     assert_eq!(done(&old.path), all_migrations());
     let after = dump(&old.path);
-    assert_eq!(after["timed_tests"], before["timed_tests"], "no test lost or changed");
+    // A test kept before the machines were kept has no machine: the column added after the others is none.
+    let mut with_no_machine: Vec<Vec<String>> = (before["timed_tests"].iter())
+        .map(|row| {
+            let mut row = row.clone();
+            row.push("Null".to_string());
+            row
+        })
+        .collect();
+    with_no_machine.sort();
+    assert_eq!(after["timed_tests"], with_no_machine, "no test lost or changed");
     assert_eq!(after["timed_jobs"].len(), before["timed_jobs"].len(), "no job lost");
     assert_eq!(after["merges"], Vec::<Vec<String>>::new());
     assert_eq!(

@@ -21,8 +21,8 @@ use web::observations::{
 use web::plan::{Candidates, Field, Graph, Hits, Node, PlanChange, PlanChanges, Row, Standing, Tags};
 use web::pulls::{OpenPull, Pulls};
 use web::system::{
-    Figure, Going, LeftOf, NightlyReason, NightlyRed, Past, RedCheck, RedTest, Rest, System, UnderWay, WaitReason,
-    WaitedFor,
+    Figure, Going, LatestStanding, LeftOf, NightlyReason, NightlyRed, Past, RedCheck, RedTest, Rest, System, UnderWay,
+    WaitReason, WaitedFor,
 };
 use web::talks::{NewTalkMessage, Side, TalkAdded, TalkPage, TalksPage};
 use web::works::{
@@ -4178,38 +4178,36 @@ fn tests_said(tests: &web::system::TestTimes, days: u64, limit: usize) -> Vec<St
             limit + left
         )
     };
-    if tests.slowed.is_empty() {
-        lines.push("  No test took longer than its own history says in two merged checks in a row.".to_string());
-    } else {
-        lines.push("  Tests that took longer than their own history says in two merged checks in a row:".to_string());
+    if tests.machines.is_empty() {
+        lines.push("  No machine is known of the tests of these merged checks.".to_string());
     }
-    for t in tests.slowed.iter().take(limit) {
-        lines.push(format!(
-            "    {} in {}: {} at {}, against a median of {} and a line of {}",
-            t.name,
-            t.unit,
-            millis_said(t.millis),
-            work_number(t.work),
-            millis_said(t.median),
-            millis_said(t.line)
-        ));
+    for m in tests.machines.iter().take(limit) {
+        lines.push(match &m.standing {
+            LatestStanding::Judged(l) => format!(
+                "  Machine {}: {} merged checks; in the latest, {}'s, the {} tests it shares with the ones before it took {} \
+                 against a median of {} in those, {} the line of {}.",
+                m.machine,
+                m.checks,
+                work_number(l.work),
+                l.tests,
+                millis_said(l.sum),
+                millis_said(l.median),
+                if l.slower { "past" } else { "under" },
+                millis_said(l.line)
+            ),
+            LatestStanding::TooFew => format!(
+                "  Machine {}: {} merged checks, too few to judge how long its tests took.",
+                m.machine, m.checks
+            ),
+            LatestStanding::Unshared => format!(
+                "  Machine {}: {} merged checks; its latest has no test that is in every one of the ones before it, so \
+                 nothing was compared.",
+                m.machine, m.checks
+            ),
+        });
     }
-    if tests.slowed.len() > limit {
-        lines.push(more(tests.slowed.len() - limit));
-    }
-    for g in &tests.grown {
-        lines.push(format!(
-            "  The CI grew: {} had a median of {} over the {} merged checks before the latest {} and {} over them ({} of \
-             them above the earlier median, {} needed); it stepped at the merge of {}.",
-            if g.of == driver::timed::TESTS { "the sum of the tests' times".to_string() } else { format!("the job {}", g.of) },
-            millis_said(g.before),
-            g.n,
-            g.n,
-            millis_said(g.after),
-            g.above,
-            g.needed,
-            work_number(g.work)
-        ));
+    if tests.machines.len() > limit {
+        lines.push(more(tests.machines.len() - limit));
     }
     lines.push("  The latest merges, the latest last, with what each check took and the tests it added:".to_string());
     let skipped = tests.merges.len().saturating_sub(limit);
@@ -6915,34 +6913,34 @@ mod tests {
         assert!(!said.contains("could not be read"), "{said}");
     }
 
-    // What a project's merged checks say of time is bounded as every list of the report is: the slowed tests and the
-    // latest merges each at most the limit, with how many more there are and how to see them; a series that grew is said
-    // with the merge it stepped at.
+    // What a project's merged checks say of time is bounded as every list of the report is: the machines and the latest
+    // merges each at most the limit, with how many more there are and how to see them; a machine with too few checks is
+    // said so, and a latest that is past its line is said as past it.
     #[test]
     fn the_times_of_a_projects_merged_checks_are_said_bounded_with_how_many_more_there_are() {
-        use web::system::{Grown, JobTime, MergeTimes, SlowedTest, TestTimes};
+        use web::system::{JobTime, LatestTime, MachineTime, MergeTimes, TestTimes};
+        let machine = |name: &str, checks: usize, standing: LatestStanding| MachineTime {
+            machine: name.to_string(),
+            checks,
+            standing,
+        };
+        let latest = |slower: bool| LatestTime {
+            work: 22,
+            sum: 1_100_000,
+            median: 600_000,
+            line: 1_020_000,
+            tests: 2_771,
+            slower,
+        };
         let tests = TestTimes {
             project: Some("wf-agents".to_string()),
             checks: 40,
-            slowed: (1..=7)
-                .map(|n| SlowedTest {
-                    work: n,
-                    unit: "carry".to_string(),
-                    name: format!("t{n}"),
-                    millis: 9_000,
-                    median: 3_000,
-                    line: 5_000,
-                })
-                .collect(),
-            grown: vec![Grown {
-                of: "tests".to_string(),
-                work: 33,
-                before: 100_000,
-                after: 130_000,
-                above: 18,
-                n: 19,
-                needed: 17,
-            }],
+            machines: vec![
+                machine("14900k", 38, LatestStanding::Judged(latest(true))),
+                machine("ci-a", 30, LatestStanding::Judged(latest(false))),
+                machine("ci-b", 2, LatestStanding::TooFew),
+                machine("ci-c", 1, LatestStanding::TooFew),
+            ],
             merges: (1..=8)
                 .map(|n| MergeTimes {
                     work: n,
@@ -6957,44 +6955,66 @@ mod tests {
                 .collect(),
         };
         let said = tests_said(&tests, 7, 3);
-        assert_eq!(said.len(), 12, "{said:#?}");
+        assert_eq!(said.len(), 10, "{said:#?}");
         assert_eq!(
             said[0],
             "Times of the tests and jobs of wf-agents, from its 40 merged checks:"
         );
         assert_eq!(
-            said[2],
-            "    t1 in carry: 9.0 s at W1, against a median of 3.0 s and a line of 5.0 s"
+            said[1],
+            "  Machine 14900k: 38 merged checks; in the latest, W22's, the 2771 tests it shares with the ones before it \
+             took 1100.0 s against a median of 600.0 s in those, past the line of 1020.0 s."
         );
-        assert_eq!(said[5], "  And 4 more: wf-agents system --days 7 --limit 7");
         assert!(
-            said[6].starts_with("  The CI grew: the sum of the tests' times had a median of 100.0 s")
-                && said[6].ends_with("it stepped at the merge of W33."),
+            said[2].ends_with("in those, under the line of 1020.0 s."),
             "{}",
-            said[6]
+            said[2]
         );
         assert_eq!(
-            said[8],
+            said[3],
+            "  Machine ci-b: 2 merged checks, too few to judge how long its tests took."
+        );
+        assert_eq!(said[4], "  And 1 more: wf-agents system --days 7 --limit 4");
+        assert_eq!(
+            said[6],
             "    W6: jobs lint 7.0 s; the tests 100.1 s; 2 tests added, 300 ms"
         );
         assert_eq!(
-            said[10],
+            said[8],
             "    W8: jobs lint 7.0 s; the tests 100.1 s; 2 tests added, 300 ms"
         );
-        assert_eq!(said[11], "  And 5 more: wf-agents system --days 7 --limit 8");
+        assert_eq!(said[9], "  And 5 more: wf-agents system --days 7 --limit 8");
         let none = TestTimes {
-            slowed: Vec::new(),
-            grown: Vec::new(),
+            machines: Vec::new(),
             merges: Vec::new(),
             ..tests
         };
         let said = tests_said(&none, 7, 3);
         assert_eq!(said.len(), 3, "{said:#?}");
-        assert!(
-            said[1].starts_with("  No test took longer than its own history says"),
-            "{}",
-            said[1]
+        assert_eq!(said[1], "  No machine is known of the tests of these merged checks.");
+    }
+
+    // A machine whose merged checks are enough but whose latest shares no test with the ones before it is said so, and not
+    // as having too few checks, which is false of it. Fails where it is said to have too few.
+    #[test]
+    fn a_machine_whose_latest_check_shares_no_test_with_the_ones_before_it_is_not_said_to_have_too_few() {
+        use web::system::{MachineTime, TestTimes};
+        let tests = TestTimes {
+            project: Some("wf-agents".to_string()),
+            checks: 26,
+            machines: vec![MachineTime {
+                machine: "ci-d".to_string(),
+                checks: 25,
+                standing: LatestStanding::Unshared,
+            }],
+            merges: Vec::new(),
+        };
+        let said = tests_said(&tests, 7, 3);
+        assert_eq!(
+            said[1],
+            "  Machine ci-d: 25 merged checks; its latest has no test that is in every one of the ones before it, so nothing was compared."
         );
+        assert!(!said.iter().any(|line| line.contains("too few")), "{said:#?}");
     }
 
     // A round under way is said with what its calls have come to so far, each against the line the run guard judges it
