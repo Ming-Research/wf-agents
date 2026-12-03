@@ -186,27 +186,31 @@ struct Case {
 }
 
 impl Case {
-    /// Nothing holds the work but the turn it wants from 3000 to 6000.
+    /// Nothing holds the work.
     fn bare() -> Case {
-        let wants = TurnSpan {
-            from: Time(3000),
-            until: Some(Time(6000)),
-            stand: Stand::Wants {
-                since: Time(3000),
-                passed_over: false,
-            },
-        };
         Case {
             spans: Vec::new(),
             stops: Vec::new(),
             outside: Vec::new(),
             held: Vec::new(),
-            turns: vec![(WorkNumber(1), vec![wants])],
+            turns: Vec::new(),
         }
     }
 
     fn random(rng: &mut Rng) -> Case {
         let mut case = Case::bare();
+        // The turn the work wants from 3000 to 6000 hides a pause and a stop inside it, so it is there in half the cases.
+        if rng.chance(2) {
+            let wants = TurnSpan {
+                from: Time(3000),
+                until: Some(Time(6000)),
+                stand: Stand::Wants {
+                    since: Time(3000),
+                    passed_over: false,
+                },
+            };
+            case.turns.push((WorkNumber(1), vec![wants]));
+        }
         if rng.chance(2) {
             let (from, until) = rng.stretch();
             case.spans.push(Span {
@@ -275,7 +279,7 @@ fn writes() -> Vec<u64> {
 }
 
 // Looking at the two ends of a run gives what deciding each time gives, whatever holds the work inside a long wait:
-// each of eight cases of a pause, a stop, causes on the outside, a hold for the host and another work's turn at random
+// each of twelve cases of a pause, a stop, causes on the outside, a hold for the host and another work's turn at random
 // times, read at every hundredth millisecond and again at only those times that wait (the way a bar is given them).
 // Fails where a factor that is read at every time is read at the ends of a run only, where a run is not cut where one
 // changes, or where a time is put in the wrong place.
@@ -285,7 +289,7 @@ fn what_holds_a_work_inside_a_long_wait_is_what_deciding_each_time_gives_whateve
     let work = work_writing(&flow, &writes());
     let mut rng = Rng(7);
     let mut kinds = BTreeSet::new();
-    for case_number in 0..8 {
+    for case_number in 0..12 {
         let case = Case::random(&mut rng);
         with_kept(&flow, &work, |kept| {
             let (mut exact, mut looking) = (case.waits(*kept), case.waits(*kept));
@@ -318,7 +322,6 @@ fn a_hold_for_the_host_inside_a_long_wait_is_seen_from_its_begin_to_its_end() {
     let work = work_writing(&flow, &writes());
     let case = Case {
         held: vec![(Time(4000), Time(4500), Went::HostLimit)],
-        turns: Vec::new(),
         ..Case::bare()
     };
     with_kept(&flow, &work, |kept| {
