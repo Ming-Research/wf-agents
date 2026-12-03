@@ -378,15 +378,6 @@ pub struct NoResult {
     pub said: Fields,
 }
 
-/// What a result the program printed says of cost, as the repair of recorded costs reads it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Told {
-    /// What the program spent since the result before it, in millionths of a dollar; none where it says none.
-    pub since: Option<u64>,
-    /// What the whole session had cost by this result, in millionths of a dollar; none where it says none.
-    pub total: Option<u64>,
-}
-
 /// The calls of the session's own agent to the model, as the program's stream tells their prompts: a call made by a
 /// subagent is left out, its context not being the session's.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -773,16 +764,6 @@ impl Stream {
         let mut now = Priced::default();
         now.update(&self.program, &self.learned, self.reader.calls(), 0);
         std::borrow::Cow::Owned(now)
-    }
-
-    /// What each result the stream holds says of cost, in the order the program printed them.
-    pub fn told(&self) -> Vec<Told> {
-        (self.reader.results().iter())
-            .map(|result| Told {
-                since: result.since,
-                total: result.total,
-            })
-            .collect()
     }
 
     /// The session the program says it runs in, where a line of the stream names it.

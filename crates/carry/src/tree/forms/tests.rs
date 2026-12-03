@@ -869,10 +869,10 @@ fn markdown_under(root: &Path, dir: &Path, into: &mut Vec<std::path::PathBuf>) {
     }
 }
 
-// What the script this check replaced (`design/lint.py` at the commit before this work, still in the repository while
-// the installed engine needs it) says of the same files, one line for each fault as it printed them: each case below
-// is a tree that script was run on, and what a case expects is the script's output on it, line for line, not what the
-// port is thought to do. Each case is a small tree in memory; all of them together take well under a millisecond.
+// What the script this check replaced (`design/lint.py`, deleted since: the history of the repository holds it) said of
+// the same files, one line for each fault as it printed them: each case below is a tree that script was run on, and
+// what a case expects is the script's output on it, line for line, not what the port is thought to do. Each case is a
+// small tree in memory; all of them together take well under a millisecond.
 
 const HEAD: &str = "# T\n\nCovers.\n\n";
 const REJ: &str = "- rejected: an agent proposed x; the owner rejected it, because y.";

@@ -1,15 +1,14 @@
 //! `GET /api/v1/items` and `POST /api/v1/items`: the items with their works, and adding one.
 
-use axum::http::StatusCode;
+use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 
-use flow::Source;
 use service::Scripted;
 use store::Store;
 
 use crate::routes::{
-    START, add_item, get_json, greeted, not_homes, pass, post, post_text, running, running_flow_on_levels, trial_flow,
-    trial_script,
+    START, add_item, ask, edit, get_json, greeted, not_homes, pass, post, post_text, running, running_flow_on_levels,
+    trial_flow, trial_script,
 };
 
 #[tokio::test(start_paused = true)]
@@ -126,6 +125,20 @@ async fn an_item_is_added_at_the_level_it_asks_for_or_at_the_default_and_never_a
     assert_eq!(get_json(router, "/api/v1/works/4").await["level"], json!("2"));
 }
 
+// The levels route was deleted with nothing reading it: the server that has the items answers it as it answers any path
+// it has none of, and the page's probe is the projects route, which it does answer.
+#[tokio::test(start_paused = true)]
+async fn the_server_that_has_the_items_has_no_levels_route() {
+    let running = running();
+    let router = &running.router;
+    for method in [Method::HEAD, Method::GET] {
+        let (status, _, _) = ask(router, method.clone(), "/api/v1/levels").await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{method}");
+        let (status, _, _) = ask(router, method.clone(), "/api/v1/projects").await;
+        assert_eq!(status, StatusCode::OK, "{method}");
+    }
+}
+
 // An item is added to one of the projects the installation names, which the page reads, and keeps it; it may depend on
 // an item of another project. One added to a project the installation does not name is refused, and one that names no
 // project cannot be read.
@@ -137,6 +150,9 @@ async fn an_item_is_added_to_a_project_the_installation_names_and_may_depend_on_
         get_json(router, "/api/v1/projects").await,
         json!({ "names": ["other", "trial"] })
     );
+    // The page tells the server that has the items from one of the flows alone by a head request for them.
+    let (status, _, body) = ask(router, Method::HEAD, "/api/v1/projects").await;
+    assert_eq!((status, body.len()), (StatusCode::OK, 0));
     let item = |project: &str, on: Value| json!({ "title": "Greet", "dependsOn": on, "project": project, "flow": "trial", "writes": [] });
     assert_eq!(add_item(router, &item("other", json!([]))).await.0, StatusCode::OK);
     assert_eq!(add_item(router, &item("trial", json!([2]))).await.0, StatusCode::OK);
@@ -188,23 +204,6 @@ async fn an_item_is_put_at_another_level_and_refused_as_an_added_one_is() {
         (unprocessable, json!({ "error": "There is no item #7." }))
     );
     assert_eq!(get_json(router, "/api/v1/items").await["items"][1]["level"], json!("1"));
-}
-
-#[tokio::test(start_paused = true)]
-async fn the_levels_are_given_with_what_each_is_for_the_default_and_the_highest() {
-    let running = running();
-    assert_eq!(
-        get_json(&running.router, "/api/v1/levels").await,
-        json!({
-            "levels": [
-                { "name": "1", "desc": "Easy work" },
-                { "name": "2", "desc": "Ordinary work" },
-                { "name": "3", "desc": "Hard work" },
-            ],
-            "default": "2",
-            "highest": "2",
-        })
-    );
 }
 
 #[test]
@@ -334,12 +333,12 @@ async fn raised_at(level: &str) -> crate::routes::Running {
 
 /// [`raised_at`], on these levels.
 async fn raised_at_on(level: &str, levels: service::Levels) -> crate::routes::Running {
-    let trial = trial_flow();
-    let raised = trial
-        .flow
-        .replacen("[lines.reviewer]\n", "[lines.reviewer]\nlevels_above = 1\n", 1);
-    assert_ne!(raised, trial.flow, "the trial flow has the reviewer's line");
-    let source = Source { flow: raised, ..trial };
+    let source = edit(
+        trial_flow(),
+        "lines/reviewer.toml",
+        "reads_only = true",
+        "reads_only = true\nlevels_above = 1",
+    );
     let mut script = trial_script();
     let rounds = &mut script.flows.get_mut("trial").unwrap().rounds;
     rounds.iter_mut().find(|r| r.cell == "merge").unwrap().took.ms = Some(4000);

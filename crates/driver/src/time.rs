@@ -809,12 +809,6 @@ mod tests {
             runs = 3
             returns = 2
             calls = 3
-            [lines.main]
-            [blocks.request]
-            people = true
-            [blocks.text]
-            [blocks.merged]
-            shown = true
         "#;
         let write = format!(
             "title = \"Write\"\nkind = \"agent\"\neffort = \"high\"\nline = \"main\"\ntask = \"Write.\"\n{own}\
@@ -828,12 +822,13 @@ mod tests {
                 .iter()
                 .map(|(id, text)| (id.to_string(), text.to_string()))
                 .collect(),
-            files: [(
-                flow::waits_file(),
-                include_str!("../../../flow/agents/waits.toml").to_string(),
-            )]
-            .into(),
-            ..Source::default()
+            files: test_support::texts(&[
+                (&flow::waits_file(), include_str!("../../../flow/agents/waits.toml")),
+                ("lines/main.toml", ""),
+                ("blocks/request.toml", "from = \"owner\"\n"),
+                ("blocks/text.toml", ""),
+                ("blocks/merged.toml", "shown = true\n"),
+            ]),
         };
         let has = Has {
             acts: ["merge".to_string()].into(),
@@ -917,23 +912,18 @@ mod tests {
             runs = 3
             returns = 2
             calls = 3
-            [lines.main]
-            [blocks.request]
-            people = true
-            [blocks.merged]
-            shown = true
         "#;
         let merge =
             "title = \"Merge\"\nkind = \"engine\"\nact = \"merge\"\nwatches = [\"request\"]\noutputs = [\"merged\"]\n";
         let source = Source {
             flow: text.to_string(),
             cells: [("merge".to_string(), merge.to_string())].into(),
-            files: [(
-                flow::waits_file(),
-                include_str!("../../../flow/agents/waits.toml").to_string(),
-            )]
-            .into(),
-            ..Source::default()
+            files: test_support::texts(&[
+                (&flow::waits_file(), include_str!("../../../flow/agents/waits.toml")),
+                ("lines/main.toml", ""),
+                ("blocks/request.toml", "from = \"owner\"\n"),
+                ("blocks/merged.toml", "shown = true\n"),
+            ]),
         };
         let has = Has {
             acts: ["merge".to_string()].into(),

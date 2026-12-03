@@ -477,14 +477,6 @@ mod tests {
             runs = 3
             returns = 2
             calls = 3
-            [lines.main]
-            [lines.second]
-            [blocks.request]
-            people = true
-            [blocks.text]
-            [blocks.verdict]
-            [blocks.merged]
-            shown = true
         "#;
         let cell = |line: &str, watches: &str, outputs: &str| {
             format!(
@@ -504,12 +496,15 @@ mod tests {
             .into_iter()
             .map(|(id, text)| (id.to_string(), text))
             .collect(),
-            files: [(
-                flow::waits_file(),
-                include_str!("../../../flow/agents/waits.toml").to_string(),
-            )]
-            .into(),
-            ..Source::default()
+            files: test_support::texts(&[
+                (&flow::waits_file(), include_str!("../../../flow/agents/waits.toml")),
+                ("lines/main.toml", ""),
+                ("lines/second.toml", ""),
+                ("blocks/request.toml", "from = \"owner\"\n"),
+                ("blocks/text.toml", ""),
+                ("blocks/verdict.toml", ""),
+                ("blocks/merged.toml", "shown = true\n"),
+            ]),
         };
         let has = Has {
             acts: ["merge".to_string()].into(),

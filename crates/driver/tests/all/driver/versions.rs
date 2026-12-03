@@ -105,15 +105,21 @@ const REVIEW_ONCE: &str = r#"
 /// start and what merged, each shown, so that one no cell reads has a reader, and these cells in this order.
 fn staged(table: &str, lines: &[&str], blocks: &[&str], cells: &[(&str, &str)]) -> Compiled {
     let order: Vec<String> = cells.iter().map(|(id, _)| format!("\"{id}\"")).collect();
-    let lines: String = lines.iter().map(|l| format!("[lines.{l}]\n")).collect();
-    let blocks: String = blocks.iter().map(|b| format!("[blocks.{b}]\nshown = true\n")).collect();
     let flow = format!(
-        "name = \"staged\"\norder = [{}]\nearlier_ids = {table}\n[limits]\nruns = 3\nreturns = 2\ncalls = 3\n{lines}\
-         [blocks.request]\npeople = true\n[blocks.merged]\nshown = true\n[blocks.start]\noutside = \"start\"\n\
-         writes = {{ text = \"The owner started the work.\" }}\n{blocks}",
+        "name = \"staged\"\norder = [{}]\nearlier_ids = {table}\n[limits]\nruns = 3\nreturns = 2\ncalls = 3\n",
         order.join(", ")
     );
-    compiled(&flow, cells)
+    let lines: Vec<(String, &str)> = lines.iter().map(|l| (format!("lines/{l}.toml"), "")).collect();
+    let blocks: Vec<(String, &str)> = (blocks.iter())
+        .map(|b| (format!("blocks/{b}.toml"), "shown = true\n"))
+        .collect();
+    let mut parts = vec![
+        ("blocks/request.toml", "from = \"owner\"\n"),
+        ("blocks/merged.toml", "shown = true\n"),
+        START_BLOCK,
+    ];
+    parts.extend(lines.iter().chain(&blocks).map(|(path, text)| (path.as_str(), *text)));
+    compiled(&flow, &parts, cells)
 }
 
 /// The first version: a writer, its review and the merge.
@@ -186,10 +192,10 @@ fn shortened() -> Compiled {
     )
 }
 
-/// A version of the flow `staged` laid out one thing to a file, as the repository's flows are, so that a cell's
+/// A version of the flow `staged` that takes the engine's own data as the repository's flows do, so that a cell's
 /// condition may name the datum `../data/of_a_cell/handed_in.toml` makes for it: with this table of earlier ids, the
 /// engine's start and the owner's request, these blocks, each shown, and these cells in this order, on the line `main`.
-fn laid_out(table: &str, blocks: &[&str], cells: &[(&str, &str)]) -> Compiled {
+fn staged_with_handed_in(table: &str, blocks: &[&str], cells: &[(&str, &str)]) -> Compiled {
     let order: Vec<String> = cells.iter().map(|(id, _)| format!("\"{id}\"")).collect();
     let flow = format!(
         "name = \"staged\"\norder = [{}]\ndata = [\"start\", \"request\"]\nearlier_ids = {table}\n\
@@ -219,13 +225,11 @@ fn laid_out(table: &str, blocks: &[&str], cells: &[(&str, &str)]) -> Compiled {
         files.insert(format!("blocks/{block}.toml"), "shown = true\n".to_string());
     }
     let source = flow::Source {
-        laid_out: true,
         flow,
         cells: (cells.iter())
             .map(|(id, text)| (id.to_string(), text.to_string()))
             .collect(),
         files,
-        ..Default::default()
     };
     let mut has = has();
     has.sources.insert("handed_in".to_string());
@@ -236,7 +240,7 @@ fn laid_out(table: &str, blocks: &[&str], cells: &[(&str, &str)]) -> Compiled {
 /// A laid-out version whose review T2 runs only until it has handed its work in.
 fn handing() -> Compiled {
     let review = REVIEW_ONCE.replace("{cell}", "t2");
-    laid_out(
+    staged_with_handed_in(
         "[]",
         &["text", "reviewed", "merged"],
         &[("T1", WRITE), ("T2", &review), ("M1", MERGE)],
@@ -247,7 +251,7 @@ fn handing() -> Compiled {
 /// T2, a check, before it.
 fn handing_renumbered() -> Compiled {
     let review = REVIEW_ONCE.replace("{cell}", "t3");
-    laid_out(
+    staged_with_handed_in(
         "[{ ids = { T2 = \"T3\" } }]",
         &["text", "reviewed", "checked", "merged"],
         &[("T1", WRITE), ("T2", CHECK), ("T3", &review), ("M1", MERGE)],
