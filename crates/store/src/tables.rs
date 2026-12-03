@@ -13,7 +13,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use work::timed::{Job, Reading, Short, ShortHow, ShortOfTime, Source, Test};
 use work::{
-    Filled, Forked, KeptTime, LeftBehind, Measured, Measures, Merged, Moment, Observed, OnFlow, Pinged, Pulled, Ran,
+    Filled, Forked, KeptTime, LaunchId, LeftBehind, Measured, Measures, Merged, Moment, Observed, OnFlow, Pinged, Pulled, Ran,
     RanOn, Remark, SaidSession, Session, Spent, Talked, Time, Timed, Work,
 };
 
@@ -799,12 +799,13 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
 
     out.moments = rows(
         db,
-        "SELECT place, time FROM moments WHERE work = ?1 ORDER BY place",
+        "SELECT place, time, launch FROM moments WHERE work = ?1 ORDER BY place",
         w,
         |row| {
             Ok(Moment {
                 from: Seq(row.get(0)?),
                 at: Time(row.get(1)?),
+                launch: row.get::<_, Option<u64>>(2)?.map(LaunchId),
             })
         },
     )?;
@@ -1491,8 +1492,8 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
     for m in moments {
         execute(
             db,
-            "INSERT INTO moments (work, place, time) VALUES (?1, ?2, ?3)",
-            params![w, m.from.0, m.at.0],
+            "INSERT INTO moments (work, place, time, launch) VALUES (?1, ?2, ?3, ?4)",
+            params![w, m.from.0, m.at.0, m.launch.map(|launch| launch.0)],
         )?;
     }
     Ok(())

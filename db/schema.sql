@@ -490,6 +490,47 @@ CREATE TABLE slots_set (
     time INTEGER NOT NULL
 );
 
+-- The text of the installation's settings (`install.toml`) as the engine read it as it started, once for each text, by
+-- its digest (SHA-1, in hexadecimal). It holds the paths of this machine, so agents are not given it: the owner and the
+-- assistant read it from the store's file, and an agent sees which launches ran with the same text by `launches.settings`.
+CREATE TABLE settings_texts (
+    digest TEXT PRIMARY KEY,
+    text TEXT NOT NULL -- Hidden from agents.
+);
+
+-- The engine ran on this store from `time`, `n` counting from one in the order of the starts: one row for each start
+-- that got as far as running, with the program as it names itself (`program`: its version and the commit it was built
+-- from, as `wf-agents --version` says them, `unknown` where the build was given none) and the digest of the settings
+-- text it read (`settings`, a row of `settings_texts`; null for an engine that ran on a script, which reads no
+-- settings). A start refused before the store was opened (a settings file that does not read, a data directory another
+-- engine holds) is in no row: the engine's log says it. It is the installation's, not a work's.
+CREATE TABLE launches (
+    n INTEGER PRIMARY KEY,
+    time INTEGER NOT NULL,
+    program TEXT NOT NULL,
+    settings TEXT REFERENCES settings_texts (digest)
+);
+
+-- The version of each flow the launch installed, by the flow's name: a row of `flows`.
+CREATE TABLE launch_flows (
+    launch INTEGER NOT NULL REFERENCES launches (n),
+    name TEXT NOT NULL,
+    version TEXT NOT NULL REFERENCES flows (version),
+    PRIMARY KEY (launch, name)
+);
+
+-- How a launch ended, where the engine could say: `Stopped` (the stop the owner asked for, which `stops` says was asked,
+-- ended it), `Signal` (the program was sent TERM, INT or HUP; `why` names it), `Fault` (the engine's loop failed, or
+-- the engine could not go on from the store, which `why` says) or `Server` (the server of the pages ended first). A
+-- launch that has no row here and is followed by a later launch ended without saying how: it was killed, the machine
+-- lost power, or it failed past saying so. The latest launch with no row may be running.
+CREATE TABLE launch_ends (
+    launch INTEGER PRIMARY KEY REFERENCES launches (n),
+    time INTEGER NOT NULL,
+    how TEXT NOT NULL CHECK (how IN ('Stopped', 'Signal', 'Fault', 'Server')),
+    why TEXT NOT NULL
+);
+
 -- What the engine read of a nightly workflow of a project (`[ci.nightly]` of its declaration) on the main branch, at
 -- `read_at`, `n` counting from one: a row is kept only where the reading differs from the one before it of the same
 -- project and workflow, so the latest row of a workflow says how it stands. `state` is `Passed`, `Failed` (the latest
@@ -861,11 +902,15 @@ CREATE TABLE short_tests (
     FOREIGN KEY (work, at) REFERENCES short_of_time (work, at)
 );
 
--- A thing that happened to the work was taken at `time`, and its entries begin at the place `place`.
+-- A thing that happened to the work was taken at `time`, by the launch of the engine `launch`, and its entries begin at
+-- the place `place`. The launch that took an entry of any table of the work (a try, a round's beginning, what a round
+-- spent, a merge) is that of the latest moment of the work with `place` at or before the entry's `at`; it is null in a
+-- moment kept before launches were kept, which says only that it is not known.
 CREATE TABLE moments (
     work INTEGER NOT NULL REFERENCES works (number),
     place INTEGER NOT NULL,
     time INTEGER NOT NULL,
+    launch INTEGER REFERENCES launches (n),
     PRIMARY KEY (work, place)
 );
 

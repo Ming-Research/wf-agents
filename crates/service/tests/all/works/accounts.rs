@@ -38,7 +38,7 @@ fn keeping(tokens: &Arc<KeptTokens>) -> Carriers {
 /// The loop opened on the store with the trial flow and these carriers, or what kept it from opening.
 fn opened(store: Store, carriers: Carriers) -> Result<(), Fault> {
     let clock = Arc::new(TokioClock::new(START));
-    Service::open(Box::new(store), vec![trial_flow(), deliver_flow()], carriers, clock).map(drop)
+    Service::open(Box::new(store), vec![trial_flow(), deliver_flow()], carriers, clock, driver::Launch::new("test")).map(drop)
 }
 
 // What keeps the tokens being missing stops no start: an account in use whose token cannot be given fails each round

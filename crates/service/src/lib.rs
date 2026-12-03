@@ -64,10 +64,10 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
 use decide::{BlockId, CallId, CellId, Outsider, Pauser, RunId, Seq};
-use driver::{Asked, Driver, Failed, Found, Lacks, NewItem, Source, Todo, Wake};
+use driver::{Asked, Driver, Failed, Found, Lacks, Launch, NewItem, Source, Todo, Wake};
 use engine::{Effect, Event};
 use flow::{CellSpec, Compiled, Kind};
-use store::{AccountAct, AccountKind, ItemNumber, Storage, WorkNumber};
+use store::{AccountAct, AccountKind, EndHow, ItemNumber, Storage, WorkNumber};
 use tokio::sync::{broadcast, mpsc, oneshot};
 use work::{Ask, Call, RanOn, Time};
 
@@ -150,6 +150,9 @@ pub enum Message {
         pause: bool,
         reply: oneshot::Sender<Result<(), Refusal>>,
     },
+    /// The launch the loop runs for ends, and with it the loop, at once: the signal the program was sent, the fault that
+    /// stopped it or the server that ended; `why` says which, in words.
+    Ending { how: EndHow, why: String },
     /// The engine is asked to stop: once what is under way has ended, or, where `at_once`, at once.
     Stop {
         at_once: bool,
@@ -441,14 +444,16 @@ impl Service {
         flows: Vec<Compiled>,
         carriers: Carriers,
         clock: Arc<dyn Clock>,
+        launch: Launch,
     ) -> Result<(Service, Inbox), Fault> {
         let now = clock.now().map_err(Fault::Clock)?;
         let by_name = (flows.iter())
             .map(|flow| (flow.name.clone(), Arc::new(flow.clone())))
             .collect();
         let policy = carriers.agents.policy();
-        let (mut driver, todos) = Driver::open(store, flows, carriers.slots, policy, carriers.tests_tool.clone(), now)
-            .map_err(Fault::Driver)?;
+        let (mut driver, todos) =
+            Driver::open(store, flows, carriers.slots, policy, carriers.tests_tool.clone(), now, launch)
+                .map_err(Fault::Driver)?;
         if let Some(children) = carriers.children {
             driver.hold_children(children);
         }
@@ -503,12 +508,36 @@ impl Service {
     /// ([`Driver::may_end`]).
     pub async fn run(mut self, mut inbox: Inbox) -> Result<(), Fault> {
         while let Some(message) = inbox.recv().await {
-            self.take(message)?;
-            if self.driver.may_end() {
+            let ending = matches!(message, Message::Ending { .. });
+            if let Err(fault) = self.take(message) {
+                self.end_launch_at_fault(&fault);
+                return Err(fault);
+            }
+            if ending {
+                return Ok(());
+            }
+            if let Some(stop) = self.driver.stopping()
+                && self.driver.may_end()
+            {
+                let why = match stop.at_once {
+                    true => "the owner asked the engine to stop at once",
+                    false => "the owner asked the engine to stop once what was under way had ended",
+                };
+                let now = self.now()?;
+                (self.driver.end_launch(now, EndHow::Stopped, why.to_string())).map_err(|e| Fault::Driver(driver::Fault::Store(e)))?;
                 return Ok(());
             }
         }
         unreachable!("the loop holds a way into its own channel, which therefore never closes")
+    }
+
+    /// Keeps that the launch ended in this fault, where the store can still keep it; where it cannot, the fault the loop
+    /// gives is what is left to say.
+    fn end_launch_at_fault(&mut self, fault: &Fault) {
+        if let Ok(now) = self.now() {
+            // default: a store that fails is what may have stopped the loop, and the fault it gives says so.
+            let _ = self.driver.end_launch(now, EndHow::Fault, format!("{fault}"));
+        }
     }
 
     /// Takes one thing: gives it to the driver, hands out what is to be done, and tells whoever listens what changed.
@@ -756,6 +785,11 @@ impl Service {
                         }
                     }
                 }
+            }
+            Message::Ending { how, why } => {
+                let now = self.now()?;
+                (self.driver.end_launch(now, how, why)).map_err(|e| Fault::Driver(driver::Fault::Store(e)))?;
+                return Ok(());
             }
             Message::Stop { at_once, reply } => {
                 let now = self.now()?;
@@ -1639,6 +1673,12 @@ impl Handle {
     pub fn nightly(&self, read: store::NightlyRead) {
         // default: the send fails only where the loop has ended, as the doc says ("nothing where the loop has ended").
         let _ = self.to.send(Message::Nightly { read });
+    }
+
+    /// Says that the launch ends, as the loop is to end at once, and how: nothing where the loop has ended already.
+    pub fn ending(&self, how: EndHow, why: String) {
+        // default: the send fails only where the loop has ended, and then the end is kept or cannot be.
+        let _ = self.to.send(Message::Ending { how, why });
     }
 
     /// Says the nightly workflows a project's declaration names, as the engine starts; nothing where the loop has ended.
@@ -2582,7 +2622,7 @@ mod tests {
             };
             let deliver = flow::compile(&source, &has).expect("the deliver flow compiles");
             let (mut service, inbox) =
-                Service::open(Box::new(store), vec![trial, deliver], carriers, clock).expect("it opens");
+                Service::open(Box::new(store), vec![trial, deliver], carriers, clock, Launch::new("test")).expect("it opens");
             let home = NewItem {
                 title: "Home".to_string(),
                 level: "1".to_string(),

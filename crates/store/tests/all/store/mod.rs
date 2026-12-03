@@ -819,6 +819,7 @@ fn of_the_new_form() -> Work {
     b.w.moments.push(Moment {
         from: Seq(1),
         at: Time(START),
+        launch: None,
     });
     b.w
 }

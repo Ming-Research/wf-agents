@@ -1059,6 +1059,7 @@ mod tests {
             .map(|(from, at)| work::Moment {
                 from: Seq(*from),
                 at: Time(*at),
+                launch: None,
             })
             .collect();
         let tools = |from: u64, until: u64| Stretch {
@@ -2075,6 +2076,7 @@ mod tests {
         .map(|(from, at)| work::Moment {
             from: Seq(*from),
             at: Time(*at),
+            launch: None,
         })
         .collect();
         assert_eq!(
@@ -2134,6 +2136,7 @@ mod tests {
             .map(|(from, at)| work::Moment {
                 from: Seq(*from),
                 at: Time(*at),
+                launch: None,
             })
             .collect();
         let got = with_kept(&flow(), &work, |kept| {
@@ -2180,10 +2183,12 @@ mod tests {
         work.moments.push(work::Moment {
             from: Seq(base),
             at: Time(3500),
+            launch: None,
         });
         work.moments.push(work::Moment {
             from: Seq(base + 2),
             at: Time(5500),
+            launch: None,
         });
         let everything = [Span {
             from: Time(4000),
@@ -2281,6 +2286,7 @@ mod tests {
         .map(|(from, at)| work::Moment {
             from: Seq(*from),
             at: Time(*at),
+            launch: None,
         })
         .collect();
         let reading = |asking: &str| Timed {

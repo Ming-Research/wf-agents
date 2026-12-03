@@ -134,7 +134,7 @@ async fn a_carrier_that_answers_a_round_twice_for_a_work_that_ended_adds_an_obse
     };
     let clock = Arc::new(TokioClock::new(START));
     let (mut service, mut inbox) =
-        Service::open(Box::new(store), vec![trial_flow(), deliver_flow()], carriers, clock).unwrap();
+        Service::open(Box::new(store), vec![trial_flow(), deliver_flow()], carriers, clock, driver::Launch::new("test")).unwrap();
     let (_, work) = add_to(&mut service, new_item("Greet the user", &[]));
     assert_eq!(act_on(&mut service, work, Act::Resume), (Ok(Acted::default()), Ok(())));
     assert_eq!(

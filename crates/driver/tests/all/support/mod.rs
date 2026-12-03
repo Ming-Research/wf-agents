@@ -671,6 +671,14 @@ impl Storage for Failing {
         self.store.keep_slots(record)
     }
 
+    fn keep_launch(&mut self, record: &store::LaunchRecord) -> Result<work::LaunchId, store::Fault> {
+        self.store.keep_launch(record)
+    }
+
+    fn keep_launch_end(&mut self, end: &store::LaunchEnd) -> Result<(), store::Fault> {
+        self.store.keep_launch_end(end)
+    }
+
     fn nightly_reads(&self) -> Result<Vec<store::NightlyRead>, store::Fault> {
         self.store.nightly_reads()
     }
@@ -738,7 +746,7 @@ pub fn open_with_policy(
         flows.push(deliver());
     }
     (
-        Driver::open(Box::new(store), flows, slots, policy, tests_tool, now),
+        Driver::open(Box::new(store), flows, slots, policy, tests_tool, now, driver::Launch::new("test")),
         calls,
     )
 }

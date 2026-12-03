@@ -165,6 +165,14 @@ impl Storage for Failing {
         self.store.keep_slots(record)
     }
 
+    fn keep_launch(&mut self, record: &store::LaunchRecord) -> Result<work::LaunchId, store::Fault> {
+        self.store.keep_launch(record)
+    }
+
+    fn keep_launch_end(&mut self, end: &store::LaunchEnd) -> Result<(), store::Fault> {
+        self.store.keep_launch_end(end)
+    }
+
     fn nightly_reads(&self) -> Result<Vec<store::NightlyRead>, store::Fault> {
         self.store.nightly_reads()
     }
@@ -232,7 +240,7 @@ fn opened_on(dir: &tempfile::TempDir, rigs: &Rigs) -> Result<(Service, Inbox), s
     };
     let carriers = Scripted::new(crate::works::trial_script()).carriers();
     let clock = Arc::new(TokioClock::new(START));
-    Service::open(Box::new(store), vec![trial_flow(), deliver_flow()], carriers, clock)
+    Service::open(Box::new(store), vec![trial_flow(), deliver_flow()], carriers, clock, driver::Launch::new("test"))
 }
 
 /// The loop on a store whose saves fail once `saves` holds a number, and the way to set it.
@@ -292,7 +300,7 @@ async fn the_time_is_asked_of_the_loop_and_is_its_clocks() {
     let carriers = Scripted::new(crate::works::trial_script()).carriers();
     let clock = Arc::new(TokioClock::new(START));
     let (mut service, mut inbox) =
-        Service::open(Box::new(store), vec![trial_flow(), deliver_flow()], carriers, clock).expect("the loop opens");
+        Service::open(Box::new(store), vec![trial_flow(), deliver_flow()], carriers, clock, driver::Launch::new("test")).expect("the loop opens");
     let handle = service.handle();
     let asked = tokio::spawn(async move { handle.now().await });
     let message = inbox.recv().await.expect("the loop is asked");

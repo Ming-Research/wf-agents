@@ -430,7 +430,7 @@ pub fn running_compiled(
     bound: u64,
 ) -> (Running, Arc<web::items_cache::ItemsCache>, service::Handle) {
     let clock = Arc::new(TokioClock::new(work::Time(START)));
-    let (service, inbox) = Service::open(store, vec![flow, deliver_flow()], carriers, clock).unwrap();
+    let (service, inbox) = Service::open(store, vec![flow, deliver_flow()], carriers, clock, driver::Launch::new("test")).unwrap();
     let handle = service.handle();
     tokio::spawn(service.run(inbox));
     let flows = Flows::dirs(trial_dir().join("flow"), Box::new(trial_has));

@@ -2361,6 +2361,7 @@ mod tests {
         work.moments.push(work::Moment {
             from: decide::Seq(1),
             at: Time(1_000),
+            launch: None,
         });
         work.pinged.push(work::Pinged {
             at: decide::Seq(2),
@@ -2406,6 +2407,7 @@ mod tests {
             work.moments.push(work::Moment {
                 from: decide::Seq(1),
                 at: Time(1_000),
+                launch: None,
             });
         }
         work.left_behind.push(work::LeftBehind {
@@ -2500,6 +2502,7 @@ mod tests {
         work.moments.push(work::Moment {
             from: decide::Seq(1),
             at: Time(1_000),
+            launch: None,
         });
         assert_eq!(
             short_of_time_of(stored.kept(&installed, &on, &work)).expect("the part is made"),

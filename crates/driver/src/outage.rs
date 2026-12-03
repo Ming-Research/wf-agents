@@ -1252,6 +1252,7 @@ mod tests {
                 self.work.moments.push(work::Moment {
                     from: place,
                     at: Time(at),
+                    launch: None,
                 });
             }
             place

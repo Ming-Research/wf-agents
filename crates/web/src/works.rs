@@ -5555,6 +5555,7 @@ pub(crate) mod tests {
             .map(|place| Moment {
                 from: Seq(place),
                 at: Time((place - 1) * 1000),
+                launch: None,
             })
             .collect();
         work.ran.push(Ran {
@@ -5642,6 +5643,7 @@ pub(crate) mod tests {
         work.moments.push(Moment {
             from: Seq(1),
             at: Time(0),
+            launch: None,
         });
         (flow(), earlier(outline), work)
     }
@@ -5771,6 +5773,7 @@ pub(crate) mod tests {
             work.moments.push(work::Moment {
                 from: decide::Seq(from),
                 at: Time(at),
+                launch: None,
             });
         }
         work.pinged.push(work::Pinged {
@@ -6285,6 +6288,7 @@ pub(crate) mod tests {
         work.moments.push(work::Moment {
             from: Seq(1),
             at: Time(1500),
+            launch: None,
         });
         work.pulls.push(work::Pulled {
             at: Seq(1),
@@ -6355,7 +6359,7 @@ pub(crate) mod tests {
     fn a_summary_whose_state_cannot_be_worked_out_is_given_with_every_other_part_as_worked_out() {
         let flow = flow_with("takes_turn = true\n");
         let store = store::Store::in_memory().expect("the store is made");
-        let (mut driver, _) = Driver::open(Box::new(store), vec![flow, only_delivers()], 2, None, None, Time(1000))
+        let (mut driver, _) = Driver::open(Box::new(store), vec![flow, only_delivers()], 2, None, None, Time(1000), driver::Launch::new("test"))
             .expect("the driver opens");
         let home = driver::NewItem {
             title: "Home".to_string(),

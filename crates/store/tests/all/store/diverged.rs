@@ -283,6 +283,7 @@ fn a_work_changed_at_an_entry_the_store_holds_is_refused_for_every_table_and_not
         given.moments.push(Moment {
             from: Seq(1_000_000),
             at: Time(START * 2),
+            launch: None,
         });
         refused(&db, &mut store, work, &given, table, entry, Divergence::Changed);
     }

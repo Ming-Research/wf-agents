@@ -4011,10 +4011,12 @@ mod tests {
                     work::Moment {
                         from: Seq(1),
                         at: work::Time(1_000_000),
+                        launch: None,
                     },
                     work::Moment {
                         from: Seq(5),
                         at: work::Time(6_000_000),
+                        launch: None,
                     },
                 ],
                 ..ran_once(sonnet())
@@ -4556,6 +4558,7 @@ mod tests {
         let moment = |from, at| work::Moment {
             from: Seq(from),
             at: work::Time(at),
+            launch: None,
         };
         work.moments = [
             (1, 1_000_000),
@@ -5516,6 +5519,7 @@ mod tests {
             work.moments.push(work::Moment {
                 from: Seq(0),
                 at: work::Time(1_000),
+                launch: None,
             });
             work
         };

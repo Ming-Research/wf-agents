@@ -110,7 +110,7 @@ async fn a_start_refused_and_given_again_after_the_item_is_corrected_is_given_th
     carriers.acts = starting.clone();
     let clock: Arc<dyn service::Clock> = Arc::new(TokioClock::new(START));
     let (mut service, mut inbox) =
-        Service::open(Box::new(store), vec![placing(), deliver_flow()], carriers, clock).expect("the loop opens");
+        Service::open(Box::new(store), vec![placing(), deliver_flow()], carriers, clock, driver::Launch::new("test")).expect("the loop opens");
     let item = NewItem {
         title: "Continue the old work".to_string(),
         level: "1".to_string(),

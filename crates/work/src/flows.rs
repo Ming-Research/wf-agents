@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use decide::{Reading, Seq};
 use serde::{Deserialize, Serialize};
 
-use crate::{Moment, Time, Work, digest};
+use crate::{Moment, Taken, Work, digest};
 
 /// From this place on, the work runs on this version of its flow: none where the version it ran on was not kept, as of
 /// a work that had ended as the engine first kept versions.
@@ -100,11 +100,11 @@ impl Work {
     /// Puts the work on this version of its flow at this time, from its next place on, what it recorded before reading
     /// through this reading. Nothing else is added to the work before it is saved, so that what the store holds of it
     /// before the entry is what it held already.
-    pub fn onto(&mut self, now: Time, version: Option<String>, reading: Reading) {
+    pub fn onto(&mut self, now: impl Into<Taken>, version: Option<String>, reading: Reading) {
         let at = self.tick();
         self.read(at, reading);
         self.flows.push(OnFlow { at, version });
-        self.moments.push(Moment { from: at, at: now });
+        self.moments.push(Moment::of(at, now.into()));
     }
 }
 
@@ -115,6 +115,7 @@ mod tests {
     };
 
     use super::*;
+    use crate::Time;
 
     fn started(at: u64, cell: &str, block: &str) -> Started {
         Started {
