@@ -1,6 +1,7 @@
 // What the owner chose of how a view shows, kept in this browser so that it stands when the view is left and shown
 // again and when the page is loaded again: which of a switch's choices, whether a window is out, the order of a list,
-// which items of a tree are folded, which projects' groups of a list are folded, the order of the projects.
+// which states a list hides, which items of a tree are folded, which projects' groups of a list are folded, the order
+// of the projects.
 // Kept only where the browser lets it be: a page that keeps nothing still works, at its first choices. Widths are kept
 // the same way (`sizes.ts`).
 import { useCallback, useMemo, useState } from 'react';
@@ -51,6 +52,9 @@ export const CHOICE_KEYS = {
   workWindow: 'wf-agents.work-window',
   /// The order of the list of works.
   worksOrder: 'wf-agents.works-order',
+  /// The states whose works the list of works hides: those hidden, not those shown, so that a state the page comes to
+  /// have later is shown until the owner hides it.
+  worksHidden: 'wf-agents.works-hidden',
   /// The projects whose group the owner folded in the list of works, and in the observations.
   worksFolded: 'wf-agents.works-folded',
   observationsFolded: 'wf-agents.observations-folded',

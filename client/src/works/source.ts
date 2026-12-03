@@ -29,6 +29,7 @@ import type {
   Following,
   Engine,
   EngineAct,
+  Item,
   Items,
   ItemsRead,
   NewTalkMessage,
@@ -42,6 +43,7 @@ import type {
   VersionPage,
   WorkPage,
 } from '../works-api';
+import type { Source as ConsoleSource } from '../console/source';
 import { pulsing } from './state-marks';
 import { workName } from './words';
 
@@ -104,17 +106,44 @@ export const INTERFACE: Source = {
   },
 };
 
+/// The console's made-up items with its project of every state a work can stand in (console/fixtures.ts), made once,
+/// when first asked for.
+let statesMade: Promise<ConsoleSource> | null = null;
+
+function statesSource(): Promise<ConsoleSource> {
+  if (statesMade === null) {
+    statesMade = import('../console/fixtures').then((f) => f.fixtureSource(Date.now(), 1, true));
+  }
+  return statesMade;
+}
+
+/// The items of the console's made-up project of every state a work can stand in.
+async function stateItems(): Promise<Item[]> {
+  const [source, f] = await Promise.all([statesSource(), import('../console/fixtures')]);
+  return (await source.items.loadItems()).items.filter((i) => i.project === f.STATES_PROJECT);
+}
+
 /// The fixtures, of as many projects as the address asks for (`projectsAsked`) or else of their own number of them,
-/// loaded only when asked for, so that the page as built for the interface does not carry them. What the owner does to
-/// a fixture, and says in an item's talk, is only logged, and no stream of changes is opened.
-export const fixturesOf = (projects: number | null): Source => ({
+/// loaded only when asked for, so that the page as built for the interface does not carry them; with `states`, the
+/// console's made-up project of every state a work can stand in as well (`?fixtures&states`), whose works and talks are
+/// read from the console's made-up items. What the owner does to a fixture, and says in an item's talk, is only
+/// logged, and no stream of changes is opened.
+export const fixturesOf = (projects: number | null, states = false): Source => ({
   loadCopies: async () => (await import('./fixtures')).fixtureCopies(),
-  // default: `projects` is the optional number of made-up projects, handed on, and the fixtures have their own.
-  loadItems: async () => (await import('./fixtures')).fixtureItems(projects ?? undefined),
+  loadItems: async () => {
+    // default: `projects` is the optional number of made-up projects, handed on, and the fixtures have their own.
+    const made = (await import('./fixtures')).fixtureItems(projects ?? undefined);
+    return states ? { ...made, items: [...made.items, ...(await stateItems())] } : made;
+  },
   // default: `projects` is the optional number of made-up projects, handed on, and the fixtures have their own.
   loadProjects: async () => (await import('./fixtures')).fixtureProjects(projects ?? undefined),
-  // default: `projects` is the optional number of made-up projects, handed on, and the fixtures have their own.
-  loadWork: async (work) => (await import('./fixtures')).fixtureWork(work, projects ?? undefined),
+  loadWork: async (work) => {
+    if (states && (await stateItems()).some((i) => i.work.number === work)) {
+      return (await statesSource()).loadWork(work);
+    }
+    // default: `projects` is the optional number of made-up projects, handed on, and the fixtures have their own.
+    return (await import('./fixtures')).fixtureWork(work, projects ?? undefined);
+  },
   loadVersion: async (work, block, number) => (await import('./fixtures')).fixtureVersion(work, block, number),
   loadRound: async (work, run, round) => (await import('./fixtures')).fixtureRound(work, run, round),
   loadTold: async (work, run, round) => (await import('./fixtures')).fixtureTold(work, run, round),
@@ -142,8 +171,13 @@ export const fixturesOf = (projects: number | null): Source => ({
     console.info(`works/${work}/acts`, what);
     return null;
   },
-  // default: `projects` is the optional number of made-up projects, handed on, and the fixtures have their own.
-  loadTalk: async (item) => (await import('./fixtures')).fixtureTalk(item, projects ?? undefined),
+  loadTalk: async (item) => {
+    if (states && (await stateItems()).some((i) => i.number === item)) {
+      return (await statesSource()).loadTalk(item);
+    }
+    // default: `projects` is the optional number of made-up projects, handed on, and the fixtures have their own.
+    return (await import('./fixtures')).fixtureTalk(item, projects ?? undefined);
+  },
   // What is said is only logged, as an act is, and given the number after the last one read, which no read holds.
   sayInTalk: async (item, said) => {
     console.info(`items/${item}/talk`, said);
@@ -215,7 +249,8 @@ export function readerOf(source: Source, work: number): Reader {
 
 /// The source the page's address names.
 export function sourceOf(search: string): Source {
-  return usesFixtures(search) ? fixturesOf(projectsAsked(search)) : INTERFACE;
+  if (!usesFixtures(search)) return INTERFACE;
+  return fixturesOf(projectsAsked(search), new URLSearchParams(search).has('states'));
 }
 
 export const SourceContext = createContext<Source>(

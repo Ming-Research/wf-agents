@@ -3,9 +3,10 @@ import '../dom-setup';
 
 import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useBarItems } from '../Engine';
+import { CHOICE_KEYS } from '../kept';
 import { stateKeyOf } from '../testing';
 import type { Changed, Items } from '../works-api';
 import { fixtureCopies, fixtureItems } from './fixtures';
@@ -29,10 +30,13 @@ vi.mock('./words', async (original) => {
 });
 
 let unmounts: (() => void)[] = [];
+// Every state shown, so that each work drawn is listed.
+beforeEach(() => localStorage.setItem(CHOICE_KEYS.worksHidden, ''));
 afterEach(() => {
   for (const u of unmounts) u();
   unmounts = [];
   document.body.innerHTML = '';
+  localStorage.clear();
 });
 
 /// How many works the list is measured with: several hundred, as the owner's engine comes to hold.
