@@ -154,27 +154,33 @@ criterion of 100 ms for the real works is not shown.
 
 ### What the bar of a work going on takes
 
-The page reads the bar of each work going on at each look. The question is whether reading it from the whole of
-`time::stretches` costs no more than the exact reading for each cell, as it was (at most 96 cells, each decided on its
-own), on a work with many waits. Four constructed works of one flow, read by a scratch test that failed on purpose with
-the numbers (commits `4f56f191f` and `768b5884b`, not kept): a work whose round fails and is let on again a second later,
-again and again, with some writes written in each wait. Each work was read in three requests of three readings; the table
-gives the number of decisions on the records, then each request's median in milliseconds. Three ways of reading the
-bar's 96 cells, each on a fresh `Waits`; no cell differed between them in any reading.
+The page reads the bar of each work going on at each look. The question is whether reading it by looking costs no more than
+the exact reading for each cell, as it was (at most 96 cells, each decided on its own), and whether reading the whole of
+`time::stretches` would. Four constructed works of one flow, read by a scratch test that failed on purpose with the numbers
+(commit `25f05e3b1`, not kept): a work whose round fails and is let on again a second later, again and again, with some
+writes written in each wait. Each work was read in three requests of three readings each. The table gives the number of
+decisions on the records, then each request's median in milliseconds (the second and third requests ran on a machine that
+was busier, and their readings spread by up to 1.6 times). Three ways of reading the bar's cells, each on a fresh `Waits`,
+the looking being given only the middles of the cells that wait, as the bar gives them; no cell differed between the three
+ways in any reading.
 
-| work | moments | one cell at a time (main's way) | the whole of `stretches` | the middle of each cell, by looking |
+| work | moments | one cell at a time (main's way) | the whole of `stretches` | the middles of the cells that wait, by looking |
 |---|---|---|---|---|
-| 87 waits, 0 writes each | 175 | 48: 3.6, 3.6, 3.5 | 87: 6.5, 6.5, 6.5 | 16: 1.2, 1.2, 1.2 |
-| 87 waits, 10 writes each | 1,045 | 48: 32.1, 32.2, 32.2 | 174: 116.1, 116.2, 116.5 | 16: 11.0, 11.0, 12.2 |
-| 87 waits, 25 writes each | 2,350 | 48: 140.2, 140.7, 139.4 | 174: 509.0, 507.9, 502.7 | 16: 47.9, 48.1, 47.6 |
-| 20 waits, 25 writes each | 541 | 46: 12.7, 12.7, 12.6 | 40: 11.3, 11.2, 11.3 | 40: 11.0, 10.9, 11.6 |
+| 87 waits, 0 writes each | 175 | 48: 3.6, 4.7, 3.6 | 87: 6.6, 9.0, 6.4 | 48: 3.5, 5.8, 3.5 |
+| 87 waits, 10 writes each | 1,045 | 48: 29.3, 46.8, 32.5 | 174: 106.1, 166.8, 124.9 | 48: 29.4, 44.9, 30.2 |
+| 87 waits, 25 writes each | 2,350 | 48: 124.4, 125.1, 193.3 | 174: 447.7, 454.8, 770.9 | 48: 124.2, 125.2, 221.5 |
+| 20 waits, 25 writes each | 541 | 46: 11.8, 12.0, 17.5 | 40: 10.4, 10.5, 16.3 | 40: 10.1, 10.2, 15.2 |
 
 The whole of `stretches` is dearer than one cell at a time on a work of many waits: it decides the two ends of every
 wait, 174 decisions where the bar had 48, at 3.6 times the time on the third work. Read so, the page would be slower on
-exactly the works with most waits, so the bar of a work going on does not read it. The looking at the cells' middles,
-which are the times the bar draws, makes at most as many decisions as before (16, 16, 16 and 40 against 48, 48, 48 and
-46) and takes 0.3 to 0.9 of the time (11.0 against 12.7 ms on the fourth, where the waits are fewer than the cells and the
-three ways read alike). A work that ended keeps its stretches once, as it ends, so its cost is not paid at each look.
+exactly the works with most waits, so the bar of a work going on does not read it. The looking at the cells' middles
+makes no more decisions than the cell-by-cell reading and takes the same time within the spread of the machine (0.96 to
+1.0 of it on the first three works in the first request), and fewer where a run holds more than one cell: 40 decisions
+against 46 on the fourth, which is 0.86 of its time. On the first three works each wait is shorter than a cell and a
+round lies between any two cells that wait, so every cell that waits is a run of its own and there is nothing to save. Where a long wait holds many
+cells, the looking decides the two ends of it and not each cell (`the_waits_at_the_middles_of_a_bars_cells_...` bounds
+the decisions at a quarter of the cell-by-cell reading on a work with a record every hundred milliseconds); no reading of the time on a work
+of that shape was taken. A work that ended keeps its stretches once, as it ends, so its cost is not paid at each look.
 These are works the tests build; the three largest real works were not read (see above).
 
 ## What this work did not keep
