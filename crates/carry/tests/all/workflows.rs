@@ -774,6 +774,38 @@ fn every_test_of_a_run_is_reported_as_junit_in_the_artifact_test_results() {
     }
 }
 
+// The seconds each step of the fast check took, which the engine reads to judge each step by its own history: the lint
+// job writes its file in a directory named by the job, `lint`, under the directory it uploads as an artifact of its own
+// (`test-results-lint`, since an artifact is written by one job), so that the engine reads it as the job's; and each
+// command of the tests job writes its file into the directory of the job `test`, which the job uploads as
+// `test-results`. A path that is not the same in the two places uploads nothing, which the upload does not fail for.
+#[test]
+fn the_lint_job_uploads_the_seconds_of_its_steps_in_an_artifact_of_its_own_under_the_name_of_its_job() {
+    let lint = fast_script("ci/fast_lint.py --results");
+    assert!(
+        lint.contains("--results \"$RUNNER_TEMP/lint-results/lint\""),
+        "the lint job does not write its seconds in the directory `lint` of what it uploads: {lint}"
+    );
+    let text = workflow("fast.yml");
+    let jobs = block(&text, "jobs");
+    let lines = under(&jobs, "lint");
+    let upload = lines
+        .iter()
+        .position(|l| l.trim() == "name: test-results-lint")
+        .expect("the lint job uploads no test-results-lint");
+    let upload_path = lines[upload..]
+        .iter()
+        .find(|l| l.trim().starts_with("path:"))
+        .expect("the upload names no path")
+        .trim();
+    assert_eq!(upload_path, "path: ${{ runner.temp }}/lint-results");
+    // It uploads whatever came of the lint, a failed one included, as the tests job does.
+    assert!(
+        lines[..upload].iter().rev().take(3).any(|l| l.contains("!cancelled()")),
+        "the upload of the lint's seconds is not made where the lint failed"
+    );
+}
+
 /// Where a job of ci.yml names its results (`RESULTS`, in the step that names them) and the path its upload takes.
 fn results_and_upload(text: &str, job: &str, artifact: &str) -> (String, String) {
     let jobs = block(text, "jobs");
@@ -1136,8 +1168,9 @@ fn the_page_step_runs_the_page_command_on_the_names_the_rust_command_left() {
     );
 }
 
-// The fast lint measures the change against the commit `take` gives (LINT_BASE), and with none checks everything. The
-// command is stood in for by a `python3` that keeps what it was given. Under bash: a few milliseconds.
+// The fast lint measures the change against the commit `take` gives (LINT_BASE), and with none checks everything, and
+// writes the seconds of its steps under the runner's temporary directory, where the job uploads them from. The command
+// is stood in for by a `python3` that keeps what it was given. Under bash: a few milliseconds.
 #[test]
 fn the_fast_lint_is_measured_against_the_base_take_gives_and_without_one_checks_everything() {
     let script = script_of("fast.yml", "LINT_BASE");
@@ -1153,12 +1186,21 @@ fn the_fast_lint_is_measured_against_the_base_take_gives_and_without_one_checks_
     )
     .expect("the stub");
     let base = "0123456789abcdef0123456789abcdef01234567";
+    let temp = dir.path().join("temp");
+    let t = temp.display();
     for (given, asked) in [
-        (base, format!("-I ci/fast_lint.py --base {base}\n")),
-        ("", "-I ci/fast_lint.py\n".to_string()),
+        (
+            base,
+            format!("-I ci/fast_lint.py --results {t}/lint-results/lint --base {base}\n"),
+        ),
+        ("", format!("-I ci/fast_lint.py --results {t}/lint-results/lint\n")),
     ] {
         std::fs::write(&calls, "").expect("the calls");
-        let env = [("BASH_ENV", stub.to_str().expect("a path")), ("LINT_BASE", given)];
+        let env = [
+            ("BASH_ENV", stub.to_str().expect("a path")),
+            ("RUNNER_TEMP", temp.to_str().expect("a path")),
+            ("LINT_BASE", given),
+        ];
         run_script(&script, dir.path(), &env);
         assert_eq!(read(&calls), asked);
     }

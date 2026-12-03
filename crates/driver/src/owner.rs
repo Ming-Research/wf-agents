@@ -518,12 +518,13 @@ mod tests {
                 handed: Vec::new(),
                 asks: Vec::new(),
                 found: Vec::new(),
-                said,
+                said: Box::new(said),
                 engine: Vec::new(),
                 waits_for: None,
                 read: Vec::new(),
                 seen: Vec::new(),
                 protected: Default::default(),
+                expected: Default::default(),
             },
         );
         for (i, (name, waits)) in asked.iter().enumerate() {

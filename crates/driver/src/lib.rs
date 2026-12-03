@@ -191,6 +191,13 @@ pub const MERGED: &str = "merged";
 /// Why each item an item is added under comes to depend on it, as the changes the add makes of them say.
 pub const ADDED_UNDER: &str = "It was added under this item.";
 
+/// The source of the block the engine writes as a round of a line that may change the work ends, where the work's branch
+/// changes a file of the project's expected values: each such file with the reason the work gave for it.
+pub const EXPECTED_FILES: &str = "expected_files";
+
+/// The words the datum [`EXPECTED_FILES`]' definition gives in its `writes`, each a text the engine fills.
+pub const EXPECTED_WORDS: [&str; 2] = ["file", "none"];
+
 /// The source of the block the driver writes as the owner starts a work: the work, added paused, is let on with nothing
 /// of it started. The block has no content to speak of; its version is what runs the cell that starts the work.
 pub const START: &str = "start";
@@ -202,12 +209,13 @@ pub const MAIN: &str = "main";
 /// The texts the engine fills for the blocks of each source it writes, which a block of that source gives in its
 /// `writes` (what [`flow::Has::texts`] holds): the `between` and the two values of [`DEPENDENCIES`], the `text` of
 /// [`START`], of [`MAIN`] and of [`engine::handed_in::HANDED_IN`], the two values and `between` of
-/// [`engine::asked::ASKED`], and the words of the datum of the tests' times and of the calls of `run_tests`.
+/// [`engine::asked::ASKED`], the words of the datum of the tests' times and of the calls of `run_tests`, and those of
+/// the datum of the changed files of the project's expected values.
 pub fn texts() -> BTreeMap<String, Vec<String>> {
     use engine::asked::{ANSWERED, ASKED, WAITING as UNANSWERED};
     use engine::handed_in::HANDED_IN;
     let keys = |keys: &[&str]| keys.iter().map(|key| key.to_string()).collect::<Vec<_>>();
-    let sources: [(&str, Vec<String>); 7] = [
+    let sources: [(&str, Vec<String>); 8] = [
         (DEPENDENCIES, keys(&[MERGED, WAITING, BETWEEN])),
         (START, keys(&[TEXT])),
         (MAIN, keys(&[TEXT])),
@@ -215,6 +223,7 @@ pub fn texts() -> BTreeMap<String, Vec<String>> {
         (HANDED_IN, keys(&[TEXT])),
         (timed::TEST_TIMES, keys(&timed::WORDS)),
         (timed::TEST_RUNS, keys(&timed::RUNS_WORDS)),
+        (EXPECTED_FILES, keys(&EXPECTED_WORDS)),
     ];
     sources
         .into_iter()
@@ -374,6 +383,9 @@ pub fn faults(flow: &Compiled) -> Vec<String> {
         ("observed.unsaved_text", &waits.observed.unsaved_text),
         ("observed.held_title", &waits.observed.held_title),
         ("observed.held_text", &waits.observed.held_text),
+        ("observed.slower_title", &waits.observed.slower_title),
+        ("observed.slower_text", &waits.observed.slower_text),
+        ("observed.slower_text_unowned", &waits.observed.slower_text_unowned),
         ("paused.cache_miss_fault", &waits.paused.cache_miss_fault),
         ("paused.cache_miss_unknown", &waits.paused.cache_miss_unknown),
         ("paused.batch_owner", &waits.paused.batch_owner),
@@ -3524,6 +3536,80 @@ impl Driver {
         Ok(noted)
     }
 
+    /// Says, in one observation of the engine's own project for each, every step of the work's last fast run that became
+    /// slower and was not said before ([`timed::steps_slower`]), and gives how many it said: what a run adds to the
+    /// history can change what is said of its own steps alone. The observation is of the work whose merge made the commit
+    /// the step became slower from, where the commit names one the engine has; else it is shaped as an architect's, with
+    /// no work. What it said is kept with it, in the same transaction, so that it is not said again. Where the store
+    /// fails, the driver stops.
+    pub fn note_slow_steps(&mut self, now: Time, engine_project: &str, work: WorkNumber) -> Result<usize, Fault> {
+        let Some(held) = self.works.get(&work) else {
+            return Ok(0);
+        };
+        let Some(last) = held.work.timed.last() else {
+            return Ok(0);
+        };
+        let only = (held.item.project.as_deref(), &last.reading);
+        let slower = timed::steps_slower(
+            self.works.values().flat_map(|held| {
+                let project = held.item.project.as_deref();
+                held.work.timed.iter().map(move |t| (project, &t.reading))
+            }),
+            Some(only),
+        );
+        if slower.is_empty() {
+            return Ok(0);
+        }
+        let said = match self.store.slow_steps_said() {
+            Ok(said) => said,
+            Err(fault) => {
+                let fault = Fault::Store(fault);
+                self.stop(fault.clone(), true);
+                return Err(fault);
+            }
+        };
+        let mut added = 0;
+        for slower in slower {
+            let key = store::SlowStep {
+                base: slower.base.clone(),
+                command: slower.command.clone(),
+                step: slower.step.clone(),
+                unit: slower.unit.clone(),
+                machine: slower.machine.clone(),
+            };
+            if said.contains(&key) {
+                continue;
+            }
+            // A work the engine has not, as one whose records it does not hold, cannot be the work an observation is of.
+            let engine_work = slower.work.map(WorkNumber).filter(|work| self.works.contains_key(work));
+            // The words are the flow's, of a work of the project whose runs were slower.
+            let Some(words) = (self.works.values())
+                .find(|held| held.item.project == slower.project)
+                .map(|held| held.flow.waits.observed.clone())
+            else {
+                continue;
+            };
+            let (title, text) = timed::say_slower(&words, &slower, engine_work);
+            let new = NewObservation {
+                text,
+                title: Some(title),
+                tags: Vec::new(),
+                project: engine_project.to_string(),
+                // default: runs of a work of no project are compared with the runs of works of no project, which have no
+                // project to say it by, so the engine's project, the one the observation is added to, reports it.
+                reported_by: slower.project.clone().unwrap_or_else(|| engine_project.to_string()),
+                engine_work,
+            };
+            if let Err(fault) = self.store.add_slow_step_observation(&new, now, &key) {
+                let fault = Fault::Store(fault);
+                self.stop(fault.clone(), true);
+                return Err(fault);
+            }
+            added += 1;
+        }
+        Ok(added)
+    }
+
     /// What was to be done for the works and is not yet known as done, in the order of the works.
     pub fn pending(&self) -> Vec<Todo> {
         self.shown()
@@ -4754,6 +4840,8 @@ mod tests {
             commit: "c0ffee".to_string(),
             workflow: "ci.yml".to_string(),
             again: 0,
+            base: None,
+            steps: Vec::new(),
             jobs: Vec::new(),
             tests: vec![work::timed::Test {
                 unit: "unit".to_string(),

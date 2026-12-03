@@ -228,8 +228,9 @@ pub struct Came {
     /// What was found wrong with it as it was read against the cell it was entered for, which only its reading can
     /// see, in the order found: the run's check names these first, with everything else wrong with it.
     pub found: Vec<Unmet>,
-    /// What it says beside its work.
-    pub said: Said,
+    /// What it says beside its work. Boxed, so that [`Event::Returned`] is not much larger than the other events (the
+    /// lint `large_enum_variant`).
+    pub said: Box<Said>,
     /// What the engine itself asks the owner as the round ends, from what it found of the work then, such as a change
     /// of a path the project protects: no word of the agent's, and so no question the return is held to or let off for.
     /// It is recorded as the round's end is taken, whether or not the return is.
@@ -253,6 +254,10 @@ pub struct Came {
     /// Why the return says the work changes each file the project protects, by the file's path, as the agent wrote it:
     /// kept with the return, so that a return after it that is sent back for something else need not say it again.
     pub protected: BTreeMap<String, String>,
+    /// Each file of the project's expected values that the work's branch changes as the round ends, of which the return,
+    /// or an earlier return of the work for the file's change as it was then, says why, kept with the return so that a
+    /// later one need not say it again while the file's change is the same.
+    pub expected: BTreeMap<String, work::Explained>,
     /// The line the history of the run's cell gives, as the round ends, for how many of its runs in a row may each ask
     /// for calls and deal with nothing: kept with the round's end, where the walk reads it. None where the history
     /// gives none.
