@@ -767,12 +767,14 @@ fn read_test(h: &mut H, work: WorkNumber, asking: &str, source: work::Source, co
         source,
         commit: commit.to_string(),
         workflow: "ci.yml".to_string(),
+        again: 0,
         jobs: Vec::new(),
         tests: vec![work::timed::Test {
             unit: "carry".to_string(),
             name: "t".to_string(),
             passed,
             millis: Some(10),
+            over_line: false,
             machine: None,
         }],
     };
@@ -1276,6 +1278,7 @@ fn read_tests(h: &mut H, work: WorkNumber, asking: &str, source: work::Source, c
         source,
         commit: commit.to_string(),
         workflow: "ci.yml".to_string(),
+        again: 0,
         jobs: Vec::new(),
         tests: (tests.iter())
             .map(|(name, passed)| work::timed::Test {
@@ -1283,6 +1286,7 @@ fn read_tests(h: &mut H, work: WorkNumber, asking: &str, source: work::Source, c
                 name: name.to_string(),
                 passed: *passed,
                 millis: Some(10),
+                over_line: false,
                 machine: None,
             })
             .collect(),
@@ -1359,6 +1363,7 @@ fn read_lint(h: &mut H, work: WorkNumber, asking: &str, source: work::Source, co
         source,
         commit: commit.to_string(),
         workflow: "ci.yml".to_string(),
+        again: 0,
         jobs: vec![work::timed::Job {
             name: "lint".to_string(),
             millis: Some(10),

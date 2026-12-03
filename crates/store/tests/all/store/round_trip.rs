@@ -725,6 +725,46 @@ fn a_work_with_an_entry_no_moment_covers_is_a_fault_naming_the_place_and_is_not_
     }
 }
 
+// The check before a merge runs the tests it judges for their time again on the same commit, and each run is kept
+// apart by which run again it is; a test it judged over the line keeps that beside whether the run's results say it
+// passed. Both load back as they were kept, and a run read again is kept once only where it is the same run again.
+#[test]
+fn a_run_again_of_a_commit_and_a_test_judged_over_the_line_load_back_as_kept() {
+    let mut d = Driver::saved();
+    let reading = |again: u32, over_line: bool| work::Reading {
+        asking: "run/1/round/1".to_string(),
+        source: work::Source::Fast,
+        commit: "0123abc".to_string(),
+        workflow: "fast.yml".to_string(),
+        again,
+        jobs: Vec::new(),
+        tests: vec![work::timed::Test {
+            unit: "carry".to_string(),
+            name: "tools::tests::a".to_string(),
+            passed: true,
+            millis: Some(300),
+            over_line,
+            machine: None,
+        }],
+    };
+    d.on(Event::Timed {
+        reading: reading(0, true),
+    });
+    d.on(Event::Timed {
+        reading: reading(1, true),
+    });
+    d.on(Event::Timed {
+        reading: reading(1, true),
+    });
+    d.on(Event::Timed {
+        reading: reading(2, false),
+    });
+    let kept: Vec<(u32, bool, bool)> = (d.work.timed.iter())
+        .map(|t| (t.reading.again, t.reading.tests[0].over_line, t.reading.tests[0].passed))
+        .collect();
+    assert_eq!(kept, [(0, true, true), (1, true, true), (2, false, true)]);
+}
+
 // Reference: the records a store keeps are what the work's tables give back whole (principle state-from-records): a job
 // with its conclusion and whether its name was a named check, one with a conclusion and no time, one with a time and no
 // conclusion, a test the run gave no time for, and the merges the engine made, load back as they were: the driver
@@ -745,6 +785,7 @@ fn a_jobs_conclusion_a_test_with_no_time_and_a_merge_load_back_as_they_were() {
         name: name.to_string(),
         passed,
         millis,
+        over_line: false,
         machine: None,
     };
     let reading = work::Reading {
@@ -752,6 +793,7 @@ fn a_jobs_conclusion_a_test_with_no_time_and_a_merge_load_back_as_they_were() {
         source: work::Source::Fast,
         commit: "0123abc".to_string(),
         workflow: "fast.yml".to_string(),
+        again: 0,
         jobs: vec![
             job("lint", None, Some(false), true),
             job("test", Some(9_000), Some(true), false),
