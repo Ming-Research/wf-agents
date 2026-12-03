@@ -270,6 +270,9 @@ pub trait Api: Send + Sync + 'static {
     /// Deletes the branch of the repository; a branch that is not there is no fault.
     fn delete(&self, branch: &str) -> impl Future<Output = Result<(), Failed>> + Send;
 
+    /// The commit the branch of the repository is at on GitHub.
+    fn branch_head(&self, branch: &str) -> impl Future<Output = Result<String, Failed>> + Send;
+
     /// The latest runs by hand of the workflow asked for on the branch, a hundred of them at most, and whether they are
     /// every run there is. Given the entity tag of an earlier answer, it is [`Listed::Unchanged`] where they are as
     /// that answer gave them; given none, it is never that.
