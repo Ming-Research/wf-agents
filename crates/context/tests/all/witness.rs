@@ -85,3 +85,23 @@ fn scripts_run_together_carry_out_the_rounds_each_carries_out_alone() {
         assert_eq!(seen(&ran), seen(&alone), "{} actions", script.len());
     }
 }
+
+#[test]
+fn scratch_search_time() {
+    let flow = support::engineer();
+    let words = flow::agents::read(&support::root()).expect("the words are read");
+    let bounds = witness::Bounds {
+        rounds: 3000,
+        plateau: 750,
+        archive: 1000,
+        draws: 8,
+    };
+    let began = std::time::Instant::now();
+    let found = witness::search(&flow, &words, &support::compared(), None, &bounds);
+    let total = began.elapsed().as_secs_f64();
+    let spent: Vec<String> = witness::spent()
+        .iter()
+        .map(|(what, took)| format!("{what} {:.3}", took.as_secs_f64()))
+        .collect();
+    panic!("SCRATCH search: {} rounds, {} kept, total {total:.3} s; spent: {}", found.rounds, found.kept, spent.join(", "));
+}
