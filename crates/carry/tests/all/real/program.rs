@@ -441,10 +441,11 @@ if [ "$1" = --check ]; then
     exit 0
 fi
 log='{calls}'
-# Each start takes the first number no start has taken, by making a directory of it, which only one start can make:
-# starts that run at once, as a round of another line beside a fork, keep what they are given apart.
+# Each start takes the first number no start has taken, by making a file of it that only one start can make (a create
+# that fails where the file is there: the coreutils' `mkdir` of the CI machines does not): starts that run at once, as
+# a round of another line beside a fork, keep what they are given apart.
 n=1
-while ! mkdir "$log/$n.start" 2>/dev/null; do
+while ! (set -C; : > "$log/$n.start") 2>/dev/null; do
     n=$((n + 1))
 done
 printf '%s\n' "$@" > "$log/$n.args"
