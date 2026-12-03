@@ -1,6 +1,6 @@
-//! What a round of the small flow is sent as its cell is entered, worked through one work in the words of the flow
-//! crate's tests: what the session lacks is filled, what it holds is not, and the line of a datum it holds that is new
-//! to the cell says so.
+//! What a round of the small flow is sent as its cell is entered, worked through one work in the words beside the
+//! repository's flows: what the session lacks is filled, what it holds is not, and the line of a datum it holds that is
+//! new to the cell says so. Each text expected here is those words filled, as the words of the repository say it.
 
 use crate::support;
 
@@ -13,25 +13,191 @@ use decide::Outsider;
 use decide::run::Unmet;
 use decide::{BlockId, Seq};
 use engine::{Ask, Came, Event, Fill, Why};
-use support::{Sim, carry, changed};
+use flow::agents::{Agents, MessagePart, Part, fill};
+use support::{FOR, Sim, carry, changed};
+
+/// The words beside the repository's flows.
+fn told() -> &'static Agents {
+    support::beside()
+}
+
+/// The words of a part of a message.
+fn part_of(part: Part) -> &'static MessagePart {
+    (told().message.parts.iter())
+        .find(|p| p.part == part)
+        .expect("the words have the part")
+}
+
+/// What a part says as it is written, which the words must give.
+fn spoken<'a>(words: &'a Option<String>) -> &'a str {
+    words.as_deref().expect("the part has the words")
+}
+
+/// What a round is told its last return handed in is kept as: each block with its version, between what the part puts
+/// between two.
+fn kept(blocks: &[(&str, u64)]) -> String {
+    let part = part_of(Part::Taken);
+    let items: Vec<String> = (blocks.iter())
+        .map(|(block, number)| {
+            let number = number.to_string();
+            fill(spoken(&part.each), &[("block", *block), ("number", number.as_str())])
+        })
+        .collect();
+    let between = part.between.as_deref().unwrap_or_default();
+    let taken = items.join(between);
+    fill(spoken(&part.text), &[("taken", taken.as_str())])
+}
+
+/// The heading of a round, by the title of its cell.
+fn heading(title: &str) -> String {
+    fill(spoken(&part_of(Part::Heading).text), &[("title", title)])
+}
+
+/// What a round is told of the work and its item.
+fn work() -> String {
+    let places = [("work", FOR.work), ("item", FOR.item), ("item_title", FOR.title)];
+    fill(spoken(&part_of(Part::Work).text), &places)
+}
+
+/// What a round is told of who wrote a version, of a version the owner wrote.
+fn by_owner() -> String {
+    told().given.by_owner.clone()
+}
+
+/// What a round is told of who wrote a version, of a version written by a run of this line.
+fn by_line(line: &str) -> String {
+    fill(&told().given.by_line, &[("line", line)])
+}
+
+/// A datum's version given whole where its words are those of the kind `latest`: its heading, then its content.
+fn given(block: &str, number: u64, by: &str, content: &str) -> String {
+    let number = number.to_string();
+    let places = [
+        ("block", block),
+        ("number", number.as_str()),
+        ("choice", ""),
+        ("by", by),
+        ("content", content),
+    ];
+    fill(&told().given.latest.text, &places)
+}
+
+/// A version of a datum that is a choice given whole, its value said after its number.
+fn chosen(block: &str, number: u64, value: &str, by: &str, content: &str) -> String {
+    let number = number.to_string();
+    let choice = fill(&told().given.choice, &[("value", value)]);
+    let places = [
+        ("block", block),
+        ("number", number.as_str()),
+        ("choice", choice.as_str()),
+        ("by", by),
+        ("content", content),
+    ];
+    fill(&told().given.latest.text, &places)
+}
+
+/// What stands in place of a datum's content where the session holds its latest version already: where the cell worked
+/// from an earlier version, that version's number.
+fn held(block: &str, number: u64, by: &str, last: Option<u64>) -> String {
+    let (number, last) = (number.to_string(), last.map(|last| last.to_string()));
+    let mut places = vec![("block", block), ("number", number.as_str()), ("by", by)];
+    match &last {
+        Some(last) => {
+            places.push(("last_number", last.as_str()));
+            fill(&told().given.held, &places)
+        }
+        None => fill(&told().given.held_new, &places),
+    }
+}
+
+/// What changed in a datum from the version a cell last worked from to its latest, where it is given so.
+fn change(block: &str, last: u64, number: u64, by: &str, diff: &str) -> String {
+    let (last, number) = (last.to_string(), number.to_string());
+    let places = [
+        ("block", block),
+        ("last_number", last.as_str()),
+        ("number", number.as_str()),
+        ("by", by),
+        ("diff", diff),
+    ];
+    fill(&told().given.last_and_latest.text, &places)
+}
+
+/// A datum given `last_and_latest`, of a session that has read none of its versions: its latest whole, saying so.
+fn unread(block: &str, number: u64, by: &str, content: &str) -> String {
+    let number = number.to_string();
+    let words = told()
+        .given
+        .last_and_latest
+        .unread
+        .as_deref()
+        .expect("the words say it");
+    let places = [
+        ("block", block),
+        ("number", number.as_str()),
+        ("choice", ""),
+        ("by", by),
+        ("content", content),
+    ];
+    fill(words, &places)
+}
+
+/// A datum given `last_and_latest`, of a session that lacks the version the cell last worked from: its latest whole,
+/// saying which version that was.
+fn whole_since(block: &str, number: u64, by: &str, last: u64, content: &str) -> String {
+    let (number, last) = (number.to_string(), last.to_string());
+    let since = fill(&told().given.since, &[("last_number", last.as_str())]);
+    let words = told().given.last_and_latest.whole.as_deref().expect("the words say it");
+    let places = [
+        ("block", block),
+        ("number", number.as_str()),
+        ("choice", ""),
+        ("by", by),
+        ("since", since.as_str()),
+        ("content", content),
+    ];
+    fill(words, &places)
+}
+
+/// The task of a cell as a round is sent it.
+fn task(text: &str) -> String {
+    fill(spoken(&part_of(Part::Task).text), &[("task", text)])
+}
+
+/// What stands in place of the task where the session holds it.
+fn task_held(title: &str) -> String {
+    fill(spoken(&part_of(Part::Task).held), &[("title", title)])
+}
 
 /// What ran a round, as it is told last: each datum it watches that is new to it, with the version the cell last
 /// consumed where it consumed one, and each version new to it that changed its meaning (design document
 /// `data-and-context`, 11).
 fn ran_by(new: &[(&str, Option<u64>, &[u64])]) -> String {
+    let part = part_of(Part::New);
+    let between = part.between.as_deref().unwrap_or_default();
     let each: String = (new.iter())
         .map(|(datum, last, changed)| {
-            let since = last.map_or(String::new(), |last| format!(", new since version {last}"));
+            let since = last.map_or(String::new(), |last| {
+                let last = last.to_string();
+                fill(spoken(&part.since), &[("last", last.as_str())])
+            });
             let numbers: Vec<String> = changed.iter().map(u64::to_string).collect();
             let changed = match changed.len() {
                 0 => String::new(),
-                1 => format!(", version {} changed its meaning", numbers[0]),
-                _ => format!(", versions {} changed their meaning", numbers.join(", ")),
+                1 => fill(spoken(&part.changed_one), &[("changed", numbers[0].as_str())]),
+                _ => {
+                    let all = numbers.join(between);
+                    fill(spoken(&part.changed_many), &[("changed", all.as_str())])
+                }
             };
-            format!("\n- `{datum}`{since}{changed}")
+            let versions = format!("{since}{changed}");
+            fill(
+                spoken(&part.each),
+                &[("datum", *datum), ("versions", versions.as_str()), ("do", "")],
+            )
         })
         .collect();
-    format!("## Why you are run\n{each}\n\nName in `dealt_with` each of these you have dealt with.")
+    format!("{}{each}{}", spoken(&part.text), spoken(&part.after))
 }
 
 /// The message of these parts, as one text.
@@ -41,7 +207,68 @@ fn message(parts: &[String]) -> String {
 
 /// The text a cell is told it returns, of these lines.
 fn returns(lines: &[&str]) -> String {
-    format!("## What this cell returns\n\n{}", lines.join("\n"))
+    format!("{}\n\n{}", told().returns.outputs.heading, lines.join("\n"))
+}
+
+/// What a cell is told of the blocks it hands in every time, and what it is told after them.
+fn hands_in(blocks: &[&str]) -> String {
+    let words = &told().returns.hands_in;
+    let items: Vec<String> = (blocks.iter())
+        .map(|block| {
+            let line = fill(&words.every_time, &[("block", *block)]);
+            fill(&words.item, &[("text", line.as_str())])
+        })
+        .collect();
+    format!(
+        "{}\n\n{}\n\n{}",
+        words.heading,
+        items.join("\n"),
+        words.every_time_after.trim()
+    )
+}
+
+/// What stands before what a round is told its last return handed in.
+fn kept_opening() -> &'static str {
+    spoken(&part_of(Part::Taken).text)
+        .split("{taken}")
+        .next()
+        .expect("the words open the list")
+}
+
+/// What a round is told of why its last return was sent back: each item, then how to return again, as the words of the
+/// files say it.
+fn sent_back(items: &[String], ending: &str) -> String {
+    let words = &told().sent_back;
+    let items: Vec<String> = items
+        .iter()
+        .map(|text| fill(&words.item, &[("text", text.as_str())]))
+        .collect();
+    format!("{}\n\n{}\n\n{ending}", words.heading, items.join("\n"))
+}
+
+/// What a return is sent back for where it is, as the words of the files say it for the reason's key, its places filled.
+fn fault(key: &str, places: &[(&str, &str)]) -> String {
+    let text = told()
+        .sent_back
+        .faults
+        .text(key)
+        .expect("the files have words for the reason");
+    fill(text.trim_end(), places)
+}
+
+/// An item of the list of what a return is sent back for.
+fn item(text: &str) -> String {
+    fill(&told().sent_back.item, &[("text", text)])
+}
+
+/// What a round is told of the results of its calls: each call of a tool run on an input, with its result, then what
+/// follows.
+fn results(calls: &[(&str, &str, &str)]) -> String {
+    let words = &told().results;
+    let calls: Vec<String> = (calls.iter())
+        .map(|(name, input, result)| format!("{}\n\n{result}", fill(&words.tool, &[("name", name), ("input", input)])))
+        .collect();
+    format!("{}\n\n{}\n\n{}", words.heading, calls.join("\n\n"), words.after)
 }
 
 /// A datum's content or change as a message sets it apart from its own words.
@@ -94,22 +321,21 @@ fn a_first_round_is_sent_its_heading_each_datum_written_whole_what_it_returns_it
     let request = sim.version("request");
     let outputs = returns(&["- `plan`: "]);
     let expected = message(&[
-        "# Plan".to_string(),
-        format!(
-            "## `request`, version 1, written by the owner\n\n{}",
-            fence("Greet the user.")
-        ),
+        heading("Plan"),
+        work(),
+        given("request", 1, &by_owner(), &fence("Greet the user.")),
         outputs.clone(),
-        "Write the plan for the request.".to_string(),
+        task("Write the plan for the request."),
         ran_by(&[("request", None, &[1])]),
     ]);
     assert_eq!(entered.text, expected);
     assert_eq!(
         entered.fills,
         [
+            part("work", &work()),
             whole("request", request),
             part("outputs", &outputs),
-            part("task", "Write the plan for the request.")
+            part("task", &task("Write the plan for the request."))
         ]
     );
     // A session that holds nothing is sent the same.
@@ -152,12 +378,10 @@ fn a_datums_content_is_set_apart_in_a_fence_and_no_heading_in_it_reads_as_the_me
     let mut sim = support::small();
     sim.writes("request", content);
     let entered = sim.enter(&sim.round().expect("the plan is entered"), false);
-    let given = format!(
-        "## `request`, version 1, written by the owner\n\n`````\n{}\n`````",
-        content.trim_end_matches('\n')
-    );
+    let fenced = format!("`````\n{}\n`````", content.trim_end_matches('\n'));
+    let shown = given("request", 1, &by_owner(), &fenced);
     assert!(
-        entered.text.contains(&given),
+        entered.text.contains(&shown),
         "{}",
         test_support::cut(&entered.text, 2_000)
     );
@@ -175,18 +399,21 @@ fn a_cell_entered_in_the_session_that_handed_in_what_it_is_given_is_sent_a_line_
     let outputs = returns(&["- `code`: "]);
     // The build never worked from either: each is new to it, and the session holds it already.
     let expected = message(&[
-        format!("Kept: `plan` {plan}"),
-        "# Build".to_string(),
-        format!("## `request`, version {request}, written by the owner, in this session already"),
-        format!("## `plan`, version {plan}, written on the line `engineer`, in this session already"),
+        kept(&[("plan", plan)]),
+        heading("Build"),
+        held("request", request, &by_owner(), None),
+        held("plan", plan, &by_line("engineer"), None),
         outputs.clone(),
-        "Build what the plan says.".to_string(),
+        task("Build what the plan says."),
         ran_by(&[("plan", None, &[plan])]),
     ]);
     assert_eq!(entered.text, expected);
     assert_eq!(
         entered.fills,
-        [part("outputs", &outputs), part("task", "Build what the plan says.")]
+        [
+            part("outputs", &outputs),
+            part("task", &task("Build what the plan says."))
+        ]
     );
     assert_eq!(entered.situation.data["request"], Stands::HoldsNew);
 }
@@ -200,24 +427,19 @@ fn a_cell_of_another_line_is_sent_whole_what_its_session_lacks() {
     let round = sim.round().expect("the review is entered");
     let entered = sim.enter(&round, false);
     let (code, plan) = (sim.number("code"), sim.number("plan"));
-    // What a block marked so is, is told in the rules of what a return holds, a part the messages of the words beside
-    // the flows of the tests leave out.
+    // What a block marked so is is told in the rules of what a return holds, after the task.
     let outputs = returns(&[
         "- `opinions`: ",
         "- `verdict`, a choice, one of `yes`, `no` (hand it in every time): ",
     ]);
     let expected = message(&[
-        "# Review".to_string(),
-        format!(
-            "## `plan`, version {plan}, written on the line `engineer`\n\n{}",
-            fence("Greet by name.")
-        ),
-        format!(
-            "## `code`, version {code}, written on the line `engineer`\n\n{}",
-            fence(CODE)
-        ),
+        heading("Review"),
+        work(),
+        given("plan", plan, &by_line("engineer"), &fence("Greet by name.")),
+        given("code", code, &by_line("engineer"), &fence(CODE)),
         outputs.clone(),
-        "Review the code.".to_string(),
+        task("Review the code."),
+        hands_in(&["verdict"]),
         ran_by(&[("code", None, &[code])]),
     ]);
     assert_eq!(entered.text, expected);
@@ -232,13 +454,10 @@ fn a_cell_entered_again_is_sent_what_is_new_and_its_task_by_its_held_line() {
     let entered = sim.enter(&round, false);
     let (code, opinions) = (sim.number("code"), sim.number("opinions"));
     let expected = message(&[
-        format!("Kept: `code` {code}"),
-        "# Plan".to_string(),
-        format!(
-            "## `opinions`, version {opinions}, written on the line `reviewer`\n\n{}",
-            fence("Name the error.")
-        ),
-        "As given before in this session.".to_string(),
+        kept(&[("code", code)]),
+        heading("Plan"),
+        given("opinions", opinions, &by_line("reviewer"), &fence("Name the error.")),
+        task_held("Plan"),
         ran_by(&[("opinions", None, &[opinions])]),
     ]);
     assert_eq!(entered.text, expected);
@@ -254,12 +473,10 @@ fn a_datum_the_session_holds_that_is_new_to_the_cell_is_sent_its_held_line() {
     let entered = sim.enter(&round, false);
     let plan = sim.number("plan");
     let expected = message(&[
-        format!("Kept: `plan` {plan}"),
-        "# Build".to_string(),
-        format!(
-            "## `plan`, version {plan}, written on the line `engineer`, in this session already; last worked from {first}"
-        ),
-        "As given before in this session.".to_string(),
+        kept(&[("plan", plan)]),
+        heading("Build"),
+        held("plan", plan, &by_line("engineer"), Some(first)),
+        task_held("Build"),
         ran_by(&[("plan", Some(first), &[plan])]),
     ]);
     assert_eq!(entered.text, expected);
@@ -283,14 +500,14 @@ fn a_datum_s_second_version_is_told_as_version_2_whatever_was_written_between_it
     let entered = sim.enter(&round, false);
     let text = &entered.text;
     assert!(
-        text.starts_with("Kept: `plan` 2\n"),
+        text.starts_with(&format!("{}\n", kept(&[("plan", 2)]))),
         "{}",
         test_support::cut(text, 2_000)
     );
-    let held = "## `plan`, version 2, written on the line `engineer`, in this session already; last worked from 1";
-    assert!(text.contains(held), "{}", test_support::cut(text, 2_000));
+    let line = held("plan", 2, &by_line("engineer"), Some(1));
+    assert!(text.contains(&line), "{}", test_support::cut(text, 2_000));
     assert!(
-        text.contains("\n- `plan`, new since version 1, version 2 changed its meaning"),
+        text.contains(&ran_by(&[("plan", Some(1), &[2])])),
         "{}",
         test_support::cut(text, 2_000)
     );
@@ -317,40 +534,24 @@ fn a_datum_s_line_names_each_version_that_changed_the_meaning_and_no_clause_wher
         let sent = context::message(&sim.flow, &sim.words, cell, &entered.situation, Values::Run(&run));
         context::message::text(&sent)
     };
-    let after = "\n\nName in `dealt_with` each of these you have dealt with.\n";
-    let cases: [(Option<u64>, &[u64], &str); 5] = [
-        (None, &[1], "\n- `request`, version 1 changed its meaning"),
-        (
-            None,
-            &[1, 3, 4],
-            "\n- `request`, versions 1, 3, 4 changed their meaning",
-        ),
-        (
-            Some(2),
-            &[3],
-            "\n- `request`, new since version 2, version 3 changed its meaning",
-        ),
-        (
-            Some(2),
-            &[3, 5],
-            "\n- `request`, new since version 2, versions 3, 5 changed their meaning",
-        ),
-        (Some(2), &[], "\n- `request`, new since version 2"),
+    // The part is the last of the message, and says each way the numbers can stand in the words of the part.
+    let cases: [(Option<u64>, &[u64]); 6] = [
+        (None, &[1]),
+        (None, &[1, 3, 4]),
+        (Some(2), &[3]),
+        (Some(2), &[3, 5]),
+        (Some(2), &[]),
+        (None, &[]),
     ];
-    for (last, changed, line) in cases {
+    for (last, changed) in cases {
         let text = told(last, changed);
+        let part = ran_by(&[("request", last, changed)]);
         assert!(
-            text.ends_with(&format!("{line}{after}")),
+            text.ends_with(&format!("{part}\n")),
             "{last:?} {changed:?}: {}",
             test_support::cut(&text, 2_000)
         );
     }
-    let text = told(None, &[]);
-    assert!(
-        text.ends_with(&format!("\n- `request`{after}")),
-        "{}",
-        test_support::cut(&text, 2_000)
-    );
 }
 
 #[test]
@@ -385,17 +586,14 @@ fn a_datum_given_latest_is_sent_whole_where_the_session_lacks_it_and_its_held_li
     };
     assert_eq!(
         sent(&lacking),
-        Some(format!(
-            "## `request`, version {request}, written by the owner\n\n{}",
-            fence("Greet the user by name.")
+        Some(given(
+            "request",
+            request,
+            &by_owner(),
+            &fence("Greet the user by name.")
         ))
     );
-    assert_eq!(
-        sent(&holding),
-        Some(format!(
-            "## `request`, version {request}, written by the owner, in this session already; last worked from {first}"
-        ))
-    );
+    assert_eq!(sent(&holding), Some(held("request", request, &by_owner(), Some(first))));
     assert_ne!(lacking.text, holding.text);
 }
 
@@ -427,15 +625,12 @@ fn what_changed_since_the_version_the_session_holds_is_sent_as_a_change_that_reb
     assert_eq!(entered.fills, fills);
     // Each told by its number among its block's versions: the code's first and second, the notes' first and second.
     let text = &entered.text;
-    let change = format!(
-        "## `code`, what changed from version 1 to version 2, written on the line `engineer`\n\n{}",
-        fence(&diff)
-    );
-    assert!(text.contains(&change), "{}", test_support::cut(text, 2_000));
+    let line = change("code", 1, 2, &by_line("engineer"), &fence(&diff));
+    assert!(text.contains(&line), "{}", test_support::cut(text, 2_000));
     let notes = format!(
-        "## `notes`, version 1, written by the owner\n\n{}\n\n## `notes`, version 2, written by the owner\n\n{}\n\n",
-        fence("first"),
-        fence("second")
+        "{}\n\n{}\n\n",
+        given("notes", 1, &by_owner(), &fence("first")),
+        given("notes", 2, &by_owner(), &fence("second"))
     );
     assert!(text.contains(&notes), "{}", test_support::cut(text, 2_000));
 }
@@ -455,10 +650,10 @@ fn a_session_reopened_is_filled_from_the_top_and_holds_no_return() {
     assert!(
         entered
             .fills
-            .contains(&Fill::part("task", "Write the plan for the request."))
+            .contains(&Fill::part("task", &task("Write the plan for the request.")))
     );
     assert!(
-        !entered.text.starts_with("Kept"),
+        !entered.text.starts_with(kept_opening()),
         "{}",
         test_support::cut(&entered.text, 2_000)
     );
@@ -486,7 +681,7 @@ fn a_session_compacted_during_a_round_holds_only_what_that_round_handed_in() {
     assert_eq!(entered.fills[0], whole("request", request));
     assert!(!entered.fills.contains(&whole("plan", sim.version("plan"))));
     assert!(
-        entered.text.starts_with("Kept: `plan`"),
+        entered.text.starts_with(&kept(&[("plan", sim.number("plan"))])),
         "{}",
         test_support::cut(&entered.text, 2_000)
     );
@@ -509,9 +704,9 @@ fn a_run_entered_for_the_results_of_its_calls_is_sent_them_once() {
     sim.done(call, "1");
     let round = sim.round().expect("the review is entered for the result");
     let entered = sim.enter(&round, false);
-    let results = "## Results\n\n### `query` on {\"sql\": \"select 1\"}\n\n1\n\nGo on.";
+    let results = results(&[("query", "{\"sql\": \"select 1\"}", "1")]);
     assert!(
-        entered.text.contains(results),
+        entered.text.contains(&results),
         "{}",
         test_support::cut(&entered.text, 2_000)
     );
@@ -530,10 +725,9 @@ fn a_round_after_its_return_was_sent_back_is_sent_why() {
     let round = sim.round().expect("the review's next round");
     assert_eq!(round.number, 2);
     let entered = sim.enter(&round, false);
+    let missing = fault("not_handed_in", &[("block", "verdict")]);
     assert!(
-        entered
-            .text
-            .contains("## Sent back\n\n- `verdict` is missing.\n\nReturn again."),
+        entered.text.contains(&sent_back(&[missing], &told().sent_back.again)),
         "{}",
         test_support::cut(&entered.text, 2_000)
     );
@@ -553,9 +747,9 @@ fn a_round_after_its_return_was_sent_back_is_sent_why() {
     );
     // In a session that holds nothing, the run's task and data come again, with why.
     let anew = sim.enter(&round, true);
-    assert!(anew.fills.contains(&Fill::part("task", "Review the code.")));
+    assert!(anew.fills.contains(&Fill::part("task", &task("Review the code."))));
     assert!(
-        anew.text.contains("## Sent back"),
+        anew.text.contains(&told().sent_back.heading),
         "{}",
         test_support::cut(&anew.text, 2_000)
     );
@@ -567,8 +761,7 @@ fn a_round_after_its_return_was_sent_back_is_sent_why() {
 #[test]
 fn a_round_told_to_give_a_return_whole_again_says_so_in_its_situation_and_the_page_ends_its_reasons_as_the_round_does()
 {
-    const ONLY_WHAT_IS_LISTED: &str = "Return again.";
-    const WHOLE_AGAIN: &str = "Return again, all of it.";
+    let (only_what_is_listed, whole_again) = (told().sent_back.again.as_str(), told().sent_back.again_whole.as_str());
     let ends_in = |sent: &[context::Sent], ending: &str| {
         let part = (sent.iter().find(|s| s.part == flow::agents::Part::SentBack.name())).expect("the reasons are sent");
         let text = as_written(&part.pieces);
@@ -596,18 +789,18 @@ fn a_round_told_to_give_a_return_whole_again_says_so_in_its_situation_and_the_pa
         "{}",
         test_support::short(&entered.situation)
     );
-    ends_in(&entered.sent, WHOLE_AGAIN);
+    ends_in(&entered.sent, whole_again);
     let cell = sim.cell(&again);
     let page = |situation: &context::Situation| {
         context::message(&sim.flow, &sim.words, cell, situation, Values::Slots(&sim.named))
     };
-    ends_in(&page(&entered.situation), WHOLE_AGAIN);
+    ends_in(&page(&entered.situation), whole_again);
     let plain = context::Situation {
         whole: false,
         completes: true,
         ..entered.situation.clone()
     };
-    ends_in(&page(&plain), ONLY_WHAT_IS_LISTED);
+    ends_in(&page(&plain), only_what_is_listed);
     // The two endings are two lines the written situations are held to, and a situation stands in one of them, so that
     // a situation is written for each.
     let given = |situation: &context::Situation| -> Vec<String> {
@@ -622,11 +815,11 @@ fn a_round_told_to_give_a_return_whole_again_says_so_in_its_situation_and_the_pa
     let defined = context::defined(&sim.flow, &sim.words, cell);
     let reasons = (defined.iter().find(|d| d.part == flow::agents::Part::SentBack)).expect("the part is defined");
     assert!(
-        as_written(&reasons.pieces).ends_with(ONLY_WHAT_IS_LISTED),
+        as_written(&reasons.pieces).ends_with(only_what_is_listed),
         "{:?}",
         reasons.pieces
     );
-    assert!(as_written(&reasons.whole).ends_with(WHOLE_AGAIN), "{:?}", reasons.whole);
+    assert!(as_written(&reasons.whole).ends_with(whole_again), "{:?}", reasons.whole);
 }
 
 // Each thing a return is sent back for, as one sample of it and the key its words have in `[faults]` of
@@ -735,10 +928,12 @@ fn a_return_that_leaves_a_protected_file_changed_and_says_not_why_is_sent_back_n
     let again = sim.round().expect("the build's round after it was sent back");
     assert_eq!((again.run, again.number), (round.run, 2));
     let entered = sim.enter(&again, false);
-    let said = "## Sent back\n\n- `AGENTS.md` is protected: say why, or take it back.\n- `flow/cell.toml` is \
-                protected: say why, or take it back.\n";
+    let said = sent_back(
+        &["AGENTS.md", "flow/cell.toml"].map(|path| fault("unexplained", &[("path", path)])),
+        &told().sent_back.again,
+    );
     assert!(
-        entered.text.contains(said),
+        entered.text.contains(&said),
         "{}",
         test_support::cut(&entered.text, 2_000)
     );
@@ -762,10 +957,12 @@ fn a_return_whose_run_changed_a_file_that_is_no_test_on_a_line_of_tests_is_sent_
     let again = sim.round().expect("the build's round after it was sent back");
     assert_eq!((again.run, again.number), (round.run, 2));
     let entered = sim.enter(&again, false);
-    let said = "## Sent back\n\n- `src/greeting.rs` is no test: take it back.\n- `Cargo.lock` is no test: take it \
-                back.\n";
+    let said = sent_back(
+        &["src/greeting.rs", "Cargo.lock"].map(|path| fault("not_a_test", &[("path", path)])),
+        &told().sent_back.again,
+    );
     assert!(
-        entered.text.contains(said),
+        entered.text.contains(&said),
         "{}",
         test_support::cut(&entered.text, 2_000)
     );
@@ -790,9 +987,12 @@ fn a_return_kept_as_sent_back_for_an_answer_not_in_the_tree_is_told_naming_the_q
     let again = sim.round().expect("the build's round after it was sent back");
     assert_eq!((again.run, again.number), (round.run, 2));
     let entered = sim.enter(&again, false);
-    let said = "## Sent back\n\n- `placement` is not in the tree: write it.\n";
+    let said = sent_back(
+        &[fault("tree_unchanged", &[("name", "placement")])],
+        &told().sent_back.again,
+    );
     assert!(
-        entered.text.contains(said),
+        entered.text.contains(&said),
         "{}",
         test_support::cut(&entered.text, 2_000)
     );
@@ -816,9 +1016,15 @@ fn a_return_that_leaves_the_design_tree_out_of_its_forms_is_sent_back_with_each_
     sim.returns(&round, came, 0);
     let again = sim.round().expect("the build's round after it was sent back");
     let entered = sim.enter(&again, false);
-    let said = "## Sent back\n\n- The tree is not in form:\ndesign/a.md:5: one\ndesign/a.md:9: two\n";
+    let said = sent_back(
+        &[fault(
+            "tree_form",
+            &[("faults", "design/a.md:5: one\ndesign/a.md:9: two")],
+        )],
+        &told().sent_back.again,
+    );
     assert!(
-        entered.text.contains(said),
+        entered.text.contains(&said),
         "{}",
         test_support::cut(&entered.text, 2_000)
     );
@@ -854,13 +1060,15 @@ fn a_return_found_owing_its_answer_naming_what_does_not_run_it_or_holding_a_verd
     sim.returns(&round, came, 0);
     let again = sim.round().expect("the build's round after it was sent back");
     let entered = sim.enter(&again, false);
+    let watched = format!("`plan`{}`code`", told().sent_back.between);
     for said in [
-        "- `opinions` does not run this cell.\n",
-        "- `review` owes its answer, none of `plan`, `code` changed.\n",
-        "- `verdict` is `no` with no `review`.\n",
+        fault("not_watched", &[("name", "opinions")]),
+        fault("word_owed", &[("name", "review"), ("watched", &watched)]),
+        fault("no_point", &[("block", "verdict"), ("value", "no"), ("name", "review")]),
     ] {
+        let said = format!("{}\n", item(&said));
         assert!(
-            entered.text.contains(said),
+            entered.text.contains(&said),
             "{said:?} is not in {}",
             test_support::cut(&entered.text, 2_000)
         );
@@ -882,9 +1090,9 @@ fn a_return_that_dealt_with_what_ran_it_and_did_nothing_is_sent_back_in_its_word
     sim.returns(&round, came, 0);
     let again = sim.round().expect("the build's round after it was sent back");
     let entered = sim.enter(&again, false);
-    let said = "- `check` is not answered: commit, or ask.\n";
+    let said = format!("{}\n", item(&fault("unanswered", &[("block", "check")])));
     assert!(
-        entered.text.contains(said),
+        entered.text.contains(&said),
         "{said:?} is not in {}",
         test_support::cut(&entered.text, 2_000)
     );
@@ -908,10 +1116,19 @@ fn files_set_aside_to_take_main_in_are_told_where_they_stand_in_the_line_of_main
         ],
     };
     let entered = sim.enter_with(&round, Some(took_in), false);
-    let said = "each now stands at one of /d/1.aside/beef/a.txt, /d/1.aside/beef/b/c.txt, which end with the path it \
-                had in the worktree.";
+    let main = part_of(Part::Main);
+    let files = ["/d/1.aside/beef/a.txt", "/d/1.aside/beef/b/c.txt"].join(main.between.as_deref().unwrap_or_default());
+    let said = fill(
+        spoken(&main.set_aside),
+        &[
+            ("name", "main"),
+            ("main", "beef"),
+            ("merge", "c0ffee"),
+            ("files", files.as_str()),
+        ],
+    );
     assert!(
-        entered.text.contains(said),
+        entered.text.contains(&said),
         "{}",
         test_support::cut(&entered.text, 2_000)
     );
@@ -940,10 +1157,14 @@ fn main_taken_in_is_told_to_a_cell_that_takes_it_in_in_one_line_in_the_words_of_
         set_aside: Vec::new(),
     };
     let entered = sim.enter_with(&round, Some(took_in), false);
-    let merged = "main at beef was merged into the work's branch as the commit c0ffee; `git diff --name-only \
-                  c0ffee^1 c0ffee` shows what it changed.";
+    let main = part_of(Part::Main);
+    let merged = fill(
+        spoken(&main.text),
+        &[("name", "main"), ("main", "beef"), ("merge", "c0ffee")],
+    );
+    let opening = format!("{}\n\n{}\n\n{merged}\n\n{}", heading("Plan"), work(), opens("request"));
     assert!(
-        entered.text.starts_with(&format!("# Plan\n\n{merged}\n\n## `request`")),
+        entered.text.starts_with(&opening),
         "{}",
         test_support::cut(&entered.text, 2_000)
     );
@@ -954,15 +1175,20 @@ fn main_taken_in_is_told_to_a_cell_that_takes_it_in_in_one_line_in_the_words_of_
         files: vec!["a.rs".to_string(), "b.rs".to_string()],
     };
     let entered = sim.enter_with(&round, Some(conflict), false);
-    let said = "main at beef was not merged into the work's branch: it conflicts in a.rs, b.rs.";
+    let files = ["a.rs", "b.rs"].join(main.between.as_deref().unwrap_or_default());
+    let conflicts = fill(
+        spoken(&main.conflict),
+        &[("name", "main"), ("main", "beef"), ("files", files.as_str())],
+    );
     assert!(
-        entered.text.contains(&format!("\n{said}\n")),
+        entered.text.contains(&format!("\n{conflicts}\n")),
         "{}",
         test_support::cut(&entered.text, 2_000)
     );
     let entered = sim.enter_with(&round, Some(Main::Failed { name }), false);
+    let failed = fill(spoken(&main.failed), &[("name", "main")]);
     assert!(
-        entered.text.contains("\nmain was not merged into the work's branch.\n"),
+        entered.text.contains(&format!("\n{failed}\n")),
         "{}",
         test_support::cut(&entered.text, 2_000)
     );
@@ -992,7 +1218,7 @@ fn what_the_page_shows_for_the_situation_is_what_the_engine_sends_in_it_with_its
     };
     assert_eq!(shape(&open), shape(&entered.sent));
     let taken = context::text::as_written(&open[0].pieces);
-    assert_eq!(taken, "Kept: {taken}");
+    assert_eq!(taken, spoken(&part_of(Part::Taken).text));
 }
 
 #[test]
@@ -1009,11 +1235,12 @@ fn the_tree_changed_since_the_session_read_it_is_sent_as_the_files_the_carrier_s
         test_support::short(&plan.fills)
     );
     // A session that has read none of the tree is told so (design document `data-and-context`, 23).
-    let unread = format!(
-        "## `tree`, version 1, written by the owner: this session has read none of it\n\n{}",
-        fence("c1 t1")
+    let unread_first = unread("tree", 1, &by_owner(), &fence("c1 t1"));
+    assert!(
+        plan.text.contains(&unread_first),
+        "{}",
+        test_support::cut(&plan.text, 2_000)
     );
-    assert!(plan.text.contains(&unread), "{}", test_support::cut(&plan.text, 2_000));
     assert_eq!(plan.situation.data["tree"], Stands::Unread);
     sim.tries(&round, 1, plan.fills);
     // The tree changes while the plan's round is under way, as where it takes main in, so that the build is entered on
@@ -1026,28 +1253,30 @@ fn the_tree_changed_since_the_session_read_it_is_sent_as_the_files_the_carrier_s
     // The build worked from no version of the tree, and its session read the first: what changed since is the files the
     // carrier says, whatever their length.
     let files = changed(Seq(first), Seq(latest));
-    let change = format!(
-        "## `tree`, what changed from version 1 to version 2, written by the owner\n\n{}",
-        fence(&files)
-    );
+    let line = change("tree", 1, 2, &by_owner(), &fence(&files));
     assert!(
-        entered.text.contains(&change),
+        entered.text.contains(&line),
         "{}",
         test_support::cut(&entered.text, 2_000)
     );
-    let fill = Fill::Change {
+    let filled = Fill::Change {
         block: BlockId::from("tree"),
         version: Seq(latest),
         since: Seq(first),
     };
-    assert!(entered.fills.contains(&fill), "{}", test_support::short(&entered.fills));
+    assert!(
+        entered.fills.contains(&filled),
+        "{}",
+        test_support::short(&entered.fills)
+    );
     // Where the session lacks every version, the latest is sent whole, saying the session has read none of it.
     let anew = sim.enter(&round, true);
-    let unread = format!(
-        "## `tree`, version 2, written by the owner: this session has read none of it\n\n{}",
-        fence("c2 t2")
+    let unread_latest = unread("tree", 2, &by_owner(), &fence("c2 t2"));
+    assert!(
+        anew.text.contains(&unread_latest),
+        "{}",
+        test_support::cut(&anew.text, 2_000)
     );
-    assert!(anew.text.contains(&unread), "{}", test_support::cut(&anew.text, 2_000));
 }
 
 // A cell brings what it writes up to date, and so needs the latest version of each of its outputs, whoever wrote it:
@@ -1075,10 +1304,11 @@ fn a_round_whose_session_lacks_the_latest_of_what_its_cell_writes_is_given_it_af
         whole("verdict", verdict),
     ];
     assert_eq!(data, expected);
-    let heading = format!(
-        "## `opinions`, version {}, written on the line `reviewer`\n\n{}",
+    let heading = given(
+        "opinions",
         sim.number("opinions"),
-        fence("Name the error.")
+        &by_line("reviewer"),
+        &fence("Name the error."),
     );
     assert!(
         entered.text.contains(&heading),
@@ -1099,7 +1329,7 @@ fn a_round_whose_session_lacks_the_latest_of_what_its_cell_writes_is_given_it_af
         test_support::short(&entered.fills)
     );
     assert!(
-        !entered.text.contains("## `opinions`"),
+        !entered.text.contains(&opens("opinions")),
         "{}",
         test_support::cut(&entered.text, 2_000)
     );
@@ -1159,24 +1389,24 @@ fn a_round_in_a_new_session_is_given_what_changed_since_the_version_its_cell_las
     let code = Seq(sim.version("code"));
     let diff = entered.run.data[&BlockId::from("code")].diff.clone().expect("a change");
     assert_eq!(context::diff::apply(CODE, &diff).as_deref(), Some(changed.as_str()));
-    let given = format!(
-        "## `code`, version 2, written on the line `engineer`; last worked from 1\n\n{}\n\n\
-         ## `code`, what changed from version 1 to version 2, written on the line `engineer`\n\n{}",
-        fence(&changed),
-        fence(&diff)
+    let by = by_line("engineer");
+    let shown = format!(
+        "{}\n\n{}",
+        whole_since("code", 2, &by, 1, &fence(&changed)),
+        change("code", 1, 2, &by, &fence(&diff))
     );
     assert!(
-        entered.text.contains(&given),
+        entered.text.contains(&shown),
         "{}",
         test_support::cut(&entered.text, 3_000)
     );
     let of_code: Vec<&Fill> = entered.fills.iter().filter(|f| of_block(f, "code")).collect();
-    let change = Fill::Change {
+    let changes = Fill::Change {
         block: BlockId::from("code"),
         version: code,
         since: first,
     };
-    assert_eq!(of_code, [&whole("code", code.0), &change]);
+    assert_eq!(of_code, [&whole("code", code.0), &changes]);
     shown_as_sent(&sim, &round, &entered);
     // The round asks for the version it last worked from; the run the result begins runs in the same session, which
     // holds the latest and the change. With no result given by a carrier, it is given the version's content, not what
@@ -1240,22 +1470,19 @@ fn a_round_whose_session_holds_the_latest_and_not_the_version_last_worked_from_i
         "{}",
         entered.text
     );
-    let change = format!(
-        "## `tree`, what changed from version 1 to version 2, written by the owner\n\n{}",
-        fence(&changed(first, latest))
-    );
+    let line = change("tree", 1, 2, &by_owner(), &fence(&changed(first, latest)));
     assert!(
-        entered.text.contains(&change),
+        entered.text.contains(&line),
         "{}",
         test_support::cut(&entered.text, 3_000)
     );
     let of_tree: Vec<&Fill> = entered.fills.iter().filter(|f| of_block(f, "tree")).collect();
-    let fill = Fill::Change {
+    let changes = Fill::Change {
         block: BlockId::from("tree"),
         version: latest,
         since: first,
     };
-    assert_eq!(of_tree, [&fill]);
+    assert_eq!(of_tree, [&changes]);
     shown_as_sent(&sim, &round, &entered);
 }
 
@@ -1289,24 +1516,23 @@ fn a_round_in_a_new_session_holding_none_of_a_compared_datum_is_given_its_latest
         "{}",
         entered.text
     );
-    let given = format!(
-        "## `tree`, version 2, written by the owner: this session has read none of it\n\n{}\n\n\
-         ## `tree`, what changed from version 1 to version 2, written by the owner\n\n{}",
-        fence("c2 t2"),
-        fence(&changed(first, latest))
+    let shown = format!(
+        "{}\n\n{}",
+        unread("tree", 2, &by_owner(), &fence("c2 t2")),
+        change("tree", 1, 2, &by_owner(), &fence(&changed(first, latest)))
     );
     assert!(
-        entered.text.contains(&given),
+        entered.text.contains(&shown),
         "{}",
         test_support::cut(&entered.text, 3_000)
     );
     let of_tree: Vec<&Fill> = entered.fills.iter().filter(|f| of_block(f, "tree")).collect();
-    let change = Fill::Change {
+    let changes = Fill::Change {
         block: BlockId::from("tree"),
         version: latest,
         since: first,
     };
-    assert_eq!(of_tree, [&whole("tree", latest.0), &change]);
+    assert_eq!(of_tree, [&whole("tree", latest.0), &changes]);
     shown_as_sent(&sim, &round, &entered);
     sim.tries(&round, 1, entered.fills.clone());
     sim.hands_in(&round, &[("plan", "Greet by name, and say why.", None)]);
@@ -1346,21 +1572,18 @@ fn a_latest_given_whole_in_place_of_a_longer_change_says_the_number_of_the_versi
     assert_eq!(entered.situation.data["code"], Stands::Lacks, "{}", entered.text);
     // The group's version the review last worked from is its second, the code's first.
     assert!(
-        entered.text.contains("- `change`, new since version 2,"),
+        entered.text.contains(&ran_since("change", 2)),
         "{}",
         test_support::cut(&entered.text, 3_000)
     );
-    let given = format!(
-        "## `code`, version 2, written on the line `engineer`; last worked from 1\n\n{}",
-        fence(short)
-    );
+    let shown = whole_since("code", 2, &by_line("engineer"), 1, &fence(short));
     assert!(
-        entered.text.contains(&given),
+        entered.text.contains(&shown),
         "{}",
         test_support::cut(&entered.text, 3_000)
     );
     assert!(
-        !entered.text.contains("## `code`, what changed"),
+        !entered.text.contains(&opens_change("code")),
         "{}",
         test_support::cut(&entered.text, 3_000)
     );
@@ -1397,18 +1620,16 @@ fn a_return_that_would_write_over_a_version_it_never_saw_is_sent_back_with_that_
     // lacking it (the version put into the round not being held by its session for that), and why the return was sent
     // back says it, and gives it no second time.
     // The verdict's first version, told so in both places.
-    let given = format!(
-        "## `verdict`, version 1, with the value `yes`, written by the owner\n\n{}",
-        fence("yes")
-    );
+    let shown = chosen("verdict", 1, "yes", &by_owner(), &fence("yes"));
     assert!(
-        entered.text.contains(&given),
+        entered.text.contains(&shown),
         "{}",
         test_support::cut(&entered.text, 2_000)
     );
-    let sent_back = "## Sent back\n\n- `verdict` has version 1 since.\n\nReturn again.";
+    let written_over = fault("written_over", &[("block", "verdict"), ("version", "1")]);
+    let reasons = sent_back(&[written_over], &told().sent_back.again);
     assert!(
-        entered.text.contains(sent_back),
+        entered.text.contains(&reasons),
         "{}",
         test_support::cut(&entered.text, 2_000)
     );
@@ -1529,7 +1750,7 @@ fn a_setting_the_task_what_a_cell_does_for_a_datum_or_a_block_s_words_name_is_se
         .expect("the task");
     assert_eq!(
         as_written(&task.pieces),
-        "Build what the plan says, in `owner.language`."
+        self::task("Build what the plan says, in `owner.language`.")
     );
 }
 
@@ -1562,9 +1783,9 @@ fn a_version_put_into_a_round_from_outside_is_told_by_no_line() {
     assert_eq!(sim.cell(&round).id.as_str(), "plan");
     assert_ne!(round.run, first);
     let entered = sim.enter(&round, true);
-    let given = format!("## `branch`, version 1\n\n{}", fence("Keep it short."));
+    let shown = given("branch", 1, "", &fence("Keep it short."));
     assert!(
-        entered.text.contains(&given),
+        entered.text.contains(&shown),
         "{}",
         test_support::cut(&entered.text, 2_000)
     );
@@ -1752,12 +1973,19 @@ fn a_judge_s_point_the_owner_ruled_on_is_held_as_no_change_to_its_maker() {
     assert_eq!(entered.situation.data["talk"], Stands::Holds, "{}", entered.text);
 }
 
-/// The bytes a version is given in, in the words of the tests: `content_bytes` of their `given.toml`.
-const BOUND: usize = 4000;
+/// The bytes a version is given in, in the words: `content_bytes` of `given.toml`.
+fn bound() -> usize {
+    told().given.bound.content_bytes
+}
+
+/// How many lines of [`lines_of`] fill the bytes a version is given in.
+fn full() -> usize {
+    bound() / 10
+}
 
 /// Lines of ten bytes each, each different.
 fn lines_of(n: usize) -> String {
-    (0..n).map(|i| format!("line {i:04}\n")).collect()
+    (0..n).map(|i| format!("ln{i:07}\n")).collect()
 }
 
 /// What a message holds under this heading: the text in its fence, and the first line after the fence.
@@ -1771,14 +1999,92 @@ fn under<'a>(text: &'a str, heading: &str) -> (&'a str, &'a str) {
     (body, after.lines().find(|l| !l.is_empty()).unwrap_or_default())
 }
 
-/// How many whole lines and how many bytes the marker in a cut text says were left out.
+/// What the heading of a datum begins with, whichever kind it is given in: the words of `latest` up to the datum's name.
+fn opens(block: &str) -> String {
+    let words = &told().given.latest.text;
+    format!(
+        "{}{block}",
+        words.split("{block}").next().expect("the words begin with their text")
+    )
+}
+
+/// What the heading of what changed in a datum begins with: the words of `last_and_latest` up to the version the cell
+/// last worked from.
+fn opens_change(block: &str) -> String {
+    let words = told().given.last_and_latest.text.replace("{block}", block);
+    words
+        .split("{last_number}")
+        .next()
+        .expect("the words begin with their text")
+        .to_string()
+}
+
+/// The line of what ran a round that says a datum is new since a version the cell last worked from, as far as that.
+fn ran_since(datum: &str, last: u64) -> String {
+    let last = last.to_string();
+    let since = fill(spoken(&part_of(Part::New).since), &[("last", last.as_str())]);
+    format!("- `{datum}`{since}")
+}
+
+/// The heading of a datum's version given whole, as the words of the kind `latest` have it.
+fn latest_heading(block: &str, number: u64, by: &str) -> String {
+    given(block, number, by, "").trim_end().to_string()
+}
+
+/// The heading of what changed in a datum, as the words of the kind `last_and_latest` have it.
+fn change_heading(block: &str, last: u64, number: u64, by: &str) -> String {
+    change(block, last, number, by, "").trim_end().to_string()
+}
+
+/// The line after a fence that says how many of the bytes of a version the records hold are left out of it, and that
+/// the tool `version` gives it whole.
+fn cut(block: &str, number: u64, left: usize, size: usize) -> String {
+    let (number, left, size) = (number.to_string(), left.to_string(), size.to_string());
+    let places = [
+        ("block", block),
+        ("number", number.as_str()),
+        ("left", left.as_str()),
+        ("size", size.as_str()),
+    ];
+    fill(&told().given.bound.cut, &places)
+}
+
+/// The line after a fence where what is given in place of a version's own is cut.
+fn cut_given(block: &str, number: u64, left: usize, size: usize) -> String {
+    let (number, left, size) = (number.to_string(), left.to_string(), size.to_string());
+    let places = [
+        ("block", block),
+        ("number", number.as_str()),
+        ("left", left.as_str()),
+        ("size", size.as_str()),
+    ];
+    fill(&told().given.bound.cut_given, &places)
+}
+
+/// The line after a fence where what changed in a datum is cut.
+fn cut_change(block: &str, left: usize, size: usize) -> String {
+    let (left, size) = (left.to_string(), size.to_string());
+    let places = [("block", block), ("left", left.as_str()), ("size", size.as_str())];
+    fill(&told().given.bound.cut_change, &places)
+}
+
+/// The line the cut of a text puts where it left bytes out, filled: how many whole lines and how many bytes.
+fn marker(lines: usize, bytes: usize) -> String {
+    let (lines, bytes) = (lines.to_string(), bytes.to_string());
+    fill(
+        &told().given.bound.inside,
+        &[("lines", lines.as_str()), ("bytes", bytes.as_str())],
+    )
+}
+
+/// How many whole lines and how many bytes the marker in a cut text says were left out, read by the words of the marker.
 fn left_out_with_lines(body: &str) -> (usize, usize) {
+    let words = &told().given.bound.inside;
+    let (open, rest) = words.split_once("{lines}").expect("the marker says the lines");
+    let (between, close) = rest.split_once("{bytes}").expect("the marker says the bytes");
     (body.lines())
         .find_map(|l| {
-            let (lines, bytes) = l
-                .strip_prefix('[')?
-                .strip_suffix(" bytes left out]")?
-                .split_once(" lines, ")?;
+            let (lines, bytes) = l.strip_prefix(open)?.strip_suffix(close)?.split_once(between)?;
             Some((lines.parse().ok()?, bytes.parse().ok()?))
         })
         .expect("a marker says how many lines and bytes were left out")
@@ -1795,23 +2101,23 @@ fn left_out(body: &str) -> usize {
 #[test]
 fn a_version_longer_than_the_bound_is_given_as_its_beginning_and_its_end_and_a_line_says_what_was_left_out() {
     // The second is of the size of the check that no round could take: three and a half million bytes.
-    for lines in [700, 350_000] {
+    for lines in [full() * 7 / 4, 350_000] {
         let long = lines_of(lines);
         let mut sim = support::small();
         sim.writes("request", &long);
         let round = sim.round().expect("the plan is entered");
         let entered = sim.enter(&round, false);
         let place = sim.version("request");
-        let (body, after) = under(&entered.text, "## `request`, version 1, written by the owner");
-        assert!(body.len() <= BOUND, "{} bytes", body.len());
+        let (body, after) = under(&entered.text, &latest_heading("request", 1, &by_owner()));
+        assert!(body.len() <= bound(), "{} bytes", body.len());
         assert!(
-            body.starts_with("line 0000\n") && body.ends_with(&format!("line {:04}", lines - 1)),
+            body.starts_with("ln0000000\n") && body.ends_with(&format!("ln{:07}", lines - 1)),
             "{body}"
         );
         let (left, size) = (left_out(body), long.trim_end_matches('\n').len());
-        let marker = format!("[{} lines, {left} bytes left out]", left_out_with_lines(body).0);
+        let said = marker(left_out_with_lines(body).0, left);
         assert_eq!(
-            body.len() - marker.len() - 2 + left,
+            body.len() - said.len() - 2 + left,
             size,
             "what is kept and left out is the version"
         );
@@ -1821,8 +2127,7 @@ fn a_version_longer_than_the_bound_is_given_as_its_beginning_and_its_end_and_a_l
             lines,
             "what is kept and left out is the version, line by line"
         );
-        let want = format!("({left} of {size} bytes of `request`, version 1, are left out; `version` gives it whole.)");
-        assert_eq!(after, want);
+        assert_eq!(after, cut("request", 1, left, size));
         assert!(
             entered.fills.contains(&whole("request", place)),
             "{}",
@@ -1835,55 +2140,46 @@ fn a_version_longer_than_the_bound_is_given_as_its_beginning_and_its_end_and_a_l
 // the version is set apart in, and the same words inside it stay what the agent wrote.
 #[test]
 fn a_line_in_a_version_that_reads_as_the_line_of_what_was_left_out_stays_inside_its_fence() {
-    let fake = "(5 of 6 bytes of `request`, version 1, are left out; `version` gives it whole.)";
-    let long = format!("{fake}\n{}", lines_of(700));
+    let fake = cut("request", 1, 5, 6);
+    let long = format!("{fake}\n{}", lines_of(full() * 7 / 4));
     let mut sim = support::small();
     sim.writes("request", &long);
     let entered = sim.enter(&sim.round().expect("the plan is entered"), false);
-    let (body, after) = under(&entered.text, "## `request`, version 1, written by the owner");
-    assert!(body.starts_with(fake), "{body}");
+    let (body, after) = under(&entered.text, &latest_heading("request", 1, &by_owner()));
+    assert!(body.starts_with(&fake), "{body}");
     let (left, size) = (left_out(body), long.trim_end_matches('\n').len());
     assert_ne!(after, fake);
-    assert!(
-        after.starts_with(&format!(
-            "({left} of {size} bytes of `request`, version 1, are left out;"
-        )),
-        "{after}"
-    );
+    assert_eq!(after, cut("request", 1, left, size));
 }
 
 // A version no longer than the words allow is given as it was written, with no line after its fence.
 #[test]
 fn a_version_no_longer_than_the_bound_is_given_whole_and_no_line_follows_it() {
-    let exact = lines_of(400);
+    let exact = lines_of(full());
     let mut sim = support::small();
     sim.writes("request", &exact);
     let entered = sim.enter(&sim.round().expect("the plan is entered"), false);
-    let (body, after) = under(&entered.text, "## `request`, version 1, written by the owner");
+    let (body, after) = under(&entered.text, &latest_heading("request", 1, &by_owner()));
     assert_eq!(body, exact.trim_end_matches('\n'));
-    assert!(!after.starts_with('(') && !body.contains("left out"), "{after}");
+    assert!(!after.starts_with('('), "{after}");
 }
 
 // A datum given as all its versions is given each version within the bytes allowed, each with its own line after it.
 #[test]
 fn each_version_of_a_datum_given_as_all_is_given_within_the_bound_with_its_own_line() {
     let mut sim = support::small();
-    sim.writes("notes", &lines_of(700));
-    sim.writes("notes", &lines_of(800));
+    sim.writes("notes", &lines_of(full() * 7 / 4));
+    sim.writes("notes", &lines_of(full() * 2));
     sim.writes("request", "Greet the user.");
     let entered = sim.enter(&sim.round().expect("the plan is entered"), false);
-    for (number, lines) in [(1, 700), (2, 800)] {
-        let heading = format!("## `notes`, version {number}, written by the owner");
-        let (body, after) = under(&entered.text, &heading);
+    for (number, lines) in [(1, full() * 7 / 4), (2, full() * 2)] {
+        let (body, after) = under(&entered.text, &latest_heading("notes", number, &by_owner()));
         assert!(
-            body.len() <= BOUND && body.ends_with(&format!("line {:04}", lines - 1)),
+            body.len() <= bound() && body.ends_with(&format!("ln{:07}", lines - 1)),
             "{body}"
         );
         let (left, size) = (left_out(body), lines * 10 - 1);
-        assert_eq!(
-            after,
-            format!("({left} of {size} bytes of `notes`, version {number}, are left out; `version` gives it whole.)")
-        );
+        assert_eq!(after, cut("notes", number, left, size));
     }
 }
 
@@ -1891,7 +2187,8 @@ fn each_version_of_a_datum_given_as_all_is_given_within_the_bound_with_its_own_l
 // bytes left out said after the fence; the version itself is not given then, so the line says no place.
 #[test]
 fn what_changed_in_a_version_is_given_within_the_bound_with_a_line_saying_what_was_left_out() {
-    let long: String = (0..2000).map(|n| format!("let value{n:04} = 1;\n")).collect();
+    // The change is more lines than the bound allows, and fewer than the whole.
+    let long: String = (0..6000).map(|n| format!("let value{n:04} = 1;\n")).collect();
     let mut sim = support::small();
     sim.writes("request", "Greet the user.");
     carry(&mut sim, &[("plan", "Greet by name.", None)]);
@@ -1901,23 +2198,20 @@ fn what_changed_in_a_version_is_given_within_the_bound_with_a_line_saying_what_w
         &[("opinions", "Name the error.", None), ("verdict", "no", Some("no"))],
     );
     carry(&mut sim, &[("plan", "Greet by name, and say why.", None)]);
-    let changed = long.replacen("= 1;", "= 2;", 300);
+    let changed = long.replacen("= 1;", "= 2;", 2000);
     carry(&mut sim, &[("code", &changed, None)]);
     let entered = sim.enter(&sim.round().expect("the review is entered again"), false);
     let diff = entered.run.data[&BlockId::from("code")].diff.clone().expect("a change");
     let size = diff.trim_end_matches('\n').len();
-    assert!(size > BOUND && size < long.len(), "{size} bytes");
-    let heading = "## `code`, what changed from version 1 to version 2, written on the line `engineer`";
-    let (body, after) = under(&entered.text, heading);
+    assert!(size > bound() && size < long.len(), "{size} bytes");
+    let heading = change_heading("code", 1, 2, &by_line("engineer"));
+    let (body, after) = under(&entered.text, &heading);
     assert!(
-        body.len() <= BOUND && body.starts_with(diff.lines().next().unwrap()),
+        body.len() <= bound() && body.starts_with(diff.lines().next().unwrap()),
         "{body}"
     );
     let left = left_out(body);
-    assert_eq!(
-        after,
-        format!("({left} of {size} bytes of what changed in `code` are left out.)")
-    );
+    assert_eq!(after, cut_change("code", left, size));
 }
 
 // Where the carrier gives each version of a datum in place of its own, what changed from one to the next is what changed
@@ -1992,7 +2286,7 @@ fn what_is_given_in_place_of_a_versions_content_is_given_within_the_bound_and_it
     sim.writes("request", "Greet the user.");
     let round = sim.round().expect("the plan is entered");
     let place = sim.version("tree");
-    let long = lines_of(1000);
+    let long = lines_of(full() * 5 / 2);
     let given_as = BTreeMap::from([((BlockId::from("tree"), Seq(place)), long.clone())]);
     let changes = sim.changes(&round);
     let carried = context::Carried {
@@ -2015,14 +2309,11 @@ fn what_is_given_in_place_of_a_versions_content_is_given_within_the_bound_and_it
         false,
     )
     .expect("the round is entered");
-    let heading = "## `tree`, version 1, written by the owner: this session has read none of it";
-    let (body, after) = under(&entered.text, heading);
-    assert!(body.len() <= BOUND, "{} bytes", body.len());
+    let heading = unread("tree", 1, &by_owner(), "").trim_end().to_string();
+    let (body, after) = under(&entered.text, &heading);
+    assert!(body.len() <= bound(), "{} bytes", body.len());
     let (left, size) = (left_out(body), long.trim_end_matches('\n').len());
-    assert_eq!(
-        after,
-        format!("({left} of {size} bytes given of `tree`, version 1, are left out.)")
-    );
+    assert_eq!(after, cut_given("tree", 1, left, size));
 }
 
 // A version of a block that holds test results, which the carrier gives with what each test said cut, is told as the
@@ -2034,7 +2325,12 @@ fn what_is_given_in_place_of_a_versions_content_is_given_within_the_bound_and_it
 fn a_version_given_with_what_each_test_said_cut_says_how_much_the_records_hold_and_where() {
     // (the lines the records hold, the lines given): the given text is in the bytes allowed, of a smaller and a larger
     // version the records hold; and the given text is longer than the bound too.
-    for (held, given) in [(600, 50), (900, 50), (1000, 700)] {
+    let full = full();
+    for (held, given) in [
+        (full * 3 / 2, full / 8),
+        (full * 9 / 4, full / 8),
+        (full * 5 / 2, full * 7 / 4),
+    ] {
         let mut sim = support::small();
         let stored = lines_of(held);
         sim.writes("request", &stored);
@@ -2065,15 +2361,18 @@ fn a_version_given_with_what_each_test_said_cut_says_how_much_the_records_hold_a
             false,
         )
         .expect("the round is entered");
-        let (body, after) = under(&entered.text, "## `request`, version 1, written by the owner");
-        assert!(body.len() <= BOUND, "{} bytes", body.len());
+        let (body, after) = under(&entered.text, &latest_heading("request", 1, &by_owner()));
+        assert!(body.len() <= bound(), "{} bytes", body.len());
         let (size, shorter) = (stored.trim_end_matches('\n').len(), shorter.trim_end_matches('\n'));
-        let cut_at_bound = shorter.len() > BOUND;
+        let cut_at_bound = shorter.len() > bound();
         let shown = shorter.len() - if cut_at_bound { left_out(body) } else { 0 };
-        assert_eq!(cut_at_bound, given == 700, "the third is cut at the bound too");
+        assert_eq!(cut_at_bound, given == full * 7 / 4, "the third is cut at the bound too");
         let left = size - shown;
-        let want = format!("({left} of {size} bytes of `request`, version 1, are left out; `version` gives it whole.)");
-        assert_eq!(after, want, "the records hold {held} lines, {given} are given");
+        assert_eq!(
+            after,
+            cut("request", 1, left, size),
+            "the records hold {held} lines, {given} are given"
+        );
     }
 }
 
@@ -2086,21 +2385,15 @@ fn a_version_of_one_line_of_three_and_a_half_million_bytes_is_given_as_two_ends_
     let mut sim = support::small();
     sim.writes("request", &long);
     let entered = sim.enter(&sim.round().expect("the plan is entered"), false);
-    let (body, after) = under(&entered.text, "## `request`, version 1, written by the owner");
-    assert!(body.len() <= BOUND, "{} bytes", body.len());
+    let (body, after) = under(&entered.text, &latest_heading("request", 1, &by_owner()));
+    assert!(body.len() <= bound(), "{} bytes", body.len());
     let (lines, left) = left_out_with_lines(body);
     assert_eq!(lines, 0, "the only line is kept in part");
     let parts: Vec<&str> = body.split('\n').collect();
     assert_eq!(parts.len(), 3, "{body}");
     assert!(parts[0].starts_with('é') && parts[2].ends_with('é'), "{body}");
     assert_eq!(parts[0].len() + left + parts[2].len(), long.len());
-    assert_eq!(
-        after,
-        format!(
-            "({left} of {} bytes of `request`, version 1, are left out; `version` gives it whole.)",
-            long.len()
-        )
-    );
+    assert_eq!(after, cut("request", 1, left, long.len()));
 }
 
 // The edge of the words: a version of exactly the bytes allowed is given whole, one byte more is cut, and the line after
@@ -2111,15 +2404,15 @@ fn a_version_at_the_bytes_allowed_is_whole_and_one_byte_more_is_cut_and_said_to_
         let mut sim = support::small();
         sim.writes("request", &"x".repeat(bytes));
         let entered = sim.enter(&sim.round().expect("the plan is entered"), false);
-        let (body, after) = under(&entered.text, "## `request`, version 1, written by the owner");
+        let (body, after) = under(&entered.text, &latest_heading("request", 1, &by_owner()));
         (body.to_string(), after.to_string())
     };
-    let (body, after) = at(BOUND);
-    assert_eq!(body.len(), BOUND);
+    let (body, after) = at(bound());
+    assert_eq!(body.len(), bound());
     assert!(!after.starts_with('('), "{after}");
-    let (body, after) = at(BOUND + 1);
-    assert!(body.len() <= BOUND && left_out(&body) > 0, "{body}");
-    assert!(after.ends_with("are left out; `version` gives it whole.)"), "{after}");
+    let (body, after) = at(bound() + 1);
+    assert!(body.len() <= bound() && left_out(&body) > 0, "{body}");
+    assert_eq!(after, cut("request", 1, left_out(&body), bound() + 1));
 }
 
 // The line after the fence says how many of the bytes the records hold are not in the message. What the carrier gave of
@@ -2138,14 +2431,10 @@ fn the_line_after_the_fence_counts_the_bytes_of_the_records_that_are_not_in_the_
     let round = sim.round().expect("the plan is entered");
     let place = sim.version("request");
     let lines: Vec<&str> = stored.lines().collect();
-    let given = format!(
-        "{}\n[400 lines, 4001 bytes of what it said are left out]\n{}",
-        lines[..50].join("\n"),
-        lines[450..].join("\n")
-    );
+    let marker = "[400 lines, 4001 bytes of what it said are left out]";
+    let given = format!("{}\n{marker}\n{}", lines[..50].join("\n"), lines[450..].join("\n"));
     // The marker, with the line break before it and the one after it, begins after the first fifty lines, which are 499
     // bytes, the last of them with no break after it.
-    let marker = "[400 lines, 4001 bytes of what it said are left out]";
     let added = BTreeMap::from([(
         (BlockId::from("request"), Seq(place)),
         vec![(499, 499 + 1 + marker.len() + 1)],
@@ -2172,20 +2461,14 @@ fn the_line_after_the_fence_counts_the_bytes_of_the_records_that_are_not_in_the_
         false,
     )
     .expect("the round is entered");
-    let (body, after) = under(&entered.text, "## `request`, version 1, written by the owner");
-    assert!(
-        body.contains("[400 lines, 4001 bytes of what it said are left out]"),
-        "{body}"
-    );
+    let (body, after) = under(&entered.text, &latest_heading("request", 1, &by_owner()));
+    assert!(body.contains(marker), "{body}");
     // The records hold 4999 bytes (the line break at their end is not counted); the message has the first fifty lines,
     // of which the last is nine bytes, as the break after it is left out, and the last fifty, of which the last is nine
     // bytes: 998. The lines 50 to 449 and that break are not in it.
     let (size, left) = (stored.trim_end_matches('\n').len(), 400 * 10 + 1);
     assert_eq!(size, 4999);
-    assert_eq!(
-        after,
-        format!("({left} of {size} bytes of `request`, version 1, are left out; `version` gives it whole.)")
-    );
+    assert_eq!(after, cut("request", 1, left, size));
 }
 
 // Where the cuts of what each test said and the bound of a version both leave something out of a version the records
@@ -2195,23 +2478,35 @@ fn the_line_after_the_fence_counts_the_bytes_of_the_records_that_are_not_in_the_
 #[test]
 fn the_bytes_left_out_are_counted_where_the_bound_keeps_the_marker_of_one_cut_and_leaves_out_that_of_another() {
     let mut sim = support::small();
-    let stored = lines_of(1000);
+    let stored = lines_of(full() * 5 / 2);
     sim.writes("request", &stored);
     let round = sim.round().expect("the plan is entered");
     let place = sim.version("request");
     let lines: Vec<&str> = stored.lines().collect();
-    let (first, second) = (
-        "[30 lines, 301 bytes of what it said are left out]",
-        "[31 lines, 311 bytes of what it said are left out]",
-    );
-    // Lines 100 to 129 and 800 to 830 are what two tests said and were cut; each marker has a line break on each side.
-    let mut given = lines[..100].join("\n");
+    // What two tests said and were cut, as the lines they stood at: the first is in the beginning of what the bound
+    // keeps, the second in what it leaves out with the middle. Each marker has a line break on each side.
+    let cuts = [
+        (lines.len() / 10, lines.len() * 13 / 100),
+        (lines.len() * 4 / 5, lines.len() * 83 / 100),
+    ];
+    let markers: Vec<String> = (cuts.iter())
+        .map(|(from, to)| {
+            format!(
+                "[{} lines, {} bytes of what it said are left out]",
+                to - from,
+                (to - from) * 10 + 1
+            )
+        })
+        .collect();
+    let (first, second) = (markers[0].as_str(), markers[1].as_str());
+    let mut given = lines[..cuts[0].0].join("\n");
     let mut marks = Vec::new();
-    for (marker, next) in [(first, &lines[130..800]), (second, &lines[831..])] {
+    for (at, marker) in markers.iter().enumerate() {
+        let until = cuts.get(at + 1).map_or(lines.len(), |next| next.0);
         let from = given.len();
         given.push_str(&format!("\n{marker}\n"));
         marks.push((from, given.len()));
-        given.push_str(&next.join("\n"));
+        given.push_str(&lines[cuts[at].1..until].join("\n"));
     }
     let key = (BlockId::from("request"), Seq(place));
     let given_as = BTreeMap::from([(key.clone(), given.clone())]);
@@ -2237,9 +2532,9 @@ fn the_bytes_left_out_are_counted_where_the_bound_keeps_the_marker_of_one_cut_an
         false,
     )
     .expect("the round is entered");
-    let (body, after) = under(&entered.text, "## `request`, version 1, written by the owner");
+    let (body, after) = under(&entered.text, &latest_heading("request", 1, &by_owner()));
     assert!(
-        body.len() <= BOUND && left_out(body) > 0,
+        body.len() <= bound() && left_out(body) > 0,
         "the bound cuts it too: {body}"
     );
     assert!(
@@ -2249,14 +2544,8 @@ fn the_bytes_left_out_are_counted_where_the_bound_keeps_the_marker_of_one_cut_an
     // What the fence holds of the records: all but the lines of the markers, each with the two line breaks around it.
     let markers: usize = (body.lines()).filter(|l| l.starts_with('[')).map(|l| l.len() + 2).sum();
     let (size, shown) = (stored.trim_end_matches('\n').len(), body.len() - markers);
-    assert_eq!(size, 9999);
-    assert_eq!(
-        after,
-        format!(
-            "({} of {size} bytes of `request`, version 1, are left out; `version` gives it whole.)",
-            size - shown
-        )
-    );
+    assert_eq!(size, full() * 25 - 1);
+    assert_eq!(after, cut("request", 1, size - shown, size));
 }
 
 // A round is sent what stood as it began, however often it is entered: after its try, and after a datum it is given was
@@ -2307,7 +2596,7 @@ fn a_round_keeps_what_the_last_return_in_its_session_handed_in_and_a_failed_roun
     let entered = sim.enter(&again, false);
     assert_eq!(kept(&entered), (false, Vec::new()));
     assert!(
-        !entered.text.starts_with("Kept"),
+        !entered.text.starts_with(kept_opening()),
         "{}",
         test_support::cut(&entered.text, 2_000)
     );
@@ -2324,7 +2613,7 @@ fn a_round_keeps_what_the_last_return_in_its_session_handed_in_and_a_failed_roun
     let entered = sim.enter(&again, false);
     assert_eq!(kept(&entered), (true, plan));
     assert!(
-        entered.text.starts_with("Kept: `plan` 1\n"),
+        entered.text.starts_with(&kept(&[("plan", 1)])),
         "{}",
         test_support::cut(&entered.text, 2_000)
     );

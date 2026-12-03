@@ -321,7 +321,12 @@ fn the_form_has_no_choice_at_its_top() {
 
 #[test]
 fn a_tool_the_flow_names_that_is_not_defined_beside_the_flows_is_said() {
-    let refused = form::form(&small_with_tools("[\"query\", \"run_tests\"]"), &beside(), "engineer").unwrap_err();
+    let mut beside = beside();
+    beside
+        .tools
+        .remove("run_tests")
+        .expect("the files beside the flows define run_tests");
+    let refused = form::form(&small_with_tools("[\"query\", \"run_tests\"]"), &beside, "engineer").unwrap_err();
     assert!(refused.contains("run_tests"), "{refused}");
     assert!(refused.contains("agents/tools/"), "{refused}");
 }

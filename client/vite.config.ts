@@ -86,6 +86,9 @@ export default defineConfig({
     ],
   },
   server: {
+    // The page's own directory, and the one file outside it that the settings page's fixtures read as written: the
+    // project's declaration, `wf-agents.toml` at the root of the repository.
+    fs: { allow: ['.', '../wf-agents.toml'] },
     proxy: {
       '/api': { target, changeOrigin: true, headers: { origin: new URL(target).origin } },
     },

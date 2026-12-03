@@ -1,5 +1,5 @@
 //! What the tests of the context manager share: a small flow and the engineer's flow, their works taken through the
-//! engine's own loop, and the words beside the flows of the flow crate's tests.
+//! engine's own loop, and the words beside the repository's flows.
 //!
 //! The flow: `plan` and `build` on the line `engineer`, `review` on the line `reviewer`, and `close`, which nothing
 //! runs, so that a work never ends. People write `request` and `notes`, and the plan, the opinions and the verdict
@@ -151,9 +151,16 @@ fn compiled(flow: &str) -> Compiled {
     flow::compile(&source, &has).expect("the small flow compiles")
 }
 
-/// What is written beside the repository's flows.
+/// What is written beside the repository's flows. No test changes those files, so a process reads them once, at its
+/// first use.
+pub fn beside() -> &'static Agents {
+    static ONCE: std::sync::OnceLock<Agents> = std::sync::OnceLock::new();
+    ONCE.get_or_init(|| flow::agents::read(&root()).expect("the words beside the repository's flows are read"))
+}
+
+/// A copy of what is written beside the repository's flows, to give a work.
 pub fn words() -> Agents {
-    flow::agents::read(&root()).expect("the words beside the repository's flows are read")
+    beside().clone()
 }
 
 /// The source outside the work that writes what the branch holds for the plan.

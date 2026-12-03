@@ -81,5 +81,5 @@ function endOfValue(text: string, start: number): number {
       if (!/\s/.test(c)) end = i;
     }
   }
-  return text.slice(start, end);
+  return end;
 }
