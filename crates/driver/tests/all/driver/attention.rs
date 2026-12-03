@@ -1361,6 +1361,7 @@ fn read_lint(h: &mut H, work: WorkNumber, asking: &str, source: work::Source, co
         source,
         commit: commit.to_string(),
         workflow: "ci.yml".to_string(),
+        again: 0,
         jobs: vec![work::timed::Job {
             name: "lint".to_string(),
             millis: Some(10),
