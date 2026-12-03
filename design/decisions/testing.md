@@ -1,6 +1,6 @@
 # Testing
 
-Where this repository's own tests are built, how they are divided into those run before every merge and those run every night, and when the full workflow runs for a pull request.
+Where this repository's own tests are built and how its crates are cut so that a request of them compiles little, how they are divided into those run before every merge and those run every night, and when the full workflow runs for a pull request.
 
 ### decision nightly-tests-are-groups-run-before-a-merge-only-where-it-touches-them
 The tests of the groups in `.config/nightly.toml` run every night on main and before a merge only where the change touches what the group reads; every other test runs before every merge.
@@ -31,3 +31,7 @@ Each work's jobs build in a checkout of its own on the owner's machine, copied f
 ### decision after-a-merge-main-takes-the-build-its-check-made
 After a merge, main's directory for each role becomes the merged work's that its full check built at the merged tree, kept to what main's job makes; where none is, main builds again.
 - replaced: Main's build compiling each merge again was on main; the owner changed it, because it compiled again the change the check had just built: 321 processor seconds for the tests and 50 for the lint after one merge (data: `research/build-per-work-measured.md`).
+
+### decision the-carriers-modules-that-use-nothing-above-them-are-a-crate-beneath-carry
+The crate `carry_base` beneath `carry` holds the modules of the carriers that, with their tests, use nothing of the carriers outside it, and `carry` names its public modules again as its own.
+- rejected: an agent proposed moving the tests out of carry's source files into a test program of their own; the owner rejected it, because 454 private items would have become public and the whole rebuild fell by only 5 in a hundred (data: `docs/fast-checks.md`).

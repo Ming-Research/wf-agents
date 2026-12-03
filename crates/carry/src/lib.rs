@@ -1,7 +1,11 @@
 //! The real carriers of what the engine gives to be done: the engine's own acts with plain `git` in the project's
 //! repository and its host, the agents' rounds with the agents' program the installation names in each work's
-//! worktree, reached through its interface (crate `program`), and the tools agents ask for. They are what `wf-agents run` carries the works out with where no script is given, as the
-//! installation's settings say.
+//! worktree, reached through its interface (crate `program`), and the tools agents ask for. They are what
+//! `wf-agents run` carries the works out with where no script is given, as the installation's settings say.
+//!
+//! The modules of the carriers that, with their tests, use nothing of the carriers outside them are the crate
+//! `carry_base` beneath this one, and its public modules are named again here as this crate's own: [`settings`],
+//! [`returns`], [`cli`], [`permissions`], [`failure`], [`session`], [`account`], [`keychain`] and [`guard`].
 //!
 //! - [`settings`]: the installation's settings, read from `install.toml`, and the settings a text names given with
 //!   their values.
@@ -38,33 +42,22 @@
 #[macro_use]
 extern crate test_support;
 
-pub mod account;
 mod acts;
 mod agents;
 mod branch;
 pub mod catch_up;
 mod changed;
-pub mod cli;
 pub mod commit_lines;
-mod cost;
-pub mod failure;
 pub mod git;
-pub mod guard;
 pub mod head;
 mod held;
 mod host;
 mod kept;
-pub mod keychain;
 pub mod look;
 pub mod outside;
-pub mod permissions;
 mod process;
-mod programs;
 pub mod projects;
 mod protected;
-pub mod returns;
-pub mod session;
-pub mod settings;
 pub mod system;
 mod tests_only;
 mod tools;
@@ -75,6 +68,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use acts::Acts;
+use carry_base::programs;
+pub use carry_base::{account, cli, failure, guard, keychain, permissions, returns, session, settings};
 use host::Host;
 pub use program::Registry;
 use projects::ByProject;
