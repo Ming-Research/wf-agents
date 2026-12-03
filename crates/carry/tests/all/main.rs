@@ -9,6 +9,7 @@ extern crate test_support;
 mod cost;
 mod gate;
 mod logins;
+mod profile;
 mod real;
 mod settings_reading;
 mod workflows;

@@ -1,7 +1,12 @@
 //! The real carriers of what the engine gives to be done: the engine's own acts with plain `git` in the project's
 //! repository and its host, the agents' rounds with the agents' program the installation names in each work's
-//! worktree, reached through its interface (crate `program`), and the tools agents ask for. They are what `wf-agents run` carries the works out with where no script is given, as the
-//! installation's settings say.
+//! worktree, reached through its interface (crate `program`), and the tools agents ask for. They are what
+//! `wf-agents run` carries the works out with where no script is given, as the installation's settings say.
+//!
+//! The modules of the carriers that, with their tests, use nothing of the carriers outside them are the crate
+//! `carry_base` beneath this one, and its public modules are named again here as this crate's own: [`settings`],
+//! [`returns`], [`cli`], [`permissions`], [`failure`], [`session`], [`account`], [`keychain`], [`guard`] and
+//! [`programs`].
 //!
 //! - [`settings`]: the installation's settings, read from `install.toml`, and the settings a text names given with
 //!   their values.
@@ -42,33 +47,22 @@
 #[macro_use]
 extern crate test_support;
 
-pub mod account;
 mod acts;
 mod agents;
 mod branch;
 pub mod catch_up;
 mod changed;
-pub mod cli;
 pub mod commit_lines;
-mod cost;
-pub mod failure;
 pub mod git;
-pub mod guard;
 pub mod head;
 mod held;
 mod host;
 mod kept;
-pub mod keychain;
 pub mod look;
 pub mod outside;
-pub mod permissions;
 mod process;
-pub mod programs;
 pub mod projects;
 mod protected;
-pub mod returns;
-pub mod session;
-pub mod settings;
 pub mod system;
 mod tests_only;
 mod tools;
@@ -79,6 +73,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use acts::Acts;
+pub use carry_base::{account, cli, failure, guard, keychain, permissions, programs, returns, session, settings};
 use host::Host;
 pub use program::Registry;
 use projects::ByProject;
@@ -499,6 +494,24 @@ mod tests {
         assert!(super::shared_app(&mut none, None, &clock).unwrap().is_none());
         let refused = super::shared_app(&mut none, Some(&named), &clock).expect_err("no key");
         assert!(refused.starts_with("github_app.private_key: "), "{refused}");
+    }
+
+    // The keychain of an installation is told by the program in use how a token is got, how long it lasts and whether it
+    // says the usage of an account: Claude's tokens last a year and its usage is said; Codex has logins, no token that
+    // ends and no usage. Fails where the page would show an end date for a login, or a usage the program does not say.
+    #[test]
+    fn the_login_keychain_is_told_by_the_program_how_long_a_token_lasts_and_whether_its_usage_is_said() {
+        let (data, id) = (tempfile::tempdir().unwrap(), uuid::Uuid::nil());
+        let claude: Arc<dyn program::Program> = Arc::new(claude::Claude);
+        let keychain = super::login_keychain(&id, data.path(), &claude, "claude");
+        assert_eq!(keychain.life_ms(), Some(claude::account::LIFE_MS));
+        assert!(keychain.usage_reported());
+        assert_eq!(keychain.login_command(), None);
+        let codex: Arc<dyn program::Program> = Arc::new(codex::Codex);
+        let keychain = super::login_keychain(&id, data.path(), &codex, "codex");
+        assert_eq!(keychain.life_ms(), None);
+        assert!(!keychain.usage_reported());
+        assert!(keychain.login_command().is_some());
     }
 
     use crate::{account, settings};

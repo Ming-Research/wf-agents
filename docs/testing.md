@@ -85,7 +85,7 @@ of each part.
    program costs milliseconds, and a command of git that a repository's configuration can make run a program (a
    file-system monitor, a hook, a signing program) must not run one with the engine's environment, which an agent can
    write the configuration for. So `wf-agents`, the engine and its commands such as `wf-agents install`, makes every
-   command of a program by one entry, `crates/carry/src/programs.rs`, for a purpose of its list that says why the
+   command of a program by one entry, `crates/carry_base/src/programs.rs`, for a purpose of its list that says why the
    program must be started; the entry gives every git command the settings that stop those programs and an
    environment of only what is kept, whatever the code that asks for it. Clippy refuses the standard library's and
    tokio's `Command::new` anywhere else (`disallowed-methods` of `clippy.toml`), but in tests, which allow it at their

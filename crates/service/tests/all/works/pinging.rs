@@ -3,7 +3,7 @@
 
 use decide::{Decision, End};
 use engine::Event;
-use service::Act;
+use service::{Account, Act};
 
 use crate::works::Trial;
 
@@ -35,4 +35,26 @@ async fn a_work_cancelled_while_its_session_is_pinged_lets_go_of_what_it_holds_o
         "what the work held is let go"
     );
     assert!(trial.step().await.is_none());
+}
+
+// A keep-warm ping is handed out with the account in use, which the session's last call ran under, and its credential
+// kind as the store recorded the account: not with none, which would fail the ping as a command that cannot run.
+// Milliseconds of the paused clock, nothing run.
+#[tokio::test(start_paused = true)]
+async fn a_keep_warm_ping_is_handed_out_with_the_account_in_use() {
+    let mut trial = Trial::warm();
+    let (_, work) = trial.add("Greet the user", &[]);
+    trial.act(work, Act::Resume).unwrap();
+    trial.until_the_owners_call(work).await;
+    while trial.pinged().is_empty() {
+        trial.step().await.expect("the ping is due within the hour");
+    }
+    let accounts = trial.ping_accounts();
+    assert_eq!(
+        accounts,
+        [Some(Account {
+            name: "work".to_string(),
+            kind: store::AccountKind::Token,
+        })]
+    );
 }

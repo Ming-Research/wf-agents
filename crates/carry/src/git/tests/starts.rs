@@ -1,8 +1,8 @@
 //! How often each operation of the engine's starts each program, by purpose. Every start is made by the entry of
-//! `crate::programs`, which records it in the tests with its purpose, its program and, where its caller gives them,
-//! its directory and arguments; a test of each operation does it in a repository made for the test and fails where it
-//! starts a purpose another number of times than the number written in the test, saying each start. A change that adds
-//! a start to an operation changes that number, where its review sees it.
+//! `crate::programs`, which tells this module of it as its tests begin ([`record`]), with its purpose, its program and,
+//! where its caller gives them, its directory and arguments; a test of each operation does it in a repository made for
+//! the test and fails where it starts a purpose another number of times than the number written in the test, saying
+//! each start. A change that adds a start to an operation changes that number, where its review sees it.
 //!
 //! The listing of the process table ([`crate::programs::Purpose::ProcessTable`]) is made on a clock, by a thread of its
 //! own while a program of the pace runs, so how many an operation sees depends on how long its programs ran: it is not
@@ -12,7 +12,8 @@
 
 use std::collections::BTreeMap;
 use std::future::Future;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 use tokio::sync::Mutex as Held;
 
@@ -20,7 +21,57 @@ use super::{Repo, WHOSE, WORK, commit, run};
 use crate::git::{self, Place};
 use crate::host::fake::Fake;
 use crate::host::{Asking, Branch, Host, Local, Named};
-use crate::programs::tests::STARTS;
+use crate::programs::{Git, Purpose};
+
+/// A start the entry made: its purpose and its program, and, where its caller gives them, its directory and its
+/// arguments.
+struct Start {
+    purpose: &'static str,
+    program: String,
+    dir: Option<PathBuf>,
+    args: String,
+}
+
+/// Every start the entry made in this process, in order.
+static STARTS: Mutex<Vec<Start>> = Mutex::new(Vec::new());
+
+/// Records a start of the purpose, as the entry tells it ([`crate::programs::tell`]), in the directory and with the
+/// arguments where the caller gives them.
+fn record(purpose: Purpose<'_>, dir: Option<&Path>, args: &[&str]) {
+    let program = purpose.name();
+    let mut starts = STARTS.lock().unwrap_or_else(PoisonError::into_inner);
+    starts.push(Start {
+        purpose: name(purpose),
+        program,
+        dir: dir.map(Path::to_path_buf),
+        // A line break in an argument, as in a commit's message, is shown escaped, so that each start is one line.
+        args: args.join(" ").replace('\n', "\\n"),
+    });
+}
+
+/// The name a start of the purpose is counted by.
+fn name(purpose: Purpose<'_>) -> &'static str {
+    match purpose {
+        Purpose::Git { why: Git::Read } => "git read",
+        Purpose::Git { why: Git::Change } => "git change",
+        Purpose::Git { why: Git::Remote } => "git remote",
+        Purpose::Git { why: Git::Settings } => "git settings",
+        Purpose::GitHub(_) => "github",
+        Purpose::AppToken(_) => "app token",
+        Purpose::AppSigning => "app signing",
+        Purpose::Round(_) => "round",
+        Purpose::OutsideCheck(_) => "outside check",
+        Purpose::Declared => "declared",
+        Purpose::Overseer => "overseer",
+        Purpose::ProcessTable(_) => "process table",
+        Purpose::ProcessLook(_) => "process look",
+        Purpose::WorkingDirectory(_) => "working directory",
+        Purpose::Keychain(_) => "keychain",
+        Purpose::ZoneOffset => "zone offset",
+        Purpose::Unpack => "unpack",
+        Purpose::Installed(_) => "installed",
+    }
+}
 
 /// A start of a program the entry made, as an operation's count says it: its purpose, its program and its arguments.
 pub(crate) struct Made {
@@ -30,7 +81,7 @@ pub(crate) struct Made {
 
 /// The starts made so far in a directory under `root`, or in none, but the listings of the process table, in order.
 fn under(root: &Path) -> Vec<Made> {
-    let starts = STARTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let starts = STARTS.lock().unwrap_or_else(PoisonError::into_inner);
     (starts.iter())
         .filter(|start| start.purpose != "process table")
         .filter(|start| start.dir.as_ref().is_none_or(|dir| dir.starts_with(root)))
@@ -50,6 +101,7 @@ pub(crate) async fn counted<T>(repo: &Repo, operation: impl Future<Output = T>) 
         .repo
         .parent()
         .expect("the repository is in the test's directory");
+    crate::programs::tell(record);
     let before = under(root).len();
     let made = operation.await;
     (made, under(root).split_off(before))
@@ -183,7 +235,7 @@ async fn the_check_refused_for_a_merge_under_way() {
 async fn checked(repo: &Repo, host: &Fake, place: &Place) -> Result<Option<crate::acts::Checked>, crate::host::Failed> {
     let protecting = crate::acts::Protecting {
         paths: vec!["AGENTS.md".to_string()],
-        words: Some(crate::returns::tests::words().asks.protected),
+        words: Some(crate::acts::beside().asks.protected),
     };
     let work = work::Work::default();
     let tree = crate::acts::words().tree;
@@ -421,11 +473,9 @@ async fn the_look_at_a_worktree_as_a_round_ends() {
 // The work's acceptance: every operation's count pins each program it starts by purpose, but the listings of the
 // process table, which a thread makes on a clock. So an operation's starts are every start in its repository's
 // directory or in no directory, of every purpose but the process table's; a start in another directory is another
-// test's. It records starts as the entry records them in the tests, and starts no program.
+// test's. It records starts as the entry tells them to the counting tests, and starts no program.
 #[test]
 fn an_operations_count_leaves_out_the_listings_of_the_process_table_alone() {
-    use crate::programs::tests::record;
-    use crate::programs::{Git, Purpose};
     let root = Path::new("/the-test-of-the-count");
     let before = under(root).len();
     record(Purpose::ProcessTable("ps"), None, &[]);

@@ -14,12 +14,20 @@
 //! act `check`, the flow `deliver` and the act `deliver`, the blocks `title`, `code`, `tests` and `checked`, each a
 //! place, and the group `change` and the block `merged`, kinds of what the interface sends) is left out, as nothing
 //! tells the two apart in a text; the name of an event the page listens for is the browser's word, and is no name of a
-//! flow; in the code that reads the host's replies (`crates/carry/src/host/`), a plain word given as the index of a
-//! value, as in `reply["conclusion"]`, is a field of a reply from outside, read by its sender's word, and is no name of
-//! a flow either, though a flow's block may have the same name; and a name that is a plain word, such as `plan` or
-//! `found`, is found inside a longer text only where it is written as a name, between backticks, and never as a key,
-//! since prose and the code's own words use it for its meaning. A name with a digit or an `_` is no word, and is found
-//! wherever it stands, but in the path of a drawing, and a regular expression is no text at all.
+//! flow; and a name that is a plain word, such as `plan` or `found`, is found inside a longer text only where it is
+//! written as a name, between backticks, and never as a key, since prose and the code's own words use it for its
+//! meaning. A name with a digit or an `_` is no word, and is found wherever it stands, but in the path of a drawing,
+//! and a regular expression is no text at all.
+//!
+//! A word of a format from outside that a flow also names as a block (a field `found` of a file the code imports, the
+//! field `conclusion` of GitHub's replies) is said by the code that reads the format, in a comment before the item that
+//! reads it: `// external-format(found, conclusion): <the format>`, in Rust and in the page's code. The comment lists
+//! the words, at least one, and says the format; a comment that does neither is no marker. The guard lets only the
+//! listed words pass, and only inside the item that follows it, past its doc comment (a function, a struct, a
+//! constant; in the page's code, the declaration or statement); another name in the item, and the same word anywhere
+//! else, is found as before. A listed word that stops no finding in its item is a fault of the marker, which the guard
+//! reports: the word is no name a flow gives any more, or it stands nowhere in the item, or it is never found there to
+//! begin with, as a plain word that is a key.
 //!
 //! It reads every source of the repository once and compiles the two flows, 0.9 s on CI. It is worth that: a name
 //! written in the code holds for one flow alone, and nothing else finds it until a flow renames the thing and the code
@@ -33,33 +41,46 @@ use flow::{BLOCKS_DIR, CELLS_DIR, DATA_DIR, FLOW_FILE, LINES_DIR, OF_A_CELL, TES
 
 use super::has;
 
+#[cfg(test)]
+mod tests;
+
 /// The repository's root.
 pub(crate) fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..")
 }
 
-/// A string literal of a source: what stands between its quotes, and the line it begins on, counted from one.
+/// A string literal of a source: what stands between its quotes, the line it begins on, counted from one, and the
+/// marker of an external format whose item it stands in, as its place in `Scanned::external`.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Literal {
     pub(crate) text: String,
     pub(crate) line: usize,
+    region: Option<usize>,
+}
+
+/// A marker `// external-format(<word>, ..): <the format>`: the line it stands on and the words it lists.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct External {
+    line: usize,
+    words: Vec<String>,
 }
 
 /// What a source holds that the guard reads: its string literals outside its comments and, in Rust, outside each item
-/// marked `#[cfg(test)]`; in the page's code, each key of an object written without quotes; and the modules it declares
-/// as tests, each by its name, whose files are tests whole.
+/// marked `#[cfg(test)]`; in the page's code, each key of an object written without quotes; the modules it declares
+/// as tests, each by its name, whose files are tests whole; and its markers of an external format.
 #[derive(Debug, Default)]
 pub(crate) struct Scanned {
     pub(crate) literals: Vec<Literal>,
     keys: Vec<Literal>,
     tests: Vec<String>,
+    external: Vec<External>,
 }
 
-/// What a `#[cfg(test)]` marks, as it is read: the number of brackets open where it began, and whether it is an item
-/// (`fn`, `struct`, `mod`, `static`, ..) or what else Rust lets the mark stand on, a variant, a field, a match arm or a
-/// statement. It ends at the first `;` or, for what is no item, `,` outside every bracket it opened, at the `}` that
-/// closes a brace it opened (for what is no item, unless an `else`, a `.` or a `?` follows it), and at the bracket that
-/// closes the one it stands in.
+/// What a `#[cfg(test)]` or a marker of an external format marks, as it is read: the number of brackets open where it
+/// began, and whether it is an item (`fn`, `struct`, `mod`, `static`, ..) or what else Rust lets the mark stand on, a
+/// variant, a field, a match arm or a statement. It ends at the first `;` or, for what is no item, `,` outside every
+/// bracket it opened, at the `}` that closes a brace it opened (for what is no item, unless an `else`, a `.` or a `?`
+/// follows it), and at the bracket that closes the one it stands in.
 #[derive(Clone, Copy)]
 struct Marked {
     base: usize,
@@ -80,6 +101,8 @@ pub(crate) struct Scanner {
     /// Of what `#[cfg(test)]` marks, while it is read: how many brackets were open where it began, and whether it is an
     /// item. What is marked is no code of the sources that are read.
     test: Option<Marked>,
+    /// The same of what a marker of an external format marks, the last of `Scanned::external`.
+    external: Option<Marked>,
     scanned: Scanned,
 }
 
@@ -106,6 +129,7 @@ impl Scanner {
             lines,
             open: Vec::new(),
             test: None,
+            external: None,
             scanned: Scanned::default(),
         };
         scanner.code(false);
@@ -130,9 +154,41 @@ impl Scanner {
 
     fn found(&mut self, text: String, start: usize) {
         if self.test.is_none() {
-            let line = self.line(start);
-            self.scanned.literals.push(Literal { text, line });
+            let (line, region) = (self.line(start), self.region());
+            self.scanned.literals.push(Literal { text, line, region });
         }
+    }
+
+    /// The marker of an external format whose item is being read, as its place in `Scanned::external`.
+    fn region(&self) -> Option<usize> {
+        self.external.and(self.scanned.external.len().checked_sub(1))
+    }
+
+    /// After a `//` comment whose text begins at `begins` and ends at the scan's place: where it is a marker of an
+    /// external format, `external-format(<word>, ..): <the format>`, with at least one word of letters, digits and `_`
+    /// and a format, what stands after it is marked, as `#[cfg(test)]` marks, and the words it lists are kept. A
+    /// comment of three slashes is a doc comment, and no marker; neither is one read inside what is marked already.
+    fn marker(&mut self, begins: usize) {
+        if self.test.is_some() || self.external.is_some() {
+            return;
+        }
+        let text: String = self.chars[begins..self.at].iter().collect();
+        let Some(rest) = text.trim_start_matches(' ').strip_prefix("external-format(") else {
+            return;
+        };
+        let Some((listed, format)) = rest.split_once("):") else {
+            return;
+        };
+        let words: Vec<String> = listed.split(',').map(|w| w.trim().to_string()).collect();
+        if format.trim().is_empty() || words.iter().any(|w| w.is_empty() || !w.chars().all(ident)) {
+            return;
+        }
+        let line = self.line(begins);
+        self.scanned.external.push(External { line, words });
+        self.external = Some(Marked {
+            base: self.open.len(),
+            item: !self.rust || self.item_begins(),
+        });
     }
 
     /// Reads code up to the end, or, inside a template's `${`, up to the brace that closes it.
@@ -140,9 +196,11 @@ impl Scanner {
         let mut open = 0usize;
         while let Some(c) = self.get(self.at) {
             if self.starts("//") {
+                let begins = self.at + 2;
                 while self.get(self.at).is_some_and(|c| c != '\n') {
                     self.at += 1;
                 }
+                self.marker(begins);
             } else if self.starts("/*") {
                 self.at += 2;
                 while self.get(self.at).is_some() && !self.starts("*/") {
@@ -177,7 +235,7 @@ impl Scanner {
                     '(' | '[' => self.open.push(c),
                     ')' | ']' => {
                         self.open.pop();
-                        self.ends_test_at_closer(false);
+                        self.ends_at_closer(false);
                     }
                     '{' => {
                         self.open.push(c);
@@ -190,15 +248,10 @@ impl Scanner {
                         }
                         self.open.pop();
                         open = open.saturating_sub(1);
-                        self.ends_test_at_closer(true);
+                        self.ends_at_closer(true);
                     }
-                    ';' if self.test.is_some_and(|marked| self.open.len() == marked.base) => self.test = None,
-                    ',' if self
-                        .test
-                        .is_some_and(|marked| !marked.item && self.open.len() == marked.base) =>
-                    {
-                        self.test = None;
-                    }
+                    ';' => self.ends_at_semicolon(),
+                    ',' => self.ends_at_comma(),
                     _ => {}
                 }
                 self.at += 1;
@@ -206,14 +259,63 @@ impl Scanner {
         }
     }
 
-    /// A bracket just closed: what `#[cfg(test)]` marks ends where the bracket it stands in closes, and where a brace
-    /// it opened closes.
-    fn ends_test_at_closer(&mut self, brace: bool) {
-        let Some(marked) = self.test else { return };
+    /// A `,` outside every bracket opened since what is marked began ends it, if it is no item.
+    fn ends_at_comma(&mut self) {
         let left = self.open.len();
-        if left < marked.base || (brace && left == marked.base && (marked.item || !self.expression_goes_on())) {
-            self.test = None;
+        for region in [&mut self.test, &mut self.external] {
+            if region.is_some_and(|marked| !marked.item && left == marked.base) {
+                *region = None;
+            }
         }
+    }
+
+    /// A `;` ends what is marked where it stands outside every bracket opened since it began.
+    fn ends_at_semicolon(&mut self) {
+        let left = self.open.len();
+        for region in [&mut self.test, &mut self.external] {
+            if region.is_some_and(|marked| left == marked.base) {
+                *region = None;
+            }
+        }
+    }
+
+    /// A bracket just closed: what `#[cfg(test)]` or a marker marks ends where the bracket it stands in closes, and
+    /// where a brace it opened closes.
+    fn ends_at_closer(&mut self, brace: bool) {
+        let left = self.open.len();
+        let goes_on = brace && (self.test.is_some() || self.external.is_some()) && self.expression_goes_on();
+        let type_goes_on =
+            brace && !self.rust && self.external.is_some() && (self.type_goes_on() || self.branch_follows());
+        for region in [&mut self.test, &mut self.external] {
+            let Some(marked) = *region else { continue };
+            let ends = if marked.item { !type_goes_on } else { !goes_on };
+            if left < marked.base || (brace && left == marked.base && ends) {
+                *region = None;
+            }
+        }
+    }
+
+    /// Whether the `}` at the scan's place, in the page's code, closes an object type that a declaration goes on after
+    /// on its line, as `function f(): { a: string } { .. }`, `: { a: string }[]` or `const v: { a: string } = ..`, and
+    /// not the declaration's own body: a `{`, a `[`, a `=`, a `|`, a `&` or a `>` follows it.
+    fn type_goes_on(&self) -> bool {
+        let mut i = self.at + 1;
+        while self.get(i).is_some_and(|c| c == ' ' || c == '\t') {
+            i += 1;
+        }
+        matches!(self.get(i), Some('{' | '[' | '=' | '|' | '&' | '>'))
+    }
+
+    /// Whether the `}` at the scan's place, in the page's code, is followed, past blanks and line ends, by the branch
+    /// that goes on its statement: `else`, `catch` or `finally`, as in `if (..) { .. } else { .. }`.
+    fn branch_follows(&self) -> bool {
+        let mut i = self.at + 1;
+        while self.get(i).is_some_and(char::is_whitespace) {
+            i += 1;
+        }
+        ["else", "catch", "finally"]
+            .iter()
+            .any(|word| self.starts_at(i, word) && !self.get(i + word.len()).is_some_and(ident))
     }
 
     /// Whether the expression a `}` at the scan's place ends goes on after it, as a statement or an arm marked as a
@@ -227,12 +329,27 @@ impl Scanner {
         (self.starts_at(i, "else") && word_ends) || matches!(self.get(i), Some('.' | '?'))
     }
 
-    /// Whether what stands here, after attributes and `pub`, begins an item: one of the words that begin them.
+    /// Whether what stands here, after comments, attributes and `pub`, begins an item: one of the words that begin
+    /// them. A `///` or `//` line and a `/* */` comment before the item are passed over.
     fn item_begins(&self) -> bool {
         let mut i = self.at;
         loop {
             while self.get(i).is_some_and(char::is_whitespace) {
                 i += 1;
+            }
+            if self.starts_at(i, "//") {
+                while self.get(i).is_some_and(|c| c != '\n') {
+                    i += 1;
+                }
+                continue;
+            }
+            if self.starts_at(i, "/*") {
+                i += 2;
+                while self.get(i).is_some() && !self.starts_at(i, "*/") {
+                    i += 1;
+                }
+                i += 2;
+                continue;
             }
             if !self.starts_at(i, "#[") {
                 break;
@@ -314,8 +431,8 @@ impl Scanner {
         }
         if self.test.is_none() {
             let text: String = self.chars[start..self.at].iter().collect();
-            let line = self.line(start);
-            self.scanned.keys.push(Literal { text, line });
+            let (line, region) = (self.line(start), self.region());
+            self.scanned.keys.push(Literal { text, line, region });
         }
     }
 
@@ -698,31 +815,6 @@ fn listened(lines: &[&str], literal: &Literal) -> bool {
     })
 }
 
-/// The code that reads the host's replies, by its path from the repository's root: the one place whose code names the
-/// fields of a reply from outside.
-const HOST_REPLIES: &str = "crates/carry/src/host/";
-
-/// Whether a literal, in the source at `at`, is a field of a reply from the host: a plain word given as the index of a
-/// value on its line, `reply["conclusion"]`, in the code that reads the host's replies. A name with a digit or an `_`
-/// is never one, nor is a list of words, `["a", "b"]`, or an array after `!` or `=`, nor an index anywhere else.
-fn replied(at: &str, lines: &[&str], literal: &Literal) -> bool {
-    if !at.starts_with(HOST_REPLIES) || no_word(&literal.text) {
-        return false;
-    }
-    let line = literal.line.checked_sub(1).and_then(|i| lines.get(i));
-    line.is_some_and(|l| {
-        ['\'', '"'].iter().any(|q| {
-            let index = format!("[{q}{}{q}]", literal.text);
-            l.match_indices(&index).any(|(begins, _)| {
-                l[..begins]
-                    .chars()
-                    .next_back()
-                    .is_some_and(|c| ident(c) || c == ']' || c == ')')
-            })
-        })
-    })
-}
-
 /// The names the flows give that are not the engine's own: each cell, line, group and block of every flow the
 /// repository defines, without what the engine declares.
 fn flow_names() -> BTreeSet<String> {
@@ -913,6 +1005,55 @@ fn a_directory_that_is_not_there_holds_nothing() {
     assert!(entries(&root().join("crates").join("no-such-crate").join("src")).is_empty());
 }
 
+/// What a source names that the guard finds fault with, each as `<path>:<line>: <what>`: each name of the flows it
+/// writes in a literal, or as a key of an object where that is a name with a digit or an `_`, but a name its marker of
+/// an external format lists, in the item the marker stands before; and each word a marker lists that stops no such
+/// finding in its item.
+fn faults(at: &str, text: &str, scanned: &Scanned, names: &BTreeSet<String>) -> Vec<String> {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut found = Vec::new();
+    let mut stopped = BTreeSet::new();
+    let mut said_by_a_marker = |region: Option<usize>, name: &str| {
+        let listed = region.is_some_and(|r| scanned.external[r].words.iter().any(|w| w == name));
+        if let (true, Some(r)) = (listed, region) {
+            stopped.insert((r, name.to_string()));
+        }
+        listed
+    };
+    for literal in scanned.literals.iter().filter(|l| !listened(&lines, l)) {
+        for name in named(&literal.text, names) {
+            if !said_by_a_marker(literal.region, name) {
+                found.push(format!("{at}:{}: {name} in \"{}\"", literal.line, literal.text));
+            }
+        }
+    }
+    for key in &scanned.keys {
+        for name in named(&key.text, names).into_iter().filter(|n| no_word(n)) {
+            if !said_by_a_marker(key.region, name) {
+                found.push(format!("{at}:{}: {name}, a key", key.line));
+            }
+        }
+    }
+    for (region, marker) in scanned.external.iter().enumerate() {
+        for word in marker
+            .words
+            .iter()
+            .filter(|w| !stopped.contains(&(region, (*w).clone())))
+        {
+            let why = if names.contains(word) {
+                "stands nowhere in its item where it would be found"
+            } else {
+                "is no name a flow gives"
+            };
+            found.push(format!(
+                "{at}:{}: the external-format marker lists {word}, which {why}",
+                marker.line
+            ));
+        }
+    }
+    found
+}
+
 #[test]
 fn no_source_names_a_cell_line_group_or_block_of_a_flow() {
     let names = flow_names();
@@ -924,27 +1065,12 @@ fn no_source_names_a_cell_line_group_or_block_of_a_flow() {
     let mut found = Vec::new();
     for (path, scanned) in rust_sources().into_iter().chain(page_sources()) {
         let at = path.strip_prefix(&root).unwrap_or(&path).display().to_string();
-        let text = text_of(&path);
-        let lines: Vec<&str> = text.lines().collect();
-        for literal in scanned
-            .literals
-            .iter()
-            .filter(|l| !listened(&lines, l) && !replied(&at, &lines, l))
-        {
-            for name in named(&literal.text, &names) {
-                found.push(format!("{at}:{}: {name} in \"{}\"", literal.line, literal.text));
-            }
-        }
-        for key in &scanned.keys {
-            for name in named(&key.text, &names).into_iter().filter(|n| no_word(n)) {
-                found.push(format!("{at}:{}: {name}, a key", key.line));
-            }
-        }
+        found.extend(faults(&at, &text_of(&path), &scanned, &names));
     }
     assert!(
         found.is_empty(),
         "these sources name a cell, a line, a group or a block of a flow, which the code reads from the flow's \
-         definition instead:\n{}",
+         definition instead, or mark a word of an external format that they do not need:\n{}",
         found.join("\n")
     );
 }
@@ -1108,43 +1234,116 @@ fn a_flow_gives_its_own_name_beside_those_of_its_cells_lines_groups_and_blocks()
     );
 }
 
+/// What the guard finds fault with in a made-up source, where `found`, `conclusion`, `plan_owner` and `plan_a` are the
+/// names the flows give.
+fn faults_of(text: &str, rust: bool) -> Vec<String> {
+    let names: BTreeSet<String> = ["found", "conclusion", "plan_owner", "plan_a"]
+        .map(String::from)
+        .into_iter()
+        .collect();
+    faults("x", text, &Scanner::scan(text, rust), &names)
+}
+
 #[test]
-fn a_plain_word_given_as_the_index_of_a_value_is_a_field_of_a_reply_only_where_the_host_is_read() {
-    let lines = [
-        r#"let a = run["conclusion"].as_str();"#,
-        r#"let b = rows[0]["conclusion"];"#,
-        r#"let c = ["conclusion", "other"];"#,
-        r#"let d = vec!["conclusion"];"#,
-        r#"let e = names(["conclusion"]);"#,
-        r#"let f = run["plan_owner"];"#,
-        r#"let g = run["conclusion_of"]["plan_owner"];"#,
-        "const h = run['conclusion'];",
-    ];
-    let host = "crates/carry/src/host/github/gh.rs";
-    let at = |at: &str, line: usize, text: &str| {
-        let literal = Literal {
-            text: text.to_string(),
-            line,
-        };
-        replied(at, &lines, &literal)
-    };
-    assert!(at(host, 1, "conclusion"));
-    assert!(at(host, 2, "conclusion"));
-    assert!(!at(host, 3, "conclusion"));
-    assert!(!at(host, 4, "conclusion"));
-    assert!(!at(host, 5, "conclusion"));
-    assert!(!at(host, 6, "plan_owner"));
-    assert!(!at(host, 7, "plan_owner"));
-    assert!(at(host, 8, "conclusion"));
-    for elsewhere in [
-        "crates/engine/src/walk.rs",
-        "crates/carry/src/acts.rs",
-        "client/src/works.ts",
+fn a_word_a_marker_lists_passes_in_its_item_only_and_the_same_word_elsewhere_is_found() {
+    let text = "// external-format(found): a made-up file\nfn a() { f(\"found\"); }\nfn b() { f(\"found\"); }\n";
+    assert_eq!(faults_of(text, true), ["x:3: found in \"found\""]);
+}
+
+#[test]
+fn a_name_in_a_marked_item_that_the_marker_does_not_list_is_found() {
+    let text = "// external-format(found): a made-up file\nfn a() { f(\"found\"); g(\"plan_owner\"); }\n";
+    assert_eq!(faults_of(text, true), ["x:2: plan_owner in \"plan_owner\""]);
+}
+
+#[test]
+fn a_comment_that_lists_no_word_or_says_no_format_or_is_a_doc_comment_is_no_marker() {
+    for marker in [
+        "// external-format(): a made-up file",
+        "// external-format(found):",
+        "// external-format(found):   ",
+        "// external-format(found, ): a made-up file",
+        "// external-format(fo und): a made-up file",
+        "// external-format found: a made-up file",
+        "/// external-format(found): a made-up file",
     ] {
-        assert!(!at(elsewhere, 1, "conclusion"), "{elsewhere}");
+        let text = format!("{marker}\nfn a() {{ f(\"found\"); }}\n");
+        assert_eq!(faults_of(&text, true), ["x:2: found in \"found\""], "{marker}");
     }
 }
 
+#[test]
+fn a_marker_before_a_struct_covers_its_attributes_and_ends_with_it() {
+    let text = "// external-format(found): a made-up file\n#[derive(Deserialize)]\nstruct Item {\n    \
+                #[serde(rename = \"found\")]\n    seen: String,\n}\nfn b() { f(\"found\"); }\n";
+    assert_eq!(faults_of(text, true), ["x:7: found in \"found\""]);
+}
+
+#[test]
+fn a_marker_covers_the_item_after_the_doc_comment_whether_it_stands_above_or_below_it() {
+    let text = "// external-format(found): a made-up file\n/// Reads it.\nfn a() { f(\"found\"); }\n\
+                /// Reads it.\n// external-format(found): a made-up file\nfn b() { f(\"found\"); }\n\
+                // external-format(found): a made-up file\n/// Reads it.\nfn c<T, U>(x: T, y: U) { f(\"found\"); }\n";
+    assert_eq!(faults_of(text, true), Vec::<String>::new());
+}
+
+#[test]
+fn a_marker_covers_what_follows_it_and_not_what_stands_before_it_or_beside_the_end_of_its_item() {
+    let before = "fn a() { f(\"found\"); } // external-format(found): a made-up file\nfn b() { f(\"found\"); }\n";
+    assert_eq!(faults_of(before, true), ["x:1: found in \"found\""]);
+    let beside = "// external-format(found): a made-up file\nfn a() { f(\"found\"); } fn b() { f(\"found\"); }\n";
+    assert_eq!(faults_of(beside, true), ["x:2: found in \"found\""]);
+}
+
+#[test]
+fn a_marker_inside_a_test_item_or_inside_the_item_of_another_marker_is_no_marker() {
+    let nested = "// external-format(found): a made-up file\nfn a() {\n\
+                  \x20   // external-format(plan_owner): a made-up file\n    \
+                  f(\"found\");\n    g(\"plan_owner\");\n}\n";
+    assert_eq!(faults_of(nested, true), ["x:5: plan_owner in \"plan_owner\""]);
+    let in_a_test = "#[cfg(test)]\nfn t() {\n    // external-format(found): a made-up file\n    f(\"found\");\n}\n\
+                     fn b() { f(\"found\"); }\n";
+    assert_eq!(faults_of(in_a_test, true), ["x:6: found in \"found\""]);
+}
+
+#[test]
+fn a_marker_works_in_the_pages_code_for_a_literal_and_for_a_key_that_is_no_plain_word() {
+    let literal = "// external-format(found): a made-up file\nfunction f(x: any) { return x['found']; }\n\
+                   function g(x: any) { return x['found']; }\n";
+    assert_eq!(faults_of(literal, false), ["x:3: found in \"found\""]);
+    let key = "// external-format(plan_a): a made-up file\nconst a = { plan_a: 1, plan_owner: 2 };\n";
+    assert_eq!(faults_of(key, false), ["x:2: plan_owner, a key"]);
+}
+
+#[test]
+fn a_word_a_marker_lists_that_stops_no_finding_is_a_fault_of_the_marker() {
+    let nowhere = "which stands nowhere in its item where it would be found";
+    let absent = "// external-format(found): a made-up file\nfn a() { f(1); }\n";
+    assert_eq!(
+        faults_of(absent, true),
+        [format!("x:1: the external-format marker lists found, {nowhere}")]
+    );
+    let no_item = "// external-format(found): a made-up file\n";
+    assert_eq!(
+        faults_of(no_item, true),
+        [format!("x:1: the external-format marker lists found, {nowhere}")]
+    );
+    let plain_key = "// external-format(found): a made-up file\nconst a = { found: 1 };\n";
+    assert_eq!(
+        faults_of(plain_key, false),
+        [format!("x:1: the external-format marker lists found, {nowhere}")]
+    );
+    let no_name = "// external-format(nothing): a made-up file\nfn a() { f(\"nothing\"); }\n";
+    assert_eq!(
+        faults_of(no_name, true),
+        ["x:1: the external-format marker lists nothing, which is no name a flow gives"]
+    );
+    let one_of_two = "// external-format(found, conclusion): a made-up file\nfn a() { f(\"found\"); }\n";
+    assert_eq!(
+        faults_of(one_of_two, true),
+        [format!("x:1: the external-format marker lists conclusion, {nowhere}")]
+    );
+}
 #[test]
 fn a_key_of_an_object_written_without_quotes_is_found_in_the_pages_code() {
     let text =

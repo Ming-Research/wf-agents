@@ -15,6 +15,9 @@ use crate::programs::Git;
 use crate::settings::Project;
 use flow::agents::{Commits, fill};
 
+/// What every git command of the engine's is given before its own arguments, as the entry gives it.
+pub use crate::programs::SAFE;
+
 mod aside;
 pub(crate) use aside::set_aside_for;
 // The tests of what stops the engine between the move and the merge move without merging.
@@ -87,28 +90,6 @@ pub(crate) struct Said {
     pub(crate) out: String,
     pub(crate) err: String,
 }
-
-/// What every git command of the engine's is given before its own arguments: no file-system monitor, no hook, no
-/// signing, and no going into submodules, so that nothing the repository's configuration names is run by these
-/// settings, and nothing a submodule's own configuration names, which no check of the engine's reads. A work's
-/// worktree shares that configuration with the owner's checkout, and an agent may write it; what else of it could run
-/// a program is refused before each act ([`configuration`]).
-pub const SAFE: [&str; 14] = [
-    "-c",
-    "core.fsmonitor=false",
-    "-c",
-    "core.hooksPath=/dev/null",
-    "-c",
-    "commit.gpgSign=false",
-    "-c",
-    "merge.verifySignatures=false",
-    "-c",
-    "submodule.recurse=false",
-    "-c",
-    "fetch.recurseSubmodules=false",
-    "-c",
-    "push.recurseSubmodules=no",
-];
 
 /// Runs git for the purpose in the directory; says why where it cannot be started. Git is given, of the engine's
 /// environment, only what the agents are given of it (`cli::KEPT` and every `LC_*`), with the engine's own `HOME`,
