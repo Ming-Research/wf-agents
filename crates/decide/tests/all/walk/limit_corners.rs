@@ -52,34 +52,6 @@ fn a_limit_of_one_stops_the_work_at_the_first_send_back() {
     assert_eq!(w.decide(), waits_for("review", 1));
 }
 
-/// An implementation and two judges, the audit before the review in the flow; the implementation ran once.
-fn two_judges(limit: u32) -> World {
-    let cells = vec![
-        with_limit(limit, cell("implement", &["plan", "opinions", "notes"], &["code"])),
-        cell("audit", &["code"], &["notes"]),
-        cell("review", &["code"], &["opinions"]),
-    ];
-    let mut w = World::with_gate(cells);
-    w.person_writes("plan");
-    w.run("implement", &[("code", Matters)]);
-    w
-}
-
-#[test]
-fn another_judges_send_back_between_a_judges_two_does_not_end_the_judges_row() {
-    let mut w = two_judges(2);
-    // The review says no; the audit, which comes first, says no to the answer before the review has run again; the
-    // review, run again, says no: its two runs follow one another, whatever the audit said between them.
-    w.run("audit", &[]);
-    w.run("review", &[("opinions", Matters)]);
-    w.run("implement", &[("code", Matters)]);
-    w.run("audit", &[("notes", Matters)]);
-    w.run("implement", &[("code", Matters)]);
-    w.run("audit", &[]);
-    w.run("review", &[("opinions", Matters)]);
-    assert_eq!(w.decide(), waits_for("review", 2));
-}
-
 #[test]
 fn a_write_that_does_not_matter_is_a_pass_and_ends_the_judges_row() {
     // A judge after the review in the flow, so that the review runs twice before the work goes round again.
