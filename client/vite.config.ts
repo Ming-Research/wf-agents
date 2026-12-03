@@ -28,6 +28,13 @@ const BROWSER_TESTS = 'src/**/*.browser.test.tsx';
 // touch, which the full workflow names (`build/skipped.ts`). A run that names none leaves out none.
 const SKIPPED = skippedTestFiles(process.env[SKIPPED_VARIABLE]);
 
+// What the tests may read: the page's own directory, and the repository's root above it, for the project's declaration
+// `wf-agents.toml`, which the fixtures of the settings page read as written (`src/system/fixtures.ts`). It is the
+// directory and not the file that is named, as a test that draws in happy-dom is asked for the file with `?raw` after
+// its name, which no one file in the list matches. Only the test projects have it: the page's own server serves nothing
+// of the repository outside the page.
+const TEST_SERVER = { fs: { allow: ['.', '..'] } };
+
 export default defineConfig({
   plugins: [react(), sourceStampPlugin()],
   build: {
@@ -41,6 +48,7 @@ export default defineConfig({
     projects: [
       {
         extends: true,
+        server: TEST_SERVER,
         test: {
           name: 'unit',
           exclude: [...configDefaults.exclude, BROWSER_TESTS, ...SKIPPED],
@@ -50,6 +58,7 @@ export default defineConfig({
       },
       {
         extends: true,
+        server: TEST_SERVER,
         test: {
           name: 'browser',
           include: [BROWSER_TESTS],
@@ -86,9 +95,6 @@ export default defineConfig({
     ],
   },
   server: {
-    // The page's own directory, and the one file outside it that the settings page's fixtures read as written: the
-    // project's declaration, `wf-agents.toml` at the root of the repository.
-    fs: { allow: ['.', '../wf-agents.toml'] },
     proxy: {
       '/api': { target, changeOrigin: true, headers: { origin: new URL(target).origin } },
     },

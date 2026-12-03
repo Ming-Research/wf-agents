@@ -2576,7 +2576,7 @@ fn a_round_entered_again_after_its_try_and_a_write_is_sent_what_stood_as_it_bega
 // still the last. Fails where a return that handed in nothing is passed over, or a failed round is taken for a return.
 #[test]
 fn a_round_keeps_what_the_last_return_in_its_session_handed_in_and_a_failed_round_returned_nothing() {
-    let kept = |entered: &Entered| (entered.situation.after_hand_in, entered.run.taken.clone());
+    let handed = |entered: &Entered| (entered.situation.after_hand_in, entered.run.taken.clone());
     let plan = vec![(BlockId::from("plan"), 1)];
     // The build's first round asks for a call, after the plan's return in the same session handed the plan in.
     let mut sim = support::small();
@@ -2584,7 +2584,7 @@ fn a_round_keeps_what_the_last_return_in_its_session_handed_in_and_a_failed_roun
     carry(&mut sim, &[("plan", "Greet by name.", None)]);
     let round = sim.round().expect("the build is entered");
     let entered = sim.enter(&round, false);
-    assert_eq!(kept(&entered), (true, plan.clone()));
+    assert_eq!(handed(&entered), (true, plan.clone()));
     sim.tries(&round, 1, entered.fills);
     let ask = Ask::Tool {
         name: "query".to_string(),
@@ -2594,7 +2594,7 @@ fn a_round_keeps_what_the_last_return_in_its_session_handed_in_and_a_failed_roun
     sim.done(sim.calls()[0], "1");
     let again = sim.round().expect("the build is entered for the result");
     let entered = sim.enter(&again, false);
-    assert_eq!(kept(&entered), (false, Vec::new()));
+    assert_eq!(handed(&entered), (false, Vec::new()));
     assert!(
         !entered.text.starts_with(kept_opening()),
         "{}",
@@ -2611,7 +2611,7 @@ fn a_round_keeps_what_the_last_return_in_its_session_handed_in_and_a_failed_roun
     let again = sim.round().expect("the build's round is tried again");
     assert!(!sim.begins(&again), "the round after it runs in the same session");
     let entered = sim.enter(&again, false);
-    assert_eq!(kept(&entered), (true, plan));
+    assert_eq!(handed(&entered), (true, plan));
     assert!(
         entered.text.starts_with(&kept(&[("plan", 1)])),
         "{}",
