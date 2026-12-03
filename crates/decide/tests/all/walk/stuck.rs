@@ -94,7 +94,8 @@ fn stuck_after_pausing(w: &mut World, writes: &[(&str, Says)], pausing: bool) ->
 
 /// What `stuck_blocks` says, worked out as its documentation says it: the walk is taken on a copy of the records with
 /// the finish added, and, where that leaves the work held for what cells write, once more on a copy of its own for each
-/// block of the cell that could be written in turn.
+/// block of the cell that could be written in turn, with each value of a choice, and for the blocks that are no choice
+/// together where none alone is enough.
 fn one_copy_for_each_block(
     flow: &Flow,
     records: &decide::Records,
@@ -118,7 +119,7 @@ fn one_copy_for_each_block(
         Decision::Wait { on, .. } => {
             !on.is_empty()
                 && on.iter().all(|waited| match waited {
-                    Waited::Precondition { by, .. } => {
+                    Waited::Precondition { by, .. } | Waited::New { by, .. } => {
                         by.iter().any(|m| matches!(m, Maker::Cell { .. }))
                             && !by.iter().any(|m| matches!(m, Maker::Outside { .. }))
                     }
@@ -127,14 +128,14 @@ fn one_copy_for_each_block(
         }
         _ => false,
     };
-    let stalled = |extra: Option<&BlockId>| {
+    let stalled = |extra: &[(&BlockId, Option<&str>)]| {
         let mut with = records.clone();
         let at = with.next_place();
         let mut writes = writes.to_vec();
-        writes.extend(extra.map(|block| Write {
-            block: block.clone(),
+        writes.extend(extra.iter().map(|(block, value)| Write {
+            block: (*block).clone(),
             meaning_unchanged: false,
-            value: None,
+            value: value.map(str::to_string),
             empty: false,
         }));
         with.finished.push(decide::Finished {
@@ -146,19 +147,51 @@ fn one_copy_for_each_block(
         });
         leaves_to_cells(&decide::decide_in(flow, &with, decide::Room::FREE))
     };
-    if !stalled(None) {
+    if !stalled(&[]) {
         return Vec::new();
     }
+    let ever_held_something = |block: &BlockId| {
+        (records.written.iter().any(|w| &w.block == block && !w.empty))
+            || (records.finished.iter()).any(|f| f.writes.iter().any(|w| &w.block == block && !w.empty))
+    };
     let dialogues: Vec<&BlockId> = (cell.dialogues.keys())
         .chain(cell.verdicts.values().map(|v| &v.dialogue))
         .collect();
-    (cell.outputs.iter())
-        .filter(|block| !choices.contains_key(*block) && !dialogues.contains(block) && !cell.runs_on.contains(*block))
+    let candidates: Vec<&BlockId> = (cell.outputs.iter())
+        .filter(|block| !dialogues.contains(block) && !cell.runs_on.contains(*block))
         .filter(|block| !writes.iter().any(|w| &w.block == *block))
-        .filter(|block| records.next_number([*block]) == 1)
-        .filter(|block| !stalled(Some(*block)))
-        .cloned()
-        .collect()
+        .filter(|block| !ever_held_something(block))
+        .collect();
+    let lets_go = |block: &BlockId| -> bool {
+        match choices.get(block) {
+            Some(values) => values.iter().any(|value| !stalled(&[(block, Some(value.as_str()))])),
+            None => !stalled(&[(block, None)]),
+        }
+    };
+    let alone: Vec<BlockId> = (candidates.iter())
+        .filter(|block| lets_go(block))
+        .map(|block| (**block).clone())
+        .collect();
+    if !alone.is_empty() {
+        return alone;
+    }
+    let plain: Vec<&BlockId> = (candidates.iter())
+        .filter(|block| !choices.contains_key(**block))
+        .copied()
+        .collect();
+    let all: Vec<(&BlockId, Option<&str>)> = plain.iter().map(|block| (*block, None)).collect();
+    if plain.len() < 2 || stalled(&all) {
+        return Vec::new();
+    }
+    let mut needed = all;
+    for block in &plain {
+        let without: Vec<(&BlockId, Option<&str>)> =
+            (needed.iter()).filter(|(kept, _)| kept != block).copied().collect();
+        if !stalled(&without) {
+            needed = without;
+        }
+    }
+    needed.into_iter().map(|(block, _)| block.clone()).collect()
 }
 
 // The item's case: the research says no deeper look is needed and hands in no plan, so nothing runs the implementation,
@@ -197,6 +230,16 @@ fn a_cell_with_many_blocks_to_write_is_told_only_the_one_that_would_let_the_work
         &["deep", "notes", "risks", "sources", "plan", "summary"],
     );
     let mut w = research_to_merge(research);
+    assert_eq!(stuck_after(&mut w, &[("deep", Value("no"))]), ["plan".into()]);
+}
+
+#[test]
+fn a_block_written_holding_nothing_is_a_block_the_return_lacks() {
+    let mut w = research_to_merge(the_research());
+    w.run("research", &[("deep", Value("no")), ("plan", Nothing)]);
+    w.person_writes("background");
+    // The plan has a version, which holds nothing: the implementation is not run by it, and a version that holds
+    // something would run it.
     assert_eq!(stuck_after(&mut w, &[("deep", Value("no"))]), ["plan".into()]);
 }
 
@@ -303,4 +346,82 @@ fn a_work_that_waits_only_for_the_owner_is_not_stuck() {
 fn a_block_the_cell_itself_watches_is_no_block_it_is_told_to_write() {
     let mut w = research_to_merge(cell("research", &["background", "plan"], &["deep", "plan"]));
     assert!(stuck_after(&mut w, &[("deep", Value("no"))]).is_empty());
+}
+
+// A choice the return left out is a block it is told to write too: a value of it lets the work go on, as here where the
+// plan is handed in and the implementation waits to be told that no deeper look is needed.
+#[test]
+fn a_choice_the_return_leaves_out_is_named_where_a_value_of_it_lets_the_work_go_on() {
+    let mut w = research_to_merge(the_research());
+    assert_eq!(stuck_after(&mut w, &[("plan", Matters)]), ["deep".into()]);
+}
+
+/// The research, and an implementation that goes on only where the plan and the extra have each a version, as a named
+/// test of all the content of both says: one of them alone does not let the work go on, and both together do.
+fn research_whose_implementation_needs_both_the_plan_and_the_extra() -> World {
+    let both = Test {
+        kind: TestKind::AllContent,
+        reads: vec!["plan".into(), "extra".into()],
+        is: None,
+    };
+    let cells = vec![
+        cell("research", &["background"], &["deep", "plan", "extra"]),
+        when(
+            "deep",
+            "no",
+            requiring("both", cell("implement", &["plan", "extra"], &["code"])),
+        ),
+        cell("check", &["code"], &["checked"]),
+        requiring("checked", cell("merge", &["checked"], &[])),
+    ];
+    let checked = Test {
+        kind: TestKind::All,
+        reads: vec!["checked".into()],
+        is: Some("yes".to_string()),
+    };
+    let tests = BTreeMap::from([("both".into(), both), ("checked".into(), checked)]);
+    let mut w = World::with_tests(cells, tests);
+    w.written_by_cells("checked");
+    w.person_writes("background");
+    w
+}
+
+// Where the work needs several blocks of the cell and none alone is enough, all those it needs are named together, each
+// as one the work cannot do without.
+#[test]
+fn blocks_the_work_needs_together_are_named_together_and_only_those() {
+    let mut w = research_whose_implementation_needs_both_the_plan_and_the_extra();
+    assert_eq!(
+        stuck_after(&mut w, &[("deep", Value("no"))]),
+        ["plan".into(), "extra".into()]
+    );
+    // Where one of the two is handed in, the other alone is named.
+    let mut w = research_whose_implementation_needs_both_the_plan_and_the_extra();
+    assert_eq!(
+        stuck_after(&mut w, &[("deep", Value("no")), ("plan", Matters)]),
+        ["extra".into()]
+    );
+    let mut w = research_whose_implementation_needs_both_the_plan_and_the_extra();
+    assert!(stuck_after(&mut w, &[("deep", Value("no")), ("plan", Matters), ("extra", Matters)]).is_empty());
+}
+
+// A block that lets the work go on alone is named alone, whatever else the cell may write.
+#[test]
+fn a_block_that_lets_the_work_go_on_alone_is_named_alone_beside_one_that_would_not() {
+    let mut w = research_to_merge(cell("research", &["background"], &["deep", "plan", "extra"]));
+    assert_eq!(stuck_after(&mut w, &[("deep", Value("no"))]), ["plan".into()]);
+}
+
+// A work at its last cell for a block that a cell and the owner both write is named for that block as one that only
+// cells write is: the owner's word is no reason to leave out what the cell may write.
+#[test]
+fn a_block_that_runs_the_last_cell_and_the_owner_writes_too_is_named_where_the_cell_would_write_it() {
+    let cells = vec![
+        cell("research", &["background"], &["words"]),
+        cell("last", &["words"], &[]),
+    ];
+    let mut w = World::new(cells);
+    w.written_outside_by_owner("words", "words");
+    w.person_writes("background");
+    assert_eq!(stuck_after(&mut w, &[]), ["words".into()]);
 }

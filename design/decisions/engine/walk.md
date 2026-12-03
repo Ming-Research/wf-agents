@@ -16,7 +16,7 @@ A cell whose condition does not hold is passed, what it wrote still counting; a 
 - rejected: an agent proposed that what a cell wrote no longer counts while the walk passes it; the owner rejected it, because a cell that is not run leaves what it wrote valid, and only a veto, such as his refused approval, voids something.
 
 ### decision meaning-told-by-the-writer
-A choice or a list of names changes meaning when its value changes; prose when its writer says it matters; an empty text over none or an empty one, or an empty entry added to a record, says nothing.
+A choice or list changes meaning when its value changes; prose when its writer says so, over the version its round was told; an empty text over none or empty, or an empty added entry, says nothing.
 - rejected: an agent proposed taking every new text of a block as a change that runs the cells after it; the owner rejected it, because a mechanical comparison would run everything after a reworded text again.
 - replaced: Writing a version handed in as changing nothing in meaning over the version it mends was on main; the owner changed it, because the cells that had the old version would then be taken to have the new one.
 - replaced: Taking every text written empty as a version with a meaning of its own was on main; the owner changed it, because it woke cells for nothing: a dialogue or words nobody asked for, written empty, ran the cells that watch them.
@@ -39,3 +39,11 @@ The walk learns whether the items a work depends on have merged or been cancelle
 ### decision the-deciding-code-reads-the-whole-records
 The deciding code reads a work's whole records each time it decides, and keeps no reading of them beside the records.
 - rejected: an agent proposed a reading of the records kept and added to as each record comes; the owner rejected it, because the deciding code stays a function of flow, configuration and records alone, and a kept reading is a second state that must agree with them.
+
+### decision a-work-is-ended-only-when-no-round-of-it-is-under-way
+A cancelled work, or one merged outside the engine, has ended only once no run of it is open and no round of it is under way; until then it is shown as moving, and no pause is added to it.
+- replaced: Ending a cancelled work at once, the round being stopped finishing after, was on main; the owner changed it, because ended should mean that nothing of the work is running, in the walk, the reading and the release of the workspace alike.
+
+### decision a-work-at-its-last-cell-waits-for-the-people-who-write-what-runs-it
+A work at its last cell, which nothing new runs, waits for a new version of a block that runs it where a person or an outside source writes that block; it is stalled only where cells alone write them.
+- replaced: Calling such a work stalled whoever writes the block was on main; the owner changed it, because a precondition that people make hold is a wait for them, and the page should say the same of this, naming the block that would run the cell.
