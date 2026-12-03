@@ -60,6 +60,8 @@ test = "- {name}: {became}{time}"
 time = " in {time} s"
 passed = "passed"
 failed = "failed"
+# A test that failed where its results name the kind of its failure, as nextest's `test timeout`: `{kind}` that word.
+failed_as = "failed ({kind})"
 skipped = "skipped"
 not_run = "not run: {why}"
 not_built = "not built: {why}"

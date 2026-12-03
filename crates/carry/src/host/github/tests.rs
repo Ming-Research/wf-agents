@@ -6,6 +6,7 @@
 //! - `again`: a check or a call of `run_tests` given again after the engine started again, which finds the runs it
 //!   asked for.
 //! - `red`: a check whose full workflows failed tests alone, which are run again on the commit and on main's head.
+//! - `failures`: what a failed test says and the kind of its failure, as the results of a run write them.
 //! - `found`: a call's run found however many runs were made after it, by its number or in the runs made since the
 //!   call began, and said not to be found where GitHub's list cannot show it.
 //! - `looks`: what the waits for runs of a workflow cost GitHub's limit on requests.
@@ -17,6 +18,7 @@ mod again;
 mod continued;
 mod ended;
 mod ends;
+mod failures;
 mod found;
 mod looks;
 mod nightly;
