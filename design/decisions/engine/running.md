@@ -45,7 +45,7 @@ The engine sends a signal to a process group it runs, and looks whether a group 
 - replaced: Starting the system's `kill` program for each signal and each look was on main; the owner changed it, because a start of an outside program must be shown needed, and a signal is one system call.
 
 ### decision the-programs-directory-is-the-engines
-The agents' program keeps its settings and sessions in the engine's `profile/` in the data directory, and deletes none: Claude Code's is told to keep a session for a thousand years.
+The agents' program keeps its settings and sessions in the engine's `profile/`, and deletes none; an account of a login runs in its own directory in `logins/`, which links its sessions to `profile/`.
 - replaced: A directory for the program named by the installation's `agents.config_dir`, under the data directory's `agents/`, was on main; the owner changed it, because he did not want to keep that `agents` directory.
 - replaced: The program's own cleanup, deleting a session after thirty days, was on main; the owner changed it, because it deleted the agents' transcripts, which he wanted kept.
 

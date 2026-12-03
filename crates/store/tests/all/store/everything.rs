@@ -5,7 +5,8 @@
 //! if it had never been set.
 
 use store::{
-    AccountAct, AccountRecord, AccountTaker, PauseBatch, RetiredPause, SlotsRecord, StopAct, StopRecord, Switch,
+    AccountAct, AccountKind, AccountRecord, AccountTaker, PauseBatch, RetiredPause, SlotsRecord, StopAct, StopRecord,
+    Switch,
 };
 
 use super::opening::{SCHEMA_1, all_migrations, done, done_before, migrate_before, shape};
@@ -245,6 +246,7 @@ fn an_account_the_engine_took_keeps_who_took_it_and_the_reset_of_the_limit_it_le
     let record = |name: &str, what: AccountAct, taker: AccountTaker, left_resets: Option<u64>, at: u64| AccountRecord {
         name: name.to_string(),
         what,
+        kind: (what == AccountAct::Added).then_some(AccountKind::Token),
         at: Time(START + at),
         taker,
         left_resets: left_resets.map(|t| Time(START + t)),
@@ -272,6 +274,7 @@ fn every_account_added_removed_and_taken_is_given_back_in_order_with_its_name_an
     let record = |name: &str, what: AccountAct, at: u64| AccountRecord {
         name: name.to_string(),
         what,
+        kind: (what == AccountAct::Added).then_some(AccountKind::Token),
         at: Time(START + at),
         taker: AccountTaker::Owner,
         left_resets: None,
@@ -290,6 +293,104 @@ fn every_account_added_removed_and_taken_is_given_back_in_order_with_its_name_an
     assert_eq!(store.accounts(), Ok(kept.to_vec()));
     drop(store);
     assert_eq!(db.open().accounts(), Ok(kept.to_vec()));
+}
+
+// An account added keeps what its credential is, a token or a login directory, and one that is not added keeps none:
+// the table refuses a row that adds an account with no kind, and a row that does anything else with one.
+#[test]
+fn an_account_added_keeps_what_its_credential_is_and_the_table_refuses_a_kind_on_any_other_row() {
+    let db = Db::new();
+    let mut store = db.open();
+    let record = |name: &str, what: AccountAct, kind: Option<AccountKind>, at: u64| AccountRecord {
+        name: name.to_string(),
+        what,
+        kind,
+        at: Time(START + at),
+        taker: AccountTaker::Owner,
+        left_resets: None,
+    };
+    let kept = [
+        record("key", AccountAct::Added, Some(AccountKind::Token), 0),
+        record("plan", AccountAct::Added, Some(AccountKind::Login), 1000),
+        record("plan", AccountAct::Taken, None, 2000),
+        record("plan", AccountAct::Removed, None, 3000),
+    ];
+    for record in &kept {
+        store.keep_account(record).expect("it is kept");
+    }
+    assert_eq!(store.accounts(), Ok(kept.to_vec()));
+    drop(store);
+    assert_eq!(db.open().accounts(), Ok(kept.to_vec()));
+    let mut store = db.open();
+    for refused in [
+        record("more", AccountAct::Added, None, 4000),
+        record("plan", AccountAct::Removed, Some(AccountKind::Login), 4000),
+        record("plan", AccountAct::Taken, Some(AccountKind::Token), 4000),
+    ] {
+        assert!(store.keep_account(&refused).is_err(), "{refused:?} is kept");
+    }
+    assert_eq!(store.accounts(), Ok(kept.to_vec()), "a refused row is kept as none");
+}
+
+// A file made before the kind of an account was kept holds no kind of an account: each account it added was a token, an
+// API key or a token the program made, and is read as one; the rows that removed or took an account stay as they were,
+// with none. The migrated file holds the tables a new file holds.
+#[test]
+fn an_account_added_in_a_file_made_before_its_kind_was_kept_is_read_as_a_token() {
+    let db = Db::new();
+    {
+        let file = Connection::open(&db.path).expect("the database opens");
+        file.execute_batch(SCHEMA_1).expect("the first schema is made");
+        file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
+            .expect("its version is written");
+        // The file as it was before the migration that keeps the kind of each account added.
+        migrate_before(&file, "202611302100");
+        for (n, name, what, taker, left_resets) in [
+            (1, "work", "Added", "Owner", None),
+            (2, "home", "Added", "Owner", None),
+            (3, "home", "Taken", "Engine", Some(900_000)),
+            (4, "work", "Removed", "Owner", None),
+        ] {
+            file.execute(
+                "INSERT INTO accounts (n, name, what, time, taker, left_resets) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                rusqlite::params![
+                    n,
+                    name,
+                    what,
+                    START + n * 1000,
+                    taker,
+                    left_resets.map(|t: u64| START + t)
+                ],
+            )
+            .expect("an account is kept as the version kept it");
+        }
+    }
+    let store = db.open();
+    let record = |name: &str, what: AccountAct, taker: AccountTaker, left_resets: Option<u64>, n: u64| AccountRecord {
+        name: name.to_string(),
+        what,
+        kind: (what == AccountAct::Added).then_some(AccountKind::Token),
+        at: Time(START + n * 1000),
+        taker,
+        left_resets: left_resets.map(|t| Time(START + t)),
+    };
+    assert_eq!(
+        store.accounts(),
+        Ok(vec![
+            record("work", AccountAct::Added, AccountTaker::Owner, None, 1),
+            record("home", AccountAct::Added, AccountTaker::Owner, None, 2),
+            record("home", AccountAct::Taken, AccountTaker::Engine, Some(900_000), 3),
+            record("work", AccountAct::Removed, AccountTaker::Owner, None, 4),
+        ])
+    );
+    assert_eq!(done(&db.path), all_migrations());
+    let new = Db::new();
+    new.open();
+    assert_eq!(
+        shape(&db.path),
+        shape(&new.path),
+        "the migrated file has other tables than a new one"
+    );
 }
 
 /// The tables a file holds, by their names.

@@ -375,12 +375,10 @@ pub enum Shown {
         text: Option<String>,
         /// The structured return, where there is one.
         structured: Option<Value>,
-        turns: Option<u64>,
-        duration_ms: Option<u64>,
-        /// The models the program says the try ran on.
-        models: Vec<String>,
-        /// The tokens it wrote to the prompt cache, where it says.
-        written: Option<u64>,
+        /// What the program printed of how the try went, each by the key it printed it under, with its value, a number or
+        /// a text, in the order the program's reader gives them (Claude's in the order its result is read, Codex's by
+        /// key): what the result does not say is not here.
+        printed: Vec<(String, Value)>,
     },
 }
 
@@ -507,6 +505,23 @@ pub trait Program: Send + Sync {
     /// which a look at the network connects to.
     fn service(&self, env: &dyn Fn(&str) -> Option<String>) -> String;
 
+    /// How the owner signs the program in in a directory of an account's own, `command` being the command the program
+    /// is started by; none where its accounts are tokens alone.
+    fn logins(&self, _command: &str) -> Option<LoginWay> {
+        None
+    }
+    /// Every reason a login directory of an account is wrong, each a sentence: what in it would run a round under
+    /// something other than the flow's rules, as a guide the program reads into every session itself. The sign-in
+    /// ([`LoginWay::file`]) is no fault there.
+    fn login_faults(&self, _directory: &Path) -> Vec<String> {
+        Vec::new()
+    }
+    /// Whether the program says the usage of the account it runs under, in windows, as its stream carries them
+    /// ([`Said::Usage`]).
+    fn reports_usage(&self) -> bool {
+        true
+    }
+
     /// Whether the program takes a model by this name.
     fn knows_model(&self, model: &str) -> bool;
     /// The model a name is of, as prices and the prompt cache know it: the program may name one model more than one
@@ -522,6 +537,17 @@ pub trait Program: Send + Sync {
     /// Whether the program reports what its rounds cost. One that does not is priced from the installation's settings,
     /// which give each of its models' prices.
     fn reports_cost(&self) -> bool;
+}
+
+/// How the owner signs a program in, for a program whose sign-in has no long-lived token to paste: in a directory of its
+/// own for the account, in which the program keeps the sign-in as a file, and renews it itself.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LoginWay {
+    /// What the owner runs in a terminal, with the program's directory variable ([`Program::directory`]) set to the
+    /// account's directory, to sign in: the program's command and its argument, as `codex login`.
+    pub command: String,
+    /// The file in the directory that holds the sign-in, which is there once the owner has signed in.
+    pub file: &'static str,
 }
 
 /// How the service prices a model's tokens, each as a number of tokens sent fresh: a write to the cache kept a short
