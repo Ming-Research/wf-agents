@@ -53,7 +53,11 @@ async fn merged_told(hub: &Hub, checked: &str, keeps: bool) -> (Result<String, N
 
 /// A hub whose work was checked, so that its pull request is open at the commit checked.
 async fn checked() -> (Hub, String, u64) {
-    let hub = Hub::new();
+    checked_on(Hub::new()).await
+}
+
+/// The same on the hub given, as one whose host deletes the branch after a merge.
+async fn checked_on(hub: Hub) -> (Hub, String, u64) {
     let head = hub.committed().await;
     hub.green(&head);
     hub.verdict(&head).await.unwrap().unwrap();
@@ -181,7 +185,7 @@ async fn a_request_with_no_answer_is_settled_as_landed_by_the_next_round_that_fi
 // once the branch is deleted, which leaves the request with no answer, or as not landed.
 #[tokio::test]
 async fn a_request_that_landed_is_settled_as_landed_before_the_branch_is_deleted_and_the_deletion_fails() {
-    let (hub, head, pull) = checked().await;
+    let (hub, head, pull) = checked_on(Hub::new().with(|config| config.delete_branch = true)).await;
     hub.github().refuse_deletes("HTTP 500: Internal Server Error");
     let (merged, told) = merged_told(&hub, &head, true).await;
     assert!(merged.is_err(), "the deletion failed the round");
