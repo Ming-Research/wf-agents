@@ -42,7 +42,7 @@ wf-agents runs coding agents through a defined flow.
   and the runs made since a time cost up to ten more requests for each workflow whose latest runs are not every run. It
   does not open the store to write, bind a port or serve a page.
   `wf-agents install --data <directory>` installs the build of main's head in the place of the program that runs it, in
-  one command: it takes the run of `build.yml` on the engine's own project's main only where it succeeded, has the new
+  one command: it takes the run of `build.yml` that built the commit the engine's own project's main is at, only where it succeeded, has the new
   program run `settings check` for the flows the engine runs, has the engine stop and waits until its process has ended
   (the lock on the data directory's `engine.lock`), swaps the program, keeping the old one beside it as
   `<program>.before-<commit>`, and waits for the engine, which the system's restart starts again, to answer as the

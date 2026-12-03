@@ -152,7 +152,8 @@ pub fn run(data: &Path, settings: &Path, program_flows: &[String], port: u16) ->
 /// Installs; each thing worth knowing is said as it is done.
 pub(crate) fn install(outside: &dyn Outside, plan: &Plan, say: &mut dyn FnMut(String)) -> Result<(), String> {
     let build = outside.build()?.ok_or(
-        "main has no run of the build workflow, so there is no build to install: one is made when a change is merged",
+        "main's head has no run of the build workflow, so there is no build to install: one is made within seconds of a \
+         push to main; install again in a moment",
     )?;
     let short = short(&build.commit);
     match &build.standing {
@@ -208,15 +209,24 @@ pub(crate) fn install(outside: &dyn Outside, plan: &Plan, say: &mut dyn FnMut(St
     if let Err(faults) = outside.check(&fetched.program, &flows) {
         return Err(format!(
             "the new program found the installation wrong:\n{}\nnothing was stopped or changed",
-            faults.join("\n")
+            bounded(&faults, "mend these and install again for the rest")
         ));
     }
     say(format!(
         "the new program finds nothing wrong with the installation ({})",
         flows.join(", ")
     ));
-    let held = hold_the_data_directory(outside, plan, say)?;
-    let kept = outside.put(&fetched.program)?;
+    let (held, stopped) = hold_the_data_directory(outside, plan, say)?;
+    let kept = outside.put(&fetched.program).map_err(|why| {
+        if stopped {
+            format!(
+                "{why}: the program is not replaced, and the engine was stopped; the system's restart starts it again \
+                 on the program that is in place"
+            )
+        } else {
+            why
+        }
+    })?;
     say(format!(
         "installed the build of {short}; the program it replaced is kept at {}",
         kept.display()
@@ -246,23 +256,28 @@ fn given(plan: &Plan, why: String) -> Result<Vec<String>, String> {
 }
 
 /// Holds the data directory's lock: at once where no engine holds it; else after asking the engine to stop and
-/// waiting until its process has ended.
-fn hold_the_data_directory(outside: &dyn Outside, plan: &Plan, say: &mut dyn FnMut(String)) -> Result<File, String> {
+/// waiting until its process has ended. With the lock, whether an engine was stopped for it.
+fn hold_the_data_directory(
+    outside: &dyn Outside,
+    plan: &Plan,
+    say: &mut dyn FnMut(String),
+) -> Result<(File, bool), String> {
     let file = lock_file(plan.data)?;
     match file.try_lock() {
         Ok(()) => {
             say("no engine runs on the data directory".to_string());
-            return Ok(file);
+            return Ok((file, false));
         }
         Err(TryLockError::WouldBlock) => {}
-        Err(TryLockError::Error(e)) => {
-            return Err(format!(
-                "{}: the data directory cannot be held: {e}",
-                plan.data.display()
-            ));
+        Err(TryLockError::Error(e)) => return Err(cannot_hold(plan.data, &e)),
+    }
+    match stop_the_engine(outside, &file, plan.timing, plan.data)? {
+        Stopping::Asked(said) => say(said),
+        Stopping::Gone => {
+            say("the engine has ended".to_string());
+            return Ok((file, true));
         }
     }
-    say(stop_the_engine(outside, plan.timing)?);
     // Waits on the lock in a thread of its own, so that the rounds the engine still waits for are read meanwhile.
     let (to, from) = mpsc::channel();
     std::thread::spawn(move || {
@@ -279,14 +294,9 @@ fn hold_the_data_directory(outside: &dyn Outside, plan: &Plan, say: &mut dyn FnM
         match from.recv_timeout(plan.timing.round_every) {
             Ok(Ok(file)) => {
                 say("the engine has ended".to_string());
-                return Ok(file);
+                return Ok((file, true));
             }
-            Ok(Err(e)) => {
-                return Err(format!(
-                    "{}: the data directory cannot be held: {e}",
-                    plan.data.display()
-                ));
-            }
+            Ok(Err(e)) => return Err(cannot_hold(plan.data, &e)),
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 // Only a round that ended is said, so that the output grows with the rounds and not with the wait.
                 // default: a look at the rounds that fails, as an engine ending does not answer, keeps what was known.
@@ -304,15 +314,38 @@ fn hold_the_data_directory(outside: &dyn Outside, plan: &Plan, say: &mut dyn FnM
     }
 }
 
+fn cannot_hold(data: &Path, why: &std::io::Error) -> String {
+    format!("{}: the data directory cannot be held: {why}", data.display())
+}
+
+/// What came of asking the engine to stop.
+enum Stopping {
+    /// The engine took the request; what it waits for.
+    Asked(String),
+    /// The directory was let go while the request was asked, so that the engine's process is gone, and the command holds
+    /// it.
+    Gone,
+}
+
 /// Asks the engine to stop, again for a short time where it does not answer, as an engine just starting or just ending
-/// does not; says what it waits for. Where it still does not, a process holds the data directory that is no engine
-/// that answers, and nothing is done.
-fn stop_the_engine(outside: &dyn Outside, timing: Timing) -> Result<String, String> {
+/// does not (one that has just been told to stop has closed its page and not yet ended), and looks at the lock each
+/// time, so that a process that lets go of the directory meanwhile is found gone. Where it does not answer and still
+/// holds the directory when the time is up, it is no engine that can be asked, and nothing is done.
+fn stop_the_engine(outside: &dyn Outside, file: &File, timing: Timing, data: &Path) -> Result<Stopping, String> {
     let began = Instant::now();
     loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(Stopping::Gone),
+            Err(TryLockError::WouldBlock) => {}
+            Err(TryLockError::Error(e)) => return Err(cannot_hold(data, &e)),
+        }
         match outside.stop() {
-            Ok(said) => return Ok(said),
+            Ok(said) => return Ok(Stopping::Asked(said)),
             Err(why) if began.elapsed() >= timing.ask_for => {
+                // The directory may have been let go since the look above.
+                if file.try_lock().is_ok() {
+                    return Ok(Stopping::Gone);
+                }
                 return Err(format!(
                     "a process holds the data directory and the engine does not answer a request to stop: {why}. \
                      Nothing was stopped or changed"
@@ -425,6 +458,20 @@ fn remove_if_there(path: &Path) -> std::io::Result<()> {
 pub(crate) fn commit_of(version: &str) -> Option<&str> {
     let inside = version.trim().strip_suffix(')')?;
     inside.rsplit_once('(').map(|(_, commit)| commit)
+}
+
+/// The most lines of a list that are said; the rest is counted.
+const LISTED: usize = 20;
+
+/// The first lines of a list, at most [`LISTED`], and where there are more, how many are left out and how to get them.
+fn bounded<S: AsRef<str>>(lines: &[S], rest: &str) -> String {
+    let mut said: Vec<&str> = lines.iter().take(LISTED).map(AsRef::as_ref).collect();
+    let left = lines.len().saturating_sub(LISTED);
+    let more = format!("and {left} more left out: {rest}");
+    if left > 0 {
+        said.push(&more);
+    }
+    said.join("\n")
 }
 
 fn short(commit: &str) -> &str {

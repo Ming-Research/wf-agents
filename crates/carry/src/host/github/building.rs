@@ -1,7 +1,6 @@
-//! What installing a new build of the engine reads of GitHub: the latest run of the workflow that builds the program, on
-//! the engine's own project's main branch, and the program that run uploaded. The workflow is `build.yml`, which runs on
-//! each push to main and leaves the program as one artifact; a run that is still going when the next push comes is
-//! cancelled, so the latest run is the one of main's head. Nothing here changes anything on GitHub.
+//! What installing a new build of the engine reads of GitHub: the run of the workflow that builds the program for the
+//! commit the engine's own project's main branch is at, and the program that run uploaded. The workflow is `build.yml`,
+//! which runs on each push to main and leaves the program as one artifact. Nothing here changes anything on GitHub.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -111,10 +110,12 @@ impl<A: Api> Building<A> {
         }
     }
 
-    /// The latest run of the workflow on the branch, which is the run of the branch's head; none where it has none.
+    /// The run of the workflow that built the commit the branch is at, among the latest runs; none where the head has no
+    /// run yet, as in the seconds between a push and the run it starts, or when its run is not among the latest.
     pub async fn latest(&self) -> Result<Option<Build>, String> {
+        let head = (self.api.branch_head(&self.branch).await).map_err(|e| e.to_string())?;
         match (self.api.latest_runs(WORKFLOW, &self.branch, None).await).map_err(|e| e.to_string())? {
-            Latest::Runs { runs, .. } => Ok(runs.first().map(Build::of)),
+            Latest::Runs { runs, .. } => Ok(runs.iter().find(|run| run.commit == head).map(Build::of)),
             Latest::Unchanged => Err("GitHub answered `unchanged` to a read that sent no entity tag".to_string()),
         }
     }

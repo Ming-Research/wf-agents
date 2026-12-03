@@ -19,22 +19,27 @@ Run `wf-agents install --data <the data directory>` with the installed program, 
 the installation's settings (`install.toml` in the data directory, or `--settings`), and takes these steps, each only if
 the one before it held; the first three change nothing:
 
-1. It finds the latest run of `build.yml` on the engine's own project's main, which is the run of main's head, as the
-   engine's GitHub App. Only a run that completed and succeeded is installed: where there is none, it is still going, or
-   it ended red, the command says which, with the run's address, and stops. It never installs an earlier build instead.
+1. It asks GitHub, as the engine's GitHub App, which commit the engine's own project's main is at, and finds the run of
+   `build.yml` that built it. Only a run that completed and succeeded is installed: where the head has no run yet (one is
+   made within seconds of a push), it is still going, or it ended red, the command says which, with the run's address,
+   and stops. It never installs the build of an earlier commit instead. It reads only what it needs of the settings, to
+   find the repository and the App: a key that only the new program knows does not stop it here, since the new program's
+   check, in step 3, has the last word on the settings.
 2. It downloads the run's artifact into a new directory of its own and unpacks it there, and says how long the build took
    and how big the artifact was. The program it unpacked must say, in `--version`, that it was built from that commit.
 3. It runs that new program's `settings check` for the flows the running engine runs, which it reads from the engine
    (`--program-flow` names them where no engine answers): the settings, the flows and each project's declaration, as the
    engine would read them as it starts, and what the engine reads of GitHub and of the agents' program. A fault stops the
-   install, with every fault said, before the engine is touched: a fault it names would keep the new engine from
+   install, with the faults said, before the engine is touched: a fault it names would keep the new engine from
    starting, hold a project's works, or stop its calls.
 4. Where an engine runs on the data directory, it asks it to stop, as `wf-agents stop` does, and waits until the engine's
    process has ended. That is when the engine lets go of the lock on `engine.lock` in the data directory: the command
    waits on that lock and holds it from then on, and does not take the return of the request to stop, or the engine not
    answering, for the engine's end. It says the rounds the engine waits for, and then only each round that ends, so that
-   what it says does not grow with the wait. A process that holds the directory and does not answer a request to stop is
-   no engine to wait for: the command says so and changes nothing.
+   what it says does not grow with the wait. A process that holds the directory and does not answer a request to stop for
+   thirty seconds is no engine to wait for: the command says so and changes nothing; one that lets go of the directory
+   meanwhile is an engine that has ended. A list of faults, or of lines a program said, is cut at twenty, with how many
+   were left out.
 5. With the lock held, it copies the new program beside the installed one, links the installed one as
    `<program>.before-<its commit>`, and renames the copy over the installed one, so that the path holds a whole program at
    every moment, and holds a new file: copying over the old file makes macOS kill the program at its start (exit code

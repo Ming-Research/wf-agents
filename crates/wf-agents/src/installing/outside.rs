@@ -13,7 +13,7 @@ use web::build::Built;
 use web::view::Names;
 use web::works::Engine;
 
-use super::{Fetched, Outside, Started, swap};
+use super::{Fetched, Outside, Started, bounded, swap};
 use crate::talk;
 
 /// What the build workflow's tar holds: the program.
@@ -33,7 +33,16 @@ impl Real {
     /// The outside of an install of this installation: its settings read, GitHub reached as the App they name for the
     /// engine's own project. Why not, where the settings do not read or name no such project or App.
     pub(super) fn new(data: &Path, settings: &Path, program: &Path, port: u16) -> Result<Real, String> {
-        let read = carry::Settings::load(settings, &crate::programs())?;
+        // The new program has the last word on the settings, by its check. What this program reads of them is what it
+        // needs to find the build: a key only the new program knows, or a value it refuses, is for that check to say, and
+        // does not stop the install here. The settings are there whenever their file fits their shape.
+        let reading = carry::Settings::load_reading(settings, &crate::programs());
+        let Some(read) = reading.settings else {
+            return Err(bounded(
+                &reading.faults,
+                "the settings are read as the new program reads them",
+            ));
+        };
         let github = Github::of_settings(&read, data, Arc::new(service::SystemClock))?;
         let runtime = (tokio::runtime::Builder::new_multi_thread().enable_all().build())
             .map_err(|e| format!("the command cannot start: {e}"))?;
@@ -119,10 +128,7 @@ pub(super) fn unpack(tar: &[u8], into: &Path) -> Result<PathBuf, String> {
         .output()
         .map_err(|e| format!("`tar` cannot be run to unpack the artifact: {e}"))?;
     if !ran.status.success() {
-        return Err(format!(
-            "the artifact cannot be unpacked: {}",
-            String::from_utf8_lossy(&ran.stderr).trim()
-        ));
+        return Err(format!("the artifact cannot be unpacked: {}", said_by(&ran.stderr)));
     }
     let program = into.join(PROGRAM);
     if program.is_file() {
@@ -140,7 +146,7 @@ pub(super) fn version_of(program: &Path) -> Result<String, String> {
         return Err(format!(
             "{}: `--version` failed: {}",
             program.display(),
-            String::from_utf8_lossy(&ran.stderr).trim()
+            said_by(&ran.stderr)
         ));
     }
     Ok(String::from_utf8_lossy(&ran.stdout).trim().to_string())
@@ -178,4 +184,11 @@ pub(super) fn check_with(program: &Path, data: &Path, settings: &Path, flows: &[
             }
         }
     }
+}
+
+/// What a program said on its error stream, as a bounded list of its lines.
+fn said_by(bytes: &[u8]) -> String {
+    let text = String::from_utf8_lossy(bytes);
+    let lines: Vec<&str> = text.lines().collect();
+    bounded(&lines, "run the program by hand to read the rest")
 }

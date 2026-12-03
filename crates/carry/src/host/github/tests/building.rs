@@ -1,5 +1,5 @@
-//! The build of the program, as installing it reads it: the latest run of the build workflow on main, where it stands,
-//! and the tar of the program its artifact holds.
+//! The build of the program, as installing it reads it: the run of the build workflow for the commit main is at, where it
+//! stands, and the tar of the program its artifact holds.
 
 use std::path::PathBuf;
 
@@ -25,7 +25,7 @@ fn fake() -> Fake {
     Fake::new(PathBuf::from("unused"))
 }
 
-// The latest run is the one of main's head: a run that succeeded is there to install, with the time it took, whole
+// The run is the one of main's head: a run that succeeded is there to install, with the time it took, whole
 // seconds; one that is going is not, and says it is going; one that failed or was cancelled says how it ended.
 #[tokio::test]
 async fn the_latest_run_says_where_it_stands() {
@@ -53,6 +53,7 @@ async fn the_latest_run_says_where_it_stands() {
             None,
         );
         github.scheduled(WORKFLOW, "main", run.clone(), vec![], None);
+        github.branch_at("main", "commit-3");
         let latest = Building::new(github, "main").latest().await.expect("the runs are read");
         assert_eq!(
             latest,
@@ -133,4 +134,44 @@ async fn the_program_is_the_tar_of_the_artifact_named_for_the_commit() {
     assert!(no_tar.contains("holds no file") && no_tar.contains(TAR), "{no_tar}");
     let none = building.program(&build(7)).await.expect_err("no artifact");
     assert!(none.contains("run 7") && none.contains("commit-7"), "{none}");
+}
+
+// The build is the one of the commit main is at, never the newest run there is: in the seconds between a push and the run
+// it starts, the newest run is an earlier commit's, and installing it would put an earlier build in main's head's
+// place. Fails where the latest run is taken whatever commit it built.
+#[tokio::test]
+async fn a_head_that_has_no_run_yet_has_no_build_and_an_earlier_commits_run_is_not_taken() {
+    let github = fake();
+    github.scheduled(
+        WORKFLOW,
+        "main",
+        past(1, true, Some("success"), Some(1_000)),
+        vec![],
+        None,
+    );
+    github.scheduled(
+        WORKFLOW,
+        "main",
+        past(2, true, Some("success"), Some(1_000)),
+        vec![],
+        None,
+    );
+    github.branch_at("main", "commit-3");
+    let building = Building::new(github, "main");
+    assert_eq!(building.latest().await.expect("read"), None);
+}
+
+// Where GitHub cannot say where the branch is, the build is not guessed: the refusal is said.
+#[tokio::test]
+async fn a_branch_whose_head_cannot_be_read_is_an_error_and_no_build() {
+    let github = fake();
+    github.scheduled(
+        WORKFLOW,
+        "main",
+        past(1, true, Some("success"), Some(1_000)),
+        vec![],
+        None,
+    );
+    let why = Building::new(github, "main").latest().await.expect_err("no head");
+    assert!(why.contains("404"), "{why}");
 }
