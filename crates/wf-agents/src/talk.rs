@@ -830,7 +830,6 @@ fn done(work: u64, act: &Act, said: Option<&Said>) -> String {
         Act::Pause { .. } => format!("Work {work} is paused."),
         Act::Resume {} => format!("Work {work} goes on."),
         Act::Cancel { .. } => format!("Work {work} is cancelled."),
-        Act::Result { call, .. } => format!("Call {call} of work {work} has its result."),
         Act::Answer {
             question,
             version,

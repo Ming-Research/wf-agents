@@ -17,7 +17,6 @@ mod observations;
 mod only_added;
 mod opening;
 mod remarks;
-mod repair;
 mod round_trip;
 mod talk_edges;
 mod talks;

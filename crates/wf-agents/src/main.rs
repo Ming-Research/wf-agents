@@ -3,8 +3,6 @@
 //! - `reference`: `wf-agents help`, the whole reference of the command line.
 //! - `running`: `wf-agents run`, the engine as a process.
 //! - `carried`: the flows the program carries, which `wf-agents run` takes out to run.
-//! - `repair`: `wf-agents repair-costs`, the one-off correction of costs recorded before a round's cost was what its
-//!   results say it spent.
 //! - `talk`: the commands that talk to a running engine.
 //! - `situations`: `wf-agents flow situations`, what each agent's cell is sent in every situation a search of works of
 //!   the flow found it in.
@@ -25,7 +23,6 @@ mod git_sites;
 #[cfg(test)]
 mod names;
 mod reference;
-mod repair;
 mod running;
 #[cfg(test)]
 mod silent;
@@ -599,16 +596,6 @@ enum Command {
         #[command(flatten)]
         at: At,
     },
-    /// Gives a call that waits for a person its result: a person's answer to a question put to them. A run at its
-    /// limit is let go on with `wf-agents let-go --call`, and words to a cell are said with `wf-agents say`, which the
-    /// conversation keeps.
-    Result {
-        work: u64,
-        call: u64,
-        result: String,
-        #[command(flatten)]
-        at: At,
-    },
     /// Says something to a work: to a cell of its flow, or to a line of it. The engine chooses the cell it reaches, the
     /// cell itself or the one the line has reached, and refuses it, saying why, where no cell can take it.
     Say {
@@ -724,22 +711,6 @@ enum Command {
         limit: usize,
         #[command(flatten)]
         at: At,
-    },
-    /// Corrects, once, the cost recorded of each round and fork whose cost was recorded as the session's total less
-    /// what the session cost before: from the streams kept of them it sets each to what its results say it spent, and
-    /// a round that printed no result, which its engine's restart cut off, to what the totals around it leave, where
-    /// nothing else was done in its session between them. It takes a copy of the database first, writes nothing where
-    /// that fails, and refuses to run while an engine runs on the data directory. It lists what it could not tell,
-    /// leaving it as it was, and says how many rounds still record another cost than their results say. It rewrites
-    /// records in place, the one exception to rows only being added to, and is removed once the owner has run it on the
-    /// installation's data directory.
-    RepairCosts {
-        /// The data directory, which holds the store and the rounds' streams.
-        #[arg(long)]
-        data: PathBuf,
-        /// The most changes and the most that could not be told that are listed.
-        #[arg(long, default_value_t = 20)]
-        limit: usize,
     },
 }
 
@@ -1092,9 +1063,6 @@ fn main() -> ExitCode {
             };
             talk::ask(at.port, Asked::Act(work, Act::Write { block, content, value }))
         }
-        Command::Result { work, call, result, at } => {
-            talk::ask(at.port, Asked::Act(work, Act::Result { call, result }))
-        }
         Command::Fork {
             work,
             run,
@@ -1175,7 +1143,6 @@ fn main() -> ExitCode {
             talk::ask(at.port, Asked::Act(work, act))
         }
         Command::System { days, limit, at } => talk::ask(at.port, Asked::System { days, limit }),
-        Command::RepairCosts { data, limit } => repair::run(&data, limit),
     }
 }
 

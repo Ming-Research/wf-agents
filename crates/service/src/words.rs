@@ -53,20 +53,6 @@ impl fmt::Display for Refusal {
                 write!(f, "{stopped} {kept}")
             }
             Refusal::Failed(failed) => f.write_str(&sentence(&failed_words(failed))),
-            Refusal::NotAPersonsCall(call) => {
-                write!(
-                    f,
-                    "Call {call} is a tool's: the tool gives its result, not a person.",
-                    call = call.0
-                )
-            }
-            Refusal::AtItsLimit(call) => {
-                write!(
-                    f,
-                    "Call {call} is a run at its limit: it is let go on and takes no words, and words are said to its cell.",
-                    call = call.0
-                )
-            }
             Refusal::NotAtItsLimit(call) => {
                 write!(
                     f,

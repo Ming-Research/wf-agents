@@ -60,15 +60,10 @@ async fn an_act_that_cannot_be_taken_is_refused_with_why() {
     greeted(router).await;
     let error = |words: &str| json!({ "error": words });
     let unprocessable = StatusCode::UNPROCESSABLE_ENTITY;
-    let answer = |call: u64| json!({ "kind": "result", "call": call, "result": "Yes." });
     let go_on = |call: u64| json!({ "kind": "goOn", "call": call });
     assert_eq!(
         post(router, "/api/v1/works/9/acts", &json!({ "kind": "pause" })).await,
         (StatusCode::NOT_FOUND, error("There is no work W9."))
-    );
-    assert_eq!(
-        post(router, ACTS, &answer(9)).await,
-        (unprocessable, error("The work has no call 9."))
     );
     let write = json!({ "kind": "write", "block": "code", "content": "fn main() {}", "value": null });
     assert_eq!(
@@ -109,28 +104,14 @@ async fn an_act_that_cannot_be_taken_is_refused_with_why() {
         "{json}"
     );
 
-    // The plan's run at its limit is let go on, and takes no words of a person as its result.
-    assert_eq!(
-        post(router, ACTS, &answer(2)).await,
-        (
-            unprocessable,
-            error("Call 2 is a run at its limit: it is let go on and takes no words, and words are said to its cell.")
-        )
-    );
+    // The plan's run at its limit is let go on.
     assert_eq!(post(router, ACTS, &go_on(2)).await.0, StatusCode::NO_CONTENT);
     assert_eq!(
         post(router, ACTS, &go_on(2)).await,
         (unprocessable, error("Call 2 has its result already."))
     );
-    // The plan hands in and the build asks for the CI: a tool's call, which no person answers and is no run at a limit.
+    // The plan hands in and the build asks for the CI: a tool's call, which is no run at a limit.
     pass(4000).await;
-    assert_eq!(
-        post(router, ACTS, &answer(4)).await,
-        (
-            unprocessable,
-            error("Call 4 is a tool's: the tool gives its result, not a person.")
-        )
-    );
     assert_eq!(
         post(router, ACTS, &go_on(4)).await,
         (

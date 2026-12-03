@@ -2169,9 +2169,6 @@ pub enum Act {
         #[serde(default)]
         why: Option<String>,
     },
-    /// Gives a call that waits for a person its result: a person's answer to a question put to them. A run at its
-    /// limit is let go on, which gives it no words.
-    Result { call: u64, result: String },
     /// Answers a version of a question, the one the page shows, by its number among the versions of its cell's
     /// questions, taking an option, counted from one, and nothing else.
     Answer {
@@ -3880,10 +3877,6 @@ impl Act {
             },
             Act::Resume {} => service::Act::Resume,
             Act::Cancel { why } => service::Act::Cancel { why },
-            Act::Result { call, result } => service::Act::Result {
-                call: CallId(call),
-                result,
-            },
             Act::Answer {
                 question,
                 version,

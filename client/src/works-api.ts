@@ -1098,8 +1098,6 @@ export type Act =
   | { kind: 'resume' }
   /// Cancels the work's item, saying why where a reason is given, such as the item it was joined into.
   | { kind: 'cancel'; why?: string | null }
-  /// Gives a call that waits for a person its result: the answer to a question put to them.
-  | { kind: 'result'; call: number; result: string }
   /// Answers a version of a question, by its number, taking an option counted from one, and nothing else.
   | { kind: 'answer'; question: string; version: number; option: number }
   /// Follows the work's item: what is written to it from now on is new to the owner.
