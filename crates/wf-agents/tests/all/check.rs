@@ -8,6 +8,8 @@ use std::net::{Ipv4Addr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 
+use crate::copy_all;
+
 /// The small flow the page is tested and shown with.
 fn small() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../web/tests/flows/small")
@@ -31,10 +33,7 @@ fn a_definition_whose_blocks_name_sources_the_engine_has_compiles() {
 /// A copy of the small flow with `from` replaced by `to` in one of its files; `from` must be there.
 fn small_with(file: &str, from: &str, to: &str) -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("a directory");
-    for entry in fs::read_dir(small()).expect("the small flow is read") {
-        let path = entry.expect("an entry").path();
-        fs::copy(&path, dir.path().join(path.file_name().expect("a name"))).expect("the file is copied");
-    }
+    copy_all(&small(), dir.path());
     let path = dir.path().join(file);
     let text = fs::read_to_string(&path).expect("the file is read");
     assert!(text.contains(from), "{file} has no {from:?}");
@@ -49,11 +48,7 @@ fn small_with(file: &str, from: &str, to: &str) -> tempfile::TempDir {
 fn a_definition_beside_what_cannot_be_read_does_not_pass_unchecked() {
     let beside = tempfile::tempdir().expect("a directory");
     let flow = beside.path().join("small");
-    fs::create_dir(&flow).expect("the flow's directory");
-    for entry in fs::read_dir(small()).expect("the small flow is read") {
-        let path = entry.expect("an entry").path();
-        fs::copy(&path, flow.join(path.file_name().expect("a name"))).expect("the file is copied");
-    }
+    copy_all(&small(), &flow);
     let without = check(&flow);
     assert!(without.status.success(), "{}", String::from_utf8_lossy(&without.stderr));
     fs::create_dir(beside.path().join("agents")).expect("an agents directory that holds nothing");
@@ -65,35 +60,40 @@ fn a_definition_beside_what_cannot_be_read_does_not_pass_unchecked() {
 
 #[test]
 fn a_block_that_names_a_source_the_engine_does_not_have_is_a_fault() {
-    let dir = small_with("flow.toml", "outside = \"main\"", "outside = \"mian\"");
+    let dir = small_with("blocks/main.toml", "from = \"main\"", "from = \"mian\"");
     let out = check(dir.path());
     assert!(!out.status.success());
     assert_eq!(
         String::from_utf8_lossy(&out.stderr),
-        "flow.toml blocks.main.outside: main is written by the source mian, which the engine does not have\n"
+        "blocks/main.toml from: main is written by the source mian, which the engine does not have\n"
     );
 }
 
 #[test]
 fn a_block_a_cell_must_write_that_is_not_among_its_outputs_is_a_fault() {
     let outputs = r#"outputs = ["needs_design", "opinions"]"#;
-    let dir = small_with("judge.toml", outputs, &format!("{outputs}\nmust_write = [\"plan\"]"));
+    let dir = small_with(
+        "cells/judge.toml",
+        outputs,
+        &format!("{outputs}\nmust_write = [\"plan\"]"),
+    );
     let out = check(dir.path());
     assert!(!out.status.success());
     assert_eq!(
         String::from_utf8_lossy(&out.stderr),
-        "judge.toml must_write[0]: the cell must write plan every time, but plan is not among the blocks it may write\n"
+        "cells/judge.toml must_write[0]: the cell must write plan every time, but plan is not among the blocks it \
+         may write\n"
     );
 }
 
 #[test]
 fn a_cell_that_names_an_act_the_engine_does_not_have_is_a_fault() {
-    let dir = small_with("merge.toml", "act = \"merge\"", "act = \"deploy\"");
+    let dir = small_with("cells/merge.toml", "act = \"merge\"", "act = \"deploy\"");
     let out = check(dir.path());
     assert!(!out.status.success());
     assert_eq!(
         String::from_utf8_lossy(&out.stderr),
-        "merge.toml act: the engine has no act named \"deploy\"\n"
+        "cells/merge.toml act: the engine has no act named \"deploy\"\n"
     );
 }
 

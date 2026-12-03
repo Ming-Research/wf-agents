@@ -15,9 +15,9 @@ use serde::de::DeserializeOwned;
 use crate::agents::{RuleSetFile, Waits};
 use crate::outline::Renumbering;
 use crate::source::{
-    BLOCKS_DIR, BlockFile, CELLS_DIR, CellFile, ChangedBy, DATA_DIR, Effort, EveryAgentFile, FLOW_FILE, FlowFile,
-    InputKind, Keys, Kind, LINES_DIR, LaidOutBlockFile, LaidOutFlowFile, LaidOutLineFile, LineFile, Listed, OF_A_CELL,
-    RULES_DIR, RenumberingFile, Source, TESTS_DIR, Task, TestFile, Texts, WHEN_TEST, rules_file, waits_file,
+    BLOCKS_DIR, BlockDef, BlockFile, CELLS_DIR, CellFile, ChangedBy, DATA_DIR, Effort, EveryAgentFile, FLOW_FILE,
+    FlowDef, FlowFile, InputKind, Keys, Kind, LINES_DIR, LineFile, Listed, OF_A_CELL, RenumberingFile, Source,
+    TESTS_DIR, Task, TestFile, Texts, WHEN_TEST, rules_file, waits_file,
 };
 
 /// A flow's definition compiled.
@@ -44,8 +44,6 @@ pub struct Compiled {
     pub groups: BTreeMap<String, Vec<String>>,
     /// The limits of the flow as a whole.
     pub limits: Limits,
-    /// The text of each of the flow's sets of rules for the agents, by name: each one a line names.
-    pub rules: BTreeMap<String, String>,
     /// What the engine says to the owner of why a work waits on them and why it paused a work, as the file beside the
     /// flows says it ([`crate::agents::WAITS_FILE`]); every text empty where there is no such file, a flow the engine
     /// refuses to run (crate `driver`, `faults`).
@@ -109,8 +107,7 @@ pub struct Taken {
 /// A line: the cells of a work that share one session, as its file writes it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Line {
-    /// The file it is written in, from the flow's directory: `lines/<name>.toml`, or `flow.toml` of a flow written
-    /// before it was laid out one thing to a file.
+    /// The file it is written in, from the flow's directory: `lines/<name>.toml`.
     pub file: String,
     /// Its agents only read.
     pub reads_only: bool,
@@ -118,9 +115,7 @@ pub struct Line {
     pub tests_only: bool,
     /// How many levels above its item's its rounds run at.
     pub levels_above: u32,
-    /// Of a flow written before it was laid out, its `system`, as written; none of a flow laid out.
-    pub system: Vec<String>,
-    /// Of a flow laid out one thing to a file, its `rules`, as written; none of a flow written before.
+    /// Its `rules`, as written.
     pub rules: Vec<String>,
 }
 
@@ -329,8 +324,7 @@ pub struct Given {
 /// A block of a work's state, as the engine needs to know it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Block {
-    /// The file it is declared in, from the flow's directory: its own in `blocks/` or `../data/`, or `flow.toml` of a
-    /// flow written before it was laid out one thing to a file.
+    /// The file it is declared in, from the flow's directory: its own in `blocks/` or `../data/`.
     pub file: String,
     /// The values of a block that is a choice; a block with none is not one.
     pub values: Option<Vec<String>>,
@@ -412,8 +406,8 @@ pub struct Readers {
 /// Something wrong with a definition, and where.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Fault {
-    /// The file it is in, by its path from the flow's directory: `flow.toml`, a cell's (`<cell id>.toml`, or
-    /// `cells/<cell id>.toml` in a flow laid out one thing to a file), or the file of another thing it is laid out in.
+    /// The file it is in, by its path from the flow's directory: `flow.toml`, a cell's (`cells/<cell id>.toml`), or the
+    /// file of another thing it is laid out in.
     pub file: String,
     /// The path of the field at fault within the file, such as `inputs[2]` or `blocks.plan.values`; empty when the
     /// whole file is.
@@ -445,7 +439,7 @@ pub enum FaultKind {
     NoLine,
     /// An engine cell names a line: it runs in no session.
     EngineHasLine { line: String },
-    /// The line is not declared in `flow.toml`.
+    /// The flow has no file `lines/<line>.toml`.
     NoSuchLine { line: String },
     /// An agent cell has no task, or one of no words: its agent would be told nothing to do.
     NoTask,
@@ -471,14 +465,10 @@ pub enum FaultKind {
     UnknownAct { act: String },
     /// The cell names a tool the engine does not have.
     UnknownTool { tool: String },
-    /// A line names a set of rules for its agents that the flow does not have: there is no `rules/<name>.md`.
+    /// A line names a set of rules for its agents that there is none of: `rules.toml` beside the flows has no such set.
     NoSuchRules { name: String },
     /// A line names among its sets of rules a part that the engine places in every system prompt itself.
     EnginePart { name: String },
-    /// A set of the flow's rules has the name of a part that the engine places in every system prompt itself.
-    RulesNamedAsEnginePart { name: String },
-    /// A set of the flow's rules that no line names: no agent would be given it.
-    UnusedRules { name: String },
     /// A line says its agents change only the project's tests, and that they only read: one that only reads changes
     /// no file, tests or other.
     ReadsOnlyAndTestsOnly,
@@ -490,7 +480,7 @@ pub enum FaultKind {
     NoteIsAChoice { block: String },
     /// The block says who changes what a source outside the work writes of it, and no such source writes it.
     ChangedByWithoutSource { block: String },
-    /// The block is not declared in `flow.toml`.
+    /// The flow has no file for the block: none in `blocks/`, and none beside the flows that the flow names.
     NoSuchBlock { block: String },
     /// The cell must write the block each time, and it is not among its outputs.
     NotAnOutput { block: String },
@@ -609,7 +599,7 @@ pub enum FaultKind {
     ConditionNotWrittenBefore { block: String },
     /// The last cell has a condition: a work ends when its last cell has a record, so the last cell always runs.
     LastHasCondition,
-    /// A cell uses a test that `flow.toml` does not declare.
+    /// A cell uses a test the flow has no file `tests/<test>.toml` for.
     UndeclaredTest { test: String },
     /// A declared test reads no block.
     ReadsEmpty { test: String },
@@ -679,7 +669,7 @@ pub fn compile(source: &Source, has: &Has) -> Result<Compiled, Vec<Fault>> {
     }) {
         faults.push(fault(FLOW_FILE, field, what));
     }
-    def.check_lines(&has.system, &source.rules, &mut faults);
+    def.check_lines(&has.system, &mut faults);
     def.check_blocks(has, &mut faults);
     def.check_groups(&mut faults);
     def.check_tests(&mut faults);
@@ -745,14 +735,12 @@ pub fn compile(source: &Source, has: &Has) -> Result<Compiled, Vec<Fault>> {
             .collect(),
         lines: (flow_file.lines.iter())
             .map(|(name, line)| {
-                let laid_out = parsed.places.laid_out;
                 let line = Line {
                     file: parsed.places.file("lines", name),
                     reads_only: line.reads_only,
                     tests_only: line.tests_only,
                     levels_above: line.levels_above,
-                    system: if laid_out { Vec::new() } else { line.system.clone() },
-                    rules: if laid_out { line.system.clone() } else { Vec::new() },
+                    rules: line.rules.clone(),
                 };
                 (name.clone(), line)
             })
@@ -760,8 +748,6 @@ pub fn compile(source: &Source, has: &Has) -> Result<Compiled, Vec<Fault>> {
         tools: parsed.tools.clone(),
         groups: flow_file.groups.clone(),
         limits,
-        // Every set of rules is one a line names, or it would have been a fault.
-        rules: source.rules.clone(),
         waits: parsed.waits.clone(),
         card: parsed.card.iter().map(|b| BlockId(b.clone())).collect(),
         engine_asks_in: parsed.engine_asks_in.as_ref().map(|c| CellId(c.clone())),
@@ -844,18 +830,17 @@ fn check_earlier_ids(table: &[RenumberingFile], faults: &mut Vec<Fault>) {
     }
 }
 
-/// The files read into their shapes, those of a flow laid out one thing to a file gathered into the shape of one
-/// written before it, with where each thing is written.
+/// The files read into their shapes, the lines, blocks and named tests gathered into the flow, with where each thing is
+/// written.
 struct Parsed {
-    flow: FlowFile,
+    flow: FlowDef,
     /// The text of each cell's task written in a file of its own, by the cell's id.
     tasks: BTreeMap<String, String>,
-    /// Of a flow laid out one thing to a file, the tools its `flow.toml` names for every agent cell of it.
+    /// The tools its `flow.toml` names for every agent cell of it.
     tools: Vec<String>,
     cells: BTreeMap<String, CellFile>,
     places: Places,
-    /// Of a flow laid out one thing to a file, the names of the sets of rules a line may take, as
-    /// [`crate::agents::RULES_FILE`] names them.
+    /// The names of the sets of rules a line may take, as [`crate::agents::RULES_FILE`] names them.
     rule_sets: BTreeSet<String>,
     /// What the engine says to the owner of why a work waits on them, as the file beside the flows says it; every
     /// text empty where there is none.
@@ -864,11 +849,11 @@ struct Parsed {
     /// datum of the engine's the flow names that is not there, and a file beside the flows that lacks the name that
     /// stands for each cell.
     faults: Vec<Fault>,
-    /// Of a flow laid out one thing to a file, what the item's card shows, as `flow.toml` names it.
+    /// What the item's card shows, as `flow.toml` names it.
     card: Vec<String>,
     /// The cell the engine asks in, as `flow.toml` names it.
     engine_asks_in: Option<String>,
-    /// Of a flow laid out one thing to a file, what every agent cell reads, as `flow.toml` names it.
+    /// What every agent cell reads, as `flow.toml` names it.
     every_agent: EveryAgentFile,
     /// The data each cell has its own of that the flow's cells name.
     own: Own,
@@ -876,10 +861,9 @@ struct Parsed {
     earlier_ids: Vec<RenumberingFile>,
 }
 
-/// What `flow.toml` says of the flow as a whole beside its order, limits and groups: of a flow laid out one thing to a
-/// file, the engine's data it uses, the tools of every agent cell, what the item's card shows and what every agent cell
-/// reads; and of any flow, the cell the engine asks in and the table of earlier ids.
-#[derive(Default)]
+/// What `flow.toml` says of the flow as a whole beside its order, limits and groups: the engine's data it uses, the
+/// tools of every agent cell, what the item's card shows, what every agent cell reads, the cell the engine asks in and
+/// the table of earlier ids.
 struct Whole {
     data: Vec<String>,
     tools: Vec<String>,
@@ -903,45 +887,33 @@ struct Own {
 /// Where the things of a definition are written.
 #[derive(Default)]
 struct Places {
-    /// The flow is laid out one thing to a file.
-    laid_out: bool,
-    /// Of a flow laid out one thing to a file, the file of each line, block and named test, by the table that holds
-    /// that kind of thing in the `flow.toml` of one written before (`lines`, `blocks`, `tests`) and the thing's name.
+    /// The file of each line, block and named test, by the kind of thing it is (`lines`, `blocks`, `tests`) and the
+    /// thing's name.
     files: BTreeMap<(&'static str, String), String>,
     /// The place in `data` of each datum of the engine's that the flow names.
     data: BTreeMap<String, usize>,
 }
 
 impl Places {
-    /// The file a line, block or named test of this name is written in, by the table that holds that kind of thing in
-    /// the `flow.toml` of a flow written before it was laid out: its own, or `flow.toml`.
+    /// The file a line, block or named test of this name is written in, by the kind of thing it is: its own, or
+    /// `flow.toml` where it has none recorded.
     fn file(&self, table: &'static str, name: &str) -> String {
-        // default: a name with no recorded file is placed in `flow.toml`, which only says where a fault is shown and is
-        // the right file for a flow not laid out.
+        // default: a name with no recorded file is placed in `flow.toml`, which only says where a fault is shown.
         (self.files.get(&(table, name.to_string()))).map_or_else(|| FLOW_FILE.to_string(), String::clone)
     }
 
     /// The file of the cell of this id.
     fn cell(&self, id: &str) -> String {
-        if self.laid_out {
-            format!("{CELLS_DIR}/{id}.toml")
-        } else {
-            format!("{id}.toml")
-        }
+        format!("{CELLS_DIR}/{id}.toml")
     }
 
     /// The id of the cell whose file this is, where it may be a cell's.
     fn id<'f>(&self, file: &'f str) -> Option<&'f str> {
-        let name = if self.laid_out {
-            file.strip_prefix(CELLS_DIR)?.strip_prefix('/')?
-        } else {
-            file
-        };
-        name.strip_suffix(".toml")
+        file.strip_prefix(CELLS_DIR)?.strip_prefix('/')?.strip_suffix(".toml")
     }
 
     /// A fault at this field of the thing of this kind and name, the field empty where the whole thing is at fault:
-    /// in the file of its own where it has one, else in `flow.toml`, under the thing's table.
+    /// in the file of its own where it has one, else in `flow.toml`, under the kind's table.
     fn fault(&self, table: &'static str, name: &str, field: &str, what: FaultKind) -> Fault {
         match self.files.get(&(table, name.to_string())) {
             Some(file) => fault(file, field, what),
@@ -964,10 +936,7 @@ impl Places {
 /// Reads each file into its shape, or gives the faults of every file that does not fit.
 fn parse(source: &Source) -> Result<Parsed, Vec<Fault>> {
     let mut faults = Vec::new();
-    let mut places = Places {
-        laid_out: source.laid_out,
-        ..Places::default()
-    };
+    let mut places = Places::default();
     let mut cells = BTreeMap::new();
     for (id, text) in &source.cells {
         if let Some(cell) = shape::<CellFile>(&places.cell(id), text, &mut faults) {
@@ -975,36 +944,19 @@ fn parse(source: &Source) -> Result<Parsed, Vec<Fault>> {
         }
     }
     let tasks = task_files(source, &cells, &places, &mut faults);
-    let parsed = if source.laid_out {
-        let flow = shape::<LaidOutFlowFile>(FLOW_FILE, &source.flow, &mut faults);
-        let files = LaidOut::parse(&source.files, &mut faults);
-        flow.map(|flow| {
-            let whole = Whole {
-                data: flow.data.clone(),
-                tools: flow.tools.clone(),
-                card: flow.card.clone(),
-                engine_asks_in: flow.engine_asks_in.clone(),
-                every_agent: flow.every_agent.clone(),
-                earlier_ids: flow.earlier_ids.clone(),
-            };
-            (whole, FlowFile::from(flow), files)
-        })
-    } else {
-        let flow = shape::<FlowFile>(FLOW_FILE, &source.flow, &mut faults);
-        // A flow written before it was laid out takes from beside the flows only the words the engine says to the owner.
-        let files = LaidOut {
-            waits: (source.files.get(&waits_file())).and_then(|text| shape(&waits_file(), text, &mut faults)),
-            ..LaidOut::default()
+    let flow = shape::<FlowFile>(FLOW_FILE, &source.flow, &mut faults);
+    let files = Files::parse(&source.files, &mut faults);
+    let parsed = flow.map(|flow| {
+        let whole = Whole {
+            data: flow.data.clone(),
+            tools: flow.tools.clone(),
+            card: flow.card.clone(),
+            engine_asks_in: flow.engine_asks_in.clone(),
+            every_agent: flow.every_agent.clone(),
+            earlier_ids: flow.earlier_ids.clone(),
         };
-        flow.map(|flow| {
-            let whole = Whole {
-                engine_asks_in: flow.engine_asks_in.clone(),
-                earlier_ids: flow.earlier_ids.clone(),
-                ..Whole::default()
-            };
-            (whole, flow, files)
-        })
-    };
+        (whole, FlowDef::from(flow), files)
+    });
     match parsed {
         Some((whole, mut flow, files)) if faults.is_empty() => {
             let rule_sets = files.gather(&mut flow, &whole.data, &mut places, &mut faults);
@@ -1101,7 +1053,7 @@ fn own_datum(
     text: &str,
     placeholder: &str,
     faults: &mut Vec<Fault>,
-) -> Option<(String, String, LaidOutBlockFile)> {
+) -> Option<(String, String, BlockFile)> {
     let mut table: toml::Table = shape(path, text, faults)?;
     let Some(toml::Value::String(name)) = table.remove("name") else {
         let what = FaultKind::MissingPlaceholder {
@@ -1110,8 +1062,7 @@ fn own_datum(
         faults.push(fault(path, "name", what));
         return None;
     };
-    strict_shape(path, crate::strict::table::<LaidOutBlockFile>(table), faults)
-        .map(|file| (path.to_string(), name, file))
+    strict_shape(path, crate::strict::table::<BlockFile>(table), faults).map(|file| (path.to_string(), name, file))
 }
 
 /// What stands for whose own a datum is in its name, `placeholder`, as this name of the datum fills it: what lies
@@ -1124,7 +1075,7 @@ fn whose<'n>(written: &str, placeholder: &str, name: &'n str) -> Option<&'n str>
 
 /// The file of a datum each cell has its own of, as a datum's, what stands for whose own it is filled in
 /// its words.
-fn own_block(file: &LaidOutBlockFile, placeholder: &str, small: &str) -> BlockFile {
+fn own_block(file: &BlockFile, placeholder: &str, small: &str) -> BlockDef {
     let fill = |text: &String| text.replace(placeholder, small);
     let mut block = file.clone();
     block.what = block.what.as_ref().map(fill);
@@ -1135,12 +1086,12 @@ fn own_block(file: &LaidOutBlockFile, placeholder: &str, small: &str) -> BlockFi
             .map(|(name, text)| (name.clone(), fill(text)))
             .collect(),
     );
-    BlockFile::from(block)
+    BlockDef::from(block)
 }
 
-impl From<LaidOutFlowFile> for FlowFile {
-    fn from(flow: LaidOutFlowFile) -> Self {
-        FlowFile {
+impl From<FlowFile> for FlowDef {
+    fn from(flow: FlowFile) -> Self {
+        FlowDef {
             name: flow.name,
             order: flow.order,
             limits: flow.limits,
@@ -1154,7 +1105,7 @@ impl From<LaidOutFlowFile> for FlowFile {
     }
 }
 
-/// The name of the thing a file laid out one thing to a file defines: its file's name without `.toml`.
+/// The name of the thing a file defines: its file's name without `.toml`.
 fn stem(path: &str) -> &str {
     // default: a path with no slash is its own file name.
     let name = path.rsplit_once('/').map_or(path, |(_, name)| name);
@@ -1162,55 +1113,55 @@ fn stem(path: &str) -> &str {
     name.strip_suffix(".toml").unwrap_or(name)
 }
 
-/// The files of a flow laid out one thing to a file but `flow.toml` and its cells', and those beside the flows it may
-/// use, each read into its shape, with its path, in the order of the paths.
+/// The files of a flow but `flow.toml` and its cells', and those beside the flows it may use, each read into its
+/// shape, with its path, in the order of the paths.
 #[derive(Default)]
-struct LaidOut {
-    lines: Vec<(String, LaidOutLineFile)>,
-    blocks: Vec<(String, LaidOutBlockFile)>,
+struct Files {
+    lines: Vec<(String, LineFile)>,
+    blocks: Vec<(String, BlockFile)>,
     tests: Vec<(String, TestFile)>,
-    data: Vec<(String, LaidOutBlockFile)>,
+    data: Vec<(String, BlockFile)>,
     /// The data each cell has its own of, by their files, each with the name it writes, which holds `{cell}`.
-    cell_data: Vec<(String, String, LaidOutBlockFile)>,
+    cell_data: Vec<(String, String, BlockFile)>,
     rule_sets: Option<BTreeMap<String, RuleSetFile>>,
     waits: Option<Waits>,
 }
 
-impl LaidOut {
+impl Files {
     /// Reads each file into its shape, by where it is; a file in no place a flow is made of is left out.
     fn parse(files: &BTreeMap<String, String>, faults: &mut Vec<Fault>) -> Self {
-        let mut laid = LaidOut::default();
+        let mut read = Files::default();
         let under = |path: &str, dir: &str| path.strip_prefix(dir).is_some_and(|rest| rest.starts_with('/'));
         let rules = rules_file();
         for (path, text) in files {
             let path = path.clone();
             if under(&path, LINES_DIR) {
-                laid.lines.extend(shape(&path, text, faults).map(|f| (path, f)));
+                read.lines.extend(shape(&path, text, faults).map(|f| (path, f)));
             } else if under(&path, BLOCKS_DIR) {
-                laid.blocks.extend(shape(&path, text, faults).map(|f| (path, f)));
+                read.blocks.extend(shape(&path, text, faults).map(|f| (path, f)));
             } else if under(&path, TESTS_DIR) {
-                laid.tests.extend(shape(&path, text, faults).map(|f| (path, f)));
+                read.tests.extend(shape(&path, text, faults).map(|f| (path, f)));
             } else if under(&path, &format!("{DATA_DIR}/{OF_A_CELL}")) {
-                laid.cell_data.extend(own_datum(&path, text, CELL, faults));
+                read.cell_data.extend(own_datum(&path, text, CELL, faults));
             } else if under(&path, DATA_DIR) {
-                laid.data.extend(shape(&path, text, faults).map(|f| (path, f)));
+                read.data.extend(shape(&path, text, faults).map(|f| (path, f)));
             } else if path == rules {
-                laid.rule_sets = shape(&path, text, faults);
+                read.rule_sets = shape(&path, text, faults);
             } else if path == waits_file() {
-                laid.waits = shape(&path, text, faults);
+                read.waits = shape(&path, text, faults);
             }
         }
-        laid
+        read
     }
 
     /// Gathers the lines, blocks and named tests into the flow, each by the name of its file, with the data of the
-    /// engine's the flow names among `data`, where it is laid out one thing to a file; and gives the names of the sets
-    /// of rules a line may take. A fault is each second file of one name, on it, naming the first; a datum the flow
-    /// names that `../data/` does not define, or that the flow defines as well; and a datum each cell has its own of
-    /// whose name does not hold `{cell}`, or is the name of another.
+    /// engine's the flow names among `data`; and gives the names of the sets of rules a line may take. A fault is each
+    /// second file of one name, on it, naming the first; a datum the flow names that `../data/` does not define, or
+    /// that the flow defines as well; and a datum each cell has its own of whose name does not hold `{cell}`, or is
+    /// the name of another.
     fn gather(
         &self,
-        flow: &mut FlowFile,
+        flow: &mut FlowDef,
         data: &[String],
         places: &mut Places,
         faults: &mut Vec<Fault>,
@@ -1236,20 +1187,9 @@ impl LaidOut {
                 }
             }
         }
-        let lines: Vec<(String, LineFile)> = (self.lines.iter())
-            .map(|(path, line)| {
-                let line = LineFile {
-                    reads_only: line.reads_only,
-                    tests_only: line.tests_only,
-                    levels_above: line.levels_above,
-                    system: line.rules.clone(),
-                };
-                (path.clone(), line)
-            })
-            .collect();
-        put(&mut flow.lines, "lines", &lines, places, faults);
-        let blocks: Vec<(String, BlockFile)> = (self.blocks.iter())
-            .map(|(path, block)| (path.clone(), BlockFile::from(block.clone())))
+        put(&mut flow.lines, "lines", &self.lines, places, faults);
+        let blocks: Vec<(String, BlockDef)> = (self.blocks.iter())
+            .map(|(path, block)| (path.clone(), BlockDef::from(block.clone())))
             .collect();
         put(&mut flow.blocks, "blocks", &blocks, places, faults);
         put(&mut flow.tests, "tests", &self.tests, places, faults);
@@ -1262,7 +1202,7 @@ impl LaidOut {
             };
             fault(path, "", what)
         };
-        let mut defined: BTreeMap<&str, &(String, LaidOutBlockFile)> = BTreeMap::new();
+        let mut defined: BTreeMap<&str, &(String, BlockFile)> = BTreeMap::new();
         for file @ (path, _) in &self.data {
             match defined.entry(stem(path)) {
                 Entry::Occupied(first) => faults.push(twice(stem(path), path, &first.get().0)),
@@ -1297,7 +1237,7 @@ impl LaidOut {
                     also: own.clone(),
                 }
             } else if let Some((path, block)) = defined.get(name.as_str()) {
-                flow.blocks.insert(name.clone(), BlockFile::from(block.clone()));
+                flow.blocks.insert(name.clone(), BlockDef::from(block.clone()));
                 places.files.insert(("blocks", name.clone()), path.clone());
                 places.data.insert(name.clone(), i);
                 continue;
@@ -1313,7 +1253,7 @@ impl LaidOut {
     /// or as a key of its condition or its preconditions, and that the flow does not define otherwise: a name a file of
     /// `../data/of_a_cell/` makes of the id of a cell of the order, in small letters.
     /// Each is declared in the file that makes it.
-    fn own(&self, cells: &BTreeMap<String, CellFile>, flow: &mut FlowFile, places: &mut Places) -> Own {
+    fn own(&self, cells: &BTreeMap<String, CellFile>, flow: &mut FlowDef, places: &mut Places) -> Own {
         let mut own = Own::default();
         let order = flow.order.clone();
         let named = (order.iter().filter_map(|id| cells.get(id))).flat_map(|file| {
@@ -1457,7 +1397,7 @@ enum NotBefore<'a> {
 
 /// The parsed files, with what the checks look up in them.
 struct Definition<'a> {
-    flow: &'a FlowFile,
+    flow: &'a FlowDef,
     /// The text of each cell's task written in a file of its own, by the cell's id.
     tasks: &'a BTreeMap<String, String>,
     /// The tools the flow names for every agent cell of it.
@@ -1673,8 +1613,8 @@ impl<'a> Definition<'a> {
                     block: name.clone(),
                     source: source.clone(),
                 };
-                // Laid out one thing to a file, who writes a block from outside the cells is said by `from`.
-                faults.push(at(if self.places.laid_out { "from" } else { "outside" }, what));
+                // Who writes a block from outside the cells is said by `from`.
+                faults.push(at("from", what));
             }
             // The values the engine writes into a block of the source: a choice that offers each.
             if let Some(source) = &block.outside {
@@ -1809,44 +1749,23 @@ impl<'a> Definition<'a> {
     }
 
     /// The faults of the lines: of their sets of rules, a line naming one twice, one there is not, or a part the engine
-    /// places itself; and a line that says it only reads and changes only the project's tests. Of a flow written before
-    /// it was laid out one thing to a file, whose sets of rules are its own, a set that has the name of such a part, or
-    /// that no line names; the sets beside the flows are every flow's.
-    fn check_lines(&self, parts: &BTreeSet<String>, rules: &BTreeMap<String, String>, faults: &mut Vec<Fault>) {
-        let laid_out = self.places.laid_out;
-        let list = if laid_out { "rules" } else { "system" };
+    /// places itself; and a line that says it only reads and changes only the project's tests.
+    fn check_lines(&self, parts: &BTreeSet<String>, faults: &mut Vec<Fault>) {
         for (name, line) in &self.flow.lines {
             let known = |rules_name: &str| {
                 let name = rules_name.to_string();
-                let there = if laid_out {
-                    self.rule_sets.contains(rules_name)
-                } else {
-                    rules.contains_key(rules_name)
-                };
                 if parts.contains(rules_name) {
                     Some(FaultKind::EnginePart { name })
                 } else {
-                    (!there).then_some(FaultKind::NoSuchRules { name })
+                    (!self.rule_sets.contains(rules_name)).then_some(FaultKind::NoSuchRules { name })
                 }
             };
-            for (field, what) in check_list(&line.system, list, known) {
+            for (field, what) in check_list(&line.rules, "rules", known) {
                 faults.push(self.places.fault("lines", name, &field, what));
             }
             if line.reads_only && line.tests_only {
                 let what = FaultKind::ReadsOnlyAndTestsOnly;
                 faults.push(self.places.fault("lines", name, "tests_only", what));
-            }
-        }
-        if laid_out {
-            return;
-        }
-        for name in rules.keys() {
-            let file = format!("{RULES_DIR}/{name}.md");
-            if parts.contains(name) {
-                let what = FaultKind::RulesNamedAsEnginePart { name: name.clone() };
-                faults.push(fault(&file, "", what));
-            } else if !self.flow.lines.values().any(|line| line.system.contains(name)) {
-                faults.push(fault(&file, "", FaultKind::UnusedRules { name: name.clone() }));
             }
         }
     }
@@ -2025,7 +1944,7 @@ impl<'a> Definition<'a> {
                 .and_then(|line| self.flow.lines.get(line))
                 // default: a missing line of an agent cell is faulted, so the empty system only stands for an engine
                 // cell.
-                .map_or_else(Vec::new, |line| line.system.clone()),
+                .map_or_else(Vec::new, |line| line.rules.clone()),
             returns: limits.returns,
             calls: limits.calls,
             effort: file.effort,
@@ -2672,7 +2591,7 @@ impl<'a> Definition<'a> {
         place: usize,
         file: &CellFile,
         block: &str,
-        declared: &BlockFile,
+        declared: &BlockDef,
         later_writes_allowed: bool,
         condition: bool,
     ) -> Option<NotBefore<'a>> {

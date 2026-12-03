@@ -1355,21 +1355,22 @@ pub(crate) mod tests {
         }
     }
 
-    /// A flow that watches main, its block of main given as the TOML after `[blocks.main]`'s own line, compiled against
-    /// what the engine has, or why it is refused.
+    /// A flow that watches main, its block of main given as the TOML after the `from` line of its file, compiled
+    /// against what the engine has, or why it is refused.
     fn compiling(main: &str) -> Result<Compiled, Vec<flow::Fault>> {
         let source = flow::Source {
-            flow: format!(
-                "name = \"watched\"\norder = [\"merge\"]\n[limits]\nruns = 1\nreturns = 1\ncalls = 1\n\
-                 [blocks.main]\noutside = \"main\"\n{main}[blocks.merged]\nshown = true\n"
-            ),
+            flow: "name = \"watched\"\norder = [\"merge\"]\n[limits]\nruns = 1\nreturns = 1\ncalls = 1\n".to_string(),
             cells: [(
                 "merge".to_string(),
                 "title = \"Merge\"\nkind = \"engine\"\nact = \"merge\"\nwatches = [\"main\"]\noutputs = [\"merged\"]\n"
                     .to_string(),
             )]
             .into(),
-            ..Default::default()
+            files: [
+                ("blocks/main.toml".to_string(), format!("from = \"main\"\n{main}")),
+                ("blocks/merged.toml".to_string(), "shown = true\n".to_string()),
+            ]
+            .into(),
         };
         let has = flow::Has {
             sources: ["main".to_string()].into(),
@@ -1405,7 +1406,9 @@ pub(crate) mod tests {
         let faults = main_faults(&watched("writes = { text = \"Main moved.\" }\n"));
         assert_eq!(
             faults,
-            ["the flow watched, flow.toml: the block main (from main): its text must say the head of main, as {head}"]
+            [
+                "the flow watched, blocks/main.toml: the block main (from main): its text must say the head of main, as {head}"
+            ]
         );
     }
 
