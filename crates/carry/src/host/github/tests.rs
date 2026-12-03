@@ -17,6 +17,8 @@
 //! - `looking`: what the check of the settings reads of GitHub for a project, which changes nothing there.
 //! - `looks`: what the waits for runs of a workflow cost GitHub's limit on requests.
 //! - `measured`: the file this repository's measure workflow writes, read as the engine reads a measurement's file.
+//! - `merging`: the merge request the host sends, which the engine keeps before it is sent and learns the answer of once
+//!   the host knows it for certain.
 //! - `nightly`: the nightly workflows of the project, whose latest runs on main the engine reads.
 //! - `queued`: a run that waits for a runner, which waits on while one is online and is cancelled where none is.
 //! - `pushed`: a push GitHub refuses, which only holds what asked where GitHub fails on its own.
@@ -31,6 +33,7 @@ mod found;
 mod looking;
 mod looks;
 mod measured;
+mod merging;
 mod nightly;
 mod nightly_edges;
 mod pushed;
@@ -264,7 +267,9 @@ impl Hub {
     /// Merges the commit the check passed.
     async fn merging(&self, checked: &str) -> Result<String, NotMerged> {
         let place = self.place();
-        self.host.merge(&branch(&place), Some(checked)).await
+        self.host
+            .merge(&branch(&place), Some(checked), &mut Stop::never())
+            .await
     }
 
     /// The commit the branch is at on GitHub.
@@ -1119,7 +1124,7 @@ async fn the_squash_message_is_what_the_work_wrote_with_the_co_authors_its_commi
         about: wrote,
         ..branch(&place)
     };
-    hub.host.merge(&branch, Some(&checked)).await.expect("it merges");
+    (hub.host.merge(&branch, Some(&checked), &mut Stop::never()).await).expect("it merges");
     let said = run(&hub.github().bare, &["log", "-1", "--format=%B", "main"]);
     let unseen = '\u{200B}';
     assert_eq!(
@@ -1139,12 +1144,12 @@ async fn a_merge_given_again_through_the_acts_finds_the_squash_github_made() {
     hub.verdict(&checked).await.unwrap().unwrap();
     let place = hub.place();
     let lock = Mutex::new(());
-    let merged = crate::acts::merge(&hub.host, &branch(&place), Some(&checked), &lock)
+    let merged = crate::acts::merge(&hub.host, &branch(&place), Some(&checked), &lock, &mut Stop::never())
         .await
         .expect("it merges");
     // As when the engine stopped after GitHub merged and before the merge was recorded: main is now the squash,
     // which the checked commit does not hold.
-    let again = crate::acts::merge(&hub.host, &branch(&place), Some(&checked), &lock).await;
+    let again = crate::acts::merge(&hub.host, &branch(&place), Some(&checked), &lock, &mut Stop::never()).await;
     assert_eq!(again, Ok(merged));
 }
 
@@ -1270,7 +1275,7 @@ async fn a_merge_with_no_pull_request_or_no_check_fails_the_round() {
     let failed = hub.merge(&checked).await.expect_err("no pull request");
     assert!(failed.contains("has no open pull request"), "{failed}");
     let place = hub.place();
-    let failed = hub.host.merge(&branch(&place), None).await.expect_err("no check");
+    let failed = (hub.host.merge(&branch(&place), None, &mut Stop::never()).await).expect_err("no check");
     assert!(
         matches!(&failed, NotMerged::Failed(why) if why.why.contains("the flow has no check")),
         "{failed:?}"

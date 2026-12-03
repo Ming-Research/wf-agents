@@ -1053,3 +1053,111 @@ async fn a_merge_driver_named_while_the_host_judges_refuses_the_checks_last_read
     };
     assert!(refused.why.contains("merge.x.driver"), "{refused:?}");
 }
+
+// The line a round's act is stopped at is the cell's own, and the check is stopped by none: it waits for the project's
+// CI, whose tests have a line of their own, and a check stopped would have its run dispatched again.
+#[test]
+fn the_line_an_act_is_stopped_at_is_the_line_of_its_cell_and_the_check_has_none() {
+    let mut merge = merging("abc");
+    assert_eq!(act_limit(&merge), None, "a cell with too short a history has no line");
+    merge.lines.act_time = Some(1_500.2);
+    assert_eq!(act_limit(&merge), Some(Duration::from_millis(1_501)));
+    merge.lines.act_time = Some(0.0);
+    assert_eq!(act_limit(&merge), None, "a line at nothing is no line");
+    merge.lines.act_time = Some(f64::NAN);
+    assert_eq!(act_limit(&merge), None);
+    let mut check = checking(item("Greet the user"), Work::default());
+    check.lines.act_time = Some(1_500.0);
+    assert_eq!(act_limit(&check), None, "the check waits for CI");
+}
+
+// A round of an act that waits for no CI run, held by the project's repository past the line of what the rounds of its
+// cell took before, is stopped and fails in passing, saying so, and the host is asked to merge nothing. Fails where the
+// round has no limit, and waits for the repository for ever. Well under a second alone: a repository on disk and the
+// fake host; the line is a tenth of a second.
+#[tokio::test]
+async fn a_merge_round_held_past_the_line_of_its_cells_history_is_stopped_and_fails_in_passing() {
+    let repo = Repo::new("true");
+    started(&repo).await;
+    let place = repo.place(WORK);
+    let checked = run(&repo.project.repo, &["rev-parse", &place.reference()]);
+    let main = run(&repo.project.repo, &["rev-parse", "main"]);
+    let acts = acts(&repo, Fake::new(&main));
+    // Another act of the project holds its repository.
+    let _held = acts.inner.repository.lock().await;
+    let mut round = merging_checked(&checked);
+    round.lines.act_time = Some(100.0);
+    let (to, mut told) = tokio::sync::mpsc::unbounded_channel();
+    acts.give(round, RoundReply::new(WORK, RunId(5), to));
+    let (failure, why) = loop {
+        if let service::Message::Happened {
+            event: engine::Event::Failed { failure, why, .. },
+            ..
+        } = told.recv().await.expect("the round ends")
+        {
+            break (failure, why);
+        }
+    };
+    assert_eq!(failure, decide::run::Failure::Passing);
+    assert!(why.contains("the merge did not end within 1 seconds"), "{why}");
+    assert!(
+        !(acts.inner.host.asked().iter()).any(|a| matches!(a, Asked::Merge(_))),
+        "the host is asked to merge nothing"
+    );
+}
+
+// The same limit stops the round of another act that waits for no CI run: `mergeable`, held by the repository past the
+// line, fails in passing saying so. Fails where the limit is put in the arm of the merge alone.
+#[tokio::test]
+async fn a_round_of_the_act_that_looks_at_the_merge_is_stopped_at_the_line_of_its_cells_history_too() {
+    let repo = Repo::new("true");
+    started(&repo).await;
+    let main = run(&repo.project.repo, &["rev-parse", "main"]);
+    let acts = acts(&repo, Fake::new(&main));
+    let _held = acts.inner.repository.lock().await;
+    let mut round = merging("abc");
+    round.cell.act = Some("mergeable".to_string());
+    round.lines.act_time = Some(100.0);
+    let (to, mut told) = tokio::sync::mpsc::unbounded_channel();
+    acts.give(round, RoundReply::new(WORK, RunId(5), to));
+    let why = loop {
+        if let service::Message::Happened {
+            event: engine::Event::Failed { why, .. },
+            ..
+        } = told.recv().await.expect("the round ends")
+        {
+            break why;
+        }
+    };
+    assert!(why.contains("the mergeable did not end within 1 seconds"), "{why}");
+}
+
+// The check's round is not stopped at the line of its cell, though the line is a millisecond: it hands in what it found.
+// Fails where the check is given the limit the other acts are. Well under a second alone: a repository on disk and the
+// fake host.
+#[tokio::test]
+async fn the_checks_round_is_not_stopped_at_the_line_of_its_cells_history() {
+    let repo = Repo::new("true");
+    started(&repo).await;
+    let head = run(&repo.project.repo, &["rev-parse", &repo.place(WORK).reference()]);
+    let main = run(&repo.project.repo, &["rev-parse", "main"]);
+    let acts = acts(&repo, Fake::new(&main).judges(Ok(Some(Verdict::default()))));
+    let code = format!("Greets the user, in commit {head}.");
+    let mut round = checking(item("Greet the user"), written(&[("code", code.as_str())]));
+    round.lines.act_time = Some(1.0);
+    let (to, mut told) = tokio::sync::mpsc::unbounded_channel();
+    acts.give(round, RoundReply::new(WORK, RunId(4), to));
+    loop {
+        match told.recv().await.expect("the round ends") {
+            service::Message::Happened {
+                event: engine::Event::Returned { .. },
+                ..
+            } => break,
+            service::Message::Happened {
+                event: engine::Event::Failed { why, .. },
+                ..
+            } => panic!("the check was stopped: {why}"),
+            _ => {}
+        }
+    }
+}

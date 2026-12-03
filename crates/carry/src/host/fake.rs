@@ -245,7 +245,7 @@ impl Host for Fake {
         next.unwrap_or_else(|| Err("the fake host has no verdict to give".into()))
     }
 
-    async fn merge(&self, branch: &Branch<'_>, checked: Option<&str>) -> Result<String, NotMerged> {
+    async fn merge(&self, branch: &Branch<'_>, checked: Option<&str>, _: &mut Stop) -> Result<String, NotMerged> {
         self.given(branch);
         lock(&self.asked).push(Asked::Merge(checked.map(str::to_string)));
         Ok(lock(&self.main).clone())
