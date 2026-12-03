@@ -124,8 +124,8 @@ const running = (number: number): ShownWork => {
 // SCRATCH: marks of where each test's time goes.
 const marks: Array<[string, number]> = [];
 let began = 0;
-function wrapAsync(target: object, label: string): never {
-  return new Proxy(target, {
+const wrapAsync = <T extends object>(target: T, label: string): T =>
+  new Proxy(target, {
     get(t, p) {
       const v = (t as Record<string | symbol, unknown>)[p];
       if (typeof v !== 'function') return v;
@@ -137,8 +137,7 @@ function wrapAsync(target: object, label: string): never {
         );
       };
     },
-  }) as never;
-}
+  });
 const userEvent = wrapAsync(realUserEvent, 'user');
 const browserPage = wrapAsync(realPage, 'page');
 const poll0 = (expect as unknown as { poll: (fn: () => unknown, o?: unknown) => object }).poll.bind(expect);

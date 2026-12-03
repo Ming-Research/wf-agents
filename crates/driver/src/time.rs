@@ -1990,23 +1990,21 @@ mod tests {
         work
     }
 
-    fn scratch_bar(writes: usize) {
+    fn scratch_bar(pairs: usize) {
         let flow = flow();
         let mut work = held_back(&flow);
-        // The work stands paused for the owner after its second failed round: each write is a moment of its own, and
-        // runs nothing, so the time after it is a wait that is read at each moment.
-        for i in 0..writes {
+        for i in 0..pairs {
             let at = 10_000 + (i as u64) * 10;
-            let wrote = Event::Wrote {
-                block: "request".into(),
-                by: Outsider::Person,
-                content: format!("Greet {i}."),
-                matters: true,
-                value: None,
+            let paused = Event::Paused {
+                by: Pauser::Owner,
+                why: None,
+                waits_for: Vec::new(),
+                batch: None,
             };
-            engine::handle(&flow, &mut work, Time(at), wrote).expect("written");
+            engine::handle(&flow, &mut work, Time(at), paused).expect("paused");
+            engine::handle(&flow, &mut work, Time(at + 5), Event::Resumed).expect("resumed");
         }
-        let until = Time(10_000 + writes as u64 * 10 + 10);
+        let until = Time(10_000 + pairs as u64 * 10 + 10);
         let mut times = Vec::new();
         let mut count = 0;
         for _ in 0..3 {
@@ -2018,30 +2016,30 @@ mod tests {
             count = read.len();
         }
         panic!(
-            "SCRATCH writes {writes}: moments {} entries {} stretches {count} reading ms {:?}",
+            "SCRATCH pairs {pairs}: moments {} pauses {} stretches {count} reading ms {:?}",
             work.moments.len(),
-            work.records.written.len(),
+            work.records.pauses.len(),
             times
         );
     }
 
     #[test]
-    fn scratch_bar_100() {
-        scratch_bar(100);
+    fn scratch_bar_reading_50() {
+        scratch_bar(50);
     }
 
     #[test]
-    fn scratch_bar_1000() {
+    fn scratch_bar_reading_500() {
+        scratch_bar(500);
+    }
+
+    #[test]
+    fn scratch_bar_reading_1000() {
         scratch_bar(1000);
     }
 
     #[test]
-    fn scratch_bar_2000() {
-        scratch_bar(2000);
-    }
-
-    #[test]
-    fn scratch_bar_4000() {
-        scratch_bar(4000);
+    fn scratch_bar_reading_3000() {
+        scratch_bar(3000);
     }
 }
