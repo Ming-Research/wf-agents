@@ -38,6 +38,7 @@ mod stopping;
 mod stops;
 mod test_runs;
 mod test_times;
+mod time_bar;
 mod turn;
 mod versions;
 

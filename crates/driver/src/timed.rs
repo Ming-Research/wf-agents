@@ -554,20 +554,41 @@ pub fn known_tests(history: &[Merge]) -> BTreeSet<Key> {
     history.iter().flat_map(|merge| merge.tests.keys().cloned()).collect()
 }
 
-/// The median of the times of each test the fast runs read gave a time for, in milliseconds, by its name, which is the
-/// name a request of `run_tests` asks for it by: where a run gave a time for several tests of the name, in units of
-/// their own, their times together are what the name took in that run. A test the budget stopped counts with the time
-/// it ran, which is less than it would have taken; one it did not start has no time, and so no reading.
-pub fn fast_medians<'a>(readings: impl Iterator<Item = &'a Reading>) -> BTreeMap<String, f64> {
+/// The median of the times of each test the fast runs of these works read gave a time for, in milliseconds, by its name,
+/// which is the name a request of `run_tests` asks for it by: where a run gave a time for several tests of the name, in
+/// units of their own, their times together are what the name took in that run. A test counts where it passed, or where
+/// the budget stopped it (the work's [`work::ShortOfTime`] of that call says so), with the time it ran, which is less
+/// than it would have taken; a test that failed took the time of its failure, which says nothing of what the test
+/// takes, as where a commit is made to fail on purpose to show a test red; one the budget did not start has no time,
+/// and so no reading.
+pub fn fast_medians<'a>(works: impl Iterator<Item = &'a Work>) -> BTreeMap<String, f64> {
     let mut times: BTreeMap<String, Vec<f64>> = BTreeMap::new();
-    for reading in readings.filter(|r| r.source == Source::Fast) {
-        let mut took: BTreeMap<&str, u64> = BTreeMap::new();
-        // A test the run gave no time for has no reading.
-        for (test, millis) in reading.tests.iter().filter_map(|t| t.millis.map(|millis| (t, millis))) {
-            *took.entry(test.name.as_str()).or_default() += millis;
-        }
-        for (name, millis) in took {
-            times.entry(name.to_string()).or_default().push(millis as f64);
+    for work in works {
+        let stopped: BTreeSet<(String, &str)> = (work.short_of_time.iter())
+            .flat_map(|short| {
+                let asking = format!("call/{}", short.call.0);
+                (short.tests.iter())
+                    .filter(|test| test.how == work::ShortHow::Stopped)
+                    .map(move |test| (asking.clone(), test.name.as_str()))
+            })
+            .collect();
+        for reading in (work.timed.iter())
+            .map(|t| &t.reading)
+            .filter(|r| r.source == Source::Fast)
+        {
+            let mut took: BTreeMap<&str, u64> = BTreeMap::new();
+            for test in &reading.tests {
+                // A test the run gave no time for has no reading.
+                let Some(millis) = test.millis else {
+                    continue;
+                };
+                if test.passed || stopped.contains(&(reading.asking.clone(), test.name.as_str())) {
+                    *took.entry(test.name.as_str()).or_default() += millis;
+                }
+            }
+            for (name, millis) in took {
+                times.entry(name.to_string()).or_default().push(millis as f64);
+            }
         }
     }
     (times.into_iter())
@@ -1771,28 +1792,31 @@ mod tests {
         two_units.reading.tests.push(Test {
             unit: "other".to_string(),
             name: "both".to_string(),
-            passed: false,
+            passed: true,
             millis: Some(6),
             over_line: false,
             machine: None,
         });
-        // A failed test the run gave no time for has no reading, and adds nothing to a name's time.
+        // A test the run gave no time for has no reading, and adds nothing to a name's time.
         two_units.reading.tests.push(Test {
             unit: "third".to_string(),
             name: "both".to_string(),
-            passed: false,
+            passed: true,
             millis: None,
             over_line: false,
             machine: None,
         });
-        let timed = [
-            reading(Source::Fast, &[("a", 10), ("b", 10)]),
-            reading(Source::Fast, &[("a", 50), ("b", 30)]),
-            reading(Source::Fast, &[("a", 30)]),
-            reading(Source::Full, &[("a", 1_000), ("full_only", 5)]),
-            two_units,
-        ];
-        let medians = fast_medians(timed.iter().map(|t| &t.reading));
+        let work = Work {
+            timed: vec![
+                reading(Source::Fast, &[("a", 10), ("b", 10)]),
+                reading(Source::Fast, &[("a", 50), ("b", 30)]),
+                reading(Source::Fast, &[("a", 30)]),
+                reading(Source::Full, &[("a", 1_000), ("full_only", 5)]),
+                two_units,
+            ],
+            ..Work::default()
+        };
+        let medians = fast_medians(std::iter::once(&work));
         assert_eq!(
             medians,
             BTreeMap::from([
@@ -2049,5 +2073,38 @@ mod tests {
         }
         let slower = steps_slower(readings.iter().map(|r| (Some("p"), r)), None);
         assert_eq!((slower[0].base.as_str(), slower[0].work), ("c025", None));
+    }
+
+    // A test that failed in a fast run took the time of its failure, which is no reading of what it takes: a run on a
+    // commit made to fail shows the test red, and the test's time there is not the test's. A test the budget stopped
+    // counts with the time it ran, as a request refused for the budget is judged by it; one of another call's, or of
+    // another work's, of the same name does not. Reference: the median of 10 and 30 is 20, of 4 alone is 4.
+    #[test]
+    fn a_test_that_failed_in_a_fast_run_has_no_reading_there_and_one_the_budget_stopped_has() {
+        let run = |asking: &str, tests: &[(&str, bool, u64)]| ran(1, asking, "c", Source::Fast, "fast.yml", &[], tests);
+        let work = Work {
+            timed: vec![
+                run("call/1", &[("t", true, 10), ("stopped", false, 4)]),
+                run("call/2", &[("t", false, 1), ("stopped", false, 6)]),
+                run("call/3", &[("t", true, 30), ("stopped", false, 8)]),
+            ],
+            short_of_time: vec![work::ShortOfTime {
+                at: Seq(2),
+                call: decide::CallId(1),
+                budget: 5,
+                tests: vec![work::Short {
+                    name: "stopped".to_string(),
+                    how: work::ShortHow::Stopped,
+                    millis: Some(4),
+                }],
+            }],
+            ..Work::default()
+        };
+        let medians = fast_medians(std::iter::once(&work));
+        assert_eq!(
+            medians,
+            BTreeMap::from([("t".to_string(), 20.0), ("stopped".to_string(), 4.0)]),
+            "t failed in the second run; `stopped` counts in the first run, which the budget stopped it in, alone"
+        );
     }
 }

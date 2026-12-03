@@ -283,7 +283,13 @@ pub fn decide_in(flow: &Flow, records: &Records, room: Room) -> Decision {
     if let Err(fault) = check(records) {
         return Decision::Fault(fault);
     }
-    let walk = Walk::new(flow, records);
+    decide_on(&Walk::new(flow, records), room)
+}
+
+/// What the work does next on a walk already made of its records, which the records are not at fault for: the same as
+/// [`decide_in`] on them, for whoever has the walk for another reason as well.
+pub(crate) fn decide_on(walk: &Walk<'_>, room: Room) -> Decision {
+    let (flow, records) = (walk.flow, walk.records);
     let cells = flow.cells();
     if let Some(end) = ended(&cells[cells.len() - 1].id, records) {
         return Decision::Ended(end);
@@ -446,25 +452,28 @@ pub fn stuck_blocks(
     else {
         return Vec::new();
     };
-    // Whether the work is still held for what cells write, the finish being given these blocks too, each with the
+    // The records are copied once for the whole call: the finish is added to the copy, and the blocks tried are put into
+    // its writes in place of those tried before, so that the walk is read on the same records every time but for what is
+    // tried. Whether the work is still held for what cells write, the finish being given these blocks too, each with the
     // value that stands in for it.
-    let stalled = |extra: &[(&BlockId, Option<&str>)]| {
-        let mut with = records.clone();
-        let at = with.next_place();
-        let mut writes = writes.to_vec();
-        writes.extend(extra.iter().map(|(block, value)| Write {
+    let mut with = records.clone();
+    let at = with.next_place();
+    with.finished.push(Finished {
+        run,
+        at,
+        writes: writes.to_vec(),
+        dealt_with: Some(dealt_with.to_vec()),
+        waits_for: None,
+    });
+    let mut stalled = |extra: &[(&BlockId, Option<&str>)]| {
+        let finish = with.finished.last_mut().expect("the finish added above");
+        finish.writes.truncate(writes.len());
+        finish.writes.extend(extra.iter().map(|(block, value)| Write {
             block: (*block).clone(),
             meaning_unchanged: false,
             value: value.map(str::to_string),
             empty: false,
         }));
-        with.finished.push(Finished {
-            run,
-            at,
-            writes,
-            dealt_with: Some(dealt_with.to_vec()),
-            waits_for: None,
-        });
         leaves_to_cells(&decide_in(flow, &with, Room::FREE))
     };
     if !stalled(&[]) {
@@ -479,7 +488,7 @@ pub fn stuck_blocks(
         .filter(|block| !ever_held_something(records, block))
         .collect();
     // A block lets the work go on alone where some value of it does, a block that is no choice having none to give.
-    let lets_go = |block: &BlockId| -> bool {
+    let mut lets_go = |block: &BlockId| -> bool {
         match choices.get(block) {
             Some(values) => values.iter().any(|value| !stalled(&[(block, Some(value.as_str()))])),
             None => !stalled(&[(block, None)]),
@@ -941,7 +950,7 @@ pub fn streaks(records: &Records) -> Vec<Streak> {
 }
 
 /// Whether the records can be those of a work.
-fn check(records: &Records) -> Result<(), RecordFault> {
+pub(crate) fn check(records: &Records) -> Result<(), RecordFault> {
     let mut runs = BTreeSet::new();
     for s in &records.started {
         if !runs.insert(s.run) {

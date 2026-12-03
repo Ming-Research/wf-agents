@@ -253,7 +253,7 @@ pub fn ci_waits(work: &Work, now: Time) -> Vec<(Stretch, bool)> {
 }
 
 /// What the work's time went to as the flow installed decides it, as `kept` holds it, as of `now`: what ran ([`ran`]),
-/// and between, each stretch nothing ran all through, what the work waited for then ([`Waits::at`]). None for a work no
+/// and between, each stretch nothing ran all through, what the work waited for then ([`Waits::wents`]). None for a work no
 /// round of which began.
 pub fn stretches(
     kept: &Kept<'_>,
@@ -269,7 +269,8 @@ pub fn stretches(
 /// What the work's time went to ([`stretches`]), its waits carried on after the last of what ran up to `to`, where one
 /// is given and is later: what a work that has not ended waits for now, which `stretches` leaves out because it reads
 /// only the time from the first round's begin to the last of what ran. What an earlier reading of the same work decided
-/// is in `decided`, and what this one decides is left in it ([`Decided`]).
+/// is in `decided`, and what this one decides is left in it ([`Decided`]). What a stretch of consecutive times that
+/// nothing ran in waited for is looked at at its two ends and, where they differ, at the middle again ([`Waits::wents`]).
 #[allow(clippy::too_many_arguments)]
 pub fn stretches_to(
     kept: &Kept<'_>,
@@ -287,39 +288,22 @@ pub fn stretches_to(
         waits.until = waits.until.map(|until| until.max(to));
     }
     let mut out = waits.ran.clone();
-    let (Some(from), Some(until)) = (waits.from, waits.until) else {
-        waits.remember(decided);
-        return out;
-    };
-    // Where what holds the work may change: as something happened to it, and as what holds every work changed.
-    let mut points: Vec<Time> = vec![from, until];
-    points.extend(kept.work.moments.iter().map(|m| m.at));
-    points.extend(spans.iter().flat_map(|span| [Some(span.from), span.until]).flatten());
-    points.extend(stops.iter().flat_map(|stop| [Some(stop.from), stop.until]).flatten());
-    for span in outside {
-        points.extend([Some(span.from), span.until].into_iter().flatten());
-        points.extend(span.failures.iter().map(|(at, _, _)| *at));
-    }
-    for (a, b, _) in &waits.held {
-        points.extend([*a, *b]);
-    }
-    points.extend(
-        waits
-            .turns
-            .iter()
-            .flat_map(|(_, spans)| spans)
-            .flat_map(|span| [Some(span.from), span.until])
-            .flatten(),
-    );
-    points.retain(|at| *at >= from && *at <= until);
-    points.sort();
-    points.dedup();
+    let points = waits.points();
+    let wents = waits.wents(&points);
+    out.extend(join(&points, &wents));
+    waits.remember(decided);
+    out
+}
+
+/// The stretches of what a work waited for, from what it waited for at each of the times that begin one: a stretch
+/// ends where the next time begins, and two that touch and wait for the same thing are one.
+fn join(points: &[Time], wents: &[Option<Went>]) -> Vec<Stretch> {
     let mut stretches: Vec<Stretch> = Vec::new();
-    for pair in points.windows(2) {
+    for (pair, went) in points.windows(2).zip(wents) {
         let (a, b) = (pair[0], pair[1]);
         // Nothing that holds the work changes within the stretch, so what it waited for at its start it waited for
         // all through.
-        let Some(went) = waits.at(a) else {
+        let Some(went) = *went else {
             continue;
         };
         match stretches.last_mut() {
@@ -331,9 +315,7 @@ pub fn stretches_to(
             }),
         }
     }
-    out.extend(stretches);
-    waits.remember(decided);
-    out
+    stretches
 }
 
 /// What a work waited for at each time of its span that nothing of it ran, as the flow installed decides on its records
@@ -343,9 +325,11 @@ pub fn stretches_to(
 /// project as `turns` say the works of the project stood as to it ([`waited`]). The span runs from the first of what ran
 /// or the first time the work was let on, whichever was earlier, to the last of what ran. The times of one wait share the
 /// place of the first entry after them, whether the retired pause of everything stood, whether a stop stood, which cause held the
-/// rounds of each service and what kept the work from the turn, and each such wait is decided once: the bar of
-/// a work going on asks it at the middle of each of its cells, as many as it has, and what it kept as it ended at the
-/// start of each stretch, so that the two read alike.
+/// rounds of each service and what kept the work from the turn, and each such wait is decided once. Few of the times of
+/// a long wait are decided at all ([`Waits::wents`]). What a work keeps as it ends is read at each time its waits may
+/// change at, and the bar of a work going on at the middle of each of its cells, by that same reading, so that the two
+/// are the same wherever no wait came and went between two of the times looked at (decision
+/// `the-time-bar-looks-at-the-ends-of-a-run`).
 pub struct Waits<'a> {
     kept: Kept<'a>,
     spans: &'a [Span],
@@ -372,17 +356,25 @@ pub struct Waits<'a> {
     scratch: Option<Work>,
 }
 
-/// What a wait is decided by: the place of the first entry after the time, whether the retired pause of everything
-/// stood then, whether a stop stood, what held the rounds of the agents' service and of the acts' host, and what kept
-/// the work from the turn.
+/// What a wait is decided by: the place of the first entry after the time, whether the work's own pause held it then,
+/// whether the retired pause of everything stood, whether a stop stood, what held the rounds of the agents' service and
+/// of the acts' host, and what kept the work from the turn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Then {
     place: Option<Seq>,
+    paused: bool,
     retired: bool,
     stopping: bool,
     agents: Option<Went>,
     host: Option<Went>,
     turn: Option<TurnWait>,
+}
+
+impl Then {
+    /// What stands but for the place, which is the records before the time: the factors that are cheap to read at a time.
+    fn but_for_place(self) -> Then {
+        Then { place: None, ..self }
+    }
 }
 
 /// What held the rounds of each service at a time, where a cause every work shares did.
@@ -471,8 +463,18 @@ impl<'a> Waits<'a> {
         }
     }
 
-    /// What the work waited for at this time: none where something of it ran then, or the time is outside its span.
+    /// What the work waited for at this time, each time decided on its own: none where something of it ran then, or the
+    /// time is outside its span. What [`Waits::wents`] gives is this at each of many times, without deciding each.
     pub fn at(&mut self, at: Time) -> Option<Went> {
+        Some(match self.standing(at)? {
+            Standing::Held(went) => went,
+            Standing::Waiting { key, cannot_run } => self.decide(key, cannot_run),
+        })
+    }
+
+    /// What stands at this time, which is cheap to say and says what is to be decided: none where something of the work
+    /// ran then or the time is outside its span, what the engine held back for the host, or a wait.
+    fn standing(&self, at: Time) -> Option<Standing<'a>> {
         let (Some(from), Some(until)) = (self.from, self.until) else {
             return None;
         };
@@ -483,7 +485,7 @@ impl<'a> Waits<'a> {
         }
         // What the engine held back for the host is what the work waited for, whatever else stood.
         if let Some((_, _, went)) = self.held.iter().find(|(a, b, _)| *a <= at && at < *b) {
-            return Some(*went);
+            return Some(Standing::Held(*went));
         }
         let work = self.kept.work;
         let place = if self.ordered {
@@ -492,9 +494,16 @@ impl<'a> Waits<'a> {
         } else {
             (work.moments.iter()).find(|m| m.at > at).map(|m| m.from)
         };
+        // Whether the work's own pause held it: the latest of its pauses and lettings on before the place is a pause,
+        // as `decide::paused` reads it on the records before the place, read from the few pauses and not from them all.
+        let paused = (work.records.pauses.iter())
+            .filter(|pause| place.is_none_or(|place| pause.at < place))
+            .max_by_key(|pause| pause.at)
+            .is_some_and(|pause| pause.paused);
         let retired = (self.spans.iter()).any(|span| span.from <= at && span.until.is_none_or(|until| at < until));
+        let outside_spans: &'a [OutsideSpan] = self.outside;
         let cause_of = |service: Service| {
-            (self.outside.iter())
+            (outside_spans.iter())
                 .filter(|span| span.service == service)
                 .find_map(|span| span.cause_at(at))
         };
@@ -505,32 +514,172 @@ impl<'a> Waits<'a> {
             at,
             self.kept.head.number,
         );
-        let outside = Outside {
-            agents: agents.map(|(failure, _)| went_of_failure(failure)),
-            host: host.map(|(failure, _)| went_of_failure(failure)),
-        };
-        let key = Then {
-            place,
-            retired,
-            stopping,
-            agents: outside.agents,
-            host: outside.host,
-            turn,
-        };
+        // What the command line said, where it could not run: the owner's to mend.
+        let cannot_run = agents
+            .filter(|(failure, _)| *failure == Failure::CannotRun)
+            .map(|(_, why)| why);
+        Some(Standing::Waiting {
+            key: Then {
+                place,
+                paused,
+                retired,
+                stopping,
+                agents: agents.map(|(failure, _)| went_of_failure(failure)),
+                host: host.map(|(failure, _)| went_of_failure(failure)),
+                turn,
+            },
+            cannot_run,
+        })
+    }
+
+    /// What a wait stood as `key` says was for, decided once for each key.
+    fn decide(&mut self, key: Then, cannot_run: Option<&str>) -> Went {
         let kept = self.kept;
-        Some(*self.decided.entry(key).or_insert_with(|| {
-            // What the command line said, where it could not run: the owner's to mend.
-            let could_not_run = agents
-                .filter(|(failure, _)| *failure == Failure::CannotRun)
-                .map(|(_, why)| why);
-            let then = owner::Shared {
-                cannot_run: could_not_run,
+        *self.decided.entry(key).or_insert_with(|| {
+            let then = owner::Shared { cannot_run };
+            let outside = Outside {
+                agents: key.agents,
+                host: key.host,
             };
             // What kept the work from the turn is the room the work was left, the walk deciding it as the driver did.
-            let room = Room { turn, ..Room::FREE };
-            waited(&kept, place, then, retired, stopping, outside, room, &mut self.scratch)
-        }))
+            let room = Room {
+                turn: key.turn,
+                ..Room::FREE
+            };
+            waited(
+                &kept,
+                key.place,
+                then,
+                key.retired,
+                key.stopping,
+                outside,
+                room,
+                &mut self.scratch,
+            )
+        })
     }
+
+    /// Whether something of the work began to run after `a` and before `b`, so that the two times, both waits, have a
+    /// round between them.
+    fn ran_between(&self, a: Time, b: Time) -> bool {
+        // The stretches of `busy` are in order and do not touch, so only the first that began after `a` can.
+        let began = self.busy.partition_point(|(x, _)| *x <= a);
+        self.busy.get(began).is_some_and(|(x, _)| *x < b)
+    }
+
+    /// The times at which what holds the work may change: as something happened to it, and as what holds every work
+    /// changed, from the first of its time to the last, in order. None where it has no time yet.
+    fn points(&self) -> Vec<Time> {
+        let (Some(from), Some(until)) = (self.from, self.until) else {
+            return Vec::new();
+        };
+        let mut points: Vec<Time> = vec![from, until];
+        points.extend(self.kept.work.moments.iter().map(|m| m.at));
+        points.extend(
+            self.spans
+                .iter()
+                .flat_map(|span| [Some(span.from), span.until])
+                .flatten(),
+        );
+        points.extend(
+            self.stops
+                .iter()
+                .flat_map(|stop| [Some(stop.from), stop.until])
+                .flatten(),
+        );
+        for span in self.outside {
+            points.extend([Some(span.from), span.until].into_iter().flatten());
+            points.extend(span.failures.iter().map(|(at, _, _)| *at));
+        }
+        for (a, b, _) in &self.held {
+            points.extend([*a, *b]);
+        }
+        points.extend(
+            self.turns
+                .iter()
+                .flat_map(|(_, spans)| spans)
+                .flat_map(|span| [Some(span.from), span.until])
+                .flatten(),
+        );
+        points.retain(|at| *at >= from && *at <= until);
+        points.sort();
+        points.dedup();
+        points
+    }
+
+    /// What the work waited for at each of these times, in order, as [`Waits::at`] says it, except that a wait is not
+    /// decided at each time. Whether a time is one something ran in or is outside the span, what the engine held back
+    /// and what held every work at once are worked out at every time. What the records decide, which is the dear part
+    /// (the walk reads all the records before the time), is looked at only at the two ends of a run: times in a row that
+    /// are all waits, are alike but for the records before them, and have no round of the work between any two of them,
+    /// whether or not a time given falls in it. Where the two ends of a run are the same wait, the
+    /// times between are taken as that wait; where they differ the run is cut at its middle and each half looked at in
+    /// the same way. So a wait that began and ended between two times looked at, and left the work waiting as it was,
+    /// is not seen; one that is seen is seen at the time it began. The times are given in order: the times the work's
+    /// waits may change at ([`Waits::points`]) for what a work keeps, or the middle of each cell for a bar.
+    pub fn wents(&mut self, points: &[Time]) -> Vec<Option<Went>> {
+        let standing: Vec<Option<Standing<'a>>> = points.iter().map(|at| self.standing(*at)).collect();
+        let mut wents: Vec<Option<Went>> = vec![None; points.len()];
+        let mut at = 0;
+        while at < standing.len() {
+            match standing[at] {
+                None => at += 1,
+                Some(Standing::Held(went)) => {
+                    wents[at] = Some(went);
+                    at += 1;
+                }
+                Some(Standing::Waiting { key, cannot_run }) => {
+                    // The run: this wait and the waits after it that are alike but for the records before them.
+                    let mut run = vec![(key, cannot_run)];
+                    while let Some(Standing::Waiting { key: next, cannot_run }) =
+                        standing.get(at + run.len()).copied().flatten()
+                    {
+                        // A round that ran between two of the times ends the run, whether or not a time given falls
+                        // inside it: a bar is given only the times that wait.
+                        let (prev, this) = (points[at + run.len() - 1], points[at + run.len()]);
+                        if next.but_for_place() != key.but_for_place() || self.ran_between(prev, this) {
+                            break;
+                        }
+                        run.push((next, cannot_run));
+                    }
+                    let mut look = |place: usize| self.decide(run[place].0, run[place].1);
+                    let (first, last) = (look(0), look(run.len() - 1));
+                    let end = run.len() - 1;
+                    fill(&mut wents[at..at + run.len()], (0, first), (end, last), &mut look);
+                    at += run.len();
+                }
+            }
+        }
+        wents
+    }
+}
+
+/// Puts into `wents` what the waits from `first` to `last`, the two ends of a run looked at, were for: the one the two
+/// ends share where they are the same, else what looking at the middle, and at the middle of each half, gives, down to
+/// two neighbours. `look` says what the wait at a place is for.
+fn fill(wents: &mut [Option<Went>], first: (usize, Went), last: (usize, Went), look: &mut impl FnMut(usize) -> Went) {
+    wents[first.0] = Some(first.1);
+    wents[last.0] = Some(last.1);
+    if last.0 - first.0 <= 1 {
+        return;
+    }
+    if first.1 == last.1 {
+        wents[first.0 + 1..last.0].fill(Some(first.1));
+    } else {
+        let at = (first.0 + last.0) / 2;
+        let middle = (at, look(at));
+        fill(wents, first, middle, look);
+        fill(wents, middle, last, look);
+    }
+}
+
+/// What stands at a time of the work's span that nothing of it ran in.
+#[derive(Clone, Copy)]
+enum Standing<'a> {
+    /// What the engine held back for the host: the wait is that, whatever else stood.
+    Held(Went),
+    /// A wait that the records and what [`Then`] says decide, with what the command line said where it could not run.
+    Waiting { key: Then, cannot_run: Option<&'a str> },
 }
 
 /// What the work waited for on its records as they stood before `place`, or as they stand where there is none, with
@@ -1079,6 +1228,239 @@ mod tests {
             }
             assert!(waited > 0, "the work waited at some time that was looked at");
         });
+    }
+
+    /// What the work waited for at each time its waits may change at, decided at each time on its own and as the bar looks
+    /// at them, with how many different waits each decided.
+    struct Readings {
+        points: Vec<Time>,
+        by_time: Vec<Option<Went>>,
+        looked: Vec<Option<Went>>,
+        decided_by_time: usize,
+        decided_by_looking: usize,
+    }
+
+    fn read_both(
+        flow: &Compiled,
+        work: &Work,
+        spans: &[Span],
+        stops: &[StopSpan],
+        turns: impl Fn() -> Vec<(WorkNumber, Vec<TurnSpan>)>,
+    ) -> Readings {
+        with_kept(flow, work, |kept| {
+            // The waits go on to the time the work is read at, as `stretches_to` has them where it is given one.
+            let waits = || {
+                let mut waits = Waits::new(*kept, spans, stops, &[], turns(), Time(20_000));
+                waits.until = waits.until.map(|until| until.max(Time(20_000)));
+                waits
+            };
+            let (mut exact, mut looking) = (waits(), waits());
+            let points = exact.points();
+            assert_eq!(points, looking.points());
+            let by_time = points.iter().map(|at| exact.at(*at)).collect();
+            let looked = looking.wents(&points);
+            Readings {
+                points,
+                by_time,
+                looked,
+                decided_by_time: exact.decided.len(),
+                decided_by_looking: looking.decided.len(),
+            }
+        })
+    }
+
+    // A long wait of many records is read from two of its ends, and is the wait each record would have been decided as:
+    // the work here waits after its last round up to the time it is read at, with a record every ten milliseconds from
+    // 10000. Fails where the looking is not what deciding each time gives, and where each time is still decided (the
+    // times decided are as many as the records, not a few).
+    #[test]
+    fn a_long_wait_of_many_records_is_what_deciding_each_time_gives_and_is_decided_at_few_of_them() {
+        let flow = flow();
+        let writes: Vec<u64> = (0..120).map(|i| 10_000 + i * 10).collect();
+        let work = held_back_writing(&flow, &writes);
+        let read = read_both(&flow, &work, &[], &[], Vec::new);
+        assert_eq!(read.looked, read.by_time);
+        assert!(read.decided_by_time > 100, "{} decided by time", read.decided_by_time);
+        assert!(
+            read.decided_by_looking < 10,
+            "{} decided by looking",
+            read.decided_by_looking
+        );
+    }
+
+    // A wait between two rounds is seen whatever lies in the rounds either side of it: the times of the rounds are no
+    // waits, and they end a run, so the two rounds, both with records in them, do not hide the wait between them (the
+    // owner's, from 1000 to 3000, with records in it too), nor the one after (held back for the agents from 3000 to 6000).
+    // Fails where the two ends of the whole are looked at across a round.
+    #[test]
+    fn a_wait_between_two_rounds_with_records_in_each_is_seen_as_it_is_decided_at_each_time() {
+        let flow = flow();
+        let writes: Vec<u64> = (1..90)
+            .map(|i| i * 100)
+            .filter(|at| ![1000, 3000, 6000, 7000].contains(at))
+            .collect();
+        let work = held_back_writing(&flow, &writes);
+        let read = read_both(&flow, &work, &[], &[], Vec::new);
+        assert_eq!(read.looked, read.by_time);
+        // Rounds and waits take turns: a time of a round, a wait, a round and a wait again.
+        let mut turns: Vec<bool> = read.by_time.iter().map(Option::is_some).collect();
+        turns.dedup();
+        assert!(turns.len() >= 4, "the times go {turns:?} in turn");
+    }
+
+    // The bar of a work going on is read at the middle of each of its 96 cells, times that are no moment of the work, with
+    // a record every hundred milliseconds in its rounds and its waits: each is what deciding that time on its own gives,
+    // and the waits are decided at fewer of them than there are. Fails where a time between two moments is put in the
+    // wrong place, or where each of the cells is decided.
+    #[test]
+    fn the_waits_at_the_middles_of_a_bars_cells_are_what_deciding_each_of_them_gives_and_are_decided_at_fewer() {
+        let flow = flow();
+        let writes: Vec<u64> = (1..90)
+            .map(|i| i * 100)
+            .filter(|at| ![1000, 3000, 6000, 7000].contains(at))
+            .collect();
+        let work = held_back_writing(&flow, &writes);
+        with_kept(&flow, &work, |kept| {
+            let waits = || Waits::new(*kept, &[], &[], &[], Vec::new(), Time(9000));
+            let (mut exact, mut looking) = (waits(), waits());
+            let (from, until) = (exact.from.expect("a time").0, exact.until.expect("a time").0);
+            let middles: Vec<Time> = (0..96u64)
+                .map(|i| Time(from + (until - from) * (2 * i + 1) / 192))
+                .collect();
+            let by_time: Vec<Option<Went>> = middles.iter().map(|at| exact.at(*at)).collect();
+            assert_eq!(looking.wents(&middles), by_time);
+            let waiting = by_time.iter().flatten().count();
+            assert!(waiting > 40, "{waiting} of the cells wait");
+            assert!(
+                looking.decided.len() * 4 <= exact.decided.len(),
+                "{} decided by looking, {} by time",
+                looking.decided.len(),
+                exact.decided.len()
+            );
+        });
+    }
+
+    // A bar is given only the times that wait, with the times of its rounds left out, and the waits either side of a round
+    // are still two runs: the work here waits for the owner from 1000 to 3000, for the agents' wait from 3000 to 6000,
+    // runs a round to 7000 and waits for the owner again, so that the first and the last time given are the same wait
+    // and the one between them is not. Fails where a round no time given falls in does not end a run, as the wait between
+    // is then taken for the owner's.
+    #[test]
+    fn the_waits_either_side_of_a_round_are_two_runs_where_no_time_given_falls_in_the_round() {
+        let flow = flow();
+        let work = held_back(&flow);
+        with_kept(&flow, &work, |kept| {
+            let waits = || {
+                let mut waits = Waits::new(*kept, &[], &[], &[], Vec::new(), Time(20_000));
+                waits.until = waits.until.map(|until| until.max(Time(20_000)));
+                waits
+            };
+            let (mut exact, mut looking) = (waits(), waits());
+            let waiting: Vec<Time> = (0..200u64)
+                .map(|i| Time(i * 100))
+                .filter(|at| exact.at(*at).is_some())
+                .collect();
+            assert!(exact.at(Time(6500)).is_none(), "a round runs from 6000 to 7000");
+            let by_time: Vec<Option<Went>> = waiting.iter().map(|at| exact.at(*at)).collect();
+            let kinds: std::collections::BTreeSet<Went> = by_time.iter().flatten().copied().collect();
+            assert!(kinds.len() >= 2, "the work waits for {kinds:?}");
+            assert_eq!(
+                by_time.first(),
+                by_time.last(),
+                "the first and the last time given are the same wait"
+            );
+            assert_eq!(looking.wents(&waiting), by_time);
+        });
+    }
+
+    // A pause, a stop and another work's turn inside a long wait cut it, each at its own time, and what each holds is read
+    // as deciding each time reads it: the work here, whose cell takes the turn, would begin its round from 3000 to
+    // 6000, with a record every hundred, the pause of everything from 4000 to 5000, a stop from 3500 to 4500 and
+    // another work holding the turn from 5500 to 5800.
+    #[test]
+    fn a_pause_a_stop_and_a_turn_inside_a_long_wait_cut_it_and_are_what_deciding_each_time_gives() {
+        let flow = flow_with("takes_turn = true\n");
+        let writes: Vec<u64> = (31..60).map(|i| i * 100).collect();
+        let work = held_back_writing(&flow, &writes);
+        let spans = [Span {
+            from: Time(4000),
+            until: Some(Time(5000)),
+        }];
+        let stops = [StopSpan {
+            from: Time(3500),
+            until: Some(Time(4500)),
+        }];
+        let holds = || {
+            project_turns(vec![TurnSpan {
+                from: Time(5500),
+                until: Some(Time(5800)),
+                stand: Stand::Holds,
+            }])
+        };
+        let read = read_both(&flow, &work, &spans, &stops, holds);
+        assert_eq!(read.looked, read.by_time);
+        let at = |time: u64| {
+            let place = read
+                .points
+                .iter()
+                .position(|at| at.0 == time)
+                .expect("a time looked at");
+            read.looked[place]
+        };
+        assert_eq!(at(3500), Some(Went::Stopping));
+        assert_eq!(at(4000), Some(Went::Paused));
+        assert_eq!(at(5500), Some(Went::Turn));
+    }
+
+    // Where the two ends of a run are the same wait the times between are that wait, which is what is given up: a wait
+    // that began and ended between them is not drawn. Where they differ, the run is cut at its middle again and again
+    // down to the time the wait changed at, which is found exactly, with a few looks. Fails where a change is moved or
+    // missed, or where every time is looked at.
+    #[test]
+    fn a_run_whose_ends_differ_is_cut_down_to_its_change_and_one_whose_ends_are_alike_is_not_looked_into() {
+        let truth = |changes: &[(usize, Went)]| {
+            let mut truth = vec![Went::Owner; 1000];
+            for (at, went) in changes {
+                truth[*at..].fill(*went);
+            }
+            truth
+        };
+        let by_looking = |truth: &[Went]| {
+            let mut looks = 0;
+            let mut wents = vec![None; truth.len()];
+            let end = truth.len() - 1;
+            fill(&mut wents, (0, truth[0]), (end, truth[end]), &mut |at| {
+                looks += 1;
+                truth[at]
+            });
+            (wents, looks)
+        };
+        // One wait all through: the two ends are all that is looked at.
+        let alike = truth(&[]);
+        let (wents, looks) = by_looking(&alike);
+        assert_eq!(wents, alike.iter().map(|went| Some(*went)).collect::<Vec<_>>());
+        assert_eq!(looks, 0);
+        // One change, at every place it can be: found at its place, in at most ten looks (the halvings of 1000).
+        for change in [1, 2, 333, 500, 501, 998, 999] {
+            let one = truth(&[(change, Went::Slot)]);
+            let (wents, looks) = by_looking(&one);
+            assert_eq!(
+                wents,
+                one.iter().map(|went| Some(*went)).collect::<Vec<_>>(),
+                "change at {change}"
+            );
+            assert!(looks <= 10, "{looks} looks for a change at {change}");
+        }
+        // Two changes: found where each is.
+        let two = truth(&[(100, Went::Slot), (700, Went::Turn)]);
+        let (wents, looks) = by_looking(&two);
+        assert_eq!(wents, two.iter().map(|went| Some(*went)).collect::<Vec<_>>());
+        assert!(looks <= 20, "{looks} looks for two changes");
+        // A wait that began and ended between the ends, which are the same, is not seen: what the design gives up.
+        let blip = truth(&[(400, Went::Paused), (410, Went::Owner)]);
+        let (wents, _) = by_looking(&blip);
+        assert_eq!(wents, alike.iter().map(|went| Some(*went)).collect::<Vec<_>>());
+        assert_ne!(wents, blip.iter().map(|went| Some(*went)).collect::<Vec<_>>());
     }
 
     // The retired pause of everything holds a work that would begin a round from the time it was set, and no longer from
@@ -1949,15 +2331,22 @@ mod tests {
     /// A work whose round failed, paused it, and was let on at 3000 while the agents' wait held its round back, then
     /// began the round at 6000 and failed again at 7000: from 3000 to 6000 it would begin the round all along.
     fn held_back(flow: &Compiled) -> Work {
+        held_back_writing(flow, &[])
+    }
+
+    /// The same work, the request written again at each of these times, in order: a record in a round, in a wait, or
+    /// after the last round, each a time the work's waits may change at.
+    fn held_back_writing(flow: &Compiled, writes: &[u64]) -> Work {
         let mut work = Work::default();
-        let wrote = Event::Wrote {
+        let wrote = |content: String| Event::Wrote {
             block: "request".into(),
             by: Outsider::Person,
-            content: "Greet.".to_string(),
+            content,
             matters: true,
             value: None,
         };
-        let effects = engine::handle(flow, &mut work, Time(0), wrote).expect("the request is taken");
+        let effects =
+            engine::handle(flow, &mut work, Time(0), wrote("Greet.".to_string())).expect("the request is taken");
         let run = effects
             .iter()
             .find_map(|effect| match effect {
@@ -1973,13 +2362,30 @@ mod tests {
             hindrance: None,
             spent: Spent::NOTHING,
         };
-        engine::handle(flow, &mut work, Time(1000), failed()).expect("the round fails");
         let held = |work: &mut Work, at: u64, event: Event, gate: engine::Gate| {
             engine::handle_held(flow, work, Time(at), event, decide::Room::FREE, gate).expect("it is taken")
         };
+        let mut writes: std::collections::VecDeque<u64> = writes.iter().copied().collect();
+        // The writes before this time, held back while the agents' wait holds the round, which it does from 3000 to 6000.
+        let mut write_before = |work: &mut Work, until: u64| {
+            while let Some(at) = writes.front().copied().filter(|at| *at < until) {
+                writes.pop_front();
+                let gate = match at {
+                    3000..6000 => engine::Gate::Agents,
+                    _ => engine::Gate::Open,
+                };
+                held(work, at, wrote(format!("Greet at {at}.")), gate);
+            }
+        };
+        write_before(&mut work, 1000);
+        engine::handle(flow, &mut work, Time(1000), failed()).expect("the round fails");
+        write_before(&mut work, 3000);
         held(&mut work, 3000, Event::Resumed, engine::Gate::Agents);
+        write_before(&mut work, 6000);
         held(&mut work, 6000, Event::Look, engine::Gate::Open);
+        write_before(&mut work, 7000);
         engine::handle(flow, &mut work, Time(7000), failed()).expect("the round fails again");
+        write_before(&mut work, u64::MAX);
         work
     }
 }
