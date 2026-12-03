@@ -2102,7 +2102,10 @@ impl Inner {
         // worktree, on its branch, is left to the work's end.
         let standing = if fork.ended {
             git::configuration(&of.project, &place).await?;
-            !place.dir.exists() || !git::said(Git::Read, &place.dir, &["symbolic-ref", "--quiet", "HEAD"]).await?.ok
+            !place.dir.exists()
+                || !git::said(Git::Read, &place.dir, &["symbolic-ref", "--quiet", "HEAD"])
+                    .await?
+                    .ok
         } else {
             false
         };

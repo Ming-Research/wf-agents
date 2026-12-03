@@ -6,8 +6,9 @@
 //!
 //! The listing of the process table ([`crate::programs::Purpose::ProcessTable`]) is made on a clock, by a thread of its
 //! own while a program of the pace runs, so how many an operation sees depends on how long its programs ran: it is not
-//! counted here, and the test `a_run_of_a_program_starts_the_programs_counted_and_no_more` of `crate::process` counts
-//! it, with what the overseer's shell starts by itself, which the entry does not see.
+//! counted here. The tests of `crate::process` count it, as that purpose's doc says, and the test
+//! `a_run_of_a_program_starts_the_programs_counted_and_no_more` there counts what the overseer's shell starts by
+//! itself, which the entry does not see.
 
 use std::collections::BTreeMap;
 use std::future::Future;

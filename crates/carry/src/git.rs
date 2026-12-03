@@ -383,7 +383,9 @@ pub async fn start(project: &Project, place: &Place, at: &str, main: &str) -> Re
     configuration(project, place).await?;
     let repo = &project.repo;
     let branch = place.reference();
-    let kept = said(Git::Read, repo, &["rev-parse", "--verify", "--quiet", &branch]).await?.ok;
+    let kept = said(Git::Read, repo, &["rev-parse", "--verify", "--quiet", &branch])
+        .await?
+        .ok;
     // The commit of main the branch started from, where the branch is made here at `at`: the newest commit `at` and
     // main have in common, which is asked before the branch is made.
     let mut made_from = None;
@@ -696,7 +698,10 @@ fn taking_in(project: &Project, main: &str, whose: Whose) -> String {
 pub(crate) async fn take_in(dir: &Path, main: &str, project: &Project, whose: Whose) -> Result<(String, bool), String> {
     let message = taking_in(project, main, whose);
     let commits = &project.commits;
-    if said(Git::Read, dir, &["merge-base", "--is-ancestor", main, "HEAD"]).await?.ok {
+    if said(Git::Read, dir, &["merge-base", "--is-ancestor", main, "HEAD"])
+        .await?
+        .ok
+    {
         // The check's own merge of this main, made by a check that stopped before it was recorded, is still its own.
         let (head, ours) = head_merged_as(dir, main, &message, commits).await?;
         return Ok((head, ours.is_some()));
@@ -981,7 +986,10 @@ pub async fn merge(
             place.reference()
         )));
     }
-    if said(Git::Read, repo, &["merge-base", "--is-ancestor", &head, "HEAD"]).await?.ok {
+    if said(Git::Read, repo, &["merge-base", "--is-ancestor", &head, "HEAD"])
+        .await?
+        .ok
+    {
         // Merged already, before the process stopped, or nothing to merge: the merge commit is the newest commit of
         // the main branch with the branch's head among its later parents.
         let lines = git(Git::Read, repo, &["rev-list", "--first-parent", "--parents", "HEAD"]).await?;
@@ -994,7 +1002,11 @@ pub async fn merge(
             None => Ok(git(Git::Read, repo, &["rev-parse", "HEAD"]).await?),
         };
     }
-    if checked.is_some() && !said(Git::Read, repo, &["merge-base", "--is-ancestor", "HEAD", &head]).await?.ok {
+    if checked.is_some()
+        && !said(Git::Read, repo, &["merge-base", "--is-ancestor", "HEAD", &head])
+            .await?
+            .ok
+    {
         let main = git(Git::Read, repo, &["rev-parse", "HEAD"]).await?;
         return Err(NotMerged::Moved { main, checked: head });
     }

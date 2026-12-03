@@ -72,8 +72,10 @@ pub(crate) enum Purpose<'a> {
     /// and stopped with it. The system's own calls could list the table in the engine's process (`proc_listpids` and
     /// `proc_pidinfo` on macOS, `/proc` on Linux), and would save this start each pace; they are not used yet. How
     /// many starts of this purpose an operation sees depends on how long its programs ran, so the tests of the
-    /// operations do not count it: the test `a_run_of_a_program_starts_the_programs_counted_and_no_more` of
-    /// `crate::process` does.
+    /// operations do not count it. The tests of `crate::process` do: the test
+    /// `one_listing_of_the_process_table_at_each_time_serves_every_program_that_runs` holds the listings to one each
+    /// pace however many programs run, and `a_run_of_a_program_starts_the_programs_counted_and_no_more` counts the
+    /// listing made as a program is stopped.
     ProcessTable(&'a str),
     /// The pace's lister, or `ps`: the processes of one group, or when one process started, where a program's process
     /// group is still there after the program ended, or where a group noted is to be stopped; most programs leave
@@ -85,10 +87,11 @@ pub(crate) enum Purpose<'a> {
     /// process has ended. The system's call `proc_pidinfo` could give it in the engine's process on macOS; it is
     /// not used yet.
     WorkingDirectory(&'a str),
-    /// The keychain's program, `/usr/bin/security` but in tests: an account's token read, kept or taken away in the
-    /// login keychain. The keychain is reached through the system's Security framework, which `security` calls; a
-    /// binding of that framework in the engine would save the start, and is not used: the tokens are read as an
-    /// account is taken into use, not in each operation.
+    /// The keychain's program, `/usr/bin/security` but in tests: an account's token read in the login keychain as
+    /// each round, ping or fork of an account of a token begins and as the outside check runs under it, beside a
+    /// program that runs for seconds or minutes; a token kept as an account is added, and taken away as it is removed.
+    /// The keychain is reached through the system's Security framework, which `security` calls; a binding of that
+    /// framework in the engine would save the start, and is not used yet.
     Keychain(&'a Path),
     /// `date`: a time zone's distance from UTC, to read when an account's usage limit resets where the agents'
     /// program says that time in a zone's local time; only as a round or the outside check ends on the usage limit.
