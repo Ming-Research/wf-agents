@@ -26,12 +26,16 @@ the commit that made these changes (`53f9b14dd`), the two requests asked togethe
 | every_situation_written_for_the_engineers_flow_is_a_round_of_a_work | 83.3 | 68.4 |
 | each_situation_of_a_cell_of_the_engineers_flow_is_written | 74.0 | 55.3 |
 
-That is 82 % and 75 % of the base, in one pair of readings. The other tests asked in the same requests were the random
-histories of the driver, the engine, the context manager, the flow and the store: in that pair they read 27 to 63 %
-lower, but for the driver's many_works (86.7 against 85.9 s), and in the next run of the same code two of them read as
-high as the base (34.8 against 30.9 s, and 31.4 against 30.1 s). The machine's load moves a reading by more than these
-changes did, so only the situations' two are read as anything. The random histories are not in the repository any more
-(#619 replaced them with direct tests), so nothing is left to read them again with. The situations' search could not be
+That is one pair of readings, not a result. The other tests asked in the same requests were the random histories of
+the driver, the engine, the context manager, the flow and the store: in that pair they read 27 to 63 % lower, but for
+the driver's many_works (86.7 against 85.9 s), and in the next run of the same code two of them read as high as the
+base (34.8 against 30.9 s, and 31.4 against 30.1 s). The machine's load moves a reading by more than these changes did.
+The random histories are not in the repository any more (#619 replaced them with direct tests), so nothing is left to
+read them again with. **The four changes were not measured one by one**: how much each of the single copy in
+`stuck_blocks`, the one Walk of the view, the one reading of the runs and calls in `Tally` and the context manager's reuse
+of the view's versions saves has no reading of three, and no median. They are kept because each reads the records fewer
+times and gives the answer the old reading gave (tests against the old reading in `crates/decide/tests`), not because a
+measurement chose them. The situations' search could not be
 timed by its own measure: `[ci.measure.situations-search]` is declared in wf-agents.toml, yet `run_tests` answered
 `Nothing was run: the project declares no measurement, so none can be named` to each request that named it (one before
 those below, the one on `7370ba16d`, and the one on `9384c8e80`, which ran none of the lint and the six tests named beside
