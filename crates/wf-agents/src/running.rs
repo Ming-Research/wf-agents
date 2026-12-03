@@ -63,6 +63,18 @@ enum Read {
     Settings(Box<carry::Settings>, Box<flow::agents::Agents>, String),
 }
 
+impl Read {
+    /// What the launch of an engine that runs on this is kept with: the program, and the text of the settings' file as it
+    /// was read where it was read; a script reads none.
+    fn launch(&self) -> driver::Launch {
+        let launch = driver::Launch::new(crate::VERSION);
+        match self {
+            Read::Script(_) => launch,
+            Read::Settings(_, _, text) => launch.with_settings(text),
+        }
+    }
+}
+
 /// The address the works page is printed at.
 pub fn works_page(address: SocketAddr) -> String {
     format!("http://{address}/#/works")
@@ -203,13 +215,12 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
         // The copies of the database are kept where the real carriers are, as the settings say; a script keeps none.
         let mut copies: Option<Keeping> = None;
         // What the launch is kept with: the program, and the text of the settings where they were read.
-        let mut launch = driver::Launch::new(crate::VERSION);
+        let launch = with.launch();
         // The settings as the page shows them, beside those the engine runs with; a script has none.
         let mut install: Option<web::settings::Install> = None;
         let (carriers, watches): (Carriers, Vec<carry::ProjectWatch>) = match with {
             Read::Script(script) => (Scripted::new(script).carriers(), Vec::new()),
-            Read::Settings(settings, beside, text) => {
-                launch.settings = Some(text);
+            Read::Settings(settings, beside, _) => {
                 if let Some(file) = settings_file {
                     match installed(file, &settings) {
                         Ok(made) => install = Some(made),
@@ -1332,11 +1343,24 @@ mod tests {
         let (file, data) = installation(dir.path(), |text| format!("# changed by hand\n{text}"));
         let written = std::fs::read_to_string(&file).unwrap();
         let read = read(&[flows().join("engineer")], &With::Settings(file), &data);
-        let Some(Read::Settings(_, _, text)) = read.with else {
+        let Some(with) = read.with else {
             panic!("the settings were not read: {:?}", read.faults)
         };
-        assert_eq!(text, written);
-        assert!(text.starts_with("# changed by hand\n"), "{text}");
+        let launch = with.launch();
+        assert_eq!(launch.settings.as_deref(), Some(written.as_str()));
+        assert!(
+            (launch.settings.as_deref()).is_some_and(|text| text.starts_with("# changed by hand\n")),
+            "{launch:?}"
+        );
+        assert_eq!(launch.program, crate::VERSION);
+    }
+
+    // An engine that runs on a script reads no settings, so its launch is kept with none, which is told from a launch
+    // that read an empty file. Fails where a launch with no settings keeps an empty text.
+    #[test]
+    fn a_launch_of_an_engine_on_a_script_is_kept_with_no_settings() {
+        let script = Script::read("[took]\nms = 0\n").expect("the script reads");
+        assert_eq!(Read::Script(script).launch(), driver::Launch::new(crate::VERSION));
     }
 
     /// Every file and directory under `dir`, by its path from `dir`, with its size and the time it was changed: what a
