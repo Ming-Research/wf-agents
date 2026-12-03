@@ -130,9 +130,11 @@ What the move needed:
   functions of `programs`. The modules `cost` and `programs`, private in carry, are public modules of `round`.
 - No test stayed behind: all 195 tests of the eleven modules moved with them. The tests of `cli` and `permissions` read
   the words beside the repository's flows through a helper of `acts`; `round` has the same helper of its own.
-- Three tests of carry used test helpers of moved modules. Two read the words of the flow crate's test project through
-  `returns::tests::words`; carry has that reader of its own now. One used the stand-in program
-  `settings::tests::Uncached`; it uses Codex's program instead, which reports no cost either.
+- Four tests of carry used what only the tests of moved modules hold. Two read the words beside the flows through
+  `returns::tests::words`; they read them through the helper of `acts` now. One used the stand-in program
+  `settings::tests::Uncached`; it uses Codex's program instead, which reports no cost either. One made its stream by a
+  `Default` that the tests of `cli` give `cli::Stream`; it makes it of Claude's program itself.
+- A test of the crate `flow` reads `settings.rs` by its path, and reads it in `round` now.
 - The fixtures and the sample settings stay where they are, and the tests of `round` read them in carry's directory.
 
 `ci/fast_rust_tests.py --list` gives the same 4,283 names at acca0be1 and on the trial; 195 of them are under `round`
@@ -149,3 +151,40 @@ cost 3.33 of compiling, 0.046 for each 1,000:
 | `whole-total` | 0.1 to 0.3 more of 10.64: one more test program is started and linked, and the lines compiled are the same |
 | (iii) `request-total` | within 0.1 of the base: `round`'s library is compiled besides, and carry's test program is 10,000 lines shorter |
 | (iv) `request-total` | under 1, where the base compiles all of carry's test program |
+
+### Measured on the trial
+
+The trial is the commit 30fd556a, measured against main at 38fbdae3. One run measured each scenario; each took 761 to
+768 seconds of its job.
+
+| | Base | Candidate | The change (`candidate-base`) | The noise (`twin-base`) |
+|---|---|---|---|---|
+| (i) `request-total` | 3.975 | 3.593 | 0.382 less, 9.6 in a hundred | 0.004 |
+| (i) `whole-total` | 10.772 | 10.940 | 0.168 more, 1.6 in a hundred | 0.023 |
+| (iii) `request-total` | 3.791 | 3.351 | 0.440 less, 11.6 in a hundred | 0.020 |
+| (iii) `whole-total` | 10.736 | 10.921 | 0.185 more, 1.7 in a hundred | 0.015 |
+| (iv) `request-total` | 2.670 | 0.762 | 1.908 less, 71 in a hundred | 0.008 |
+| (iv) `whole-total` | 10.765 | 10.957 | 0.192 more, 1.8 in a hundred | 0.019 |
+
+All three conditions hold on the trial:
+
+1. In (i), `request-total` falls by 9.6 in a hundred, where 5 are asked, and by 0.382, where the noise is 0.004. The
+   fall is in `request-compiling` (3.344 to 2.968).
+2. `whole-total` rises by 1.6, 1.7 and 1.8 in a hundred, where at most 2 are allowed. The rise is the link of one more
+   test program (`whole-links` 0.140 to 0.159 more); the test code compiled costs 0.023 to 0.045 more.
+3. In (iii), `request-total` does not rise: it falls by 0.440. A change of a lower module's code compiles `round`'s
+   library and carry's test program, whose own sources did not change.
+
+A request that changes a lower test file and names lower tests, (iv), compiles `round`'s test program alone: 0.352 of
+compiling where the base's is 2.124.
+
+Against what was expected: (i) fell a little less than the 0.40 to 0.47 worked out; `whole-total` rose within the 0.1
+to 0.3 worked out, and stands 0.02 to 0.05 under the limit of condition 2; (iii) fell where about the same was
+expected; (iv) is under 1.
+
+What the split costs the libraries, which `whole-total` does not hold, is worked out and not measured. After a change
+of `decide` the whole rebuild compiles `round`'s library besides, 3,938 lines, and carry's library is shorter by the
+same lines. `round`'s whole test program, 10,064 lines, compiles in 0.352, so its library costs less than that, and at
+the 0.03 for each 1,000 lines that `docs/fast-checks.md` gives a library, about 0.12, which carry's library saves
+again. The whole rebuild after a change of `decide`, 16.9 when it was last measured, then rises by 0.2 to 0.3, under
+2 in a hundred of it.

@@ -116,15 +116,9 @@ pub(crate) fn cell(flow: &Compiled) -> &CellSpec {
         .expect("the cell")
 }
 
-/// What is written beside the repository's flows. No test changes those files, so a process reads them once, at its
-/// first use, and every later use takes a copy.
+/// What is written beside the repository's flows.
 pub(crate) fn words() -> flow::agents::Agents {
-    static ONCE: std::sync::OnceLock<flow::agents::Agents> = std::sync::OnceLock::new();
-    let read = || {
-        let beside = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
-        flow::agents::read(&beside).expect("the words beside the repository's flows are read")
-    };
-    ONCE.get_or_init(read).clone()
+    crate::beside()
 }
 
 /// What came back, read against the cell `write`.
