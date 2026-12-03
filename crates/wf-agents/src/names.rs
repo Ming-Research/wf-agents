@@ -1247,7 +1247,8 @@ fn a_marker_before_a_struct_covers_its_attributes_and_ends_with_it() {
 #[test]
 fn a_marker_covers_the_item_after_the_doc_comment_whether_it_stands_above_or_below_it() {
     let text = "// external-format(found): a made-up file\n/// Reads it.\nfn a() { f(\"found\"); }\n\
-                /// Reads it.\n// external-format(found): a made-up file\nfn b() { f(\"found\"); }\n";
+                /// Reads it.\n// external-format(found): a made-up file\nfn b() { f(\"found\"); }\n\
+                // external-format(found): a made-up file\n/// Reads it.\nfn c<T, U>(x: T, y: U) { f(\"found\"); }\n";
     assert_eq!(faults_of(text, true), Vec::<String>::new());
 }
 
