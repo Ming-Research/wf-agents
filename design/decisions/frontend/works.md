@@ -8,3 +8,7 @@ A work's history is drawn as the flow's matrix: the cells across, under the matr
 - rejected: an agent proposed a box for each run in the matrix's columns with a short text after each row; the owner rejected it, because a cell full of words says less than the matrix's one mark.
 - replaced: A history that did not show the lines, by which cells share a session, was on main; the owner changed it, because the lines should show plainly, drawn with the flow's own parts so that the two never drift apart.
 - replaced: A light background on the cell that ran, instead of its outline, was on main; the owner changed it, because on a dark page the background could hardly be seen.
+
+### decision the-page-lists-a-tries-returned-keys-as-the-program-printed-them
+The page lists the keys of a try's return as the program printed them, with their values, and knows none of them by name.
+- rejected: an agent proposed the page naming the items of a return itself, one set for both programs; the owner rejected it, because it shows what the program did not print, and the page would again have to know each program.

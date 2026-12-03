@@ -116,10 +116,12 @@ async fn a_round_is_given_each_try_with_what_came_back() {
     let back = Returned {
         text: Some("I asked the owner.".to_string()),
         structured: Some("{\n  \"asks\": []\n}".to_string()),
-        turns: Some(3),
-        duration_ms: Some(1500),
-        models: vec!["a-model".to_string()],
-        cache_creation_input_tokens: Some(9090),
+        printed: vec![
+            ("num_turns".to_string(), 3.into()),
+            ("duration_ms".to_string(), 1500.into()),
+            ("modelUsage".to_string(), "a-model".into()),
+            ("cache_creation_input_tokens".to_string(), 9090.into()),
+        ],
     };
     let told = Told {
         tries: vec![
@@ -162,10 +164,12 @@ async fn a_round_is_given_each_try_with_what_came_back() {
                         "kind": "returned",
                         "text": "I asked the owner.",
                         "structured": "{\n  \"asks\": []\n}",
-                        "turns": 3,
-                        "durationMs": 1500,
-                        "models": ["a-model"],
-                        "cacheCreationInputTokens": 9090,
+                        "printed": [
+                            ["num_turns", 3],
+                            ["duration_ms", 1500],
+                            ["modelUsage", "a-model"],
+                            ["cache_creation_input_tokens", 9090],
+                        ],
                     },
                     "ran": null,
                 },

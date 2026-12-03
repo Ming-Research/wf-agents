@@ -462,18 +462,22 @@ CREATE TABLE stops (
 
 -- An account the agents' program may run under was added, removed, or taken by the owner as the one the agents run
 -- under (`what`: `Added`, `Removed` or `Taken`), by the name the owner gave it, at `time`, `n` counting from one. Its
--- token is kept outside the store, under the name. The account in use is the latest taken that was not removed since;
--- with none, the agents run on the sign-in of their directory. It is the installation's, not a work's, and it is the
--- engine's own state and no setting, so that a change takes effect at once. `taker` says who took the account, the
--- owner or the engine, which takes one only at a usage limit where the owner has switched that on; `left_resets` is,
--- for an account the engine took, when the usage limit of the account it left resets, where that was said.
+-- credential is kept outside the store, under the name: a token in the login keychain, or a login directory in the
+-- data directory, which `kind` says of a row that adds the account (`Token` or `Login`) and of no other. The account in
+-- use is the latest taken that was not removed since; with none, the agents run under no account and no round begins.
+-- It is the installation's, not a work's, and it is the engine's own state and no setting, so that a change takes
+-- effect at once. `taker` says who took the account, the owner or the engine, which takes one only at a usage limit
+-- where the owner has switched that on; `left_resets` is, for an account the engine took, when the usage limit of the
+-- account it left resets, where that was said.
 CREATE TABLE accounts (
     n INTEGER PRIMARY KEY,
     name TEXT NOT NULL,
     what TEXT NOT NULL CHECK (what IN ('Added', 'Removed', 'Taken')),
     time INTEGER NOT NULL,
     taker TEXT NOT NULL DEFAULT 'Owner' CHECK (taker IN ('Owner', 'Engine')),
-    left_resets INTEGER
+    left_resets INTEGER,
+    kind TEXT CHECK (kind IN ('Token', 'Login')),
+    CHECK ((what = 'Added') = (kind IS NOT NULL))
 );
 
 -- The slots, which bound how many rounds of agents go on at once, were set to this number at `time`, as the engine
