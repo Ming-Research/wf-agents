@@ -23,7 +23,7 @@ fn offered(name: &str, shown: &Shared, installed: Option<String>) -> Offered {
 
 /// The small flow with its runs limit written as this number.
 fn with_runs(runs: u32) -> flow::Source {
-    edit(tiny(), None, "runs = 3", &format!("runs = {runs}"))
+    edit(tiny(), "flow.toml", "runs = 3", &format!("runs = {runs}"))
 }
 
 #[tokio::test]
@@ -143,6 +143,18 @@ async fn a_flow_is_found_by_its_name_and_a_name_that_is_not_a_flow_is_no_flow() 
             "{path}: {}",
             String::from_utf8_lossy(&body)
         );
+    }
+}
+
+// The page tells a server that gives the flow alone (`wf-agents flow page`) from the one that has the items and the
+// works by a head request for the projects the installation names, which only the second has: the first answers that it
+// has no such path.
+#[tokio::test]
+async fn a_server_of_the_flows_alone_has_no_projects_to_be_asked_for() {
+    let router = web::router(Flows(vec![offered("zeta", &Shared::new(Ok(tiny())), None)]));
+    for method in [Method::HEAD, Method::GET] {
+        let (status, _, _) = ask(&router, method.clone(), "/api/v1/projects").await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{method}");
     }
 }
 

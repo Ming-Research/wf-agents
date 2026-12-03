@@ -1,0 +1,3 @@
+# The head of the project's main branch, as the watch of main says it.
+from = "main"
+writes = { text = "Main is at {head}." }

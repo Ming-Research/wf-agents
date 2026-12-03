@@ -273,7 +273,7 @@ async fn a_round_waiting_for_a_runner_and_a_turn_held_while_another_waits_are_gi
 {
     let taking = edit(
         trial_flow(),
-        Some("merge"),
+        "cells/merge.toml",
         "outputs = [\"merged\"]",
         "outputs = [\"merged\"]\ntakes_turn = true",
     );

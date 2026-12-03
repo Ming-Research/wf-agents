@@ -1,0 +1,4 @@
+says = "The review is content"
+kind = "all"
+reads = ["verdict"]
+is = "yes"

@@ -27,28 +27,25 @@ fn flow() -> Compiled {
         runs = 3
         returns = 2
         calls = 3
-        [lines.engineer]
-        [lines.review]
-        [tests.going]
-        says = "Nobody stopped the build"
-        kind = "none"
-        reads = ["stop"]
-        is = "yes"
-        [blocks.request]
-        people = true
-        [blocks.stop]
-        values = ["yes", "no"]
-        people = true
-        shown = true
-        [blocks.tree]
-        outside = "tree"
-        shown = true
-        [blocks.context]
-        [blocks.code]
-        [blocks.verdict]
-        [blocks.merged]
-        shown = true
     "#;
+    let parts = [
+        ("lines/engineer.toml", ""),
+        ("lines/review.toml", ""),
+        (
+            "tests/going.toml",
+            "says = \"Nobody stopped the build\"\nkind = \"none\"\nreads = [\"stop\"]\nis = \"yes\"\n",
+        ),
+        ("blocks/request.toml", "from = \"owner\"\n"),
+        (
+            "blocks/stop.toml",
+            "values = [\"yes\", \"no\"]\nfrom = \"owner\"\nshown = true\n",
+        ),
+        ("blocks/tree.toml", "from = \"tree\"\nshown = true\n"),
+        ("blocks/context.toml", ""),
+        ("blocks/code.toml", ""),
+        ("blocks/verdict.toml", ""),
+        ("blocks/merged.toml", "shown = true\n"),
+    ];
     let cell = |line: &str, watches: &str, outputs: &str| {
         // Each datum it watches given as it last worked from it and as it is now.
         let kinds: Vec<String> = (watches.split('"').skip(1).step_by(2))
@@ -75,8 +72,7 @@ fn flow() -> Compiled {
         .into_iter()
         .map(|(id, text)| (id.to_string(), text))
         .collect(),
-        files: beside(),
-        ..Default::default()
+        files: beside_with(&parts),
     };
     let has = Has {
         sources: ["tree".to_string()].into(),
@@ -99,18 +95,18 @@ fn two_lines() -> Compiled {
         runs = 3
         returns = 2
         calls = 3
-        [lines.engineer]
-        [lines.review]
-        [blocks.request]
-        people = true
-        [blocks.context]
-        [blocks.code]
-        [blocks.notes]
-        [blocks.verdict]
-        [blocks.merged]
-        shown = true
     "#
     .to_string();
+    let parts = [
+        ("lines/engineer.toml", ""),
+        ("lines/review.toml", ""),
+        ("blocks/request.toml", "from = \"owner\"\n"),
+        ("blocks/context.toml", ""),
+        ("blocks/code.toml", ""),
+        ("blocks/notes.toml", ""),
+        ("blocks/verdict.toml", ""),
+        ("blocks/merged.toml", "shown = true\n"),
+    ];
     let cell = |line: &str, watches: &str, outputs: &str| {
         // Each datum it watches given as it last worked from it and as it is now.
         let kinds: Vec<String> = (watches.split('"').skip(1).step_by(2))
@@ -135,8 +131,7 @@ fn two_lines() -> Compiled {
         .into_iter()
         .map(|(id, text)| (id.to_string(), text))
         .collect(),
-        files: beside(),
-        ..Default::default()
+        files: beside_with(&parts),
     };
     let has = Has {
         acts: ["merge".to_string()].into(),
@@ -156,20 +151,19 @@ fn remarks() -> Compiled {
         runs = 3
         returns = 2
         calls = 3
-        [lines.engineer]
-        [lines.review]
-        [blocks.request]
-        people = true
-        [blocks.remarks]
-        people = true
-        [blocks.context]
-        [blocks.notes]
-        [blocks.code]
-        [blocks.verdict]
-        [blocks.merged]
-        shown = true
     "#
     .to_string();
+    let parts = [
+        ("lines/engineer.toml", ""),
+        ("lines/review.toml", ""),
+        ("blocks/request.toml", "from = \"owner\"\n"),
+        ("blocks/remarks.toml", "from = \"owner\"\n"),
+        ("blocks/context.toml", ""),
+        ("blocks/notes.toml", ""),
+        ("blocks/code.toml", ""),
+        ("blocks/verdict.toml", ""),
+        ("blocks/merged.toml", "shown = true\n"),
+    ];
     let cell = |line: &str, watches: &str, outputs: &str| {
         // Each datum it watches given as it last worked from it and as it is now.
         let kinds: Vec<String> = (watches.split('"').skip(1).step_by(2))
@@ -197,8 +191,7 @@ fn remarks() -> Compiled {
         .into_iter()
         .map(|(id, text)| (id.to_string(), text))
         .collect(),
-        files: beside(),
-        ..Default::default()
+        files: beside_with(&parts),
     };
     let has = Has {
         acts: ["merge".to_string()].into(),

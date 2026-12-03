@@ -12,7 +12,7 @@ const JUDGE_OUTPUTS: &str = r#"outputs = ["needs_design", "opinions"]"#;
 fn judge_must_write(list: &str) -> flow::Source {
     edit(
         valid(),
-        "judge.toml",
+        "cells/judge.toml",
         JUDGE_OUTPUTS,
         &format!("{JUDGE_OUTPUTS}\nmust_write = {list}"),
     )
@@ -45,8 +45,8 @@ fn a_block_a_cell_must_write_is_among_its_outputs_whether_or_not_it_is_declared(
     assert_eq!(
         faults(&source),
         [
-            at("judge.toml", "must_write[1]", not_an_output("plan")),
-            at("judge.toml", "must_write[2]", not_an_output("nowhere")),
+            at("cells/judge.toml", "must_write[1]", not_an_output("plan")),
+            at("cells/judge.toml", "must_write[2]", not_an_output("nowhere")),
         ]
     );
 }
@@ -57,19 +57,19 @@ fn a_block_named_twice_among_those_a_cell_must_write_is_a_fault_at_its_second_pl
     let twice = Twice {
         name: "opinions".to_string(),
     };
-    assert_eq!(faults(&source), [at("judge.toml", "must_write[1]", twice)]);
+    assert_eq!(faults(&source), [at("cells/judge.toml", "must_write[1]", twice)]);
 }
 
 #[test]
 fn an_undeclared_output_a_cell_must_write_is_a_fault_of_its_outputs_alone() {
     let source = edit(
         valid(),
-        "judge.toml",
+        "cells/judge.toml",
         JUDGE_OUTPUTS,
         "outputs = [\"needs_design\", \"opinions\", \"ghost\"]\nmust_write = [\"ghost\"]",
     );
     let what = NoSuchBlock {
         block: "ghost".to_string(),
     };
-    assert_eq!(faults(&source), [at("judge.toml", "outputs[2]", what)]);
+    assert_eq!(faults(&source), [at("cells/judge.toml", "outputs[2]", what)]);
 }
