@@ -2700,10 +2700,10 @@ impl Driver {
             return BTreeMap::new();
         };
         let project = held.item.project.as_deref();
-        let readings = (self.works.values())
+        let works = (self.works.values())
             .filter(|other| other.item.project.as_deref() == project)
-            .flat_map(|other| other.work.timed.iter().map(|t| &t.reading));
-        timed::fast_medians(readings)
+            .map(|other| &other.work);
+        timed::fast_medians(works)
     }
 
     /// The wait every work shares for the agents' service, if one stands: worked out from the records of every work

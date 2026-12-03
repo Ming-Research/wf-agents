@@ -22,7 +22,7 @@ pub fn has() -> Has {
     Has {
         sources: names(&["main"]),
         acts: names(&["check", "merge"]),
-        tools: names(&["query", "run_tests"]),
+        tools: names(&["query", "run_tests", "version"]),
         system: names(&["guide", "tree_rules"]),
         ..Default::default()
     }

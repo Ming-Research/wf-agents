@@ -1266,7 +1266,7 @@ const ACTS: [&str; 6] = ["start", "check", "mergeable", "merge", "deliver", "con
 /// records, and `run_tests`, which runs named tests and checks, or all of them, where the host checks the work. A cell
 /// may name them; the system prompt of its line tells of those its flow names, with their words beside the flows
 /// (`agents/tools/`), and the form of the return holds them.
-const TOOLS: [&str; 2] = ["query", "run_tests"];
+const TOOLS: [&str; 3] = ["query", "run_tests", "version"];
 
 /// The agents' programs the engine may run its rounds with, by their names: Claude's command line, which is also the
 /// program of every record kept before the records named a program, and Codex's command line.

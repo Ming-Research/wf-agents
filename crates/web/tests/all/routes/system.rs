@@ -695,6 +695,20 @@ fn answered(driver: &mut driver::Driver, at: u64, bytes: usize) -> (store::WorkN
 /// A work of the trial flow added and let on at `at`, whose plan asks for a tool at once: the work, and the call, which
 /// has no result yet.
 fn asking(driver: &mut driver::Driver, at: u64) -> (store::WorkNumber, decide::CallId) {
+    let ask = engine::Ask::Tool {
+        name: "search".to_string(),
+        input: "what search is run on".to_string(),
+    };
+    asking_for(driver, at, "Please.", ask)
+}
+
+/// A work as [`asking`] adds it, whose request is this text and whose plan asks for this.
+fn asking_for(
+    driver: &mut driver::Driver,
+    at: u64,
+    request: &str,
+    ask: engine::Ask,
+) -> (store::WorkNumber, decide::CallId) {
     let new = driver::NewItem {
         title: "Ask".to_string(),
         level: "2".to_string(),
@@ -705,7 +719,7 @@ fn asking(driver: &mut driver::Driver, at: u64) -> (store::WorkNumber, decide::C
         flow: "trial".to_string(),
         writes: vec![driver::FirstWrite {
             block: decide::BlockId("request".to_string()),
-            content: "Please.".to_string(),
+            content: request.to_string(),
             value: None,
         }],
         why: None,
@@ -723,10 +737,6 @@ fn asking(driver: &mut driver::Driver, at: u64) -> (store::WorkNumber, decide::C
         on: opus(),
     };
     happened(driver, at, work, ran);
-    let ask = engine::Ask::Tool {
-        name: "search".to_string(),
-        input: "what search is run on".to_string(),
-    };
     let returned = engine::Event::Returned {
         run,
         came: engine::Came::asks(vec![ask]),
@@ -817,6 +827,91 @@ fn a_call_past_its_line_by_the_size_of_its_result_alone_is_given_with_its_size_a
         .find(|row| row["call"] == call.0)
         .expect("the call's row");
     assert_eq!(row["size"], past[0]["size"]);
+}
+
+/// A work as [`answered`] adds it, whose request is this many bytes and whose plan asks the tool `version` for it and
+/// is given it: the work, the call, and the request.
+fn given_its_request(
+    driver: &mut driver::Driver,
+    at: u64,
+    bytes: usize,
+) -> (store::WorkNumber, decide::CallId, String) {
+    let request = "x".repeat(bytes);
+    let ask = engine::Ask::Tool {
+        name: work::VERSION.to_string(),
+        input: r#"{"block": "request", "version": 1}"#.to_string(),
+    };
+    let (work, call) = asking_for(driver, at, &request, ask);
+    let kept = driver.work(work).unwrap();
+    let written = (kept.work.contents.keys())
+        .find(|(block, _)| block.as_str() == "request")
+        .map(|(_, written)| *written)
+        .expect("the request is kept");
+    let result = work::Gave::Version {
+        block: decide::BlockId("request".to_string()),
+        at: written,
+    }
+    .kept();
+    happened(driver, at + 2_000, work, engine::Event::Done { call, result });
+    (work, call, request)
+}
+
+// The result of a call of `version` is shown on the call's page, counted in its row's characters and judged by its
+// size as the content of the version it gave, not what the records keep in the content's place: here of calls as the
+// test above makes them, each giving its work's request. Fails where any of them reads the result as kept, whose
+// sizes are all alike.
+#[test]
+fn a_result_of_version_is_shown_counted_and_judged_as_the_content_of_the_version_it_gave() {
+    const S: u64 = 1000;
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path().join("store.sqlite")).unwrap();
+    let flow = flow::compile(
+        &flow::read(&crate::routes::trial_dir().join("flow")).unwrap(),
+        &crate::routes::trial_has(&flow::Source::default()),
+    )
+    .unwrap();
+    let policy = driver::Policy {
+        samples: 2,
+        program: "claude".to_string(),
+        model_of: Box::new(|_, model| model.to_string()),
+        model: Box::new(|_, _| Some(opus().model)),
+        changed: None,
+        warm: None,
+    };
+    let (mut driver, _) = driver::Driver::open(
+        Box::new(store),
+        vec![flow, crate::routes::deliver_flow()],
+        10,
+        Some(policy),
+        None,
+        work::Time(START),
+    )
+    .unwrap();
+    given_its_request(&mut driver, START, 5_000);
+    given_its_request(&mut driver, START + 60 * S, 10_000);
+    let (third, call, request) = given_its_request(&mut driver, START + 120 * S, 60_000);
+    given_its_request(&mut driver, START + 180 * S, 5_000);
+    let now = work::Time(START + 600 * S);
+    let system = serde_json::to_value(web::system::System::of(&driver, now, &[]).unwrap()).unwrap();
+    let past = system["past"].as_array().unwrap();
+    assert_eq!(past.len(), 1, "{system}");
+    assert_eq!(
+        (&past[0]["work"], &past[0]["call"], &past[0]["tool"]),
+        (&json!(third.0), &json!(call.0), &json!("version"))
+    );
+    assert_eq!(past[0]["size"]["value"], json!(60_000), "{system}");
+    let page = web::works::WorkPage::of(&driver, &crate::routes::levels(), third, now)
+        .unwrap()
+        .unwrap();
+    let page = serde_json::to_value(page).unwrap();
+    let row = (page["steps"].as_array().unwrap().iter())
+        .filter(|step| step["kind"] == "run")
+        .flat_map(|step| step["calls"].as_array().unwrap().iter())
+        .find(|row| row["call"] == call.0)
+        .expect("the call's row");
+    assert_eq!((&row["chars"], &row["size"]), (&json!(60_000), &past[0]["size"]));
+    let shown = web::works::CallPage::of(&driver, third, call.0).unwrap().unwrap();
+    assert_eq!(shown.result, Some(request));
 }
 
 // While a stop of the engine stands, the engine's state gives it, a work that would begin a round says it waits for

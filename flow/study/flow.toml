@@ -17,7 +17,7 @@ card = ["background", "conclusion"]
 
 # The engine's tools every agent cell of the flow may ask for, each defined once in `../agents/tools/`. The form of a
 # return holds them, the same for every line of the flow (`../agents/return/return.toml`).
-tools = ["query", "run_tests"]
+tools = ["query", "run_tests", "version"]
 
 # The table of earlier ids (principle cell-numbering). Only added to.
 earlier_ids = []
