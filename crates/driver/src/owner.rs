@@ -707,6 +707,24 @@ mod tests {
     }
 
     #[test]
+    fn a_new_version_of_a_block_the_owner_changes_by_answering_is_the_owners_answers_to_the_questions_that_stand() {
+        let mut work = asking(&[("a", false), ("b", false), ("c", false)], &["c"]);
+        written(&mut work, "asked", Outsider::Outside, "waiting", 10);
+        let new = || Waited::New {
+            block: "asked".into(),
+            by: vec![Maker::Owner],
+        };
+        // The owner writes `asked` only by answering: each question that stands without his answer is a wait, said by
+        // what it asks, as for a precondition on the same block.
+        let waits = of(&work, &at("merge", vec![new()]));
+        assert_eq!(keys(&waits), ["answer-a", "answer-b"]);
+        assert_eq!(waits[1].why, "Which way for b?");
+        // Where every question has its answer there is nothing for him to answer.
+        let answered = asking(&[("a", false)], &["a"]);
+        assert_eq!(of(&answered, &at("merge", vec![new()])), Vec::<Waiting>::new());
+    }
+
+    #[test]
     fn a_cell_and_a_run_at_their_limits_are_the_owners_with_what_lets_them_go_on() {
         let mut work = Work::default();
         work.calls
