@@ -612,6 +612,8 @@ fn history(d: &mut Driver) {
         workflow: "ci.yml".to_string(),
         again: 0,
         settled_millis: None,
+        base: None,
+        steps: Vec::new(),
         jobs: vec![
             work::timed::Job {
                 name: "test 1 of 3".to_string(),

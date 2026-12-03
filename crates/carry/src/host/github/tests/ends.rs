@@ -155,6 +155,8 @@ async fn the_check_says_how_long_the_jobs_and_tests_of_its_run_took_as_the_full_
             again: 0,
             // Every job was listed as ended at the first read after the run was listed as completed.
             settled_millis: Some(0),
+            base: None,
+            steps: Vec::new(),
             jobs: vec![job("lint"), job("test")],
             tests: vec![work::timed::Test {
                 unit: "carry".to_string(),

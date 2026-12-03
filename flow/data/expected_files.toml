@@ -1,0 +1,13 @@
+# The engine writes a version as a round of a line that may change the work ends, and only where its text differs from
+# the latest: each file the work's branch changes under the project's expected values (`[tests] expected` of its
+# declaration), with the reason the work gave for the change. It holds no change: whoever reads it reads a file's change
+# with git, from main to `head`. A cell reads it and none is run by it; nothing the engine judges is read back from its
+# text, which is written for the reader alone.
+what = "Each file of the project's expected values (the data its tests expect) that the work changes, with how many words the change adds and removes and why the work says the new value is what the code should give. The change itself is in the diff from main to `head`."
+from = "expected_files"
+
+# What the engine writes, each text filled in a run. A file fills `{path}`, `{added}` and `{removed}` (how many words its
+# change adds and removes) and `{why}` (the work's reason, in its agent's words); the files are joined by a blank line.
+[writes]
+file = "`{path}` (+{added} −{removed} words): {why}"
+none = "The work changes no file of the project's expected values."

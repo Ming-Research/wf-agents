@@ -93,12 +93,12 @@ pub trait Told {
     /// the flows (`agents/your_line.toml`): that it changes no file there, or that it commits there and, of a line that
     /// changes only the project's tests, the paths of those, `tests`; and the paths the project protects, to a line
     /// that only reads as well, which judges a change of them, and to one that commits, what the project has a work say
-    /// of a change there.
-    fn told(&self, words: &YourLine, protected: &Protected, tests: Option<&[String]>) -> String;
+    /// of a change there; and, to one that commits, the paths of the project's expected values, `expected`.
+    fn told(&self, words: &YourLine, protected: &Protected, tests: Option<&[String]>, expected: &[String]) -> String;
 }
 
 impl Told for Permissions {
-    fn told(&self, words: &YourLine, protected: &Protected, tests: Option<&[String]>) -> String {
+    fn told(&self, words: &YourLine, protected: &Protected, tests: Option<&[String]>, expected: &[String]) -> String {
         let paths = &protected.paths;
         if self.reads_only {
             let mut out = words.reads_only.clone();
@@ -110,6 +110,9 @@ impl Told for Permissions {
         let mut out = words.writes.clone();
         if let Some(tests) = tests {
             out.push_str(&words.tests_only.replace("{paths}", &listed(tests, &words.or)));
+        }
+        if !expected.is_empty() {
+            out.push_str(&words.expected.replace("{paths}", &listed(expected, &words.and)));
         }
         if !paths.is_empty() {
             out.push_str(&words.protected.replace("{paths}", &listed(paths, &words.and)));

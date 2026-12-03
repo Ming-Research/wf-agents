@@ -324,6 +324,17 @@ fn with_a_zero_added(rows: &[Vec<String>]) -> Vec<Vec<String>> {
     rows
 }
 
+/// The rows of a table as a dump gives them, each with `count` null values after its last column, as columns a migration
+/// adds with no default give them.
+fn with_nulls_added(rows: Vec<Vec<String>>, count: usize) -> Vec<Vec<String>> {
+    (rows.into_iter())
+        .map(|mut row| {
+            row.extend(std::iter::repeat_n("Null".to_string(), count));
+            row
+        })
+        .collect()
+}
+
 /// The work as a file made before the migration written at this minute holds it, and a current file that holds it: the rows a store of this version keeps, each copied into the earlier file in the columns its table has there.
 pub(crate) fn kept_in(minute: &str, work: &Work) -> (Db, Db) {
     kept_in_works(minute, &[work])
@@ -630,10 +641,11 @@ fn a_file_before_the_runs_again_of_a_commit_were_told_apart_is_migrated_and_read
         "the migrated file has other tables than a new one"
     );
     let after = dump(&old.path);
+    // The runs kept before the commit of main a run stood on was known have none: its three columns are null.
     assert_eq!(
         after["timed"],
-        with_a_zero_added(&before["timed"]),
-        "each run is kept, as the first of its commit"
+        with_nulls_added(with_a_zero_added(&before["timed"]), 3),
+        "each run is kept, as the first of its commit and as one that stood on no known commit of main"
     );
     assert_eq!(
         after["timed_tests"],
@@ -648,6 +660,8 @@ fn a_file_before_the_runs_again_of_a_commit_were_told_apart_is_migrated_and_read
     let again = work::Reading {
         again: 1,
         settled_millis: None,
+        base: None,
+        steps: Vec::new(),
         tests: (first.tests.iter().cloned())
             .map(|test| work::timed::Test {
                 over_line: true,

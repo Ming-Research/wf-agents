@@ -25,6 +25,7 @@ fn engineer() -> Compiled {
             "start",
             "head",
             "test_times",
+            "expected_files",
             "test_runs",
             "tree",
             "words",
@@ -109,7 +110,15 @@ fn the_engineer_s_outline_holds_each_cell_in_order_with_what_reading_a_work_on_i
     );
     assert_eq!(
         t2.reads.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(),
-        ["plan", "background", "tree", "tree_entries", "test_times", "test_runs"]
+        [
+            "plan",
+            "background",
+            "tree",
+            "tree_entries",
+            "test_times",
+            "test_runs",
+            "expected_files"
+        ]
     );
     // The tests' times are read where the change and its tests are written and judged, and watched by no cell: what the
     // engine writes of them as a run reports them runs none.
@@ -123,6 +132,14 @@ fn the_engineer_s_outline_holds_each_cell_in_order_with_what_reading_a_work_on_i
     // them as a call ends runs none.
     let reads_runs = |id: &str| cell(id).reads.iter().any(|r| r.name == "test_runs");
     assert!(reads_runs("T2"));
+    // The changed files of the project's expected values are read by the test review alone, and watched by no cell: what
+    // the engine writes of them as a round ends runs none.
+    let reads_expected = |id: &str| cell(id).reads.iter().any(|r| r.name == "expected_files");
+    assert!(reads_expected("T2") && !reads_expected("T1") && !reads_expected("T3"));
+    assert!(
+        (outline.cells.iter()).all(|c| c.watches.iter().all(|w| w.name != "expected_files")),
+        "no cell watches the changed expected files"
+    );
     let runs_kind = t2
         .given
         .iter()
@@ -162,6 +179,7 @@ fn the_engineer_s_outline_holds_each_cell_in_order_with_what_reading_a_work_on_i
     assert_eq!(from("i1_questions"), Some("answer"));
     assert_eq!(from("test_times"), Some("test_times"));
     assert_eq!(from("test_runs"), Some("test_runs"));
+    assert_eq!(from("expected_files"), Some("expected_files"));
     assert_eq!(from("plan_owner"), None);
     // Each line by its name; the groups, the card, the table and the data made for a cell.
     let lines: Vec<&str> = outline.lines.iter().map(|l| l.name.as_str()).collect();

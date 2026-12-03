@@ -11,7 +11,7 @@ use decide::{
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use work::timed::{Job, Reading, Short, ShortHow, ShortOfTime, Source, Test};
+use work::timed::{Base, Job, Reading, Short, ShortHow, ShortOfTime, Source, Step, Test};
 use work::{
     Filled, ForkBegan, Forked, KeptTime, LeftBehind, Measured, Measures, MergeSent, MergeSettled, Merged, Moment,
     Observed, OnFlow, Pinged, Pulled, Ran, RanOn, Remark, SaidSession, Session, Spent, Talked, Time, Timed, Work,
@@ -687,8 +687,8 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     )?;
     let runs = rows(
         db,
-        "SELECT at, asking, source, commit_id, workflow, again, settled_millis FROM timed WHERE work = ?1 \
-         ORDER BY at",
+        "SELECT at, asking, source, commit_id, workflow, again, base_commit, base_time, base_work, settled_millis \
+         FROM timed WHERE work = ?1 ORDER BY at",
         w,
         |row| {
             Ok((
@@ -698,7 +698,9 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
                 row.get::<_, String>(3)?,
                 row.get::<_, String>(4)?,
                 row.get::<_, u32>(5)?,
-                row.get::<_, Option<u64>>(6)?,
+                row.get::<_, Option<String>>(6)?.zip(row.get::<_, Option<u64>>(7)?),
+                row.get::<_, Option<u64>>(8)?,
+                row.get::<_, Option<u64>>(9)?,
             ))
         },
     )?;
@@ -746,7 +748,28 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     )? {
         tests.entry(at).or_default().push(test);
     }
-    for (at, asking, source, commit, workflow, again, settled_millis) in runs {
+    let mut steps: BTreeMap<Seq, Vec<Step>> = BTreeMap::new();
+    for (at, step) in rows(
+        db,
+        "SELECT t.at, t.command, t.step, t.unit, m.name, t.millis FROM timed_steps t \
+         LEFT JOIN machines m ON m.machine = t.machine WHERE t.work = ?1 ORDER BY t.at, t.command, t.step, t.unit, m.name",
+        w,
+        |row| {
+            Ok((
+                Seq(row.get(0)?),
+                Step {
+                    command: row.get(1)?,
+                    step: row.get(2)?,
+                    unit: row.get(3)?,
+                    machine: row.get(4)?,
+                    millis: row.get(5)?,
+                },
+            ))
+        },
+    )? {
+        steps.entry(at).or_default().push(step);
+    }
+    for (at, asking, source, commit, workflow, again, base, base_work, settled_millis) in runs {
         let source = Source::named(&source).ok_or_else(|| Fault::Value {
             table: "timed",
             message: format!("{source:?} is no source of a run's times"),
@@ -760,6 +783,13 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
                 workflow,
                 again,
                 settled_millis,
+                base: base.map(|(commit, time)| Base {
+                    commit,
+                    time,
+                    work: base_work,
+                }),
+                // default: a timed entry with no rows of steps has none, which is a legal list.
+                steps: steps.remove(&at).unwrap_or_default(),
                 // default: a timed entry with no rows of jobs has no jobs, which is a legal list.
                 jobs: jobs.remove(&at).unwrap_or_default(),
                 // default: a timed entry with no rows of tests has no tests, which is a legal list.
@@ -1459,8 +1489,8 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
         let r = &t.reading;
         execute(
             db,
-            "INSERT INTO timed (work, at, asking, source, commit_id, workflow, again, settled_millis) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            "INSERT INTO timed (work, at, asking, source, commit_id, workflow, again, base_commit, base_time, base_work, \
+             settled_millis) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             params![
                 w,
                 t.at.0,
@@ -1469,9 +1499,27 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
                 r.commit,
                 r.workflow,
                 r.again,
+                r.base.as_ref().map(|b| &b.commit),
+                r.base.as_ref().map(|b| b.time),
+                r.base.as_ref().and_then(|b| b.work),
                 r.settled_millis
             ],
         )?;
+        for step in &r.steps {
+            if let Some(machine) = &step.machine {
+                execute(
+                    db,
+                    "INSERT OR IGNORE INTO machines (name) VALUES (?1)",
+                    params![machine],
+                )?;
+            }
+            execute(
+                db,
+                "INSERT INTO timed_steps (work, at, command, step, unit, machine, millis) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, (SELECT machine FROM machines WHERE name = ?6), ?7)",
+                params![w, t.at.0, step.command, step.step, step.unit, step.machine, step.millis],
+            )?;
+        }
         for job in &r.jobs {
             execute(
                 db,

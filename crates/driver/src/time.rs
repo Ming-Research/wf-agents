@@ -2319,6 +2319,8 @@ mod tests {
                 workflow: "w.yml".to_string(),
                 again: 0,
                 settled_millis: None,
+                base: None,
+                steps: Vec::new(),
                 jobs: Vec::new(),
                 tests: Vec::new(),
             },

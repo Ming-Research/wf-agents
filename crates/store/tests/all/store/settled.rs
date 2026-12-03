@@ -17,6 +17,8 @@ fn run(asking: &str, settled_millis: Option<u64>) -> Reading {
         settled_millis,
         jobs: Vec::new(),
         tests: Vec::new(),
+        base: None,
+        steps: Vec::new(),
     }
     .normalised()
 }

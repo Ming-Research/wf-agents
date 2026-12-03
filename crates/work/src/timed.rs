@@ -133,6 +133,35 @@ impl ShortHow {
     }
 }
 
+/// The commit of main a fast run's commit stood on: the newest commit of main the run's commit contains, as git gives
+/// it when the run is read. A run is judged against the runs that stood on the same commit of main, so that what a merge
+/// made slower is told from what a work made slower on its own.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Base {
+    /// The commit of main, whole.
+    pub commit: String,
+    /// When that commit was made, in milliseconds since 1970, which puts the commits of main in order.
+    pub time: u64,
+    /// The work whose merge made the commit, from the `Work: W<n>` line of the commit's message; none where it has no such
+    /// line.
+    pub work: Option<u64>,
+}
+
+/// What one step of a fast run took, in single-thread seconds as the run's command reports it: the command (`rust`,
+/// `page` or `lint`), the step, the unit the step worked on (empty for a step that has none, such as one crate compiled)
+/// and the machine the command ran on. Only steps whose seconds do not depend on which tests a request names are
+/// reported, so that the same step and unit of two requests can be compared.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Step {
+    pub command: String,
+    pub step: String,
+    pub unit: String,
+    /// The machine the job that ran the command ran on, as for a test; none where the run did not say.
+    pub machine: Option<String>,
+    /// The seconds the step took, in milliseconds.
+    pub millis: u64,
+}
+
 /// What one run of the project's CI said of time, before it has a place among the work's records.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Reading {
@@ -159,6 +188,13 @@ pub struct Reading {
     pub settled_millis: Option<u64>,
     pub jobs: Vec<Job>,
     pub tests: Vec<Test>,
+    /// The commit of main the run's commit stood on, for a run of the fast workflow whose commit is known to stand on one;
+    /// none for every other run, and for a reading kept before it was.
+    #[serde(default)]
+    pub base: Option<Base>,
+    /// What each step of the run's commands took, where the run reported it; none for a reading kept before it was.
+    #[serde(default)]
+    pub steps: Vec<Step>,
 }
 
 /// A [`Reading`] at its place in the order of what happened to the work.
@@ -179,6 +215,15 @@ impl Reading {
         self.tests.sort_by(|a, b| (&a.unit, &a.name).cmp(&(&b.unit, &b.name)));
         self.tests
             .dedup_by(|later, first| later.unit == first.unit && later.name == first.name);
+        self.steps.sort_by(|a, b| {
+            (&a.command, &a.step, &a.unit, &a.machine).cmp(&(&b.command, &b.step, &b.unit, &b.machine))
+        });
+        self.steps.dedup_by(|later, first| {
+            later.command == first.command
+                && later.step == first.step
+                && later.unit == first.unit
+                && later.machine == first.machine
+        });
         self
     }
 
@@ -228,6 +273,8 @@ mod tests {
             workflow: "w.yml".to_string(),
             again: 0,
             settled_millis: None,
+            base: None,
+            steps: Vec::new(),
             jobs: vec![
                 Job {
                     name: "b".to_string(),
@@ -274,6 +321,8 @@ mod tests {
             workflow: workflow.to_string(),
             again: 0,
             settled_millis: None,
+            base: None,
+            steps: Vec::new(),
             jobs: Vec::new(),
             tests: Vec::new(),
         };
@@ -292,6 +341,8 @@ mod tests {
             workflow: "fast.yml".to_string(),
             again,
             settled_millis: None,
+            base: None,
+            steps: Vec::new(),
             jobs: Vec::new(),
             tests: Vec::new(),
         };

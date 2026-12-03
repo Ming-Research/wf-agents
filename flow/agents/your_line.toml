@@ -6,11 +6,14 @@
 # those paths, each between backticks, joined by commas and the last by `and`, and after it, for each of those paths
 # whose declaration has a work say more of a change there (`[protected.say]`), `say`, in the order of the paths,
 # `{path}` the path, between backticks, and `{say}` what to say; a line that only reads is told `protected_read` after
-# `reads_only`, with the same paths, so that whoever judges the change knows which of its files are the owner's.
+# `reads_only`, with the same paths, so that whoever judges the change knows which of its files are the owner's. A line
+# that writes is told `expected` before `protected`, where the project declares expected values (`[tests] expected` of
+# the declaration), `{paths}` those paths, each between backticks, joined by commas and the last by `and`.
 reads_only = "You only read it, and change no file."
 writes = "Make your changes there and commit them there."
 or = " or "
 tests_only = " Change only the project's tests, the files that {paths} match. If a test must go into another file, say so in what you hand in."
+expected = " The project's expected values are {paths}."
 protected = " The project protects {paths}: change what is there only where the work needs it."
 say = " Of a change to {path}, say also {say}."
 protected_read = " The project protects {paths}: the work may change what is there only where it needs to."

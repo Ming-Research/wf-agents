@@ -1426,6 +1426,8 @@ pub(crate) mod tests {
                 workflow: String::new(),
                 again: 0,
                 settled_millis: None,
+                base: None,
+                steps: Vec::new(),
                 jobs: Vec::new(),
                 tests: Vec::new(),
             }]

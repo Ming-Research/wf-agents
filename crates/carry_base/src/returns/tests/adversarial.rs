@@ -230,6 +230,7 @@ fn a_cell_with_a_block_named_as_a_field_of_the_form_keeps_what_it_wrote_in_outpu
         "meaning_unchanged",
         "dealt_with",
         "protected_changes",
+        "expected_changes",
     ] {
         let write = WRITE.replace(
             r#"outputs = ["plan", "ok", "write_words", "write_questions"]"#,
