@@ -1,0 +1,665 @@
+//! The system prompt of each line of the engineer's flow as the repository defines it (`flow/engineer`), made from
+//! the files beside it (`flow/agents`) and the project's declaration (`wf-agents.toml`).
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+use flow::agents::{self, Agents, Declaration};
+use flow::system::{self, Of, Part, Piece, Settings};
+use flow::{CellSpec, Compiled, Has, Kind};
+
+/// The directory that holds the repository's flows.
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow")
+}
+
+/// The engineer's flow, compiled against what the engine has for it.
+fn engineer() -> Compiled {
+    let source = flow::read(&root().join("engineer")).expect("the engineer's flow is read");
+    let names = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<BTreeSet<_>>();
+    let has = Has {
+        sources: names(&[
+            "answer",
+            "asked",
+            "dependencies",
+            "handed_in",
+            "main",
+            "start",
+            "head",
+            "test_times",
+            "test_runs",
+            "tree",
+            "words",
+        ]),
+        acts: names(&["start", "check", "mergeable", "merge", "deliver"]),
+        tools: names(&["query", "run_tests"]),
+        ..Default::default()
+    };
+    flow::compile(&source, &has).expect("the engineer's flow compiles")
+}
+
+fn beside() -> Agents {
+    agents::read(&root()).expect("the files beside the flows are read")
+}
+
+/// The repository's declaration, read as the engine reads a project's.
+fn declaration(agents: &Agents) -> Declaration {
+    let text = std::fs::read_to_string(root().join("../wf-agents.toml")).expect("the declaration is read");
+    Declaration::read(&text, "wf-agents.toml", agents).expect("the declaration is a declaration")
+}
+
+/// Each file of the project, by its path, as a text that says which it is.
+fn project(path: &str) -> Result<Option<String>, String> {
+    Ok(Some(format!("The text of {path}.\n")))
+}
+
+/// The agent cells of the line.
+fn cells<'a>(flow: &'a Compiled, line: &str) -> Vec<&'a CellSpec> {
+    (flow.cells.iter())
+        .filter(|c| c.kind == Kind::Agent && c.line.as_deref() == Some(line))
+        .collect()
+}
+
+/// The text of the pieces, each place by its name, as the files write it.
+fn as_written(pieces: &[Piece]) -> String {
+    (pieces.iter())
+        .map(|piece| match piece {
+            Piece::Text { text } => text.clone(),
+            Piece::Slot { name } => format!("{{{name}}}"),
+        })
+        .collect()
+}
+
+/// The settings the texts name, each with a value.
+fn settings(agents: &Agents) -> Settings {
+    Settings::of(Some(&declaration(agents)), &agents.installation, |name| {
+        Some(format!("the value of {name}"))
+    })
+}
+
+/// The system prompt as it is sent, its places filled as the engine fills them.
+fn sent(parts: &[Part], agents: &Agents) -> String {
+    let fill = |name: &str| match name {
+        "your_line" => Some("YOUR LINE".to_string()),
+        "store" => Some(String::new()),
+        "named_checks" => Some("THE CHECKS".to_string()),
+        "measure" => Some("THE MEASURE".to_string()),
+        _ => None,
+    };
+    system::prompt(parts, &settings(agents), fill).expect("the prompt is made")
+}
+
+// The system prompt is the line's: every cell of a line is given the same parts, and the same bytes, made again as
+// another session of the line begins.
+#[test]
+fn the_system_prompt_is_the_same_bytes_for_every_cell_of_a_line_and_every_session_of_it() {
+    let (flow, agents) = (engineer(), beside());
+    let lines: BTreeSet<&str> = flow.cells.iter().filter_map(|c| c.line.as_deref()).collect();
+    assert!(lines.contains("engineer") && lines.len() > 1, "{lines:?}");
+    for line in lines {
+        let of_cell = |cell: &CellSpec| {
+            system::parts(&agents, Some(&declaration(&agents)), &flow, cell, project).expect("the parts are made")
+        };
+        let cells = cells(&flow, line);
+        let first = sent(&of_cell(cells[0]), &agents);
+        for cell in &cells {
+            assert_eq!(of_cell(cell), of_cell(cells[0]), "{line}: {}", cell.id.as_str());
+            assert_eq!(sent(&of_cell(cell), &agents), first, "{line}: {}", cell.id.as_str());
+        }
+        // Another session of the line, from the same files read again, begins with the same bytes.
+        let again = beside();
+        let parts =
+            system::parts(&again, Some(&declaration(&again)), &flow, cells[0], project).expect("the parts are made");
+        assert_eq!(sent(&parts, &again), first, "{line}");
+    }
+    assert!(cells(&flow, "engineer").len() > 1);
+}
+
+// The parts stand in the order `session.toml` names them: the project's files, each headed by its path; the tree's
+// rules, which are the engine's words; the sets of rules the line takes, in its order; the engine's words; how a cell
+// returns.
+#[test]
+fn a_lines_system_prompt_holds_the_parts_session_toml_names_in_its_order() {
+    let (flow, agents) = (engineer(), beside());
+    let parts = system::parts(
+        &agents,
+        Some(&declaration(&agents)),
+        &flow,
+        cells(&flow, "engineer")[0],
+        project,
+    )
+    .unwrap();
+    let named: Vec<(Of, &str, &str)> = (parts.iter())
+        .map(|p| (p.of, p.name.as_str(), p.source.as_str()))
+        .collect();
+    assert_eq!(
+        named,
+        [
+            (Of::Project, "guide", "AGENTS.md"),
+            (Of::Project, "constitution", "design/constitution.md"),
+            (Of::Words, "tree_rules.md", "flow/agents/tree_rules.md"),
+            (Of::Rules, "general", "flow/agents/rules/general.md"),
+            (Of::Rules, "engineering", "flow/agents/rules/engineering.md"),
+            (Of::Words, "how_you_work_here.md", "flow/agents/how_you_work_here.md"),
+            (Of::Returns, "how_you_return", "flow/agents/return/return.toml"),
+        ]
+    );
+    // The guide is the first part, read as the project's file, under the path of its file (design document
+    // `data-and-context`, 24).
+    assert_eq!(as_written(&parts[0].pieces), "# `AGENTS.md`\n\nThe text of AGENTS.md.");
+    assert_eq!(as_written(&parts[3].pieces), agents.rules["general"].text.trim_end());
+    assert_eq!(
+        as_written(&parts[5].pieces),
+        agents.words["how_you_work_here.md"].trim_end()
+    );
+    // Each line is given the sets of rules its file names, in their order, and no other.
+    for cell in flow.cells.iter().filter(|c| c.kind == Kind::Agent) {
+        let parts = system::parts(&agents, Some(&declaration(&agents)), &flow, cell, project).unwrap();
+        let rules: Vec<&String> = (parts.iter()).filter(|p| p.of == Of::Rules).map(|p| &p.name).collect();
+        assert_eq!(rules, cell.system.iter().collect::<Vec<_>>(), "{}", cell.id.as_str());
+    }
+    // As sent, the engine's words have their place filled, and the settings the texts name, but for the project's
+    // files, their values beside them.
+    let sent = sent(&parts, &agents);
+    assert!(sent.starts_with("# `AGENTS.md`\n\nThe text of AGENTS.md.\n\n# `design/constitution.md`"));
+    assert!(
+        sent.contains("worktree of the work's own branch. YOUR LINE Never switch"),
+        "{sent}"
+    );
+    assert!(
+        sent.contains("`agents.subagents.most` (the value of agents.subagents.most)"),
+        "{sent}"
+    );
+    assert!(
+        sent.contains("`owner.language` (the value of owner.language)"),
+        "{sent}"
+    );
+    assert!(!sent.contains("{your_line}") && !sent.contains("{store}"), "{sent}");
+}
+
+// How a cell returns holds the words of every field of the engine's and of every tool the flow names, each as its file
+// writes it.
+#[test]
+fn how_you_return_holds_each_fields_and_each_flow_tools_words() {
+    let (flow, agents) = (engineer(), beside());
+    let told = as_written(&system::how_you_return(&agents, &flow).unwrap());
+    assert!(told.starts_with(&agents.returns.how_you_return.heading), "{told}");
+    assert!(!agents.fields.is_empty());
+    for (name, field) in &agents.fields {
+        assert!(told.contains(field.words.trim_end()), "{name}:\n{told}");
+    }
+    let tools = flow::form::tools(&flow);
+    assert_eq!(tools, ["query", "run_tests"]);
+    for name in tools {
+        assert!(told.contains(agents.tools[name].words.trim_end()), "{name}:\n{told}");
+    }
+    // What a cell that writes a block is told of writing it is no part of what the line shares: a cell's questions and
+    // its words among them.
+    let words: Vec<(&str, &str)> = (flow.blocks.iter())
+        .filter_map(|(name, b)| b.words.as_deref().map(|w| (name.as_str(), w)))
+        .collect();
+    assert!(words.iter().any(|(name, _)| *name == "r1_questions"), "{words:?}");
+    for (name, words) in words {
+        assert!(!told.contains(words.trim()), "{name}:\n{told}");
+    }
+}
+
+// A text the session names that the files read do not hold is a fault of what was given, said with its name, and is no
+// empty part of the prompt. The files are made to disagree by hand, since reading them gives each text the session names.
+// Fails where the missing text is taken as an empty one.
+#[test]
+fn a_text_the_session_names_that_was_not_read_is_a_fault_and_not_an_empty_part() {
+    let (flow, mut agents) = (engineer(), beside());
+    let declared = declaration(&agents);
+    let cell = cells(&flow, "engineer")[0];
+    assert!(system::parts(&agents, Some(&declared), &flow, cell, project).is_ok());
+    agents.words.clear();
+    let wrong = system::parts(&agents, Some(&declared), &flow, cell, project).unwrap_err();
+    assert!(
+        wrong
+            .iter()
+            .any(|said| said.ends_with(": the text the session names is not among those read")),
+        "{wrong:?}"
+    );
+}
+
+// A field the form names that no file defines is a fault of what was given, said with the list that names it, and is no
+// field left out of what a cell is told of how it returns. Fails where the field is left out unsaid.
+#[test]
+fn a_field_the_form_names_that_no_file_defines_is_a_fault_and_not_left_out_of_how_you_return() {
+    let (flow, mut agents) = (engineer(), beside());
+    let name = agents
+        .returns
+        .form
+        .outcome
+        .first()
+        .expect("the form names a field")
+        .clone();
+    assert!(system::how_you_return(&agents, &flow).is_ok());
+    agents.fields.remove(&name);
+    let wrong = system::how_you_return(&agents, &flow).unwrap_err();
+    assert!(
+        wrong
+            .iter()
+            .any(|said| said.contains(&format!("names `{name}`, which agents/return/fields/ does not define"))),
+        "{wrong:?}"
+    );
+}
+
+// Every setting the texts of every line name has a value where the installation gives each it names one: the prompt is
+// made; with one given none, it is not, and the setting is said with the file that holds the words that name it, a
+// tool's own file for the words of a tool.
+#[test]
+fn a_setting_the_texts_name_with_no_value_makes_no_prompt() {
+    let (flow, mut agents) = (engineer(), beside());
+    let parts = system::parts(
+        &agents,
+        Some(&declaration(&agents)),
+        &flow,
+        cells(&flow, "engineer")[0],
+        project,
+    )
+    .unwrap();
+    let fills = |name: &str| ["your_line", "store", "named_checks", "measure"].contains(&name);
+    assert_eq!(system::check(&parts, &settings(&agents), fills), Vec::<String>::new());
+    // The way the project names its tests, which the words of `run_tests` name, given as the installation's here, with
+    // no value; and the subagents an agent may start.
+    let mut declared = declaration(&agents);
+    declared.project.remove("test_names");
+    agents.installation.names.push("project.test_names".to_string());
+    let lacking = Settings::of(Some(&declared), &agents.installation, |name| {
+        (!["agents.subagents.most", "project.test_names"].contains(&name)).then(|| "a value".to_string())
+    });
+    let fill = |name: &str| Some(name.to_string());
+    let wrong = system::prompt(&parts, &lacking, fill).unwrap_err();
+    assert_eq!(
+        wrong,
+        [
+            "flow/agents/rules/general.md: names the setting `agents.subagents.most`, which has no value",
+            "flow/agents/return/return.toml: names the setting `project.test_names`, which has no value"
+        ]
+    );
+    assert_eq!(
+        system::check(&parts, &lacking, fills),
+        [
+            "flow/agents/rules/general.md: names the setting `agents.subagents.most`, which has no value",
+            "flow/agents/tools/run_tests.toml: names the setting `project.test_names`, which has no value"
+        ]
+    );
+}
+
+// What fills the place of a tool's words is the tool's own words for each way the installation runs it, which the
+// start checks with the tool's file: the words of `run_tests` say which checks an agent may name by a place, not by a
+// setting.
+#[test]
+fn a_tools_place_is_filled_from_its_own_file() {
+    let (flow, agents) = (engineer(), beside());
+    let run_tests = &agents.tools["run_tests"];
+    assert!(
+        run_tests.words.contains("checks among {named_checks};"),
+        "{}",
+        run_tests.words
+    );
+    let ways: Vec<&str> = run_tests.places["named_checks"].keys().map(String::as_str).collect();
+    assert_eq!(ways, ["named", "none_named", "whole"]);
+    assert!(!agents.installation.names.iter().any(|n| n.starts_with("github.")));
+    let parts = system::parts(
+        &agents,
+        Some(&declaration(&agents)),
+        &flow,
+        cells(&flow, "engineer")[0],
+        project,
+    )
+    .unwrap();
+    let returns = parts.iter().find(|p| p.of == Of::Returns).expect("how a cell returns");
+    for words in run_tests.places["named_checks"].values() {
+        assert!(
+            returns
+                .texts
+                .iter()
+                .any(|t| t.source == "flow/agents/tools/run_tests.toml" && &t.text == words),
+            "{words}"
+        );
+    }
+    // What it says of measurements is a place of its own, with words for a project that declares a measure workflow and
+    // none for one that does not.
+    assert!(run_tests.words.contains("{measure}"), "{}", run_tests.words);
+    let ways: Vec<&str> = run_tests.places["measure"].keys().map(String::as_str).collect();
+    assert_eq!(ways, ["declared", "each", "none", "open"]);
+    assert!(run_tests.places["measure"]["none"].is_empty());
+    let declared = &run_tests.places["measure"]["declared"];
+    assert!(
+        returns
+            .texts
+            .iter()
+            .any(|t| t.source == "flow/agents/tools/run_tests.toml" && &t.text == declared),
+        "{declared}"
+    );
+}
+
+// Every agent's cell is given every cell's questions and words first, each in full, and is run by data of its own
+// alone (design document `data-and-context`, 33, 35, 45); the project's guide is in the system prompt, not among them.
+#[test]
+fn every_agent_cell_of_the_engineers_flow_is_given_every_cells_questions_and_words_first() {
+    let flow = engineer();
+    for cell in flow.cells.iter().filter(|c| c.kind == Kind::Agent) {
+        let id = cell.id.as_str();
+        let alike: Vec<_> = (cell.given.iter())
+            .take_while(|g| g.list == flow::Listed::EveryAgent)
+            .collect();
+        assert!(!alike.is_empty(), "{id}");
+        for given in alike {
+            let block = given.block.as_str();
+            assert_eq!(given.kind, flow::InputKind::All, "{id}: {block}");
+            assert!(
+                block.ends_with("_questions") || block.ends_with("_words"),
+                "{id}: {block}"
+            );
+        }
+        assert!(!cell.watches.is_empty(), "{id}");
+    }
+}
+
+/// The words of `run_tests` that say a result, as the repository's file beside the flows has them.
+fn result_words() -> agents::ResultWords {
+    let mut beside = beside();
+    let tool = beside.tools.remove("run_tests").expect("the tool run_tests has a file");
+    tool.result.expect("the file of run_tests says a result")
+}
+
+/// A test that failed, as a result of `run_tests` says it, saying `said`.
+fn failed_saying(words: &agents::ResultWords, name: &str, said: &str) -> String {
+    let fenced = system::fenced(said);
+    let line = agents::fill(&words.test, &[("name", name), ("became", &words.failed), ("time", "")]);
+    format!("{line}\n{}", agents::fill(&words.output, &[("said", &fenced)]))
+}
+
+/// Lines of ten bytes each, each different.
+fn lines_of(n: usize) -> String {
+    (0..n)
+        .map(|i| format!("line {i:04}\n"))
+        .collect::<String>()
+        .trim_end()
+        .to_string()
+}
+
+/// What a text cut by `ResultWords::given` holds: the lines kept before the marker, the lines kept after it, and the
+/// lines and bytes the marker says were left out, the marker being exactly as the words say it for them.
+fn kept_and_left(words: &agents::ResultWords, cut: &str, whole: &str) -> (usize, usize) {
+    let at = cut
+        .lines()
+        .position(|l| l.starts_with('[') && l.contains(" of what it said are left out]"));
+    let at = at.unwrap_or_else(|| panic!("a marker is in {cut}"));
+    let lines: Vec<&str> = cut.lines().collect();
+    let (head, tail) = (lines[..at].join("\n"), lines[at + 1..].join("\n"));
+    let (kept_lines, size) = (at + (lines.len() - at - 1), whole.len());
+    let left_lines = whole.lines().count() - kept_lines;
+    let left_bytes = size - head.len() - tail.len();
+    let marker = (words.output_cut)
+        .replace("{lines}", &left_lines.to_string())
+        .replace("{bytes}", &left_bytes.to_string());
+    assert_eq!(
+        lines[at], marker,
+        "the marker says what was left out, in the words of the file"
+    );
+    (left_lines, left_bytes)
+}
+
+// What a test that failed said is given in at most the bytes the words of `run_tests` allow, its beginning and its end
+// with the lines and the bytes left out said between them, and what another test said, and every line outside what
+// tests said, is given as it was: one test does not take the room of the others. The records keep the text whole, which
+// the function does not touch.
+#[test]
+fn a_test_that_said_more_than_the_bound_is_given_as_its_beginning_and_its_end_and_the_others_whole() {
+    let words = result_words();
+    let said = lines_of(40_000);
+    let before = failed_saying(&words, "tests::a", "a panicked");
+    let after = format!(
+        "{}\nThe jobs:\n- lint: passed",
+        failed_saying(&words, "tests::c", "c panicked")
+    );
+    let middle = failed_saying(&words, "tests::b", &said);
+    let result = format!("{before}\n{middle}\n{after}");
+    let given = words.given(&result);
+    assert!(given.starts_with(&format!("{before}\n")), "{given}");
+    assert!(given.ends_with(&format!("\n{after}")), "{given}");
+    let between = &given[before.len() + 1..given.len() - after.len() - 1];
+    let said_in = between.split_once("```\n").expect("a fence opens").1;
+    let said_in = said_in.rsplit_once("\n```").expect("a fence closes").0;
+    assert!(
+        said_in.len() <= words.output_bytes,
+        "{} of {}",
+        said_in.len(),
+        words.output_bytes
+    );
+    assert!(
+        said_in.starts_with("line 0000\n") && said_in.ends_with("\nline 39999"),
+        "{said_in}"
+    );
+    let (left_lines, left_bytes) = kept_and_left(&words, said_in, &said);
+    assert!(
+        left_lines > 39_000 && left_bytes > 390_000,
+        "{left_lines} lines, {left_bytes} bytes"
+    );
+    assert!(given.len() < 3 * words.output_bytes, "{} bytes", given.len());
+}
+
+// A test that said no more than the bytes allowed is given byte for byte, however many tests there are and wherever
+// they stand, and so is a text that has no test's words.
+#[test]
+fn what_no_test_said_more_than_the_bound_of_is_given_byte_for_byte() {
+    let words = result_words();
+    let exactly = "x".repeat(words.output_bytes);
+    let result = format!(
+        "The fast workflow ran: 0 of 3 tests passed.\n{}\n{}\n{}\nThe jobs:\n- lint: passed",
+        failed_saying(&words, "tests::a", &exactly),
+        failed_saying(&words, "tests::b", "short\n\nwith a blank line  "),
+        failed_saying(&words, "tests::c", ""),
+    );
+    assert_eq!(words.given(&result), result);
+    assert_eq!(words.given("nothing of tests here"), "nothing of tests here");
+    assert_eq!(words.given(""), "");
+}
+
+// What an agent's test printed cannot pass for the structure of the result: its fence is longer than any run of
+// backquotes in it, so words that read as another test's output inside it are part of what it said and are cut with
+// it, once, and the next test stays whole.
+#[test]
+fn words_inside_what_a_test_said_that_read_as_a_tests_output_are_cut_with_it_once() {
+    let words = result_words();
+    let inner = failed_saying(&words, "tests::inner", &lines_of(3000));
+    let said = format!("{}\n{inner}\n{}", lines_of(3000), lines_of(3000));
+    let next = failed_saying(&words, "tests::next", "next panicked");
+    let result = format!("{}\n{next}", failed_saying(&words, "tests::outer", &said));
+    let given = words.given(&result);
+    assert!(given.ends_with(&format!("\n{next}")), "{given}");
+    assert_eq!(given.matches(" of what it said are left out]").count(), 1, "{given}");
+    assert!(
+        given.len() < result.len() / 4 && given.len() < 3 * words.output_bytes,
+        "{} bytes",
+        given.len()
+    );
+}
+
+// Words of a test's output that no closed fence follows are left as they are, and the rest of the text is still read.
+#[test]
+fn an_output_whose_fence_is_not_closed_or_not_there_is_left_as_it_was() {
+    let words = result_words();
+    let said = lines_of(2000);
+    let unclosed = format!("  What it said:\n```\n{said}");
+    assert_eq!(words.given(&unclosed), unclosed);
+    let bare = format!("  What it said:\n{said}");
+    assert_eq!(words.given(&bare), bare);
+    // Not at the start of a line, it is no output.
+    let inline = format!("a test said  What it said:\n```\n{said}\n```");
+    assert_eq!(words.given(&inline), inline);
+    // A later output that is well made is cut, after one that is not.
+    let both = format!("{bare}\n{}", failed_saying(&words, "tests::b", &said));
+    let given = words.given(&both);
+    assert!(given.starts_with(&bare) && given.len() < bare.len() + 3 * words.output_bytes);
+}
+
+// A result of the size of the check that no round could take, a test that printed three and a half million bytes, is
+// given in the bytes the words allow.
+#[test]
+fn a_test_that_said_three_and_a_half_million_bytes_is_given_in_the_bytes_allowed() {
+    let words = result_words();
+    let said = "state of the work é\n".repeat(3_500_000 / 21);
+    let said = said.trim_end();
+    let result = failed_saying(&words, "tests::many_works", said);
+    assert!(result.len() > 3_400_000);
+    let given = words.given(&result);
+    assert!(given.len() < 3 * words.output_bytes, "{} bytes", given.len());
+}
+
+// What the check before the merge found of the tests is said in the words of `run_tests`, so the engineer's flow says of
+// its block `check` that it holds test results, and the cell that is given it is given what each test said cut. No
+// other block of the flow says it.
+#[test]
+fn the_engineers_check_block_holds_test_results_and_the_cell_that_fixes_what_it_found_is_given_it() {
+    let flow = engineer();
+    assert!(flow.blocks[&"check".into()].holds_test_results);
+    let fixes = flow
+        .cells
+        .iter()
+        .find(|c| c.id == "I1".into())
+        .expect("I1 is in the flow");
+    assert!(fixes.given.iter().any(|g| g.block == "check".into()));
+    let holding: Vec<_> = (flow.blocks.iter()).filter(|(_, b)| b.holds_test_results).collect();
+    assert_eq!(
+        holding.len(),
+        1,
+        "{:?}",
+        holding.iter().map(|(name, _)| name).collect::<Vec<_>>()
+    );
+}
+
+// Every test that failed keeps the ends of what it said, however many of them said a great deal: each one's first and
+// last line are in what is given, each is cut once, and the result is no longer than the tests' bounds add up to, so
+// the first long test does not take the room of those after it.
+#[test]
+fn each_of_many_tests_that_said_a_great_deal_is_given_its_own_beginning_and_end() {
+    let words = result_words();
+    let tests = 12;
+    let result: String = (0..tests)
+        .map(|n| {
+            let said = format!("BEGIN {n}\n{}\nEND {n}", lines_of(5000));
+            failed_saying(&words, &format!("tests::t{n}"), &said)
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let given = words.given(&result);
+    for n in 0..tests {
+        assert!(
+            given.contains(&format!("BEGIN {n}\n")) && given.contains(&format!("\nEND {n}\n")),
+            "test {n} lost an end: {given}"
+        );
+    }
+    assert_eq!(given.matches(" of what it said are left out]").count(), tests);
+    // Each is at most its bound with the words around it: a name line, the words of the output, two fences.
+    assert!(
+        given.len() < tests * (words.output_bytes + 400),
+        "{} bytes of {tests} tests",
+        given.len()
+    );
+}
+
+// What a test said in one line, as a program that prints its whole state on one line does, is given as the beginning
+// and the end of that line, cut at characters, and the marker says no whole line was left out: the bytes before, the
+// bytes left out and the bytes after are the bytes the line had.
+#[test]
+fn a_test_that_said_three_and_a_half_million_bytes_in_one_line_is_given_its_two_ends_at_characters() {
+    let words = result_words();
+    // Characters of two, three and four bytes, so that the places the two ends are cut at fall inside a character
+    // whatever the room they are given.
+    let said = format!("{{\"state\":\"{}\"}}", "é€😀".repeat(388_889));
+    assert!(!said.contains('\n') && said.len() > 3_500_000);
+    let given = words.given(&failed_saying(&words, "tests::one_line", &said));
+    let inside = given.split_once("```\n").expect("a fence opens").1;
+    let inside = inside.rsplit_once("\n```").expect("a fence closes").0;
+    assert!(inside.len() <= words.output_bytes, "{} bytes", inside.len());
+    let parts: Vec<&str> = inside.split('\n').collect();
+    assert_eq!(parts.len(), 3, "{inside}");
+    let (head, marker, tail) = (parts[0], parts[1], parts[2]);
+    assert!(
+        head.starts_with("{\"state\":\"é€😀é") && tail.ends_with("😀\"}"),
+        "{inside}"
+    );
+    let left = words
+        .output_cut
+        .replace("{lines}", "0")
+        .replace("{bytes}", &(said.len() - head.len() - tail.len()).to_string());
+    assert_eq!(
+        marker, left,
+        "the marker says the bytes between the two ends, and no line"
+    );
+}
+
+// Where a line has to be cut for what is given, each cut falls at a character, whatever the bytes before and after the
+// line. The test above cuts one place at each end, and whether that place falls inside a character is a matter of its
+// sizes; this one moves both places through every offset a run of characters of nine bytes has, on lines short enough
+// to be cheap, and finds whatever is cut at a byte.
+#[test]
+fn a_line_is_cut_at_a_character_at_both_ends_however_many_bytes_come_before_and_after_it() {
+    let words = result_words();
+    for before in 0..9 {
+        for after in 0..9 {
+            let said = format!("{}{}{}", "a".repeat(before), "é€😀".repeat(2_000), "b".repeat(after));
+            let given = words.given(&failed_saying(&words, "tests::one_line", &said));
+            let inside = given.split_once("```\n").expect("a fence opens").1;
+            let inside = inside.rsplit_once("\n```").expect("a fence closes").0;
+            assert!(inside.len() <= words.output_bytes, "{} bytes", inside.len());
+            let parts: Vec<&str> = inside.split('\n').collect();
+            assert_eq!(parts.len(), 3, "{before} before, {after} after: {inside}");
+            assert!(
+                said.starts_with(parts[0]) && said.ends_with(parts[2]),
+                "{before} before, {after} after: the two ends are the ends of the line"
+            );
+        }
+    }
+}
+
+// The words of the test's own output that read as a fence or as a marker do not change what is cut: a test that printed
+// fenced code of every length, and a line like the marker, is given as its two ends with one marker, and the test after
+// it is whole.
+#[test]
+fn what_a_test_printed_with_fences_of_its_own_is_cut_in_one_piece_and_the_next_test_is_whole() {
+    let words = result_words();
+    let block = "```rust\nlet x = 1;\n```\n`````\nfive\n`````\n";
+    let said = format!(
+        "{}{}\n{}",
+        block.repeat(600),
+        words.output_cut.replace("{lines}", "9").replace("{bytes}", "99"),
+        block.repeat(600)
+    );
+    let next = failed_saying(&words, "tests::next", "next panicked\n```\nwith a fence\n```");
+    let result = format!("{}\n{next}", failed_saying(&words, "tests::fenced", &said));
+    let given = words.given(&result);
+    assert!(given.ends_with(&format!("\n{next}")), "{given}");
+    assert!(given.len() < 3 * words.output_bytes, "{} bytes", given.len());
+    // The line like the marker stood in the middle, which was left out, so the one marker there is the engine's.
+    let fake = words.output_cut.replace("{lines}", "9").replace("{bytes}", "99");
+    assert_eq!(given.matches(&fake).count(), 0, "{given}");
+    assert_eq!(given.matches(" of what it said are left out]").count(), 1, "{given}");
+}
+
+// A project's file of the system prompt is its text, nothing where the project does not write it or no checkout is
+// known, and why where it is there and cannot be read. Fails where a file that cannot be read is taken as one that is
+// not there, as the engine would send the session no part of the prompt and say nothing, or where one not there is
+// refused, as a project that writes none could not be shown.
+#[test]
+fn a_project_file_that_cannot_be_read_is_why_and_not_a_file_that_is_not_there() {
+    let checkout = std::env::temp_dir().join(format!("flow-project-file-{}", std::process::id()));
+    std::fs::create_dir_all(checkout.join("docs/unreadable")).expect("a directory where a file is read");
+    std::fs::write(checkout.join("docs/written.md"), "the rules\n").expect("a file");
+    let read = |path: &str| system::project_file(Some(&checkout), path);
+    assert_eq!(read("docs/written.md"), Ok(Some("the rules\n".to_string())));
+    assert_eq!(read("docs/absent.md"), Ok(None));
+    assert_eq!(system::project_file(None, "docs/written.md"), Ok(None));
+    let why = read("docs/unreadable").expect_err("a directory is no file to read");
+    assert!(
+        why.starts_with("docs/unreadable cannot be read in the project's checkout: "),
+        "{why}"
+    );
+    std::fs::remove_dir_all(&checkout).expect("the checkout is taken away");
+}

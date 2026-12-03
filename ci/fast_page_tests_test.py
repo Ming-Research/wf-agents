@@ -1,0 +1,348 @@
+#!/usr/bin/env python3
+"""Tests of `fast_page_tests.py`: the parts that need no Vitest. Each case reads the script as a module and calls one of
+its functions on a small source, a small tree of test files written to a temporary directory, or a JUnit file; a whole
+request runs on a stand-in for Vitest, a Node script that writes the JUnit file Vitest would. Run it with
+`python3 ci/fast_page_tests_test.py` from any directory; it needs `node` on the PATH.
+"""
+
+import contextlib
+import importlib.util
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+SCRIPT = Path(__file__).resolve().parent / "fast_page_tests.py"
+spec = importlib.util.spec_from_file_location("fast_page_tests", SCRIPT)
+fp = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(fp)
+
+
+def write(root: Path, files: dict):
+    for path, text in files.items():
+        path = root / path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+
+def names(source: str, file: str = "a.test.tsx") -> list:
+    """Each test of `source` as the reading gives it: its kind and its name or pattern."""
+    return [(t.kind, t.shown()) for t in fp.tests_of(source, file)]
+
+
+class Reading(unittest.TestCase):
+    def test_calls_in_comments_strings_regular_expressions_and_jsx_are_no_tests(self):
+        source = r"""
+import { describe, it } from 'vitest';
+// it('in a line comment', () => {});
+/* it('in a block comment', () => {}); */
+describe('the page\'s list', () => {
+  const s = "it('in a string')";
+  const r = /it\('in a regex'\)[/]/g;
+  const quote = /'/; it('after a regular expression', () => {});
+  const half = 4 / 2; it('after a division', () => {});
+  const t = `it('in a template ${ `nested ${'}'}` }')`;
+  const view = <p title="it('in an attribute')">don't {'it("in an expression")'} it('in text')
+    {list.map((x) => <i key={x}>{x}</i>)}</p>;
+  if (a < b) it('after a comparison', () => {});
+  it('after all of that', () => {});
+});
+"""
+        self.assertEqual(names(source), [
+            ("written", "the page's list > after a regular expression"),
+            ("written", "the page's list > after a division"),
+            ("written", "the page's list > after a comparison"),
+            ("written", "the page's list > after all of that"),
+        ])
+
+    def test_a_ts_file_has_no_jsx_and_its_generics_are_no_jsx(self):
+        source = "const f = <T,>(x: T) => x;\nconst n = a<b ? 1 : 2;\nit('found', () => {});\n"
+        self.assertEqual(names(source, "a.test.ts"), [("written", "found")])
+
+    def test_each_title_is_written_or_a_pattern_of_how_it_is_built(self):
+        source = r"""
+import { describe, it, test } from 'vitest';
+describe('outer', () => {
+  describe("inner A", () => {
+    it('written', () => {});
+    it.skip('skipped' + ' and joined', () => {});
+    it(`a template of ${theme}`, () => {});
+    it(`a template without anything in it`, () => {});
+    it.each([1, 2])('one of %s at %#, 100%%', (n) => {});
+    test.skipIf(x).each`a | b`('with $a and $b', () => {});
+    it(name, () => {});
+  });
+});
+describe.each(['light', 'dark'])('in the %s theme', (theme) => {
+  it.only('is drawn', () => {});
+});
+"""
+        self.assertEqual(names(source), [
+            ("written", "outer > inner A > written"),
+            ("written", "outer > inner A > skipped and joined"),
+            ("template", r"outer\ >\ inner\ A\ >\ a\ template\ of\ .*"),
+            ("written", "outer > inner A > a template without anything in it"),
+            ("each", r"outer\ >\ inner\ A\ >\ one\ of\ .*\ at\ .*,\ 100%"),
+            ("each", r"outer\ >\ inner\ A\ >\ with\ .*\ and\ .*"),
+            ("expression", r"outer\ >\ inner\ A\ >\ .*"),
+            ("each", r"in\ the\ .*\ theme\ >\ is\ drawn"),
+        ])
+
+    def test_a_call_in_a_function_not_a_describes_own_may_stand_under_any_describes(self):
+        source = """
+import { describe, it } from 'vitest';
+function checks(name) {
+  describe('checks', function () {
+    it('holds', () => {});
+  });
+}
+const more = () => it('more', () => {});
+describe('group', async function named() {
+  it('own', () => {});
+  THEMES.forEach((theme) => { it('per theme', () => {}); });
+  checks('a');
+});
+"""
+        tests = fp.tests_of(source, "a.test.ts")
+        self.assertEqual([(t.kind, t.shown()) for t in tests], [
+            ("place", r"(?:.* > )?checks\ >\ holds"),
+            ("place", r"(?:.* > )?more"),
+            ("written", "group > own"),
+            ("place", r"(?:.* > )?per\ theme"),
+        ])
+        self.assertTrue(tests[0].pattern.fullmatch("group > checks > holds"))
+        self.assertTrue(tests[3].pattern.fullmatch("group > per theme"))
+        self.assertFalse(tests[3].pattern.fullmatch("group > per theme of mine"))
+
+    def test_only_vitests_functions_are_read_by_the_names_the_file_gives_them(self):
+        source = """
+import { describe as group, it as check } from 'vitest';
+import { test } from './testing';
+const fixture = check.extend({ page: 1 });
+group('renamed', () => {
+  check('a check', () => {});
+  fixture('with a fixture', () => {});
+  test('not vitest', 'a helper of the file');
+  /x/.test('not a test either');
+  page.it('nor this');
+});
+"""
+        self.assertEqual(names(source, "a.test.ts"), [
+            ("written", "renamed > a check"),
+            ("written", "renamed > with a fixture"),
+        ])
+
+
+class Files(unittest.TestCase):
+    def test_the_test_files_are_those_vitests_default_include_finds(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write(root, {name: "" for name in [
+                "src/a.test.ts", "src/b.spec.tsx", "src/c.browser.test.tsx", "src/d.test.mjs", "build/e.test.cts",
+                "src/f.ts", "src/g.test.css", "node_modules/x/h.test.ts", ".git/i.test.ts", "src/j.test.ts.snap",
+            ]})
+            self.assertEqual(fp.test_files(root), [
+                "build/e.test.cts", "src/a.test.ts", "src/b.spec.tsx", "src/c.browser.test.tsx", "src/d.test.mjs",
+            ])
+
+
+class Requests(unittest.TestCase):
+    def test_each_name_goes_to_the_files_that_hold_it_or_whose_patterns_match_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write(root, {
+                "src/a.test.ts": "describe('a', () => { it('one', () => {}); it(`per ${x}`, () => {}); });\n",
+                "src/b.test.ts": (
+                    "describe('a', () => { it('one', () => {}); });\ndescribe('b', () => { it('two', () => {}); });\n"
+                ),
+                "src/c.browser.test.tsx": "describe.each([1])('c %s', () => { it('three', () => {}); });\n",
+            })
+            request = fp.Request(fp.read_names([
+                " a > one ", "b > two", "a > per light", "c 1 > three", "a > none", "", "b > two",
+            ]), fp.every_test(root))
+            self.assertEqual(request.files, {
+                "a > one": ["src/a.test.ts", "src/b.test.ts"],
+                "b > two": ["src/b.test.ts"],
+                "a > per light": ["src/a.test.ts"],
+                "c 1 > three": ["src/c.browser.test.tsx"],
+            })
+            self.assertEqual(request.unheld, ["a > none"])
+            self.assertEqual(request.built, {"a > per light": ["template"], "c 1 > three": ["each"]})
+            self.assertEqual(request.every_file(), ["src/a.test.ts", "src/b.test.ts", "src/c.browser.test.tsx"])
+
+    def test_the_name_pattern_joins_the_titles_by_a_space_and_escapes_what_javascript_reads(self):
+        self.assertEqual(
+            fp.name_pattern(["a > b (c) [d] 1.5 * $x / y", "e"]),
+            r"^(?:a b \(c\) \[d\] 1\.5 \* \$x \/ y|e)$",
+        )
+
+
+class Results(unittest.TestCase):
+    JUNIT = """<?xml version="1.0" encoding="UTF-8" ?>
+<testsuites name="vitest tests" tests="3" failures="2" errors="0" time="0.1">
+    <testsuite name="src/broken.test.ts" tests="1" failures="1" errors="0" skipped="0" time="0">
+        <testcase classname="src/broken.test.ts" name="src/broken.test.ts" time="0">
+            <failure message="Cannot find module './gone'" type="Error">Error: Cannot find module './gone'
+ at src/broken.test.ts:2:1</failure>
+        </testcase>
+    </testsuite>
+    <testsuite name="src/a.test.ts" tests="3" failures="1" errors="0" skipped="1" time="0.1">
+        <testcase classname="src/a.test.ts" name="a &gt; one" time="0.01"></testcase>
+        <testcase classname="src/a.test.ts" name="a &gt; two" time="0.02"><failure message="no" type="AssertionError">no</failure></testcase>
+        <testcase classname="src/a.test.ts" name="a &gt; three" time="0"><skipped/></testcase>
+    </testsuite>
+</testsuites>
+"""
+
+    def test_a_file_that_did_not_load_becomes_a_unit_not_built_and_the_tests_stay_as_vitest_wrote_them(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "page.xml"
+            path.write_text(self.JUNIT, encoding="utf-8")
+            self.assertEqual(fp.mend(path), ["src/broken.test.ts"])
+            root = ET.parse(path).getroot()
+            broken = root.find("testsuite[@name='src/broken.test.ts']")
+            self.assertEqual(broken.findall("testcase"), [])
+            self.assertTrue(broken.find("error").text.startswith("Error: Cannot find module './gone'"))
+            self.assertEqual(fp.outcomes(path), {
+                "a > one": [("src/a.test.ts", "passed")],
+                "a > two": [("src/a.test.ts", "failed")],
+                "a > three": [("src/a.test.ts", "skipped")],
+            })
+            # A file with nothing to mend is left as it is.
+            before = path.read_text(encoding="utf-8")
+            self.assertEqual(fp.mend(path), [])
+            self.assertEqual(path.read_text(encoding="utf-8"), before)
+
+
+class Time(unittest.TestCase):
+    def test_the_pieces_add_up_to_the_total(self):
+        records = [{"pid": 1, "script": "/r/node_modules/vitest/vitest.mjs", "cpu": 0.6},
+                   {"pid": 2, "script": "/r/node_modules/vitest/dist/workers/forks.js", "cpu": 0.4}]
+        result = fp.account(records, "/r/node_modules/vitest/vitest.mjs", own=0.3, children=1.5, finding=0.2)
+        p = {k: round(v, 6) for k, v in result["pieces"].items()}
+        self.assertEqual(p, {"finding": 0.2, "vitest": 0.6, "workers": 0.4, "rest": 0.5, "own": 0.1})
+        self.assertAlmostEqual(sum(result["pieces"].values()), result["total"])
+        self.assertIn("Node processes that recorded their time: 2.", fp.time_table(result, 0))
+
+
+# A stand-in for Vitest: it starts a child process of Node, which it stops with SIGTERM as Vitest stops its workers, and
+# a program that spends a third of a second of processor time and outlives it, as the browser's processes do; and it
+# writes a JUnit file for the files and the pattern it is given, each test of FILES that the pattern selects passing.
+STAND_IN = r"""
+const fs = require("fs");
+const { fork, spawn } = require("child_process");
+const FILES = %s;
+if (process.argv[2] === "child") { setInterval(() => {}, 1000); return; }
+const args = process.argv.slice(3);
+const pattern = new RegExp(args.find((a) => a.startsWith("--testNamePattern=")).slice(18));
+const out = args.find((a) => a.startsWith("--outputFile.junit=")).slice(19);
+fs.writeFileSync(process.env.FAST_PAGE_TESTS_STAND_IN, JSON.stringify(args));
+const spin = "import time\nt = time.process_time()\nwhile time.process_time() - t < 0.35: pass";
+spawn(process.env.FAST_PAGE_TESTS_PYTHON, ["-c", spin], { detached: true, stdio: "ignore" }).unref();
+const child = fork(__filename, ["child"]);
+setTimeout(() => {
+  child.kill();
+  child.on("exit", () => {
+    const suites = args.filter((a) => !a.startsWith("-") && FILES[a]).map((file) => {
+      if (FILES[file] === "broken")
+        return `<testsuite name="${file}"><testcase classname="${file}" name="${file}"><failure message="no">no</failure></testcase></testsuite>`;
+      const cases = FILES[file].map((name) => {
+        const run = pattern.test(name.split(" > ").join(" "));
+        return `<testcase classname="${file}" name="${name.replace(/>/g, "&gt;")}">${run ? "" : "<skipped/>"}</testcase>`;
+      });
+      return `<testsuite name="${file}">${cases.join("")}</testsuite>`;
+    });
+    fs.writeFileSync(out, `<testsuites>${suites.join("")}</testsuites>\n`);
+    process.exit(0);
+  });
+}, 200);
+"""
+
+
+class Request(unittest.TestCase):
+    def tree(self, root: Path):
+        write(root, {
+            "src/a.test.ts": "describe('a', () => { it('one', () => {}); it('two', () => {}); });\n",
+            "src/b.test.ts": "describe('b', () => { it(`per ${x}`, () => {}); });\n",
+            "src/broken.test.ts": "it('never loads', () => {});\n",
+            "src/other.test.ts": "it('not named', () => {});\n",
+        })
+        files = {"src/a.test.ts": ["a > one", "a > two"], "src/b.test.ts": ["b > per light"],
+                 "src/broken.test.ts": "broken"}
+        # Node runs a `.mjs` file as a module; the stand-in is CommonJS, so the entry loads it.
+        write(root, {"node_modules/vitest/vitest.mjs": "import './stand-in.cjs';\n",
+                     "node_modules/vitest/stand-in.cjs": STAND_IN % json.dumps(files)})
+
+    def run_main(self, args: list) -> tuple:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            code = fp.main(args)
+        return code, out.getvalue()
+
+    def test_a_request_runs_only_the_files_of_its_names_and_writes_what_became_of_each(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, results = Path(tmp) / "client", Path(tmp) / "results"
+            self.tree(root)
+            given = Path(tmp) / "given.json"
+            os.environ.update(FAST_PAGE_TESTS_STAND_IN=str(given), FAST_PAGE_TESTS_PYTHON=sys.executable)
+            try:
+                code, out = self.run_main(["--root", str(root), "--results", str(results),
+                                           "a > one", "b > per light", "b > per nothing", "never loads", "no > such"])
+            finally:
+                del os.environ["FAST_PAGE_TESTS_STAND_IN"], os.environ["FAST_PAGE_TESTS_PYTHON"]
+            args = json.loads(given.read_text())
+            # Only the files that hold a name, and only the named tests selected.
+            self.assertEqual([a for a in args if not a.startswith("-")],
+                             ["src/a.test.ts", "src/b.test.ts", "src/broken.test.ts"])
+            self.assertIn("--testNamePattern=^(?:a one|b per light|b per nothing|never loads)$", args)
+            self.assertEqual(code, 1)  # a file did not load
+            self.assertIn("  a > one: passed in src/a.test.ts", out)
+            self.assertIn("  b > per light: passed in src/b.test.ts", out)
+            self.assertIn("  b > per nothing: no test of the files run has it", out)
+            self.assertIn("  never loads: not loaded (src/broken.test.ts)", out)
+            self.assertIn("  no > such: no page test has it", out)
+            self.assertIn("No page test has this name: no > such", out)
+            self.assertEqual(fp.outcomes(results / "page.xml")["a > two"], [("src/a.test.ts", "skipped")])
+            # The stand-in and the child it stopped with SIGTERM each recorded its time; on Linux, the time of the
+            # program left behind is counted too.
+            self.assertIn("Node processes that recorded their time: 2.", out)
+            if sys.platform.startswith("linux"):
+                rest = next(line for line in out.splitlines() if "other programs" in line)
+                self.assertGreaterEqual(float(rest.split()[-1]), 0.3, out)
+            # The results of an earlier request are never taken for this one's.
+            code, _ = self.run_main(["--root", str(root), "--results", str(results), "a > one"])
+            self.assertEqual(code, 2)
+
+    def test_a_request_whose_names_no_test_has_runs_nothing_and_writes_no_test(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, results = Path(tmp) / "client", Path(tmp) / "results"
+            self.tree(root)
+            code, out = self.run_main(["--root", str(root), "--results", str(results), "tests::a_rust_test"])
+            self.assertEqual(code, 0)
+            self.assertEqual((results / "page.xml").read_text(), "<testsuites/>\n")
+            self.assertIn("tests::a_rust_test: no page test has it", out)
+
+    def test_the_list_against_vitests_own_says_what_the_reading_misses(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "client"
+            self.tree(root)
+            listed = Path(tmp) / "list.json"
+            listed.write_text(json.dumps([
+                {"name": "a > one", "file": str(root / "src/a.test.ts")},
+                {"name": "b > per dark", "file": str(root / "src/b.test.ts")},
+                {"name": "made > elsewhere", "file": str(root / "src/a.test.ts")},
+            ]))
+            code, out = self.run_main(["--root", str(root), "--list", "--against", str(listed)])
+            self.assertEqual(code, 1)
+            self.assertIn("  written      1\n  template     1\n", out)
+            self.assertIn("  not found    1\n    src/a.test.ts\tmade > elsewhere", out)
+            self.assertIn("Names written in the sources that Vitest does not list: 3", out)
+
+
+if __name__ == "__main__":
+    unittest.main()

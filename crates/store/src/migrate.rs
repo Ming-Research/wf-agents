@@ -13,7 +13,7 @@
 //!
 //! The bridge from the numbering the migrations had before the names ([`bridge`]) is for the database the installation
 //! already had, and for the copies of it taken before. It goes, together with [`STEPS`], [`LEGACY_LAST`], and the table
-//! `schema_version` that the tests' first schema (`tests/store/schema-1.sql`) makes, when no database or copy that
+//! `schema_version` that the tests' first schema (`tests/all/store/schema-1.sql`) makes, when no database or copy that
 //! holds a version number is to be opened any more.
 
 use std::collections::BTreeSet;

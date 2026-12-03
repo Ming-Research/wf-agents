@@ -9,8 +9,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use service::Clock;
-use work::Time;
+use tokio::time::Instant;
 
 use super::api::{Api, Check, Jobs, Listed, One, Run};
 use crate::host::Failed;
@@ -36,7 +35,7 @@ struct Seen {
     /// The entity tag of the answer that gave the runs, which the next look sends.
     tag: Option<String>,
     /// When the last look was sent; none before the first.
-    at: Option<Time>,
+    at: Option<Instant>,
 }
 
 /// What the last look at a run by its number found, locked while a wait looks at it.
@@ -49,7 +48,7 @@ struct SeenOne {
     /// The entity tag of the answer that gave the run, which the next look sends.
     tag: Option<String>,
     /// When the last look was sent; none before the first.
-    at: Option<Time>,
+    at: Option<Instant>,
 }
 
 /// What the last look at the jobs of a run found, locked while a wait looks at them.
@@ -62,7 +61,7 @@ struct SeenJobs {
     /// The entity tag of the answer that gave the jobs, which the next look sends.
     tag: Option<String>,
     /// When the last look was sent; none before the first.
-    at: Option<Time>,
+    at: Option<Instant>,
 }
 
 /// The runs of a workflow as a look found them, and when that look was sent.
@@ -70,7 +69,7 @@ pub(super) struct Found {
     pub(super) runs: Vec<Run>,
     /// Whether they are every run there is.
     pub(super) all: bool,
-    pub(super) at: Time,
+    pub(super) at: Instant,
 }
 
 impl Looks {
@@ -80,7 +79,7 @@ impl Looks {
     /// enough.
     pub(super) async fn runs(
         &self,
-        (api, clock): (&impl Api, &dyn Clock),
+        api: &impl Api,
         workflow: &str,
         branch: &str,
         within: Duration,
@@ -94,7 +93,7 @@ impl Looks {
         };
         let mut seen = seen.lock().await;
         if let Some(at) = seen.at
-            && time(clock)?.since(at) < within
+            && at.elapsed() < within
         {
             return Ok(Found {
                 runs: seen.runs.clone(),
@@ -102,7 +101,7 @@ impl Looks {
                 at,
             });
         }
-        let sent = time(clock)?;
+        let sent = Instant::now();
         match api.runs(workflow, branch, seen.tag.as_deref()).await? {
             Listed::Runs { runs, all, tag } => {
                 seen.runs = runs;
@@ -121,12 +120,7 @@ impl Looks {
 
     /// The run of this number: as the last look found it, where it was sent less than `within` ago, so that a zero
     /// `within` asks for a look sent now; or else as a look sent now finds it.
-    pub(super) async fn run(
-        &self,
-        (api, clock): (&impl Api, &dyn Clock),
-        id: u64,
-        within: Duration,
-    ) -> Result<Run, Failed> {
+    pub(super) async fn run(&self, api: &impl Api, id: u64, within: Duration) -> Result<Run, Failed> {
         let seen = {
             // default: a poisoned lock is taken over because the map of looks it guards is still sound.
             let mut one = self.one.lock().unwrap_or_else(PoisonError::into_inner);
@@ -135,11 +129,11 @@ impl Looks {
         let mut seen = seen.lock().await;
         if let Some(at) = seen.at
             && let Some(run) = &seen.run
-            && time(clock)?.since(at) < within
+            && at.elapsed() < within
         {
             return Ok(run.clone());
         }
-        let sent = time(clock)?;
+        let sent = Instant::now();
         match api.one_run(id, seen.tag.as_deref()).await? {
             One::Run { run, tag } => {
                 seen.run = Some(run);
@@ -158,12 +152,7 @@ impl Looks {
 
     /// The jobs of the run: as the last look found them, where it was sent less than `within` ago, so that a zero
     /// `within` asks for a look sent now; or else as a look sent now finds them.
-    pub(super) async fn jobs(
-        &self,
-        (api, clock): (&impl Api, &dyn Clock),
-        run: u64,
-        within: Duration,
-    ) -> Result<Vec<Check>, Failed> {
+    pub(super) async fn jobs(&self, api: &impl Api, run: u64, within: Duration) -> Result<Vec<Check>, Failed> {
         let seen = {
             // default: a poisoned lock is taken over because the map of looks it guards is still sound.
             let mut of = self.jobs.lock().unwrap_or_else(PoisonError::into_inner);
@@ -171,11 +160,11 @@ impl Looks {
         };
         let mut seen = seen.lock().await;
         if let Some(at) = seen.at
-            && time(clock)?.since(at) < within
+            && at.elapsed() < within
         {
             return Ok(seen.jobs.clone());
         }
-        let sent = time(clock)?;
+        let sent = Instant::now();
         match api.jobs(run, seen.tag.as_deref()).await? {
             Jobs::Listed { jobs, tag } => {
                 seen.jobs = jobs;
@@ -194,9 +183,4 @@ impl Looks {
         // default: a poisoned lock is taken over to let a look go from a sound map.
         self.one.lock().unwrap_or_else(PoisonError::into_inner).remove(&run);
     }
-}
-
-/// The time the clock reads now; a clock that cannot be read is a refusal no wait mends.
-pub(super) fn time(clock: &dyn Clock) -> Result<Time, Failed> {
-    clock.now().map_err(Failed::refused)
 }

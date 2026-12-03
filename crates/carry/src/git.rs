@@ -153,6 +153,8 @@ fn command(dir: &Path, with: &With, args: &[&str]) -> Command {
 /// environment of only what [`said`] says, and no prompt and no input unless its caller gives one. A test of the
 /// repository (`git_sites` of the command crate) fails where git is started from any other place.
 fn build(dir: &Path, with: &With, args: &[&str]) -> std::process::Command {
+    #[cfg(test)]
+    tests::starts::record(dir, args);
     let settings = (with.settings.iter()).flat_map(|setting| ["-c", setting.as_str()]);
     let mut command = crate::programs::command_std("git");
     command
@@ -224,7 +226,7 @@ pub(crate) async fn bytes(dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> 
 /// arguments, so that no path is read as an option; one that holds a line break, which that input cannot carry, is
 /// refused.
 pub(crate) async fn blobs(dir: &Path, commit: &str, paths: &[&str]) -> Result<Vec<Option<Vec<u8>>>, String> {
-    let out = cat_file(dir, commit, paths, "--batch").await?;
+    let out = cat_file(dir, &of_commit(commit, paths), "--batch").await?;
     batch(&out, paths.len())
 }
 
@@ -234,29 +236,79 @@ pub(crate) async fn holds(dir: &Path, commit: &str, paths: &[&str]) -> Result<Ve
     if paths.is_empty() {
         return Ok(Vec::new());
     }
-    let out = cat_file(dir, commit, paths, "--batch-check").await?;
-    let text = String::from_utf8_lossy(&out);
-    let lines: Vec<&str> = text.lines().collect();
-    if lines.len() != paths.len() {
-        return Err(format!(
-            "git cat-file --batch-check said {} lines for {} paths",
-            lines.len(),
-            paths.len()
-        ));
-    }
-    Ok(lines
-        .into_iter()
-        .map(|line| !(line.ends_with(" missing") || line.ends_with(" ambiguous")))
-        .collect())
+    let found = objects(dir, &of_commit(commit, paths)).await?;
+    Ok(found.iter().map(Option::is_some).collect())
 }
 
-/// What one run of `git cat-file` in `mode` gives for each of these paths of the commit, which it is given on its
-/// input one to a line.
-async fn cat_file(dir: &Path, commit: &str, paths: &[&str], mode: &str) -> Result<Vec<u8>, String> {
-    use tokio::io::AsyncWriteExt;
-    if let Some(path) = paths.iter().find(|p| p.contains('\n')) {
+/// The names of these paths of the commit, as `git cat-file` takes them: `<commit>:<path>`.
+fn of_commit(commit: &str, paths: &[&str]) -> Vec<String> {
+    paths.iter().map(|path| format!("{commit}:{path}")).collect()
+}
+
+/// The object each of these names names, in their order, as one run of `git cat-file --batch-check` in the directory
+/// resolves them: a name as `git rev-parse` takes one, such as `refs/heads/<branch>^{commit}`, `<commit>^{tree}` or
+/// `<commit>:<path>`; none for a name that names no object, or more than one. One start of git answers every name, and
+/// the names are given on its input, never as its arguments, so that no name is read as an option.
+pub(crate) async fn objects<S: AsRef<str>>(dir: &Path, names: &[S]) -> Result<Vec<Option<String>>, String> {
+    if names.is_empty() {
+        return Ok(Vec::new());
+    }
+    let out = cat_file(dir, names, "--batch-check").await?;
+    let text = String::from_utf8_lossy(&out);
+    let lines: Vec<&str> = text.lines().collect();
+    if lines.len() != names.len() {
         return Err(format!(
-            "git cat-file cannot be given the path {path:?}, which holds a line break"
+            "git cat-file --batch-check said {} lines for {} names",
+            lines.len(),
+            names.len()
+        ));
+    }
+    lines
+        .into_iter()
+        .map(|line| {
+            if line.ends_with(" missing") || line.ends_with(" ambiguous") {
+                return Ok(None);
+            }
+            match line.split(' ').next() {
+                Some(id) if !id.is_empty() => Ok(Some(id.to_string())),
+                _ => Err(format!(
+                    "git cat-file --batch-check said {line:?}, which names no object"
+                )),
+            }
+        })
+        .collect()
+}
+
+/// The object each of these names names, as [`objects`] finds them in one start of git; or, where a name names none,
+/// that it does not.
+pub(crate) async fn named<S: AsRef<str>>(dir: &Path, names: &[S]) -> Result<Vec<String>, String> {
+    let found = objects(dir, names).await?;
+    (names.iter().zip(found))
+        .map(|(name, found)| {
+            let name = name.as_ref();
+            found.ok_or_else(|| format!("{name} names no object in {}", dir.display()))
+        })
+        .collect()
+}
+
+/// The objects two names name, as [`named`] finds them in one start of git.
+pub(crate) async fn two(dir: &Path, one: &str, other: &str) -> Result<(String, String), String> {
+    match named(dir, &[one, other]).await?.as_slice() {
+        [one, other] => Ok((one.clone(), other.clone())),
+        found => Err(format!("git named {} objects for two names", found.len())),
+    }
+}
+
+/// What one run of `git cat-file` in `mode` gives for each of these lines, which it is given on its input one to a
+/// line; a line git would read as another is refused.
+async fn cat_file<S: AsRef<str>>(dir: &Path, lines: &[S], mode: &str) -> Result<Vec<u8>, String> {
+    use tokio::io::AsyncWriteExt;
+    // Git ends a line of its input at a line break, ends a name at a NUL and drops a carriage return that ends a line,
+    // so that such a name would be read as another.
+    let unreadable = |line: &str| line.contains('\n') || line.contains('\0') || line.ends_with('\r');
+    if let Some(line) = lines.iter().map(AsRef::as_ref).find(|line| unreadable(line)) {
+        return Err(format!(
+            "git cat-file cannot be given {line:?}, which holds a line break or a NUL, or ends in a carriage return"
         ));
     }
     let mut reading = command(dir, &With::default(), &["cat-file", mode]);
@@ -267,7 +319,7 @@ async fn cat_file(dir: &Path, commit: &str, paths: &[&str], mode: &str) -> Resul
         .kill_on_drop(true);
     let mut child = reading.spawn().map_err(|e| format!("git cannot be run: {e}"))?;
     let mut stdin = child.stdin.take().ok_or("git cat-file was given no input")?;
-    let input: String = paths.iter().map(|path| format!("{commit}:{path}\n")).collect();
+    let input: String = lines.iter().map(|line| format!("{}\n", line.as_ref())).collect();
     // The input is written while the output is read: git answers each line as it reads it, and would wait for its
     // output to be read while its input waits to be written. It is closed once written, so that git ends.
     let writing = async move {
@@ -340,6 +392,9 @@ pub async fn start(project: &Project, place: &Place, at: &str, main: &str) -> Re
     let repo = &project.repo;
     let branch = place.reference();
     let kept = said(repo, &["rev-parse", "--verify", "--quiet", &branch]).await?.ok;
+    // The commit of main the branch started from, where the branch is made here at `at`: the newest commit `at` and
+    // main have in common, which is asked before the branch is made.
+    let mut made_from = None;
     if place.dir.exists() {
         let on = git(&place.dir, &["symbolic-ref", "--quiet", "HEAD"]).await?;
         if on != branch {
@@ -364,26 +419,41 @@ pub async fn start(project: &Project, place: &Place, at: &str, main: &str) -> Re
             // A branch with no history in common with main could never be merged into it. It is refused before the
             // branch is made: a branch made is taken as it is by the next start, which reads nothing of what the item
             // continues, so the work would stay stuck at it.
-            let shared = said(repo, &["merge-base", main, at]).await?;
-            match shared.code {
-                Some(0) => {}
-                Some(1) => {
-                    return Err(format!(
-                        "the commit {at} has no history in common with main, which is {main}: a branch made there \
-                         could never be merged into main, so the work's branch is not made"
-                    ));
+            // A branch made at main's head itself, named by its id, holds it: that is the newest commit they share.
+            let shared = match at == main && is_an_id(main) {
+                true => main.to_string(),
+                false => {
+                    let shared = said(repo, &["merge-base", main, at]).await?;
+                    match shared.code {
+                        Some(0) => shared.out,
+                        Some(1) => {
+                            return Err(format!(
+                                "the commit {at} has no history in common with main, which is {main}: a branch made \
+                                 there could never be merged into main, so the work's branch is not made"
+                            ));
+                        }
+                        _ => return Err(format!("git merge-base {main} {at}: {}", shared.err)),
+                    }
                 }
-                _ => return Err(format!("git merge-base {main} {at}: {}", shared.err)),
-            }
+            };
             git(repo, &["worktree", "add", "-b", &place.branch, &dir, at]).await?;
+            made_from = Some(shared);
         }
     }
-    let from = git(repo, &["merge-base", main, &branch]).await?;
+    let from = match made_from {
+        Some(from) => from,
+        None => git(repo, &["merge-base", main, &branch]).await?,
+    };
     Ok(Started {
         place: place.clone(),
         from,
         kept,
     })
+}
+
+/// Whether the name is a whole object id, of SHA-1 or of SHA-256, and no name of a reference.
+fn is_an_id(name: &str) -> bool {
+    matches!(name.len(), 40 | 64) && name.chars().all(|c| c.is_ascii_hexdigit())
 }
 
 /// Whether there is a symbolic link at the path itself, read by the link's own metadata and not its target's.
@@ -628,8 +698,8 @@ pub(crate) async fn take_in(dir: &Path, main: &str, project: &Project, whose: Wh
     let commits = &project.commits;
     if said(dir, &["merge-base", "--is-ancestor", main, "HEAD"]).await?.ok {
         // The check's own merge of this main, made by a check that stopped before it was recorded, is still its own.
-        let ours = merged_as(dir, main, &message, commits).await?.is_some();
-        return Ok((git(dir, &["rev-parse", "HEAD"]).await?, ours));
+        let (head, ours) = head_merged_as(dir, main, &message, commits).await?;
+        return Ok((head, ours.is_some()));
     }
     Ok((merge_as(dir, main, &message, commits).await?, true))
 }
@@ -645,18 +715,29 @@ pub(crate) async fn merged_as(
     message: &str,
     commits: &Commits,
 ) -> Result<Option<(String, String)>, String> {
+    Ok(head_merged_as(dir, main, message, commits).await?.1)
+}
+
+/// The head of the branch checked out in the worktree, and what [`merged_as`] says of it, read in one start of git.
+async fn head_merged_as(
+    dir: &Path,
+    main: &str,
+    message: &str,
+    commits: &Commits,
+) -> Result<(String, Option<(String, String)>), String> {
     let head = git(dir, &["log", "-1", "--format=%H%x00%ae%x00%P%x00%B", "HEAD"]).await?;
     let fields: Vec<&str> = head.splitn(4, '\0').collect();
     let [commit, email, parents, body] = fields.as_slice() else {
-        return Ok(None);
+        return Err(format!("git log said {head:?} of HEAD, which is not its four fields"));
     };
     let parents: Vec<&str> = parents.split(' ').collect();
-    Ok(match parents.as_slice() {
+    let ours = match parents.as_slice() {
         [first, merged] if *email == commits.email && *merged == main && body.trim_end() == message.trim_end() => {
             Some((commit.to_string(), first.to_string()))
         }
         _ => None,
-    })
+    };
+    Ok((commit.to_string(), ours))
 }
 
 /// The option, given before git's command, that has git read the files' attributes from the tree of `main`, a commit of
@@ -855,6 +936,9 @@ pub async fn merge(
     checked: Option<&str>,
 ) -> Result<String, NotMerged> {
     let repo = &project.repo;
+    // The configuration is refused first: the look at what the owner's checkout holds uncommitted runs the filters it
+    // names on a file whose time changed.
+    configuration(project, place).await?;
     let on = git(repo, &["symbolic-ref", "--quiet", "--short", "HEAD"]).await?;
     if on != project.main {
         return Err(NotMerged::refused(format!(
@@ -870,7 +954,6 @@ pub async fn merge(
             repo.display()
         )));
     }
-    configuration(project, place).await?;
     let merging = || async {
         said(repo, &["rev-parse", "--quiet", "--verify", "MERGE_HEAD"])
             .await

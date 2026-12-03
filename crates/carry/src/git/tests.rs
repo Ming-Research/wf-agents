@@ -7,6 +7,7 @@ use store::WorkNumber;
 use super::*;
 
 mod local_host;
+pub(crate) mod starts;
 
 /// Why a merge was refused, where it was refused for another cause than a moved main.
 fn failed(refused: NotMerged) -> String {
@@ -49,6 +50,46 @@ pub(crate) fn commit(dir: &Path, file: &str, text: &str) -> String {
     run(dir, &["rev-parse", "HEAD"])
 }
 
+/// Waits until the file is there, as a command a test runs says it has begun by making it, looking every millisecond;
+/// for ten seconds at most.
+pub(crate) async fn appears(file: &Path) {
+    let began = std::time::Instant::now();
+    while !file.exists() {
+        assert!(
+            began.elapsed() < std::time::Duration::from_secs(10),
+            "{} did not appear",
+            file.display()
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+    }
+}
+
+/// Holds the lock until something waits for it, and then lets it go to what waits. Before each look `still` checks
+/// that nothing the lock holds back has gone on, and fails the test where something has. The lock is fair: a release
+/// hands it at once to what waits, so that taking it again just after fails where something waits and passes where
+/// nothing does. For ten seconds of real time at most.
+pub(crate) async fn held_until_waited_for<'a>(
+    lock: &'a tokio::sync::Mutex<()>,
+    guard: tokio::sync::MutexGuard<'a, ()>,
+    mut still: impl FnMut(),
+) {
+    let began = std::time::Instant::now();
+    let mut guard = guard;
+    loop {
+        still();
+        drop(guard);
+        match lock.try_lock() {
+            Err(_) => return,
+            Ok(again) => guard = again,
+        }
+        assert!(
+            began.elapsed() < std::time::Duration::from_secs(10),
+            "nothing waited for the lock"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+}
+
 /// The installation's tag the tests' places are named with.
 pub(crate) const TAG: &str = "0a1b2c3d";
 
@@ -58,18 +99,47 @@ impl Repo {
         place(&self.data, TAG, work)
     }
 
-    /// A new repository, whose check is this command.
+    /// A new repository, whose check is this command: a copy of the one [`make`] makes, made once.
     pub(crate) fn new(check: &str) -> Repo {
+        Repo::made_once(check, "repository", "", |_| ())
+    }
+
+    /// A repository and its data directory, whose check is this command, copied from the one made once for its
+    /// content: the repository [`make`] makes, and what `more` then makes in the directory that holds `repo` and
+    /// `data`, as `source`, the text of the file that calls, says it.
+    ///
+    /// The one made once is in the directory of the test program's build, where the next test's process finds it:
+    /// making one takes four runs of git and more, a copy one. Its name is a hash of `kind`, `source` and the source of
+    /// this file, which holds [`make`], so that a change of either makes another one. It is made whole under another
+    /// name and then named at once, so that a test, in this process or another, finds it whole or not at all, and
+    /// never one made by other code. The copy's index is brought up to date with its files, which are new files to
+    /// the system, as git would find them anyway.
+    pub(crate) fn made_once(check: &str, kind: &str, source: &str, more: impl FnOnce(&Path)) -> Repo {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        (kind, source, include_str!("tests.rs")).hash(&mut hasher);
+        let program = std::env::current_exe().expect("the test program's path");
+        let build = (program.parent().and_then(Path::parent)).expect("the directory of the test program's build");
+        let made = build
+            .join("carry-tests")
+            .join(format!("{kind}-{:016x}", hasher.finish()));
+        if !made.is_dir() {
+            let tests = made.parent().expect("the directory of the tests' repositories");
+            std::fs::create_dir_all(tests).expect("the directory of the tests' repositories is made");
+            let making = tempfile::tempdir_in(tests).expect("a directory to make it in");
+            let whole = making.path().join("made");
+            make(&whole.join("repo"));
+            std::fs::create_dir_all(whole.join("data")).expect("the data directory is made");
+            more(&whole);
+            if let Err(e) = std::fs::rename(&whole, &made) {
+                // A test in another process made it first, under the same name, from the same content.
+                assert!(made.is_dir(), "{} cannot be named: {e}", made.display());
+            }
+        }
         let dir = tempfile::tempdir().expect("a directory");
-        let repo = dir.path().join("repo");
-        let data = dir.path().join("data");
-        std::fs::create_dir_all(&repo).unwrap();
-        std::fs::create_dir_all(&data).unwrap();
-        run(&repo, &["init", "-q", "-b", "main"]);
-        run(&repo, &["config", "user.name", "Tester"]);
-        run(&repo, &["config", "user.email", "tester@example.com"]);
-        run(&repo, &["config", "commit.gpgsign", "false"]);
-        commit(&repo, "greeting.txt", "Hello.\n");
+        copied(&made, dir.path());
+        let (repo, data) = (dir.path().join("repo"), dir.path().join("data"));
+        run(&repo, &["update-index", "-q", "--refresh"]);
         Repo {
             _dir: dir,
             project: Project {
@@ -82,6 +152,53 @@ impl Repo {
             },
             check: check.to_string(),
             data,
+        }
+    }
+}
+
+/// Makes the repository [`Repo::made_once`] copies at `repo`: on its main branch, with a greeting committed. Its
+/// configuration names the identity of the tests' commits, signs nothing, and runs no maintenance of git's own after a
+/// commit, a fetch or a push, which no test reads and which would start one more program each time.
+fn make(repo: &Path) {
+    std::fs::create_dir_all(repo).unwrap();
+    run(repo, &["init", "-q", "-b", "main"]);
+    no_maintenance(&repo.join(".git"));
+    // The identity of the tests' commits, and no signing, written as `git config` writes the three keys: one write in
+    // place of a program for each key.
+    let mut config = (std::fs::OpenOptions::new().append(true))
+        .open(repo.join(".git/config"))
+        .expect("the repository's config opens");
+    std::io::Write::write_all(
+        &mut config,
+        b"[user]\n\tname = Tester\n\temail = tester@example.com\n[commit]\n\tgpgsign = false\n",
+    )
+    .expect("the repository's config is written");
+    commit(repo, "greeting.txt", "Hello.\n");
+}
+
+/// Turns off git's maintenance after a commit, a fetch or a push in the repository whose git directory this is, as
+/// `git config maintenance.auto false` writes it.
+pub(crate) fn no_maintenance(git_dir: &Path) {
+    let mut config = (std::fs::OpenOptions::new().append(true))
+        .open(git_dir.join("config"))
+        .expect("the repository's config opens");
+    std::io::Write::write_all(&mut config, b"[maintenance]\n\tauto = false\n")
+        .expect("the repository's config is written");
+}
+
+/// Copies the directory and everything in it to `to`, which it makes; a repository made holds only files and
+/// directories.
+fn copied(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).expect("the directory is made");
+    for entry in std::fs::read_dir(from).expect("the directory is read") {
+        let entry = entry.expect("an entry of the directory");
+        let (from, to) = (entry.path(), to.join(entry.file_name()));
+        let kind = entry.file_type().expect("the entry's kind");
+        if kind.is_dir() {
+            copied(&from, &to);
+        } else {
+            assert!(kind.is_file(), "{} is neither a file nor a directory", from.display());
+            std::fs::copy(&from, &to).expect("the file is copied");
         }
     }
 }
@@ -441,6 +558,36 @@ async fn the_start_runs_no_hook_of_the_repository() {
         .await
         .expect("the work starts");
     assert!(!marked.exists(), "the repository's hook was run");
+}
+
+/// Names a clean filter, run by this program, for every file of the repository, in its configuration and in the
+/// attributes of its own (`info/attributes`), and moves the time of the tracked file at `file` on: the next look at
+/// what is uncommitted reads that file again, through the filter.
+pub(crate) fn filtering(repo: &Path, program: &Path, file: &Path) {
+    run(repo, &["config", "filter.x.clean", &program.display().to_string()]);
+    std::fs::write(repo.join(".git/info/attributes"), "* filter=x\n").unwrap();
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+    (std::fs::File::options().write(true).open(file).unwrap())
+        .set_modified(later)
+        .unwrap();
+}
+
+// The merge into main first looks at what the owner's checkout holds uncommitted, which runs the clean filter the
+// configuration names on a tracked file whose time changed, whatever the settings every git command is given: the
+// configuration is refused before that look, and the filter does not run.
+#[tokio::test]
+async fn the_merge_refuses_a_filter_before_it_looks_at_the_owners_checkout() {
+    let repo = Repo::new("true");
+    let started = start(&repo.project, &repo.place(WORK), "main", "main").await.unwrap();
+    let head = commit(&started.place.dir, "farewell.txt", "Bye.\n");
+    let (program, marked) = (repo.data.join("clean"), repo.data.join("clean-ran"));
+    marking(&program, &marked);
+    filtering(&repo.project.repo, &program, &repo.project.repo.join("greeting.txt"));
+    let refused = merge(&repo.project, &repo.place(WORK), NAME, WHOSE, Some(&head))
+        .await
+        .expect_err("refused");
+    assert!(failed(refused).contains("filter.x.clean"));
+    assert!(!marked.exists(), "the clean filter was run");
 }
 
 #[tokio::test]
@@ -1016,4 +1163,40 @@ fn a_commit_the_settings_page_makes_runs_no_hook_of_the_repository() {
     blocking_text(dir, &["commit", "-q", "-m", "The settings"]).expect("the hook is not run");
     assert!(!dir.join("hook-ran").exists());
     assert_eq!(run(dir, &["log", "-1", "--format=%s"]), "The settings");
+}
+
+// Git ends a name it is given on its input at a NUL, and drops a carriage return that ends it, so that `main\0junk` and
+// `main\r` would be read as `main`: every read of names through `git cat-file` refuses them, as it refuses a line
+// break, whether the names are references, paths of a commit's design tree or names an agent wrote.
+#[tokio::test]
+async fn a_name_git_would_read_as_another_is_refused() {
+    let repo = Repo::new("true");
+    let dir = &repo.project.repo;
+    assert_eq!(
+        objects(dir, &["refs/heads/main"]).await.unwrap().len(),
+        1,
+        "a plain name is read"
+    );
+    for name in ["refs/heads/main\r", "main\0junk", "main\nmain"] {
+        let refused = objects(dir, &[name]).await.expect_err(name);
+        assert!(refused.contains("cannot be given"), "{refused}");
+    }
+    for path in ["greeting.txt\r", "greeting.txt\0junk"] {
+        assert!(holds(dir, "HEAD", &[path]).await.is_err(), "{path:?}");
+        assert!(blobs(dir, "HEAD", &[path]).await.is_err(), "{path:?}");
+    }
+}
+
+// A worktree whose `.git` an agent made a repository of its own has a configuration the owner's checkout does not show:
+// what it names is refused, which only the read of the configuration in the worktree finds.
+#[tokio::test]
+async fn a_worktree_made_a_repository_of_its_own_is_refused_for_what_its_configuration_names() {
+    let repo = Repo::new("true");
+    let started = start(&repo.project, &repo.place(WORK), "main", "main").await.unwrap();
+    let dir = &started.place.dir;
+    std::fs::remove_file(dir.join(".git")).unwrap();
+    run(dir, &["init", "-q"]);
+    run(dir, &["config", "filter.x.clean", "cat"]);
+    let refused = configuration(&repo.project, &started.place).await.expect_err("refused");
+    assert!(refused.contains("filter.x.clean (local)"), "{refused}");
 }

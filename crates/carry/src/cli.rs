@@ -1011,9 +1011,7 @@ mod tests {
 
     /// The words beside the flows of this repository, which the sentences of a result are in.
     fn program() -> ProgramWords {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
-        let beside = flow::agents::read(&root).expect("what is written beside the flows is read");
-        beside.cost.program
+        crate::acts::beside().cost.program
     }
 
     /// A partial message of the agent's own.
