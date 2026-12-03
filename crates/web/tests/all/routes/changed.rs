@@ -51,21 +51,16 @@ impl Rounds for Repository {
 
     fn changes(&self, of: OfWork) -> Pin<Box<dyn Future<Output = Result<Option<Changes>, String>> + Send + '_>> {
         Box::pin(async move {
-            let file = |path: &str, added, removed, binary, committed| FileChanged {
+            let file = |path: &str, added, removed, binary| FileChanged {
                 path: path.to_string(),
                 added,
                 removed,
                 binary,
-                committed,
             };
             Ok((of.work.0 == 2).then(|| Changes {
                 base: "b0".to_string(),
                 head: "h1".to_string(),
-                worktree: true,
-                files: vec![
-                    file("logo.png", 0, 0, true, false),
-                    file("src/a.rs", 10, 3, false, true),
-                ],
+                files: vec![file("logo.png", 0, 0, true), file("src/a.rs", 10, 3, false)],
             }))
         })
     }
@@ -244,10 +239,9 @@ async fn each_file_a_work_changed_and_the_diff_of_one_are_given_and_what_there_i
         json!({
             "base": "b0",
             "head": "h1",
-            "worktree": true,
             "files": [
-                { "path": "logo.png", "added": 0, "removed": 0, "binary": true, "committed": false },
-                { "path": "src/a.rs", "added": 10, "removed": 3, "binary": false, "committed": true },
+                { "path": "logo.png", "added": 0, "removed": 0, "binary": true },
+                { "path": "src/a.rs", "added": 10, "removed": 3, "binary": false },
             ],
         })
     );

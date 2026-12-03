@@ -13,9 +13,10 @@
 //!
 //! What git says of a work (the lines its work changed) is not worked out in a read. A read gives what the last look
 //! gave and, where that is old, starts one look off the loop and does not wait for it ([`ItemsCache::look`]); where it
-//! ends, the pages are told with a notice of the items. An item no look has ended for is waited for. A look that
-//! failed gives no lines, as a look that cannot be made always has, and is made again once the bound has passed. The
-//! rule for when what git says is old is here and nowhere else.
+//! ends, the pages are told with a notice of the items. An item no look has ended for is waited for. What git says is
+//! old only where the work has had a record since the look was asked: time alone never makes it old, so the clock
+//! starts no git. A look that failed gives no lines, as a look that cannot be made always has, and is made again when
+//! the work has a record. The rule for when what git says is old is here and nowhere else.
 
 use std::collections::BTreeMap;
 use std::collections::hash_map::RandomState;
@@ -31,8 +32,8 @@ use work::Time;
 
 use crate::works::{Broken, EveryWork, InstallationWait, Item, Items, Now, Others, Outages, Summary, asked};
 
-/// How long a summary of a work with something under way, and what git says of such a work, are kept before they
-/// are worked out again: the page reads again at this interval while such a work is on its screen.
+/// How long a summary of a work with something under way is kept before it is worked out again, for its time bar: the
+/// page reads again at this interval while such a work is on its screen. What git says of the work is not kept by it.
 pub const BOUND_MS: u64 = 30_000;
 
 /// What a read of the items could not give: the loop refused it, or the records name what the work does not hold.
@@ -90,11 +91,10 @@ impl Inputs {
 enum LastLook {
     /// No look has ended.
     Never,
-    /// The last look could not be made, when it ended.
-    Failed { at: Time, why: String },
-    /// The last look ended well: what it saw of the work as it stood after this many things had happened to it, when it
-    /// ended.
-    Looked { moments: usize, at: Time, seen: Seen },
+    /// The last look could not be made, as the work stood after this many things had happened to it.
+    Failed { moments: usize, why: String },
+    /// The last look ended well: what it saw of the work as it stood after this many things had happened to it.
+    Looked { moments: usize, seen: Seen },
 }
 
 /// An item as the cache keeps it.
@@ -102,7 +102,7 @@ struct Entry {
     key: Inputs,
     built_at: Time,
     /// Whether a round of the work or a tool run for it was under way as the summary was worked out: only then does
-    /// time and the worktree change it with no record.
+    /// time change it with no record.
     under_way: bool,
     /// The item as [`Item::of`] gives it, with no lines of what git says.
     base: Item,
@@ -245,17 +245,14 @@ impl ItemsCache {
             };
             let old = match &entry.looked {
                 LastLook::Never => true,
-                LastLook::Failed { at, .. } => now.0.saturating_sub(at.0) >= self.bound,
-                LastLook::Looked { moments: seen, at, .. } => {
-                    *seen != moments || (entry.under_way && now.0.saturating_sub(at.0) >= self.bound)
-                }
+                LastLook::Failed { moments: seen, .. } | LastLook::Looked { moments: seen, .. } => *seen != moments,
             };
             if old
                 && !entry.looking
                 && let Some(of) = asked(driver, &entry.base.work)
             {
                 entry.looking = true;
-                self.look(item, moments, of, now);
+                self.look(item, moments, of);
             }
             if matches!(entry.looked, LastLook::Never) {
                 checked.never.push(item);
@@ -269,23 +266,21 @@ impl ItemsCache {
     }
 
     /// Starts a look at this item's work, off the loop, which was asked as the work stood after this many things had
-    /// happened to it and at this time, and gives what comes of it to the item: the pages are told where it is not what
-    /// it was.
-    fn look(self: &Arc<Self>, item: u64, moments: usize, of: OfWork, now: Time) {
+    /// happened to it, and gives what comes of it to the item: the pages are told where it is not what it was.
+    fn look(self: &Arc<Self>, item: u64, moments: usize, of: OfWork) {
         let cache = self.clone();
         tokio::spawn(async move {
             let said = (cache.handle.seen(vec![of]).await.pop())
                 .unwrap_or_else(|| Err("nothing came of the look".to_string()));
-            cache.ended(item, moments, now, said);
+            cache.ended(item, moments, said);
         });
     }
 
     /// Takes the end of the look at this item's work, which was asked as the work stood after this many things had
-    /// happened to it, at this time: how old it is is counted from there, as a summary's is from when it was asked.
-    /// The pages are told where what they are given changed, and where the work has moved since the look was asked: the
-    /// look is then of what the work was, a read starts the look of what it is, and a page that was told nothing would
-    /// not read again to have it started.
-    fn ended(&self, item: u64, moments: usize, at: Time, said: Result<Seen, String>) {
+    /// happened to it. The pages are told where what they are given changed, and where the work has moved since the
+    /// look was asked: the look is then of what the work was, a read starts the look of what it is, and a page that was
+    /// told nothing would not read again to have it started.
+    fn ended(&self, item: u64, moments: usize, said: Result<Seen, String>) {
         let (changed, moved) = {
             let mut inner = self.lock();
             let mut entry = match inner.entries.remove(&item) {
@@ -295,8 +290,8 @@ impl ItemsCache {
             entry.looking = false;
             let moved = entry.key.moments != moments;
             entry.looked = match said {
-                Ok(seen) => LastLook::Looked { moments, at, seen },
-                Err(why) => LastLook::Failed { at, why },
+                Ok(seen) => LastLook::Looked { moments, seen },
+                Err(why) => LastLook::Failed { moments, why },
             };
             // An item that cannot be written out is not kept: the pages are told it changed, and the read they make
             // works it out again, where a failed write is the read's failure, said to the page (as in `fresh`).
