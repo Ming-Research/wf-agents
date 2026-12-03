@@ -11,25 +11,13 @@ use super::*;
 const FLOW: &str = r#"
 name = "versions"
 order = ["plan", "review"]
+data = ["request", "notes"]
+tools = ["version"]
 
 [limits]
 runs = 100
 returns = 100
 calls = 100
-
-[lines.engineer]
-[lines.reviewer]
-
-[blocks.request]
-people = true
-
-[blocks.notes]
-people = true
-
-[blocks.plan]
-
-[blocks.verdict]
-values = ["yes", "no"]
 
 [every_agent]
 reads = ["notes"]
@@ -46,7 +34,6 @@ line = "engineer"
 task = "Write the plan."
 watches = ["request", "verdict"]
 outputs = ["plan"]
-tools = ["version"]
 
 [kinds]
 request = "latest"
@@ -61,7 +48,6 @@ line = "reviewer"
 task = "Review the plan."
 watches = ["plan"]
 outputs = ["verdict"]
-tools = ["version"]
 
 [kinds]
 plan = "last_and_latest"
@@ -73,21 +59,35 @@ fn beside() -> Agents {
     flow::agents::read(&root).expect("the files beside the flows are read")
 }
 
-/// A work of the small flow: the plan run by the request and the verdict, given the notes as every agent is; the
-/// review run by the plan.
+/// A work of the small flow, laid out one thing to a file: the plan run by the request and the verdict, given the
+/// notes as every agent is; the review run by the plan.
 fn sim() -> Sim {
+    let files = [
+        ("lines/engineer.toml", ""),
+        ("lines/reviewer.toml", ""),
+        ("blocks/plan.toml", ""),
+        ("blocks/verdict.toml", "values = [\"yes\", \"no\"]\n"),
+        ("../data/request.toml", "from = \"owner\"\n"),
+        ("../data/notes.toml", "from = \"owner\"\n"),
+    ];
     let source = Source {
+        laid_out: true,
         flow: FLOW.to_string(),
         cells: [("plan", PLAN), ("review", REVIEW)]
             .map(|(id, text)| (id.to_string(), text.to_string()))
             .into(),
+        files: (files.iter())
+            .map(|(path, text)| (path.to_string(), text.to_string()))
+            .collect(),
         ..Default::default()
     };
     let has = Has {
         tools: [VERSION.to_string()].into(),
         ..Has::default()
     };
-    Sim::of(flow::compile(&source, &has).expect("the flow compiles"), beside())
+    let flow = flow::compile(&source, &has)
+        .unwrap_or_else(|faults| panic!("the flow does not compile: {}", test_support::short(&faults)));
+    Sim::of(flow, beside())
 }
 
 /// Carries the round under way out: it is tried, and hands these blocks in. Gives the round.
