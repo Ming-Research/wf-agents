@@ -1926,6 +1926,26 @@ impl H {
         self.on(work, Event::Returned { run, came, spent })
     }
 
+    /// The round of the work that is being stopped, its work cancelled or merged outside the engine, ends as it was
+    /// stopped: nothing it returned is taken, and the work has ended.
+    pub fn stops(&mut self, work: WorkNumber) -> Vec<Todo> {
+        let run = (self.d().pending().into_iter())
+            .find_map(|todo| match todo.effect {
+                Effect::Stop { run } if todo.work == work => Some(run),
+                _ => None,
+            })
+            .expect("a round of the work is being stopped");
+        let spent = self.spent();
+        self.on(
+            work,
+            Event::Returned {
+                run,
+                came: Came::asks(vec![]),
+                spent,
+            },
+        )
+    }
+
     /// The round of the work under way hands in these blocks.
     pub fn hands_in(&mut self, work: WorkNumber, blocks: &[(&str, Option<&str>)]) -> Vec<Todo> {
         self.returns(work, hands_in(blocks))

@@ -169,11 +169,11 @@ fn a_work_that_stalls_is_a_line_until_what_runs_a_cell_moves_it_on() {
     let (_, w) = h.add(new_item("a", &[], "checked"));
     let mark = since(&h, None).mark;
     h.let_on(w);
-    // The writer writes the text, and the check deals with it and hands in nothing: the merge waits for the check's yes,
-    // which nothing writes. The check's one output is a choice, so none of its blocks would end the stall, and its
-    // return is taken.
+    // The writer writes the text, and the check deals with it and says no: the merge waits for the check's yes, which
+    // nothing writes. The check wrote its one output, a choice, so none of its blocks would end the stall, and its
+    // return is taken. Handed in with nothing, the return would be sent back, a value of the choice ending the stall.
     h.hands_in(w, &[("text", None)]);
-    h.hands_in(w, &[]);
+    h.hands_in(w, &[("checked", Some("no"))]);
     let stalled = Time(h.clock);
     let at_the_merge = Decision::Stalled {
         at: "merge".into(),

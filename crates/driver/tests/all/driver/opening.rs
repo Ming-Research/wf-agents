@@ -192,26 +192,10 @@ fn a_store_holding_works_gives_exactly_what_was_to_be_done_and_is_not_known_as_d
     assert_eq!(h.decision(f), Decision::Ended(End::Merged));
     // Once the round of the cancelled work has stopped it has ended, and no longer stands paused with the others.
     assert!(matches!(h.decision(c), Decision::Busy { .. }), "{:?}", h.decision(c));
-    h.on(
-        c,
-        Event::Returned {
-            run: stopping(&pending, c),
-            came: Came::hands_in(Vec::new()),
-            spent: engine::Spent::NOTHING,
-        },
-    );
+    let todos = h.stops(c);
+    h.released(todos);
     assert_eq!(h.decision(c), Decision::Ended(End::Cancelled));
     assert_eq!(h.d().paused_together().by_engine, 3);
-}
-
-/// The run of the work whose round is being stopped among what is pending.
-fn stopping(pending: &[Todo], work: WorkNumber) -> RunId {
-    (pending.iter())
-        .find_map(|todo| match todo.effect {
-            Effect::Stop { run } if todo.work == work => Some(run),
-            _ => None,
-        })
-        .expect("a round of the work is being stopped")
 }
 
 #[test]

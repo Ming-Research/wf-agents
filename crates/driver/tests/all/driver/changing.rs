@@ -450,6 +450,11 @@ fn changes_asked_together_that_a_stop_cuts_short_are_kept_all_or_none_as_the_dri
             h.changes(asked).expect("the changes are made");
         }
         assert_eq!(held(&h), (true, true));
+        // The cancelled work has not ended while its round is being stopped, and the work waiting for it goes on once
+        // the round has come back.
+        assert!(matches!(h.decision(wa), Decision::Busy { .. }), "{:?}", h.decision(wa));
+        assert_eq!(h.dependencies(wb).as_deref(), Some(WAITING));
+        h.stops(wa);
         assert_eq!(h.decision(wa), Decision::Ended(End::Cancelled));
         assert_eq!(h.dependencies(wb).as_deref(), Some(MERGED));
     }

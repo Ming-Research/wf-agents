@@ -309,16 +309,18 @@ fn a_cancel_stops_the_round_under_way_and_nothing_of_the_work_goes_on() {
             effect: Effect::Stop { run },
         }]
     );
-    assert_eq!(h.decision(w), Decision::Ended(End::Cancelled));
+    // It has not ended while the round it is stopped of has not.
+    assert!(matches!(h.decision(w), Decision::Busy { .. }), "{:?}", h.decision(w));
     // The end of the stopped round gives nothing more, and nor does a person's write.
     let spent = h.spent();
     let came = Came::asks(vec![]);
-    // Nothing of it is under way then: what it held is let go.
+    // Nothing of it is under way then: it has ended, and what it held is let go.
     let release = vec![Todo {
         work: w,
         effect: Effect::Release { end: End::Cancelled },
     }];
     assert_eq!(h.on(w, Event::Returned { run, came, spent }), release);
+    assert_eq!(h.decision(w), Decision::Ended(End::Cancelled));
     assert_eq!(h.on(w, wrote("request", Outsider::Person, None)), vec![]);
     assert_eq!(h.d().pending(), release);
 }

@@ -97,7 +97,8 @@ pub fn kept(
 }
 
 /// Each line's session the work of this number keeps warm as its records, its item and the policy say, in the order
-/// of the walk, whatever the time, the account in use and the engine's switch: none for a work that has ended, one
+/// of the walk, whatever the time, the account in use and the engine's switch: none for a work that has ended or been
+/// stopped (cancelled, or merged outside the engine), whose round being stopped has not yet come back, one
 /// with no policy of keeping sessions warm, or one the engine paused for spending more than it may; none of a line
 /// with a round under way (`line_busy`), whatever the work's other lines run; none of a line that is to begin a new
 /// session at its next round; and none past as many pings as a wait is worth. The driver keeps what this gives for
@@ -108,7 +109,8 @@ pub fn of_records(flow: &Compiled, number: WorkNumber, work: &Work, item: &Item,
         return Vec::new();
     };
     let decision = decide(&flow.flow, &work.records);
-    if matches!(decision, Decision::Ended(_) | Decision::Fault(_)) || over_budget(work, warm) {
+    let stopped = work.records.stopped().is_some();
+    if stopped || matches!(decision, Decision::Ended(_) | Decision::Fault(_)) || over_budget(work, warm) {
         return Vec::new();
     }
     let back = coming_back(flow, work, &decision);
