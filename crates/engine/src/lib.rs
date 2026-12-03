@@ -50,7 +50,7 @@ pub const BETWEEN: &str = "between";
 
 pub use event::{Came, Effect, Event, Gate, Hold, Refused};
 pub use handle::{
-    at_rest, carried, handle, handle_ended, handle_held, handle_in, handle_then, handle_with, letting_go,
+    answered_by, at_rest, carried, handle, handle_ended, handle_held, handle_in, handle_then, handle_with, letting_go,
     letting_go_after, pending, pending_after,
 };
 pub use held::{held, sends_back};
