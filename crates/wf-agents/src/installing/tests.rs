@@ -623,7 +623,8 @@ fn the_tar_of_the_artifact_is_unpacked_into_the_directory_of_the_download() {
     assert!(why.contains("cannot be unpacked"), "{why}");
 }
 
-// What a program says to `--version` is read, and a program that cannot be run or fails says so.
+// What a program says to `--version` is read, and a program that cannot be run or fails says so, in a bounded list of
+// what it said: the first lines and how many were left out.
 #[test]
 fn the_version_is_what_the_program_says() {
     let dir = tempfile::tempdir().unwrap();
@@ -631,6 +632,13 @@ fn the_version_is_what_the_program_says() {
     assert_eq!(version_of(&program).unwrap(), "wf-agents 0.1.0 (abc123)");
     let program = script(dir.path(), "echo 'no' >&2; exit 3");
     assert!(version_of(&program).unwrap_err().contains("`--version` failed: no"));
+    let program = script(
+        dir.path(),
+        "for n in $(seq 1 500); do echo \"line $n\" >&2; done; exit 3",
+    );
+    let why = version_of(&program).unwrap_err();
+    assert!(why.contains("line 20") && !why.contains("line 21"), "{why}");
+    assert!(why.contains("and 480 more left out"), "{why}");
     assert!(
         version_of(&dir.path().join("none"))
             .unwrap_err()
