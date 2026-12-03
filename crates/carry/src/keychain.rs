@@ -43,6 +43,8 @@ pub struct Keychain {
     logins: Option<Arc<Logins>>,
     /// Whether the program says the usage of an account.
     usage_reported: bool,
+    /// How long the program is given to answer, [`WAIT`] but in a test.
+    wait: Duration,
 }
 
 impl Keychain {
@@ -56,7 +58,15 @@ impl Keychain {
             life_ms,
             logins: None,
             usage_reported: true,
+            wait: WAIT,
         }
+    }
+
+    /// This keychain, the program given this long to answer.
+    #[cfg(test)]
+    fn with_wait(mut self, wait: Duration) -> Keychain {
+        self.wait = wait;
+        self
     }
 
     /// This keychain, the accounts also being the login directories these keep.
@@ -87,11 +97,11 @@ impl Keychain {
                 .map_err(|e| format!("{} could not be told: {e}", self.program.display()))?;
         }
         let (stdout, stderr) = (child.stdout.take().map(reader), child.stderr.take().map(reader));
-        let status = waited(&mut child).ok_or_else(|| {
+        let status = waited(&mut child, self.wait).ok_or_else(|| {
             format!(
-                "{} did not answer within {} seconds: the login keychain may be locked",
+                "{} did not answer within {:?}: the login keychain may be locked",
                 self.program.display(),
-                WAIT.as_secs()
+                self.wait
             )
         })?;
         Ok(Output {
@@ -146,21 +156,18 @@ fn reader(mut pipe: impl Read + Send + 'static) -> std::thread::JoinHandle<std::
     })
 }
 
-/// How the child ended, where it ended within [`WAIT`]; it is stopped where it did not.
-fn waited(child: &mut Child) -> Option<std::process::ExitStatus> {
-    let until = Instant::now() + WAIT;
+/// How the child ended, where it ended within this time; it is stopped where it did not.
+fn waited(child: &mut Child, wait: Duration) -> Option<std::process::ExitStatus> {
+    let until = Instant::now() + wait;
     loop {
-        // default: a failed `try_wait` is tried again until the time is up and then said as no answer, and the kill and
-        // wait after the time is up are a best-effort clean-up of a process already given up on.
+        // default: a failed `try_wait` is tried again until the time is up and then said as no answer.
         if let Ok(Some(status)) = child.try_wait() {
             return Some(status);
         }
         if Instant::now() >= until {
-            // default: a failed `try_wait` is tried again until the time is up and then said as no answer, and the kill
-            // and wait after the time is up are a best-effort clean-up of a process already given up on.
+            // default: the kill and the wait after the time is up are a best-effort clean-up of a process already
+            // given up on.
             let _ = child.kill();
-            // default: a failed `try_wait` is tried again until the time is up and then said as no answer, and the kill
-            // and wait after the time is up are a best-effort clean-up of a process already given up on.
             let _ = child.wait();
             return None;
         }
@@ -516,6 +523,62 @@ esac
         let refused = keychain.let_go("empty", AccountKind::Token).unwrap_err();
         assert!(refused.contains("User interaction is not allowed"), "{refused}");
         assert!(dir.path().join("item-empty").exists(), "the item is still kept");
+    }
+
+    // A program that does not answer in the time it is given is stopped and the keychain said to be locked, with the
+    // time in the words; the time a keychain is given is `WAIT` unless a test shortens it. It waits only the 50 ms the
+    // test gives it: a shell script run once. Fails where the program is left running, the words lack the time or that
+    // the keychain may be locked, or a keychain is given other than `WAIT`.
+    #[test]
+    fn a_keychain_that_does_not_answer_in_its_time_is_stopped_and_said_to_be_locked() {
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("security");
+        let script = format!("#!/bin/sh\necho $$ > '{}/pid'\nexec sleep 30\n", dir.path().display());
+        std::fs::write(&program, script).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let keychain = Keychain::new(&program, &uuid::Uuid::nil(), "make".into(), None)
+            .with_wait(Duration::from_millis(50));
+        let why = keychain.token("work").unwrap_err();
+        assert!(why.contains("did not answer within 50ms"), "{why}");
+        assert!(why.contains("the login keychain may be locked"), "{why}");
+        // A program that was stopped before its script wrote its number is no process left either.
+        if let Ok(pid) = std::fs::read_to_string(dir.path().join("pid")) {
+            let pid = rustix::process::Pid::from_raw(pid.trim().parse().unwrap()).expect("a process number");
+            assert!(
+                rustix::process::test_kill_process(pid).is_err(),
+                "the program that did not answer is still running"
+            );
+        }
+        let plain = Keychain::new(&program, &uuid::Uuid::nil(), "make".into(), None);
+        assert_eq!(plain.wait, WAIT);
+        assert_eq!(format!("{:?}", plain.wait), "30s");
+    }
+
+    // A program that is not there is said so by its path, and one that ends with no words says how it ended. Fails where
+    // either is said as an item the keychain lacks or as nothing.
+    #[test]
+    fn a_program_that_cannot_be_run_and_one_that_ends_with_no_words_are_said_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("none");
+        let keychain = Keychain::new(&missing, &uuid::Uuid::nil(), "make".into(), None);
+        let why = keychain.token("work").unwrap_err();
+        assert!(why.contains("none could not be run"), "{why}");
+        let program = dir.path().join("security");
+        std::fs::write(&program, "#!/bin/sh\nexit 1\n").unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let keychain = Keychain::new(&program, &uuid::Uuid::nil(), "make".into(), None);
+        let why = keychain.token("work").unwrap_err();
+        assert!(why.contains("ended with exit status: 1"), "{why}");
+    }
+
+    // An account of a login directory is let go of with no login directories kept as nothing to let go of, and the
+    // keychain is never asked. Fails where it runs the program for a login account, or refuses.
+    #[test]
+    fn a_login_account_is_let_go_of_with_no_login_directories_kept_and_the_keychain_is_not_asked() {
+        let dir = tempfile::tempdir().unwrap();
+        let keychain = Keychain::new(&stand_in(dir.path()), &uuid::Uuid::nil(), "make".into(), None);
+        assert_eq!(keychain.let_go("plan", AccountKind::Login), Ok(()));
+        assert_eq!(read(dir.path(), "args"), "", "nothing was run");
     }
 
     // Each takes a few milliseconds: a shell script that is not run. An account of a login directory has no item in the

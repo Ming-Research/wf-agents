@@ -684,6 +684,33 @@ mod tests {
         assert!(!dir.path().join("seen").exists(), "the program was run without a token");
     }
 
+    // An account named for a path, which a look under a login would copy the directory of, is a fault that names the
+    // account, and the program is not run and nothing of the data directory is copied. A few milliseconds. Fails where a
+    // name that goes elsewhere is put in a path, or the program is run.
+    #[tokio::test]
+    async fn a_login_whose_name_is_no_account_name_is_a_fault_and_nothing_is_copied_or_run() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let command = program(dir.path(), ANSWERED);
+        let installed = installed(dir.path(), &command);
+        let data = installed.2.clone();
+        let before = walk(&data);
+        let temp = tempfile::tempdir().expect("a directory");
+        let login = service::Account {
+            name: "../outside".to_string(),
+            kind: store::AccountKind::Login,
+        };
+        let looked = looked_under(installed, Account::Named(login), temp.path()).await;
+        assert_eq!(looked.faults.len(), 1, "{:?}", looked.faults);
+        assert!(
+            looked.faults[0].starts_with("agents: the account ../outside: ")
+                && looked.faults[0].contains("is no account's name"),
+            "{:?}",
+            looked.faults
+        );
+        assert!(!dir.path().join("seen").exists(), "the program was run");
+        assert_eq!(walk(&data), before);
+    }
+
     /// What Codex's stream says where the service answered the short request with a message.
     const CODEX_ANSWERED: &str = r#"{"type":"thread.started","thread_id":"t"}
 {"type":"item.completed","item":{"type":"agent_message","text":"ok"}}"#;

@@ -14,7 +14,7 @@ use store::AccountAct;
 use tokio::sync::oneshot;
 use work::Back;
 
-use crate::real::{Fake, On, Real, USED, ended};
+use crate::real::{ACCOUNT, Fake, On, Real, TOKEN, USED, ended};
 
 /// The token the tests keep for the account `work`.
 const SECRET: &str = "sk-ant-oat01-a-token-of-the-tests";
@@ -153,6 +153,47 @@ async fn a_round_runs_under_the_account_in_use_given_its_token_and_recording_its
         Vec::<PathBuf>::new(),
         "kept in a file of the engine's"
     );
+}
+
+/// The token the tests keep for the account `second`, which the owner takes while a work waits.
+const OTHER: &str = "sk-ant-oat01-the-second-account";
+
+// The account is taken while the work waits for the owner's answer: the build entered again for the answer goes on in
+// the session its first run began, with the stand-in given the second account's token and not the first's, and each try
+// records the account it ran under. Fails where a line begins a new session for another account, or its round is given
+// the token of the account in use when the line began. Three calls of the stand-in, with git: about a second.
+#[tokio::test]
+async fn a_line_goes_on_in_its_session_under_the_account_taken_while_the_work_waited() {
+    let fake = Fake {
+        question_first: true,
+        ..Fake::default()
+    };
+    let mut real = Real::trial(fake);
+    real.tokens.keep("second", &Token::new(OTHER.to_string())).unwrap();
+    done(&mut real, "second", AccountAct::Added);
+    let work = real.add().await;
+    real.act(work, Act::Resume);
+    real.until(|real| real.waited_question(work).is_some()).await;
+    assert_eq!(real.service.driver().accounts().in_use(), Some(ACCOUNT));
+    done(&mut real, "second", AccountAct::Taken);
+    real.answer(work);
+    real.until(|real| ended(&real.decision(work))).await;
+    let calls = real.calls();
+    let builds: Vec<(usize, &crate::real::Call)> = (1..).zip(&calls).filter(|(_, call)| call.of("Build")).collect();
+    let &[(first, before), (second, after)] = &builds[..2] else {
+        panic!("the build ran twice: {} calls", calls.len());
+    };
+    assert_eq!(
+        after.session(),
+        before.session(),
+        "the line goes on in its session, whichever account"
+    );
+    assert_eq!(given(&real, first, "token"), TOKEN, "the first run is under the account in use");
+    assert_eq!(given(&real, second, "token"), OTHER, "the run for the answer is under the one taken");
+    let accounts: std::collections::BTreeSet<&str> =
+        (real.work(work).ran.iter()).filter_map(|ran| ran.on.account.as_deref()).collect();
+    let expected: std::collections::BTreeSet<&str> = [ACCOUNT, "second"].into();
+    assert_eq!(accounts, expected, "each try records its account");
 }
 
 // With accounts added and none in use, the round runs nothing and fails as a command line that cannot run, saying no
