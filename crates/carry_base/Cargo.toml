@@ -27,8 +27,10 @@ work = { path = "../work" }
 [dev-dependencies]
 # The tests of the settings, the accounts and the streams of the rounds that `claude` runs, which the binary registers.
 claude = { path = "../claude" }
-# The tests of the accounts and the streams of the rounds that `codex` runs, which the binary registers.
+# The tests of the accounts, the streams and the variables of the rounds that `codex` runs, which the binary registers.
 codex = { path = "../codex" }
+# The look in the keychain's test whether a program that did not answer is still running, by the system's call itself.
+rustix = { workspace = true, features = ["process"] }
 tempfile.workspace = true
 test_support = { path = "../test_support" }
 third-party = { path = "../third-party" }
