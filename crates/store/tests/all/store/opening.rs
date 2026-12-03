@@ -1221,6 +1221,21 @@ fn a_file_before_the_accounts_were_kept_is_migrated_keeping_every_row_it_holds_i
             assert_eq!(after.get(table), Some(&with_no_line), "the rows of {table}");
             continue;
         }
+        // The migration that keeps each launch of the engine adds a column to `moments`, null in each row kept before: no
+        // launch was kept for them to name.
+        if table == "moments" {
+            let mut with_no_launch: Vec<Vec<String>> = rows
+                .iter()
+                .map(|row| {
+                    let mut row = row.clone();
+                    row.push("Null".to_string());
+                    row
+                })
+                .collect();
+            with_no_launch.sort();
+            assert_eq!(after.get(table), Some(&with_no_launch), "the rows of {table}");
+            continue;
+        }
         assert_eq!(after.get(table), Some(rows), "the rows of {table}");
     }
     // What a round, a ping and a fork took is carried whole, and none of it says how many tokens it wrote to the cache:
