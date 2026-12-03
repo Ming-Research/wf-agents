@@ -1,21 +1,18 @@
 //! A block that holds what the CI found of the tests (`holds_test_results` of its file) as a round is given it: with
 //! what each test said cut in the bytes the words of `run_tests` allow, while the work keeps it whole; and a version cut
-//! as a round is given it, which says where the store keeps the whole.
+//! as a round is given it, which names the version the tool `version` gives whole.
 
-use std::sync::Arc;
-
-use serde_json::{Value, json};
 use service::Act;
 
-use crate::real::{BIG_LINES, Fake, LONG_LINES, On, Real, beside, ended, long_said, tests_said};
+use crate::real::{BIG_LINES, Fake, LONG_LINES, On, Real, ended, long_said, tests_said};
 
 // The plan writes what the CI found of two tests, one of which said two thousand seven hundred lines; the review, which
 // reads it, is given the test that said much as its beginning and its end with what was left out said, and the other
 // test whole. The work keeps what the plan wrote as it wrote it, and the line after the fence, though no bound of the
-// version cut it, says how many bytes the records hold and the place of the version there; `query`, on the store the
-// work is kept in, reads by `substr` at that place what the cut of the test left out. The one test of the wiring of what
-// a round is given of such a block, through a real carrier and a fake command line, and of its place being the row of
-// the real store that holds the whole.
+// version cut it, says how many bytes the records hold and the number of the version, by which the tool `version`
+// gives the whole that holds what the cut of the test left out. The one test of the wiring of what a round is given of
+// such a block, through a real carrier and a fake command line, and of its number being that of the version the work
+// keeps whole.
 #[tokio::test]
 async fn a_reader_of_a_block_that_holds_test_results_is_given_what_each_test_said_cut_and_told_where_the_whole_is() {
     let fake = Fake {
@@ -65,7 +62,7 @@ async fn a_reader_of_a_block_that_holds_test_results_is_given_what_each_test_sai
         "the version is long, and shorter than the bound of a version: {} bytes",
         whole.len()
     );
-    let (place, line) = place_named(&review.stdin, "found");
+    let (number, line) = number_named(&review.stdin, "found");
     // The line says how many bytes the records hold, and that of them the bytes the marker in the fence says it left
     // out are not in the message: no other bytes, such as the marker's own.
     let marker = (review.stdin.lines())
@@ -83,28 +80,34 @@ async fn a_reader_of_a_block_that_holds_test_results_is_given_what_each_test_sai
         "the first line left out is not given: {left_out}"
     );
     assert_eq!(
-        read_in_the_store(&real, work, "found", place, &left_out),
-        json!([{ "size": whole.len(), "part": left_out }]),
-        "the row the place names holds what each test said whole, and `substr` reads what the cut left out of it"
+        whole_numbered(&kept.records, &kept.contents, "found", number),
+        Some(&whole),
+        "the version the number names is the one the work keeps whole"
+    );
+    assert!(
+        whole.contains(&left_out),
+        "the whole holds what the cut left out: {left_out}"
     );
 }
 
-/// The place of the version of `block` that the message `stdin` names as the one the records hold whole, from the line
-/// that says what was left out of it.
-fn place_named(stdin: &str, block: &str) -> (u64, String) {
-    let words = "The whole is in this work's records as version ";
+/// The number of the version of `block` that the message `stdin` names in the line that says what was left out of it,
+/// which says that the tool `version` gives it whole, and the line.
+fn number_named(stdin: &str, block: &str) -> (u64, String) {
+    let words = format!("`{block}`, version ");
     let line = (stdin.lines())
-        .find(|l| l.contains("are left out above") && l.contains(&format!("`{block}`")))
+        .find(|l| l.contains("are left out above") && l.contains(&words))
         .unwrap_or_else(|| panic!("the message says what it left out of `{block}`:\n{stdin}"));
-    let at = line
-        .find(words)
-        .unwrap_or_else(|| panic!("the line names the place: {line}"));
-    let place = (line[at + words.len()..].chars())
+    assert!(
+        line.ends_with("The tool `version` gives it whole.)"),
+        "the line says how to read the whole: {line}"
+    );
+    let at = line.find(&words).expect("the line names the version");
+    let number = (line[at + words.len()..].chars())
         .take_while(char::is_ascii_digit)
         .collect::<String>()
         .parse()
-        .expect("the place is a number");
-    (place, line.to_string())
+        .expect("the version is a number");
+    (number, line.to_string())
 }
 
 /// The first line the message `stdin` left out of a version given as its beginning and its end, as it is the line that
@@ -122,31 +125,24 @@ fn first_line_left_out(stdin: &str, mark: &str) -> String {
     format!("{word} {next:0width$}", width = n.len())
 }
 
-/// What `query`, on the store the work is kept in, reads of the version of `block` at `place`: its size, and ten bytes
-/// from where `part` begins in it.
-fn read_in_the_store(real: &Real, work: store::WorkNumber, block: &str, place: u64, part: &str) -> Value {
-    let tool = beside()
-        .tools
-        .remove("query")
-        .expect("query is a tool of the flow's files");
-    let querying = carry::Querying::new(carry::Limits::FIXED, Some(&tool), &real.data, store::SCHEMA);
-    let sql = format!(
-        "SELECT length(content) AS size, substr(content, instr(content, '{part}'), 10) AS part FROM contents \
-         WHERE work = {} AND block = '{block}' AND version = {place}",
-        work.0
-    );
-    let answer = querying.answer(&json!({ "sql": sql }).to_string(), &Arc::new(carry::Cancel::default()));
-    let answer: Value = serde_json::from_str(&answer).unwrap_or_else(|e| panic!("{e}: {answer}"));
-    answer["rows"].clone()
+/// The content the work keeps of the version of `block` that `number` names, as the tool `version` finds it among the
+/// block's versions.
+fn whole_numbered<'a>(
+    records: &decide::Records,
+    contents: &'a std::collections::BTreeMap<(decide::BlockId, decide::Seq), String>,
+    block: &str,
+    number: u64,
+) -> Option<&'a String> {
+    let block = decide::BlockId::from(block);
+    let at = records.place([&block], number)?;
+    contents.get(&(block, at))
 }
 
-// A version longer than a round is given of one and no longer than `query` reads is given as its beginning and its end,
-// and a line after it says the place of the whole in the records. The place is the version the store keeps the whole
-// under (`contents.version`), and `query`, on the store the work is kept in, reads by `substr` what the message left
-// out. The one test that the number the message names is the number of a row of the real store, and of the row that
-// holds what was left out.
+// A version longer than a round is given of one is given as its beginning and its end, and a line after it names the
+// version, which the tool `version` gives whole. The one test that the number the message names, through a real
+// carrier, is that of the version the work keeps whole, which holds what the message left out.
 #[tokio::test]
-async fn the_place_a_cut_version_names_is_where_the_store_keeps_it_and_query_reads_what_was_left_out_there() {
+async fn the_number_a_cut_version_names_is_that_of_the_version_the_work_keeps_whole() {
     let fake = Fake {
         says_long: true,
         ..Fake::default()
@@ -157,7 +153,7 @@ async fn the_place_a_cut_version_names_is_where_the_store_keeps_it_and_query_rea
     real.until(|real| ended(&real.decision(work))).await;
     let calls = real.calls();
     let review = (calls.iter()).find(|c| c.of("Review")).expect("the review ran");
-    let (place, _) = place_named(&review.stdin, "long");
+    let (number, _) = number_named(&review.stdin, "long");
     let left_out = first_line_left_out(&review.stdin, " bytes left out]");
     assert!(
         review.stdin.contains("line 00000") && review.stdin.contains(&format!("line {:05}", LONG_LINES - 1)),
@@ -167,9 +163,15 @@ async fn the_place_a_cut_version_names_is_where_the_store_keeps_it_and_query_rea
         !review.stdin.contains(&left_out),
         "the first line left out is not given: {left_out}"
     );
+    let kept = real.work(work);
+    let whole = long_said();
     assert_eq!(
-        read_in_the_store(&real, work, "long", place, &left_out),
-        json!([{ "size": long_said().len(), "part": left_out }]),
-        "the row the place names holds the whole version, and `substr` reads what the message left out of it"
+        whole_numbered(&kept.records, &kept.contents, "long", number),
+        Some(&whole),
+        "the version the number names is the one the work keeps whole"
+    );
+    assert!(
+        whole.contains(&left_out),
+        "the whole holds what the message left out: {left_out}"
     );
 }
