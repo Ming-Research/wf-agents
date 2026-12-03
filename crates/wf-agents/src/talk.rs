@@ -3477,7 +3477,11 @@ fn waited(waited: &Waited, fit: Fit) -> String {
             format!("{}: {}", by.join(" or "), fit.text(words))
         }
         Waited::Limit { runs, by } => {
-            let times = if *runs == 1 { "once".to_string() } else { format!("{runs} times in a row") };
+            let times = if *runs == 1 {
+                "once".to_string()
+            } else {
+                format!("{runs} times in a row")
+            };
             format!("the owner to let it go on, {by} having sent it back {times}")
         }
         Waited::Calls { runs } => format!(
@@ -5329,7 +5333,10 @@ mod tests {
             waited(&limit(3), Fit::Whole),
             "the owner to let it go on, T2 having sent it back 3 times in a row"
         );
-        assert_eq!(waited(&limit(1), Fit::Whole), "the owner to let it go on, T2 having sent it back once");
+        assert_eq!(
+            waited(&limit(1), Fit::Whole),
+            "the owner to let it go on, T2 having sent it back once"
+        );
     }
 
     // Where the owner lets the engine move at a usage limit and another account may yet be moved to, the planner is told
