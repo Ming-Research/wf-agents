@@ -453,6 +453,14 @@ pub(super) fn test_stop(input: &str, stop: &Stop) -> Option<(String, String)> {
     Some((input.to_string(), stop.test_seconds()?.to_string()))
 }
 
+/// The input that says the number of the work the run is asked for, where the project's workflows take one.
+fn work_number(input: &str, request: Request<'_>) -> Option<(String, String)> {
+    if input.is_empty() {
+        return None;
+    }
+    Some((input.to_string(), request.work.0.to_string()))
+}
+
 /// A test a request names whose median, by the project's earlier fast runs, is over the budget, or which a request is
 /// refused with: its name, and its median in milliseconds, none where no fast run timed it.
 #[derive(Clone, Debug, PartialEq)]
@@ -957,9 +965,7 @@ impl<A: Api> GitHub<A> {
                 {
                     inputs.push((fast.budget_input.clone(), budget.to_string()));
                 }
-                if !fast.work_input.is_empty() {
-                    inputs.push((fast.work_input.clone(), request.work.0.to_string()));
-                }
+                inputs.extend(work_number(&fast.work_input, request));
                 let limit = flow::agents::span(&fast.too_long).map_err(|why| format!("ci.fast.too_long: {why}"))?;
                 let plan = Plan {
                     workflow: &fast.workflow,
@@ -995,6 +1001,7 @@ impl<A: Api> GitHub<A> {
                         (full.call_input.clone(), call.clone()),
                     ];
                     inputs.extend(test_stop(&full.test_stop_input, stop));
+                    inputs.extend(work_number(&full.work_input, request));
                     let plan = Plan {
                         workflow,
                         results: &full.results,
@@ -2035,9 +2042,16 @@ fn time(words: &ResultWords, case: &Case) -> String {
 
 /// A test as a line of what became of it and how long it took, and what a failed one said beneath it.
 fn case_lines(words: &ResultWords, case: &Case, also: Option<String>) -> Vec<String> {
+    let failed_as;
     let became = match case.outcome {
         results::Outcome::Passed => &words.passed,
-        results::Outcome::Failed => &words.failed,
+        results::Outcome::Failed => match &case.kind {
+            Some(kind) => {
+                failed_as = fill(&words.failed_as, &[("kind", kind)]);
+                &failed_as
+            }
+            None => &words.failed,
+        },
         results::Outcome::Skipped => &words.skipped,
         results::Outcome::Stopped => &words.stopped,
         results::Outcome::NotStarted => &words.not_started,

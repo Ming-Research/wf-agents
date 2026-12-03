@@ -40,6 +40,10 @@ The agents' program gives its output as a stream of JSON, one line for each thin
 An agent's program, like every program the engine runs, is stopped when the engine's process ends, however it ends, by a small shell in its own process group that waits on a pipe the engine holds.
 - replaced: Letting the agents' programs outlive the engine, with the next engine stopping them before it runs a round, was on main; the owner changed it, because a program left running spends and changes the worktree unseen: one ran eight seconds after the engine ended and committed.
 
+### decision the-engine-signals-by-the-system-call
+The engine sends a signal to a process group it runs, and looks whether a group or a process is there, by the system call through the crate rustix, and starts no program for either.
+- replaced: Starting the system's `kill` program for each signal and each look was on main; the owner changed it, because a start of an outside program must be shown needed, and a signal is one system call.
+
 ### decision the-programs-directory-is-the-engines
 The agents' program keeps its settings and sessions in the engine's `profile/`, and deletes none; an account of a login runs in its own directory in `logins/`, which links its sessions to `profile/`.
 - replaced: A directory for the program named by the installation's `agents.config_dir`, under the data directory's `agents/`, was on main; the owner changed it, because he did not want to keep that `agents` directory.

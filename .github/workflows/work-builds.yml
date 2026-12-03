@@ -1,0 +1,121 @@
+name: work-builds
+
+# Keeps on the owner's machine what a new work's checkout and build start from, and removes those of no more use
+# (.github/work-build.sh says what they are; the jobs of fast.yml and ci.yml that compile the Rust use them).
+#
+# A new work starts as a copy of main's: its checkout, the page's dependencies and build, and cargo's whole build, every
+# test program of the workspace as the check before a merge builds them, and the lint's. Every step of a job that takes
+# a directory sees it at the same path (the box of .github/work-build.sh), so the copy is good as it is, and a work's
+# first request compiles only what the work changed. The crates of other projects are the same whichever of this
+# project's crates a request builds (the crate `third-party` names their features once), so what main built of them
+# serves every request.
+#
+# It runs on each push to main: it moves main's checkout to the commit pushed and brings main's build up to date with
+# it, then removes the builds of the works that have merged and those no job has taken for a day. It runs once a day
+# too, for when nothing is pushed, and never for a pull request: the repository is public, and the machine is the
+# owner's.
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '47 4 * * *'
+
+permissions:
+  contents: read
+
+# One at a time: a newer push makes the older run's build of main pointless, and removes what it would have.
+concurrency:
+  group: work-builds
+  cancel-in-progress: true
+
+jobs:
+  # Main's, with the commands of the jobs that use a work's.
+  main:
+    runs-on: [self-hosted, 14900k]
+    # Its first build, and one for a new toolchain, are from nothing.
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        role: [test, lint]
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: 1
+    # Every step that runs a script runs it in the box of main's directory, but for the two that take the directory and
+    # give it back, which make the box and come after it.
+    defaults:
+      run:
+        shell: bash ${{ github.workspace }}/workflow/.github/work-build.sh box {0}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: workflow
+          sparse-checkout: .github
+          persist-credentials: false
+      - name: Take main's checkout
+        shell: bash
+        env:
+          ROLE: ${{ matrix.role }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash workflow/.github/work-build.sh take main "$ROLE" "$GITHUB_SHA"
+      - run: echo "$HOME/.cargo/bin:/opt/node/bin" >> "$GITHUB_PATH"
+      - name: Build the page
+        working-directory: ${{ env.CHECKOUT }}/client
+        run: |
+          tree=$(git rev-parse HEAD:client)
+          lock=$(git rev-parse HEAD:client/package-lock.json)
+          # The browser the page's tests draw in is installed with the packages, so that no request of a work, whose
+          # packages are main's, installs it.
+          if [ "$(cat node_modules/.wf-lock 2>/dev/null)" != "$lock" ]; then
+            npm ci
+            npx --no-install playwright install --only-shell chromium
+            echo "$lock" > node_modules/.wf-lock
+          fi
+          kept="$HOME/page-builds/$tree"
+          # The build in the checkout is taken as it is where every file its stamp names is as the stamp says, the check
+          # crates/page/build.rs makes.
+          if [ -f dist/index.html ] && sha256sum --check --status --strict dist/source.sha256 2>/dev/null; then
+            :
+          elif [ -f "$kept/index.html" ]; then
+            # With today's times: cargo takes files older than its last build for unchanged, and would read the old list.
+            rm -rf dist && cp -R "$kept" dist
+          else
+            npm run build
+            mkdir -p "$HOME/page-builds"
+            tmp=$(mktemp -d "$HOME/page-builds/.new.XXXXXX") && cp -a dist/. "$tmp" && chmod 755 "$tmp" && { mv -T "$tmp" "$kept" 2>/dev/null || rm -rf "$tmp"; }
+            find "$HOME/page-builds" -mindepth 1 -maxdepth 1 -mtime +3 -exec rm -rf {} +
+          fi
+      # What changed since the last build is built again, incrementally, as a work's job builds it.
+      - name: Build
+        working-directory: ${{ env.CHECKOUT }}
+        env:
+          ROLE: ${{ matrix.role }}
+        run: |
+          if [ "$ROLE" = test ]; then
+            cargo nextest run --workspace --locked --cargo-profile ci --profile ci --no-run
+          else
+            cargo clippy --workspace --all-targets --locked -- -D warnings
+          fi
+          du -sh target client/node_modules .git
+      - name: Give main's checkout back
+        if: ${{ always() }}
+        shell: bash
+        env:
+          ROLE: ${{ matrix.role }}
+        run: bash workflow/.github/work-build.sh release "$ROLE"
+
+  clean:
+    needs: main
+    if: ${{ !cancelled() }}
+    runs-on: [self-hosted, 14900k]
+    # Removing 10 GB takes a minute while the disk is busy.
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: workflow
+          sparse-checkout: .github
+          persist-credentials: false
+      - name: Remove the builds of no more use
+        run: bash workflow/.github/work-build.sh clean

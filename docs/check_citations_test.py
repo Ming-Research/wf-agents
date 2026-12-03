@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Tests of `check_citations.py`. Each test builds a small tree in a temporary directory, runs the script on it as CI
-runs it on the repository, and checks the faults it reports, each by its file and line. Run it with
+runs it on the repository, and checks the faults it reports, each by its file and line; the last reads the script as a
+module, as `fast_lint.py` does, and gives it the files to read. Run it with
 `python3 docs/check_citations_test.py` from any directory.
 """
 
+import importlib.util
 import re
 import subprocess
 import sys
@@ -129,6 +131,18 @@ class CheckCitations(unittest.TestCase):
     def test_the_directories_of_dependencies_and_builds_are_not_read(self):
         found, code = run({"client/node_modules/x/a.ts": "// (document `flow-notes`, 9)\n", "target/a.rs": "// (document `gone`, 1)\n"})
         self.assertEqual((found, code), ([], 0))
+
+    def test_the_files_given_are_read_alone_against_every_document(self):
+        spec = importlib.util.spec_from_file_location("check_citations", CHECK)
+        check = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(check)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name, text in {**DOCS, "a.rs": "// (document `page`, 9)\n", "b.rs": "// (document `page`, 8)\n"}.items():
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_text(text, encoding="utf-8")
+            self.assertEqual([f.split(":")[0] for f in check.faults(root, ["b.rs"])], ["b.rs"])
+            self.assertEqual([f.split(":")[0] for f in check.faults(root)], ["a.rs", "b.rs"])
 
 
 if __name__ == "__main__":
