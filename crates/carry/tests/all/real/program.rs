@@ -441,10 +441,11 @@ if [ "$1" = --check ]; then
     exit 0
 fi
 log='{calls}'
-# Each start takes the first number no start has taken, by making a directory of it, which only one start can make:
-# starts that run at once, as a round of another line beside a fork, keep what they are given apart.
+# Each start takes the first number no start has taken, by making a file of it that only one start can make (a create
+# that fails where the file is there: the coreutils' `mkdir` of the CI machines does not): starts that run at once, as
+# a round of another line beside a fork, keep what they are given apart.
 n=1
-while ! mkdir "$log/$n.start" 2>/dev/null; do
+while ! (set -C; : > "$log/$n.start") 2>/dev/null; do
     n=$((n + 1))
 done
 printf '%s\n' "$@" > "$log/$n.args"
@@ -510,6 +511,48 @@ printf '{{"return":{{"reply":{{"outcome":{{"dealt_with":[%s],"meaning_unchanged"
     std::fs::write(&path, script).expect("the script is written");
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("the script can be run");
     path
+}
+
+// Starts of the script that run at once each take a number of their own, and keep what they are given under it: a
+// round of one line beside a fork of another starts as they do. Eight starts are held at a gate and let go together,
+// a hundred times. Fails where two starts take one number, as the script's `mkdir` let them on the CI machines, whose
+// `mkdir` is the Rust coreutils', which may succeed for a name another `mkdir` made at the same moment: with the old
+// script the first round failed, and four unheld shells taking one name failed in 15 rounds of 300, so a hundred
+// rounds of eight miss it with a chance under 1% even at that lower rate (`research/fork-test-flake.md`). About
+// 0.7 seconds on the CI machine (1.4 for two hundred rounds).
+#[test]
+fn starts_that_run_at_once_each_take_a_number_of_their_own() {
+    const STARTS: usize = 8;
+    for round in 0..100 {
+        let dir = tempfile::tempdir().expect("a directory");
+        let calls = dir.path().join(CALLS);
+        std::fs::create_dir_all(&calls).expect("the directory of the calls is made");
+        let program = script(dir.path(), &calls);
+        let (gate, hook) = (dir.path().join("gate"), dir.path().join("hook"));
+        let starts: Vec<_> = (0..STARTS)
+            .map(|_| {
+                std::process::Command::new("sh")
+                    .args(["-c", "while [ ! -e \"$1\" ]; do :; done; shift; exec \"$@\""])
+                    .arg("sh")
+                    .arg(&gate)
+                    .arg(&program)
+                    .args(["--model", "m", "--calls"])
+                    .arg(&hook)
+                    .current_dir(dir.path())
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .spawn()
+                    .expect("the script starts")
+            })
+            .collect();
+        std::fs::write(&gate, "").expect("the gate is opened");
+        for mut start in starts {
+            start.wait().expect("the script ends");
+        }
+        let taken = (1..).take_while(|n| calls.join(format!("{n}.args")).exists()).count();
+        assert_eq!(taken, STARTS, "round {round}: {STARTS} starts took {taken} numbers");
+    }
 }
 
 /// The trial flow's loop, the account [`ACCOUNT`] in use, its rounds run with the stand-in, registered beside Claude's
