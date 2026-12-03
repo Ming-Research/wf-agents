@@ -1711,6 +1711,10 @@ fn the_measure_workflow_runs_nothing_for_a_base_that_is_no_commit_or_a_name_that
     let said = refused("git worktree add", &candidate, env("0123abc", "seen"));
     assert!(said.contains("0123abc is no commit of this repository"), "{said}");
     assert!(!temp.join("base").exists() && !temp.join("twin").exists());
+    // With the base's checkouts made, as the workflow makes them before it prepares.
+    let made: Vec<(&str, String)> = env(&base, "seen");
+    let made: Vec<(&str, &str)> = made.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    run_script(&script_of("measure.yml", "git worktree add"), &candidate, &made);
     let said = refused("measure.py prepare", &workspace, env(&base, "nothere"));
     assert!(said.contains("no measurement is named nothere"), "{said}");
     let said = refused("measure.py prepare", &workspace, env(&base, "a;b"));
