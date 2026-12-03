@@ -822,13 +822,14 @@ impl Inner {
                 // The task as the message sends it, each setting it names with its value beside it; and a result of the
                 // tool `query` longer than its file says a message gives, cut as the tool cuts it, the records holding
                 // it whole and a file in the temporary directory, which the program is let read, holding it whole for
-                // the agent.
+                // the agent; and the version each call of `version` gave, as a message gives a version.
                 let files = tools::files_dir(&std::env::temp_dir(), &git::tag(&self.installation), round.work);
                 if let Some(root) = files.parent() {
                     tools::sweep(root, std::time::SystemTime::now()).await;
                 }
                 tools::keep_wholes(work, &of.beside.tools, &files).await?;
-                let results = tools::given(work, &of.beside.tools, &files);
+                let mut results = tools::given(work, &of.beside.tools, &files);
+                results.extend(tools::given_versions(flow, &of.beside, work, &files).await?);
                 let told = main.as_ref().and_then(CaughtUp::told);
                 let compared = branch::compared(flow);
                 // What the round is given in place of the names a block's lines write, where they name entries of the
@@ -3600,7 +3601,7 @@ mod tests {
                 "words",
             ]),
             acts: names(&["start", "check", "mergeable", "merge", "deliver"]),
-            tools: names(&["query", "run_tests"]),
+            tools: names(&["query", "run_tests", "version"]),
             ..Default::default()
         };
         let source = flow::read(&root.join("engineer")).expect("the flow is read");
