@@ -2,7 +2,7 @@
 //! the others in the batch and goes on again once `resume --all` lets it on. And the stop of the engine, which is asked
 //! for on the command line alone.
 
-use crate::engine::{Engine, Place, SCRIPT, launches, plain};
+use crate::engine::{Engine, Place, SCRIPT, launches, plain, unstamped};
 
 #[test]
 fn pause_all_pauses_the_work_going_on_and_resume_all_lets_it_on_again_from_the_command_line() {
@@ -82,8 +82,9 @@ fn a_stop_at_once_waits_for_its_yes_and_a_stop_with_nothing_under_way_ends_the_e
 }
 
 // A signal that would end the program ends the engine in order instead, with status 0, and the launch's end is kept as
-// that signal, saying which. Fails where the signal kills the program, which then has no exit code, or where the launch
-// is left with no end or with another.
+// that signal, saying which; the log says the signal when it is taken and that the engine stopped on it, not that it was
+// asked to stop. Fails where the signal kills the program, which then has no exit code, where the launch is left with no
+// end or with another, or where the log says the stop as the owner's.
 #[test]
 fn a_signal_that_would_end_the_program_ends_the_engine_in_order_and_keeps_its_launch_as_ended_by_it() {
     let place = Place::new(SCRIPT);
@@ -91,6 +92,24 @@ fn a_signal_that_would_end_the_program_ends_the_engine_in_order_and_keeps_its_la
     engine.signal(rustix::process::Signal::TERM);
     let status = engine.ended();
     assert_eq!(status.code(), Some(0), "the signal ended the program: {status:?}");
+    let mut log = Vec::new();
+    loop {
+        let line = engine.log_line();
+        if line.is_empty() {
+            break;
+        }
+        log.extend_from_slice(line.as_bytes());
+    }
+    let log = unstamped(&log);
+    assert!(
+        log.contains("The program was sent TERM: the engine stops.\n"),
+        "{log:?}"
+    );
+    assert!(
+        log.contains("The engine stopped, on the signal it was sent."),
+        "{log:?}"
+    );
+    assert!(!log.contains("as it was asked to"), "{log:?}");
     assert_eq!(
         launches(&place.data()),
         [(
