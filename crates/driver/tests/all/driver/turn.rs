@@ -57,7 +57,7 @@ fn turning_built(written: bool, task: &str, noted: bool, prepared: bool) -> Comp
         parts.push(("blocks/text.toml", ""));
     }
     if noted {
-        parts.push(("blocks/words.toml", "from = \"owner\"\nnote = true\n"));
+        parts.push(("blocks/note.toml", "from = \"owner\"\nnote = true\n"));
     }
     let write = if prepared {
         r#"
@@ -98,11 +98,11 @@ fn turning_built(written: bool, task: &str, noted: bool, prepared: bool) -> Comp
         {words_kind}
     "#,
         watches = if noted {
-            format!(r#""{watched}", "words""#)
+            format!(r#""{watched}", "note""#)
         } else {
             format!(r#""{watched}""#)
         },
-        words_kind = if noted { r#"words = "last_and_latest""# } else { "" }
+        words_kind = if noted { r#"note = "last_and_latest""# } else { "" }
     );
     let land = r#"
         title = "Land"
@@ -358,7 +358,7 @@ fn a_paused_work_that_a_note_runs_waits_for_the_turn_since_it_came_to_want_it() 
     h.on(
         a,
         Event::Wrote {
-            block: "words".into(),
+            block: "note".into(),
             by: decide::Outsider::Person,
             content: "Look at it again.".to_string(),
             matters: true,
