@@ -950,40 +950,6 @@ async fn a_round_runs_with_the_programs_own_arguments_token_and_form_and_its_ret
 // every other. Two rounds, a fork and a ping: a few seconds.
 #[tokio::test]
 async fn a_lines_next_round_its_fork_and_its_ping_go_on_in_the_session_the_program_named() {
-    the_fork_scenario().await;
-}
-
-#[tokio::test]
-async fn repeat_a() {
-    repeat_body().await;
-}
-#[tokio::test]
-async fn repeat_b() {
-    repeat_body().await;
-}
-#[tokio::test]
-async fn repeat_c() {
-    repeat_body().await;
-}
-#[tokio::test]
-async fn repeat_d() {
-    repeat_body().await;
-}
-#[tokio::test]
-async fn repeat_e() {
-    repeat_body().await;
-}
-#[tokio::test]
-async fn repeat_f() {
-    repeat_body().await;
-}
-async fn repeat_body() {
-    for _ in 0..600 {
-        the_fork_scenario().await;
-    }
-}
-
-async fn the_fork_scenario() {
     let mut real = stand_in();
     let work = real.add().await;
     real.act(work, Act::Resume);
