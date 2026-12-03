@@ -31,9 +31,9 @@ high as the base (34.8 against 30.9 s, and 31.4 against 30.1 s). The machine's l
 changes did, so only the situations' two are read as anything. The random histories are not in the repository any more
 (#619 replaced them with direct tests), so nothing is left to read them again with. The situations' search could not be
 timed by its own measure: `[ci.measure.situations-search]` is declared in wf-agents.toml, yet `run_tests` answered
-`Nothing was run: the project declares no measurement, so none can be named` to the three requests that named it (on
-`7370ba16d`, on `9384c8e80` and once more with the second), so the search was timed by a test instead: see the last
-section.
+`Nothing was run: the project declares no measurement, so none can be named` to each request that named it (one before
+those below, the one on `7370ba16d`, and the one on `9384c8e80`, which ran none of the lint and the six tests named beside
+it), so the search was timed by a test instead: see the last section.
 
 ## What pricing a stream by the calls a line changed took
 
