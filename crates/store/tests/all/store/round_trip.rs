@@ -762,6 +762,89 @@ fn a_call_short_of_time_loads_back_with_its_budget_and_each_test_in_the_order_na
     );
 }
 
+// The commit of main a fast run stood on, with its time and the work that made it, and the seconds each step of its
+// commands took, with the machine, load back as they were kept; a run that stood on no commit and took no step loads back
+// with none, a base whose message named no work with none, and a step with no machine and one with a unit of a comma.
+#[test]
+fn the_commit_a_run_stood_on_and_the_seconds_of_its_steps_load_back_as_they_were_kept() {
+    let mut d = Driver::saved();
+    let step = |step: &str, unit: &str, machine: Option<&str>, millis| work::timed::Step {
+        command: "rust".to_string(),
+        step: step.to_string(),
+        unit: unit.to_string(),
+        machine: machine.map(str::to_string),
+        millis,
+    };
+    let reading = |asking: &str, base: Option<work::timed::Base>, steps| work::Reading {
+        asking: asking.to_string(),
+        source: work::Source::Fast,
+        commit: "0123abc".to_string(),
+        workflow: "fast.yml".to_string(),
+        again: 0,
+        base,
+        steps,
+        jobs: Vec::new(),
+        tests: Vec::new(),
+    };
+    let base = |work| work::timed::Base {
+        commit: "89abcde".to_string(),
+        time: 1_796_040_000_000,
+        work,
+    };
+    d.on(Event::Timed {
+        reading: reading(
+            "call/1",
+            Some(base(Some(12))),
+            vec![
+                step("cargo", "", Some("14900k"), 500),
+                step("compiling", "a, b (tests)", Some("14900k"), 3_250),
+                step("finding", "", None, 100),
+            ],
+        ),
+    });
+    d.on(Event::Timed {
+        reading: reading("call/2", Some(base(None)), Vec::new()),
+    });
+    d.on(Event::Timed {
+        reading: reading("call/3", None, Vec::new()),
+    });
+    // The commit, its time and its work; and the step, the unit, the machine and the milliseconds of each step.
+    type Stood = (String, u64, Option<u64>);
+    type Took = (String, String, Option<String>, u64);
+    let kept: Vec<(Option<Stood>, Vec<Took>)> = (d.work.timed.iter())
+        .map(|t| {
+            let r = &t.reading;
+            (
+                r.base.as_ref().map(|b| (b.commit.clone(), b.time, b.work)),
+                (r.steps.iter())
+                    .map(|s| (s.step.clone(), s.unit.clone(), s.machine.clone(), s.millis))
+                    .collect(),
+            )
+        })
+        .collect();
+    let on = |work| Some(("89abcde".to_string(), 1_796_040_000_000, work));
+    assert_eq!(
+        kept,
+        [
+            (
+                on(Some(12)),
+                vec![
+                    ("cargo".to_string(), String::new(), Some("14900k".to_string()), 500),
+                    (
+                        "compiling".to_string(),
+                        "a, b (tests)".to_string(),
+                        Some("14900k".to_string()),
+                        3_250
+                    ),
+                    ("finding".to_string(), String::new(), None, 100),
+                ]
+            ),
+            (on(None), Vec::new()),
+            (None, Vec::new()),
+        ]
+    );
+}
+
 // Reference: the records a store keeps are what the work's tables give back whole (principle state-from-records), so a
 // follow of each cause and each reason, with its baseline or none, an unfollow with a reason and one with none, and the
 // clears, load back as they were: the driver saves after each event and compares what it loads.
@@ -859,6 +942,8 @@ fn a_run_again_of_a_commit_and_a_test_judged_over_the_line_load_back_as_kept() {
         commit: "0123abc".to_string(),
         workflow: "fast.yml".to_string(),
         again,
+        base: None,
+        steps: Vec::new(),
         jobs: Vec::new(),
         tests: vec![work::timed::Test {
             unit: "carry".to_string(),
@@ -916,6 +1001,8 @@ fn a_jobs_conclusion_a_test_with_no_time_and_a_merge_load_back_as_they_were() {
         commit: "0123abc".to_string(),
         workflow: "fast.yml".to_string(),
         again: 0,
+        base: None,
+        steps: Vec::new(),
         jobs: vec![
             job("lint", None, Some(false), true),
             job("test", Some(9_000), Some(true), false),

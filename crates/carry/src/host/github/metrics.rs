@@ -78,7 +78,7 @@ pub(super) fn read(files: &[File], measurement: &Measurement) -> Result<Table, S
 }
 
 /// The values of a line of CSV, each unquoted; or why the line is not one.
-fn values(line: &str) -> Result<Vec<String>, String> {
+pub(super) fn values(line: &str) -> Result<Vec<String>, String> {
     let mut values = Vec::new();
     let mut chars = line.chars().peekable();
     loop {

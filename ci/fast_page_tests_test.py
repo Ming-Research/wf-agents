@@ -230,6 +230,34 @@ class Time(unittest.TestCase):
         self.assertIn("Node processes that recorded their time: 2.", fp.time_table(result, 0))
 
 
+    def test_the_seconds_file_holds_each_piece_that_does_not_depend_on_the_tests_named_and_leaves_out_one_that_did_not_run(self):
+        records = [{"pid": 1, "script": "/r/node_modules/vitest/vitest.mjs", "cpu": 0.6},
+                   {"pid": 2, "script": "/r/node_modules/vitest/dist/workers/forks.js", "cpu": 0.4}]
+        result = fp.account(records, "/r/node_modules/vitest/vitest.mjs", own=0.3, children=1.5, finding=0.2)
+        rows = [line.split(",") for line in fp.seconds_csv(result).splitlines()]
+        self.assertEqual(rows[0], ["command", "step", "unit", "seconds"])
+        # The test processes' piece is the tests' own time, which depends on which were named.
+        self.assertEqual([(r[0], r[1], r[2]) for r in rows[1:]],
+                         [("page", "finding", ""), ("page", "vitest", ""), ("page", "rest", ""), ("page", "own", "")])
+        self.assertEqual([float(r[3]) for r in rows[1:]], [0.2, 0.6, 0.5, 0.1])
+        # No Node process ran and nothing else was started: the pieces of Vitest and the rest have no row.
+        none = fp.account([], "/r/node_modules/vitest/vitest.mjs", own=0.3, children=0.0, finding=0.2)
+        steps = [line.split(",")[1] for line in fp.seconds_csv(none).splitlines()[1:]]
+        self.assertEqual(steps, ["finding", "own"])
+
+
+    def test_a_piece_measured_a_little_under_nothing_gives_no_negative_row_that_the_engine_would_refuse_the_file_for(self):
+        # What the tool started took less, by the processors' own count, than the Node processes say they took: the rest is
+        # a thousandth of a second under nothing. The engine's reader refuses a file with a number under nothing as a whole
+        # (`results::seconds`), so that the JUnit beside it would be read as unreadable.
+        records = [{"pid": 1, "script": "/r/node_modules/vitest/vitest.mjs", "cpu": 0.6},
+                   {"pid": 2, "script": "/r/node_modules/vitest/dist/workers/forks.js", "cpu": 0.401}]
+        result = fp.account(records, "/r/node_modules/vitest/vitest.mjs", own=0.3, children=1.0, finding=0.2)
+        self.assertLess(result["pieces"]["rest"], 0.0)
+        for line in fp.seconds_csv(result).splitlines()[1:]:
+            self.assertGreaterEqual(float(line.rsplit(",", 1)[1]), 0.0, line)
+
+
 # A stand-in for Vitest: it starts a child process of Node, which it stops with SIGTERM as Vitest stops its workers, and
 # a program that spends a third of a second of processor time and outlives it, as the browser's processes do; and it
 # writes a JUnit file for the files and the pattern it is given, each test of FILES that the pattern selects passing.
@@ -314,6 +342,11 @@ class Request(unittest.TestCase):
             if sys.platform.startswith("linux"):
                 rest = next(line for line in out.splitlines() if "other programs" in line)
                 self.assertGreaterEqual(float(rest.split()[-1]), 0.3, out)
+            # What the request cost, step by step, is written beside the JUnit, with no row for the tests' own time.
+            rows = [line.split(",") for line in (results / "page.seconds.csv").read_text().splitlines()]
+            self.assertEqual(rows[0], ["command", "step", "unit", "seconds"])
+            self.assertEqual([r[1] for r in rows[1:3]], ["finding", "vitest"])
+            self.assertNotIn("workers", [r[1] for r in rows])
             # The results of an earlier request are never taken for this one's.
             code, _ = self.run_main(["--root", str(root), "--results", str(results), "a > one"])
             self.assertEqual(code, 2)

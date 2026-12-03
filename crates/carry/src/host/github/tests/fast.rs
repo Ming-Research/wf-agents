@@ -2191,3 +2191,234 @@ async fn a_failed_test_is_said_with_its_kind_and_its_failure_before_its_long_sta
     assert!(body.contains(" of what it said are left out]"), "{body}");
     assert!(body.ends_with("\nstate of the work 019999 é"), "{body}");
 }
+
+/// The seconds a run's commands report, as the files of two jobs hold them: `rust` and `page` in the directory of the job
+/// `test`, `lint` in the directory of the job `lint`, which is another artifact's.
+fn seconds_files() -> Vec<(String, Vec<u8>)> {
+    let file = |path: &str, text: &str| (path.to_string(), text.as_bytes().to_vec());
+    vec![
+        file(
+            "test/rust.seconds.csv",
+            "command,step,unit,seconds\nrust,cargo,,0.5\nrust,compiling,carry carry (tests),3.25\nrust,compiling,\"a, b\",1\n",
+        ),
+        file(
+            "lint/lint.seconds.csv",
+            "command,step,unit,seconds\nlint,clippy,,12.5\n",
+        ),
+    ]
+}
+
+/// Runs the request on the work's commit with the jobs and the files the fake GitHub gives it, and gives what the agent
+/// is told and what the host said to the loop.
+async fn run_with(
+    hub: &Hub,
+    head: &str,
+    jobs: Vec<Check>,
+    files: Vec<(String, Vec<u8>)>,
+    asked: &Named,
+) -> (String, Vec<engine::Event>) {
+    hub.github().fast(head, jobs, Some(("test-results", files)));
+    let place = hub.place();
+    let call = hub.call();
+    let (mut stop, mut said) = hosted(call, &[]);
+    let result = (hub
+        .host
+        .run_tests(&branch(&place), asked, call, &tokio::sync::Mutex::new(()), &mut stop)
+        .await)
+        .expect("answered")
+        .expect("nothing stopped it");
+    (result, super::ends::heard(&mut said))
+}
+
+fn timed_of(events: &[engine::Event]) -> Vec<&work::Reading> {
+    (events.iter())
+        .filter_map(|e| match e {
+            engine::Event::Timed { reading } => Some(reading),
+            _ => None,
+        })
+        .collect()
+}
+
+// What each step of the commands took is kept with the run, from the files of the jobs that ran them, whichever artifact
+// holds the file, each with the machine of its job, and the commit of main the run's commit stood on is kept with it.
+#[tokio::test]
+async fn the_seconds_each_step_took_are_kept_with_its_machine_and_the_commit_of_main_the_run_stood_on() {
+    let hub = Hub::new();
+    let head = hub.committed().await;
+    // The engine fetches main before it starts a work, so that the commit of main the work stands on is one it holds.
+    hub.host.main().await.expect("main is fetched");
+    let on = |name: &str| Check {
+        labels: vec!["self-hosted".to_string(), "github".to_string()],
+        ..job(name, Outcome::Passed, 5)
+    };
+    let mut files = junit_green();
+    files.extend(seconds_files());
+    let (_, events) = run_with(
+        &hub,
+        &head,
+        vec![on("test"), on("lint")],
+        files,
+        &named(&["tools::tests::a"], &["lint"]),
+    )
+    .await;
+    let [read] = timed_of(&events)[..] else {
+        panic!("one run was read: {events:?}");
+    };
+    let steps: Vec<(&str, &str, &str, Option<&str>, u64)> = (read.steps.iter())
+        .map(|s| {
+            (
+                s.command.as_str(),
+                s.step.as_str(),
+                s.unit.as_str(),
+                s.machine.as_deref(),
+                s.millis,
+            )
+        })
+        .collect();
+    assert_eq!(
+        steps,
+        [
+            ("lint", "clippy", "", Some("github"), 12_500),
+            ("rust", "cargo", "", Some("github"), 500),
+            ("rust", "compiling", "a, b", Some("github"), 1_000),
+            ("rust", "compiling", "carry carry (tests)", Some("github"), 3_250),
+        ]
+    );
+    // The commit the work stood on is the head of main it was started from, as git in the project's clone says.
+    let main = run(&hub.repo.project.repo, &["rev-parse", "main"]);
+    let base = read.base.as_ref().expect("the run stood on a commit of main");
+    assert_eq!(base.commit, main);
+    assert!(base.time > 1_000_000_000_000, "{}", base.time);
+    assert_eq!(base.work, None, "the commit's message names no work");
+}
+
+// A file of seconds that cannot be read fails the reading of the artifact, said with its file and its line, and no step
+// of it is kept; the run's jobs are.
+#[tokio::test]
+async fn a_file_of_seconds_that_cannot_be_read_fails_the_reading_of_the_artifact_and_keeps_no_step() {
+    let hub = Hub::new();
+    let head = hub.committed().await;
+    let mut files = junit_green();
+    files.push((
+        "test/rust.seconds.csv".to_string(),
+        b"command,step,unit,seconds\nrust,cargo,,0.5\nrust,linking,,slow\n".to_vec(),
+    ));
+    let (said, events) = run_with(
+        &hub,
+        &head,
+        vec![passed("test")],
+        files,
+        &named(&["tools::tests::a"], &[]),
+    )
+    .await;
+    assert!(
+        said.contains("the artifact test-results: test/rust.seconds.csv, line 3: the seconds"),
+        "{said}"
+    );
+    let [read] = timed_of(&events)[..] else {
+        panic!("one run was read: {events:?}");
+    };
+    assert!(read.steps.is_empty(), "{:?}", read.steps);
+    assert_eq!(read.jobs.len(), 1);
+}
+
+// A request that only lints uploads no JUnit, and its steps are kept all the same: the slowness of a lint is what the
+// seconds are read for.
+#[tokio::test]
+async fn the_steps_of_a_request_that_only_lints_are_kept_though_the_run_uploaded_no_junit() {
+    let hub = Hub::new();
+    let head = hub.committed().await;
+    let files = vec![(
+        "lint/lint.seconds.csv".to_string(),
+        b"command,step,unit,seconds\nlint,clippy,,12.5\n".to_vec(),
+    )];
+    let lint = Check {
+        labels: vec!["self-hosted".to_string(), "github".to_string()],
+        ..job("lint", Outcome::Passed, 6)
+    };
+    let (_, events) = run_with(&hub, &head, vec![lint], files, &named(&[], &["lint"])).await;
+    let [read] = timed_of(&events)[..] else {
+        panic!("one run was read: {events:?}");
+    };
+    assert_eq!(read.steps.len(), 1);
+    assert_eq!((read.steps[0].step.as_str(), read.steps[0].millis), ("clippy", 12_500));
+    assert_eq!(read.steps[0].machine.as_deref(), Some("github"));
+}
+
+/// A commit of main made by someone else on GitHub, with this message, which the host fetches: gives it. Their clone is
+/// made once and kept for the commits after it.
+async fn main_merges(hub: &Hub, file: &str, message: &str) -> String {
+    let other = hub.repo.data.join("merging");
+    if !other.exists() {
+        run(
+            &hub.repo.data,
+            &["clone", "-q", &hub.github().bare.display().to_string(), "merging"],
+        );
+        run(&other, &["config", "user.name", "Someone"]);
+        run(&other, &["config", "user.email", "someone@example.com"]);
+    }
+    std::fs::write(other.join(file), "Merged.\n").expect("the file is written");
+    run(&other, &["add", file]);
+    run(&other, &["commit", "-q", "-m", message]);
+    run(&other, &["push", "-q", "origin", "main"]);
+    let made = run(&other, &["rev-parse", "HEAD"]);
+    assert_eq!(hub.host.main().await, Ok(made.clone()));
+    made
+}
+
+// The commit of main a request's commit stood on is the newest one it contains, whenever the request is made: a commit
+// made after three merges of main that contains none stands on the commit it began from, and one that took them in
+// stands on the last. The work a commit names is read from its message, and a commit with no such line, as one a person
+// other than the engine pushed, names none. Fails where the base is the head of main as it is when the run is read, or
+// the work is taken from anything but the base's own message.
+#[tokio::test]
+async fn a_request_stands_on_the_newest_commit_of_main_its_commit_contains_and_the_work_that_commit_names() {
+    let hub = Hub::new();
+    let head = hub.committed().await;
+    let began = run(&hub.repo.project.repo, &["rev-parse", &format!("{head}^")]);
+    let one = main_merges(&hub, "one.txt", "One (#1)\n\nItem: 4\nWork: W11").await;
+    let owners = main_merges(&hub, "owners.txt", "A change of the owner's").await;
+    let three = main_merges(
+        &hub,
+        "three.txt",
+        "Three (#3)\n\nCo-authored-by: Ada <ada@example.org>\nItem: 5\nWork: W12",
+    )
+    .await;
+    let base = |commit: &str| {
+        let commit = commit.to_string();
+        let host = hub.host.clone();
+        async move { host.base_of(&commit).await.map(|base| (base.commit, base.work)) }
+    };
+    // The work's commit was made after all three and contains none of them.
+    assert_eq!(base(&head).await, Some((began.clone(), None)));
+    // Each commit of main stands on itself, with the work its message names, if it names one.
+    assert_eq!(base(&one).await, Some((one.clone(), Some(11))));
+    assert_eq!(base(&owners).await, Some((owners.clone(), None)));
+    // The work takes main in, as the engine does, and its next commit stands on the last of the three.
+    let dir = hub.place().dir;
+    run(&dir, &["merge", "-q", "--no-edit", &three]);
+    let next = commit(&dir, "more.txt", "More.\n");
+    assert_eq!(base(&next).await, Some((three.clone(), Some(12))));
+    // When it was made is the time git gives it, in milliseconds.
+    let said = hub.host.base_of(&three).await.expect("a base");
+    let at: u64 = run(&hub.repo.project.repo, &["show", "-s", "--format=%ct", &three])
+        .parse()
+        .expect("a number");
+    assert_eq!(said.time, at * 1000);
+}
+
+// The work a commit of main names is read from the last line of its message, `Work: W<n>`, as the engine's merges write
+// it; a message without the line, or with a line that holds no number, names none.
+#[test]
+fn the_work_a_merge_names_is_read_from_the_last_line_of_its_message() {
+    use super::super::fast::work_line;
+    assert_eq!(
+        work_line("Greet the user (#1)\n\nGreets.\n\nItem: 36\nWork: W12\n"),
+        Some(12)
+    );
+    assert_eq!(work_line("Item: 36\nWork: W7"), Some(7));
+    assert_eq!(work_line("Work: W7\nA line after it"), None);
+    assert_eq!(work_line("Item: 36\nWork: Wnone"), None);
+    assert_eq!(work_line("A commit of the owner's"), None);
+    assert_eq!(work_line(""), None);
+}
