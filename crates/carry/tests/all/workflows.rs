@@ -703,8 +703,9 @@ fn the_stop_the_engine_gives_goes_into_a_copy_of_nextests_file_and_with_none_the
 
 // What a run uploads for the engine is JUnit, all of it in the one artifact `test-results`: the full workflow's jobs
 // each upload theirs in a file named by the job, nextest's of the Rust tests and vitest's of the page's tests, and the
-// job `check` makes them one; the fast workflow uploads its own. The job `tree` always uploads a file, so
-// that a run of only the design tree has results the engine reads.
+// job `check` makes them one; the fast workflow uploads its own, in a directory named by its job `test`, so that the
+// engine reads each file in it as the job's. The job `tree` always uploads a file, so that a run of only the design
+// tree has results the engine reads.
 #[test]
 fn every_test_of_a_run_is_reported_as_junit_in_the_artifact_test_results() {
     let text = workflow("ci.yml");
@@ -745,11 +746,17 @@ fn every_test_of_a_run_is_reported_as_junit_in_the_artifact_test_results() {
     );
     let fast = workflow("fast.yml");
     assert!(fast.contains("name: test-results"), "fast.yml uploads no test-results");
+    assert!(
+        fast.lines()
+            .any(|l| l.trim() == "path: ${{ runner.temp }}/test-results"),
+        "fast.yml uploads the directory of the results, which holds the directory of the job `test`"
+    );
     for command in ["ci/fast_rust_tests.py", "ci/fast_page_tests.py"] {
         let script = script_of("fast.yml", command);
         assert!(
-            script.contains("--results \"$RUNNER_TEMP/test-results\""),
-            "{command} does not write the results fast.yml uploads: {script}"
+            script.contains("--results \"$RUNNER_TEMP/test-results/test\""),
+            "{command} does not write the results in the directory of the job `test`, which the engine reads as the \
+             job's: {script}"
         );
     }
 }
@@ -941,8 +948,8 @@ fn the_names_given_are_written_one_a_line_for_the_command_that_runs_the_rust_tes
     assert_eq!(read(&given), "works\nmod::a_row\nsome describe > its title\n");
     assert_eq!(read(&out), "named=true\n");
     assert!(said.contains("Named: some describe > its title\n"), "{said}");
-    assert!(!temp.join("test-results/none.xml").exists());
-    assert_eq!(std::fs::read_dir(temp.join("test-results")).unwrap().count(), 0);
+    assert!(!temp.join("test-results/test/none.xml").exists());
+    assert_eq!(std::fs::read_dir(temp.join("test-results/test")).unwrap().count(), 0);
 
     // With no line break, the names are split at white space.
     run("works mod::a_row");
@@ -951,7 +958,7 @@ fn the_names_given_are_written_one_a_line_for_the_command_that_runs_the_rust_tes
     // A run that names nothing reports no test, and says so.
     run(" \n");
     assert_eq!(read(&out), "named=false\n");
-    assert_eq!(read(&temp.join("test-results/none.xml")), "<testsuites/>\n");
+    assert_eq!(read(&temp.join("test-results/test/none.xml")), "<testsuites/>\n");
 }
 
 // The step of the Rust tests gives the command the names, the directory of the results, the file of the other names,
@@ -1001,7 +1008,7 @@ fn the_rust_step_gives_the_command_the_names_and_the_stop_and_says_whether_names
     };
     let t = temp.display();
     let asked = format!(
-        "-I ci/fast_rust_tests.py --tests {t}/names/given --results {t}/test-results --others {t}/names/others \
+        "-I ci/fast_rust_tests.py --tests {t}/names/given --results {t}/test-results/test --others {t}/names/others \
          --cargo-profile ci --profile ci --prepare python3 -I ci/fast_lint.py --page-for"
     );
 
@@ -1062,7 +1069,7 @@ fn the_page_step_runs_the_page_command_on_the_names_the_rust_command_left() {
     let t = temp.display();
     assert_eq!(
         read(&calls),
-        format!("-I ci/fast_page_tests.py --tests {t}/names/others --results {t}/test-results --root client\n")
+        format!("-I ci/fast_page_tests.py --tests {t}/names/others --results {t}/test-results/test --root client\n")
     );
 }
 
