@@ -291,7 +291,7 @@ async fn the_read_of_a_branch_only_github_holds_starts_git_this_often() {
     let theirs = github_branch(&hub, "old", "old.txt");
     let (found, starts) = crate::git::tests::starts::counted(&hub.repo, hub.host.continued(&branch_named("old"))).await;
     assert_eq!(found, Ok(theirs));
-    crate::git::tests::starts::made(&starts, &[("git read", 4)]);
+    crate::git::tests::starts::made(&starts, &[("git read", 2), ("git remote", 2)]);
 }
 
 // What the fetch of a continued branch or a pull request's head prints is the object its reference holds, which is a

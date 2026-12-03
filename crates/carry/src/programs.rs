@@ -68,11 +68,12 @@ pub(crate) enum Purpose<'a> {
     /// process group of its own.
     Overseer,
     /// The pace's lister, `ps` but in tests: the whole process table, listed once each pace while a program of that
-    /// pace runs, so that the process groups its descendants lead are noted and stopped as it ends. The system's own
-    /// calls could list the table in the engine's process (`proc_listpids` and `proc_pidinfo` on macOS, `/proc` on
-    /// Linux), and would save this start each pace; they are not used yet. A start of this purpose is made on a clock
-    /// and not by an operation, so the tests of the operations do not count it: the test
-    /// `a_run_of_a_program_starts_the_programs_counted_and_no_more` of `crate::process` does.
+    /// pace runs, and once as a running program is stopped, so that the process groups its descendants lead are noted
+    /// and stopped with it. The system's own calls could list the table in the engine's process (`proc_listpids` and
+    /// `proc_pidinfo` on macOS, `/proc` on Linux), and would save this start each pace; they are not used yet. How
+    /// many starts of this purpose an operation sees depends on how long its programs ran, so the tests of the
+    /// operations do not count it: the test `a_run_of_a_program_starts_the_programs_counted_and_no_more` of
+    /// `crate::process` does.
     ProcessTable(&'a str),
     /// The pace's lister, or `ps`: the processes of one group, or when one process started, where a program's process
     /// group is still there after the program ended, or where a group noted is to be stopped; most programs leave

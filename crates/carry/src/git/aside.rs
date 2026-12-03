@@ -128,7 +128,12 @@ async fn in_the_way(dir: &Path, main: &str) -> Result<Vec<String>, String> {
         return Ok(Vec::new());
     }
     let attributes = super::attributes_of(main);
-    let merged = said(Git::Read, dir, &[attributes.as_str(), "merge-tree", "--write-tree", main, "HEAD"]).await?;
+    let merged = said(
+        Git::Read,
+        dir,
+        &[attributes.as_str(), "merge-tree", "--write-tree", main, "HEAD"],
+    )
+    .await?;
     // A merge with a conflict has no tree to read; git says why it refuses, and the caller says it as it is.
     if merged.code != Some(0) {
         return Ok(Vec::new());

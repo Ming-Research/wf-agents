@@ -556,7 +556,12 @@ pub(crate) mod tests {
         work: &Work,
         given: Option<&BTreeMap<String, String>>,
     ) -> Result<Looked, String> {
-        let base = git::git(Git::Read, &repo.project.repo, &["merge-base", "main", &place.reference()]).await?;
+        let base = git::git(
+            Git::Read,
+            &repo.project.repo,
+            &["merge-base", "main", &place.reference()],
+        )
+        .await?;
         look(place, Some(&base), &paths(), &words(), work, given).await
     }
 

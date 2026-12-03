@@ -652,7 +652,12 @@ impl<A: Api> Host for GitHub<A> {
             )));
         }
         let now = self.main().await?;
-        let holds = git::said(Git::Read, &self.project.repo, &["merge-base", "--is-ancestor", &now, checked]).await?;
+        let holds = git::said(
+            Git::Read,
+            &self.project.repo,
+            &["merge-base", "--is-ancestor", &now, checked],
+        )
+        .await?;
         if !holds.ok {
             return Err(NotMerged::Moved {
                 main: now,

@@ -334,7 +334,9 @@ async fn prepare(
         env: Vec::new(),
     };
     git::git_with(Git::Change, checkout, &with, &["commit", "-m", &message]).await?;
-    Ok(Prepared::Commit(git::git(Git::Read, checkout, &["rev-parse", "HEAD"]).await?))
+    Ok(Prepared::Commit(
+        git::git(Git::Read, checkout, &["rev-parse", "HEAD"]).await?,
+    ))
 }
 
 /// Those of the files that stand in the checkout, or are tracked there, so that a path git has nothing for is not given
@@ -531,7 +533,10 @@ mod tests {
             crate::git::tests::starts::counted(&repo, updated(&repo, &place, &commands, &asking_for_the_lock(), true))
                 .await;
         assert!(matches!(said, Ok(Updated::Standing(_))), "{said:?}");
-        crate::git::tests::starts::made(&starts, &[("git read", 21)]);
+        crate::git::tests::starts::made(
+            &starts,
+            &[("git read", 16), ("git change", 5), ("declared", 1), ("overseer", 1)],
+        );
     }
 
     // The commands of two entries each write their own declared file, and one commit holds both: the engine's identity,

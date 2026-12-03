@@ -1772,7 +1772,9 @@ pub(crate) mod tests {
             true,
         )
         .await;
-        let head = git::git(Git::Read, &repo.place(WORK).dir, &["rev-parse", "HEAD"]).await.unwrap();
+        let head = git::git(Git::Read, &repo.place(WORK).dir, &["rev-parse", "HEAD"])
+            .await
+            .unwrap();
         let (standing, tests) = said
             .split_once("\n\n")
             .expect("the lock text, a blank line, the tests' result");

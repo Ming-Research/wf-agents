@@ -108,7 +108,12 @@ pub(crate) async fn clean(dir: &Path, merge: &str, first: &str, second: &str, on
 /// conflict.
 async fn merged(dir: &Path, one: &str, other: &str, main: &str) -> Result<Option<String>, String> {
     let attributes = git::attributes_of(main);
-    let said = git::said(Git::Read, dir, &[attributes.as_str(), "merge-tree", "--write-tree", one, other]).await?;
+    let said = git::said(
+        Git::Read,
+        dir,
+        &[attributes.as_str(), "merge-tree", "--write-tree", one, other],
+    )
+    .await?;
     match said.code {
         Some(0) => Ok(said.out.lines().next().map(str::to_string)),
         Some(1) => Ok(None),

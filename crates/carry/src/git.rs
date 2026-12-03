@@ -367,7 +367,12 @@ fn text(path: &Path) -> String {
 /// Whether the work's branch is made already, as a work's that was cancelled and reopened, or one whose start was cut
 /// off, has it.
 pub(crate) async fn branch_made(project: &Project, place: &Place) -> Result<bool, String> {
-    let found = said(Git::Read, &project.repo, &["rev-parse", "--verify", "--quiet", &place.reference()]).await?;
+    let found = said(
+        Git::Read,
+        &project.repo,
+        &["rev-parse", "--verify", "--quiet", &place.reference()],
+    )
+    .await?;
     Ok(found.ok)
 }
 
@@ -647,7 +652,13 @@ pub fn worktree(place: &Place) -> Result<PathBuf, String> {
 ///
 /// A name with characters outside ASCII is listed as written, not as git's escape of its bytes.
 pub(crate) async fn uncommitted(dir: &Path) -> Result<String, String> {
-    git_with(Git::Read, dir, &verbatim(), &["status", "--porcelain", "--untracked-files=no"]).await
+    git_with(
+        Git::Read,
+        dir,
+        &verbatim(),
+        &["status", "--porcelain", "--untracked-files=no"],
+    )
+    .await
 }
 
 /// The files and directories of the worktree that git does not track and does not ignore, one to a line, a directory
@@ -821,7 +832,8 @@ fn failed_with(why: String, set_aside: usize, left: &[String]) -> String {
 /// Whether a merge is under way in the worktree, begun and not committed: by an agent, or by the engine before it
 /// stopped. Only whoever began it can tell what it holds, so the engine never takes one back.
 pub(crate) async fn merging(dir: &Path) -> Result<bool, String> {
-    Ok(said(Git::Read, dir, &["rev-parse", "--quiet", "--verify", "MERGE_HEAD"]).await?.ok)
+    let merge_head = said(Git::Read, dir, &["rev-parse", "--quiet", "--verify", "MERGE_HEAD"]).await?;
+    Ok(merge_head.ok)
 }
 
 /// That the worktree is on the work's branch, or why it is not: what the engine commits there must go on the branch.
@@ -902,7 +914,12 @@ pub(crate) async fn conflicts(project: &Project, main: &str, commit: &str) -> Re
 /// there.
 pub(crate) async fn work_messages(repo: &Path, base: &str, head: &str) -> Result<Vec<String>, String> {
     let range = format!("{base}..{head}");
-    let log = git(Git::Read, repo, &["log", "--reverse", "--no-merges", "--format=%B%x00", &range]).await?;
+    let log = git(
+        Git::Read,
+        repo,
+        &["log", "--reverse", "--no-merges", "--format=%B%x00", &range],
+    )
+    .await?;
     Ok(log
         .split('\0')
         .map(|message| message.trim().to_string())

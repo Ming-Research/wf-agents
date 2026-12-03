@@ -366,7 +366,12 @@ pub(crate) async fn commit_to_run(
         ))));
     }
     let spec = format!("{name}^{{commit}}");
-    let found = git::said(Git::Read, &dir, &["rev-parse", "--verify", "--quiet", "--end-of-options", &spec]).await?;
+    let found = git::said(
+        Git::Read,
+        &dir,
+        &["rev-parse", "--verify", "--quiet", "--end-of-options", &spec],
+    )
+    .await?;
     if found.ok && !found.out.is_empty() {
         return Ok(Ok(ToRun {
             commit: found.out,

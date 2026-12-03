@@ -95,7 +95,12 @@ impl Local {
 
 impl Host for Local {
     async fn main(&self) -> Result<String, String> {
-        git::git(Git::Read, &self.project.repo, &["rev-parse", "--verify", &self.kept_main()]).await
+        git::git(
+            Git::Read,
+            &self.project.repo,
+            &["rev-parse", "--verify", &self.kept_main()],
+        )
+        .await
     }
 
     /// The branch's head in the repository. The local repository has no pull requests.

@@ -3837,7 +3837,7 @@ mod tests {
         let (ended, starts) = crate::git::tests::starts::counted(&repo, end).await;
         ended.expect("the round's end looks");
         assert!(came.found.is_empty(), "{came:?}");
-        crate::git::tests::starts::made(&starts, &[("git read", 14)]);
+        crate::git::tests::starts::made(&starts, &[("git read", 13), ("git change", 1)]);
     }
 
     /// A work whose run 7, of R2, ran its first round, its try on these at 3, and whose round ended at 4.

@@ -10,7 +10,12 @@ use crate::programs::Git;
 /// The head of the branch of this name in the local repository; none where it has no such branch.
 pub(super) async fn local_head(repo: &Path, name: &str) -> Result<Option<String>, String> {
     let spec = format!("refs/heads/{name}^{{commit}}");
-    let found = git::said(Git::Read, repo, &["rev-parse", "--verify", "--quiet", "--end-of-options", &spec]).await?;
+    let found = git::said(
+        Git::Read,
+        repo,
+        &["rev-parse", "--verify", "--quiet", "--end-of-options", &spec],
+    )
+    .await?;
     Ok((found.ok && !found.out.is_empty()).then_some(found.out))
 }
 

@@ -4,10 +4,10 @@
 //! starts a purpose another number of times than the number written in the test, saying each start. A change that adds
 //! a start to an operation changes that number, where its review sees it.
 //!
-//! The listing of the process table each pace ([`crate::programs::Purpose::ProcessTable`]) is made on a clock, by a
-//! thread of its own while a program of the pace runs, so how many an operation sees depends on how long it took: it
-//! is not counted here, and the test `a_run_of_a_program_starts_the_programs_counted_and_no_more` of `crate::process`
-//! counts it.
+//! The listing of the process table ([`crate::programs::Purpose::ProcessTable`]) is made on a clock, by a thread of its
+//! own while a program of the pace runs, so how many an operation sees depends on how long its programs ran: it is not
+//! counted here, and the test `a_run_of_a_program_starts_the_programs_counted_and_no_more` of `crate::process` counts
+//! it, with what the overseer's shell starts by itself, which the entry does not see.
 
 use std::collections::BTreeMap;
 use std::future::Future;
@@ -113,7 +113,7 @@ async fn the_start_of_a_new_work() {
     )
     .await;
     started.expect("the work starts");
-    made(&starts, &[("git read", 5)]);
+    made(&starts, &[("git read", 3), ("git change", 2)]);
 }
 
 #[tokio::test]
@@ -146,7 +146,7 @@ async fn the_check_that_takes_main_in() {
     let (checked, starts) = counted(&repo, checked(&repo, &host, &place)).await;
     let checked = checked.expect("the work is checked").expect("it is not stopped");
     assert!(checked.took_in && checked.asks.is_some(), "{checked:?}");
-    made(&starts, &[("git read", 20)]);
+    made(&starts, &[("git read", 18), ("git change", 2)]);
 }
 
 /// The check given again after its merge of main was made: the merge is found, and not made again.
@@ -161,7 +161,7 @@ async fn the_check_given_again() {
     let (checked, starts) = counted(&repo, checked(&repo, &host, &place)).await;
     let checked = checked.expect("the work is checked").expect("it is not stopped");
     assert!(checked.took_in && checked.asks.is_some(), "{checked:?}");
-    made(&starts, &[("git read", 23)]);
+    made(&starts, &[("git read", 22), ("git change", 1)]);
 }
 
 /// The check refused for a merge left unfinished in the worktree.
@@ -252,7 +252,7 @@ async fn the_merge_on_the_local_host() {
     )
     .await;
     merged.expect("the work merges");
-    made(&starts, &[("git read", 11)]);
+    made(&starts, &[("git read", 10), ("git change", 1)]);
 }
 
 /// The worktree of an ended work taken away.
@@ -263,7 +263,7 @@ async fn the_removal_of_a_works_worktree() {
     let place = repo.place(WORK);
     let (removed, starts) = counted(&repo, git::remove(&repo.project, &place)).await;
     removed.expect("the worktree is taken away");
-    made(&starts, &[("git read", 5)]);
+    made(&starts, &[("git read", 3), ("git change", 2)]);
 }
 
 /// One look of the watch of main on the local host: the repository's configuration, then main's head.
@@ -295,7 +295,7 @@ async fn main_taken_in_as_a_run_starts() {
         matches!(caught.outcome, crate::catch_up::Outcome::TookIn { .. }),
         "{caught:?}"
     );
-    made(&starts, &[("git read", 11)]);
+    made(&starts, &[("git read", 10), ("git change", 1)]);
 }
 
 /// Main looked at as a run starts, where the branch holds it already.
@@ -334,7 +334,10 @@ async fn a_call_of_run_tests_on_the_local_host() {
     )
     .await;
     said.expect("the tests are run").expect("they are not stopped");
-    made(&starts, &[("git read", 11)]);
+    made(
+        &starts,
+        &[("git read", 9), ("git change", 2), ("declared", 1), ("overseer", 1)],
+    );
 }
 
 /// The local host's verdict on a commit: its checkout, the command and the checkout taken away.
@@ -359,7 +362,10 @@ async fn the_verdict_of_the_local_host() {
     )
     .await;
     verdict.expect("the check runs").expect("it is not stopped");
-    made(&starts, &[("git read", 5)]);
+    made(
+        &starts,
+        &[("git read", 3), ("git change", 2), ("declared", 1), ("overseer", 1)],
+    );
 }
 
 /// The read of the work's head, as a flow with the work's head alone has it, where the branch holds a commit of its own:
@@ -376,7 +382,7 @@ async fn the_read_of_a_works_head() {
     let mut looking = crate::branch::Looking::head_only(reading, None);
     let (read, starts) = counted(&repo, looking.read(&place)).await;
     assert_eq!(read.expect("the branch is read").len(), 1, "the head is new");
-    made(&starts, &[("git read", 4)]);
+    made(&starts, &[("git read", 3), ("git change", 1)]);
 }
 
 /// The read of the branch's data as a flow with the design tree and the work's head has them, where the branch holds a
@@ -397,7 +403,7 @@ async fn the_read_of_a_works_design_tree_and_head() {
         1,
         "the head is new, the tree absent as ever"
     );
-    made(&starts, &[("git read", 4)]);
+    made(&starts, &[("git read", 3), ("git change", 1)]);
 }
 
 /// What of the work the worktree holds uncommitted, as the round of an agent ends.
