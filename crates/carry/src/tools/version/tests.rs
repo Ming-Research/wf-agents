@@ -10,7 +10,7 @@ use super::*;
 
 const FLOW: &str = r#"
 name = "versions"
-order = ["plan", "review"]
+order = ["plan", "review", "merge"]
 data = ["request", "notes"]
 tools = ["version"]
 
@@ -53,6 +53,13 @@ outputs = ["verdict"]
 plan = "last_and_latest"
 "#;
 
+const MERGE: &str = r#"
+title = "Merge"
+kind = "engine"
+act = "merge"
+watches = ["verdict"]
+"#;
+
 /// The words beside the repository's flows, the tool's own file among them.
 fn beside() -> Agents {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
@@ -60,7 +67,8 @@ fn beside() -> Agents {
 }
 
 /// A work of the small flow, laid out one thing to a file: the plan run by the request and the verdict, given the
-/// notes as every agent is; the review run by the plan.
+/// notes as every agent is; the review run by the plan; and the merge after it, so that the review's finish does not
+/// end the work.
 fn sim() -> Sim {
     let files = [
         ("lines/engineer.toml", ""),
@@ -73,7 +81,7 @@ fn sim() -> Sim {
     let source = Source {
         laid_out: true,
         flow: FLOW.to_string(),
-        cells: [("plan", PLAN), ("review", REVIEW)]
+        cells: [("plan", PLAN), ("review", REVIEW), ("merge", MERGE)]
             .map(|(id, text)| (id.to_string(), text.to_string()))
             .into(),
         files: (files.iter())
@@ -83,6 +91,7 @@ fn sim() -> Sim {
     };
     let has = Has {
         tools: [VERSION.to_string()].into(),
+        acts: ["merge".to_string()].into(),
         ..Has::default()
     };
     let flow = flow::compile(&source, &has)
