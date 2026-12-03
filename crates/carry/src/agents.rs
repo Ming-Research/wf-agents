@@ -4008,6 +4008,37 @@ mod tests {
         }
     }
 
+    /// This work with two rounds of another run, on the fork tests' model, whose reports of what they cost say the model's
+    /// prices: three millionths of a dollar a token sent fresh and three tenths of that a token read from the cache, the
+    /// first round having sent a thousand tokens and read none, the second having read a hundred thousand and sent none.
+    fn with_reports(mut work: Work) -> Work {
+        let report = |usd_micros, uncached_tokens, cached_tokens| Spent {
+            usd_micros,
+            uncached_tokens,
+            cache_written_tokens: Some(0),
+            cached_tokens,
+            ..Spent::NOTHING
+        };
+        for (round, at, spent) in [(1, 21, report(3_000, 1_000, 0)), (2, 22, report(30_000, 0, 100_000))] {
+            work.ran.push(work::Ran {
+                at: Seq(at),
+                run: RunId(8),
+                round,
+                attempt: 1,
+                on: sonnet(),
+            });
+            work.spent.insert((RunId(8), round), spent);
+            work.measured.push(work::Measured {
+                at: Seq(at + 10),
+                run: RunId(8),
+                round,
+                attempt: 1,
+                measures: Measures::default(),
+            });
+        }
+        work
+    }
+
     /// What the stand-in program of the fork tests prints for the two messages a fork is given, the first answered with a
     /// return and the second with the answer: the start, the week's usage, the first message's call, read mostly from
     /// the cache, and its result, then the question's call and its result; the first message spent $0.20 and the question $0.30, which the session's total, $0.50, is the sum of.
@@ -4601,21 +4632,24 @@ mod tests {
     }
 
     // A fork whose request is given up is stopped while its program runs, and gives what the lines of its stream it had
-    // taken cost, as a failure that says so; the stream was kept as it came, line by line, before the fork ended; and the
-    // fork's first start was said to the loop, with its number, before its program was started. The stand-in program
-    // prints a call and a result, and then waits, as a program whose request was given up does. Fails where a fork cannot
-    // be stopped: it waits its thirty seconds, and the test is held to a few. One fork of a stand-in program: a few tens
-    // of milliseconds, the program's ending on TERM a few more.
+    // taken cost, as a failure that says so, its call priced by the reports of the work it was asked in, which price the
+    // model of the call at three millionths of a dollar a token and a tenth of that for one read from the cache; the
+    // stream was kept as it came, line by line, before the fork ended; and the fork's first start was said to the loop,
+    // with its number, before its program was started. The stand-in program prints a call and waits, as a program whose
+    // request was given up does. Fails where a fork cannot be stopped: it waits its thirty seconds, and the test is held
+    // to a few; or where the call is not priced by the work's reports, which leaves its cost not known. One fork of a
+    // stand-in program: a few tens of milliseconds, the program's ending on TERM a few more.
     #[tokio::test]
     async fn a_fork_whose_request_is_given_up_is_stopped_and_gives_what_the_lines_it_took_cost() {
         let dir = tempfile::tempdir().expect("a directory");
         let data = std::path::absolute(dir.path()).expect("absolute");
         let (agents, _repo, fork) = forking(&data);
-        write_program(&data, &[FORK_STREAM[0], FIRST_CALL, FORK_STREAM[3]]);
+        write_program(&data, &[FORK_STREAM[0], FIRST_CALL]);
         std::fs::write(data.join("hang"), "").expect("written");
         let (to, mut said) = tokio::sync::mpsc::unbounded_channel();
         let (cut_by, cut) = tokio::sync::watch::channel(false);
         let fork = Fork {
+            kept: Arc::new(with_reports((*fork.kept).clone())),
             began: service::ForkBegins::new(WorkNumber(3), to),
             cut,
             ..fork
@@ -4637,8 +4671,8 @@ mod tests {
             (run, round, n)
         };
         let giving_up = async {
-            // The three lines are kept as they come, with the program still waiting.
-            while std::fs::read_to_string(&kept_stream).map_or(0, |text| text.lines().count()) < 3 {
+            // The two lines are kept as they come, with the program still waiting.
+            while std::fs::read_to_string(&kept_stream).map_or(0, |text| text.lines().count()) < 2 {
                 tokio::time::sleep(std::time::Duration::from_millis(10)).await;
             }
             cut_by.send(true).expect("the fork is waiting to be cut");
@@ -4655,6 +4689,11 @@ mod tests {
         assert_eq!(
             (spent.uncached_tokens, spent.cached_tokens, spent.output_tokens),
             (100, 9000, 10)
+        );
+        // A hundred tokens sent and ten that came back, at five times the price of one sent, and nine thousand read.
+        assert_eq!(
+            (spent.usd_micros, spent.unpriced),
+            (3 * (100 + 5 * 10) + 9000 * 3 / 10, false)
         );
     }
 
@@ -4699,6 +4738,114 @@ mod tests {
         assert_eq!(
             (spent.uncached_tokens, spent.cached_tokens, spent.output_tokens),
             (100 + 20, 9000 + 9100, 10 + 20)
+        );
+    }
+
+    // What a fork the engine ended on took is priced as a fork's calls are, by the prices the reports of the work it was
+    // asked in tell of the model of each call, and its cost is not known where the work's reports tell none: the same
+    // stream, read for a work that reported two rounds of the model, costs 3 * (100 + 5 * 10) + 0.3 * 9000 millionths of
+    // a dollar and is wholly known, and for one with no report costs nothing counted and is said not to be known. Fails
+    // where the stream is read at no prices, or at prices of the work by another reading. Milliseconds, nothing run.
+    #[tokio::test]
+    async fn a_fork_the_engine_ended_on_is_priced_by_the_reports_of_its_work_and_not_known_where_it_has_none() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let data = std::path::absolute(dir.path()).expect("absolute");
+        let (agents, _repo, fork) = forking(&data);
+        let base = kept::base(&data, WorkNumber(3), RunId(7), 1);
+        let name = base.file_name().expect("a name").to_string_lossy().to_string();
+        std::fs::create_dir_all(base.parent().expect("a directory")).expect("made");
+        let at = |what: &str| base.with_file_name(format!("{name}.fork.1.{what}"));
+        std::fs::write(at("message.md"), "Why?").unwrap();
+        std::fs::write(at("stream.jsonl"), format!("{}\n{FIRST_CALL}\n", FORK_STREAM[0])).unwrap();
+        let left = |kept: Work| ForkLeft {
+            work: WorkNumber(3),
+            outline: fork.outline.clone(),
+            kept: Arc::new(kept),
+            run: RunId(7),
+            round: 1,
+            n: 1,
+        };
+        let priced = agents.inner.fork_spent(&left(with_reports((*fork.kept).clone()))).await;
+        assert_eq!(
+            (priced.uncached_tokens, priced.cached_tokens, priced.output_tokens),
+            (100, 9000, 10)
+        );
+        assert_eq!(
+            (priced.usd_micros, priced.unpriced),
+            (3 * (100 + 5 * 10) + 9000 * 3 / 10, false)
+        );
+        let unknown = agents.inner.fork_spent(&left((*fork.kept).clone())).await;
+        assert_eq!((unknown.usd_micros, unknown.unpriced), (0, true));
+    }
+
+    // A fork asked again under the account in use, as its session's was at its limit, says it began once, with the number
+    // of its first start, whose files it keeps beside its second's; what the engine ended on is what both starts took.
+    // Fails where the second start says it begins again, which the work would keep as a fork of its own and record
+    // again as the engine started, or where only the first start's stream is read. One fork of a stand-in program asked
+    // twice: a few tens of milliseconds.
+    #[tokio::test]
+    async fn a_fork_asked_again_under_another_account_says_it_began_once_and_both_its_starts_are_what_it_took() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let data = std::path::absolute(dir.path()).expect("absolute");
+        let (agents, _repo, fork) = forking(&data);
+        let limit = [
+            r#"{"type":"system","subtype":"init","claude_code_version":"9.9.9"}"#,
+            r#"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1795129200,"rateLimitType":"seven_day"}}"#,
+            r#"{"type":"result","subtype":"success","is_error":true,"api_error":"usage_limit_reached","result":"You have hit your weekly limit","total_cost_usd":0}"#,
+        ];
+        let printed =
+            |stream: &[&str]| -> String { stream.iter().map(|line| format!("printf '%s\\n' '{line}'\n")).collect() };
+        let script = format!(
+            "#!/bin/sh\ncat > /dev/null\nif [ \"$CLAUDE_CODE_OAUTH_TOKEN\" = 'sk-ant-oat01-home' ]; then\n{0}exit 1\nfi\n{1}",
+            printed(&limit),
+            printed(&FORK_STREAM),
+        );
+        std::fs::write(data.join("program.sh"), script).expect("written");
+        let mut kept = (*fork.kept).clone();
+        kept.ran[0].on.account = Some("home".to_string());
+        let (to, mut said) = tokio::sync::mpsc::unbounded_channel();
+        let fork = Fork {
+            kept: Arc::new(kept),
+            began: service::ForkBegins::new(WorkNumber(3), to),
+            ..fork
+        };
+        let asked = agents.inner.fork(&fork);
+        tokio::pin!(asked);
+        let mut begun = Vec::new();
+        let forked = loop {
+            tokio::select! {
+                forked = &mut asked => break forked,
+                Some(message) = said.recv() => {
+                    let service::Message::ForkBegins { run, round, n, reply, .. } = message else {
+                        panic!("the fork said something else");
+                    };
+                    // default: the fork waits for the reply, which is given here.
+                    let _ = reply.send(Ok(()));
+                    begun.push((run, round, n));
+                }
+            }
+        };
+        let forked = forked.expect("asked again");
+        assert_eq!(forked.instead, Some(Instead::AtLimit("home".to_string())));
+        assert_eq!(begun, [(RunId(7), 1, 1)], "said once, at the number of its first start");
+        let base = kept::base(&data, WorkNumber(3), RunId(7), 1);
+        let name = base.file_name().expect("a name").to_string_lossy().to_string();
+        let at = |n: usize, what: &str| base.with_file_name(format!("{name}.fork.{n}.{what}"));
+        assert!(at(1, "stream.jsonl").exists() && at(2, "stream.jsonl").exists());
+        assert!(!at(3, "message.md").exists(), "two starts");
+        let left = ForkLeft {
+            work: WorkNumber(3),
+            outline: fork.outline.clone(),
+            kept: fork.kept.clone(),
+            run: RunId(7),
+            round: 1,
+            n: 1,
+        };
+        let took = agents.inner.fork_spent(&left).await;
+        assert_eq!(
+            (took.uncached_tokens, took.cached_tokens, took.output_tokens),
+            (120, 18_100, 30),
+            "what the second start's two results say"
         );
     }
 

@@ -1595,6 +1595,20 @@ fn a_session_is_pinged_as_often_as_the_works_own_reports_of_its_model_make_worth
         driver::prices::learned_by(&nowhere, held.work, "claude", "opus", &as_recorded, &SHAPE),
         None
     );
+    // The flow of today may lack the cells a work that ended on an earlier version ran: read by it the pings are of no
+    // line the rounds ran on and tell no price, while the outline of the version the work is on tells them as before.
+    let mut today = held.flow.clone();
+    today.cells.clear();
+    assert_eq!(
+        driver::prices::learned(&today, held.work, "claude", "opus", &as_recorded, &SHAPE),
+        None,
+        "the flow of today does not place the work's cells"
+    );
+    assert_eq!(
+        driver::prices::learned_by(&by_outline, held.work, "claude", "opus", &as_recorded, &SHAPE),
+        Some(prices),
+        "the outline of the version the work is on does"
+    );
 }
 
 #[test]

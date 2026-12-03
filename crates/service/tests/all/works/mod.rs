@@ -216,6 +216,9 @@ struct ForkScript {
     /// Whether the next fork it is asked waits until whoever asked it gives the request up, and then ends as one cut,
     /// having taken what [`what_a_cut_fork_took`] says.
     waits: bool,
+    /// Whether the next fork it is asked says it begins and then breaks, as a carrier with a fault does: its task ends
+    /// without saying what it took.
+    panics: bool,
     /// The forks the engine was found to have ended on, as the loop asked it what they took.
     lefts: Vec<service::ForkLeft>,
 }
@@ -788,7 +791,17 @@ impl Rounds for Warm {
     {
         let forks = self.forks.clone();
         Box::pin(async move {
-            let waits = std::mem::take(&mut forks.lock().expect("the forks").waits);
+            let (waits, panics) = {
+                let mut script = forks.lock().expect("the forks");
+                (std::mem::take(&mut script.waits), std::mem::take(&mut script.panics))
+            };
+            if panics {
+                fork.began
+                    .begins(fork.run, fork.round, 1)
+                    .await
+                    .map_err(service::ForkFailed::from)?;
+                panic!("the carrier of the fork broke");
+            }
             if waits {
                 // The carrier says the fork begins, as it does before its program is started, and its program runs until
                 // whoever asked has given the request up.

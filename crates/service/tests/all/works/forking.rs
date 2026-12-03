@@ -331,3 +331,49 @@ async fn a_fork_the_engine_ended_on_is_kept_with_what_it_took_as_the_engine_star
     assert_eq!(trial.work(work).forked.len(), 1, "once");
     assert_eq!(trial.forks.lock().expect("the forks").lefts.len(), 1);
 }
+
+// Reads: a fork whose carrier broke after it said it began, so that its task ended without saying what it took, is
+// ended by an entry of what it took not being known, as every fork that began is ended by one; the fork asked after it
+// is ended by its own, and none is left unended. Fails where the broken fork is left with no end, which the next
+// fork's end would be taken for, leaving its own beginning unended to be recorded again as the engine starts.
+#[tokio::test(start_paused = true)]
+async fn a_fork_whose_carrier_broke_after_it_began_is_ended_by_a_spend_not_known_and_the_next_fork_by_its_own() {
+    let mut trial = Trial::warm();
+    let (_, work) = trial.add("Greet the user", &[]);
+    trial.act(work, Act::Resume).unwrap();
+    let run = trial.first_run(work).await;
+    trial.forks.lock().expect("the forks").panics = true;
+    let broken = trial.fork(work, run, "Which words can be read two ways?").await;
+    let Ok(Some(Err(said))) = broken else {
+        panic!("a fork whose carrier broke says so: {broken:?}");
+    };
+    assert!(said.contains("task failed"), "{said}");
+    let event = trial.until_forked().await;
+    assert_eq!(
+        event,
+        Event::Forked {
+            run,
+            round: 1,
+            spent: Spent::not_known()
+        }
+    );
+    assert!(
+        work::unended_forks(&trial.work(work)).is_empty(),
+        "the broken fork has its end"
+    );
+    trial.will_answer(Ok(answered(took())));
+    trial
+        .fork(work, run, "Which words can be read two ways?")
+        .await
+        .expect("asked");
+    assert_eq!(
+        work::unended_forks(&trial.work(work)).len(),
+        1,
+        "begun, and not ended yet"
+    );
+    trial.until_forked().await;
+    let kept = trial.work(work);
+    assert_eq!(kept.fork_began.len(), 2);
+    assert_eq!(kept.forked.len(), 2);
+    assert!(work::unended_forks(&kept).is_empty());
+}
