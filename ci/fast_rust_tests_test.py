@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Tests of `fast_rust_tests.py`: the parts that need no Cargo. Each case reads the script as a module and calls one of
 its functions on a small source, a small workspace written to a temporary directory, or the records of a made-up
-request; the wrappers are run for real, on Python in place of rustc, the linker and Cargo. Run it with
+request; the wrappers and one whole request are run for real, on Python in place of rustc, the linker, Cargo and
+nextest. Run it with
 `python3 ci/fast_rust_tests_test.py` from any directory (it needs a python with `tomllib`, from 3.11).
 """
 
@@ -16,6 +17,7 @@ import tempfile
 import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from unittest import mock
 
 SCRIPT = Path(__file__).resolve().parent / "fast_rust_tests.py"
 spec = importlib.util.spec_from_file_location("fast_rust_tests", SCRIPT)
@@ -28,6 +30,13 @@ def write(root: Path, files: dict):
         path = root / path
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
+
+
+def executable(path: Path, text: str) -> Path:
+    """A Python program at `path`, with `text` as its source, which runs as a program does."""
+    path.write_text(f"#!{sys.executable} -I\n{text}")
+    path.chmod(0o755)
+    return path
 
 
 class Parse(unittest.TestCase):
@@ -292,7 +301,7 @@ class NextestSettings(unittest.TestCase):
     def test_the_stop_and_a_junit_path_go_to_the_tool_configuration_unless_the_project_sets_them(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            junit, text = fr.nextest_settings(root, "ci", root / "target", 30)
+            junit, text = fr.nextest_settings(root, "ci", 30)
             self.assertEqual(junit, root / "target/nextest/ci/junit.xml")
             self.assertEqual(
                 text,
@@ -300,13 +309,53 @@ class NextestSettings(unittest.TestCase):
                 '[profile.ci.junit]\npath = "junit.xml"\n',
             )
             write(root, {".config/nextest.toml": '[store]\ndir = "out"\n[profile.ci.junit]\npath = "r.xml"\n'})
-            junit, text = fr.nextest_settings(root, "ci", root / "target", None)
+            junit, text = fr.nextest_settings(root, "ci", None)
             self.assertEqual((junit, text), (root / "out/ci/r.xml", ""))
             write(root, {".config/nextest.toml": '[profile.ci]\nslow-timeout = "60s"\n'})
             with self.assertRaises(fr.Failure):
-                fr.nextest_settings(root, "ci", root / "target", 30)
-            self.assertEqual(fr.nextest_settings(root, "ci", root / "target", None)[1],
-                             '[profile.ci.junit]\npath = "junit.xml"\n')
+                fr.nextest_settings(root, "ci", 30)
+            self.assertEqual(fr.nextest_settings(root, "ci", None)[1], '[profile.ci.junit]\npath = "junit.xml"\n')
+
+    def test_the_junit_is_read_where_nextest_writes_it_and_a_run_that_left_none_is_a_fault(self):
+        # Nextest writes its JUnit under the workspace's root, in `target/nextest`, wherever Cargo's target directory
+        # is. A Python program stands in for it: run in the workspace's root, as the tool runs nextest, it writes the
+        # file there where the environment says so, and ends with 0. Cargo and rustc are stand-ins too; nothing builds.
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            root, tools = tmp / "w", tmp / "tools"
+            workspace(root)
+            tools.mkdir()
+            executable(tools / "cargo", "")
+            executable(tools / "rustc", "print('host: x86_64-unknown-linux-gnu')\n")
+            executable(tools / "cargo-nextest", (
+                "import os, pathlib\n"
+                "if os.environ['NEXTEST_STAND_IN_WRITES'] == 'yes':\n"
+                "    path = pathlib.Path('target/nextest/ci/junit.xml')\n"
+                "    path.parent.mkdir(parents=True)\n"
+                "    path.write_text('<testsuites><testsuite name=\"lower::all\">'\n"
+                "                    '<testcase name=\"histories::every_history_ends\"/></testsuite></testsuites>')\n"
+            ))
+            environ = {"PATH": f"{tools}{os.pathsep}{os.environ['PATH']}", "RUSTC": str(tools / "rustc"),
+                       "CARGO_HOME": str(tmp / "cargo-home"), "CARGO_TARGET_DIR": str(tmp / "elsewhere")}
+            name = "histories::every_history_ends"
+            for writes, code, said in [
+                ("yes", 0, f"  {name}: passed in lower::all\n"),
+                ("no", 1, f"  {name}: not known: its JUnit file was not found (lower::all)\n"),
+            ]:
+                results, out = tmp / f"results-{writes}", io.StringIO()
+                with mock.patch.dict(os.environ, environ, NEXTEST_STAND_IN_WRITES=writes):
+                    with contextlib.redirect_stdout(out):
+                        self.assertEqual(fr.main(["--root", str(root), "--results", str(results),
+                                                  "--cargo-profile", "ci", "--profile", "ci", name]), code)
+                self.assertIn(said, out.getvalue())
+                if writes == "yes":
+                    self.assertEqual([p.name for p in results.iterdir()], ["rust-1.xml"])
+                else:
+                    self.assertIn("Fault: nextest ended with 0", out.getvalue())
+                    self.assertEqual([p.name for p in results.iterdir()], ["rust-unbuilt.xml"])
+                    [suite] = ET.parse(results / "rust-unbuilt.xml").getroot().iter("testsuite")
+                    self.assertEqual(suite.get("name"), "lower::all")
+                    self.assertIn("its JUnit file is not at", suite.find("error").text)
 
     def test_the_target_directory_comes_from_the_environment_then_the_configuration(self):
         root = Path("/w")
@@ -377,11 +426,6 @@ class Time(unittest.TestCase):
 
 
 class Wrappers(unittest.TestCase):
-    def executable(self, path: Path, text: str) -> Path:
-        path.write_text(f"#!{sys.executable} -I\n{text}")
-        path.chmod(0o755)
-        return path
-
     def test_cargo_a_compile_and_its_link_are_logged_with_their_times_and_exit_codes(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
@@ -391,12 +435,12 @@ class Wrappers(unittest.TestCase):
             log = tmp / "log"
             # Python programs stand in for the linker, for rustc, which starts the linker by its name as rustc does
             # and ends with 3, and for Cargo, which runs that compile and says whether it was given `CARGO`.
-            linker = self.executable(tmp / "real-cc", "")
-            rustc = self.executable(
+            linker = executable(tmp / "real-cc", "")
+            rustc = executable(
                 tmp / "rustc", "import subprocess, sys\nsubprocess.run(['cc', '-o', 'out'])\nsys.exit(3)\n"
             )
             compile_ = [str(rustc_wrapper), str(rustc), "--crate-name", "demo", "--test"]
-            cargo = self.executable(tmp / "cargo", f"import os, subprocess\nsubprocess.run({compile_!r})\n"
+            cargo = executable(tmp / "cargo", f"import os, subprocess\nsubprocess.run({compile_!r})\n"
                                     "print('CARGO' in os.environ)\n")
             path = f"{tmp / 'own/linker'}{os.pathsep}{os.environ['PATH']}"
             env = dict(os.environ, **{fr.LOG_VAR: str(log), fr.LINKER_VAR: str(linker), fr.CARGO_VAR: str(cargo),
@@ -418,9 +462,9 @@ class Wrappers(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             wrapper = fr.write_wrapper(tmp / "own/rustc", "rustc")
-            inner = self.executable(tmp / "inner", "import subprocess, sys\nprint('inner', flush=True)\n"
+            inner = executable(tmp / "inner", "import subprocess, sys\nprint('inner', flush=True)\n"
                                     "sys.exit(subprocess.run(sys.argv[1:]).returncode)\n")
-            rustc = self.executable(tmp / "rustc", "print('rustc')\n")
+            rustc = executable(tmp / "rustc", "print('rustc')\n")
             log = tmp / "log"
             env = dict(os.environ, **{fr.LOG_VAR: str(log), fr.INNER_VAR: str(inner)})
             done = subprocess.run([str(wrapper), str(rustc), "-vV"], env=env, capture_output=True, text=True)

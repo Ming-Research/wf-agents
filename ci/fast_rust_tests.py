@@ -46,8 +46,11 @@ compilation off. Where a run's build fails, each of its programs is built alone,
 which compile; those are run, and each of the others is written as a test suite with no test case and an error, named
 as nextest names the program, with the compiler's first error, or the error of a crate it depends on.
 
-What it writes. Each run of nextest writes JUnit XML at the path its profile names, which the tool moves to
-`DIR/rust-N.xml`; the programs that did not build are in `DIR/rust-unbuilt.xml`. Where nothing ran, `DIR/rust.xml`
+What it writes. Each run of nextest writes JUnit XML at the path its profile names, under nextest's store directory
+(`store.dir`, by default `target/nextest`, under the workspace's root wherever Cargo's target directory is), which the
+tool moves to `DIR/rust-N.xml`. The programs that did not build are in `DIR/rust-unbuilt.xml`, and so are the programs
+of a run that ended as one that ran (0 or 100) but left no JUnit file, each with an error saying so: what became of
+their tests is not known, and is not said as tests not run. Where nothing ran, `DIR/rust.xml`
 holds `<testsuites/>`, so that the directory always holds a file. The stop (`--test-stop`) is given to nextest in a
 tool configuration file (`--tool-config-file`) as the profile's `slow-timeout` with `terminate-after = 1`; where the
 project's own `.config/nextest.toml` sets `slow-timeout` for the profile, that one would win, and the tool refuses the
@@ -74,8 +77,8 @@ given, which principle 8 rules out, and Cargo's `--timings` gives each unit's wa
 and does not part a link from its compile.
 
 It exits with 0 when every test that ran passed and every program needed was built, with 1 when a test failed or was
-stopped or a program did not build, and with 2 when it could not run, saying why. It needs Python 3.11 or later
-(`tomllib`), cargo and cargo-nextest.
+stopped, a program did not build or a run left no JUnit file, and with 2 when it could not run, saying why. It needs
+Python 3.11 or later (`tomllib`), cargo and cargo-nextest.
 """
 
 import argparse
@@ -531,9 +534,11 @@ def filterset(chosen: dict) -> str:
 # ---- Nextest's settings and Cargo's target directory -----------------------------------------------------------------
 
 
-def nextest_settings(root: Path, profile: str, target: Path, stop) -> tuple:
+def nextest_settings(root: Path, profile: str, stop) -> tuple:
     """Where nextest writes the JUnit file of `profile`, and the text of the tool configuration file the tool gives it:
-    the stop, and a JUnit path where the project's configuration names none."""
+    the stop, and a JUnit path where the project's configuration names none. Nextest writes the file under its store
+    directory, `store.dir` of its configuration, by default `target/nextest`, which its configuration reference puts
+    under the workspace's root: Cargo's target directory does not move it."""
     config_path = root / ".config" / "nextest.toml"
     config = read_toml(config_path) if config_path.is_file() else {}
     settings = config.get("profile", {}).get(profile, {})
@@ -548,8 +553,7 @@ def nextest_settings(root: Path, profile: str, target: Path, stop) -> tuple:
     if not junit:
         junit = "junit.xml"
         lines += [f"[profile.{profile}.junit]", f'path = "{junit}"', ""]
-    store = config.get("store", {}).get("dir")
-    store = root / store if store else target / "nextest"
+    store = root / config.get("store", {}).get("dir", "target/nextest")
     return store / profile / junit, "\n".join(lines)
 
 
@@ -874,15 +878,17 @@ class Session:
 
 
 class Answer:
-    """The runs of one request and what they wrote: the JUnit files, the programs not built, and whether any test
-    failed or any program was not built."""
+    """The runs of one request and what they wrote: the JUnit files, the programs not built, the programs whose run
+    ended but left no JUnit file, and whether any test failed or any program has no result."""
 
     def __init__(self, session: Session, options, results: Path, junit: Path, common: list):
         self.session, self.options, self.results, self.junit, self.common = session, options, results, junit, common
-        self.written, self.unbuilt, self.bad = [], [], False
+        self.written, self.unbuilt, self.lost, self.bad = [], [], [], False
 
     def run(self, packages: list, targets: list, chosen: dict) -> int:
-        """One run of nextest; its JUnit file is moved to the results."""
+        """One run of nextest; its JUnit file is moved to the results. Nextest writes the file at the end of every run,
+        one that ran no test too, and ends such a run with 0 or 100; so a run that ends so and leaves no file where the
+        tool looks is a fault, and is said as one."""
         self.junit.unlink(missing_ok=True)
         selection = [a for p in packages for a in ("-p", p)] + targets
         code = self.session.nextest(self.common + selection + ["-E", filterset(chosen)])
@@ -890,6 +896,12 @@ class Answer:
             path = self.results / f"rust-{len(self.written) + 1}.xml"
             shutil.move(self.junit, path)
             self.written.append(path)
+        elif code in (0, 100):
+            why = (f"nextest ended with {code}, as it does only after a run, but its JUnit file is not at "
+                   f"{self.junit}, where this tool looks for it, so what became of the tests is not known")
+            print(f"Fault: {why}.", flush=True)
+            self.lost += [(p.binary_id(), why) for p in chosen]
+            self.bad = True
         if code not in (0, 100, 101):
             why = f"not run: nextest ended with {code}; the log says why"
             self.unbuilt += [(p.binary_id(), why) for p in chosen]
@@ -925,9 +937,9 @@ class Answer:
             self.run(packages, targets, again)
 
     def write(self):
-        if self.unbuilt:
+        if self.unbuilt or self.lost:
             path = self.results / "rust-unbuilt.xml"
-            path.write_text(unbuilt_xml(self.unbuilt), encoding="utf-8")
+            path.write_text(unbuilt_xml(self.unbuilt + self.lost), encoding="utf-8")
             self.written.append(path)
         if not self.written:
             (self.results / "rust.xml").write_text("<testsuites/>\n", encoding="utf-8")
@@ -969,7 +981,7 @@ def answer(options, root: Path, names: list, results: Path, logs: Path) -> int:
     if request.held and not done.unbuilt:
         session = Session(root, dict(os.environ), logs)
         profile = options.profile or "default"
-        junit, tool_config = nextest_settings(root, profile, session.target, options.test_stop)
+        junit, tool_config = nextest_settings(root, profile, options.test_stop)
         tool_file = logs / "nextest.toml"
         tool_file.write_text(tool_config, encoding="utf-8")
         common = ["--no-fail-fast", "--no-tests=pass", "--tool-config-file", f"fast-rust-tests:{tool_file}"]
@@ -982,7 +994,7 @@ def answer(options, root: Path, names: list, results: Path, logs: Path) -> int:
     done.write()
 
     found = outcomes([p for p in done.written if p.name.startswith("rust-") and p.name != "rust-unbuilt.xml"])
-    unbuilt = dict(done.unbuilt)
+    unbuilt, lost = dict(done.unbuilt), dict(done.lost)
     print("\nWhat became of each name:")
     for name in names:
         if name in request.not_rust:
@@ -993,7 +1005,13 @@ def answer(options, root: Path, names: list, results: Path, logs: Path) -> int:
             said = ", ".join(f"{outcome} in {program}" for program, outcome in found[name])
         else:
             missing = [p.binary_id() for p in request.held[name] if p.binary_id() in unbuilt]
-            said = f"not built ({', '.join(missing)})" if missing else "not run"
+            unread = [p.binary_id() for p in request.held[name] if p.binary_id() in lost]
+            if missing:
+                said = f"not built ({', '.join(missing)})"
+            elif unread:
+                said = f"not known: its JUnit file was not found ({', '.join(unread)})"
+            else:
+                said = "not run"
         print(f"  {name}: {said}")
     print()
     records = session.records() if session else []
