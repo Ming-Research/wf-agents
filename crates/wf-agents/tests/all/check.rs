@@ -8,6 +8,8 @@ use std::net::{Ipv4Addr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 
+use crate::copy_all;
+
 /// The small flow the page is tested and shown with.
 fn small() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../web/tests/flows/small")
@@ -26,20 +28,6 @@ fn a_definition_whose_blocks_name_sources_the_engine_has_compiles() {
     let out = check(&small());
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     assert!(String::from_utf8_lossy(&out.stdout).starts_with("small compiles: "));
-}
-
-/// A directory and everything in it, copied to `to`.
-fn copy_all(from: &Path, to: &Path) {
-    fs::create_dir_all(to).expect("a directory");
-    for entry in fs::read_dir(from).expect("a directory is read") {
-        let path = entry.expect("an entry").path();
-        let target = to.join(path.file_name().expect("a name"));
-        if path.is_dir() {
-            copy_all(&path, &target);
-        } else {
-            fs::copy(&path, &target).expect("the file is copied");
-        }
-    }
 }
 
 /// A copy of the small flow with `from` replaced by `to` in one of its files; `from` must be there.

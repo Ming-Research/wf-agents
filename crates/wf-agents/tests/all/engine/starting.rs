@@ -310,12 +310,10 @@ fn two_flows_of_one_name_keep_the_engine_from_starting() {
 fn a_flow_that_does_not_compile_keeps_the_engine_from_starting() {
     let place = Place::new(SCRIPT);
     let flow = place.dir.path().join("flow");
-    std::fs::create_dir(&flow).unwrap();
-    for entry in std::fs::read_dir(trial()).unwrap() {
-        let path = entry.unwrap().path();
-        std::fs::copy(&path, flow.join(path.file_name().unwrap())).unwrap();
-    }
-    let merge = flow.join("merge.toml");
+    // The files beside the flows that the trial flow uses are beside the copy too.
+    crate::copy_all(&trial(), &flow);
+    crate::copy_all(&trial().join("../agents"), &place.dir.path().join("agents"));
+    let merge = flow.join("cells/merge.toml");
     let text = std::fs::read_to_string(&merge).unwrap();
     std::fs::write(&merge, text.replacen("watches = [\"code\"]", "watches = [\"kode\"]", 1)).unwrap();
     let out = run_on(&place.data(), &flow, &place.script(), 0)
@@ -325,7 +323,7 @@ fn a_flow_that_does_not_compile_keeps_the_engine_from_starting() {
     assert_eq!(
         String::from_utf8_lossy(&out.stderr),
         format!(
-            "{}/merge.toml watches[0]: the block kode is defined by no file of the flow: it has no blocks/kode.toml and is not among the engine's data the flow names\n",
+            "{}/cells/merge.toml watches[0]: the block kode is defined by no file of the flow: it has no blocks/kode.toml and is not among the engine's data the flow names\n",
             flow.display()
         )
     );
