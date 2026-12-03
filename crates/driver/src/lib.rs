@@ -240,9 +240,9 @@ pub fn cell_texts() -> BTreeMap<String, Vec<String>> {
 /// What is wrong with the flow for the words the engine says to the owner, each in words with the file that says them:
 /// the words beside the flows ([`flow::waits_file`]) give every reason the engine says to the owner, every reason it
 /// pauses a work with, every cause it gives for a work that refuses what happens to it, and every text of the
-/// observation it adds for a work that had ended; and a block of [`START`] is no choice, what begins a work being
-/// written with no value. The texts it writes into the blocks of a flow are checked as the flow is compiled ([`texts`],
-/// [`cell_texts`]). A flow with any of these is not run.
+/// observation it adds for a work that had ended or is being stopped; and a block of [`START`] is no choice, what
+/// begins a work being written with no value. The texts it writes into the blocks of a flow are checked as the flow is
+/// compiled ([`texts`], [`cell_texts`]). A flow with any of these is not run.
 pub fn faults(flow: &Compiled) -> Vec<String> {
     let mut faults = Vec::new();
     // What begins a work is written with no value, so that a block of it that is a choice would refuse every start.
@@ -355,6 +355,8 @@ pub fn faults(flow: &Compiled) -> Vec<String> {
         ("stray_why.no_run", &waits.stray_why.no_run),
         ("stray_why.no_given", &waits.stray_why.no_given),
         ("stray_why.no_call", &waits.stray_why.no_call),
+        ("observed.ended", &waits.observed.ended),
+        ("observed.stopping", &waits.observed.stopping),
         ("observed.title", &waits.observed.title),
         ("observed.text", &waits.observed.text),
         ("observed.stray_title", &waits.observed.stray_title),
@@ -772,11 +774,12 @@ enum Halt {
 pub struct Paused {
     /// What is to be done now.
     pub todos: Vec<Todo>,
-    /// Whether the engine added an observation, which says it, the work having ended: the observations changed.
+    /// Whether the engine added an observation, which says it, the work having ended or being stopped: the observations
+    /// changed.
     pub observed: bool,
 }
 
-/// Why the engine pauses a work, or adds an observation for one that ended.
+/// Why the engine pauses a work, or adds an observation for one that ended or is being stopped.
 enum Cause<'a> {
     /// What happened to it was refused, from where it came.
     Refused(&'a Source, &'a Refused),
@@ -3202,10 +3205,11 @@ impl Driver {
     }
 
     /// Pauses the work that refused what a carrier gave of what it carried out, as the engine, saying from where it
-    /// came and why it was refused, in the words beside the flow, and gives what is to be done. Where the work has ended
-    /// there is no pause to say it, and the engine adds an observation of its own project instead, which says it: of the
-    /// project `engine_project` names, reported by the work's project. A work already paused, or held at fault, is left
-    /// as it is. Fails only where the driver is stopped, or stops on it, as the store fails.
+    /// came and why it was refused, in the words beside the flow, and gives what is to be done. Where the work has
+    /// ended, or a round of it is being stopped, there is no pause to say it, and the engine adds an observation of its
+    /// own project instead, which says it: of the project `engine_project` names, reported by the work's project. A
+    /// work already paused, or held at fault, is left as it is. Fails only where the driver is stopped, or stops on it,
+    /// as the store fails.
     pub fn pause_refused(
         &mut self,
         now: Time,
@@ -3258,8 +3262,11 @@ impl Driver {
             return Ok(Paused::default());
         };
         let waits = &held.flow.waits;
+        // A work whose round is being stopped is going on as the walk reads it, and takes no pause, as one that has
+        // ended takes none ([`decide::stopping`]): what is not taken of it is said by an observation.
+        let stopping = decide::stopping(&held.work.records).is_some();
         match held.standing {
-            Standing::Going => {
+            Standing::Going if !stopping => {
                 let why = match cause {
                     Cause::Refused(from, refused) => refused::refused_reason(waits, from, refused),
                     Cause::Stray(todo, lacks) => Some(refused::stray_reason(waits, todo, lacks)),
@@ -3279,11 +3286,12 @@ impl Driver {
                 let todos = self.filled(now, todos)?;
                 Ok(Paused { todos, observed: false })
             }
-            Standing::Ended(_) => {
+            Standing::Going | Standing::Ended(_) => {
+                let state = refused::state_said(waits, stopping);
                 let said = match cause {
-                    Cause::Refused(from, refused) => refused::observed(waits, work, from, refused),
-                    Cause::Stray(todo, lacks) => Some(refused::stray_observed(waits, work, todo, lacks)),
-                    Cause::Unsaved(fault) => Some(refused::unsaved_observed(waits, work, &fault.to_string())),
+                    Cause::Refused(from, refused) => refused::observed(waits, work, state, from, refused),
+                    Cause::Stray(todo, lacks) => Some(refused::stray_observed(waits, work, state, todo, lacks)),
+                    Cause::Unsaved(fault) => Some(refused::unsaved_observed(waits, work, state, &fault.to_string())),
                 };
                 let Some((title, text)) = said else {
                     return Ok(Paused::default());

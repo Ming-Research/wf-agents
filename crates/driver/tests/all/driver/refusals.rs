@@ -1,8 +1,8 @@
 //! What one work does to the others when it cannot take what happened to it: a work that refused what happened to it, or
 //! lacks what the engine handed out for it, is paused as the engine, saying from where it came and why, and every other
-//! work goes on; a work that had ended has no pause to say it, and the engine adds an observation of its own project
-//! instead; a save the store did not take as the work was held pauses that work, the store being sound. Only the
-//! store's own failure stops the driver.
+//! work goes on; a work that had ended, or whose round is being stopped, has no pause to say it, and the engine adds an
+//! observation of its own project instead; a save the store did not take as the work was held pauses that work, the
+//! store being sound. Only the store's own failure stops the driver.
 
 use driver::{Lacks, Paused, Source};
 use engine::Refused;
@@ -270,6 +270,72 @@ fn a_work_that_had_ended_and_was_not_taken_by_the_store_has_an_observation_of_th
     assert!(o.text.starts_with(&said), "{}", o.text);
     assert!(o.text.contains("holds something else"), "{}", o.text);
     assert!(o.text.ends_with('.'), "{}", o.text);
+}
+
+// A work whose round is being stopped has not ended, and takes no pause, as one that has ended takes none: what it
+// refuses, what the engine handed out for it that it lacks and what the store did not take of it are each an
+// observation of the engine that says it is being stopped, and nothing is written to the work. Fails where the pause
+// the work takes adds nothing and the observation is not made.
+#[test]
+fn a_work_whose_round_is_being_stopped_takes_no_pause_and_the_engine_adds_an_observation_for_what_it_could_not_take() {
+    let (mut h, w) = started();
+    h.on(w, Event::Cancelled { why: None });
+    assert!(matches!(h.decision(w), Decision::Busy { .. }));
+    let before = pauses(&h, w);
+    let why = Refused::NoSuchRound {
+        run: RunId(1),
+        round: 3,
+    };
+    let paused = refused_round(&mut h, w, RunId(1), &why);
+    assert_eq!(
+        paused,
+        Paused {
+            todos: Vec::new(),
+            observed: true
+        }
+    );
+    let now = h.now();
+    let lacks = Lacks::Cell("nowhere".into());
+    let paused = h
+        .dm()
+        .pause_stray(now, w, &Effect::Release { end: End::Cancelled }, &lacks, ENGINE)
+        .expect("the driver goes on");
+    assert!(paused.observed);
+    let now = h.now();
+    let paused = h
+        .dm()
+        .pause_unsaved(now, w, &divergence(), ENGINE)
+        .expect("the driver goes on");
+    h.check();
+    assert!(paused.observed);
+    assert_eq!(pauses(&h, w), before);
+    let kept = h.reader.engine_observations().expect("the observations are read");
+    let titles: Vec<_> = kept.iter().map(|o| o.title.as_deref()).collect();
+    assert_eq!(
+        titles,
+        [
+            Some("A refusal for a work that was being stopped"),
+            Some("Something handed out for a work that was being stopped, which it lacks"),
+            Some("A save the store did not take for a work that was being stopped"),
+        ]
+    );
+    for o in &kept {
+        assert_eq!(o.engine_work, Some(w));
+        assert_eq!(o.project.as_deref(), Some(ENGINE));
+    }
+    assert_eq!(
+        kept[0].text,
+        format!(
+            "What a carrier gave of a round of run 1 was refused by the work {w}, which was being stopped, so that \
+             nothing was paused. The cause: run 1 has no round 3 that began."
+        )
+    );
+    // Once the round has come back the work has ended, and what is said of it says so.
+    h.stops(w);
+    refused_round(&mut h, w, RunId(1), &why);
+    let kept = h.reader.engine_observations().expect("the observations are read");
+    assert_eq!(kept.len(), 4);
+    assert_eq!(kept[3].title.as_deref(), Some("A refusal for a work that had ended"));
 }
 
 // What the work in memory holds is what the store keeps whenever a refusal ends a step: a letting on whose own write

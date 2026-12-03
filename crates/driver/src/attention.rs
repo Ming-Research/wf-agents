@@ -14,8 +14,9 @@
 //! ([`crate::nightly`]), since the red began; a red that comes back after main moved on, with no test having passed on
 //! it between, is the same red, since the same time. A nightly workflow that has not run as it usually does, or that
 //! GitHub refused, is another line about no work, since its latest reading. An observation the engine added is a line of
-//! its own kind too, for a work that had ended and could not take what happened to it: the engine could not pause it, and
-//! the observation stands until an item whose work is not cancelled takes it in, or it is deleted.
+//! its own kind too, for a work that had ended, or whose round is being stopped, and could not take what happened to
+//! it: the engine could not pause it, and the observation stands until an item whose work is not cancelled takes it in,
+//! or it is deleted.
 //!
 //! Everything here is read from the records (principle state-from-records), but the observations the engine added,
 //! which are kept in no work's records. How a work stands is what the deciding code decides on its records; since when
@@ -83,8 +84,9 @@ pub enum Heed {
         workflow: String,
         reason: Reason,
     },
-    /// The engine added this observation, for a work that had ended and could not take what happened to it, and no item
-    /// has taken it in: it stands until one does or it is deleted. It is the work's, though the work is no one's to move.
+    /// The engine added this observation, for a work that had ended, or whose round is being stopped, and could not
+    /// take what happened to it, and no item has taken it in: it stands until one does or it is deleted. It is the
+    /// work's, though the work is no one's to move.
     Observed {
         observation: u64,
         title: Option<String>,
