@@ -285,7 +285,8 @@ under a tenth of the bytes stood where they had stood. Of the kept results two t
 removed, the next request took 30 to 32 processor seconds instead of 4.6, so they are needed; they are not needed on
 a disk. The only calls that made the filesystem write at once were the 16 renames of a new dependency graph over the
 old one; no step of the job called `fsync`. The check before a merge writes 1.7 GB of caches into the work's
-directory, which is removed after the merge, and main's build then compiles the same change again.
+directory. When this was measured, that directory was removed after the merge and main's build compiled the same change
+again; main now takes the work's directory as its own instead (`.github/work-build.sh`).
 
 The test programs linked with line tables, taken apart: debug sections were 70 in a hundred of their bytes, machine
 code 14, the names of symbols 10. Of the records of functions in one such program, 63 in a hundred belonged to the

@@ -50,7 +50,7 @@ A project's tests meet one contract: JUnit results, one name each, a fast and a 
 - replaced: A declaration that may leave out the fast or the full workflow was on main; the owner changed it, because `run_tests` runs only the fast workflow and the check before the merge only the full ones, so a project without one cannot have its tests run or its work checked.
 
 ### decision agents-read-the-records-by-one-query
-An agent reads the engine's records through `query`: one read-only SQL query it asks for in its return, answered with rows as objects keyed by column name.
+An agent reads the engine's records through `query`, one read-only SQL query asked for in its return and answered with rows keyed by column; its cell's data it reads by `version`.
 - rejected: an agent proposed that the engine give each round everything it might need from the records; the owner rejected it, because SQL is needed: an agent given a query, the store and a short description gets what it wants on the first try, while what the engine gives is a guess.
 - rejected: an agent proposed a few fixed commands for reading the records; the owner rejected it, because fixed commands grow with every question, and a query reads more easily than commands wrapped around it.
 - rejected: an agent proposed giving agents the item's data as files or commands; the owner rejected it, because the engine and the agents may be on different machines, and the way into the store is his to control.
@@ -58,6 +58,12 @@ An agent reads the engine's records through `query`: one read-only SQL query it 
 - replaced: Setting the tool's four bounds in the installation was on main; the owner changed it, because they are the same on every machine.
 - replaced: Giving cells the list of every item as an input was on main; the owner changed it, because the whole flow was to drop the list in favour of the tool, since a list of every item grows with the items.
 - replaced: Giving a query's rows as one escaped JSON string was on main; the owner changed it, because the form belongs to the flow and the engine follows it: the engine once changed it on its own and stopped a work by disagreeing with the flow.
+
+### decision a-cell-reads-its-datas-versions-by-version
+An agent asks `version` in its return for a version of a datum its cell is given, by the datum's name and number, and is given it as a message gives a datum's latest.
+- replaced: Reading an earlier version only through `query`, by its place in the records, was on main; the owner changed it, because a review in a new session spent four rounds of queries finding the version it last reviewed and stopped at its limit of calls.
+- rejected: an agent proposed writing each version of the data of a work's cells to a file of the temporary directory before every round, for the agent to read with its own tools; the owner rejected it, because with a tool the records show which version an agent asked for.
+- rejected: an agent proposed giving every version of each datum in every message; the owner rejected it, because the message would grow with every version, most of them never read.
 
 ### decision the-stores-comments-are-what-agents-are-told
 A session is given the schema's opening and each table's columns; a query reads a table's description from `table_descriptions`; what `db/schema.sql` marks hidden from agents is left out of both.
