@@ -109,7 +109,11 @@ fn sent_back(effects: &[Effect], run: decide::RunId) -> Option<Vec<Unmet>> {
 fn a_return_that_answers_the_check_with_nothing_new_is_sent_back_though_a_question_the_owner_answered_stands() {
     let mut w = W::passed_plan();
     w.asks("Q1", &[], vec![choice("naming", false)]);
-    w.commits("I1", &[("code", None), ("evidence", None)], &[("head", "c1")]);
+    w.commits(
+        "I1",
+        &[("code", None), ("title", None), ("evidence", None)],
+        &[("head", "c1")],
+    );
     w.reviews_pass();
     answers(&mut w, "naming", 1);
     w.hands_in("M1", &[("checked", Some("no")), ("check", None)], Vec::new());
@@ -238,7 +242,11 @@ fn a_head_moved_since_the_check_passed_fails_the_merge_in_passing_and_the_review
 #[test]
 fn the_owners_yes_over_a_review_s_no_lets_the_work_merge_and_the_point_ruled_on_runs_nothing() {
     let mut w = W::planned();
-    w.commits("I1", &[("code", None), ("evidence", None)], &[("head", "c1")]);
+    w.commits(
+        "I1",
+        &[("code", None), ("title", None), ("evidence", None)],
+        &[("head", "c1")],
+    );
     w.hands_in("T1", &[("review_ok", Some("yes"))], Vec::new());
     w.hands_in(
         "T2",
@@ -272,7 +280,11 @@ fn the_owners_yes_over_a_review_s_no_lets_the_work_merge_and_the_point_ruled_on_
 #[test]
 fn the_testing_the_test_review_asks_for_runs_and_its_no_holds_nothing_once_the_test_review_no_longer_asks_for_it() {
     let mut w = W::planned();
-    w.commits("I1", &[("code", None), ("evidence", None)], &[("head", "c1")]);
+    w.commits(
+        "I1",
+        &[("code", None), ("title", None), ("evidence", None)],
+        &[("head", "c1")],
+    );
     w.hands_in("T1", &[("review_ok", Some("yes"))], Vec::new());
     let review = [
         ("test_ok", Some("no")),
