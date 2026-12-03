@@ -231,6 +231,10 @@ struct Ran<T = results::Run> {
     jobs: Vec<Check>,
     results: Result<T, String>,
     ends: Vec<StepEnd>,
+    /// How long after GitHub listed the run as completed its jobs were listed as ended: none where the jobs were read
+    /// as they stood, as those of a run the engine cancelled and GitHub had not ended; the time waited where some job
+    /// was still listed as not ended when the wait stopped ([`GitHub::ended_jobs`]).
+    settled: Option<Duration>,
 }
 
 /// How what a run uploaded in its artifact is read.
@@ -657,6 +661,9 @@ fn reading(
         commit: request.commit.to_string(),
         workflow: workflow.to_string(),
         again: request.again,
+        settled_millis: ran
+            .settled
+            .map(|settled| u64::try_from(settled.as_millis()).unwrap_or(u64::MAX)),
         jobs,
         tests,
     }
@@ -1212,7 +1219,8 @@ impl<A: Api> GitHub<A> {
                     part: None,
                 };
                 match self.execute(&plan, commit, stop, &Junit).await? {
-                    Some(one) => {
+                    Some(mut one) => {
+                        self.behind(request, &fast.workflow, limit, &mut one)?;
                         stop.timed(reading(
                             &one,
                             Source::Fast,
@@ -1257,9 +1265,17 @@ impl<A: Api> GitHub<A> {
                     self.execute(&plan, commit, stop, &Junit).await
                 });
                 // Every wait goes on to its end, so that no run is left unread and each that ended says its time.
-                let waited = futures_util::future::join_all(waits).await;
+                let mut waited = futures_util::future::join_all(waits).await;
                 if waited.iter().any(|one| matches!(one, Ok(None))) {
                     return Ok(None);
+                }
+                // What failed is said before a wait is asked for: a failure is not mended by waiting.
+                if waited.iter().all(Result::is_ok) {
+                    for (workflow, one) in full.workflows.iter().zip(&mut waited) {
+                        if let Ok(Some(one)) = one {
+                            self.behind(request, workflow, limit, one)?;
+                        }
+                    }
                 }
                 let mut failed = None;
                 for (workflow, one) in full.workflows.iter().zip(waited) {
@@ -1289,6 +1305,49 @@ impl<A: Api> GitHub<A> {
             }
         }
         Ok(Some(ran))
+    }
+
+    /// Where a round of the check before a merge reads a run GitHub lists as completed with a job still listed as not
+    /// ended after the engine waited for its list ([`GitHub::ended_jobs`]), the check is held and asked again, and judges
+    /// nothing, until the time the run may take (`limit`) has passed since GitHub listed the run as ended: a job GitHub
+    /// lists as not ended is no verdict on the code, and a list that is behind catches up. After that the jobs are
+    /// judged as they stand, each such job saying how long it has been listed so. A call of `run_tests` is held for
+    /// nothing: it says the job in its result, and the agent asks again. A run with no end time is not held for.
+    fn behind(&self, request: Request<'_>, workflow: &str, limit: Duration, ran: &mut Ran) -> Result<(), Failed> {
+        if !matches!(request.asking, Asking::Round(..)) || ran.jobs.iter().all(|job| job.unsettled.is_none()) {
+            return Ok(());
+        }
+        let Some(ended) = ran.run.ended else {
+            return Ok(());
+        };
+        let now = (self.config.machines.now_millis()).map_err(|why| format!("the time cannot be read: {why}"))?;
+        let since = Duration::from_millis(now.saturating_sub(ended));
+        if since >= limit {
+            for job in (ran.jobs.iter_mut()).filter(|job| job.unsettled.is_some()) {
+                job.unsettled = Some(since);
+            }
+            return Ok(());
+        }
+        let words = &self
+            .tool()?
+            .result
+            .as_ref()
+            .ok_or("the words of run_tests have no [result]")?;
+        let jobs: Vec<String> = (ran.jobs.iter())
+            .filter(|job| job.unsettled.is_some())
+            .map(|job| format!("{} ({})", job.name, state_word(words, &job.outcome)))
+            .collect();
+        Err(Failed::held(
+            format!(
+                "GitHub lists the run of {workflow} as completed ({}) and still lists {} as not ended, so the check waits \
+                 for its list of jobs to catch up with the run, for at most {} after the run ended",
+                ran.run.url,
+                jobs.join(", "),
+                super::span(limit)
+            ),
+            Obstacle::Behind,
+            None,
+        ))
     }
 
     /// The verdict of the check before a merge on the commit, pushed already, which holds the head of main `main`: the
@@ -1805,8 +1864,9 @@ impl<A: Api> GitHub<A> {
     /// take is cancelled once and waited for, a time it may take at most: it is given back when GitHub has ended it,
     /// its jobs as they are then (cancelled ones say so, one that finished before the cancel took effect says how it
     /// ended), and no test's result known where the run ended cancelled; or, where GitHub has not ended it, as it
-    /// stands, said so. A run is given back only once no job of it is pending or queued, or a time it may take after its
-    /// jobs were first read has passed ([`GitHub::ended_jobs`]).
+    /// stands, said so. A run is given back only once no job of it is pending or queued, or the wait for GitHub's list of
+    /// its jobs to catch up with the run has passed: the line of how long that took before for this workflow, and the
+    /// time the run may take where the history has no line ([`GitHub::ended_jobs`]).
     ///
     /// The runs are looked at by the look every wait on the workflow shares ([`super::looks`]): the first time by one
     /// sent now, so that a run the request asked for moments before is found; then by the last one, where it is younger
@@ -1977,7 +2037,8 @@ impl<A: Api> GitHub<A> {
                     }
                 }
                 // The run is cancelled once, and waited for: what its jobs say before the cancel takes effect is not
-                // what they come to, so they are read once the run has ended ([`GitHub::ended_jobs`]).
+                // what they come to, so they are read once the run has ended, as a completed run's are
+                // ([`GitHub::ended_jobs`]).
                 Some(run) if cancelled_at.is_none() && waiting.ran_for >= plan.limit => {
                     self.api.cancel(run.id).await?;
                     cancelled_at = Some(now);
@@ -1994,10 +2055,17 @@ impl<A: Api> GitHub<A> {
                 () = stop.told() => return Ok(None),
             }
         };
-        // A run is given back only once its jobs have ended: one GitHub has not ended is read as it stands.
-        let jobs = match unended {
-            true => self.jobs_of(run.id, Duration::ZERO, stop).await?,
-            false => self.ended_jobs(run.id, plan.limit, fast, stop).await?,
+        // A run is given back once its jobs have ended, or once the engine has waited as long as the jobs of this
+        // workflow's runs have taken to be listed as ended: one GitHub has not ended is read as it stands.
+        let (jobs, settled) = match unended {
+            true => (self.jobs_of(run.id, Duration::ZERO, stop).await?, None),
+            false => {
+                let settle = settle_wait(stop.settle_line(workflow), plan.limit);
+                match self.ended_jobs(run.id, settle, fast, stop).await? {
+                    Some((jobs, settled)) => (Some(jobs), Some(settled)),
+                    None => (None, None),
+                }
+            }
         };
         let Some(jobs) = jobs else {
             return Ok(None);
@@ -2028,6 +2096,7 @@ impl<A: Api> GitHub<A> {
             jobs,
             results,
             ends,
+            settled,
         }))
     }
 
@@ -2077,27 +2146,44 @@ impl<A: Api> GitHub<A> {
         Ok(ends)
     }
 
-    /// The jobs of a run that has completed, read again while a job of it is pending or queued, which GitHub's list of
-    /// jobs may say for a moment after it says the run has completed: a run is given back only once its jobs have
-    /// ended. A job still not ended a time `limit` after the first read is said as it stands. None where it was told to
-    /// stop.
+    /// The jobs of a run that GitHub lists as completed, with how long after that they were listed as ended: zero where
+    /// the first read found every job ended. GitHub's list of jobs may say a job of a completed run is still pending
+    /// or queued for a moment after it says the run has completed, so a job that is is read again each `poll`, always
+    /// once more, until none is or `settle` has passed since the first read; the jobs are then given as they stand,
+    /// each that is still not ended marked with the time waited ([`Check::unsettled`]). Each read is sent with no
+    /// entity tag of the last answer, so that an old answer GitHub keeps confirming cannot hold the list back. None
+    /// where it was told to stop.
     async fn ended_jobs(
         &self,
         run: u64,
-        limit: Duration,
+        settle: Duration,
         poll: Duration,
         stop: &Stop,
-    ) -> Result<Option<Vec<Check>>, Failed> {
+    ) -> Result<Option<(Vec<Check>, Duration)>, Failed> {
         let began = tokio::time::Instant::now();
+        let mut reads = 0_u32;
         loop {
-            let Some(jobs) = self.jobs_of(run, Duration::ZERO, stop).await? else {
-                return Ok(None);
+            let jobs = tokio::select! {
+                jobs = self.looks.jobs_afresh(&self.api, run) => jobs?,
+                () = stop.told() => return Ok(None),
             };
-            let ended = !jobs
-                .iter()
-                .any(|job| matches!(job.outcome, Outcome::Pending | Outcome::Queued));
-            if ended || began.elapsed() >= limit {
-                return Ok(Some(jobs));
+            reads += 1;
+            let waited = began.elapsed();
+            if !jobs.iter().any(not_ended) {
+                return Ok(Some((jobs, waited)));
+            }
+            // The jobs are read once more after the first read that found one not ended, whatever the line.
+            if reads >= 2 && waited >= settle {
+                let jobs = (jobs.into_iter())
+                    .map(|job| match not_ended(&job) {
+                        true => Check {
+                            unsettled: Some(waited),
+                            ..job
+                        },
+                        false => job,
+                    })
+                    .collect();
+                return Ok(Some((jobs, waited)));
             }
             tokio::select! {
                 () = tokio::time::sleep(poll) => {}
@@ -2435,7 +2521,16 @@ pub(super) fn job_line(words: &ResultWords, job: &Check) -> String {
         Outcome::Passed => words.job_passed.clone(),
         Outcome::Failed(how) => fill(&words.job_failed, &[("how", how)]),
         Outcome::Broken(how) => fill(&words.job_broken, &[("how", how)]),
-        Outcome::Pending | Outcome::Queued => words.job_pending.clone(),
+        Outcome::Pending | Outcome::Queued => match job.unsettled {
+            Some(waited) => fill(
+                &words.job_unsettled,
+                &[
+                    ("state", state_word(words, &job.outcome)),
+                    ("waited", &super::span(waited)),
+                ],
+            ),
+            None => words.job_pending.clone(),
+        },
         Outcome::Skipped => words.job_skipped.clone(),
     };
     let time = match (job.took, &job.outcome) {
@@ -2447,6 +2542,14 @@ pub(super) fn job_line(words: &ResultWords, job: &Check) -> String {
         &words.job,
         &[("name", &job.name), ("how", &how), ("time", &time), ("link", &link)],
     )
+}
+
+/// The word for the state GitHub lists a job that is not ended in.
+fn state_word<'a>(words: &'a ResultWords, outcome: &Outcome) -> &'a str {
+    match outcome {
+        Outcome::Queued => &words.state_queued,
+        _ => &words.state_pending,
+    }
 }
 
 /// A job's line ([`job_line`]), beneath it `also` where it is said to be red on main as well, and beneath a job whose
@@ -2504,6 +2607,21 @@ fn failed_there(seen: &Seen, known: Option<&Known>, name: &str, test: bool) -> O
 /// Whether a job did not pass: one that did not run, its condition false, passed nothing and failed nothing.
 fn red_job(job: &Check) -> bool {
     !matches!(job.outcome, Outcome::Passed | Outcome::Skipped)
+}
+
+/// Whether GitHub lists a job as not ended: in progress, or waiting for a runner.
+fn not_ended(job: &Check) -> bool {
+    matches!(job.outcome, Outcome::Pending | Outcome::Queued)
+}
+
+/// How long the engine waits, after it reads the jobs of a run GitHub lists as completed, for them to be listed as
+/// ended: the line the history of this workflow's waits gives, rounded up to a whole millisecond, and never more than
+/// the time the run may take; the whole of that time where the history gives none, as a history too short has no line.
+fn settle_wait(line: Option<f64>, limit: Duration) -> Duration {
+    // default: a line that is not a number or is below zero is a zero line, which waits for one more read only.
+    line.map_or(limit, |line| {
+        Duration::from_millis(line.max(0.0).ceil() as u64).min(limit)
+    })
 }
 
 /// How long a test took, as the results give it, in the words of the file; nothing where they give none. A test that
@@ -2632,6 +2750,7 @@ mod machines {
             took: Some(60),
             queued: Some(2),
             labels: labels.iter().map(|label| label.to_string()).collect(),
+            unsettled: None,
         }
     }
 
@@ -2667,6 +2786,7 @@ mod machines {
             url: "https://github.example/actions/runs/1".to_string(),
             took: Some(90),
             created: 0,
+            ended: None,
         };
         let ran = Ran {
             run,
@@ -2686,6 +2806,7 @@ mod machines {
                 ..results::Run::default()
             }),
             ends: Vec::new(),
+            settled: None,
         };
         let request = Request {
             work: WorkNumber(1),

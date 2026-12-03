@@ -159,9 +159,16 @@ fn config(bare: &std::path::Path) -> Config {
     }
 }
 
-/// The machines of an installation of its own, which no other host shares.
+/// The machines of an installation of its own, which no other host shares, on a clock that starts a day after the fake
+/// GitHub's runs end, so that a run of it ended long ago, whatever the time of the machine the tests run on.
 fn machines() -> Arc<Machines> {
-    Arc::new(Machines::new(Arc::new(service::SystemClock)))
+    machines_at(fake::CLOCK_START + 86_400_000)
+}
+
+/// The machines of an installation of its own, on a clock that reads this time, in milliseconds since the start of 1970,
+/// when they are made and goes on by the runtime's own clock, which a test may stop and move.
+fn machines_at(now: u64) -> Arc<Machines> {
+    Arc::new(Machines::new(Arc::new(service::TokioClock::new(work::Time(now)))))
 }
 
 impl Hub {
@@ -342,6 +349,7 @@ fn check(name: &str, outcome: Outcome) -> Check {
         took,
         queued,
         labels: Vec::new(),
+        unsettled: None,
     }
 }
 

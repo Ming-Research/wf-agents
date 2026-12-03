@@ -811,6 +811,7 @@ fn a_run_again_of_a_commit_and_a_test_judged_over_the_line_load_back_as_kept() {
         commit: "0123abc".to_string(),
         workflow: "fast.yml".to_string(),
         again,
+        settled_millis: None,
         jobs: Vec::new(),
         tests: vec![work::timed::Test {
             unit: "carry".to_string(),
@@ -868,6 +869,7 @@ fn a_jobs_conclusion_a_test_with_no_time_and_a_merge_load_back_as_they_were() {
         commit: "0123abc".to_string(),
         workflow: "fast.yml".to_string(),
         again: 0,
+        settled_millis: None,
         jobs: vec![
             job("lint", None, Some(false), true),
             job("test", Some(9_000), Some(true), false),

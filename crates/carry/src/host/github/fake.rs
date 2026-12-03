@@ -86,6 +86,11 @@ struct Kept {
     looked: Vec<Looked>,
     /// The looks at the jobs of a run, in order.
     jobs_looked: Vec<Looked>,
+    /// Whether each look at the jobs of a run that sends an entity tag is answered as unchanged, whatever the jobs are
+    /// now, as an old answer GitHub keeps confirming is.
+    confirms_jobs: bool,
+    /// How many looks at the jobs of a run were sent with no entity tag.
+    jobs_afresh: usize,
     /// The looks at a run by its number, in order.
     run_looked: Vec<Looked>,
     /// The runs a schedule or a person started, which the latest runs of a workflow list, in the order they began.
@@ -328,6 +333,7 @@ impl Fake {
                 url: format!("https://github.example/actions/runs/{id}"),
                 took: None,
                 created: created(id),
+                ended: Some(created(id) + 1000),
             },
             taken: true,
         });
@@ -453,6 +459,7 @@ impl Fake {
                     url: format!("https://github.example/actions/runs/{id}"),
                     took: Some(*took),
                     created: created(id),
+                    ended: Some(created(id) + took * 1000),
                 },
                 taken: true,
             });
@@ -464,6 +471,7 @@ impl Fake {
         for asked in &mut self.kept().runs {
             asked.run.started = true;
             asked.run.completed = true;
+            asked.run.ended = Some(created(asked.run.id) + 1000);
             asked.taken = true;
         }
     }
@@ -473,6 +481,7 @@ impl Fake {
         for asked in (self.kept().runs.iter_mut()).filter(|d| d.workflow == workflow) {
             asked.run.started = true;
             asked.run.completed = true;
+            asked.run.ended = Some(created(asked.run.id) + 1000);
             asked.taken = true;
         }
     }
@@ -483,6 +492,7 @@ impl Fake {
         for asked in (self.kept().runs.iter_mut()).filter(|d| !d.run.completed) {
             asked.run.completed = true;
             asked.run.cancelled = true;
+            asked.run.ended = Some(created(asked.run.id) + 1000);
         }
     }
 
@@ -609,6 +619,18 @@ impl Fake {
     /// The looks at the jobs of a run, in order.
     pub(crate) fn jobs_looked(&self) -> Vec<Looked> {
         self.kept().jobs_looked.clone()
+    }
+
+    /// Has each look at the jobs of a run from now on that sends an entity tag be answered as unchanged, whatever the
+    /// jobs are by then, as an old answer GitHub keeps confirming is; a look that sends none is answered with the jobs
+    /// as they are.
+    pub(crate) fn confirm_jobs_as_unchanged(&self) {
+        self.kept().confirms_jobs = true;
+    }
+
+    /// How many looks at the jobs of a run were sent with no entity tag.
+    pub(crate) fn jobs_looked_afresh(&self) -> usize {
+        self.kept().jobs_afresh
     }
 
     /// The looks at a run by its number, in order.
@@ -1043,6 +1065,7 @@ impl Api for Fake {
                     url: format!("https://github.example/actions/runs/{id}"),
                     took: None,
                     created: created(id),
+                    ended: (ran && !going).then(|| created(id) + 1000),
                 },
                 taken: ran || requeued,
             });
@@ -1061,6 +1084,7 @@ impl Api for Fake {
         for asked in (kept.runs.iter_mut()).filter(|d| d.run.id == run && !d.run.completed) {
             asked.run.completed = true;
             asked.run.cancelled = true;
+            asked.run.ended = Some(created(asked.run.id) + 1000);
         }
         Ok(())
     }
@@ -1080,6 +1104,7 @@ impl Api for Fake {
                     took: None,
                     queued: None,
                     labels: Vec::new(),
+                    unsettled: None,
                 }]
             }
             Some(asked) => {
@@ -1099,7 +1124,10 @@ impl Api for Fake {
         let mut hasher = std::hash::DefaultHasher::new();
         std::hash::Hash::hash(&format!("{jobs:?}"), &mut hasher);
         let now = format!("W/\"{:016x}\"", std::hash::Hasher::finish(&hasher));
-        let counted = tag != Some(now.as_str());
+        if tag.is_none() {
+            kept.jobs_afresh += 1;
+        }
+        let counted = tag != Some(now.as_str()) && !(kept.confirms_jobs && tag.is_some());
         kept.jobs_looked.push(Looked {
             counted,
             at: tokio::time::Instant::now(),

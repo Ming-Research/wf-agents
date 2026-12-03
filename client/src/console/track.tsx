@@ -16,8 +16,15 @@ export type TrackKind = 'model' | 'tool' | 'owner' | 'paused' | 'items' | 'turn'
 
 /// A wait on the outside, which the engine lifts by itself, by what held back the work: the agents' account's usage
 /// limit, no network, the agents' service not serving, GitHub's limit on its requests, a fault of GitHub's own, no
-/// machine of the project's CI taking the run.
-export type OutsideKind = 'usage-limit' | 'offline' | 'unavailable' | 'host-limit' | 'host-fault' | 'no-runner';
+/// machine of the project's CI taking the run, GitHub's list of a run's jobs behind the run.
+export type OutsideKind =
+  | 'usage-limit'
+  | 'offline'
+  | 'unavailable'
+  | 'host-limit'
+  | 'host-fault'
+  | 'no-runner'
+  | 'behind';
 
 /// What a block of a track may be: any of the kinds the legend lists, a wait for a slot and each wait on the outside,
 /// which are drawn as the turn is, in the yellow of waiting its turn, and say what they are only on pointing at them, so
@@ -45,6 +52,7 @@ export const BAR_KINDS: Record<string, BarKind> = {
   g: 'host-limit',
   f: 'host-fault',
   r: 'no-runner',
+  b: 'behind',
   '.': 'gap',
   '?': 'unknown',
 };
@@ -65,6 +73,7 @@ export const TRACK_WORDS: Record<BarKind, string> = {
   'host-limit': `Waiting on the outside: ${obstacleWords('limit')}`,
   'host-fault': `Waiting on the outside: ${obstacleWords('fault')}`,
   'no-runner': `Waiting on the outside: ${obstacleWords('noRunner')}`,
+  behind: `Waiting on the outside: ${obstacleWords('behind')}`,
   gap: 'Nothing ran',
   unknown: 'Nothing ran; what the work waited for is not known, the version of the flow it ran on not having been kept',
 };
@@ -93,7 +102,7 @@ export function TimeTrack({ spans }: { spans: TrackSpan[] }) {
 /// cell of equal width, `m` where a model worked, `t` where the tools did, and where neither did what the work waited
 /// for, `o` the owner, `p` a pause, `w` the items it depends on, `q` its project's turn to check and merge, `s` a slot,
 /// `l` the account's usage limit, `n` no network, `u` the agents' service not serving, `g` GitHub's limit, `f` a fault of
-/// GitHub's, `r` no machine to run the project's CI, `.` anything else, `?` not known. A run of the same character is
+/// GitHub's, `r` no machine to run the project's CI, `b` GitHub's list of a run's jobs behind the run, `.` anything else, `?` not known. A run of the same character is
 /// one block; the bar begins where the work's time does, so that its first cells are what the work waited for before its
 /// first round, and ends where its last round does: the end after the last block that is not `.` is left bare.
 export function barSpans(bar: string): TrackSpan[] {

@@ -1,8 +1,14 @@
-//! A run is given back once its jobs have ended: what the wait for them does where a job never ends,
-//! where the wait is told to stop, and how a result is worded where the run came to nothing to count. The time a run may
-//! take is shortened, and a test that goes through it stops the clock once the runs are asked for, so that it passes at
-//! once; what a test does to the fake GitHub after the engine has done something it waits for with `until`, never for a
-//! time.
+//! A run is given back once its jobs have ended: what the wait for them does where a job never ends, by the line of
+//! the history of the workflow's own waits and by the time the run may take where it has none, where an old answer is
+//! confirmed unchanged, where the wait is told to stop, what the check before a merge does with a job GitHub still lists
+//! as not ended (it holds, and judges after the time the run may take), and how a result is worded where the run came to
+//! nothing to count. The time a run may take is shortened, and a test that goes through it stops the clock once the runs
+//! are asked for, so that it passes at once; what a test does to the fake GitHub after the engine has done something it
+//! waits for with `until`, never for a time.
+
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use decide::Obstacle;
 
 use super::super::api::Outcome;
 use super::fast::{junit_green, named};
@@ -10,10 +16,11 @@ use super::*;
 
 // GitHub's list of jobs may say a job of a completed run is in progress, and then that it waits for a runner, as it does
 // for a run no machine has taken, and say so for good: neither is an end, so the jobs are waited for in both states, as
-// long as the time the run may take, and the run is then given back with the job as it stands, not said to have been
-// cancelled, since the engine cancelled nothing. The reference is the time the project's declaration gives (`too_long`),
-// not the code's own. One run for both states: a wait that counts only one of them is given back when the job passes to
-// the other, or at the first read, and is below the lower bound.
+// long as the time the run may take where the workflow has no history of its own waits to draw a line from, and the run
+// is then given back with the job as it stands, said as GitHub lists it and how long after the run it did, not said to
+// have been cancelled, since the engine cancelled nothing. The reference is the time the project's declaration gives
+// (`too_long`), not the code's own. One run for both states: a wait that counts only one of them is given back when the
+// job passes to the other, or at the first read, and is below the lower bound.
 #[tokio::test]
 async fn a_completed_run_whose_job_never_ends_is_given_back_after_the_time_it_may_take() {
     let began = tokio::time::Instant::now();
@@ -45,11 +52,334 @@ async fn a_completed_run_whose_job_never_ends_is_given_back_after_the_time_it_ma
     });
     tokio::time::resume();
     let said = said.expect("said").expect("run");
-    assert!(said.contains("- lint: not complete"), "{said}");
+    assert!(
+        said.contains(
+            "- lint: GitHub still lists it as waiting for a runner, 1 second after it listed the run as completed"
+        ),
+        "{said}"
+    );
     assert!(!said.contains("did not complete within"), "{said}");
     // The jobs were waited for the time the run may take, not given back at the first read or when the job changed.
     assert!(began.elapsed() >= Duration::from_millis(900), "{:?}", began.elapsed());
     assert!(began.elapsed() < Duration::from_secs(30), "{:?}", began.elapsed());
+}
+
+/// A stop that gives these lines, in milliseconds, of how long the jobs of a run of each workflow took to be listed as
+/// ended before.
+fn lines(lines: &[(&str, f64)]) -> Stop {
+    let lines = lines.iter().map(|(workflow, line)| (workflow.to_string(), *line));
+    Stop::never().settle_lines(std::sync::Arc::new(lines.collect()))
+}
+
+/// A clock whose time the test sets, in milliseconds since the start of 1970: the time of the machine the host reads, as
+/// the host reads it to tell how long ago a run ended, and no time the test's own waits pass.
+struct Set(AtomicU64);
+
+impl service::Clock for Set {
+    fn now(&self) -> Result<work::Time, String> {
+        Ok(work::Time(self.0.load(Ordering::SeqCst)))
+    }
+}
+
+/// The machines of a host whose clock reads this time, and the clock to set again.
+fn machines_set(now: u64) -> (Arc<Set>, Arc<Machines>) {
+    let clock = Arc::new(Set(AtomicU64::new(now)));
+    (clock.clone(), Arc::new(Machines::new(clock)))
+}
+
+/// How many seconds the words of a job that GitHub still lists as not ended say it was so listed after its run.
+fn seconds_listed(said: &str) -> u64 {
+    let (_, after) = said.split_once(", ").expect("the words of a job listed as not ended");
+    let (seconds, _) = after
+        .split_once(" seconds after it listed the run as completed")
+        .expect("the time");
+    seconds.parse().expect("whole seconds")
+}
+
+// The wait for the jobs of a completed run is the line of how long the jobs of this workflow's earlier runs took to be
+// listed as ended, not the time the run may take: a job that is never listed as ended is waited for the two seconds the
+// line gives, of a time the run may take of forty minutes, and the result says the state GitHub lists the job in and how
+// long after the run that was. The reference is the line the history gives (decision
+// `a-completed-runs-jobs-are-waited-for-by-the-line-of-their-own-history`): the time passes on the clock stopped once the
+// run is asked for.
+#[tokio::test]
+async fn a_completed_runs_jobs_are_waited_for_by_the_line_of_their_own_history_not_the_time_the_run_may_take() {
+    let hub = Hub::new().with(|config| config.ci.as_mut().expect("a declaration").fast.too_long = "40m".to_string());
+    let head = hub.committed().await;
+    hub.github().runs_go_on();
+    hub.github().fast(
+        &head,
+        vec![check("lint", Outcome::Pending)],
+        Some(("test-results", junit_green())),
+    );
+    let mut stop = lines(&[("fast.yml", 2000.0)]);
+    let place = hub.place();
+    let asked = named(&["tools::tests::a"], &["lint"]);
+    let began = tokio::time::Instant::now();
+    let finishing = async {
+        stopped_once_asked(&hub, 1).await;
+        until("a look at its jobs", || !hub.github().jobs_looked().is_empty()).await;
+        hub.github().finish_runs();
+    };
+    let (on_branch, lock, call) = (branch(&place), Mutex::new(()), hub.call());
+    let (said, ()) = tokio::join!(
+        hub.host.run_tests(&on_branch, &asked, call, &lock, &mut stop),
+        finishing
+    );
+    tokio::time::resume();
+    let said = said.expect("no failure").expect("run");
+    assert!(
+        said.contains("- lint: GitHub still lists it as in progress, 2 seconds after it listed the run as completed"),
+        "{said}"
+    );
+    let waited = began.elapsed();
+    assert!(
+        waited >= Duration::from_secs(2) && waited < Duration::from_secs(60),
+        "{waited:?}, not the forty minutes a run may take"
+    );
+}
+
+// An old answer GitHub keeps confirming as unchanged does not hold a completed run's result back: the jobs of a run
+// that has completed are read with no entity tag of the last answer, so that the list GitHub gives now is what is read.
+// The jobs ended after the last answer they were read in, and every look that sends a tag is answered as unchanged, as
+// the lag of the run W397 asked for showed: given back at once, the job passed, not after the forty seconds the run may
+// take.
+#[tokio::test]
+async fn an_old_answer_confirmed_unchanged_does_not_hold_back_the_result_of_a_completed_run() {
+    let hub = Hub::new().with(|config| config.ci.as_mut().expect("a declaration").fast.too_long = "40s".to_string());
+    let head = hub.committed().await;
+    hub.github().runs_go_on();
+    hub.github().fast(
+        &head,
+        vec![check("lint", Outcome::Pending)],
+        Some(("test-results", junit_green())),
+    );
+    let asked = named(&["tools::tests::a"], &["lint"]);
+    let began = tokio::time::Instant::now();
+    let before = std::cell::Cell::new(0);
+    let (said, ()) = tokio::join!(hub.named_check(&asked), async {
+        stopped_once_asked(&hub, 1).await;
+        until("a look at its jobs", || !hub.github().jobs_looked().is_empty()).await;
+        hub.github().confirm_jobs_as_unchanged();
+        hub.github()
+            .fast(&head, vec![passed("lint")], Some(("test-results", junit_green())));
+        before.set(hub.github().jobs_looked_afresh());
+        hub.github().finish_runs();
+    });
+    tokio::time::resume();
+    let said = said.expect("said").expect("run");
+    assert!(said.contains("- lint: passed"), "{said}");
+    assert!(!said.contains("GitHub still lists it"), "{said}");
+    assert!(began.elapsed() < Duration::from_secs(30), "{:?}", began.elapsed());
+    assert_eq!(
+        hub.github().jobs_looked_afresh(),
+        before.get() + 1,
+        "one look with no tag after the run completed, and the answer to it was read"
+    );
+}
+
+// Where the line of the history is nought, as it is where the list is hardly ever behind, a run whose job is listed as
+// not ended is given back after one more read, and the result says so in the words of the job's state; asked again, the
+// job ended, it says it passed. Reference: the words of run_tests (flow/agents/tools/run_tests.toml, `job_unsettled`).
+#[tokio::test]
+async fn a_job_listed_as_not_ended_after_one_more_read_is_said_so_and_the_call_asked_again_gives_it_passed() {
+    let hub = Hub::new();
+    let head = hub.committed().await;
+    hub.github().fast(
+        &head,
+        vec![check("lint", Outcome::Pending)],
+        Some(("test-results", junit_green())),
+    );
+    let place = hub.place();
+    let asked = named(&["tools::tests::a"], &["lint"]);
+    let on_branch = branch(&place);
+    let mut stop = lines(&[("fast.yml", 0.0)]);
+    let said = (hub
+        .host
+        .run_tests(&on_branch, &asked, hub.call(), &Mutex::new(()), &mut stop)
+        .await)
+        .expect("no failure")
+        .expect("run");
+    assert!(
+        said.contains("- lint: GitHub still lists it as in progress, 0 seconds after it listed the run as completed"),
+        "{said}"
+    );
+    assert_eq!(hub.github().jobs_looked_afresh(), 2, "the first read, and one more");
+    hub.github()
+        .fast(&head, vec![passed("lint")], Some(("test-results", junit_green())));
+    let mut stop = lines(&[("fast.yml", 0.0)]);
+    let said = (hub
+        .host
+        .run_tests(&on_branch, &asked, hub.call(), &Mutex::new(()), &mut stop)
+        .await)
+        .expect("no failure")
+        .expect("run");
+    assert!(said.contains("- lint: passed"), "{said}");
+}
+
+/// The verdict of the check on the commit, asked for as this round, with the line of the history this stop gives.
+async fn verdict_of_round(hub: &Hub, commit: &str, asking: Asking, mut stop: Stop) -> Result<Option<Verdict>, Failed> {
+    let place = hub.place();
+    let main = hub.main_on_github();
+    hub.host
+        .verdict(&branch(&place), commit, &main, asking, &Mutex::new(()), &mut stop)
+        .await
+}
+
+/// The words of a hold: the obstacle it says, and whether it is a hold.
+fn held_for(failed: &Failed) -> (Option<Obstacle>, Option<Failure>) {
+    (failed.hindrance.as_ref().map(|h| h.obstacle), failed.kind)
+}
+
+// The check before a merge does not judge a job GitHub lists as not ended after it listed the run as completed: it is
+// held, saying the list is behind the run and which job, and runs nothing again, and asked again for the same round, the
+// job ended, it passes. Reference: GitHub's own word that the run completed, which a job still in progress contradicts;
+// a job not ended is no verdict on the code. The time of the machine is a stand-in clock two seconds after the run ended,
+// and the time the run may take is a minute.
+#[tokio::test]
+async fn the_check_holds_and_does_not_judge_a_run_with_a_job_listed_as_not_ended_and_passes_once_it_is_listed_as_ended()
+{
+    let (_, machines) = machines_set(fake::CLOCK_START + 1000 + 2000);
+    let hub = Hub::new().with(|config| config.machines = machines);
+    let head = hub.committed().await;
+    hub.github().fast(
+        &head,
+        vec![passed("lint"), check("test", Outcome::Pending)],
+        Some(("test-results", junit_green())),
+    );
+    let asking = hub.round();
+    let held = verdict_of_round(&hub, &head, asking, lines(&[("ci.yml", 0.0)]))
+        .await
+        .expect_err("held, not judged");
+    assert_eq!(
+        held_for(&held),
+        (Some(Obstacle::Behind), Some(Failure::Held)),
+        "{held:?}"
+    );
+    assert!(held.why.contains("test (in progress)"), "{held:?}");
+    assert!(
+        held.why.contains("https://github.example/actions/runs/1000"),
+        "{held:?}"
+    );
+    assert_eq!(
+        hub.dispatched().len(),
+        1,
+        "no run again, and none of the same asked for twice"
+    );
+    // The same round asked for again finds its run, and the job is listed as ended now.
+    hub.github().fast(
+        &head,
+        vec![passed("lint"), passed("test")],
+        Some(("test-results", junit_green())),
+    );
+    let verdict = verdict_of_round(&hub, &head, asking, lines(&[("ci.yml", 0.0)]))
+        .await
+        .expect("judged")
+        .expect("not stopped");
+    assert_eq!(verdict.failed, None);
+    assert_eq!(hub.dispatched().len(), 1, "the run of the first ask was read again");
+}
+
+// The hold has an end: a job still listed as not ended once the time the run may take has passed since it ended is
+// judged as it stands, as not passed, and says how long it was listed so, where before that it is held. The time the run
+// may take is ten seconds, the stand-in clock five seconds after the run ended at the first ask and a minute after at the
+// second, which is as far as the second is past the limit.
+#[tokio::test]
+async fn the_check_stops_holding_a_job_listed_as_not_ended_once_the_time_the_run_may_take_has_passed_since_it_ended() {
+    let (clock, machines) = machines_set(fake::CLOCK_START + 1000 + 5000);
+    let hub = Hub::new().with(|config| {
+        config.ci.as_mut().expect("a declaration").full.too_long = "10s".to_string();
+        config.machines = machines;
+    });
+    let head = hub.committed().await;
+    hub.github().fast(
+        &head,
+        vec![passed("lint"), check("test", Outcome::Pending)],
+        Some(("test-results", junit_green())),
+    );
+    let asking = hub.round();
+    let held = verdict_of_round(&hub, &head, asking, lines(&[("ci.yml", 0.0)]))
+        .await
+        .expect_err("held before the time the run may take has passed");
+    assert_eq!(
+        held_for(&held),
+        (Some(Obstacle::Behind), Some(Failure::Held)),
+        "{held:?}"
+    );
+    clock.0.store(fake::CLOCK_START + 1000 + 60_000, Ordering::SeqCst);
+    let verdict = verdict_of_round(&hub, &head, asking, lines(&[("ci.yml", 0.0)]))
+        .await
+        .expect("judged")
+        .expect("not stopped");
+    let failed = verdict.failed.expect("a job not ended is not a pass");
+    assert!(
+        failed.contains("- test: GitHub still lists it as in progress, "),
+        "{failed}"
+    );
+    assert_eq!(seconds_listed(&failed), 60, "{failed}");
+}
+
+// Where the history has no line for the workflow of a full run, the wait for its jobs is the time the run may take, and a
+// job listed as not ended after it is held for the check as it is after a line: the result of what is left is the same
+// either way, and the tests that waited a minute here wait the second only.
+#[tokio::test]
+async fn the_check_waits_the_time_a_run_may_take_where_the_workflow_has_no_line_and_then_holds() {
+    let (_, machines) = machines_set(fake::CLOCK_START + 1000);
+    let hub = Hub::new().with(|config| {
+        config.ci.as_mut().expect("a declaration").full.too_long = "1s".to_string();
+        config.machines = machines;
+    });
+    let head = hub.committed().await;
+    hub.github().fast(
+        &head,
+        vec![passed("lint"), check("test", Outcome::Queued)],
+        Some(("test-results", junit_green())),
+    );
+    let began = tokio::time::Instant::now();
+    let (held, ()) = tokio::join!(verdict_of_round(&hub, &head, hub.round(), Stop::never()), async {
+        stopped_once_asked(&hub, 1).await;
+    });
+    tokio::time::resume();
+    let held = held.expect_err("held");
+    assert_eq!(
+        held_for(&held),
+        (Some(Obstacle::Behind), Some(Failure::Held)),
+        "{held:?}"
+    );
+    assert!(held.why.contains("test (waiting for a runner)"), "{held:?}");
+    assert!(began.elapsed() >= Duration::from_millis(900), "{:?}", began.elapsed());
+}
+
+// A job GitHub still lists as not ended when the wait for its run's jobs gave up says the state it is listed in and how
+// long after the run was listed as completed that was, in the words of run_tests (`job_unsettled`, `state_pending`,
+// `state_queued`); one not ended that no wait gave up on says it is not complete as before. Fails where the two states are
+// said alike, the time is left out, or a job no wait gave up on takes the new words.
+#[test]
+fn a_job_listed_as_not_ended_says_its_state_and_for_how_long_and_a_job_no_wait_gave_up_on_says_not_complete() {
+    let tool = tool();
+    let words = tool.result.as_ref().expect("the words of the result");
+    let line = |outcome, unsettled| {
+        super::super::fast::job_line(
+            words,
+            &Check {
+                unsettled,
+                ..check("lint", outcome)
+            },
+        )
+    };
+    let link = "https://github.example/checks/lint";
+    assert_eq!(
+        line(Outcome::Pending, Some(Duration::from_secs(5))),
+        format!("- lint: GitHub still lists it as in progress, 5 seconds after it listed the run as completed {link}")
+    );
+    assert_eq!(
+        line(Outcome::Queued, Some(Duration::from_secs(0))),
+        format!(
+            "- lint: GitHub still lists it as waiting for a runner, 0 seconds after it listed the run as completed {link}"
+        )
+    );
+    assert_eq!(line(Outcome::Pending, None), format!("- lint: not complete {link}"));
+    assert_eq!(line(Outcome::Queued, None), format!("- lint: not complete {link}"));
 }
 
 // A call withdrawn while the jobs of a completed run are read again, to wait for them to end, stops at once and gives

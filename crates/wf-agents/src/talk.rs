@@ -3690,6 +3690,7 @@ fn obstacle(obstacle: web::works::Obstacle) -> &'static str {
         web::works::Obstacle::Limit => "GitHub's limit on its requests",
         web::works::Obstacle::Fault => "GitHub failed",
         web::works::Obstacle::NoRunner => "no machine took the run",
+        web::works::Obstacle::Behind => "GitHub's list of jobs is behind the run",
         web::works::Obstacle::Network => "the network failed",
     }
 }
@@ -5867,6 +5868,7 @@ mod tests {
             (Obstacle::Limit, "GitHub's limit on its requests"),
             (Obstacle::Fault, "GitHub failed"),
             (Obstacle::NoRunner, "no machine took the run"),
+            (Obstacle::Behind, "GitHub's list of jobs is behind the run"),
             (Obstacle::Network, "the network failed"),
         ] {
             assert_eq!(
@@ -5912,6 +5914,7 @@ mod tests {
         );
         assert!(said(web::works::Obstacle::Fault).ends_with(": GitHub failed"));
         assert!(said(web::works::Obstacle::NoRunner).ends_with(": no machine took the run"));
+        assert!(said(web::works::Obstacle::Behind).ends_with(": GitHub's list of jobs is behind the run"));
         assert!(said(web::works::Obstacle::Network).ends_with(": the network failed"));
         assert_eq!(waited(&call(None), Fit::Whole), "call 2, the tool run_tests on \"x\"");
         // A call that waits for its turn on a machine says which and since when.

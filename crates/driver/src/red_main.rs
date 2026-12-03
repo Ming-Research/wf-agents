@@ -699,6 +699,7 @@ mod tests {
             commit: commit.to_string(),
             workflow: "ci.yml".to_string(),
             again: 0,
+            settled_millis: None,
             jobs: Vec::new(),
             tests: (tests.iter())
                 .map(|(name, passed)| Test {

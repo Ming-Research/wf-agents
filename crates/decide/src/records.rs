@@ -334,14 +334,16 @@ pub struct Called {
 }
 
 /// What kept the host from carrying out a call for now, though it will let the call be carried out once it has passed:
-/// GitHub's limit on its requests, a fault of GitHub's own, no machine of the project's CI taking the run asked for, or
-/// a fault of the network.
+/// GitHub's limit on its requests, a fault of GitHub's own, no machine of the project's CI taking the run asked for, a
+/// list of the jobs of a run that is behind the run (GitHub lists the run as ended and a job of it as not), or a fault
+/// of the network.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Obstacle {
     Limit,
     Fault,
     NoRunner,
+    Behind,
     Network,
 }
 

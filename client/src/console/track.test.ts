@@ -62,6 +62,7 @@ describe("a work's time track", () => {
       ['g', 'host-limit', "GitHub's limit on its requests"],
       ['f', 'host-fault', 'GitHub failed'],
       ['r', 'no-runner', 'no machine took the run'],
+      ['b', 'behind', "GitHub's list of jobs is behind the run"],
     ];
     for (const [char, kind, why] of waits) {
       const spans = barSpans(`mm${char}${char}m`);

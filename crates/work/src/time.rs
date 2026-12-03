@@ -44,6 +44,9 @@ pub enum Went {
     HostFault,
     /// The engine held a call of a tool, or a round of an act, until a machine of the project's CI took the run asked for.
     NoRunner,
+    /// The engine held a call of a tool, or a round of an act, until GitHub's list of the jobs of a run it lists as ended
+    /// listed each of them ended.
+    Behind,
     /// Anything else, a stalled work among it. In what was kept before `Slot` was told apart ([`KeptTime::separated`]) a
     /// wait for a slot is here too, and in what was kept before the waits on the outside were told apart each of them
     /// is.

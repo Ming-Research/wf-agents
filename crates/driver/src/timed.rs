@@ -19,6 +19,8 @@
 //! - Which tests are new to the project: those no merged check has, by unit and name ([`known_tests`]).
 //! - What each call of `run_tests` asked for and gave, for the work's test review: the datum `test_runs`, one version to
 //!   a call ([`runs`]). The engine reads nothing of a result.
+//! - How long the jobs of a completed run take to be listed as ended, by workflow: the line the engine waits for them
+//!   by ([`settle_lines`]).
 //! - What each test takes in a fast run: the median of its times in the project's earlier fast runs, by which a request
 //!   of `run_tests` known to take longer than the budget of the fast workflow is refused before it runs
 //!   ([`fast_medians`]). It is no health check: the budget is a bound, and a test no fast run timed is never refused.
@@ -596,6 +598,30 @@ pub fn fast_medians<'a>(works: impl Iterator<Item = &'a Work>) -> BTreeMap<Strin
         .collect()
 }
 
+/// How long the engine waits at most, after GitHub lists a run of a workflow as completed, for the list of its jobs to
+/// say they have ended, in milliseconds, by the workflow's file name: the line of how long that took in the latest
+/// `samples` runs of the workflow that were waited for ([`Reading::settled_millis`]), the runs of these works in the
+/// order of the works and of the readings in each. A workflow with fewer such runs has no line, and the wait is the
+/// time its run may take. Nearly every value is nought, as a list that is not behind says the jobs ended at the first
+/// read, so the line is nought and a run whose list is behind is waited for one read more only; a zero line is a line.
+pub fn settle_lines<'a>(works: impl Iterator<Item = &'a Work>, samples: usize) -> BTreeMap<String, f64> {
+    if samples == 0 {
+        return BTreeMap::new();
+    }
+    let mut waits: BTreeMap<&str, Vec<f64>> = BTreeMap::new();
+    for reading in works.flat_map(|work| work.timed.iter().map(|timed| &timed.reading)) {
+        if let Some(settled) = reading.settled_millis {
+            waits.entry(reading.workflow.as_str()).or_default().push(settled as f64);
+        }
+    }
+    (waits.into_iter())
+        .filter_map(|(workflow, values)| {
+            let from = values.len().checked_sub(samples)?;
+            line(&values[from..]).map(|line| (workflow.to_string(), line))
+        })
+        .collect()
+}
+
 /// One test of the work's runs, for the datum.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Listed {
@@ -957,6 +983,7 @@ mod tests {
             commit: "c".to_string(),
             workflow: workflow.to_string(),
             again: 0,
+            settled_millis: None,
             jobs: Vec::new(),
             tests: (tests.iter())
                 .map(|(name, millis, machine)| Test {
@@ -1253,6 +1280,7 @@ mod tests {
                 commit: "c".to_string(),
                 workflow: "w.yml".to_string(),
                 again: 0,
+                settled_millis: None,
                 jobs: vec![Job {
                     name: "test".to_string(),
                     millis: Some(1),
@@ -1293,6 +1321,7 @@ mod tests {
                 commit: commit.to_string(),
                 workflow: workflow.to_string(),
                 again: 0,
+                settled_millis: None,
                 jobs: (jobs.iter())
                     .map(|(name, millis)| Job {
                         name: name.to_string(),
@@ -1592,6 +1621,66 @@ mod tests {
             medians,
             BTreeMap::from([("t".to_string(), 20.0), ("stopped".to_string(), 4.0)]),
             "t failed in the second run; `stopped` counts in the first run, which the budget stopped it in, alone"
+        );
+    }
+
+    /// A run of this workflow whose jobs were listed as ended this long after it was listed as completed.
+    fn waited(workflow: &str, settled: Option<u64>) -> Timed {
+        let mut run = ran(0, "run/1/round/1", "c", Source::Full, workflow, &[], &[]);
+        run.reading.settled_millis = settled;
+        run
+    }
+
+    // Reference: the rule of `history::line` and the number of values a line is drawn from (`samples`): the line a workflow's
+    // wait is judged by is drawn from its latest `samples` waits alone, a workflow with fewer has none, a run that waited
+    // for none counts for none, a workflow of another project is not counted, and a history of waits that were all nought
+    // gives a line of nought, which is a line. Fails where a short history gives a line, a workflow is judged by another's
+    // waits, an old wait is counted past the latest `samples`, or a zero line is dropped.
+    #[test]
+    fn the_wait_for_a_runs_jobs_has_a_line_from_the_latest_waits_of_its_own_workflow_and_none_from_too_few() {
+        let steady: Vec<Timed> = (0..5).map(|_| waited("ci.yml", Some(0))).collect();
+        let few: Vec<Timed> = (0..4).map(|_| waited("fast.yml", Some(0))).collect();
+        let work = Work {
+            timed: steady
+                .into_iter()
+                .chain(few)
+                .chain([waited("fast.yml", None)])
+                .collect(),
+            ..Work::default()
+        };
+        let lines = settle_lines(std::iter::once(&work), 5);
+        assert_eq!(
+            lines,
+            BTreeMap::from([("ci.yml".to_string(), 0.0)]),
+            "ci.yml has five waits, nought each; fast.yml has four, and the run that waited for none is not a fifth"
+        );
+        assert!(
+            settle_lines(std::iter::once(&work), 0).is_empty(),
+            "no number of values to judge by"
+        );
+        // Waits past the latest `samples` are not counted: eight long waits long ago, then five nought: the line is nought.
+        let old: Vec<Timed> = (0..8).map(|_| waited("ci.yml", Some(300_000))).collect();
+        let late: Vec<Timed> = (0..5).map(|_| waited("ci.yml", Some(0))).collect();
+        let long_ago = Work {
+            timed: old.into_iter().chain(late).collect(),
+            ..Work::default()
+        };
+        assert_eq!(settle_lines(std::iter::once(&long_ago), 5)["ci.yml"], 0.0);
+        // The works of the project are counted together, in the order of the works: the latest five of ten are the later work's.
+        let first = Work {
+            timed: (0..5).map(|_| waited("ci.yml", Some(60_000))).collect(),
+            ..Work::default()
+        };
+        let second = Work {
+            timed: (0..5).map(|_| waited("ci.yml", Some(2_000))).collect(),
+            ..Work::default()
+        };
+        assert_eq!(settle_lines([&first, &second].into_iter(), 5)["ci.yml"], 2_000.0);
+        assert_eq!(
+            settle_lines([&first, &second].into_iter(), 10)["ci.yml"],
+            // The ten waits are five of 2 s and five of 60 s: the largest value left after the top one of twenty is set
+            // aside is 60 s, the median 31 s, so the line is two times 60 s less 31 s.
+            2.0 * 60_000.0 - 31_000.0
         );
     }
 }

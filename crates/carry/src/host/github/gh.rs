@@ -1017,6 +1017,10 @@ fn run(run: &Value) -> Option<Run> {
         url: run["html_url"].as_str()?.to_string(),
         took,
         created: millis(run["created_at"].as_str()?)?,
+        ended: match completed {
+            true => run["updated_at"].as_str().and_then(millis),
+            false => None,
+        },
     })
 }
 
@@ -1091,6 +1095,7 @@ fn job(job: &Value) -> Option<Check> {
         labels: (job["labels"].as_array().into_iter().flatten())
             .filter_map(|label| label.as_str().map(str::to_string))
             .collect(),
+        unsettled: None,
     })
 }
 

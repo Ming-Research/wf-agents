@@ -194,7 +194,7 @@ mod tests {
         };
         let limited = Failed::held("HTTP 429: rate limit", limit.obstacle, limit.retry);
         assert_eq!(kind(&limited, async || panic!("looked")).await, Failure::Held);
-        for obstacle in [Obstacle::Fault, Obstacle::NoRunner] {
+        for obstacle in [Obstacle::Fault, Obstacle::NoRunner, Obstacle::Behind] {
             let held = Failed::held("kept", obstacle, None);
             assert_eq!(kind(&held, async || panic!("looked")).await, Failure::Held);
         }

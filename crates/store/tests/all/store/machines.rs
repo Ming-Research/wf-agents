@@ -25,6 +25,7 @@ fn run() -> Reading {
         commit: "0123abc".to_string(),
         workflow: "ci.yml".to_string(),
         again: 0,
+        settled_millis: None,
         jobs: Vec::new(),
         tests: vec![
             test("a", Some("14900k")),

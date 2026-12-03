@@ -152,6 +152,7 @@ fn call(item: Item) -> ToolCall {
         kept: Arc::new(Work::default()),
         test_time: None,
         fast_medians: Arc::default(),
+        settle_lines: Arc::default(),
         red_on_main: Vec::new(),
         red_checks_on_main: Vec::new(),
     }

@@ -169,6 +169,7 @@ impl<H: Host> ToolsTrait for Tools<H> {
         let mut stop = (stop.saying(saying).hosting(hosting))
             .test_time(call.test_time)
             .fast_medians(call.fast_medians.clone())
+            .settle_lines(call.settle_lines.clone())
             .red_on_main(call.red_on_main.clone())
             .red_checks_on_main(call.red_checks_on_main.clone())
             .began(began(&call));
@@ -1170,6 +1171,7 @@ pub(crate) mod tests {
             kept: Arc::new(work::Work::default()),
             test_time: None,
             fast_medians: Arc::default(),
+            settle_lines: Arc::default(),
             red_on_main: Vec::new(),
             red_checks_on_main: Vec::new(),
         }
@@ -1423,6 +1425,7 @@ pub(crate) mod tests {
                 commit,
                 workflow: String::new(),
                 again: 0,
+                settled_millis: None,
                 jobs: Vec::new(),
                 tests: Vec::new(),
             }]

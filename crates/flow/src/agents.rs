@@ -1903,6 +1903,13 @@ pub struct ResultWords {
     pub job_failed: String,
     pub job_broken: String,
     pub job_pending: String,
+    /// A job GitHub still lists as not ended after the time the engine waited for its list to say the jobs of a run it
+    /// had listed as completed had ended: `{state}` one of the two words that follow, and `{waited}` how long after the
+    /// run was listed completed.
+    pub job_unsettled: String,
+    /// The state GitHub lists a job in that has started and not ended, and one that waits for a runner.
+    pub state_pending: String,
+    pub state_queued: String,
     /// A job that did not run.
     pub job_skipped: String,
     /// A job that ran to a conclusion and has no time to give.

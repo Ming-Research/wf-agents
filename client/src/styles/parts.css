@@ -1250,7 +1250,8 @@ textarea:disabled {
 .us-unavailable,
 .us-host-limit,
 .us-host-fault,
-.us-no-runner {
+.us-no-runner,
+.us-behind {
   background: var(--track-turn);
 }
 

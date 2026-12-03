@@ -92,6 +92,7 @@ fn reading(asking: &str) -> Reading {
         commit: "c0ffee".to_string(),
         workflow: "fast.yml".to_string(),
         again: 0,
+        settled_millis: None,
         jobs: Vec::new(),
         tests: vec![Test {
             unit: "carry".to_string(),
@@ -190,6 +191,7 @@ fn a_host_that_gives_no_time_is_said_so_and_a_call_that_read_none_says_none_read
         commit: String::new(),
         workflow: String::new(),
         again: 0,
+        settled_millis: None,
         jobs: Vec::new(),
         tests: Vec::new(),
     };

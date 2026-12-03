@@ -36,6 +36,9 @@ describe('the words of a round that failed and of the waits that follow', () => 
       /^the engine's wait until .*, before the round the host kept from running is tried again: GitHub's limit on its requests \(2 in a row\)$/,
     );
     expect(callWords({ kind: 'wait', until: 0, failed: 1, obstacle: 'noRunner' })).toContain('no machine took the run');
+    expect(callWords({ kind: 'wait', until: 0, failed: 1, obstacle: 'behind' })).toContain(
+      "GitHub's list of jobs is behind the run",
+    );
     expect(failureWords('held')).toBe('the host only kept it from running for now');
   });
 

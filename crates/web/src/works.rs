@@ -766,6 +766,8 @@ pub enum Obstacle {
     Fault,
     /// No machine of the project's CI took the run asked for.
     NoRunner,
+    /// GitHub's list of the jobs of a run it lists as ended still names a job not ended.
+    Behind,
     /// A fault of the network.
     Network,
 }
@@ -776,6 +778,7 @@ impl Obstacle {
             decide::Obstacle::Limit => Obstacle::Limit,
             decide::Obstacle::Fault => Obstacle::Fault,
             decide::Obstacle::NoRunner => Obstacle::NoRunner,
+            decide::Obstacle::Behind => Obstacle::Behind,
             decide::Obstacle::Network => Obstacle::Network,
         }
     }
@@ -2992,6 +2995,7 @@ fn mark(went: Went) -> char {
         Went::HostLimit => 'g',
         Went::HostFault => 'f',
         Went::NoRunner => 'r',
+        Went::Behind => 'b',
         Went::Other => '.',
     }
 }
@@ -6031,6 +6035,7 @@ pub(crate) mod tests {
             (Went::HostLimit, 'g'),
             (Went::HostFault, 'f'),
             (Went::NoRunner, 'r'),
+            (Went::Behind, 'b'),
             (Went::Other, '.'),
         ];
         for (went, character) in drawn {

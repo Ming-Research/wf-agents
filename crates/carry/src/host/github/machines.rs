@@ -84,6 +84,12 @@ impl Machines {
         }
     }
 
+    /// The time now by the clock the waits are timed by, in milliseconds since the start of 1970; why it cannot be read
+    /// otherwise. A host that compares a time GitHub gives with now reads it here, as no host has a clock of its own.
+    pub(crate) fn now_millis(&self) -> Result<u64, String> {
+        self.clock.now().map(|time| time.0)
+    }
+
     /// The machine of this label, made the first time it is named.
     fn machine(&self, label: &str) -> Arc<Machine> {
         // default: a poisoned lock is taken over because the map of machines it guards is only added to and is sound.

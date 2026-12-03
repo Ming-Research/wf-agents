@@ -307,6 +307,7 @@ fn a_run_is_read_by_its_status_and_one_that_completed_cancelled_is_said_so() {
             url: "https://github.com/o/r/actions/runs/43658592831".to_string(),
             took: None,
             created: 1_795_661_998_000,
+            ended: None,
         }
     );
     let queued = run("queued", None);
@@ -338,6 +339,24 @@ fn a_run_that_completed_and_judged_took_from_its_start_to_its_last_change() {
     assert_eq!(run("completed", Some("cancelled"), "2026-11-26T12:03:20Z"), None);
     assert_eq!(run("completed", Some("success"), "2026-11-26 12:03:20"), None);
     assert_eq!(run("completed", Some("success"), "2026-11-26T11:59:00Z"), None);
+}
+
+// A run that completed ended at its last change, as GitHub records it, in milliseconds since 1970; a run that has not
+// completed has none, nor one whose last change is not in GitHub's form.
+#[test]
+fn a_run_that_completed_ended_at_its_last_change() {
+    let run = |status: &str, updated: &str| {
+        run(&json!({
+            "id": 7, "display_title": "fast 0f3a", "status": status, "conclusion": null,
+            "html_url": "https://github.com/o/r/actions/runs/7", "created_at": "2026-11-26T11:59:58Z",
+            "run_started_at": "2026-11-26T12:00:00Z", "updated_at": updated,
+        }))
+        .expect("a run")
+        .ended
+    };
+    assert_eq!(run("completed", "2026-11-26T12:03:20Z"), Some(1_795_694_600_000));
+    assert_eq!(run("in_progress", "2026-11-26T12:03:20Z"), None);
+    assert_eq!(run("completed", "2026-11-26 12:03:20"), None);
 }
 
 #[test]
@@ -783,6 +802,7 @@ async fn a_look_at_the_runs_sends_the_tag_it_is_given_and_reads_githubs_304_as_u
         url: "https://github.com/o/r/actions/runs/11".to_string(),
         took: None,
         created: 1_795_661_998_000,
+        ended: None,
     };
     let tagged = Listed::Runs {
         runs: vec![run],
@@ -1196,6 +1216,7 @@ async fn a_look_at_the_jobs_sends_the_tag_it_is_given_and_reads_githubs_304_as_u
         took: None,
         queued: None,
         labels: labels.iter().map(|label| label.to_string()).collect(),
+        unsettled: None,
     };
     assert_eq!(
         listed,
