@@ -1,5 +1,6 @@
 //! The GitHub host against a fake of GitHub: a bare repository on disk and pull requests and checks in memory.
 //!
+//! - `building`: the latest run of the build workflow on main and the program it uploaded, as installing a build reads them.
 //! - `continued`: where a work that continues a branch or a pull request starts, and the pull request it takes the
 //!   place of.
 //! - `ends`: the pull request's text and draft, the checks that hold no work, main red, and the end of a work.
@@ -21,6 +22,7 @@
 //! - `pushed`: a push GitHub refuses, which only holds what asked where GitHub fails on its own.
 
 mod again;
+mod building;
 mod continued;
 mod ended;
 mod ends;
