@@ -127,6 +127,10 @@ new session lacks it.
     its place, saying which version the cell last worked from. So a cell that looks again at what it looked at before
     sees what changed in its first round, however its session began (decision a-datum-is-given-in-one-of-three-kinds).
 
+    A version the session holds already is not sent again; the heading says only that it is held. The system prompt says
+    where its text is: in the message that gave it, or in the session's own return that handed it in, where it carries
+    no number; and that the tool `version` gives it again (decision a-held-version-is-told-where-to-be-found).
+
     Any other version of a datum a cell is given, the cell asks for with the tool `version`, by the datum's name and the
     version's number among the datum's, the number a round is told it by, and is given it in the next round as a
     datum given as its latest is filled (decision a-cell-reads-its-datas-versions-by-version).

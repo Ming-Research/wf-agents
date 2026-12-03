@@ -18,8 +18,8 @@ cell's heading. Once in each session, the message also says which work and which
 
 Then come the blocks the cell is given. A block comes only if the cell has not worked from it as it now stands, or if
 this session does not have it. Each block comes under a heading with the block's name and the version's number. If
-this session has that version already, a line says so instead. So you can find each version in this session by its
-block's name and its number, whether you were sent it or handed it in. The latest version of each block is in this
+this session has that version, a line says so instead; its text, which carries no number, is in the message that gave
+it or your return that handed it in. The tool `version` gives it again. The latest version of each block is in this
 session. A text may point to a question as `{{name}}`: it is the question of that name among the questions you are
 given.
 
