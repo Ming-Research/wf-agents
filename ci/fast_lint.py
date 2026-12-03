@@ -662,11 +662,13 @@ class Clock:
 
     def csv(self, total: float) -> str:
         """The seconds of each step as the file the engine reads holds them: the header `command,step,unit,seconds`
-        and a row, with no unit, for each step that ran and for the tool's start and report."""
+        and a row, with no unit, for each step that ran and for the tool's start and report. The steps are timed one by one
+        and the whole once, so that the start and report, the whole less the steps, can come out a little under nothing:
+        it is written as nothing, since the engine's reader refuses a file with a number under nothing as a whole."""
         counted = sum(s for _, s in self.pieces)
         rows = self.pieces + [("the tool's start and report", total - counted)]
         lines = [SECONDS_HEADER]
-        lines += [f"lint,{csv_field(name)},,{s:.4f}" for name, s in rows]
+        lines += [f"lint,{csv_field(name)},,{max(0.0, s):.4f}" for name, s in rows]
         return "\n".join(lines) + "\n"
 
     def table(self, total: float) -> str:

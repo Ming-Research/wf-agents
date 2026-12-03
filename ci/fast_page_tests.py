@@ -704,9 +704,15 @@ SECONDS_PIECES = ("finding", "vitest", "rest", "own")
 def seconds_csv(result: dict) -> str:
     """The text of the seconds file: a row for each step a request can be compared by with another that named other
     tests, none with a unit, from the pieces the table prints; a step that did not run, whose seconds are none, has no
-    row."""
+    row. A piece got by taking the processes counted away from the whole can come out a little under nothing, as processor
+    time is counted in ticks of the kernel: it is written as nothing, since the engine's reader refuses a file with a
+    number under nothing as a whole, and a step that ran is not left out for it."""
     lines = [SECONDS_HEADER]
-    lines += [f"page,{step},,{result['pieces'][step]:.4f}" for step in SECONDS_PIECES if result["pieces"][step] != 0.0]
+    lines += [
+        f"page,{step},,{max(0.0, result['pieces'][step]):.4f}"
+        for step in SECONDS_PIECES
+        if result["pieces"][step] != 0.0
+    ]
     return "\n".join(lines) + "\n"
 
 

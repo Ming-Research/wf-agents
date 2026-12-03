@@ -827,7 +827,9 @@ def seconds_rows(result: dict) -> list:
     """The rows of the seconds file: the step, the unit it worked on (none for a step that has none) and the
     single-thread seconds, from the pieces the table prints. A step with units has one row for each, and they add up to
     the step's seconds. A step that did not run, whose seconds are none, has no row, so that it is not read as a step that
-    took no time."""
+    took no time. A piece got by taking records away from another can come out a little under nothing, as processor time
+    is counted in ticks of the kernel: it is written as nothing, since the engine's reader refuses a file with a number
+    under nothing as a whole, and a step that ran is not left out for it."""
     pieces = result["pieces"]
     rows = []
     for step in SECONDS_PIECES:
@@ -835,7 +837,7 @@ def seconds_rows(result: dict) -> list:
             units = compiling_by_unit(result)
             rows += [(step, name, seconds) for name, seconds in sorted(units.items())]
             rest = pieces[step] - sum(units.values())
-            if abs(rest) > 1e-9:
+            if rest > 1e-9:
                 rows.append((step, "", rest))
         elif step == "linking":
             units = {}
@@ -843,10 +845,10 @@ def seconds_rows(result: dict) -> list:
                 units[link_unit(link)] = units.get(link_unit(link), 0.0) + link["child"]
             rows += [(step, name, seconds) for name, seconds in sorted(units.items())]
             rest = pieces[step] - sum(units.values())
-            if abs(rest) > 1e-9:
+            if rest > 1e-9:
                 rows.append((step, "", rest))
         elif pieces[step] != 0.0:
-            rows.append((step, "", pieces[step]))
+            rows.append((step, "", max(0.0, pieces[step])))
     return rows
 
 
