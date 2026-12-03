@@ -164,6 +164,14 @@ pub(crate) fn install(outside: &dyn Outside, plan: &Plan, say: &mut dyn FnMut(St
                 build.url
             ));
         }
+        // A run a later push cancels is no fault: the run of that push is made within seconds.
+        Standing::Failed(how) if how == "cancelled" => {
+            return Err(format!(
+                "the build of main's head, {short}, was cancelled ({}), which a later push does while the run of its own \
+                 is made: nothing was changed; install again in a moment",
+                build.url
+            ));
+        }
         Standing::Failed(how) => {
             return Err(format!(
                 "the build of main's head, {short}, ended {how} ({}): nothing was changed; an earlier build is not \
@@ -361,7 +369,8 @@ fn wait_for_the_engine(
 /// Puts the program `new` in the place of `program`, keeping `program` beside it as `<program>.before-<own>`, and says
 /// where it is kept. The new program is copied to a file beside `program` and renamed over it, so that the path holds a
 /// whole program at every moment, and holds a new file, never the old file overwritten, which macOS kills the program
-/// of at its start. Any other kept program of the same name is removed once the new one is in place.
+/// of at its start. Any other kept program of the same name is removed before the rename, so that no step that can fail
+/// comes after the program is replaced.
 pub(crate) fn swap(program: &Path, new: &Path, own: &str) -> Result<PathBuf, String> {
     let parent = (program.parent()).ok_or_else(|| format!("{}: the program has no directory", program.display()))?;
     let name = (program.file_name().and_then(|name| name.to_str()))
@@ -373,11 +382,27 @@ pub(crate) fn swap(program: &Path, new: &Path, own: &str) -> Result<PathBuf, Str
     let said = |what: &str, path: &Path, e: std::io::Error| format!("{}: {what}: {e}", path.display());
     remove_if_there(&next).map_err(|e| said("a leftover cannot be removed", &next, e))?;
     fs::copy(new, &next).map_err(|e| said("the new program cannot be copied there", &next, e))?;
+    let prefix = format!("{name}.before-");
     let put = (|| -> Result<(), String> {
         fs::set_permissions(&next, fs::Permissions::from_mode(0o755))
             .map_err(|e| said("the new program cannot be made executable", &next, e))?;
         remove_if_there(&kept).map_err(|e| said("a program kept for this commit cannot be removed", &kept, e))?;
         fs::hard_link(program, &kept).map_err(|e| said("the program cannot be kept", &kept, e))?;
+        // The programs kept before are removed now, with this one kept and the old program still in place, so that
+        // every step that can fail comes before the program is replaced, and the rename is the last.
+        let entries = fs::read_dir(parent).map_err(|e| said("the directory cannot be read", parent, e))?;
+        for entry in entries {
+            let path = entry
+                .map_err(|e| said("the directory cannot be read", parent, e))?
+                .path();
+            let older = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with(&prefix));
+            if older && path != kept {
+                remove_if_there(&path).map_err(|e| said("an older kept program cannot be removed", &path, e))?;
+            }
+        }
         fs::rename(&next, program).map_err(|e| said("the new program cannot be put in place", program, e))
     })();
     if let Err(why) = put {
@@ -385,20 +410,6 @@ pub(crate) fn swap(program: &Path, new: &Path, own: &str) -> Result<PathBuf, Str
         // said, and the next install removes the leftover first.
         let _ = fs::remove_file(&next);
         return Err(why);
-    }
-    let prefix = format!("{name}.before-");
-    let entries = fs::read_dir(parent).map_err(|e| said("the directory cannot be read", parent, e))?;
-    for entry in entries {
-        let path = entry
-            .map_err(|e| said("the directory cannot be read", parent, e))?
-            .path();
-        let older = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .is_some_and(|n| n.starts_with(&prefix));
-        if older && path != kept {
-            remove_if_there(&path).map_err(|e| said("an older kept program cannot be removed", &path, e))?;
-        }
     }
     Ok(kept)
 }

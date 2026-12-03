@@ -243,7 +243,7 @@ fn a_build_that_is_absent_going_or_failed_changes_nothing() {
         ),
         (
             Ok(Some(build("bbbbbbbbbbbb", Standing::Failed("cancelled".to_string())))),
-            "ended cancelled",
+            "was cancelled",
         ),
         (Err("GitHub refused".to_string()), "GitHub refused"),
     ];
@@ -253,6 +253,12 @@ fn a_build_that_is_absent_going_or_failed_changes_nothing() {
         let (done, _, outside) = run_with(outside, &[], none);
         let why = done.expect_err("there is no build to install");
         assert!(why.contains(words), "{words}: {why}");
+        // A run a later push cancelled has no cause to mend.
+        assert_eq!(
+            why.contains("mended"),
+            words != "was cancelled" && words.starts_with("ended"),
+            "{why}"
+        );
         assert_eq!(outside.called(), ["build"], "{words}: nothing more was asked");
     }
 }
@@ -533,6 +539,17 @@ fn a_swap_that_fails_leaves_the_old_program_whole() {
     assert_eq!(std::fs::read_to_string(&program).unwrap(), "old");
     assert!(!dir.path().join("wf-agents.new").exists());
     assert!(!dir.path().join("wf-agents.before-aaaa").exists());
+
+    // A program kept before that cannot be removed fails the swap before the program is replaced, not after.
+    let stuck = dir.path().join("wf-agents.before-stuck");
+    std::fs::create_dir(&stuck).unwrap();
+    std::fs::write(stuck.join("inside"), "a directory is no program").unwrap();
+    let why = swap(&program, &new_program(dir.path()), "aaaa").expect_err("a kept program is stuck");
+    assert!(why.contains("an older kept program cannot be removed"), "{why}");
+    assert_eq!(std::fs::read_to_string(&program).unwrap(), "old");
+    assert!(!dir.path().join("wf-agents.new").exists());
+    std::fs::remove_dir_all(&stuck).unwrap();
+    std::fs::remove_file(dir.path().join("wf-agents.before-aaaa")).unwrap();
 
     std::fs::write(dir.path().join("wf-agents.new"), "half a program").unwrap();
     std::fs::write(dir.path().join("wf-agents.before-aaaa"), "kept before").unwrap();
