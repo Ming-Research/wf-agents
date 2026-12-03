@@ -18,6 +18,10 @@ struct Fake {
     check: Result<(), Vec<String>>,
     flows: Result<Vec<String>, String>,
     stop: Result<String, String>,
+    /// How many requests to stop are refused before the engine answers them, as one just starting does not answer.
+    stop_refusals: AtomicUsize,
+    /// Whether putting the program in place fails.
+    put_fails: bool,
     /// What each look at the rounds gives, in turn; the last is given again.
     rounds: Mutex<Vec<Vec<String>>>,
     /// What each look at the engine gives, in turn; the last is given again.
@@ -58,6 +62,8 @@ fn fake(data: &Path) -> Fake {
         check: Ok(()),
         flows: Ok(vec!["engineer".to_string(), "deliver".to_string()]),
         stop: Ok("The engine is stopping.".to_string()),
+        stop_refusals: AtomicUsize::new(0),
+        put_fails: false,
         rounds: Mutex::new(vec![Vec::new()]),
         started: Mutex::new(vec![Ok(started("bbbbbbbbbbbb", 0))]),
         calls: Mutex::new(Vec::new()),
@@ -131,6 +137,11 @@ impl Outside for Fake {
 
     fn stop(&self) -> Result<String, String> {
         self.note("stop");
+        let refused = self.stop_refusals.load(Ordering::SeqCst);
+        if refused > 0 {
+            self.stop_refusals.store(refused - 1, Ordering::SeqCst);
+            return Err("no engine answers yet".to_string());
+        }
         self.stop.clone()
     }
 
@@ -142,6 +153,9 @@ impl Outside for Fake {
 
     fn put(&self, _: &Path) -> Result<PathBuf, String> {
         self.note("put");
+        if self.put_fails {
+            return Err("the new program cannot be copied there".to_string());
+        }
         let released = self
             .released
             .as_ref()
@@ -647,4 +661,132 @@ fn the_new_program_is_run_to_check_the_settings_for_each_flow() {
     let program = script(dir.path(), "exit 2");
     let faults = check_with(&program, Path::new("/data"), Path::new("/s"), &flows).unwrap_err();
     assert!(faults[0].contains("said nothing"), "{faults:?}");
+}
+
+// An engine that does not answer the first requests to stop, as one just starting does not, is asked again, and the
+// install goes on once it answers, the stop asked once more than it was refused. Reference: the step's own words in
+// `stop_the_engine` (asked again for a short time) and acceptance 4, which refuses only where no engine ever answers.
+#[test]
+fn an_engine_that_answers_the_request_to_stop_late_is_asked_again_and_the_install_goes_on() {
+    let outside = fake(Path::new("unused"));
+    outside.stop_refusals.store(3, Ordering::SeqCst);
+    let (done, said, outside) = run_with(outside, &[], |data, released| {
+        Some(engine_holding(data, ms(30), released))
+    });
+    done.expect("the install goes through");
+    let calls = outside.called();
+    let stops = calls.iter().filter(|call| *call == "stop").count();
+    assert_eq!(stops, 4, "{calls:?}");
+    assert_eq!(*outside.at_put.lock().unwrap(), Some((true, true)));
+    assert!(
+        said.iter().any(|line| line.contains("the engine has ended")),
+        "{said:?}"
+    );
+}
+
+// A process that held the data directory and let it go while the request to stop was being asked again is gone: the
+// directory is free, so the install holds it and goes on, and does not refuse in words that say a process holds it.
+// Reference: acceptance 3 and 4 (the engine's end is its lock; the refusal is for a lock held), and principle
+// nothing-passes-for-normal (what is said is what is so). Fails where the install refuses after the time to ask has
+// passed though the lock is free.
+#[test]
+fn a_process_that_lets_go_of_the_directory_while_the_stop_is_asked_again_no_longer_holds_it() {
+    let mut outside = fake(Path::new("unused"));
+    outside.stop = Err("no engine answers".to_string());
+    let (done, said, outside) = run_with(outside, &[], |data, released| {
+        Some(engine_holding(data, ms(5), released))
+    });
+    // Both the end of the 5 ms hold and the time to ask (40 ms) come before any other event of the test.
+    assert!(
+        done.is_ok(),
+        "the directory was free when the install refused: {done:?}; said {said:?}"
+    );
+    assert_eq!(*outside.at_put.lock().unwrap(), Some((true, true)));
+}
+
+// A program in place that fails to be put leaves the data directory free, so that the system's restart starts the
+// engine again on the program that is still whole: the lock is not kept by the command that failed.
+#[test]
+fn a_program_that_cannot_be_put_in_place_leaves_the_directory_free_for_the_engine_to_start() {
+    let mut outside = fake(Path::new("unused"));
+    outside.put_fails = true;
+    let data = tempfile::tempdir().unwrap();
+    outside.data = data.path().to_path_buf();
+    let said_to = &mut |_: String| {};
+    let flows: [String; 0] = [];
+    let done = install(&outside, &plan(data.path(), &flows), said_to);
+    let why = done.expect_err("the program cannot be put in place");
+    assert!(why.contains("cannot be copied"), "{why}");
+    assert!(
+        lock_file(data.path()).unwrap().try_lock().is_ok(),
+        "the command still holds the data directory"
+    );
+    assert!(
+        !outside.did("started"),
+        "an engine was waited for though the program was not put in place"
+    );
+}
+
+// The faults the new program finds are said as a bounded list that says how many it left out, as the list of the
+// rounds a stop waits for is (talk.rs STOP_LISTED), and never as every one of any number. Reference: principle
+// a-look-brings-back-little (every command's output has a bound that a test holds and says what it left out).
+#[test]
+fn a_great_many_faults_are_said_in_a_bounded_list_that_says_how_many_it_left_out() {
+    let mut outside = fake(Path::new("unused"));
+    outside.check = Err((1..=500).map(|n| format!("fault number {n}")).collect());
+    let (done, _, _) = run_with(outside, &[], none);
+    let why = done.expect_err("the installation is wrong");
+    let listed = why.matches("fault number").count();
+    assert!((1..=50).contains(&listed), "{listed} of 500 faults were said: {why}");
+    assert!(why.contains("fault number 1"), "{why}");
+    assert!(
+        why.contains(&(500 - listed).to_string()),
+        "the count of the faults left out ({}) is not said: {why}",
+        500 - listed
+    );
+}
+
+// The program the command runs as is the one it replaces, so it is replaced while it runs: a program that is running
+// cannot be opened for writing (ETXTBSY on Linux), which a copy over it would do, while a rename over it does not.
+// Reference: execve(2) and open(2) of the system: ETXTBSY for a file being executed and opened for writing; the
+// system's `sleep` stands for the running program.
+#[test]
+fn a_program_that_is_running_is_replaced_and_goes_on_running() {
+    let dir = tempfile::tempdir().unwrap();
+    let program = dir.path().join("wf-agents");
+    std::fs::copy("/bin/sleep", &program).expect("the system's sleep is copied");
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut command = Command::new(&program);
+    command.arg("30");
+    let mut running = command.spawn().expect("the program runs");
+    let done = swap(&program, &new_program(dir.path()), "aaaa");
+    let alive = running.try_wait().expect("the program's state").is_none();
+    running.kill().expect("the program is stopped");
+    running.wait().expect("the program is waited for");
+    done.expect("a running program is replaced");
+    assert!(alive, "the running program was ended by the swap");
+    assert_eq!(std::fs::read_to_string(&program).unwrap(), "new");
+}
+
+// The install swaps one build after another: each keeps the one it replaced, under the commit it was built from, and
+// only the last is kept.
+#[test]
+fn two_installs_in_a_row_keep_only_the_program_the_second_replaced() {
+    let dir = tempfile::tempdir().unwrap();
+    let program = installed_program(dir.path(), "first");
+    let new = new_program(dir.path());
+    swap(&program, &new, "first-commit").unwrap();
+    std::fs::write(&new, "third").unwrap();
+    swap(&program, &new, "second-commit").unwrap();
+    let mut names: Vec<String> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["downloaded", "wf-agents", "wf-agents.before-second-commit"]);
+    assert_eq!(std::fs::read_to_string(&program).unwrap(), "third");
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("wf-agents.before-second-commit")).unwrap(),
+        "new"
+    );
 }
