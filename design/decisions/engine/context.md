@@ -16,6 +16,10 @@ A cell gives each datum it watches or reads as its latest version, as the versio
 - rejected: the owner proposed giving nearly every cell only what changed in the data it works from; the owner rejected it, because the kinds already do that where a cell works from what changed, and give a dialogue whole and the rest as their latest.
 - replaced: Giving a datum of the second kind as its latest alone where the session lacked the version the cell last worked from was on main; the owner changed it, because a review must see what changed since the version it last reviewed, however its session began.
 
+### decision a-held-version-is-told-where-to-be-found
+The system prompt says that a version the session holds is in the message that gave it or in the session's own return that handed it in, with no number, and that the tool `version` gives it again.
+- rejected: the owner proposed naming in the heading the cell and the round that handed a version in; the owner rejected it, because it names another cell against principle an-agent-knows-only-its-task, and an agent counts rounds unreliably.
+
 ### decision the-entries-a-block-names-are-given-whole
 A block marked `names_tree_entries` is given as each entry it names, whole within the bound, from the tree's latest version on the branch, by the tree's format; a line naming none is sent back.
 - replaced: Each line's session reading the tree for itself, given only its files changed since then, was on main; the owner changed it, because the lines read different parts of it, and a review did not know the decisions the engineer worked from (data: `research/tree-reading-measured.md`).
