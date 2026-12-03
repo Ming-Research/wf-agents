@@ -198,7 +198,8 @@ jobs:
       # The project's machine has the tools: rustup installs the toolchain rust-toolchain.toml pins when it is missing,
       # and whoever changes a version here installs it there first (its runners share a home, and installing at once
       # they collide). The page's packages are installed only where their lock is not the one `node_modules` was
-      # installed from, and the browser the page's tests draw in with them, so that no request installs it.
+      # installed from, and the browser the page's tests draw in only where it was not installed for that lock: main's
+      # build installs both, so that no request installs them.
       - name: Install the page's packages where their lock changed
         if: ${{ steps.names.outputs.named == 'true' }}
         working-directory: ${{ env.CHECKOUT }}/client
@@ -211,8 +212,12 @@ jobs:
           lock=$(git rev-parse HEAD:client/package-lock.json)
           if [ "$(cat node_modules/.wf-lock 2>/dev/null)" != "$lock" ]; then
             npm ci
-            npx --no-install playwright install --only-shell chromium
             echo "$lock" > node_modules/.wf-lock
+          fi
+          # Marked apart: a full check installs the packages without the browser, and leaves only `.wf-lock`.
+          if [ "$(cat node_modules/.wf-browser 2>/dev/null)" != "$lock" ]; then
+            npx --no-install playwright install --only-shell chromium
+            echo "$lock" > node_modules/.wf-browser
           fi
       # The Rust tests named, by `ci/fast_rust_tests.py`, with the cargo profile ci (Cargo.toml) and nextest's
       # profile ci (.config/nextest.toml): it finds in the sources the test program that holds each name, builds only

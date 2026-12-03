@@ -31,8 +31,10 @@ of each part.
 
    The tests are compiled and run on the owner's machine, in a checkout and a build it keeps for the work, begun as a
    copy of main's whole build and seen at one path in a box (`.github/work-build.sh`, decision
-   a-work-has-a-checkout-and-a-build-of-its-own). The script has tests of its own in
-   `crates/carry/tests/all/workflows.rs`, with those of the workflows. A fast run does only what the request needs
+   a-work-has-a-checkout-and-a-build-of-its-own). After a merge, main's build becomes the merged work's, which the
+   check before the merge built at the tree the merge landed, kept to what main's own job makes; where there is none,
+   main builds the merge again (decision after-a-merge-main-takes-the-build-its-check-made). The script has tests of
+   its own in `crates/carry/tests/all/workflows.rs`, with those of the workflows. A fast run does only what the request needs
    (`docs/fast-checks.md`): `ci/fast_rust_tests.py` builds only the test programs that hold the Rust tests named,
    `ci/fast_page_tests.py` loads only the files that hold the page tests named, and `ci/fast_lint.py` checks only
    what differs from a commit of main whose whole lint passed.

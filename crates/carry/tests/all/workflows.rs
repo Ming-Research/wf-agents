@@ -917,6 +917,56 @@ fn the_fast_workflow_selects_tests_by_their_names_as_they_are() {
     }
 }
 
+// `node_modules` says by two marks what was installed in it, each with the lock it was installed for: `.wf-lock` the
+// packages, written by every workflow that runs `npm ci`, and `.wf-browser` the browser of the page's tests, which
+// main's build and the fast workflow's tests install where its mark is not their lock. A directory main takes from a
+// work's full check holds the packages without the browser, as that check installs the browser elsewhere; were one mark
+// both, main would take the packages' for the browser's and no job would install the browser. So each mark is written
+// only right after what it marks, and the browser's install is guarded by its own mark. The full workflow has no
+// browser's mark.
+#[test]
+fn the_packages_and_the_browser_are_each_marked_only_where_they_are_installed() {
+    let mut browsers = 0;
+    for file in ["ci.yml", "fast.yml", "work-builds.yml"] {
+        for (at, script) in scripts(&workflow(file)) {
+            let lines: Vec<&str> = script.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+            for (n, line) in lines.iter().enumerate() {
+                let before = |k: usize| n.checked_sub(k).map(|i| lines[i]).unwrap_or("");
+                if line.ends_with("> node_modules/.wf-lock") {
+                    assert_eq!(before(1), "npm ci", "{file}:{at}: the packages' mark without npm ci");
+                }
+                if line.contains(".wf-browser") {
+                    assert_ne!(
+                        file, "ci.yml",
+                        "{file}:{at}: the full check reads or writes the browser's mark"
+                    );
+                }
+                // The full check's page tests install the browser in a checkout of the runner's, which has no mark.
+                if line.contains("playwright install") && file != "ci.yml" {
+                    browsers += 1;
+                    let guard = "if [ \"$(cat node_modules/.wf-browser 2>/dev/null)\" != \"$lock\" ]; then";
+                    assert_eq!(before(1), guard, "{file}:{at}: the browser has another guard");
+                    let after = lines.get(n + 1).copied().unwrap_or("");
+                    assert_eq!(
+                        after, "echo \"$lock\" > node_modules/.wf-browser",
+                        "{file}:{at}: the browser is installed without its mark"
+                    );
+                }
+                if line.ends_with("> node_modules/.wf-browser") {
+                    assert!(
+                        before(1).contains("playwright install"),
+                        "{file}:{at}: the browser's mark without its install"
+                    );
+                }
+            }
+        }
+    }
+    assert_eq!(
+        browsers, 2,
+        "main's build and the fast workflow's tests each install the browser once"
+    );
+}
+
 /// The one script of a workflow that holds `marker`.
 fn script_of(file: &str, marker: &str) -> String {
     let mut found: Vec<String> = (scripts(&workflow(file)).into_iter())
@@ -2502,12 +2552,25 @@ mod work_build {
 
         /// A commit of the repository that writes these files.
         fn commit(&self, files: &[(&str, &str)]) -> String {
+            self.commit_saying(files, "A change")
+        }
+
+        /// A commit of the repository that writes these files, with this message.
+        fn commit_saying(&self, files: &[(&str, &str)], message: &str) -> String {
             for (file, text) in files {
                 write(self.repository().join(file), text).unwrap();
             }
             self.git(&self.repository(), &["add", "."]);
-            self.git(&self.repository(), &["commit", "-q", "-m", "A change"]);
+            self.git(&self.repository(), &["commit", "-q", "-m", message]);
             self.git(&self.repository(), &["rev-parse", "HEAD"])
+        }
+
+        /// Writes a file of a directory, with its directories, at a time.
+        fn put(&self, dir: &Path, file: &str, text: &str, at: SystemTime) {
+            create_dir_all(dir.join(file).parent().unwrap()).unwrap();
+            write(dir.join(file), text).unwrap();
+            let written = File::options().write(true).open(dir.join(file)).unwrap();
+            written.set_modified(at).unwrap();
         }
 
         /// The script with these arguments, in a job.
@@ -2872,6 +2935,227 @@ cd "$dir" && exec "$@"
         let later = machine.commit(&[("work", "more of the work's")]);
         let said = take(&later);
         assert!(marked() && !said.contains("made again"), "main has not moved: {said}");
+    }
+
+    /// A repository whose main is at a first commit, `source` one, which main's directory for the tests is at, holding
+    /// a build of main's (`MAINS`, as the files a copy links and one it copies, long ago); and work 205's directory for
+    /// the tests, at the work's commit on a branch of its own, `source` two, holding a build of the work's own (`the
+    /// work's` in a record of cargo's, a profile's). Returns the work's commit. Every directory is given back.
+    fn main_and_a_checked_work(machine: &Machine) -> String {
+        let first = machine.commit(&[("source", "one")]);
+        machine.run("main", &["take", "main", "test", &first]);
+        let main = machine.builds().join("main/test");
+        for file in MAINS {
+            machine.put(&main, file, "main's", SystemTime::now() - Duration::from_secs(1000));
+        }
+        machine.run("main", &["release", "test"]);
+        machine.git(&machine.repository(), &["checkout", "-q", "-b", "work"]);
+        let checked = machine.commit(&[("source", "two")]);
+        machine.git(&machine.repository(), &["checkout", "-q", "-"]);
+        machine.run("check", &["take", "205", "test", &checked]);
+        let work = machine.taken("check");
+        machine.put(&work, WORKS, "the work's", SystemTime::now());
+        machine.run("check", &["release", "test"]);
+        checked
+    }
+
+    /// Files of main's build: one a copy links, a library; the page's packages and npm's `.bin`, linked too; and a
+    /// record of cargo's, which a copy copies.
+    const MAINS: [&str; 4] = [
+        "target/ci/deps/libdependency-1.rlib",
+        "client/node_modules/package/index.js",
+        "client/node_modules/.bin/tool",
+        "target/ci/.fingerprint/dependency-1/invoked.timestamp",
+    ];
+
+    /// A record of cargo's in the work's build, which main's lacks.
+    const WORKS: &str = "target/ci/.fingerprint/all-2/invoked.timestamp";
+
+    // After a merge, main's directory becomes the merged work's, which its check built at the tree the merge landed:
+    // the two are exchanged, and main's old directory stands where the work's stood, until the work's directories are
+    // removed as merged. Nothing is written: each file of both keeps its inode, its content and its time, so the files
+    // that other works' directories link are as they were. What main's job does not make is removed from it and said,
+    // so that a new work, copied from it, does not take it: what tests keep in `target/tmp`, nextest's records, those
+    // of the fast checks, and Vitest's cache in `node_modules`, which a work's tool would write into where main's copy
+    // links it. A run that finds main at the tree already, as the daily one and a run sent again, says so and takes
+    // nothing, and still removes what main's job does not make, as a job stopped after the exchange leaves it; an empty
+    // directory, as cargo makes `target/tmp` in every build, is left.
+    #[test]
+    fn a_merged_works_directory_becomes_mains_without_a_file_written() {
+        let machine = Machine::new();
+        let checked = main_and_a_checked_work(&machine);
+        let (main, work) = (machine.builds().join("main/test"), machine.builds().join("205/test"));
+        // What the work's tests and requests kept, each in the directory to be removed.
+        let kept = [
+            ("target/tmp", "real-repository-1/repository"),
+            ("target/nextest", "ci/junit.xml"),
+            ("target/fast-lint", "clippy/all.json"),
+            ("target/fast-rust-tests", "cargo"),
+            ("client/node_modules/.vite", "vitest/results.json"),
+        ];
+        for (dir, file) in kept {
+            machine.put(&work, &format!("{dir}/{file}"), "the work's", SystemTime::now());
+        }
+        let seen = |dir: &Path, file: &str| {
+            let meta = dir.join(file).metadata().unwrap_or_else(|e| panic!("{file}: {e}"));
+            (meta.ino(), meta.modified().unwrap(), read(&dir.join(file)))
+        };
+        let mains: Vec<_> = MAINS.iter().map(|f| seen(&main, f)).collect();
+        let works = seen(&work, WORKS);
+        let merge = machine.commit_saying(&[("source", "two")], "Do a thing\n\nItem: 10\nWork: W205");
+        let said = machine.run("main", &["take", "main", "test", &merge]);
+        let tree = machine.git(&machine.repository(), &["rev-parse", &format!("{checked}^{{tree}}")]);
+        assert!(
+            said.contains(&format!("Took W205's directory, which its check built at {tree}")),
+            "{said}"
+        );
+        assert_eq!(machine.taken("main"), main);
+        assert_eq!(read(&main.join(".git/HEAD")).trim(), merge);
+        assert_eq!(seen(&main, WORKS), works, "the work's build was written");
+        for (dir, _) in kept {
+            assert!(!main.join(dir).exists(), "main keeps {dir}");
+            assert!(said.contains(dir), "{dir} is not said removed: {said}");
+        }
+        assert!(
+            said.contains("Removed from main's directory what main's job does not make: "),
+            "{said}"
+        );
+        for (file, before) in MAINS.iter().zip(&mains) {
+            assert_eq!(&seen(&work, file), before, "main's old {file} was written");
+        }
+        assert_eq!(
+            read(&work.join("source")),
+            "one",
+            "main's old checkout is not where the work's was"
+        );
+        for file in &MAINS[1..3] {
+            assert_eq!(seen(&main, file).0, seen(&work, file).0, "{file} is not linked");
+        }
+        machine.run("main", &["release", "test"]);
+
+        // A new work starts from it, the work's build and the packages, without what was removed, and passes the check
+        // of main's files written into after a Vitest of its own writes its cache.
+        let said = machine.run("new", &["take", "206", "test", &merge]);
+        assert!(said.contains("Made from"), "{said}");
+        let new = machine.taken("new");
+        assert_eq!(read(&new.join(WORKS)), "the work's");
+        assert_eq!(seen(&new, MAINS[1]).0, seen(&main, MAINS[1]).0, "not linked");
+        for (dir, _) in kept {
+            assert!(!new.join(dir).exists(), "the new work has {dir}");
+        }
+        let (vite, results) = kept[4];
+        machine.put(&new, &format!("{vite}/{results}"), "the new work's", SystemTime::now());
+        machine.run("new", &["release", "test"]);
+
+        // Main at the tree already; what a job stopped after the exchange left, from before main's build ended.
+        let long_ago = SystemTime::now() - Duration::from_secs(1000);
+        machine.put(&main, "target/stray/left", "", long_ago);
+        machine.put(&main, "client/node_modules/.cache/left", "", long_ago);
+        create_dir_all(main.join("target/tmp")).unwrap();
+        let said = machine.run("main", &["take", "main", "test", &merge]);
+        assert!(
+            said.contains(&format!("Main's directory is at {tree} already")),
+            "{said}"
+        );
+        assert!(!said.contains("Took W") && !said.contains("Builds again"), "{said}");
+        assert!(
+            !main.join("target/stray").exists() && !main.join("client/node_modules/.cache").exists(),
+            "{said}"
+        );
+        assert!(
+            main.join("target/tmp").is_dir() && !said.contains("target/tmp"),
+            "{said}"
+        );
+        assert_eq!(read(&main.join(WORKS)), "the work's");
+        machine.run("main", &["release", "test"]);
+
+        // Main's old directory goes with the merged work's.
+        let said = machine.run("upkeep", &["clean"]);
+        assert!(!machine.builds().join("205").exists(), "{said}");
+        assert!(machine.builds().join("206/test").is_dir() && main.is_dir(), "{said}");
+    }
+
+    // Main builds again, in its own directory, where no work's is to be taken, each time saying why: the merge names no
+    // work, as a push made outside the engine; the work's directory is not there, as one removed or a work that changed
+    // only the design tree; it is at another tree than the merge, as one that took a later commit; a job holds it; or
+    // the machine refuses the exchange, which is warned of. The work's directory is left as it was.
+    #[test]
+    fn main_builds_again_where_no_merged_works_directory_can_be_taken_and_says_why() {
+        let machine = Machine::new();
+        main_and_a_checked_work(&machine);
+        let main = machine.builds().join("main/test");
+        let work = machine.builds().join("205/test");
+        // Main's at a commit of `source` with a message, which says why it builds again, `{merge}` standing for the
+        // commit.
+        let builds_again = |source: &str, message: &str, why: &str| {
+            let merge = machine.commit_saying(&[("source", source)], message);
+            let said = machine.run("main", &["take", "main", "test", &merge]);
+            let why = why.replace("{merge}", &merge);
+            assert!(said.contains(&why) && !said.contains("Took W"), "not {why:?}: {said}");
+            assert_eq!(read(&main.join(".git/HEAD")).trim(), merge);
+            assert!(!main.join(WORKS).exists(), "main took the work's build: {said}");
+            assert_eq!(read(&work.join(WORKS)), "the work's");
+            machine.run("main", &["release", "test"]);
+        };
+        let none = "A change";
+        let w205 = "Do a thing\n\nItem: 10\nWork: W205";
+        let w207 = "Do a thing\n\nWork: W207";
+        // The work's tree, but no work named.
+        builds_again("two", none, "Builds again: {merge} names no work");
+        builds_again("three", w207, "Builds again: W207's directory is not there");
+        builds_again("four", w205, "Builds again: W205's directory is at another tree");
+        let checked = machine.git(&machine.repository(), &["rev-parse", "work"]);
+        machine.run("holder", &["take", "205", "test", &checked]);
+        builds_again("two", w205, "Builds again: a job holds W205's directory");
+        machine.run("holder", &["release", "test"]);
+        // Away from the work's tree, so that the next is not at it already.
+        builds_again("five", none, "Builds again: {merge} names no work");
+        let python = machine.dir.path().join("bin/python3");
+        write(&python, "#!/bin/bash\necho 'Invalid argument' >&2\nexit 1\n").unwrap();
+        std::fs::set_permissions(&python, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let refused = format!(
+            "::warning::Builds again: the exchange of {} and {} failed: Invalid argument",
+            main.display(),
+            work.display()
+        );
+        builds_again("two", w205, &refused);
+    }
+
+    // Reference: the script's header and `lock_of`: the jobs of the two roles, `test` and `lint`, go on at once, each in a
+    // directory with a lock of its own. So after a merge main's lint directory becomes the work's lint directory, not the
+    // work's tests' one, even while a job holds the work's tests' directory; that job stops only main's tests' directory
+    // from taking it. Clippy builds in cargo's profile `debug`, which holds `.fingerprint` like every profile, so main
+    // keeps it.
+    #[test]
+    fn each_role_of_main_takes_the_merged_works_directory_of_its_own_role() {
+        let machine = Machine::new();
+        let first = machine.commit(&[("source", "one")]);
+        machine.git(&machine.repository(), &["checkout", "-q", "-b", "work"]);
+        let checked = machine.commit(&[("source", "two")]);
+        machine.git(&machine.repository(), &["checkout", "-q", "-"]);
+        let mark = "target/debug/.fingerprint/all-2/invoked.timestamp";
+        for role in ["test", "lint"] {
+            machine.run("main", &["take", "main", role, &first]);
+            machine.run("main", &["release", role]);
+            machine.run("check", &["take", "205", role, &checked]);
+            let work = machine.builds().join("205").join(role);
+            machine.put(&work, mark, &format!("the work's {role}"), SystemTime::now());
+            machine.run("check", &["release", role]);
+        }
+        machine.run("holder", &["take", "205", "test", &checked]);
+        let merge = machine.commit_saying(&[("source", "two")], "Do a thing\n\nItem: 10\nWork: W205");
+        let main = machine.builds().join("main");
+
+        let said = machine.run("main", &["take", "main", "lint", &merge]);
+        assert!(said.contains("Took W205's directory"), "{said}");
+        assert_eq!(read(&main.join("lint").join(mark)), "the work's lint", "{said}");
+        machine.run("main", &["release", "lint"]);
+
+        let said = machine.run("main", &["take", "main", "test", &merge]);
+        assert!(said.contains("Builds again: a job holds W205's directory"), "{said}");
+        assert!(!main.join("test").join(mark).exists(), "{said}");
+        machine.run("main", &["release", "test"]);
+        machine.run("holder", &["release", "test"]);
     }
 
     // Each step of a job runs in the box where the directory taken stands at one path, $HOME/work-builds/box, the same
