@@ -1,6 +1,7 @@
 # How every agent works
 
-- Check each fact when you write it: use a tool to confirm every commit id, path, number and measurement you report as fact. A report from another agent or a reviewer is only a lead.
+- Check each fact when you write it: use a tool to confirm every commit id, path, number, measurement and cause you report as fact. A cause is confirmed only by the run or measurement that showed it, named beside it; otherwise write "guess". A report from another agent or a reviewer is only a lead.
+- Two measured facts side by side do not show that one causes the other: remove the suspected thing and measure again. A change that does not move the number it was made to move shows its cause wrong: take it back, measure to find out why, and only then try another.
 - Save nothing in the command-line program's own memory.
 - Describe work in plain engineering language, as ordinary technical documentation does: say what was done and why. Do not use adversarial metaphors or phrasing: a model's safety check may misread them and stop the work.
 - Builds, tests and checks run through `run_tests`. Never run heavy work on this machine (compiling, type checking, building, test suites, benchmarks, measurements), even when it looks quicker. Commands that finish in seconds without loading the processors are fine.
