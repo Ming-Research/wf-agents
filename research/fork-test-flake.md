@@ -1,7 +1,7 @@
 # The fork test's occasional failure: the stand-in script's numbers were not exclusive
 
 The test `real::program::a_lines_next_round_its_fork_and_its_ping_go_on_in_the_session_the_program_named` failed about
-once in 150 to 350 runs, always at the check that the fork's message ends with the fork's question: the start it found
+once in 150 to 300 runs (the owner's figures: 1 in 300 and 2 in 340), always at the check that the fork's message ends with the fork's question: the start it found
 held the review round's message. Measured on 2026-12-02 in the project's CI (the fast workflow, a work's own checkout),
 on main at the commit before work W638.
 
@@ -12,7 +12,8 @@ Does the engine give the review's words to the fork, or does the test read the w
 ## What decided it
 
 The test body was run 400 to 500 times in a row in one test, with the script of the stand-in agent writing a trace.
-Three runs of 500 rounds, in parallel: two failed, at round 7 and 5 to 100; one passed. Each failure printed the same:
+Three runs of 500 rounds, in parallel: two failed, after 5 and 31 seconds of a round of about 0.2 seconds; one passed
+in 89 seconds. Each failure printed the same:
 
 - start 3 had the arguments of the fork (`--fork`, `--resume stand-in-1`) and the standard input of the review round;
 - the trace held two lines `claim 3`, from two processes (the fork's, with 87 arguments, and the review's, with 51),
@@ -32,7 +33,7 @@ A small test of the primitives, four shells claiming one name at once, 300 times
 | hard link `ln` | 0 |
 | `mv -n` | 0 |
 
-Another run of four shells, taking numbers by the script's own loop, gave all four the number 1 in the first round.
+A run of four shells taking numbers by the script's own loop gave all four the number 1 in its first round.
 
 ## Not tried
 
