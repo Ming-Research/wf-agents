@@ -189,6 +189,7 @@ dependencies = [
  "engine",
  "flow",
  "program",
+ "rustix",
  "serde",
  "serde_json",
  "service",
