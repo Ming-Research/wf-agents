@@ -5,7 +5,8 @@ use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::PathBuf;
 
 use crate::engine::{
-    Engine, Place, SCRIPT, home_waits, is_time, plain, plain_line, run, run_on, run_plain_on, trial, unstamped,
+    Engine, Place, SCRIPT, home_waits, is_time, launches, plain, plain_line, run, run_on, run_plain_on, trial,
+    unstamped,
 };
 
 #[test]
@@ -284,6 +285,8 @@ fn a_second_engine_on_a_data_directory_one_drives_does_not_start() {
             home_waits(2)
         )
     );
+    // The refused start kept no launch of its own, and the first launch has not ended.
+    assert_eq!(launches(&place.data()), [(1, None, None)]);
 }
 
 #[test]
