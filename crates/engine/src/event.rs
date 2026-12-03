@@ -78,8 +78,8 @@ pub enum Event {
     /// The work's item was cancelled, for this reason where whoever cancelled it gave one.
     Cancelled { why: Option<String> },
     /// The work's item was ended as merged by this pull request, outside the engine, for this reason where whoever
-    /// ended it gave one. A work that is stopped already, cancelled or ended, takes no such end
-    /// ([`Refused::AlreadyStopped`]).
+    /// ended it gave one. A work that is stopped already, cancelled or ended, takes no such end, nor one whose merge
+    /// round is under way or whose merge landed ([`Refused::AlreadyStopped`]).
     MergedOutside { pull: u64, why: Option<String> },
     /// The work's item, which was cancelled, was reopened, for this reason: the work no longer ends there, and is
     /// paused by the owner, as a work added is, until it is let on.
@@ -168,6 +168,10 @@ pub enum Event {
         spent: Spent,
         failed: Option<String>,
     },
+    /// A fork of the session the round of this number of the run ran in began, being the fork of this number of that
+    /// round, before its program was started: kept with the work, so that what the fork takes is recorded once it ends,
+    /// or, where the engine ended first, as the next one starts ([`work::unended_forks`]).
+    ForkBegan { run: RunId, round: usize, n: usize },
     /// A fork of the session the round of this number of the run ran in, asked a question, ended, having taken this,
     /// whether it answered or not. It is taken of a work that has ended too, and in whatever place the run's round is.
     Forked { run: RunId, round: usize, spent: Spent },
@@ -177,6 +181,18 @@ pub enum Event {
     /// The engine merged the work's branch, landing `commit` on main, where the commit the check judged, `checked`, has
     /// the same tree: kept with the work, once for each merge.
     Merged { checked: String, commit: String },
+    /// The engine is about to send a merge request for the work's pull request of this number, asking to merge the
+    /// commit `checked`, which the check judged: kept with the work before the request is sent, and once for each
+    /// request.
+    MergeSent { pull: u64, checked: String },
+    /// The engine learned for certain whether a merge request it sent for this pull request landed: the latest that has
+    /// no answer kept, and that asked to merge `checked` where that is named. Kept with the work as that request's
+    /// answer; said where there is no such request, it is kept for none.
+    MergeSettled {
+        pull: u64,
+        checked: Option<String>,
+        landed: bool,
+    },
     /// The host of the work's repository read a run of the project's CI, which a call of `run_tests` or a round of the
     /// check asked for, and says how long its tests and jobs took, or that it gives no time: kept with the work where
     /// the same run is not kept already.
@@ -226,6 +242,13 @@ pub struct Came {
     /// ends the cell's work reading it with what that round commits. The carrier reads none of the branch for a round
     /// while a cell that may change the work waits for the results of calls.
     pub read: Vec<Handed>,
+    /// What the carrier saw the work's branch hold new as the round ended, of the same blocks as `read`, but did not
+    /// read, because another cell that may change the work waits for the results of calls and what the branch holds is
+    /// that cell's to hand in: the round dealt with what an act of the engine's after its cell wrote, which reads these
+    /// blocks. None of it is written; it says only that the act runs again once the waiting cell's run hands the branch
+    /// in, which the commit seen may be the waiting cell's own does not change. It is kept with the round, in the shape
+    /// of `read`, so that what let the return pass is known without looking at the branch.
+    pub seen: Vec<Handed>,
     /// Why the return says the work changes each file the project protects, by the file's path, as the agent wrote it:
     /// kept with the return, so that a return after it that is sent back for something else need not say it again.
     pub protected: BTreeMap<String, String>,

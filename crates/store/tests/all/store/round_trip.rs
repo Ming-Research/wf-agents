@@ -350,6 +350,7 @@ fn a_question_kept_with_its_tree_mark_loads_back_without_it_and_its_row_stays_as
             engine: vec![],
             waits_for: None,
             read: vec![],
+            seen: vec![],
             protected: BTreeMap::new(),
         },
     );
@@ -531,6 +532,58 @@ fn a_reason_kept_before_it_named_its_blocks_reads_back_naming_none_and_one_kept_
     };
     let kept = serde_json::to_string(&named).expect("it is JSON");
     assert_eq!(serde_json::from_str::<Unmet>(&kept).expect("it reads"), named);
+}
+
+// A reason of `unanswered` kept before it named the blocks the act reads reads back naming none; a return kept before the
+// carrier saw what a held branch holds reads back having seen nothing, and one kept with it, in the shape of what it
+// read, reads back as written (records are only added to, so those of before are read all the same).
+#[test]
+fn a_return_and_its_reason_kept_before_a_held_branch_was_looked_at_read_back_with_none() {
+    use decide::run::Unmet;
+    let before: Unmet = serde_json::from_str(r#"{"Unanswered":{"block":"check"}}"#).expect("a reason kept before");
+    assert_eq!(
+        before,
+        Unmet::Unanswered {
+            block: "check".into(),
+            runs: Vec::new(),
+        }
+    );
+    let named = Unmet::Unanswered {
+        block: "check".into(),
+        runs: vec!["head".into(), "main".into()],
+    };
+    let kept = serde_json::to_string(&named).expect("it is JSON");
+    assert_eq!(serde_json::from_str::<Unmet>(&kept).expect("it reads"), named);
+
+    let old: Back =
+        serde_json::from_str(r#"{"Returned":{"dealt_with":[],"handed":[],"asks":[]}}"#).expect("a return kept before");
+    assert!(matches!(&old, Back::Returned { seen, read, .. } if seen.is_empty() && read.is_empty()));
+    let seen = engine::Handed {
+        block: "head".into(),
+        content: "c2".to_string(),
+        matters: true,
+        value: None,
+    };
+    let returned = |seen: Vec<engine::Handed>| Back::Returned {
+        dealt_with: Vec::new(),
+        handed: Vec::new(),
+        asks: Vec::new(),
+        found: Vec::new(),
+        said: Default::default(),
+        engine: Vec::new(),
+        waits_for: None,
+        read: Vec::new(),
+        seen,
+        protected: BTreeMap::new(),
+    };
+    let saw = returned(vec![seen]);
+    let kept = serde_json::to_string(&saw).expect("it is JSON");
+    assert_eq!(serde_json::from_str::<Back>(&kept).expect("it reads"), saw);
+    let kept = serde_json::to_string(&returned(Vec::new())).expect("it is JSON");
+    assert!(
+        !kept.contains("seen"),
+        "a return that saw nothing keeps no field of it: {kept}"
+    );
 }
 
 // A failed round that the host only kept from running for now is kept with what kept it and when it may be asked again,
@@ -833,6 +886,25 @@ fn a_jobs_conclusion_a_test_with_no_time_and_a_merge_load_back_as_they_were() {
     };
     d.on(merged());
     d.on(merged());
+    // A merge request sent and its answer, and a second request with none, load back as they were.
+    let sent = || Event::MergeSent {
+        pull: 7,
+        checked: "0123abc".to_string(),
+    };
+    d.on(sent());
+    d.on(Event::MergeSettled {
+        pull: 7,
+        checked: Some("0123abc".to_string()),
+        landed: false,
+    });
+    d.on(sent());
+    let requests: Vec<(u64, &str)> = (d.work.merge_sent.iter())
+        .map(|m| (m.pull, m.checked.as_str()))
+        .collect();
+    assert_eq!(requests, [(7, "0123abc"), (7, "0123abc")]);
+    let answers: Vec<(decide::Seq, bool)> = (d.work.merge_settled.iter()).map(|s| (s.sent, s.landed)).collect();
+    assert_eq!(answers, [(d.work.merge_sent[0].at, false)]);
+    assert!(d.work.merge_may_have_landed(), "the second request has no answer");
     let kept = &d.work.timed[0].reading;
     let jobs: Vec<(&str, Option<u64>, Option<bool>, bool)> = (kept.jobs.iter())
         .map(|j| (j.name.as_str(), j.millis, j.passed, j.named_check))

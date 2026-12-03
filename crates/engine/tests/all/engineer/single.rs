@@ -152,6 +152,39 @@ impl W {
         }
     }
 
+    /// The round under way, of this agent cell, hands in these blocks, naming these as dealt with, its carrier having
+    /// read none of the branch as another cell waits for results, and seen these versions of it new, each a block and
+    /// what it says: what the branch holds that the act after the cell reads. Gives what the engine gave to be done of
+    /// it.
+    pub(super) fn sees(
+        &mut self,
+        cell: &str,
+        dealt_with: &[&str],
+        blocks: &[(&str, Option<&str>)],
+        seen: &[(&str, &str)],
+    ) -> Vec<Effect> {
+        let (run, under_way) = self.round();
+        assert_eq!(under_way, cell, "the round under way is another cell's");
+        let mut came = self.read(cell, dealt_with, blocks);
+        came.seen = (seen.iter())
+            .map(|(block, content)| Handed {
+                block: (*block).into(),
+                content: content.to_string(),
+                matters: true,
+                value: None,
+            })
+            .collect();
+        let effects = self.on(Event::Returned {
+            run,
+            came,
+            spent: Spent::NOTHING,
+        });
+        if cell == "I1" {
+            self.looks();
+        }
+        effects
+    }
+
     /// The round under way, of this agent cell, hands in these blocks, naming these as dealt with, as its agent writes
     /// them; gives what the engine gave to be done of it.
     pub(super) fn returns(&mut self, cell: &str, dealt_with: &[&str], blocks: &[(&str, Option<&str>)]) -> Vec<Effect> {

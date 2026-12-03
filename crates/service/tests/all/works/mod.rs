@@ -210,11 +210,48 @@ pub struct Trial {
 /// The keep-warm pings handed out and not yet answered, each with its reply.
 type Pings = Arc<Mutex<Vec<(Ping, PingReply)>>>;
 
-/// The forks the agents' carrier is asked, as it was given them, and the answers it gives, in order.
+/// The forks the agents' carrier is asked, as it was given them, the answers it gives, in order, and what else it does
+/// with them and with those the engine ended on.
 #[derive(Clone, Default)]
 struct Forks {
     answers: Arc<Mutex<std::collections::VecDeque<Result<service::Forked, service::ForkFailed>>>>,
     asked: Arc<Mutex<Vec<service::Fork>>>,
+    script: Arc<Mutex<ForkScript>>,
+}
+
+/// What the agents' carrier does with the forks it is asked beside answering them, and with those the engine ended on.
+#[derive(Default)]
+struct ForkScript {
+    /// Whether the next fork it is asked waits until whoever asked it gives the request up, and then ends as one cut,
+    /// having taken what [`what_a_cut_fork_took`] says.
+    waits: bool,
+    /// Whether the next fork it is asked says it begins and then breaks, as a carrier with a fault does: its task ends
+    /// without saying what it took.
+    panics: bool,
+    /// The forks the engine was found to have ended on, as the loop asked it what they took.
+    lefts: Vec<service::ForkLeft>,
+}
+
+/// What a fork the engine ended on took, as the carrier says where the loop asks it.
+pub fn what_a_left_fork_took() -> Spent {
+    Spent {
+        usd_micros: 33_000,
+        uncached_tokens: 7,
+        cached_tokens: 1_000,
+        output_tokens: 9,
+        ..Spent::NOTHING
+    }
+}
+
+/// What a fork that waited and was cut took.
+pub fn what_a_cut_fork_took() -> Spent {
+    Spent {
+        usd_micros: 12_000,
+        uncached_tokens: 5,
+        cached_tokens: 500,
+        output_tokens: 4,
+        ..Spent::NOTHING
+    }
 }
 
 impl Trial {
@@ -773,9 +810,61 @@ impl Rounds for Warm {
         fork: service::Fork,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<service::Forked, service::ForkFailed>> + Send + '_>>
     {
-        self.forks.asked.lock().expect("the forks asked").push(fork);
-        let answer = self.forks.answers.lock().expect("the forks").pop_front();
-        Box::pin(async move { answer.expect("a fork is asked that the test gave no answer for") })
+        self.forks.asked.lock().expect("the forks asked").push(fork.clone());
+        let forks = self.forks.clone();
+        Box::pin(async move {
+            let (waits, panics) = {
+                let mut script = forks.script.lock().expect("the forks");
+                (std::mem::take(&mut script.waits), std::mem::take(&mut script.panics))
+            };
+            if panics {
+                fork.began
+                    .begins(fork.run, fork.round, 1)
+                    .await
+                    .map_err(service::ForkFailed::from)?;
+                panic!("the carrier of the fork broke");
+            }
+            if waits {
+                // The carrier says the fork begins, as it does before its program is started, and its program runs until
+                // whoever asked has given the request up.
+                fork.began
+                    .begins(fork.run, fork.round, 1)
+                    .await
+                    .map_err(service::ForkFailed::from)?;
+                let mut cut = fork.cut.clone();
+                cut.wait_for(|cut| *cut)
+                    .await
+                    .expect("the way to cut it is not dropped");
+                return Err(service::ForkFailed {
+                    why: "The fork's program was stopped before it ended.".to_string(),
+                    spent: Some(what_a_cut_fork_took()),
+                    left: 0,
+                });
+            }
+            let answer = forks.answers.lock().expect("the forks").pop_front();
+            let answer = answer.expect("a fork is asked that the test gave no answer for");
+            // A fork refused before its program ran begins nothing; one that ran says it begins, which the loop refuses
+            // once it is to stop.
+            let ran = match &answer {
+                Ok(_) => true,
+                Err(failed) => failed.spent.is_some(),
+            };
+            if ran {
+                fork.began
+                    .begins(fork.run, fork.round, 1)
+                    .await
+                    .map_err(service::ForkFailed::from)?;
+            }
+            answer
+        })
+    }
+
+    fn fork_left(
+        &self,
+        left: service::ForkLeft,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Spent> + Send + '_>> {
+        self.forks.script.lock().expect("the forks").lefts.push(left);
+        Box::pin(async { what_a_left_fork_took() })
     }
 }
 

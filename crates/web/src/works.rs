@@ -5260,6 +5260,7 @@ pub(crate) mod tests {
                 engine: Vec::new(),
                 waits_for: None,
                 read: Vec::new(),
+                seen: Vec::new(),
                 protected: BTreeMap::new(),
             },
         );
@@ -6572,9 +6573,12 @@ pub(crate) mod tests {
                 vec![("line", "an entry")],
             ),
             (
-                UnmetOf::Unanswered { block: block("plan") },
+                UnmetOf::Unanswered {
+                    block: block("plan"),
+                    runs: vec![block("head"), block("main")],
+                },
                 "unanswered",
-                vec![("block", "plan")],
+                vec![("block", "plan"), ("runs", "head"), ("runs", "main")],
             ),
             (
                 UnmetOf::WouldStall {
