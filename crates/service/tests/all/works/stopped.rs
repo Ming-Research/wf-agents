@@ -14,7 +14,7 @@ use store::{
     AccountAct, AccountKind, Item, ItemChange, ItemNumber, Observations, Storage, Store, WorkHead, WorkNumber,
 };
 use tokio::sync::oneshot;
-use work::{Time, Work};
+use work::{Spent, Time, Work};
 
 use crate::works::{START, act_on, add_to, deliver_flow, new_item, trial_flow};
 
@@ -635,4 +635,68 @@ async fn an_account_the_store_could_not_record_stops_the_engine_and_is_not_liste
     assert!(service.take(message).is_err(), "the engine goes on");
     assert_eq!(answer.try_recv().expect("answered"), Err(stopped(false)));
     assert!(!service.driver().accounts().is_live("home"));
+}
+
+// A beginning of a fork that the store did not keep is answered as none, and is not among what the store did not keep
+// that is given again once the owner lets the work on: no fork began, and the one asked after it takes the same number.
+// Fails where it is given again, which keeps a beginning of a fork that never ran beside the next fork's own, so that
+// one of the two is left unended and its cost is recorded again as the engine starts.
+#[tokio::test(start_paused = true)]
+async fn a_beginning_the_store_did_not_keep_is_not_given_again_and_the_next_fork_at_its_number_is_alone() {
+    let (mut service, mut inbox, rigs, _dir) = rigged_with_inbox();
+    let (_, work) = add_to(&mut service, new_item("Greet the user", &[]));
+    assert!(act_on(&mut service, work, Act::Resume).0.is_ok());
+    // A round of the work that began, which a fork is asked of.
+    let run = loop {
+        if let Some(began) = service
+            .driver()
+            .work(work)
+            .expect("the work")
+            .work
+            .records
+            .rounds
+            .first()
+        {
+            break began.run;
+        }
+        let message = tokio::time::timeout(Duration::from_secs(3600), inbox.recv())
+            .await
+            .expect("something comes")
+            .expect("the loop's channel stays open");
+        service.take(message).expect("the loop takes it");
+    };
+    let begins = |service: &mut Service, n: usize| {
+        let (reply, mut answer) = oneshot::channel();
+        let message = Message::ForkBegins {
+            work,
+            run,
+            round: 1,
+            n,
+            reply,
+        };
+        service.take(message).expect("the loop takes it");
+        answer.try_recv().expect("the loop answers at once")
+    };
+    let kept_begun = |service: &Service| service.driver().work(work).expect("the work").work.fork_began.len();
+    rigs.diverge.store(true, Ordering::SeqCst);
+    assert!(begins(&mut service, 1).is_err(), "the store did not keep it");
+    assert_eq!(kept_begun(&service), 0);
+    assert_eq!(pause_of(&service, work).map(|(by, _)| by), Some(decide::Pauser::Engine));
+    // Let on, what the store did not keep is given again: this is not.
+    let (answer, taken) = act_on(&mut service, work, Act::Resume);
+    assert!(answer.is_ok() && taken.is_ok());
+    assert_eq!(kept_begun(&service), 0, "no fork began, and none is kept as begun");
+    // The fork asked next, at the same number, begins and is ended by its own entry, and none is left unended.
+    assert_eq!(begins(&mut service, 1), Ok(()));
+    let ends = Event::Forked {
+        run,
+        round: 1,
+        spent: Spent::NOTHING,
+    };
+    service
+        .take(Message::Happened { work, event: ends })
+        .expect("the loop takes it");
+    let kept = service.driver().work(work).expect("the work");
+    assert_eq!((kept.work.fork_began.len(), kept.work.forked.len()), (1, 1));
+    assert!(work::unended_forks(kept.work).is_empty());
 }

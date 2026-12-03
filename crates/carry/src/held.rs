@@ -95,6 +95,11 @@ impl Stop {
         Stop::new(watch::channel(false).1)
     }
 
+    /// A stop that is told when this is set: of what runs until whoever asked it has given it up, as a fork does.
+    pub(crate) fn told_by(told: watch::Receiver<bool>) -> Stop {
+        Stop::new(told)
+    }
+
     fn new(told: watch::Receiver<bool>) -> Stop {
         Stop {
             told,

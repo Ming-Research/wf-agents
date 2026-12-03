@@ -68,14 +68,14 @@ use driver::{Asked, Driver, Failed, Found, Lacks, NewItem, Source, Todo, Wake};
 use engine::{Effect, Event};
 use flow::{CellSpec, Compiled, Kind};
 use store::{AccountAct, AccountKind, ItemNumber, Storage, WorkNumber};
-use tokio::sync::{broadcast, mpsc, oneshot};
+use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use work::{Ask, Call, RanOn, Time};
 
 pub use carriers::{
-    Account, Back, CallReply, Carriers, Changes, Diff, Diffstat, Doing, Doings, FileChanged, Fork, ForkFailed, Forked,
-    Heard, Hosting, KeptTokens, Login, Mark, Network, OfWork, OpenPull, Outside, Ping, PingReply, Pull, PullsSaid,
-    Release, ReleaseReply, Returned, Round, RoundReply, Rounds, Saying, Seen, Teller, Telling, Token, Tokens, Told,
-    ToolCall, Tools, Try, YEAR_MS,
+    Account, Back, CallReply, Carriers, Changes, Diff, Diffstat, Doing, Doings, FileChanged, Fork, ForkBegins,
+    ForkFailed, ForkLeft, Forked, Heard, Hosting, KeptTokens, Login, Mark, Network, OfWork, OpenPull, Outside, Ping,
+    PingReply, Pull, PullsSaid, Release, ReleaseReply, Returned, Round, RoundReply, Rounds, Saying, Seen, Teller,
+    Telling, Token, Tokens, Told, ToolCall, Tools, Try, YEAR_MS,
 };
 pub use clock::{Clock, SystemClock, TokioClock};
 pub use driver::{Along, Children, Crowded, Going, Instead, Said, Under, Window};
@@ -143,6 +143,16 @@ pub enum Message {
         work: WorkNumber,
         event: Event,
         kept: oneshot::Sender<bool>,
+    },
+    /// A fork of the round of this number of the run, the fork of this number of that round, begins: the loop records
+    /// it before the fork's program is started and says so in the reply, or refuses it, saying why, while the engine is
+    /// to stop and where the work does not take it or the store does not keep it.
+    ForkBegins {
+        work: WorkNumber,
+        run: RunId,
+        round: usize,
+        n: usize,
+        reply: oneshot::Sender<Result<(), String>>,
     },
     /// The owner acts on a work.
     Act {
@@ -517,6 +527,7 @@ impl Service {
     /// at once where it was asked to stop at once, else once nothing is under way and the end of what was is kept
     /// ([`Driver::may_end`]).
     pub async fn run(mut self, mut inbox: Inbox) -> Result<(), Fault> {
+        self.recover_forks().await?;
         while let Some(message) = inbox.recv().await {
             self.take(message)?;
             if self.driver.may_end() {
@@ -524,6 +535,46 @@ impl Service {
             }
         }
         unreachable!("the loop holds a way into its own channel, which therefore never closes")
+    }
+
+    /// Records what each fork took that began and was not recorded as ended ([`work::unended_forks`]): the process of
+    /// the engine that began it ended first, and nothing of this process has begun one yet, so every such fork is one
+    /// of an earlier process. What it took is what the carrier says its kept stream does; not known where that cannot
+    /// be read.
+    pub async fn recover_forks(&mut self) -> Result<(), Fault> {
+        let mut lefts = Vec::new();
+        for kept in self.driver.works() {
+            let open = work::unended_forks(kept.work);
+            if open.is_empty() {
+                continue;
+            }
+            let outline = fork_outline(&kept);
+            let held = Arc::new(kept.work.clone());
+            for began in open {
+                let left = outline.clone().map(|outline| ForkLeft {
+                    work: kept.head.number,
+                    outline,
+                    kept: held.clone(),
+                    run: began.run,
+                    round: began.round,
+                    n: began.n,
+                });
+                lefts.push((kept.head.number, began.run, began.round, left));
+            }
+        }
+        for (number, run, round, left) in lefts {
+            let spent = match left {
+                Ok(left) => self.carriers.agents.fork_left(left).await,
+                Err(why) => {
+                    eprintln!("{number}: what a fork the engine ended on took is not known: {why}");
+                    work::Spent::not_known()
+                }
+            };
+            let now = self.now()?;
+            let todos = self.give_event(now, number, Event::Forked { run, round, spent })?;
+            self.hand(now, todos)?;
+        }
+        Ok(())
     }
 
     /// Takes one thing: gives it to the driver, hands out what is to be done, and tells whoever listens what changed.
@@ -561,30 +612,41 @@ impl Service {
             }
             Message::HappenedAndKept { work, event, kept } => {
                 let now = self.now()?;
-                // The work keeps the request where its list of merge requests grew and the event was not held to be
-                // given again: a work that refused it or a store that did not take it leaves it as it was.
-                let counted = |this: &Self| {
-                    // default: a work the driver does not hold has kept no request.
-                    let sent = (this.driver.work(work)).map_or(0, |held| held.work.merge_sent.len());
-                    // default: a work with no entry has no event held for it, which is how the map keeps that.
-                    (sent, this.held_events.get(&work).map_or(0, Vec::len))
-                };
-                let before = counted(self);
-                let todos = self.give_event(now, work, event)?;
-                let after = counted(self);
-                // An event the store did not take is held to be given again once the owner lets the work on. This one is
-                // not: the carrier is told it was not kept and does not go on, so given again it would keep a request that
-                // was never sent.
-                if after.1 > before.1
-                    && let Some(held) = self.held_events.get_mut(&work)
-                {
-                    held.pop();
-                    if held.is_empty() {
-                        self.held_events.remove(&work);
-                    }
-                }
+                // The work keeps the request where its list of merge requests grew: a work that refused it or a store
+                // that did not take it leaves it as it was.
+                let (said, todos) = self.give_event_asked_if_kept(now, work, event, |work| work.merge_sent.len())?;
                 // default: the carrier that asked has gone where its channel is closed, and the work has its record.
-                let _ = kept.send(after.0 > before.0 && after.1 == before.1);
+                let _ = kept.send(said);
+                self.hand(now, todos)?;
+            }
+            Message::ForkBegins {
+                work,
+                run,
+                round,
+                n,
+                reply,
+            } => {
+                // No fork begins once the engine is to stop, as no round does: what it would take may go unrecorded.
+                if self.driver.stopping().is_some() {
+                    // default: the asker of the reply has stopped waiting, so there is no one to give it to.
+                    let _ = reply.send(Err("The engine is to stop: no fork begins.".to_string()));
+                    return Ok(());
+                }
+                let now = self.now()?;
+                // The work refuses a beginning of a round it never had, and the store may not keep one: the carrier is
+                // told only what the work holds, so that no program starts whose cost no record would hold. What the
+                // store did not keep is not held to be given again, since no fork begins, and a fork asked after it
+                // takes its number.
+                let (begun, todos) =
+                    self.give_event_asked_if_kept(now, work, Event::ForkBegan { run, round, n }, |work| {
+                        work.fork_began.len()
+                    })?;
+                let said = match begun {
+                    true => Ok(()),
+                    false => Err("The engine did not keep that the fork begins.".to_string()),
+                };
+                // default: the asker of the reply has stopped waiting, so there is no one to give it to.
+                let _ = reply.send(said);
                 self.hand(now, todos)?;
             }
             Message::Outside {
@@ -1254,6 +1316,34 @@ impl Service {
         let kept = event.clone();
         let given = self.driver.happened(now, work, event);
         self.carried(now, work, &from, kept, given)
+    }
+
+    /// Gives the driver an event of a work as [`Service::give_event`] does, and says whether the work kept it: the
+    /// count `count` reads off the work, which the event is to raise, rose, and the event was not held back for the
+    /// store. An event the store did not take is held to be given again once the owner lets the work on; one asked about
+    /// here is not, for what waits for the answer does not go on without it, and given again it would keep what was
+    /// never done.
+    fn give_event_asked_if_kept(
+        &mut self,
+        now: Time,
+        work: WorkNumber,
+        event: Event,
+        count: fn(&work::Work) -> usize,
+    ) -> Result<(bool, Vec<Todo>), Fault> {
+        // default: a work the driver does not hold has kept nothing, so none is counted, before and after alike.
+        let kept_of = |this: &Self| this.driver.work(work).map_or(0, |kept| count(&kept.work));
+        // default: a work with nothing held back holds none, and none is the count of what is held.
+        let held_of = |this: &Self| this.held_events.get(&work).map_or(0, Vec::len);
+        let (kept_before, held_before) = (kept_of(self), held_of(self));
+        let todos = self.give_event(now, work, event)?;
+        let kept = kept_of(self) > kept_before && held_of(self) == held_before;
+        if !kept && let Some(events) = self.held_events.get_mut(&work) {
+            events.truncate(held_before);
+            if events.is_empty() {
+                self.held_events.remove(&work);
+            }
+        }
+        Ok((kept, todos))
     }
 
     /// Gives again what the store did not take of a work, now that the owner has let it on, in the order it came. What
@@ -2053,7 +2143,9 @@ impl Handle {
 
     /// Asks a fork of the session the round of this number of the run ran in, the run's last round that ran where none
     /// is named, a question, through the agents' carrier, off the loop: none where there is no such work, and inside,
-    /// what the fork answered or why it could not be asked.
+    /// what the fork answered or why it could not be asked. The fork runs in a task of its own, so that what it took is
+    /// kept with the work whether or not whoever asked is still there to be answered; one who gives the request up cuts
+    /// it, its answer being read by no one, and it ends having taken what its stream says.
     pub async fn fork(
         &self,
         work: WorkNumber,
@@ -2061,6 +2153,9 @@ impl Handle {
         round: Option<usize>,
         question: String,
     ) -> Result<Option<Result<Forked, String>>, Refusal> {
+        let (cut_by, cut) = watch::channel(false);
+        let began = ForkBegins::new(work, self.to.clone());
+        let (said_began, began_recorded) = (began.clone(), began.clone());
         let asked = self
             .read(move |driver| {
                 let kept = driver.work(work)?;
@@ -2087,6 +2182,8 @@ impl Handle {
                     ended,
                     accounts: driver.accounts().clone(),
                     limits: driver.limits(),
+                    began,
+                    cut,
                 }))
             })
             .await?;
@@ -2096,25 +2193,47 @@ impl Handle {
             Some(Ok(fork)) => fork,
         };
         let (run, round) = (fork.run, fork.round);
-        let forked = self.carriers.agents.fork(fork).await;
-        // default: `if let Ok` only sends the usage of a fork that answered, while a failed fork is returned to the
-        // caller and still gives its events through `fork_events`; the lost sends mean the loop has ended.
-        if let Ok(forked) = &forked
-            && let Some(said) = forked.usage.clone()
-        {
-            // default: the send fails only where the loop has ended, so no one is left to tell.
-            let _ = (self.to).send(Message::Usage {
-                account: forked.account.clone(),
-                said,
-            });
+        let (agents, to) = (self.carriers.agents.clone(), self.to.clone());
+        let task = tokio::spawn(async move {
+            let forked = agents.fork(fork).await;
+            // default: `if let Ok` only sends the usage of a fork that answered, while a failed fork is returned to the
+            // caller and still gives its events through `fork_events`; the lost sends mean the loop has ended.
+            if let Ok(forked) = &forked
+                && let Some(said) = forked.usage.clone()
+            {
+                // default: the send fails only where the loop has ended, so no one is left to tell.
+                let _ = to.send(Message::Usage {
+                    account: forked.account.clone(),
+                    said,
+                });
+            }
+            // A fork that ran took what it cost, whether or not it answered, and may have left processes running,
+            // which were stopped; the work keeps both. One refused before its program ran took nothing and left
+            // nothing.
+            for event in fork_events(run, round, &forked, said_began.recorded()) {
+                // default: the send fails only where the loop has ended, so no one is left to tell.
+                let _ = to.send(Message::Happened { work, event });
+            }
+            forked
+        });
+        // Whoever asked gives the request up by dropping this, which cuts the fork.
+        let _cut_by = CutOnDrop(cut_by);
+        match task.await {
+            Ok(forked) => Ok(Some(forked.map_err(|failed| failed.to_string()))),
+            Err(e) => {
+                // A fork whose task ended without saying what it took: what it took is not known, and the work keeps
+                // that, as it keeps the end of every fork it recorded the beginning of.
+                if began_recorded.recorded() {
+                    let spent = work::Spent::not_known();
+                    // default: the send fails only where the loop has ended, so no one is left to tell.
+                    let _ = (self.to).send(Message::Happened {
+                        work,
+                        event: Event::Forked { run, round, spent },
+                    });
+                }
+                Ok(Some(Err(format!("The fork's task failed: {e}"))))
+            }
         }
-        // A fork that ran took what it cost, whether or not it answered, and may have left processes running, which
-        // were stopped; the work keeps both. One refused before its program ran took nothing and left nothing.
-        for event in fork_events(run, round, &forked) {
-            // default: the send fails only where the loop has ended, so no one is left to tell.
-            let _ = (self.to).send(Message::Happened { work, event });
-        }
-        Ok(Some(forked.map_err(|failed| failed.to_string())))
     }
 
     /// What the agent of the round of this number of the run did from the mark on, as the carrier of its cell's kind
@@ -2296,8 +2415,9 @@ fn kind_of(kept: &driver::Kept<'_>, cell: &CellId) -> Option<Kind> {
 
 /// What the work keeps of a fork of the round of this number of the run that ended, whether it answered or failed
 /// having run: the processes its program left running, which were stopped before its end was given, where it left
-/// any, then what it took; nothing for one refused before its program ran, which took nothing and left nothing.
-fn fork_events(run: RunId, round: usize, asked: &Result<Forked, ForkFailed>) -> Vec<Event> {
+/// any, then what it took; nothing for one refused before its program ran, which took nothing and left nothing,
+/// unless the work recorded that it began, which only an entry of what it took ends.
+fn fork_events(run: RunId, round: usize, asked: &Result<Forked, ForkFailed>, began: bool) -> Vec<Event> {
     let (spent, left) = match asked {
         Ok(forked) => (Some(forked.spent), forked.left),
         Err(failed) => (failed.spent, failed.left),
@@ -2306,8 +2426,21 @@ fn fork_events(run: RunId, round: usize, asked: &Result<Forked, ForkFailed>) -> 
         of: work::Left::Fork { run, round },
         processes: left,
     });
+    // A fork whose beginning was recorded is ended by an entry of what it took: nothing, where it made no call.
+    let spent = spent.or(began.then_some(work::Spent::NOTHING));
     let spent = spent.map(|spent| Event::Forked { run, round, spent });
     left.into_iter().chain(spent).collect()
+}
+
+/// What cuts a fork when whoever asked it gives the request up: dropped, it sets the way the fork's carrier is told to
+/// stop it by.
+struct CutOnDrop(watch::Sender<bool>);
+
+impl Drop for CutOnDrop {
+    fn drop(&mut self) {
+        // A fork that has ended has no one to tell, and the value is kept for a receiver that is still there.
+        self.0.send_replace(true);
+    }
 }
 
 /// What a fork of a round of the work reads which session the round ran in by: the outline of the version the work is
@@ -2380,7 +2513,9 @@ mod tests {
     }
 
     // What the work keeps of a fork is what it took where its program ran, whether it answered or not, with what its
-    // program left running before it where it left any, and nothing of one refused before it ran.
+    // program left running before it where it left any, and nothing of one refused before it ran, unless the work
+    // recorded that it began: that is ended by what it took, nothing where it took nothing, so that each fork that
+    // began has the one entry that ends it. Fails where a begun fork that took nothing is left with no end.
     #[test]
     fn a_fork_that_ran_is_kept_whether_it_answered_or_failed_and_one_refused_before_it_ran_is_not() {
         let spent = work::Spent {
@@ -2415,17 +2550,38 @@ mod tests {
             },
             processes,
         };
-        assert_eq!(fork_events(RunId(7), 1, &Ok(forked(0))), std::slice::from_ref(&took));
-        assert_eq!(fork_events(RunId(7), 1, &Ok(forked(2))), [left(2), took.clone()]);
+        assert_eq!(
+            fork_events(RunId(7), 1, &Ok(forked(0)), false),
+            std::slice::from_ref(&took)
+        );
+        assert_eq!(fork_events(RunId(7), 1, &Ok(forked(2)), false), [left(2), took.clone()]);
         let failed = |left| ForkFailed {
             why: "The fork wrote no answer.".to_string(),
             spent: Some(spent),
             left,
         };
-        assert_eq!(fork_events(RunId(7), 1, &Err(failed(0))), std::slice::from_ref(&took));
-        assert_eq!(fork_events(RunId(7), 1, &Err(failed(1))), [left(1), took]);
+        assert_eq!(
+            fork_events(RunId(7), 1, &Err(failed(0)), false),
+            std::slice::from_ref(&took)
+        );
+        assert_eq!(
+            fork_events(RunId(7), 1, &Err(failed(1)), false),
+            [left(1), took.clone()]
+        );
         let refused = ForkFailed::from("No account is in use.");
-        assert!(fork_events(RunId(7), 1, &Err(refused)).is_empty());
+        assert!(fork_events(RunId(7), 1, &Err(refused.clone()), false).is_empty());
+        // The same, of a fork whose beginning the work recorded, is ended by an entry of nothing taken.
+        let nothing = Event::Forked {
+            run: RunId(7),
+            round: 1,
+            spent: work::Spent::NOTHING,
+        };
+        assert_eq!(fork_events(RunId(7), 1, &Err(refused), true), [nothing]);
+        // One that took something is ended by that, begun or not.
+        assert_eq!(
+            fork_events(RunId(7), 1, &Err(failed(0)), true),
+            std::slice::from_ref(&took)
+        );
     }
 
     /// The flow of a deliverable item as the repository defines it (`flow/deliver`), whose one cell, `V1`, is the
