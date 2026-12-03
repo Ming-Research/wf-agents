@@ -356,13 +356,7 @@ fn entered(flow: &Compiled, spoken: bool) -> (Work, RunId) {
 }
 
 /// What comes of a return drawn: it is read against the cell, by the words beside the flows, and the loop takes it.
-fn returned(
-    flow: &Compiled,
-    words: &flow::agents::Agents,
-    work: &mut Work,
-    run: RunId,
-    drawn: &Drawn,
-) -> Vec<Effect> {
+fn returned(flow: &Compiled, words: &flow::agents::Agents, work: &mut Work, run: RunId, drawn: &Drawn) -> Vec<Effect> {
     let reading =
         came(&drawn.r, flow, cell(flow), words).unwrap_or_else(|why| panic!("{} is not read: {why}", drawn.r));
     let came = reading.came;
