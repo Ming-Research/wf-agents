@@ -44,6 +44,12 @@ An agent's program, like every program the engine runs, is stopped when the engi
 The engine sends a signal to a process group it runs, and looks whether a group or a process is there, by the system call through the crate rustix, and starts no program for either.
 - replaced: Starting the system's `kill` program for each signal and each look was on main; the owner changed it, because a start of an outside program must be shown needed, and a signal is one system call.
 
+### decision programs-are-started-from-one-entry-for-a-named-purpose
+The engine makes every command of a program by one entry, for a purpose of a fixed list grouped by reason, and clippy refuses `Command::new` anywhere else but in tests.
+- rejected: an agent proposed a guard that reads the sources, with a reason written beside each place that starts a program; the owner rejected it, because a script reading the sources is slow and inexact.
+- rejected: an agent proposed one purpose for each place that starts a program, about 80; the owner rejected it, because nothing keeps a purpose to one place, so it closes no gap and repeats each reason in many entries.
+- replaced: A test reading the sources to hold that git is started from one place, which gives it its settings, was on main; the owner changed it, because the entry gives every start of git its settings however the code names it, and the test knew only the literal word git.
+
 ### decision the-programs-directory-is-the-engines
 The agents' program keeps its settings and sessions in the engine's `profile/`, and deletes none; an account of a login runs in its own directory in `logins/`, which links its sessions to `profile/`.
 - replaced: A directory for the program named by the installation's `agents.config_dir`, under the data directory's `agents/`, was on main; the owner changed it, because he did not want to keep that `agents` directory.
