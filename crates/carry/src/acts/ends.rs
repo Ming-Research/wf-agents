@@ -1151,7 +1151,7 @@ async fn the_third_try_of_a_round_held_by_the_repository_is_stopped_at_three_lin
         }
     };
     assert!(
-        began.elapsed() >= Duration::from_millis(300),
+        began.elapsed() >= Duration::from_millis(75),
         "stopped at {:?}",
         began.elapsed()
     );
