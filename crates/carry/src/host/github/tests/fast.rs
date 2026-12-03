@@ -468,6 +468,77 @@ async fn a_check_named_runs_beside_the_tests_and_a_red_one_is_said_with_the_end_
     assert_eq!(asked, inputs(&head, "", Some("[\"lint\"]")));
 }
 
+/// The JUnit of the job `test` as the fast workflow uploads it: in a directory of the job's name, a file of a Rust test
+/// program that ran, and where `unbuilt` a file of a program that did not compile.
+fn junit_in_the_directory_of_the_job(unbuilt: bool) -> Vec<(String, Vec<u8>)> {
+    let ran = r#"<testsuites><testsuite name="carry">
+  <testcase name="tools::tests::a" time="0.12"/>
+  <testcase name="tools::tests::b" time="0.3"><failure message="assertion failed">assertion failed: said.is_empty()</failure></testcase>
+</testsuite></testsuites>"#;
+    let gone = r#"<testsuites><testsuite name="soak"><error message="could not compile">error[E0432]: unresolved import</error></testsuite></testsuites>"#;
+    let mut files = vec![("test/rust-1.xml".to_string(), ran.as_bytes().to_vec())];
+    if unbuilt {
+        files.push(("test/rust-unbuilt.xml".to_string(), gone.as_bytes().to_vec()));
+    }
+    files
+}
+
+// The fast workflow's job `test` uploads its files in a directory of its own name, and a failed test of one of them says
+// why the job failed: the log of that job is not read, while the log of a job with no test of its own, as the lint, is.
+// Well under a second alone, a repository on disk and GitHub in memory.
+#[tokio::test]
+async fn a_failed_job_whose_results_are_in_a_directory_of_its_name_is_said_by_its_failed_test_and_not_by_its_log() {
+    let hub = Hub::new();
+    let head = hub.committed().await;
+    let jobs = vec![
+        job("test", Outcome::Failed("failure".into()), 5),
+        job("lint", Outcome::Failed("failure".into()), 9),
+    ];
+    hub.github().fast(
+        &head,
+        jobs,
+        Some(("test-results", junit_in_the_directory_of_the_job(false))),
+    );
+    hub.github().logged(5, &clippy_log());
+    hub.github().logged(9, &clippy_log());
+    let said = hub
+        .named_check(&named(&["tools::tests::b"], &["lint"]))
+        .await
+        .unwrap()
+        .expect("run");
+    assert_eq!(hub.github().logs_asked(), [9], "only the log of the lint is read");
+    let (above, below) = said.split_once("- lint:").expect("the lint is said");
+    assert!(
+        !above.contains("The end of what its failed step printed"),
+        "the job `test` has its failed test to say why: {said}"
+    );
+    assert!(below.contains("The end of what its failed step printed"), "{said}");
+    assert!(said.contains("- tools::tests::b: failed in 0.3 s"), "{said}");
+}
+
+// A job whose own files hold a unit that did not build has only the first line of the compiler's error in its results,
+// and the end of its log holds the rest: it is read beside the job's failed test.
+#[tokio::test]
+async fn a_failed_job_with_a_unit_of_its_own_not_built_is_said_with_the_end_of_its_log_beside_its_failed_test() {
+    let hub = Hub::new();
+    let head = hub.committed().await;
+    let jobs = vec![job("test", Outcome::Failed("failure".into()), 5)];
+    hub.github().fast(
+        &head,
+        jobs,
+        Some(("test-results", junit_in_the_directory_of_the_job(true))),
+    );
+    hub.github().logged(5, &clippy_log());
+    let said = hub
+        .named_check(&named(&["tools::tests::b"], &[]))
+        .await
+        .unwrap()
+        .expect("run");
+    assert_eq!(hub.github().logs_asked(), [5]);
+    assert!(said.contains("The end of what its failed step printed"), "{said}");
+    assert!(said.contains("- tools::tests::b: failed in 0.3 s"), "{said}");
+}
+
 #[tokio::test]
 async fn a_check_the_fast_workflow_does_not_run_by_name_is_refused_before_anything_is_pushed() {
     let hub = Hub::new();
