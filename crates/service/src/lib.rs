@@ -60,7 +60,7 @@ mod scripted;
 mod titles;
 mod words;
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
 use decide::{BlockId, CallId, CellId, Outsider, Pauser, RunId, Seq};
@@ -1344,6 +1344,7 @@ impl Service {
         let round = |run, cell: &CellId, number, given| -> Result<(Round, Kind), Missing> {
             let spec = cell_spec(&flow, cell).ok_or_else(|| Missing::Cell(cell.clone()))?;
             let lines = self.driver.lines(work, spec);
+            let known_tests = known_for(spec.kind, || self.driver.merged_tests(work));
             let round = Round {
                 work,
                 flow: flow.clone(),
@@ -1354,6 +1355,7 @@ impl Service {
                 item: kept.item.clone(),
                 kept: Arc::new(kept.work.clone()),
                 lines,
+                known_tests,
                 account: self.account_in_use(),
             };
             Ok((round, spec.kind))
@@ -2245,6 +2247,18 @@ impl Pinging {
     }
 }
 
+/// The tests the merged checks of the work's project have, which a round is given: only a round of an engine's own cell
+/// is, the check before a merge being such a cell's, and the tests are read from the driver for no other.
+fn known_for(
+    kind: Kind,
+    merged: impl FnOnce() -> Arc<BTreeSet<driver::timed::Key>>,
+) -> Arc<BTreeSet<driver::timed::Key>> {
+    match kind {
+        Kind::Engine => merged(),
+        Kind::Agent => Arc::default(),
+    }
+}
+
 /// Who runs the cell of the work, an agent or the engine's act, as the version the work is on has it: none of a cell
 /// that version has not, or of a work on none kept, whose round both carriers are asked of.
 fn kind_of(kept: &driver::Kept<'_>, cell: &CellId) -> Option<Kind> {
@@ -2316,7 +2330,8 @@ async fn looked(look: impl FnOnce() -> bool + Send + 'static) -> bool {
 #[cfg(test)]
 mod tests {
     //! Which carrier a round of a work is read from, and what a fork of it reads its session by, as the version of the
-    //! flow the work is on has them, and what a keep-warm ping holds back.
+    //! flow the work is on has them, what a keep-warm ping holds back, and which round is given the tests of the merged
+    //! checks.
 
     use std::path::Path;
 
@@ -2480,6 +2495,16 @@ mod tests {
         assert_eq!(kind_of(&kept, &CellId::from("W1")), Some(Kind::Engine));
         let none = driver::On::NotKept { end: End::Cancelled };
         assert_eq!(kind_of(&stored.kept(&none), &CellId::from("V1")), None);
+    }
+
+    // The tests of the merged checks go to a round of an engine's own cell, which is the one that judges a check, and to no
+    // agent's round, for which they are not even read. Milliseconds.
+    #[test]
+    fn the_tests_of_the_merged_checks_are_given_to_a_round_of_the_engine_only_and_read_for_no_other() {
+        let merged = || Arc::new(BTreeSet::from([("carry".to_string(), "tools::tests::a".to_string())]));
+        assert_eq!(known_for(Kind::Engine, merged).len(), 1);
+        let agent = known_for(Kind::Agent, || panic!("the tests are read for an agent's round"));
+        assert!(agent.is_empty());
     }
 
     // A fork reads which session a round ran in by the outline of the version the work is on, and is refused for a
