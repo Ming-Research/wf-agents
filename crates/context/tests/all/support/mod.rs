@@ -205,7 +205,7 @@ pub fn grouped() -> Compiled {
     let source = Source {
         flow,
         cells: cells.collect::<BTreeMap<_, _>>(),
-        ..Default::default()
+        files: test_support::texts(&PARTS),
     };
     let has = Has {
         tools: [TOOL.to_string()].into(),

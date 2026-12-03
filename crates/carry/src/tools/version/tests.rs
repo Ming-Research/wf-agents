@@ -86,7 +86,6 @@ fn sim() -> Sim {
         files: (files.iter())
             .map(|(path, text)| (path.to_string(), text.to_string()))
             .collect(),
-        ..Default::default()
     };
     let has = Has {
         tools: [VERSION.to_string()].into(),
