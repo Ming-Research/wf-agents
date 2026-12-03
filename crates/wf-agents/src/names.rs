@@ -43,6 +43,9 @@ use flow::{BLOCKS_DIR, CELLS_DIR, DATA_DIR, FLOW_FILE, LINES_DIR, OF_A_CELL, TES
 
 use super::has;
 
+#[cfg(test)]
+mod tests;
+
 /// The repository's root.
 pub(crate) fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..")
@@ -283,12 +286,25 @@ impl Scanner {
     fn ends_at_closer(&mut self, brace: bool) {
         let left = self.open.len();
         let goes_on = brace && (self.test.is_some() || self.external.is_some()) && self.expression_goes_on();
+        let type_goes_on = brace && !self.rust && self.external.is_some() && self.type_goes_on();
         for region in [&mut self.test, &mut self.external] {
             let Some(marked) = *region else { continue };
-            if left < marked.base || (brace && left == marked.base && (marked.item || !goes_on)) {
+            let ends = if marked.item { !type_goes_on } else { !goes_on };
+            if left < marked.base || (brace && left == marked.base && ends) {
                 *region = None;
             }
         }
+    }
+
+    /// Whether the `}` at the scan's place, in the page's code, closes an object type that a declaration goes on after
+    /// on its line, as `function f(): { a: string } { .. }`, `: { a: string }[]` or `const v: { a: string } = ..`, and
+    /// not the declaration's own body: a `{`, a `[`, a `=`, a `|`, a `&` or a `>` follows it.
+    fn type_goes_on(&self) -> bool {
+        let mut i = self.at + 1;
+        while self.get(i).is_some_and(|c| c == ' ' || c == '\t') {
+            i += 1;
+        }
+        matches!(self.get(i), Some('{' | '[' | '=' | '|' | '&' | '>'))
     }
 
     /// Whether the expression a `}` at the scan's place ends goes on after it, as a statement or an arm marked as a
@@ -303,7 +319,7 @@ impl Scanner {
     }
 
     /// Whether what stands here, after comments, attributes and `pub`, begins an item: one of the words that begin
-    /// them.
+    /// them. A `///` or `//` line and a `/* */` comment before the item are passed over.
     fn item_begins(&self) -> bool {
         let mut i = self.at;
         loop {
@@ -314,6 +330,14 @@ impl Scanner {
                 while self.get(i).is_some_and(|c| c != '\n') {
                     i += 1;
                 }
+                continue;
+            }
+            if self.starts_at(i, "/*") {
+                i += 2;
+                while self.get(i).is_some() && !self.starts_at(i, "*/") {
+                    i += 1;
+                }
+                i += 2;
                 continue;
             }
             if !self.starts_at(i, "#[") {
@@ -1262,7 +1286,8 @@ fn a_marker_covers_what_follows_it_and_not_what_stands_before_it_or_beside_the_e
 
 #[test]
 fn a_marker_inside_a_test_item_or_inside_the_item_of_another_marker_is_no_marker() {
-    let nested = "// external-format(found): a made-up file\nfn a() {\n    // external-format(plan_owner): a made-up file\n    \
+    let nested = "// external-format(found): a made-up file\nfn a() {\n\
+                  \x20   // external-format(plan_owner): a made-up file\n    \
                   f(\"found\");\n    g(\"plan_owner\");\n}\n";
     assert_eq!(faults_of(nested, true), ["x:5: plan_owner in \"plan_owner\""]);
     let in_a_test = "#[cfg(test)]\nfn t() {\n    // external-format(found): a made-up file\n    f(\"found\");\n}\n\

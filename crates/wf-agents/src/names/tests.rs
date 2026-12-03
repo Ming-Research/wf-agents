@@ -38,11 +38,7 @@ fn a_marker_in_the_pages_code_covers_a_function_or_a_variable_whose_type_is_an_o
 // item stands after either, as it does after `///`.
 #[test]
 fn a_marker_covers_the_item_after_a_block_comment_where_a_comma_stands_in_its_generics() {
-    for comment in [
-        "/** Reads it. */",
-        "/* Reads it. */",
-        "/** Reads\n * it. */",
-    ] {
+    for comment in ["/** Reads it. */", "/* Reads it. */", "/** Reads\n * it. */"] {
         let text = lines(&[
             "// external-format(found): a made-up file",
             comment,
@@ -194,8 +190,5 @@ fn a_marker_lists_a_name_written_between_backticks_in_a_longer_text() {
         "// external-format(found): a made-up file",
         "fn a() { f(\"the `found` of it\"); f(\"the `plan_a` of it\"); }",
     ]);
-    assert_eq!(
-        faults_of(&other, true),
-        ["x:2: plan_a in \"the `plan_a` of it\""]
-    );
+    assert_eq!(faults_of(&other, true), ["x:2: plan_a in \"the `plan_a` of it\""]);
 }
