@@ -1353,7 +1353,15 @@ impl<A: Api> GitHub<A> {
             let readings: Vec<Reading> = match &role {
                 Role::Full(full) => (full.workflows.iter().zip(&ran))
                     .map(|(workflow, one)| {
-                        reading(one, Source::Full, workflow, &full.runner, request, self.fast_checks(), None)
+                        reading(
+                            one,
+                            Source::Full,
+                            workflow,
+                            &full.runner,
+                            request,
+                            self.fast_checks(),
+                            None,
+                        )
                     })
                     .collect(),
                 Role::Fast(_) => Vec::new(),

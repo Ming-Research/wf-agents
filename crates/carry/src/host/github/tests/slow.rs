@@ -78,7 +78,8 @@ impl Hub {
     /// The verdict of the check on the commit, given the tests the project's merged checks have, and the readings of how
     /// long the runs took that the check said, in the order it said them.
     pub(super) async fn judged_with(&self, commit: &str, known: &[(&str, &str)]) -> (Verdict, Vec<work::Reading>) {
-        self.judged_by_history(commit, known, driver::timed::Suites::default()).await
+        self.judged_by_history(commit, known, driver::timed::Suites::default())
+            .await
     }
 
     /// As [`Hub::judged_with`], with the merged checks of each machine that the tests' time is judged by.
