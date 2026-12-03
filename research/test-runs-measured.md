@@ -96,9 +96,10 @@ On the same 23,524,213 characters (query 3 unless said):
 | only the last call on each commit | not measured here | about 8% (earlier research, on 1,939 versions) |
 | only the calls the evidence names | not measured | see below |
 
-- Leaving out the tests that passed loses nothing the review asks: a fast run's result lists each test a request named
-  once, as passed, as not passing (failed, skipped, not run, not built, no such test) or as stopped by the budget, and
-  its first line counts those that passed; so a named test not listed as not passing or stopped passed.
+- Leaving out the tests that passed keeps which test passed, and loses the time each took: a fast run's result lists
+  each test a request named once, as passed, as not passing (failed, skipped, not run, not built, no such test) or as
+  stopped by the budget, and its first line counts those that passed, so a named test not listed as not passing or
+  stopped passed; the time of a test that passed is only in the list left out (section 7).
 - The last call on each commit drops a call on the same commit that named other tests, such as a red test shown before
   a lint run on the same commit.
 - Which calls the evidence names can only be guessed from its words. Query 7 counts a call as named where the evidence a
@@ -110,53 +111,52 @@ On the same 23,524,213 characters (query 3 unless said):
 
 ### The way taken, counted by the rule it builds
 
-The owner took the tests that passed left out, with the fault fixed. "The fault fixed" above counts the first log end
-of any result that also lists tests as not passing, which is wider than the rule built: a log end stays beneath a job
-none of whose own tests failed, stopped or went unstarted (`lint`, say, beside failed tests), and beneath a job one of
-whose own units was not built, since the compiler's whole error is only in the log. Query 9 counts only what the rule
-removes: a log end beneath this project's `test` job, in a result that lists a test of it as failed or stopped and none
-as not built. On 2026-12-02, later the same day as the counts above, the rounds of the test review had been given
-4,784 versions that `query` can read, 24,146,557 characters:
+The owner first took the tests that passed left out, with the fault fixed, and after section 7 took the tests that passed
+back: the way built is the fault fixed alone, and a result is given whole but for the log end the fault gave.
+
+"The fault fixed" above counts the first log end of any result that also lists tests as not passing, which is wider
+than the rule built: a log end stays beneath a job none of whose own tests failed, stopped or went unstarted (`lint`,
+say, beside failed tests), and beneath a job one of whose own units was not built, since the compiler's whole error is
+only in the log. Query 9 counts only what the rule removes: a log end beneath this project's `test` job, in a result that
+lists a test of it as failed or stopped and none as not built; and the tests that passed, which are no longer left out.
+On 2026-12-02, later the same day as the counts above, the rounds of the test review had been given 4,784 versions that
+`query` can read, 24,146,557 characters:
 
 | part | characters | share |
 | --- | --- | --- |
 | every log end beneath the `test` job (1,690 of them) | 6,602,432 | 27% |
 | of which the rule removes (1,527; 133 are kept for a unit not built) | 5,964,822 | 25% |
-| the tests that passed | 3,611,782 | 15% |
-| the way taken: both left out | 9,576,604 | 40% |
+| the tests that passed (kept) | 3,611,782 | 15% |
+| the way as built: the log ends the rule removes | 5,964,822 | 25% |
 
-190 of these versions were cut at the datum's bound, so on them part of what is left out would have been beyond the cut
-anyway; and 5 log ends were cut before their end, so they are counted to the cut. Both make 40% a little high.
+5 log ends were cut before their end, so they are counted to the cut, which makes 25% a little high.
 
 What the code removes, against what query 9 counts. The code keeps a job's log end where any test of the job's own
 that the run reported failed, was stopped or was not started explains it, and where no unit of the job's own was not
 built; the fast workflow runs only the tests a request names, so those tests are the ones the result lists. Query 9
 sees a unit not built only where a test named is listed as not built, so it counts as removable a result where a unit
 was not built but a test of the same name ran in another program (a name two programs hold runs in each): the count
-is an upper bound by those results, which are rare. The paragraph of the tests that passed is left out whole, and the
-cut of the datum's bound is made after it, so a result that was cut before is cut later now (measured on the stored
-versions, which were cut where they were).
+is an upper bound by those results, which are rare.
 
 ## 6. What this does not show
 
 - No round was replayed in sections 1 to 5: that the review judges the same from a shorter version is not shown there.
-  A run's result is read by the review as a text, so the words that say what is left out are tried on forks of real
-  rounds before they take effect (section 7).
+  Section 7 tried one shorter form, without the tests that passed, on three rounds.
 - The dollars rest on a fit of prices to the recorded costs, not on prices the program reported per token.
 - The figures are of the rounds that ran; a change of how often the line's sessions begin again changes them all.
 
-## 7. The forks
+## 7. The forks, and why the tests that passed stay
 
 Three rounds of the test review, each the first of its session and given ten or more versions, were chosen; each
 answered `test_ok` yes, citing a run that passed and a test red before the change. Their messages, with the versions of
-`test_runs` as the engine now writes them, are the question files in `research/test-runs-forks/`, with the forks to run
-and what counts as the same answer. The versions as given were 29,037, 35,663 and 36,437 bytes, and in the new form
-19,666, 15,673 and 12,185 (32%, 56% and 67% less; the three rounds were taken for their size, small enough to rebuild by
-hand, not for being typical).
+`test_runs` as they would be written without the tests that passed and without the end of the log beneath a job whose own
+tests say why it failed, were the question files of three forks. The files are in commit
+030932167df3892550ec119c3c166cd613393845, and were deleted once the question was settled. The versions as given were
+29,037, 35,663 and 36,437 bytes, and in that form 19,666, 15,673 and 12,185 (32%, 56% and 67% less; the three rounds were
+taken for their size, small enough to rebuild by hand, not for being typical).
 
-The forks were run on 2026-12-03 by the architect, for the owner, with the commands in `research/test-runs-forks/README.md`.
-Each gave `test_ok` yes and `needs_testing` no, as the round gave `test_ok` yes. The runs each cites in the answers to
-questions 1 and 2, against the round's own:
+The forks were run on 2026-12-03 by the architect, for the owner. Each gave `test_ok` yes and `needs_testing` no, as the
+round gave `test_ok` yes. The runs each cites in the answers to questions 1 and 2, against the round's own:
 
 | round | question 1: the round / the fork | question 2: the round / the fork | the same? | cost |
 | --- | --- | --- | --- | --- |
@@ -173,16 +173,15 @@ on which the new test passed. W448's fork put call 4, the red run, under questio
 7, 8 and 9 under question 2, and read call 8 as red for the explored test, which it was (9 of the 10 tests passed, the
 test it names did not); the round had counted call 8 among the green runs, by the two `groups` tests it names.
 
-The measure set after the answers were seen. The README's measure, written before any fork ran, compared the runs cited;
-by it W616's fork is the same and the other two are not. It is stricter than the principle that asks that a fork read the
-new words as meant and, given the round again, do what the cell means, so the check below uses a measure that does not
-compare which of several runs showing one fact a fork names. A fork answers as its round did where its `test_ok` is the
-round's; every run it cites as showing a test passed names that test and does not list it as not passing or stopped, and
-every run it cites as red lists that test as not passing; and it says of no run what the run's result does not say, and
-says it lacks no line the change leaves out. Two things limit it: it was set after the answers were seen, and no control
-shows whether the runs named differ between two forks of the same round in the unchanged form.
+The measure written before the forks ran compared the runs cited; by it W616's fork is the same and the other two are
+not. It is stricter than the principle that asks that a fork read the new words as meant and, given the round again, do
+what the cell means, so the check below uses a measure set after the answers were seen: a fork answers as its round did
+where its `test_ok` is the round's; every run it cites as showing a test passed names that test and does not list it as
+not passing or stopped, and every run it cites as red lists that test as not passing; and it says of no run what the
+run's result does not say, and says it lacks no line the change leaves out. No control shows whether the runs named
+differ between two forks of the same round in the unchanged form.
 
-The check, fork by fork, from the owner's words in `i1_words` version 1 and the question files.
+The check, fork by fork, from the owner's words and the question files.
 
 - W448: met. Each run it cites as green (calls 3, 5, 7, 9, 10) names the tests it speaks of and does not list them as not
   passing; each it cites as red (calls 4, 6, 8) lists the test. It took the two `groups` tests of call 3 as green from
@@ -191,18 +190,14 @@ The check, fork by fork, from the owner's words in `i1_words` version 1 and the 
   what it says of the output of calls 3 and 5 is in their lists.
 - W616: not met, on the third part. Its answer to question 1, on the second acceptance condition, says (translated) that
   calls 1 and 2 "give the milliseconds of (a), (b) and (c), three times each", and from them that (b) minus (c) is within
-  the spread of (b). The results of calls 1 and 2 in the new form hold only "10 of the 10 tests passed" and the jobs: the
-  time of each test that passed, which the round read there, is in the list the change leaves out. `test_times`, which
+  the spread of (b). The results of calls 1 and 2 in that form hold only "10 of the 10 tests passed" and the jobs: the
+  time of each test that passed, which the round read there, is in the list that form leaves out. `test_times`, which
   its question holds, gives the median of two readings of each of those tests, and the engineer's evidence may hold the
-  numbers; the fork's words do not say which it took them from, and do not say the results lack them. So it says of two
-  runs what their results do not say, and it did not read the words of the datum, which name a time only for a check and
-  a job, as meant.
+  numbers; the fork's words do not say which it took them from, and do not say the results lack them.
 
-So the way of leaving out the tests that passed loses one thing the sampled rounds showed a review reading: the time
-each test that passed took in a run. How often a review reads it is not measured: of the 186 versions of `test_ok` in
-works that have `test_runs` and name it, 130 name a time in milliseconds, but most of those are the answer on `test_times`
-to the question of the time of the new tests, so the count says nothing of how many read a time in `test_runs`.
-
-The files of the forks (the question files and the README of `research/test-runs-forks/`) are in commit
-030932167df3892550ec119c3c166cd613393845; they stay in the tree until the question of whether to keep the list is
-answered, and are deleted after it.
+So leaving the tests that passed out loses one thing the sampled rounds showed a review reading: the time each test that
+passed took in a run. How often a review reads it is not measured: of the 186 versions of `test_ok` in works that have
+`test_runs` and name it, 130 name a time in milliseconds, but most of those are the answer on `test_times` to the
+question of the time of the new tests, so the count says nothing of how many read a time in `test_runs`. The owner took
+the list back, since a review's judgment comes from the information it is given before the cost of it, which leaves the
+fault of the log end as the one saving built (25%, section 5).

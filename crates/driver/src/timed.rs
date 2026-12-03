@@ -802,10 +802,9 @@ pub fn render(facts: &Facts, texts: &Texts) -> String {
 /// The versions of the datum `test_runs` as the work's records now say them: one for each call of `run_tests` that has
 /// a result, in the order the results were recorded, in the words of the datum's definition (`texts`), each filled with
 /// the call's number among them, what it asked for as the agent wrote it, and its result as a round of the engineer is
-/// given it, but for the paragraph that lists the tests that passed: with what each test said cut where the tool's words
-/// (`result`) say, that paragraph left out where the words name it, its end of whitespace left off, and cut where the
-/// tool's `given` says, with the datum's own `cut` words, which name no file, and the bytes the record holds as its
-/// size. The result is read only as the tool's words read it.
+/// given it: with what each test said cut where the tool's words (`result`) say, its end of whitespace left off, and cut
+/// where the tool's `given` says, with the datum's own `cut` words, which name no file, and the bytes the record holds
+/// as its size. Nothing of the result is read here.
 pub fn runs(work: &Work, texts: &Texts, tool: Option<&Tool>) -> Vec<String> {
     let says = |name: &str| texts.must(name);
     let asked = work
@@ -826,10 +825,6 @@ pub fn runs(work: &Work, texts: &Texts, tool: Option<&Tool>) -> Vec<String> {
                 None => result.trim_end().to_string(),
                 Some(tool) => {
                     let shown = tool.shortened(result);
-                    let shown = match &tool.result {
-                        Some(words) => std::borrow::Cow::Owned(words.without_passed(&shown)),
-                        None => shown,
-                    };
                     match &tool.given {
                         Some(given) => given.cut_with(&shown, |kept, _| {
                             fill(says("cut"), &[("given", kept), ("size", &result.len().to_string())])
