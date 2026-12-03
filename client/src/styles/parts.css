@@ -601,6 +601,13 @@ textarea:disabled {
   font-size: var(--size-small);
 }
 
+/* The title of a cancelled item, wherever the page writes it: grey and struck through, as the console's card draws it
+   on its canvas (console/snap.ts). */
+.title-cancelled {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+
 /* A status line: a dot in the colour of what it says, a word in semibold, the facts after it. */
 .status-line {
   display: flex;

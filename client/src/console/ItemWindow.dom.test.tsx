@@ -11,6 +11,7 @@ import { keyed, outlineOf } from '../testing';
 import { cellNowWords } from '../works/marks';
 import { cellRunState, pulses } from '../works/state-marks';
 import {
+  CANCELLED_WHY,
   MESSAGE_BOX,
   NEW_WORD,
   NO_LEVEL,
@@ -32,6 +33,7 @@ import type {
   Question,
   Region,
   Speaking,
+  Step,
   TalkAdded,
   TalkMessage,
   TalkPage,
@@ -1919,5 +1921,68 @@ describe('what the window folds as it opens an item', () => {
     expect(text(agents(el), '.cw-quoted .cw-quote')).toEqual([
       'Should a stale run be abandoned at once or kept a day? Abandon it at once',
     ]);
+  });
+});
+
+describe('the window of a cancelled item', () => {
+  // Item 16 of the made-up items was cancelled; item 1 is open.
+  const cancelled = itemOf(16);
+  /// The page of item 16 as the engine gives it, its records holding these steps, read when its work was as `summary`.
+  const read = (steps: Step[], summary = cancelled.work): PageState => {
+    const p = pageOf(cancelled);
+    if (p === null || !('page' in p)) throw new Error('no page');
+    return { page: { ...p.page, summary, steps } };
+  };
+  const cancel = (at: number, why: string | null): Step => ({ kind: 'cancelled', at, time: 1000 * at, why });
+  /// The reason the work's state line says, as the engine gave it.
+  const reason = (el: HTMLElement) =>
+    el.querySelector<HTMLElement>(`.cw-item > .status-line [title="${CANCELLED_WHY.title}"]`);
+  /// What of the work's state line the page says in its own muted words.
+  const muted = (el: HTMLElement) => text(el.querySelectorAll<HTMLElement>('.cw-item > .status-line')[1], '.muted');
+
+  it("writes the item's title grey and struck through, as its card in the tree does, and an open item's title as it is", () => {
+    const el = draw(16, answered([]), read([cancel(9, null)]));
+    expect(text(el, '.drawer-title .title-cancelled')).toEqual([cancelled.title]);
+    const open = draw(1, answered([]));
+    expect(open.querySelector('.drawer-title .title-cancelled')).toBeNull();
+    expect(text(open, '.drawer-title')).toEqual([itemOf(1).title]);
+  });
+
+  it("says on its work's line why its latest cancel was made, its names in the monospace, and no earlier cancel's reason", () => {
+    const el = draw(
+      16,
+      answered([]),
+      read([
+        cancel(9, 'An older reason'),
+        { kind: 'reopened', at: 10, time: 10_000, why: 'Needed after all' },
+        cancel(11, 'Joined into `#33`, which lists them apart.'),
+      ]),
+    );
+    expect(reason(el)?.textContent).toBe('Joined into #33, which lists them apart.');
+    expect(reason(el)?.querySelector('code.mono')?.textContent).toBe('#33');
+    expect(reason(el)?.classList.contains('muted')).toBe(false);
+    expect(lines(el)[1]).toContain('Cancelled Joined into #33, which lists them apart.');
+    expect(el.textContent).not.toContain('An older reason');
+    expect(muted(el)).not.toContain(CANCELLED_WHY.none);
+  });
+
+  it('says that no reason was given where the cancel gave none, and shows nothing as a reason', () => {
+    const el = draw(16, answered([]), read([cancel(9, null)]));
+    expect(reason(el)).toBeNull();
+    expect(muted(el)).toContain(CANCELLED_WHY.none);
+    // A reason of nothing but spaces is none.
+    draw(16, answered([]), read([cancel(9, '  ')]));
+    expect(reason(el)).toBeNull();
+    expect(muted(el)).toContain(CANCELLED_WHY.none);
+  });
+
+  it('says nothing of why before the work is read, nor where it was read before the cancel', () => {
+    const el = draw(16, answered([]), null);
+    expect(reason(el)).toBeNull();
+    expect(muted(el)).not.toContain(CANCELLED_WHY.none);
+    const before = { ...cancelled.work, now: { kind: 'paused', ran: true, at: 'implement', by: 'owner', why: null } as Now };
+    draw(16, answered([]), read([], before));
+    expect(reason(el)).toBeNull();
+    expect(muted(el)).not.toContain(CANCELLED_WHY.none);
   });
 });

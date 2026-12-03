@@ -51,13 +51,6 @@
   text-overflow: ellipsis;
 }
 
-/* The item that took it in, where its work was cancelled: its title grey and struck through, as a cancelled item's
-   title is on the console's cards (chart.css, `.legend-title.cancelled`). */
-.observation-taken-cancelled .observation-taken-title {
-  color: var(--muted);
-  text-decoration: line-through;
-}
-
 /* Whether it is handled, as an item's standing is said: its dot and its word, on the middle of the text's first line. */
 .observation-end {
   display: inline-flex;

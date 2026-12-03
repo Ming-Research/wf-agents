@@ -949,6 +949,10 @@ export const CANCEL_DOES = 'Nothing of it goes on until its item is reopened, an
 /// What the owner is asked for as they cancel a work, which is kept with the cancel.
 export const CANCEL_WHY = 'Why it is cancelled, in a sentence, such as the item it was joined into';
 
+/// The reason a cancel was given, as a work's state line and the System view's list of cancels say it: on pointing at
+/// it, what it is; and where whoever cancelled gave none, that.
+export const CANCELLED_WHY = { title: 'Why its item was cancelled', none: 'no reason given' } as const;
+
 /// Whether a work has ended: merged, or its item cancelled.
 export function hasEnded(summary: Pick<Summary, 'now'>): boolean {
   return summary.now.kind === 'merged' || summary.now.kind === 'cancelled';
