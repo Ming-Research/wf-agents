@@ -1337,6 +1337,7 @@ version = "0.1.0"
 dependencies = [
  "decide",
  "serde",
+ "serde_json",
  "sha1_smol",
  "test_support",
  "third-party",
