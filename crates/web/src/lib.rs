@@ -17,6 +17,8 @@
 //! - With the engine running, the items and the works ([`interface`], whose types are in [`works`], the items kept
 //!   between reads in [`items_cache`]), and what needs whoever plans the work, what came since a mark and what stands,
 //!   again from time to time ([`attention`]).
+//! - `GET /api/v1/engine/build`: the commit the program the engine runs as was built from ([`build`]), which installing a
+//!   new build reads.
 //! - `GET /api/v1/backup`: how the copies of the database stand ([`copies`]).
 //! - The observations of the installation ([`observations`]).
 //! - `GET /api/v1/system`: how the whole system went over a span of time ([`system`]).
@@ -27,17 +29,23 @@
 //! Wherever they are served, a request that could come from a page of another site is refused before it reaches a
 //! route, by the module `guard`.
 
+#![cfg_attr(
+    test,
+    allow(clippy::disallowed_methods, reason = "the tests start programs of their own")
+)]
 #[cfg(test)]
 #[macro_use]
 extern crate test_support;
 
 pub mod attention;
+pub mod build;
 pub mod copies;
 pub mod given;
 mod guard;
 pub mod interface;
 pub mod items_cache;
 pub mod observations;
+pub mod outside;
 pub mod page;
 pub mod plan;
 pub mod pulls;

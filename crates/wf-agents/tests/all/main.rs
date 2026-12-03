@@ -2,6 +2,7 @@
 //! file, so that the crate is linked with its tests once (principle 4 of `docs/fast-checks.md`). Each module holds the
 //! tests of one part of the crate.
 
+#![allow(clippy::disallowed_methods, reason = "the tests start programs of their own")]
 #[macro_use]
 extern crate test_support;
 
@@ -10,7 +11,9 @@ mod check;
 mod deliver;
 mod engine;
 mod engineer;
+mod installing;
 mod settings;
+mod settings_account;
 mod settings_across;
 mod settings_faults;
 mod situations;

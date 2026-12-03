@@ -8,6 +8,10 @@
 //! (`exec resume`). The program reports no cost: its calls are priced at what the installation's settings give its
 //! models ([`program::Program::reports_cost`]).
 
+#![cfg_attr(
+    test,
+    allow(clippy::disallowed_methods, reason = "the tests start programs of their own")
+)]
 #[cfg(test)]
 #[macro_use]
 extern crate test_support;
@@ -231,7 +235,28 @@ impl program::Program for Codex {
 
 #[cfg(test)]
 mod tests {
+    use program::Program;
+
     use super::*;
+
+    // The settings are told which variables are a credential above an account's key and which the program reads itself:
+    // an API key and an access token of its own, and every variable of its two prefixes. Fails where a settings file
+    // could give the program a credential of no account's.
+    #[test]
+    fn the_credentials_above_an_accounts_key_and_the_variables_it_reads_are_told_to_the_settings() {
+        for name in ["OPENAI_API_KEY", "CODEX_ACCESS_TOKEN"] {
+            assert!(Codex.credential(name), "{name}");
+        }
+        for name in ["CODEX_HOME", "OPENAI_BASE_URL", "PATH", ""] {
+            assert!(!Codex.credential(name), "{name}");
+        }
+        for name in ["CODEX_HOME", "OPENAI_BASE_URL", "OPENAI_API_KEY"] {
+            assert!(Codex.owns(name), "{name}");
+        }
+        for name in ["PATH", "HOME", "ANTHROPIC_API_KEY"] {
+            assert!(!Codex.owns(name), "{name}");
+        }
+    }
 
     #[test]
     fn the_models_the_command_line_takes_are_known_and_others_are_not() {

@@ -11,7 +11,7 @@ extern crate test_support;
 use std::collections::BTreeMap;
 
 use decide::run::{Failure, Limit, Unmet};
-use decide::{BlockId, CallId, Hindrance, Records, RunId, Seq, Who};
+use decide::{BlockId, CallId, CellId, Hindrance, Records, RunId, Seq, Who};
 use serde::{Deserialize, Serialize};
 
 pub mod filled;
@@ -273,6 +273,21 @@ impl Work {
         let names = (r.started.iter().map(|s| s.run.0)).chain(r.called.iter().map(|c| c.call.0));
         // default: a work with no run or call has no name taken, so the first name is one.
         names.max().unwrap_or(0) + 1
+    }
+
+    /// The run of the cell whose round is under way, where one is: a run that has neither finished nor been abandoned
+    /// and has begun more rounds than have ended.
+    pub fn run_under_way(&self, cell: &CellId) -> Option<RunId> {
+        let r = &self.records;
+        (r.started.iter())
+            .filter(|s| s.cell == *cell)
+            .map(|s| s.run)
+            .find(|run| {
+                let open = !r.finished.iter().any(|f| f.run == *run) && !r.abandoned.iter().any(|a| a.run == *run);
+                let began = r.rounds.iter().filter(|x| x.run == *run).count();
+                let ended = r.returned.iter().filter(|x| x.run == *run).count();
+                open && began > ended
+            })
     }
 
     /// Whether a round of the work or a tool run for it is under way: a round began and has not ended, whatever became
@@ -784,5 +799,46 @@ mod tests {
             at: Seq(9),
         });
         assert!(!work.under_way(), "the tool has its result");
+    }
+
+    // The run of a cell whose round is under way is found for a run that is open with a round begun and not ended, and
+    // for no other: not one at rest, finished or abandoned, and not one of another cell.
+    #[test]
+    fn the_run_of_a_cell_with_a_round_under_way_is_found_only_while_the_run_is_open() {
+        let cell = |name: &str| CellId::from(name);
+        let mut work = Work::default();
+        for (run, name) in [(1, "write"), (2, "merge")] {
+            work.records.started.push(decide::Started {
+                run: RunId(run),
+                cell: cell(name),
+                at: Seq(run),
+                because: Vec::new(),
+                basis: BTreeMap::new(),
+            });
+        }
+        assert_eq!(work.run_under_way(&cell("merge")), None, "no round has begun");
+        work.records.rounds.push(decide::Round {
+            run: RunId(2),
+            at: Seq(3),
+        });
+        assert_eq!(work.run_under_way(&cell("merge")), Some(RunId(2)));
+        assert_eq!(work.run_under_way(&cell("write")), None, "not this cell's");
+        work.records.returned.push(decide::Returned {
+            run: RunId(2),
+            at: Seq(4),
+            calls_line: None,
+        });
+        assert_eq!(work.run_under_way(&cell("merge")), None, "the round has ended");
+        // A second round begun is under way again, until its run is abandoned or finished.
+        work.records.rounds.push(decide::Round {
+            run: RunId(2),
+            at: Seq(5),
+        });
+        assert_eq!(work.run_under_way(&cell("merge")), Some(RunId(2)));
+        work.records.abandoned.push(decide::Abandoned {
+            run: RunId(2),
+            at: Seq(6),
+        });
+        assert_eq!(work.run_under_way(&cell("merge")), None, "its run was abandoned");
     }
 }

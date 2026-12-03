@@ -11,8 +11,12 @@ use uuid::Uuid;
 
 use crate::commit_lines::Whose;
 use crate::host::NotMerged;
+use crate::programs::Git;
 use crate::settings::Project;
 use flow::agents::{Commits, fill};
+
+/// What every git command of the engine's is given before its own arguments, as the entry gives it.
+pub use crate::programs::SAFE;
 
 mod aside;
 pub(crate) use aside::set_aside_for;
@@ -87,34 +91,12 @@ pub(crate) struct Said {
     pub(crate) err: String,
 }
 
-/// What every git command of the engine's is given before its own arguments: no file-system monitor, no hook, no
-/// signing, and no going into submodules, so that nothing the repository's configuration names is run by these
-/// settings, and nothing a submodule's own configuration names, which no check of the engine's reads. A work's
-/// worktree shares that configuration with the owner's checkout, and an agent may write it; what else of it could run
-/// a program is refused before each act ([`configuration`]).
-pub const SAFE: [&str; 14] = [
-    "-c",
-    "core.fsmonitor=false",
-    "-c",
-    "core.hooksPath=/dev/null",
-    "-c",
-    "commit.gpgSign=false",
-    "-c",
-    "merge.verifySignatures=false",
-    "-c",
-    "submodule.recurse=false",
-    "-c",
-    "fetch.recurseSubmodules=false",
-    "-c",
-    "push.recurseSubmodules=no",
-];
-
-/// Runs git in the directory; says why where it cannot be started. Git is given, of the engine's environment, only
-/// what the agents are given of it (`cli::KEPT` and every `LC_*`), with the engine's own `HOME`, which holds the git
-/// configuration of the owner and not the agents' empty home, so that no `GIT_*` variable of the engine's reaches it
-/// but the one set here.
-pub(crate) async fn said(dir: &Path, args: &[&str]) -> Result<Said, String> {
-    said_with(dir, &With::default(), args).await
+/// Runs git for the purpose in the directory; says why where it cannot be started. Git is given, of the engine's
+/// environment, only what the agents are given of it (`cli::KEPT` and every `LC_*`), with the engine's own `HOME`,
+/// which holds the git configuration of the owner and not the agents' empty home, so that no `GIT_*` variable of the
+/// engine's reaches it but the one the entry sets ([`crate::programs::git`]).
+pub(crate) async fn said(purpose: Git, dir: &Path, args: &[&str]) -> Result<Said, String> {
+    said_with(purpose, dir, &With::default(), args).await
 }
 
 /// How long a git command may take before it is given up: a fetch or a push of a large repository over a slow
@@ -131,9 +113,9 @@ pub(crate) struct With {
     pub(crate) env: Vec<(String, String)>,
 }
 
-/// Runs git in the directory as [`said`] does, with what is given beside its arguments.
-pub(crate) async fn said_with(dir: &Path, with: &With, args: &[&str]) -> Result<Said, String> {
-    let output = crate::process::output(command(dir, with, args), LIMIT).await?;
+/// Runs git for the purpose in the directory as [`said`] does, with what is given beside its arguments.
+pub(crate) async fn said_with(purpose: Git, dir: &Path, with: &With, args: &[&str]) -> Result<Said, String> {
+    let output = crate::process::output(command(purpose, dir, with, args), LIMIT).await?;
     Ok(Said {
         ok: output.status.success(),
         code: output.status.code(),
@@ -142,46 +124,32 @@ pub(crate) async fn said_with(dir: &Path, with: &With, args: &[&str]) -> Result<
     })
 }
 
-/// The git command [`said_with`] runs in the directory: git by its path ([`crate::programs`]), given of the engine's
-/// environment only what [`said`] says.
-fn command(dir: &Path, with: &With, args: &[&str]) -> Command {
-    Command::from(build(dir, with, args))
+/// The git command [`said_with`] runs for the purpose in the directory, as [`build`] makes it.
+fn command(purpose: Git, dir: &Path, with: &With, args: &[&str]) -> Command {
+    Command::from(build(purpose, dir, with, args))
 }
 
-/// The one place the engine starts git from: every git command of the engine's, whether it is waited for in a task
-/// ([`said_with`], [`cat_file`]) or in a thread ([`blocking`]), is made here, so that each has [`SAFE`], an
-/// environment of only what [`said`] says, and no prompt and no input unless its caller gives one. A test of the
-/// repository (`git_sites` of the command crate) fails where git is started from any other place.
-fn build(dir: &Path, with: &With, args: &[&str]) -> std::process::Command {
-    #[cfg(test)]
-    tests::starts::record(dir, args);
-    let settings = (with.settings.iter()).flat_map(|setting| ["-c", setting.as_str()]);
-    let mut command = crate::programs::command_std("git");
-    command
-        .arg("-C")
-        .arg(dir)
-        .args(SAFE)
-        .args(settings)
-        .args(args)
-        .env_clear()
-        .envs(crate::programs::kept().iter().cloned())
-        .envs(with.env.iter().cloned())
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .stdin(std::process::Stdio::null());
+/// Every git command of the engine's, whether it is waited for in a task ([`said_with`], [`cat_file`]) or in a thread
+/// ([`blocking`]): made by the entry ([`crate::programs::git`]), which gives it [`SAFE`], an environment of only what
+/// [`said`] says, and no prompt and no input unless its caller gives one; with what it is given beside its arguments.
+fn build(purpose: Git, dir: &Path, with: &With, args: &[&str]) -> std::process::Command {
+    let mut command = crate::programs::git(purpose, dir, &with.settings, args);
+    command.envs(with.env.iter().cloned());
     command
 }
 
-/// Runs git in the directory and waits for it in the thread that calls, for the places that are not tasks: what it
-/// printed and how it ended, or why it cannot be started. It is given no time to end in, as the reads of one object or
-/// one path of a commit that use it end at once.
-pub(crate) fn blocking(dir: &Path, args: &[&str]) -> std::io::Result<std::process::Output> {
-    build(dir, &With::default(), args).output()
+/// Runs git for the purpose in the directory and waits for it in the thread that calls, for the places that are not
+/// tasks: what it printed and how it ended, or why it cannot be started. It is given no time to end in, as the reads of
+/// one object or one path of a commit that use it end at once.
+pub(crate) fn blocking(purpose: Git, dir: &Path, args: &[&str]) -> std::io::Result<std::process::Output> {
+    build(purpose, dir, &With::default(), args).output()
 }
 
-/// Runs git in the directory as [`blocking`] does and gives its standard output as text; or says what git said where
-/// it failed. For the places that cannot take the engine's crates in, which are given it as a function.
+/// Runs git in the directory as [`blocking`] does, for the settings page's keeping of the installation's file
+/// ([`Git::Settings`]), and gives its standard output as text; or says what git said where it failed. The page cannot
+/// take the engine's crates in, and is given it as a function.
 pub fn blocking_text(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let out = blocking(dir, args).map_err(|e| format!("git cannot be run: {e}"))?;
+    let out = blocking(Git::Settings, dir, args).map_err(|e| format!("git cannot be run: {e}"))?;
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     } else {
@@ -193,14 +161,14 @@ pub fn blocking_text(dir: &Path, args: &[&str]) -> Result<String, String> {
     }
 }
 
-/// Runs git in the directory and gives its standard output; or says what failed, with what git said.
-pub(crate) async fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
-    git_with(dir, &With::default(), args).await
+/// Runs git for the purpose in the directory and gives its standard output; or says what failed, with what git said.
+pub(crate) async fn git(purpose: Git, dir: &Path, args: &[&str]) -> Result<String, String> {
+    git_with(purpose, dir, &With::default(), args).await
 }
 
-/// Runs git in the directory as [`git`] does, with what is given beside its arguments.
-pub(crate) async fn git_with(dir: &Path, with: &With, args: &[&str]) -> Result<String, String> {
-    let said = said_with(dir, with, args).await?;
+/// Runs git for the purpose in the directory as [`git`] does, with what is given beside its arguments.
+pub(crate) async fn git_with(purpose: Git, dir: &Path, with: &With, args: &[&str]) -> Result<String, String> {
+    let said = said_with(purpose, dir, with, args).await?;
     if said.ok {
         Ok(said.out)
     } else {
@@ -209,10 +177,10 @@ pub(crate) async fn git_with(dir: &Path, with: &With, args: &[&str]) -> Result<S
     }
 }
 
-/// Runs git in the directory as [`git`] does, and gives its standard output byte for byte, where a text made of it
-/// could be the same of two outputs.
+/// Reads with git in the directory as [`git`] does, and gives its standard output byte for byte, where a text made of
+/// it could be the same of two outputs.
 pub(crate) async fn bytes(dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
-    let output = crate::process::output(command(dir, &With::default(), args), LIMIT).await?;
+    let output = crate::process::output(command(Git::Read, dir, &With::default(), args), LIMIT).await?;
     if output.status.success() {
         return Ok(output.stdout);
     }
@@ -311,7 +279,7 @@ async fn cat_file<S: AsRef<str>>(dir: &Path, lines: &[S], mode: &str) -> Result<
             "git cat-file cannot be given {line:?}, which holds a line break or a NUL, or ends in a carriage return"
         ));
     }
-    let mut reading = command(dir, &With::default(), &["cat-file", mode]);
+    let mut reading = command(Git::Read, dir, &With::default(), &["cat-file", mode]);
     reading
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
@@ -380,7 +348,12 @@ fn text(path: &Path) -> String {
 /// Whether the work's branch is made already, as a work's that was cancelled and reopened, or one whose start was cut
 /// off, has it.
 pub(crate) async fn branch_made(project: &Project, place: &Place) -> Result<bool, String> {
-    let found = said(&project.repo, &["rev-parse", "--verify", "--quiet", &place.reference()]).await?;
+    let found = said(
+        Git::Read,
+        &project.repo,
+        &["rev-parse", "--verify", "--quiet", &place.reference()],
+    )
+    .await?;
     Ok(found.ok)
 }
 
@@ -391,12 +364,14 @@ pub async fn start(project: &Project, place: &Place, at: &str, main: &str) -> Re
     configuration(project, place).await?;
     let repo = &project.repo;
     let branch = place.reference();
-    let kept = said(repo, &["rev-parse", "--verify", "--quiet", &branch]).await?.ok;
+    let kept = said(Git::Read, repo, &["rev-parse", "--verify", "--quiet", &branch])
+        .await?
+        .ok;
     // The commit of main the branch started from, where the branch is made here at `at`: the newest commit `at` and
     // main have in common, which is asked before the branch is made.
     let mut made_from = None;
     if place.dir.exists() {
-        let on = git(&place.dir, &["symbolic-ref", "--quiet", "HEAD"]).await?;
+        let on = git(Git::Read, &place.dir, &["symbolic-ref", "--quiet", "HEAD"]).await?;
         if on != branch {
             return Err(format!(
                 "{} is there already, and is not the worktree of the branch {branch}: it is on {on}",
@@ -410,11 +385,11 @@ pub async fn start(project: &Project, place: &Place, at: &str, main: &str) -> Re
                 .map_err(|e| format!("{}: {e}", parent.display()))?;
         }
         // A worktree whose directory was taken away is still named by the repository until it is pruned.
-        git(repo, &["worktree", "prune"]).await?;
+        git(Git::Change, repo, &["worktree", "prune"]).await?;
         let dir = text(&place.dir);
         // `worktree add` checks a branch out by its short name; given the full reference it would detach HEAD.
         if kept {
-            git(repo, &["worktree", "add", &dir, &place.branch]).await?;
+            git(Git::Change, repo, &["worktree", "add", &dir, &place.branch]).await?;
         } else {
             // A branch with no history in common with main could never be merged into it. It is refused before the
             // branch is made: a branch made is taken as it is by the next start, which reads nothing of what the item
@@ -423,7 +398,7 @@ pub async fn start(project: &Project, place: &Place, at: &str, main: &str) -> Re
             let shared = match at == main && is_an_id(main) {
                 true => main.to_string(),
                 false => {
-                    let shared = said(repo, &["merge-base", main, at]).await?;
+                    let shared = said(Git::Read, repo, &["merge-base", main, at]).await?;
                     match shared.code {
                         Some(0) => shared.out,
                         Some(1) => {
@@ -436,13 +411,13 @@ pub async fn start(project: &Project, place: &Place, at: &str, main: &str) -> Re
                     }
                 }
             };
-            git(repo, &["worktree", "add", "-b", &place.branch, &dir, at]).await?;
+            git(Git::Change, repo, &["worktree", "add", "-b", &place.branch, &dir, at]).await?;
             made_from = Some(shared);
         }
     }
     let from = match made_from {
         Some(from) => from,
-        None => git(repo, &["merge-base", main, &branch]).await?,
+        None => git(Git::Read, repo, &["merge-base", main, &branch]).await?,
     };
     Ok(Started {
         place: place.clone(),
@@ -483,7 +458,7 @@ pub async fn remove(project: &Project, place: &Place) -> Result<(), String> {
             .map_err(|e| format!("{}: {e}", aside.display()))?;
     }
     // A worktree whose directory was taken away by hand is named by the repository until it is pruned.
-    git(&project.repo, &["worktree", "prune"]).await?;
+    git(Git::Change, &project.repo, &["worktree", "prune"]).await?;
     Ok(())
 }
 
@@ -496,7 +471,7 @@ async fn take_away(project: &Project, place_dir: &Path) -> Result<(), String> {
             .await
             .map_err(|e| format!("{}: {e}", place_dir.display()))?;
         // Asked of git's list rather than read from what it answers, which is in the language of the machine's locale.
-        let listed = git(repo, &["worktree", "list", "--porcelain"]).await?;
+        let listed = git(Git::Read, repo, &["worktree", "list", "--porcelain"]).await?;
         let mut ours = false;
         for named in listed.lines().filter_map(|line| line.strip_prefix("worktree ")) {
             ours |= match tokio::fs::canonicalize(named).await {
@@ -508,7 +483,7 @@ async fn take_away(project: &Project, place_dir: &Path) -> Result<(), String> {
             };
         }
         if ours {
-            let removed = git(repo, &["worktree", "remove", "--force", &text(place_dir)]).await;
+            let removed = git(Git::Change, repo, &["worktree", "remove", "--force", &text(place_dir)]).await;
             if let Err(why) = removed {
                 // A command run in the worktree may leave a directory that does not let its owner take a file out of
                 // it, which git cannot take away, and git has taken away part of the worktree by then, so that it
@@ -524,7 +499,7 @@ async fn take_away(project: &Project, place_dir: &Path) -> Result<(), String> {
                 tokio::fs::remove_dir_all(&dir)
                     .await
                     .map_err(|e| format!("{}: {e}", dir.display()))?;
-                git(repo, &["worktree", "prune"]).await?;
+                git(Git::Change, repo, &["worktree", "prune"]).await?;
             }
         }
     }
@@ -629,6 +604,7 @@ pub(crate) async fn check_out(project: &Project, place: &Place, dir: PathBuf, co
     take_away(project, &dir).await?;
     // `--force`: the repository may name a checkout of this place whose directory a stopped engine's run lost.
     git(
+        Git::Change,
         &project.repo,
         &["worktree", "add", "--detach", "--force", &text(&dir), commit],
     )
@@ -659,7 +635,13 @@ pub fn worktree(place: &Place) -> Result<PathBuf, String> {
 ///
 /// A name with characters outside ASCII is listed as written, not as git's escape of its bytes.
 pub(crate) async fn uncommitted(dir: &Path) -> Result<String, String> {
-    git_with(dir, &verbatim(), &["status", "--porcelain", "--untracked-files=no"]).await
+    git_with(
+        Git::Read,
+        dir,
+        &verbatim(),
+        &["status", "--porcelain", "--untracked-files=no"],
+    )
+    .await
 }
 
 /// The files and directories of the worktree that git does not track and does not ignore, one to a line, a directory
@@ -667,6 +649,7 @@ pub(crate) async fn uncommitted(dir: &Path) -> Result<String, String> {
 /// characters outside ASCII is listed as written, not as git's escape of its bytes.
 pub(crate) async fn untracked(dir: &Path) -> Result<String, String> {
     git_with(
+        Git::Read,
         dir,
         &verbatim(),
         &["ls-files", "--others", "--exclude-standard", "--directory"],
@@ -696,7 +679,10 @@ fn taking_in(project: &Project, main: &str, whose: Whose) -> String {
 pub(crate) async fn take_in(dir: &Path, main: &str, project: &Project, whose: Whose) -> Result<(String, bool), String> {
     let message = taking_in(project, main, whose);
     let commits = &project.commits;
-    if said(dir, &["merge-base", "--is-ancestor", main, "HEAD"]).await?.ok {
+    if said(Git::Read, dir, &["merge-base", "--is-ancestor", main, "HEAD"])
+        .await?
+        .ok
+    {
         // The check's own merge of this main, made by a check that stopped before it was recorded, is still its own.
         let (head, ours) = head_merged_as(dir, main, &message, commits).await?;
         return Ok((head, ours.is_some()));
@@ -725,7 +711,7 @@ async fn head_merged_as(
     message: &str,
     commits: &Commits,
 ) -> Result<(String, Option<(String, String)>), String> {
-    let head = git(dir, &["log", "-1", "--format=%H%x00%ae%x00%P%x00%B", "HEAD"]).await?;
+    let head = git(Git::Read, dir, &["log", "-1", "--format=%H%x00%ae%x00%P%x00%B", "HEAD"]).await?;
     let fields: Vec<&str> = head.splitn(4, '\0').collect();
     let [commit, email, parents, body] = fields.as_slice() else {
         return Err(format!("git log said {head:?} of HEAD, which is not its four fields"));
@@ -785,14 +771,14 @@ pub(crate) async fn merge_as(dir: &Path, main: &str, message: &str, commits: &Co
     // What stands in the way of the merge and is no commit's is set aside first; where the merge then fails, it is put
     // back, so that the worktree is as it was.
     let merged = match aside::set_aside(dir, main).await {
-        Ok(()) => git_with(dir, &with, &args).await,
+        Ok(()) => git_with(Git::Change, dir, &with, &args).await,
         Err(why) => Err(why),
     };
     if let Err(mut why) = merged {
         // Where the merge is under way and cannot be taken back, the worktree stands in it, which is said.
-        match said(dir, &["rev-parse", "--quiet", "--verify", "MERGE_HEAD"]).await {
+        match said(Git::Read, dir, &["rev-parse", "--quiet", "--verify", "MERGE_HEAD"]).await {
             Ok(merging) if merging.ok => {
-                why = with_abort(why, git(dir, &["merge", "--abort"]).await);
+                why = with_abort(why, git(Git::Change, dir, &["merge", "--abort"]).await);
             }
             Ok(_) => {}
             Err(look) => why = format!("{why}\nWhether the merge is still under way could not be read: {look}"),
@@ -810,7 +796,7 @@ pub(crate) async fn merge_as(dir: &Path, main: &str, message: &str, commits: &Co
             }
         });
     }
-    git(dir, &["rev-parse", "HEAD"]).await
+    git(Git::Read, dir, &["rev-parse", "HEAD"]).await
 }
 
 /// Why a merge failed, and, where the engine had set files aside for it, how many, and where those that could not be
@@ -832,12 +818,13 @@ fn failed_with(why: String, set_aside: usize, left: &[String]) -> String {
 /// Whether a merge is under way in the worktree, begun and not committed: by an agent, or by the engine before it
 /// stopped. Only whoever began it can tell what it holds, so the engine never takes one back.
 pub(crate) async fn merging(dir: &Path) -> Result<bool, String> {
-    Ok(said(dir, &["rev-parse", "--quiet", "--verify", "MERGE_HEAD"]).await?.ok)
+    let merge_head = said(Git::Read, dir, &["rev-parse", "--quiet", "--verify", "MERGE_HEAD"]).await?;
+    Ok(merge_head.ok)
 }
 
 /// That the worktree is on the work's branch, or why it is not: what the engine commits there must go on the branch.
 pub(crate) async fn on_branch(place: &Place) -> Result<(), String> {
-    let on = said(&place.dir, &["symbolic-ref", "--quiet", "HEAD"]).await?;
+    let on = said(Git::Read, &place.dir, &["symbolic-ref", "--quiet", "HEAD"]).await?;
     if on.ok && on.out == place.reference() {
         return Ok(());
     }
@@ -879,7 +866,7 @@ pub(crate) async fn merge_of(project: &Project, main: &str, commit: &str) -> Res
         main,
         commit,
     ];
-    let merged = said_with(&project.repo, &verbatim(), &args).await?;
+    let merged = said_with(Git::Read, &project.repo, &verbatim(), &args).await?;
     match merged.code {
         Some(0) => match merged.out.lines().next() {
             Some(tree) => Ok(Merged::Clean(tree.to_string())),
@@ -913,7 +900,12 @@ pub(crate) async fn conflicts(project: &Project, main: &str, commit: &str) -> Re
 /// there.
 pub(crate) async fn work_messages(repo: &Path, base: &str, head: &str) -> Result<Vec<String>, String> {
     let range = format!("{base}..{head}");
-    let log = git(repo, &["log", "--reverse", "--no-merges", "--format=%B%x00", &range]).await?;
+    let log = git(
+        Git::Read,
+        repo,
+        &["log", "--reverse", "--no-merges", "--format=%B%x00", &range],
+    )
+    .await?;
     Ok(log
         .split('\0')
         .map(|message| message.trim().to_string())
@@ -939,7 +931,7 @@ pub async fn merge(
     // The configuration is refused first: the look at what the owner's checkout holds uncommitted runs the filters it
     // names on a file whose time changed.
     configuration(project, place).await?;
-    let on = git(repo, &["symbolic-ref", "--quiet", "--short", "HEAD"]).await?;
+    let on = git(Git::Read, repo, &["symbolic-ref", "--quiet", "--short", "HEAD"]).await?;
     if on != project.main {
         return Err(NotMerged::refused(format!(
             "the repository's checkout {} is on {on}, not on the main branch {}",
@@ -955,7 +947,7 @@ pub async fn merge(
         )));
     }
     let merging = || async {
-        said(repo, &["rev-parse", "--quiet", "--verify", "MERGE_HEAD"])
+        said(Git::Read, repo, &["rev-parse", "--quiet", "--verify", "MERGE_HEAD"])
             .await
             .map(|s| s.ok)
     };
@@ -965,7 +957,7 @@ pub async fn merge(
             repo.display()
         )));
     }
-    let head = git(repo, &["rev-parse", &place.reference()]).await?;
+    let head = git(Git::Read, repo, &["rev-parse", &place.reference()]).await?;
     if let Some(checked) = checked
         && head != checked
     {
@@ -975,33 +967,40 @@ pub async fn merge(
             place.reference()
         )));
     }
-    if said(repo, &["merge-base", "--is-ancestor", &head, "HEAD"]).await?.ok {
+    if said(Git::Read, repo, &["merge-base", "--is-ancestor", &head, "HEAD"])
+        .await?
+        .ok
+    {
         // Merged already, before the process stopped, or nothing to merge: the merge commit is the newest commit of
         // the main branch with the branch's head among its later parents.
-        let lines = git(repo, &["rev-list", "--first-parent", "--parents", "HEAD"]).await?;
+        let lines = git(Git::Read, repo, &["rev-list", "--first-parent", "--parents", "HEAD"]).await?;
         let merge = (lines.lines())
             .map(|line| line.split(' ').collect::<Vec<_>>())
             .find(|commits| commits.iter().skip(2).any(|parent| *parent == head))
             .map(|commits| commits[0].to_string());
         return match merge {
             Some(merge) => Ok(merge),
-            None => Ok(git(repo, &["rev-parse", "HEAD"]).await?),
+            None => Ok(git(Git::Read, repo, &["rev-parse", "HEAD"]).await?),
         };
     }
-    if checked.is_some() && !said(repo, &["merge-base", "--is-ancestor", "HEAD", &head]).await?.ok {
-        let main = git(repo, &["rev-parse", "HEAD"]).await?;
+    if checked.is_some()
+        && !said(Git::Read, repo, &["merge-base", "--is-ancestor", "HEAD", &head])
+            .await?
+            .ok
+    {
+        let main = git(Git::Read, repo, &["rev-parse", "HEAD"]).await?;
         return Err(NotMerged::Moved { main, checked: head });
     }
     let words = fill(&project.commits.merge, &[("branch", &place.branch), ("name", name)]);
     let message = whose.ending(&project.commits, &words);
     let args = ["merge", "--no-ff", "-m", &message, &head];
-    if let Err(mut why) = git(repo, &args).await {
+    if let Err(mut why) = git(Git::Change, repo, &args).await {
         if merging().await? {
-            why = with_abort(why, git(repo, &["merge", "--abort"]).await);
+            why = with_abort(why, git(Git::Change, repo, &["merge", "--abort"]).await);
         }
         return Err(why.into());
     }
-    Ok(git(repo, &["rev-parse", "HEAD"]).await?)
+    Ok(git(Git::Read, repo, &["rev-parse", "HEAD"]).await?)
 }
 
 /// Refuses, saying each key, a repository whose own configuration could make git run a program during the engine's
@@ -1029,7 +1028,7 @@ pub async fn repository_configuration(project: &Project) -> Result<(), String> {
 async fn refused(project: &Project, dirs: &[PathBuf]) -> Result<(), String> {
     let mut found = std::collections::BTreeSet::new();
     for dir in dirs {
-        let listed = git(dir, &["config", "--list", "--show-scope", "--includes"]).await?;
+        let listed = git(Git::Read, dir, &["config", "--list", "--show-scope", "--includes"]).await?;
         for line in listed.lines() {
             let Some((scope, entry)) = line.split_once('\t') else {
                 continue;

@@ -111,7 +111,7 @@ mod tests {
     async fn a_call_of_run_tests_on_a_branch_that_merges_starts_git_this_often_before_the_host_runs_it() {
         let (repo, _) = moved("weather.txt").await;
         let (_, starts) = crate::git::tests::starts::counted(&repo, checked(&repo)).await;
-        crate::git::tests::starts::made(&starts, 5);
+        crate::git::tests::starts::made(&starts, &[("git read", 5)]);
     }
 
     #[tokio::test]

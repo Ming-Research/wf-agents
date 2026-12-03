@@ -7,6 +7,7 @@
 //! credential gives none, `gh` is not run, and the call fails saying why. The token is given in the environment alone,
 //! never as an argument, and nothing `gh` is given is said where it fails.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
@@ -17,11 +18,12 @@ use tokio::io::AsyncWriteExt;
 
 use super::Credential;
 use super::api::{
-    Api, Check, File, Jobs, Latest, Layer, Listed, OPEN_PULLS, One, Outcome, Past, Pull, RateLimit, Run, Runner,
-    Runners, State, WINDOW, Window,
+    Api, COMMITS, Check, File, Jobs, Latest, Layer, Listed, OPEN_PULLS, One, Outcome, Past, Pull, RateLimit, Run,
+    Runner, Runners, State, WINDOW, Window,
 };
 use crate::acts::failing::told_by_its_words;
 use crate::host::Failed;
+use crate::programs::Purpose;
 use decide::{Obstacle, Retry};
 
 /// GitHub's REST API, through `gh`, in one repository.
@@ -128,7 +130,7 @@ impl Gh {
         if body.is_some() {
             args.extend(["--input", "-"]);
         }
-        let mut child = crate::programs::command(&self.command)
+        let mut child = crate::programs::command(Purpose::GitHub(&self.command))
             .args(&args)
             .env_clear()
             .envs(self.env.iter().cloned())
@@ -178,7 +180,7 @@ impl Gh {
     /// where it failed, or why the credential gave no token, in which case `gh` is not run.
     async fn output(&self, args: &[&str], limit: Duration) -> Result<String, Failed> {
         let token = self.credential.token().await?;
-        let child = crate::programs::command(&self.command)
+        let child = crate::programs::command(Purpose::GitHub(&self.command))
             .args(args)
             .env_clear()
             .envs(self.env.iter().cloned())
@@ -536,6 +538,15 @@ impl Api for Gh {
         }
     }
 
+    async fn branch_head(&self, branch: &str) -> Result<String, Failed> {
+        let path = format!("repos/{}/commits/{branch}", self.repository);
+        let found = self.json("GET", &path, None, &[200]).await?;
+        let sha = found["sha"]
+            .as_str()
+            .ok_or_else(|| format!("GitHub's answer to GET {path} has no `sha`"))?;
+        Ok(sha.to_string())
+    }
+
     async fn rate_limit(&self) -> Result<RateLimit, Failed> {
         let listed = self.json("GET", "rate_limit", None, &[200]).await?;
         let core = &listed["resources"]["core"];
@@ -602,6 +613,12 @@ impl Api for Gh {
     async fn edit(&self, number: u64, title: &str, body: &str) -> Result<(), Failed> {
         let (method, path, asked) = editing(&self.repository, number, title, body);
         self.want(method, &path, Some(asked), &[200]).await.map(|_| ())
+    }
+
+    async fn commit_pulls(&self, base: &str, commits: &[String]) -> Result<BTreeMap<String, Vec<u64>>, Failed> {
+        let (method, path, asked) = pulling(&self.repository, commits)?;
+        let answer = self.json(method, &path, Some(asked), &[200]).await?;
+        read_pulls(&answer, base, commits)
     }
 
     async fn ready(&self, node: &str) -> Result<(), Failed> {
@@ -672,6 +689,99 @@ pub(crate) fn readying(node: &str) -> Request {
         "graphql".to_string(),
         json!({ "query": query, "variables": { "id": node } }),
     )
+}
+
+/// The request that asks which pull requests each of these commits is part of: one aliased lookup of each, `c0`, `c1`
+/// and so on, in the order given. The names of the commits go as variables, never in the text of the query. GitHub's
+/// REST API answers for one commit a request, which a hundred commits would make a hundred.
+pub(crate) fn pulling(repository: &str, commits: &[String]) -> Result<Request, Failed> {
+    if commits.len() > COMMITS {
+        return Err(Failed::from(format!(
+            "{} commits are asked about at once, where {COMMITS} are the most",
+            commits.len()
+        )));
+    }
+    let (owner, name) = repository
+        .split_once('/')
+        .ok_or_else(|| format!("the repository {repository:?} is not `owner/name`"))?;
+    let mut declared = String::from("$owner: String!, $name: String!");
+    let mut lookups = String::new();
+    let mut variables = serde_json::Map::new();
+    variables.insert("owner".into(), json!(owner));
+    variables.insert("name".into(), json!(name));
+    for (i, commit) in commits.iter().enumerate() {
+        declared.push_str(&format!(", $c{i}: GitObjectID!"));
+        lookups.push_str(&format!(
+            " c{i}: object(oid: $c{i}) {{ ... on Commit {{ associatedPullRequests(first: 10) {{ pageInfo {{ \
+             hasNextPage }} nodes {{ number merged baseRefName }} }} }} }}"
+        ));
+        variables.insert(format!("c{i}"), json!(commit));
+    }
+    let query = format!("query({declared}) {{ repository(owner: $owner, name: $name) {{{lookups} }} }}");
+    Ok((
+        "POST",
+        "graphql".to_string(),
+        json!({ "query": query, "variables": Value::Object(variables) }),
+    ))
+}
+
+/// What GitHub's answer to [`pulling`] says: for each commit asked about, the numbers of the pull requests that are
+/// merged and into `base`, the smallest first. GraphQL says what it refused with a status of 200, in `errors`. An
+/// answer that lacks something it should hold, a commit that is none or that GitHub has not, and a list of pull
+/// requests GitHub cut short, are each a failure that says which: none is read as a commit with no pull request.
+pub(crate) fn read_pulls(answer: &Value, base: &str, commits: &[String]) -> Result<BTreeMap<String, Vec<u64>>, Failed> {
+    if let Some(errors) = answer["errors"].as_array()
+        && !errors.is_empty()
+    {
+        let words: Vec<&str> = errors.iter().filter_map(|e| e["message"].as_str()).collect();
+        return Err(Failed::refused(format!(
+            "GitHub did not say which pull requests the commits are part of: {}",
+            words.join("; ")
+        )));
+    }
+    let lacks = |what: String| {
+        Failed::from(format!(
+            "GitHub's answer to the question of the commits' pull requests has no {what}"
+        ))
+    };
+    let repository = &answer["data"]["repository"];
+    if !repository.is_object() {
+        return Err(lacks("`data.repository`".to_string()));
+    }
+    let mut read = BTreeMap::new();
+    for (i, commit) in commits.iter().enumerate() {
+        let one = &repository[format!("c{i}")];
+        if one.is_null() {
+            return Err(Failed::refused(format!("GitHub does not have the commit {commit}")));
+        }
+        let connection = &one["associatedPullRequests"];
+        let nodes = (connection["nodes"].as_array())
+            .ok_or_else(|| lacks(format!("pull requests of {commit}: it is perhaps no commit")))?;
+        if connection["pageInfo"]["hasNextPage"].as_bool() != Some(false) {
+            return Err(Failed::refused(format!(
+                "GitHub gave only some of the pull requests {commit} is part of, or did not say whether it gave all"
+            )));
+        }
+        let mut numbers = Vec::new();
+        for node in nodes {
+            let (Some(number), Some(merged), Some(into)) = (
+                node["number"].as_u64(),
+                node["merged"].as_bool(),
+                node["baseRefName"].as_str(),
+            ) else {
+                return Err(lacks(format!(
+                    "number, `merged` or `baseRefName` of a pull request of {commit}"
+                )));
+            };
+            if merged && into == base {
+                numbers.push(number);
+            }
+        }
+        numbers.sort_unstable();
+        numbers.dedup();
+        read.insert(commit.clone(), numbers);
+    }
+    Ok(read)
 }
 
 /// The requests that say the comment on the pull request and then close it.
@@ -885,6 +995,7 @@ fn read_all<T>(path: &str, key: &str, entries: &[Value], read: fn(&Value) -> Opt
     }
 }
 
+// external-format(conclusion): GitHub's REST API
 /// A run of a workflow, as GitHub's REST API lists it; none for one with no number, title, status, address or time it
 /// was made.
 fn run(run: &Value) -> Option<Run> {
@@ -909,6 +1020,7 @@ fn run(run: &Value) -> Option<Run> {
     })
 }
 
+// external-format(conclusion): GitHub's REST API
 /// A run of a workflow, whatever started it, as GitHub's REST API lists it; none for one with no number, address,
 /// commit or time it began, nor, where it has completed, time it ended.
 fn past(run: &Value) -> Option<Past> {
@@ -936,6 +1048,7 @@ fn runner(runner: &Value) -> Runner {
     }
 }
 
+// external-format(conclusion): GitHub's REST API
 /// A job of a run as a check; none for a job that has no id or no name. A job that did not run is a check that was
 /// skipped; one that no runner has taken is queued.
 fn job(job: &Value) -> Option<Check> {

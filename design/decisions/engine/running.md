@@ -6,8 +6,9 @@ How the engine runs on a machine: its own process, where it keeps the works' wor
 The engine, its interface and the owner's page are served by one process.
 - rejected: an agent proposed a separate process that serves the page and meets the engine only through the store; the owner rejected it, because the reasons for splitting them did not hold, and one process answers the owner at once and tells the page directly what happens.
 
-### decision a-new-build-is-installed-by-hand
-The program installed is the artifact CI builds for macOS arm64 at one commit, never compiled on the machine; it is installed and started by hand: the engine never installs a build or restarts itself.
+### decision a-new-build-is-installed-by-one-command
+The owner installs the artifact CI builds for macOS arm64 by one command, which checks it, waits for the engine to end, swaps the program and waits for the engine on it; the engine installs nothing.
+- replaced: Installing by the steps of the data directory's README by hand was on main; the owner changed it, because each install needed someone watching it, and a step gone wrong stopped every work: a stop cut off a round, an old setting kept the new engine from starting.
 - replaced: Compiling the program on the machine that runs it at each install was on main; the owner changed it, because about 33 installs in ten days each compiled the whole repository on that machine and fought the running agents for the processor.
 - rejected: an agent proposed building only by hand at the install, for the one commit; the owner rejected it, because every install would wait for a whole build and a commit that does not build on macOS would show only then.
 - rejected: an agent proposed a deployment in which CI builds a package after a merge and the engine restarts on the new package when no round is running; the owner rejected it, because changing the engine by hand is fine once the system improves itself and passes acceptance on the test system.
@@ -43,6 +44,12 @@ An agent's program, like every program the engine runs, is stopped when the engi
 ### decision the-engine-signals-by-the-system-call
 The engine sends a signal to a process group it runs, and looks whether a group or a process is there, by the system call through the crate rustix, and starts no program for either.
 - replaced: Starting the system's `kill` program for each signal and each look was on main; the owner changed it, because a start of an outside program must be shown needed, and a signal is one system call.
+
+### decision programs-are-started-from-one-entry-for-a-named-purpose
+`wf-agents`, the engine and its commands, makes every command of a program by one entry, for a purpose of a fixed list grouped by reason, and clippy refuses `Command::new` elsewhere but in tests.
+- rejected: an agent proposed a guard that reads the sources, with a reason written beside each place that starts a program; the owner rejected it, because a script reading the sources is slow and inexact.
+- rejected: an agent proposed one purpose for each place that starts a program, about 80; the owner rejected it, because nothing keeps a purpose to one place, so it closes no gap and repeats each reason in many entries.
+- replaced: A test reading the sources to hold that git is started from one place, which gives it its settings, was on main; the owner changed it, because the entry gives every start of git its settings however the code names it, and the test knew only the literal word git.
 
 ### decision the-programs-directory-is-the-engines
 The agents' program keeps its settings and sessions in the engine's `profile/`, and deletes none; an account of a login runs in its own directory in `logins/`, which links its sessions to `profile/`.
