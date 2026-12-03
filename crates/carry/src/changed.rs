@@ -1,7 +1,7 @@
 //! What a work changed, as its page shows it, worked out with git in the project's repository: each file between where
 //! the work's branch left main and the work's latest head, and the unified diff of one of them. Only what is committed
-//! is counted: what the work's worktree holds besides is not read. Nothing here writes, and git is told to take no lock
-//! it can do without.
+//! is counted: what the work's worktree holds besides is not read. Nothing here writes: only commits are compared, and
+//! no index is read.
 //!
 //! The work's latest head is its branch while its worktree is there, which holds what it committed since its last round
 //! ended; once the worktree is gone, the reference the engine keeps each head under ([`crate::head::kept`]), or, for a

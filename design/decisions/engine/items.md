@@ -9,3 +9,8 @@ Items relate to one another only by what each depends on, a graph with no cycle:
 ### decision an-items-kind-is-its-flow
 The engine has no kinds of item: an item is added on a flow, and one that only delivers what the items it depends on make runs on `deliver`, whose one cell waits for them to merge or be cancelled.
 - rejected: an agent proposed keeping the engine without kinds and telling a deliverable item apart on the page alone, by a rule that guesses it from the open items under it; the owner rejected it, because each kind of item has its own flow, with its state like any other item's.
+
+### decision an-item-needs-a-parent
+An act that newly leaves an item with no parent of its own project, or an unended one with none unended, is refused on any flow; a new root is only added with `--root`, on a flow with no agent's cell.
+- rejected: the owner proposed leaving the items on the flow that only delivers out of the check of a change; the owner rejected it, because a new root is named only with the owner, and a nested deliver item left at a root by a change would be one no one named.
+- replaced: An item of any project counted as a parent, in the line of `wait` that names the items at a root, was on main; the owner changed it, because a project's own page draws an item that only items of other projects depend on at a root, and nothing stopped such roots or named them.

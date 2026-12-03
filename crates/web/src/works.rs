@@ -2310,6 +2310,14 @@ pub struct NewItem {
     /// items the owner follows; the owner's page does not.
     #[serde(default)]
     pub follow: bool,
+    /// The items it stands under: each comes to depend on it as it is added. An item is added under at least one, or
+    /// as a root.
+    #[serde(default)]
+    pub under: Vec<u64>,
+    /// Whether it is added as a root of the tree, named with the owner, which only an item whose flow has no cell of an
+    /// agent's may be.
+    #[serde(default)]
+    pub root: bool,
 }
 
 /// The engine as a whole: its slots, the works paused together, and the stop it was asked for.
@@ -3927,6 +3935,8 @@ impl NewItem {
             why: self.why,
             waits_for: self.waits_for.into_iter().map(ItemNumber).collect(),
             follow: self.follow,
+            under: self.under.into_iter().map(ItemNumber).collect(),
+            root: self.root,
         })
     }
 }
@@ -6375,8 +6385,18 @@ pub(crate) mod tests {
     fn a_summary_whose_state_cannot_be_worked_out_is_given_with_every_other_part_as_worked_out() {
         let flow = flow_with("takes_turn = true\n");
         let store = store::Store::in_memory().expect("the store is made");
-        let (mut driver, _) =
-            Driver::open(Box::new(store), vec![flow], 2, None, None, Time(1000)).expect("the driver opens");
+        let (mut driver, _) = Driver::open(Box::new(store), vec![flow, only_delivers()], 2, None, None, Time(1000))
+            .expect("the driver opens");
+        let home = driver::NewItem {
+            title: "Home".to_string(),
+            level: "1".to_string(),
+            project: "small".to_string(),
+            flow: "deliver".to_string(),
+            why: Some("The work stands under it.".to_string()),
+            root: true,
+            ..driver::NewItem::default()
+        };
+        let (home, _, _, _) = driver.add(Time(1000), home).expect("the home is added");
         let new = driver::NewItem {
             title: "A work".to_string(),
             level: "1".to_string(),
@@ -6393,6 +6413,8 @@ pub(crate) mod tests {
             why: None,
             waits_for: Vec::new(),
             follow: false,
+            under: vec![home],
+            root: false,
         };
         let (_, number, _, _) = driver.add(Time(1000), new).expect("the item is added");
         let levels = Levels::new(

@@ -89,6 +89,8 @@ async fn an_item_on_a_flow_there_is_none_of_is_refused() {
         why: None,
         waits_for: Vec::new(),
         follow: false,
+        under: Vec::new(),
+        root: false,
     };
     let (reply, mut answer) = oneshot::channel();
     trial.take(Message::Add { item, reply });
