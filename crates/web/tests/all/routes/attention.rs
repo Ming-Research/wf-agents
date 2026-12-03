@@ -1033,7 +1033,8 @@ async fn the_line_of_the_items_at_a_root_names_at_most_the_numbers_it_may_and_co
     let line = roots_of(&answer).expect("the items at a root are a line");
     assert_eq!(line.items.len(), web::attention::ROOTS, "{answer}");
     assert_eq!(line.more, (web::attention::ROOT_NUMBERS + 5) as u64, "{answer}");
-    assert_eq!(line.others.len(), web::attention::ROOT_NUMBERS, "{answer}");
+    // The numbers named are the first that the line leaves out, in the order of their numbers, with none skipped.
     let first_left_out = web::attention::ROOTS as u64 + 2;
-    assert_eq!(line.others[0], first_left_out, "{answer}");
+    let named: Vec<u64> = (first_left_out..first_left_out + web::attention::ROOT_NUMBERS as u64).collect();
+    assert_eq!(line.others, named, "{answer}");
 }
