@@ -6,11 +6,11 @@ use service::Scripted;
 use store::Store;
 
 use crate::routes::{
-    edit, get_json, greeted, pass, post, post_text, running, running_compiled, running_scripted, trial_flow,
-    trial_has_with_words, trial_script,
+    add_item, edit, get_json, greeted, not_homes, pass, post, post_text, running, running_compiled, running_scripted,
+    trial_flow, trial_has_with_words, trial_script,
 };
 
-const ACTS: &str = "/api/v1/works/1/acts";
+const ACTS: &str = "/api/v1/works/2/acts";
 
 #[tokio::test(start_paused = true)]
 async fn each_act_is_taken_as_what_happened_to_the_work() {
@@ -19,11 +19,11 @@ async fn each_act_is_taken_as_what_happened_to_the_work() {
     greeted(router).await;
     let done = (StatusCode::NO_CONTENT, Value::Null);
     assert_eq!(post(router, ACTS, &json!({ "kind": "pause" })).await, done);
-    assert_eq!(get_json(router, "/api/v1/works/1").await["summary"]["paused"], "owner");
+    assert_eq!(get_json(router, "/api/v1/works/2").await["summary"]["paused"], "owner");
     assert_eq!(post(router, ACTS, &json!({ "kind": "resume" })).await, done);
     let opinion = json!({ "kind": "write", "block": "opinions", "content": "Keep it short.", "value": null });
     assert_eq!(post(router, ACTS, &opinion).await, done);
-    let page = get_json(router, "/api/v1/works/1").await;
+    let page = get_json(router, "/api/v1/works/2").await;
     let kinds: Vec<&str> = (page["steps"].as_array().unwrap().iter())
         .map(|s| s["kind"].as_str().unwrap())
         .collect();
@@ -43,7 +43,7 @@ async fn each_act_is_taken_as_what_happened_to_the_work() {
 
     assert_eq!(post(router, ACTS, &json!({ "kind": "cancel" })).await, done);
     // It was cancelled when the cancel was kept, as its step says.
-    let page = get_json(router, "/api/v1/works/1").await;
+    let page = get_json(router, "/api/v1/works/2").await;
     let cancel = (page["steps"].as_array().unwrap().iter())
         .find(|s| s["kind"] == "cancelled")
         .expect("a cancel");
@@ -179,7 +179,7 @@ async fn a_cell_at_its_limit_is_let_go_on_and_shown_among_the_steps() {
         |page: &Value| (page["summary"]["waits"].as_array().unwrap().iter()).any(|w| w["ends"] == let_go);
     let mut waited = false;
     for _ in 0..240 {
-        if waits_at_the_build(&get_json(router, "/api/v1/works/1").await) {
+        if waits_at_the_build(&get_json(router, "/api/v1/works/2").await) {
             waited = true;
             break;
         }
@@ -190,7 +190,7 @@ async fn a_cell_at_its_limit_is_let_go_on_and_shown_among_the_steps() {
         "the work did not come to wait at the build past its limit within a minute"
     );
     assert_eq!(post(router, ACTS, &let_go).await, done);
-    let page = get_json(router, "/api/v1/works/1").await;
+    let page = get_json(router, "/api/v1/works/2").await;
     assert!(!waits_at_the_build(&page), "{}", page["summary"]["waits"]);
     let kinds: Vec<&str> = (page["steps"].as_array().unwrap().iter())
         .map(|s| s["kind"].as_str().unwrap())
@@ -265,13 +265,13 @@ async fn a_follow_an_unfollow_and_a_clear_are_taken_and_the_page_marks_what_is_n
     };
     // Written and not followed: it is read.
     assert_eq!(post(router, ACTS, &opinion("Keep it short.")).await, done);
-    assert_eq!(reads(&get_json(router, "/api/v1/works/1").await), [json!(true)]);
+    assert_eq!(reads(&get_json(router, "/api/v1/works/2").await), [json!(true)]);
     // Followed, what stands before the follow is read and what is written after it is new.
     let follow = json!({ "kind": "follow", "why": "I want to watch it." });
     assert_eq!(post(router, ACTS, &follow).await, done);
     assert_eq!(post(router, ACTS, &opinion("Shorter.")).await, done);
     assert_eq!(post(router, ACTS, &opinion("Shorter still.")).await, done);
-    let page = get_json(router, "/api/v1/works/1").await;
+    let page = get_json(router, "/api/v1/works/2").await;
     assert_eq!(reads(&page), [json!(true), json!(false), json!(false)]);
     assert_eq!(page["summary"]["followed"], json!(true));
     // Followed again it changes nothing, and is no refusal.
@@ -284,23 +284,23 @@ async fn a_follow_an_unfollow_and_a_clear_are_taken_and_the_page_marks_what_is_n
         json["error"].as_str().unwrap().contains("has not reached place"),
         "{json}"
     );
-    assert_eq!(reads(&get_json(router, "/api/v1/works/1").await)[2], json!(false));
+    assert_eq!(reads(&get_json(router, "/api/v1/works/2").await)[2], json!(false));
     // Cleared up to what the page showed, every version it showed is read, and what comes after is not.
     assert_eq!(
         post(router, ACTS, &json!({ "kind": "clear", "upto": seen })).await,
         done
     );
-    assert_eq!(reads(&get_json(router, "/api/v1/works/1").await), vec![json!(true); 3]);
+    assert_eq!(reads(&get_json(router, "/api/v1/works/2").await), vec![json!(true); 3]);
     assert_eq!(post(router, ACTS, &opinion("Again.")).await, done);
     assert_eq!(
-        reads(&get_json(router, "/api/v1/works/1").await),
+        reads(&get_json(router, "/api/v1/works/2").await),
         [json!(true), json!(true), json!(true), json!(false)]
     );
     // Not followed any more, nothing is new. Unfollowed again it changes nothing.
     let unfollow = json!({ "kind": "unfollow", "why": "Done with it." });
     assert_eq!(post(router, ACTS, &unfollow).await, done);
     assert_eq!(post(router, ACTS, &unfollow).await, done);
-    let page = get_json(router, "/api/v1/works/1").await;
+    let page = get_json(router, "/api/v1/works/2").await;
     assert_eq!(reads(&page), vec![json!(true); 4]);
     assert_eq!(page["summary"]["followed"], json!(false));
     // A follow or a clear of a work there is not is refused as every act is.
@@ -366,7 +366,7 @@ fn news_kinds(work: &Value) -> Vec<String> {
 /// The summary of the work of the first item, once the items give one.
 async fn first_work(router: &axum::Router) -> Value {
     for _ in 0..100 {
-        let work = get_json(router, "/api/v1/items").await["items"][0]["work"].clone();
+        let work = get_json(router, "/api/v1/items").await["items"][1]["work"].clone();
         if work["followed"].is_boolean() {
             return work;
         }
@@ -386,7 +386,7 @@ async fn added_followed(router: &axum::Router) {
         "writes": [{ "block": "request", "content": "Greet the user, please.", "value": null }],
         "follow": true,
     });
-    assert_eq!(post(router, "/api/v1/items", &item).await.0, StatusCode::OK);
+    assert_eq!(add_item(router, &item).await.0, StatusCode::OK);
     pass(1000).await;
 }
 
@@ -426,7 +426,7 @@ async fn what_is_new_is_counted_by_area_and_a_clear_lowers_it_and_gives_the_item
     let mut work = Value::Null;
     for _ in 0..100 {
         pass(250).await;
-        work = get_json(router, "/api/v1/items").await["items"][0]["work"].clone();
+        work = get_json(router, "/api/v1/items").await["items"][1]["work"].clone();
         if news_kinds(&work).contains(&"reply".to_string()) {
             break;
         }
@@ -438,7 +438,7 @@ async fn what_is_new_is_counted_by_area_and_a_clear_lowers_it_and_gives_the_item
     assert_eq!(post(router, ACTS, &json!({ "kind": "pause" })).await, done);
     pass(20_000).await;
     let first = get_json(router, "/api/v1/items").await;
-    let seen = first["items"][0]["work"]["seen"].as_u64().unwrap();
+    let seen = first["items"][1]["work"]["seen"].as_u64().unwrap();
     let items_since = |since: String| async move {
         let page = get_json(router, &format!("/api/v1/items?since={since}")).await;
         let numbers: Vec<u64> = (page["items"].as_array().unwrap().iter())
@@ -461,14 +461,14 @@ async fn what_is_new_is_counted_by_area_and_a_clear_lowers_it_and_gives_the_item
     let clear = json!({ "kind": "clear", "upto": seen });
     assert_eq!(post(router, ACTS, &clear).await, done);
     let (given, followed, kinds, cursor) = items_since(cursor).await;
-    assert_eq!((given, followed, kinds), (vec![1], json!(true), Vec::<String>::new()));
+    assert_eq!((given, followed, kinds), (vec![2], json!(true), Vec::<String>::new()));
     // Cleared again, nothing changes, and the item is not given again.
     assert_eq!(post(router, ACTS, &clear).await, done);
     assert_eq!(items_since(cursor.clone()).await.0, Vec::<u64>::new());
     // Not followed, it shows nothing, and is given again.
     assert_eq!(post(router, ACTS, &json!({ "kind": "unfollow" })).await, done);
     let (given, followed, ..) = items_since(cursor).await;
-    assert_eq!((given, followed), (vec![1], json!(false)));
+    assert_eq!((given, followed), (vec![2], json!(false)));
 }
 
 // An item added with `follow` set is followed, and one added without it is not: the command line sets it for the
@@ -490,22 +490,15 @@ async fn an_item_added_followed_is_followed_and_one_added_without_it_is_not() {
         }
         item
     };
+    assert_eq!(add_item(router, &item("Without follow", None)).await.0, StatusCode::OK);
     assert_eq!(
-        post(router, "/api/v1/items", &item("Without follow", None)).await.0,
+        add_item(router, &item("Not followed", Some(false))).await.0,
         StatusCode::OK
     );
-    assert_eq!(
-        post(router, "/api/v1/items", &item("Not followed", Some(false)))
-            .await
-            .0,
-        StatusCode::OK
-    );
-    assert_eq!(
-        post(router, "/api/v1/items", &item("Followed", Some(true))).await.0,
-        StatusCode::OK
-    );
+    assert_eq!(add_item(router, &item("Followed", Some(true))).await.0, StatusCode::OK);
     let items = get_json(router, "/api/v1/items").await;
-    let followed: Vec<(String, bool, Vec<String>)> = (items["items"].as_array().unwrap().iter())
+    let followed: Vec<(String, bool, Vec<String>)> = not_homes(&items)
+        .into_iter()
         .map(|i| {
             (
                 i["title"].as_str().unwrap().to_string(),
@@ -559,8 +552,8 @@ async fn a_reply_to_later_words_is_news_again_for_what_was_cleared_before_and_th
     added_followed(router).await;
     let say = |words: &str| json!({ "kind": "say", "to": { "kind": "cell", "cell": "plan" }, "words": words });
     let new_replies = || async {
-        let work = get_json(router, "/api/v1/items").await["items"][0]["work"].clone();
-        let page = get_json(router, "/api/v1/works/1").await;
+        let work = get_json(router, "/api/v1/items").await["items"][1]["work"].clone();
+        let page = get_json(router, "/api/v1/works/2").await;
         let marked = (page["blocks"].as_array().unwrap().iter())
             .filter(|b| b["name"] == "plan_words")
             .flat_map(|b| b["versions"].as_array().unwrap().iter())
@@ -585,7 +578,7 @@ async fn a_reply_to_later_words_is_news_again_for_what_was_cleared_before_and_th
     pass(20_000).await;
     // Cleared, then the owner speaks again and the cell answers again: one reply new, and the owner's two versions of
     // words are no reply and no news.
-    let seen = get_json(router, "/api/v1/works/1").await["summary"]["seen"]
+    let seen = get_json(router, "/api/v1/works/2").await["summary"]["seen"]
         .as_u64()
         .unwrap();
     assert_eq!(
@@ -597,7 +590,7 @@ async fn a_reply_to_later_words_is_news_again_for_what_was_cleared_before_and_th
     assert_eq!(post(router, ACTS, &json!({ "kind": "resume" })).await, done);
     until(1).await;
     assert_eq!(new_replies().await, (json!(1), json!(1)));
-    let page = get_json(router, "/api/v1/works/1").await;
+    let page = get_json(router, "/api/v1/works/2").await;
     let words = (page["blocks"].as_array().unwrap().iter())
         .find(|b| b["name"] == "plan_words")
         .unwrap()["versions"]
