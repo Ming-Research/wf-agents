@@ -53,6 +53,8 @@ mod branch;
 pub mod catch_up;
 mod changed;
 pub mod commit_lines;
+mod expected;
+mod file_changes;
 pub mod git;
 pub mod head;
 mod held;

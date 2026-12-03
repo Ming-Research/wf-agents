@@ -10,11 +10,11 @@ use work::Said;
 use super::*;
 
 /// What is said beside a return's work: these observations.
-pub(crate) fn observing(observations: &[&str]) -> Said {
-    Said {
+pub(crate) fn observing(observations: &[&str]) -> Box<Said> {
+    Box::new(Said {
         observations: observations.iter().map(|o| o.to_string()).collect(),
         ..Said::default()
-    }
+    })
 }
 
 /// What came back: these blocks handed in, with these observations.
@@ -244,6 +244,62 @@ fn an_observation_the_engine_adds_says_the_work_it_was_added_for_and_no_other_do
         Ok(Ok(vec![true]))
     );
     assert_eq!(store.engine_observations(), Ok(Vec::new()));
+}
+
+// A step that became slower is said in an observation and kept as said in one transaction, so that it is read as said
+// the moment its observation is kept, and a step said once cannot be said again: the same step on the same machine from
+// the same commit is refused, and no second observation is kept for it, while another machine or unit is another step.
+#[test]
+fn an_observation_that_says_a_step_became_slower_is_kept_with_the_step_it_said_and_a_step_said_cannot_be_said_twice() {
+    let (_db, mut store, work) = with_an_item();
+    assert_eq!(store.slow_steps_said(), Ok(std::collections::BTreeSet::new()));
+    let said = |machine: &str, unit: &str| store::SlowStep {
+        base: "0123abc".to_string(),
+        command: "rust".to_string(),
+        step: "compiling".to_string(),
+        unit: unit.to_string(),
+        machine: machine.to_string(),
+    };
+    let engine = NewObservation {
+        engine_work: Some(work),
+        ..adding("A step became slower.")
+    };
+    assert_eq!(
+        store.add_slow_step_observation(&engine, Time(2), &said("m", "carry")),
+        Ok(1)
+    );
+    assert_eq!(
+        store.slow_steps_said(),
+        Ok(std::collections::BTreeSet::from([said("m", "carry")]))
+    );
+    // The same step is not said twice, and the observation of the attempt is not kept.
+    assert!(
+        store
+            .add_slow_step_observation(&engine, Time(3), &said("m", "carry"))
+            .is_err()
+    );
+    assert_eq!(store.engine_observations().expect("read").len(), 1);
+    // Another machine, or another unit, is another step.
+    assert_eq!(
+        store.add_slow_step_observation(&engine, Time(4), &said("other", "carry")),
+        Ok(2)
+    );
+    assert_eq!(
+        store.add_slow_step_observation(&engine, Time(5), &said("m", "store")),
+        Ok(3)
+    );
+    assert_eq!(store.slow_steps_said().expect("read").len(), 3);
+    // One of a commit that names no work is shaped as an architect's, and the engine reads it as its own none.
+    let none = NewObservation {
+        engine_work: None,
+        ..adding("A step became slower from a commit of no work.")
+    };
+    let other = store::SlowStep {
+        base: "4567def".to_string(),
+        ..said("m", "carry")
+    };
+    assert_eq!(store.add_slow_step_observation(&none, Time(6), &other), Ok(4));
+    assert_eq!(store.engine_observations().expect("read").len(), 3);
 }
 
 // What the engine reads of its own observations is read of them alone: their tags and their changes are theirs, an

@@ -1080,6 +1080,7 @@ impl Build<'_> {
             Unmet::NotAnswerable { name } => vec![("name", name.clone())],
             Unmet::NotAnswered { name } => vec![("name", name.clone())],
             Unmet::Unexplained { path } => vec![("path", path.clone())],
+            Unmet::UnexplainedExpected { path } => vec![("path", path.clone())],
             Unmet::NotATest { path } => vec![("path", path.clone())],
             Unmet::Uncommitted { changes } => vec![("changes", changes.clone())],
             Unmet::Merging { changes } => vec![("changes", changes.clone())],
