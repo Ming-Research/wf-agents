@@ -117,8 +117,9 @@ turn are still worked out at every time, exactly, since they cost little. What t
 part, is looked at for a run of times in a row that are all waits and are alike but for the records before them: at the
 run's two ends only; where the two ends are the same wait the times between take it; where they differ the run is cut
 at its middle and each half is looked at in the same way, down to two neighbours (`Waits::wents`). The bar of a work going
-on reads the same stretches (`time::stretches`) as the one a work keeps as it ends, where before it asked the exact
-reading for each of its cells.
+asks the same reading (`Waits::wents`) at the middle of each of its cells, where before it asked the exact reading
+(`Waits::at`) for each cell; a work that ended keeps its stretches by the same reading at every time its waits may
+change at.
 
 Readings of the same scratch work as above (a work the engine paused after its second failed round, N writes ten
 milliseconds apart after it), the exact reading (`Waits::at` at every time, which the tests keep as the oracle) and the

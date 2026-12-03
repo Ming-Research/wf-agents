@@ -326,8 +326,10 @@ fn join(points: &[Time], wents: &[Option<Went>]) -> Vec<Stretch> {
 /// or the first time the work was let on, whichever was earlier, to the last of what ran. The times of one wait share the
 /// place of the first entry after them, whether the retired pause of everything stood, whether a stop stood, which cause held the
 /// rounds of each service and what kept the work from the turn, and each such wait is decided once. Few of the times of
-/// a long wait are decided at all ([`Waits::wents`]), and the bar of a work going on and what a work kept as it ended
-/// are both read from the stretches that gives, so that the two read alike (decision `the-time-bar-looks-at-the-ends-of-a-run`).
+/// a long wait are decided at all ([`Waits::wents`]). What a work keeps as it ends is read at each time its waits may
+/// change at, and the bar of a work going on at the middle of each of its cells, by that same reading, so that the two
+/// are the same wherever no wait came and went between two of the times looked at (decision
+/// `the-time-bar-looks-at-the-ends-of-a-run`).
 pub struct Waits<'a> {
     kept: Kept<'a>,
     spans: &'a [Span],
@@ -596,8 +598,9 @@ impl<'a> Waits<'a> {
     /// are all waits and are alike but for the records before them. Where the two ends of a run are the same wait, the
     /// times between are taken as that wait; where they differ the run is cut at its middle and each half looked at in
     /// the same way. So a wait that began and ended between two times looked at, and left the work waiting as it was,
-    /// is not seen; one that is seen is seen at the time it began.
-    fn wents(&mut self, points: &[Time]) -> Vec<Option<Went>> {
+    /// is not seen; one that is seen is seen at the time it began. The times are given in order: the times the work's
+    /// waits may change at ([`Waits::points`]) for what a work keeps, or the middle of each cell for a bar.
+    pub fn wents(&mut self, points: &[Time]) -> Vec<Option<Went>> {
         let standing: Vec<Option<Standing<'a>>> = points.iter().map(|at| self.standing(*at)).collect();
         let mut wents: Vec<Option<Went>> = vec![None; points.len()];
         let mut at = 0;
@@ -2431,12 +2434,20 @@ mod tests {
                         .collect();
                     let new_ms = start.elapsed().as_secs_f64() * 1000.0;
                     let differ = by_cell.iter().zip(&by_stretch).filter(|(a, b)| a != b).count();
+
+                    let start = std::time::Instant::now();
+                    let mut looking = Waits::new(*kept, &[], &[], &[], Vec::new(), now);
+                    let middles: Vec<Time> = (0..96u64).map(cell).collect();
+                    let by_look = looking.wents(&middles);
+                    let look_ms = start.elapsed().as_secs_f64() * 1000.0;
+                    let differ_look = by_cell.iter().zip(&by_look).filter(|(a, b)| a != b).count();
                     report.push_str(&format!(
-                        "  per cell: {} decided, {old_ms:.1} ms; from the stretches: {} points, {} decided, {} stretches, {new_ms:.1} ms; {differ} cells differ, {} cells wait\n",
+                        "  per cell: {} decided, {old_ms:.1} ms; from the stretches: {} points, {} decided, {} stretches, {new_ms:.1} ms, {differ} cells differ; looking at the cells: {} decided, {look_ms:.1} ms, {differ_look} cells differ; {} cells wait\n",
                         old.decided.len(),
                         points.len(),
                         new.decided.len(),
                         stretches.len(),
+                        looking.decided.len(),
                         by_cell.iter().filter(|w| w.is_some()).count(),
                     ));
                 }
