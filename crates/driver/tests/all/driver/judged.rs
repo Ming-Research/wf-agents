@@ -171,7 +171,11 @@ fn the_line_a_round_of_the_merge_is_stopped_at_is_drawn_from_the_merge_rounds_th
     let (merge, write) = (find("merge"), find("write"));
     through_merging(&mut h, 4_000);
     let (_, fresh) = h.add_let_on(new_item("a", &[], "plain"));
-    assert_eq!(h.d().lines(fresh, merge).act_time, None, "one round is too few to draw a line from");
+    assert_eq!(
+        h.d().lines(fresh, merge).act_time,
+        None,
+        "one round is too few to draw a line from"
+    );
     through_merging(&mut h, 5_000);
     assert_eq!(h.d().lines(fresh, merge).act_time, Some(3_500.0));
     through_merging(&mut h, 6_000);

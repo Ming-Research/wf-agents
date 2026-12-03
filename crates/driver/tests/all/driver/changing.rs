@@ -401,8 +401,18 @@ fn a_merge_request_and_its_answer_are_still_known_once_the_engine_has_restarted(
     // The answer given, whether the merge may be on main and whether it is known to be, and what a cancel is refused
     // with where the round is not under way and where it is, as a retry of the failed round may be given at once.
     let cases = [
-        (None, true, false, [Unchangeable::MergeInDoubt, Unchangeable::MergeUnderWay]),
-        (Some(true), true, true, [Unchangeable::MergeLanded, Unchangeable::MergeUnderWay]),
+        (
+            None,
+            true,
+            false,
+            [Unchangeable::MergeInDoubt, Unchangeable::MergeUnderWay],
+        ),
+        (
+            Some(true),
+            true,
+            true,
+            [Unchangeable::MergeLanded, Unchangeable::MergeUnderWay],
+        ),
     ];
     for (answered, may, landed, why) in cases {
         let mut h = H::new();
@@ -446,9 +456,14 @@ fn a_cancel_is_still_refused_where_the_owner_wrote_the_request_again_while_the_m
     h.let_on(wa);
     h.hands_in(wa, &[("plan", None)]);
     merge_round_failed_after_sending(&mut h, wa, None);
-    h.on(wa, wrote("request", Outsider::Owner, None));
+    h.on(wa, wrote("request", Outsider::Person, None));
     let got = refused(&mut h, vec![(a, Asked::Cancel)]);
-    assert_eq!(got, unchangeable(a, Unchangeable::MergeInDoubt), "the work stands at {:?}", h.decision(wa));
+    assert_eq!(
+        got,
+        unchangeable(a, Unchangeable::MergeInDoubt),
+        "the work stands at {:?}",
+        h.decision(wa)
+    );
     assert!(h.d().work(wa).unwrap().work.records.cancelled().is_none());
 }
 
