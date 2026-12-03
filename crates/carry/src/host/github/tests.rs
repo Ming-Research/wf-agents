@@ -6,6 +6,7 @@
 //! - `again`: a check or a call of `run_tests` given again after the engine started again, which finds the runs it
 //!   asked for.
 //! - `red`: a check whose full workflows failed tests alone, which are run again on the commit and on main's head.
+//! - `failures`: what a failed test says and the kind of its failure, as the results of a run write them.
 //! - `found`: a call's run found however many runs were made after it, by its number or in the runs made since the
 //!   call began, and said not to be found where GitHub's list cannot show it.
 //! - `looks`: what the waits for runs of a workflow cost GitHub's limit on requests.
@@ -17,6 +18,7 @@ mod again;
 mod continued;
 mod ended;
 mod ends;
+mod failures;
 mod found;
 mod looks;
 mod nightly;
@@ -24,6 +26,7 @@ mod nightly_edges;
 mod pushed;
 mod queued;
 mod red;
+mod starts;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -1318,20 +1321,21 @@ fn a_length_of_time_is_said_in_minutes_or_seconds() {
     assert_eq!(span(Duration::from_millis(300)), "0 seconds");
 }
 
-// GitHub as the settings say is reached as the engine's GitHub App they name, and is not made where they name none or
-// its key cannot be read: there is no other way to reach it. A key made for the test; a second or so.
+// GitHub as the settings say is reached as the engine's GitHub App it is given, and is not made where the settings name
+// none: there is no other way to reach it. The App is the one given, which every project's host shares, and no App of
+// its own. A key made for the test; a second or so.
 #[test]
 fn github_as_the_settings_say_needs_the_engines_app() {
     let repo = Repo::new("true");
     let text = "repository = \"owner/name\"\n";
     let github: settings::GitHub = toml::from_str(text).unwrap();
     let clock: Arc<dyn service::Clock> = stand_in::Set::at(NOON);
-    let made = |app: Option<&settings::GitHubApp>, ci: Option<flow::agents::Ci>| {
+    let made = |app: Option<Arc<App>>, ci: Option<flow::agents::Ci>| {
         GitHub::from_settings(
             (&github, app),
             &repo.project,
             &repo.data,
-            (INSTALLATION, machines(), clock.clone()),
+            (INSTALLATION, machines()),
             |_| None,
             (ci, &merging()),
             (None, None, words()),
@@ -1343,11 +1347,9 @@ fn github_as_the_settings_say_needs_the_engines_app() {
         "{refused}"
     );
     let keys = tempfile::tempdir().unwrap();
-    let missing = stand_in::settings(&keys.path().join("missing.pem"));
-    let refused = made(Some(&missing), None).err().expect("refused");
-    assert!(refused.starts_with("github_app.private_key: "), "{refused}");
     let (key, _) = stand_in::key(keys.path());
-    let host = made(Some(&stand_in::settings(&key)), Some(ci()));
+    let app = Arc::new(App::new(&stand_in::settings(&key), clock.clone()).expect("the App is made"));
+    let host = made(Some(app.clone()), Some(ci()));
     let host = host.expect("made");
     let config = &host.config;
     assert_eq!(config.url, "https://github.com/owner/name.git");
@@ -1368,7 +1370,7 @@ fn github_as_the_settings_say_needs_the_engines_app() {
         "the project's workflows are the project's declaration"
     );
     assert!(
-        matches!(&config.credential, Some(Credential::App(_))),
+        matches!(&config.credential, Some(Credential::App(given)) if Arc::ptr_eq(given, &app)),
         "{:?}",
         config.credential
     );
@@ -1377,4 +1379,46 @@ fn github_as_the_settings_say_needs_the_engines_app() {
         repo.data.join("gh").is_dir(),
         "gh keeps its configuration in the data directory"
     );
+}
+
+// What a fetch run with `--porcelain --verbose` wrote is read from the line it printed for the reference: a new, an
+// updated, a forced, a tag's or an unchanged reference gives its new commit, and one it rejected or pruned, or none
+// printed for it, is an error that says what it printed, and no head is read in its place.
+#[test]
+fn the_head_a_fetch_wrote_is_read_from_its_porcelain_line() {
+    let (old, new) = ("a".repeat(40), "b".repeat(40));
+    let at = "refs/remotes/origin/main";
+    for flag in ["*", " ", "+", "t", "="] {
+        let out = format!("{flag} {old} {new} {at}");
+        assert_eq!(fetched_into(&out, at), Ok(new.clone()), "{flag:?}");
+    }
+    let other = format!("* {old} {new} refs/remotes/origin/other");
+    for out in [
+        format!("! {old} {new} {at}"),
+        format!("- {old} {new} {at}"),
+        other,
+        String::new(),
+    ] {
+        let refused = fetched_into(&out, at).expect_err(&out);
+        assert!(
+            refused.contains("printed no line") && refused.contains(&format!("{out:?}")),
+            "{refused}"
+        );
+    }
+}
+
+// A git older than 2.41 does not know `--porcelain`: it exits with 129 and says the option is unknown, and the failure
+// says which git is needed. Any other failure is said as git said it.
+#[test]
+fn a_fetch_that_fails_says_which_git_is_needed_only_where_git_did_not_know_the_option() {
+    let said = |code: i32, err: &str| git::Said {
+        ok: false,
+        code: Some(code),
+        out: String::new(),
+        err: err.to_string(),
+    };
+    let old = fetch_failed(said(129, "error: unknown option `porcelain'"));
+    assert!(old.contains("needs git 2.41 or newer"), "{old}");
+    let other = "fatal: could not read from remote repository; the porcelain is fine";
+    assert_eq!(fetch_failed(said(128, other)), other);
 }

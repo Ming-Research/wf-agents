@@ -9,6 +9,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -36,6 +37,12 @@ pub struct Gh {
     credential: Credential,
     /// How long a call may take before it is given up.
     limit: Duration,
+    /// Whether the repository's owner is an organisation, once GitHub has said: it is asked once, as the runners are
+    /// first listed, and held by every clone for the engine's life. A repository moved between a person and an
+    /// organisation is read anew only when the engine starts again: such a move is rare and is the owner's own act.
+    /// Until then the runners of an organisation a repository moved to are not listed, and those of one it moved away
+    /// from are asked of an owner that has none, which GitHub refuses and the layer says.
+    organisation: Arc<tokio::sync::OnceCell<bool>>,
 }
 
 /// How long a call of `gh` may take before it is given up: GitHub answers in seconds, and a job's log of some
@@ -86,6 +93,7 @@ impl Gh {
             env: environment(crate::programs::engine().iter().cloned(), config_dir),
             credential,
             limit: LIMIT,
+            organisation: Arc::default(),
         }
     }
 
@@ -201,14 +209,18 @@ impl Gh {
         )))
     }
 
-    /// Whether the repository's owner is an organisation, which has runners of its own to list.
+    /// Whether the repository's owner is an organisation, which has runners of its own to list: asked of GitHub the
+    /// first time it is answered, and held after.
     async fn owner_is_an_organisation(&self) -> Result<bool, String> {
-        let path = format!("repos/{}", self.repository);
-        let repository = self
-            .json("GET", &path, None, &[200])
-            .await
-            .map_err(|failed| failed.why)?;
-        Ok(repository["owner"]["type"].as_str() == Some("Organization"))
+        let asked = self.organisation.get_or_try_init(|| async {
+            let path = format!("repos/{}", self.repository);
+            let repository = self
+                .json("GET", &path, None, &[200])
+                .await
+                .map_err(|failed| failed.why)?;
+            Ok::<_, String>(repository["owner"]["type"].as_str() == Some("Organization"))
+        });
+        asked.await.copied()
     }
 
     /// The runners one layer lists, each page of GitHub's list read; or GitHub's words for why it could not be read.

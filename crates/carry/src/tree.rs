@@ -20,7 +20,6 @@ use std::path::Path;
 use flow::agents::{Entries, Tree, TreeFormat, fill};
 
 use crate::git::{self, Place};
-use crate::settings::Project;
 
 mod forms;
 
@@ -64,25 +63,24 @@ fn makes_a_version(last: Option<&Version>, now: &Version) -> bool {
     }
 }
 
-/// The version at the head of the work's branch, whatever the worktree has checked out, with the design tree in this
-/// directory of the checkout.
-async fn head(place: &Place, tree: &str) -> Result<Version, String> {
-    let branch = place.reference();
-    let commit = git::git(&place.dir, &["rev-parse", "--verify", &branch]).await?;
-    let spec = format!("{branch}:{}", tree.trim_end_matches('/'));
-    let id = git::said(&place.dir, &["rev-parse", "--verify", "--quiet", &spec]).await?;
-    Ok(Version {
-        commit,
-        tree: if id.ok { id.out } else { ABSENT.to_string() },
-    })
+/// The name, as git takes it, of the design tree in this directory of the checkout at the head of the work's branch,
+/// whatever the worktree has checked out: what the read of the branch asks git for beside the branch's head, so that
+/// one start of git answers both.
+pub(crate) fn at_head(place: &Place, tree: &str) -> String {
+    format!("{}:{}", place.reference(), tree.trim_end_matches('/'))
 }
 
-/// The content of the new version the work's branch makes of the design tree in this directory of the checkout after
-/// `last`, the latest there is, where it makes one ([`makes_a_version`]).
-pub(crate) async fn read(place: &Place, tree: &str, last: Option<&str>) -> Result<Option<String>, String> {
-    let now = head(place, tree).await?;
+/// The content of the new version the work's branch makes of the design tree after `last`, the latest there is, where it
+/// makes one ([`makes_a_version`]): the branch being at `commit`, which holds the design tree as the git tree `id`, or
+/// holds none.
+pub(crate) fn read(commit: &str, id: Option<&str>, last: Option<&str>) -> Option<String> {
+    let now = Version {
+        commit: commit.to_string(),
+        // default: a branch that holds no design tree has the version's mark of none, as `ABSENT` says.
+        tree: id.unwrap_or(ABSENT).to_string(),
+    };
     let last = last.and_then(Version::read);
-    Ok(makes_a_version(last.as_ref(), &now).then(|| now.content()))
+    makes_a_version(last.as_ref(), &now).then(|| now.content())
 }
 
 /// The files of the design tree that changed from the version that says `was` to the one that says `now`, one to a line
@@ -274,14 +272,12 @@ pub(crate) async fn unknown(
         .collect())
 }
 
-/// Whether the work's own change against main, from where its branch left main as `main` names it, a reference or a
-/// commit, to the branch's head, changes a file of the design tree in this directory of the checkout. Git is run as the
-/// look at the protected paths runs it: the configuration that could make it run a program is refused first, and no
-/// external diff or conversion is run.
-async fn changed_by_the_work(project: &Project, place: &Place, main: &str, tree: &str) -> Result<bool, String> {
-    git::configuration(project, place).await?;
+/// Whether the work's own change against main, from `base`, where its branch left main, to the branch's head, changes a
+/// file of the design tree in this directory of the checkout. Git is run as the look at the protected paths runs it: a
+/// diff of two commits, by name alone, with no external diff and no conversion, so that no program the repository's
+/// configuration names can run, and no look at the configuration is needed first.
+async fn changed_by_the_work(place: &Place, base: &str, tree: &str) -> Result<bool, String> {
     let head = place.reference();
-    let base = git::git(&place.dir, &["merge-base", main, head.as_str()]).await?;
     let names = git::git(
         &place.dir,
         &[
@@ -291,7 +287,7 @@ async fn changed_by_the_work(project: &Project, place: &Place, main: &str, tree:
             "--no-renames",
             "--name-only",
             "-z",
-            base.as_str(),
+            base,
             head.as_str(),
             "--",
             tree.trim_end_matches('/'),
@@ -302,18 +298,18 @@ async fn changed_by_the_work(project: &Project, place: &Place, main: &str, tree:
 }
 
 /// What the files of the design tree in this directory of the checkout, at the commit, are told of their forms where the
-/// work's own change against main, at `main`, changes the tree: one line for each fault the check finds in the files
-/// under the directory of each kind, in the flow's words, none where the change leaves the tree alone or the files
-/// are in their forms. Nothing is said of a tree the work did not change, which main holds as it is.
+/// work's own change against main, from `base`, where the work's branch left main, changes the tree: one line for each
+/// fault the check finds in the files under the directory of each kind, in the flow's words, none where the change
+/// leaves the tree alone or the files are in their forms. Nothing is said of a tree the work did not change, which main
+/// holds as it is.
 pub(crate) async fn unformed(
-    project: &Project,
     place: &Place,
-    main: &str,
+    base: &str,
     tree: &str,
     rules: &Tree,
     commit: &str,
 ) -> Result<Vec<String>, String> {
-    if !changed_by_the_work(project, place, main, tree).await? {
+    if !changed_by_the_work(place, base, tree).await? {
         return Ok(Vec::new());
     }
     formed(&place.dir, tree, rules, commit).await

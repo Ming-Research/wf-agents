@@ -43,6 +43,34 @@ rust = [
   "package(wf-agents) & test(/^build_script::the_commit_a_build_is_given_is_the_commit_the_program_says/)",
 ]
 
+[group.work-build]
+why = "Three tests that take a work's directory with the real `.github/work-build.sh`, call after call, with the real git, flock and rsync on a machine of the test's own: a copy of main's build to a new work's, with the files it links and the files it copies; the commit a lint job is measured against; and a directory made again once its work has caught up with main. They catch the script's calls not coming to what its comments say when taken one after the other, which the tests run before every merge do not: each of those takes one or two calls, and here every state is the result of the calls before it. A call takes 20 to 36 ms and a copy more, since rsync waits two polls of 20 ms at the end of every start however little it copies, so the three take 0.33 to 0.46 s each; splitting one repeats the calls that make its state and costs every merge more. `paths` holds the script, the file of the tests (the tools are the runner's, whose change the night after finds)."
+paths = [
+  ".github/work-build.sh",
+  "crates/carry/tests/all/workflows.rs",
+]
+rust = [
+  "binary_id(=carry::all) & test(=workflows::work_build::a_shared_file_written_into_after_mains_build_stops_the_next_copy_and_mains_build)",
+  "binary_id(=carry::all) & test(=workflows::work_build::a_lint_job_is_given_the_commit_of_mains_its_change_is_measured_against)",
+  "binary_id(=carry::all) & test(=workflows::work_build::a_work_caught_up_with_main_is_made_again_from_mains_build)",
+]
+
+[group.backup-stops]
+why = "The backup's test that stops a step of the copies at each write it makes (clearing the leavings, making the copy whole by a rename, recording it, recording its upload), with the place off the machine failing at none of its calls and at each of the first three, and checks after each stop that the steps after it come to one whole copy, uploaded once, with no leaving and no stop recorded as a failure. It catches a write that leaves a copy not whole or a record missing, the window between the rename and the record above all. The tests run before every merge stop the step at chosen writes; none reaches each write with each call failing. It makes 20 passes of a new store, a stopped step, three steps and a check of the copy, 0.29 s run alone, of which the new stores are 45 ms; a smaller history would lose a kind of write. `paths` holds the crates its program is built from, the schema its stores are made with, and the workspace's manifest and lock."
+paths = [
+  "Cargo.lock",
+  "Cargo.toml",
+  "crates/backup/",
+  "crates/decide/",
+  "crates/reading/",
+  "crates/store/",
+  "crates/test_support/",
+  "crates/third-party/",
+  "crates/work/",
+  "db/",
+]
+rust = ["package(backup) and test(=tests::a_step_stopped_at_each_write_and_a_call_failing_anywhere_come_to_one_whole_copy_uploaded_once)"]
+
 [group.driver-stops]
 why = "The driver's test that stops one history of seven items at every call of the store that each of its steps makes, once with the call failing and once with the process stopping after it, and checks that each of the 118 stops ends as the history with no stop. It catches a call of the store that leaves the records half kept, at any step of the kinds a work takes: adding, letting on, cancelling, a question, a tool's call and its withdrawal, a write while a round is under way. The tests run before every merge stop the driver at chosen calls, and at every call only of the steps of two works that take the turn. Each stop opens the driver anew on the whole store and checks everything the store holds, so the test takes about 3.4 seconds on one core, the only test of the workspace over a second: the stops are its cases, and a smaller history would lose kinds of steps. `paths` holds the crates its program is built from, the schema and the words of the flows it reads, and the workspace's manifest and lock."
 paths = [

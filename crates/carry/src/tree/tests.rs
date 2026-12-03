@@ -36,6 +36,20 @@ async fn started() -> (Repo, Place) {
     (repo, started.place)
 }
 
+/// What the look at the forms of the design tree says of the work's change against main as `main` names it, made as an
+/// act makes it: the repository's configuration refused, and where the branch left main read, first.
+async fn against(
+    project: &crate::settings::Project,
+    place: &Place,
+    main: &str,
+    rules: &Tree,
+    commit: &str,
+) -> Result<Vec<String>, String> {
+    git::configuration(project, place).await?;
+    let base = git::git(&place.dir, &["merge-base", main, &place.reference()]).await?;
+    unformed(place, &base, "design/", rules, commit).await
+}
+
 /// The looks at a work's branch for the tree's block, each against the latest version, as the looks before it left it.
 #[derive(Default)]
 struct Looks {
@@ -45,7 +59,10 @@ struct Looks {
 impl Looks {
     /// Looks at the branch, and gives the content of the new version it makes, where it makes one.
     async fn next(&mut self, place: &Place) -> Option<String> {
-        let new = read(place, "design/", self.last.as_deref()).await.unwrap();
+        let names = [format!("{}^{{commit}}", place.reference()), at_head(place, "design/")];
+        let found = crate::git::objects(&place.dir, &names).await.unwrap();
+        let head = found[0].clone().expect("the branch has a head");
+        let new = read(&head, found[1].as_deref(), self.last.as_deref());
         if new.is_some() {
             self.last = new.clone();
         }
@@ -362,7 +379,7 @@ async fn the_forms_are_held_only_where_the_works_change_changes_the_tree() {
     let rules = rules();
     let said = |commit: String, place: Place| {
         let (project, rules) = (repo.project.clone(), rules.clone());
-        async move { unformed(&project, &place, "main", "design/", &rules, &commit).await }
+        async move { against(&project, &place, "main", &rules, &commit).await }
     };
     let commit = write(&place.dir, "farewell.txt", "Bye.\n");
     assert_eq!(
@@ -390,7 +407,7 @@ async fn the_forms_are_held_only_where_the_works_change_changes_the_tree() {
 async fn a_look_at_the_works_change_that_cannot_be_made_says_why() {
     let (repo, place) = started().await;
     let commit = write(&place.dir, "farewell.txt", "Bye.\n");
-    let looked = unformed(&repo.project, &place, "no-such-main", "design/", &rules(), &commit).await;
+    let looked = against(&repo.project, &place, "no-such-main", &rules(), &commit).await;
     assert!(matches!(&looked, Err(why) if why.contains("merge-base")), "{looked:?}");
 }
 
