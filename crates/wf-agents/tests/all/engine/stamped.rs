@@ -12,7 +12,10 @@ fn date() -> String {
         .output()
         .expect("date runs");
     assert!(out.status.success(), "date failed");
-    String::from_utf8(out.stdout).expect("date gives text").trim().to_string()
+    String::from_utf8(out.stdout)
+        .expect("date gives text")
+        .trim()
+        .to_string()
 }
 
 /// The lines the engine's log gave since it started, to its end.
@@ -33,7 +36,10 @@ fn assert_each_line_is_stamped_in_utc(log: &[String], not_before: &str, not_afte
     let mut last = not_before.to_string();
     for line in log {
         let time = line.split_once(' ').map_or("", |(time, _)| time);
-        assert!(is_time(time), "a line of the log without its time: {line:?} in {log:#?}");
+        assert!(
+            is_time(time),
+            "a line of the log without its time: {line:?} in {log:#?}"
+        );
         assert!(
             time >= last.as_str() && time <= not_after,
             "{line:?} is stamped outside the time of the run, {not_before} to {not_after}, or before the line before it"

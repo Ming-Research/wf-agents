@@ -141,7 +141,10 @@ fn a_text_of_several_lines_is_one_text_with_the_time_on_each_line() {
         "1",
     );
     let texts: Vec<&str> = log.iter().map(|line| parts(line).1).collect();
-    assert_eq!(texts, ["first", "second", "lines said before and left out as repeats: 1"]);
+    assert_eq!(
+        texts,
+        ["first", "second", "lines said before and left out as repeats: 1"]
+    );
 }
 
 // A run that says more different texts than the log remembers has the log say once that it forgot, and a text said before

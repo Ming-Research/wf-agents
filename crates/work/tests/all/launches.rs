@@ -77,7 +77,10 @@ fn a_moment_is_made_with_the_launch_it_is_given_and_none_for_a_bare_time() {
             launch: Some(LaunchId(7)),
         },
     );
-    assert_eq!((given.from, given.at, given.launch), (Seq(4), Time(50), Some(LaunchId(7))));
+    assert_eq!(
+        (given.from, given.at, given.launch),
+        (Seq(4), Time(50), Some(LaunchId(7)))
+    );
 }
 
 // A moment kept as the store kept it before launches were, in JSON with no `launch`, reads as a moment of no launch, and
