@@ -1285,7 +1285,8 @@ fn none_listed() -> String {
 }
 
 // An organisation's runners are listed beside the repository's, each by what it says of itself: its status, busy or
-// not, and its labels. The repository here has none and its organisation has two, as this project's do.
+// not, and its labels. The repository here has none and its organisation has two, as this project's do. Whose the
+// repository is is asked of GitHub once, however often the runners are listed.
 #[tokio::test]
 async fn the_runners_of_an_organisation_are_listed_beside_the_repositorys_each_with_its_status_and_labels() {
     let dir = tempfile::tempdir().unwrap();
@@ -1301,6 +1302,20 @@ async fn the_runners_of_an_organisation_are_listed_beside_the_repositorys_each_w
         labels: vec!["14900k".to_string()],
     };
     assert_eq!(runners.organisation, Some(Ok(vec![busy, offline])));
+    // Listed again, the runners take one start of `gh` for each layer, and whose the repository is is not asked again:
+    // GitHub has said it.
+    let again = gh.runners().await;
+    assert_eq!(
+        again.organisation.map(|layer| layer.map(|list| list.len())),
+        Some(Ok(2))
+    );
+    let asked = std::fs::read_to_string(dir.path().join("asked")).unwrap();
+    assert_eq!(
+        asked.lines().filter(|line| line.ends_with("repos/o/r")).count(),
+        1,
+        "{asked}"
+    );
+    assert_eq!(asked.lines().count(), 5, "{asked}");
 }
 
 // A repository owned by a person has the one layer, and the organisation's is not asked for: GitHub has none to answer.

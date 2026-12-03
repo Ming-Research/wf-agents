@@ -1319,20 +1319,21 @@ fn a_length_of_time_is_said_in_minutes_or_seconds() {
     assert_eq!(span(Duration::from_millis(300)), "0 seconds");
 }
 
-// GitHub as the settings say is reached as the engine's GitHub App they name, and is not made where they name none or
-// its key cannot be read: there is no other way to reach it. A key made for the test; a second or so.
+// GitHub as the settings say is reached as the engine's GitHub App it is given, and is not made where the settings name
+// none: there is no other way to reach it. The App is the one given, which every project's host shares, and no App of
+// its own. A key made for the test; a second or so.
 #[test]
 fn github_as_the_settings_say_needs_the_engines_app() {
     let repo = Repo::new("true");
     let text = "repository = \"owner/name\"\n";
     let github: settings::GitHub = toml::from_str(text).unwrap();
     let clock: Arc<dyn service::Clock> = stand_in::Set::at(NOON);
-    let made = |app: Option<&settings::GitHubApp>, ci: Option<flow::agents::Ci>| {
+    let made = |app: Option<Arc<App>>, ci: Option<flow::agents::Ci>| {
         GitHub::from_settings(
             (&github, app),
             &repo.project,
             &repo.data,
-            (INSTALLATION, machines(), clock.clone()),
+            (INSTALLATION, machines()),
             |_| None,
             (ci, &merging()),
             (None, None, words()),
@@ -1344,11 +1345,9 @@ fn github_as_the_settings_say_needs_the_engines_app() {
         "{refused}"
     );
     let keys = tempfile::tempdir().unwrap();
-    let missing = stand_in::settings(&keys.path().join("missing.pem"));
-    let refused = made(Some(&missing), None).err().expect("refused");
-    assert!(refused.starts_with("github_app.private_key: "), "{refused}");
     let (key, _) = stand_in::key(keys.path());
-    let host = made(Some(&stand_in::settings(&key)), Some(ci()));
+    let app = Arc::new(App::new(&stand_in::settings(&key), clock.clone()).expect("the App is made"));
+    let host = made(Some(app.clone()), Some(ci()));
     let host = host.expect("made");
     let config = &host.config;
     assert_eq!(config.url, "https://github.com/owner/name.git");
@@ -1369,7 +1368,7 @@ fn github_as_the_settings_say_needs_the_engines_app() {
         "the project's workflows are the project's declaration"
     );
     assert!(
-        matches!(&config.credential, Some(Credential::App(_))),
+        matches!(&config.credential, Some(Credential::App(given)) if Arc::ptr_eq(given, &app)),
         "{:?}",
         config.credential
     );
