@@ -178,10 +178,10 @@ async fn a_line_goes_on_in_its_session_under_the_account_taken_while_the_work_wa
     assert_eq!(real.service.driver().accounts().in_use(), Some(ACCOUNT));
     done(&mut real, "second", AccountAct::Taken);
     real.answer(work);
-    // Until the run for the answer has begun under the account taken: what follows of the work shows nothing more.
+    // Until the run for the answer has begun and its try is recorded: what follows of the work shows nothing more.
     real.until(|real| {
         let builds = (real.calls().iter()).filter(|call| call.of("Build")).count();
-        builds >= 2 && (real.work(work).ran.iter()).any(|ran| ran.on.account.as_deref() == Some("second"))
+        builds >= 2 && real.work(work).ran.len() >= 3
     })
     .await;
     let calls = real.calls();
