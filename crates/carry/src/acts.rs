@@ -48,6 +48,7 @@ use answering::Answering;
 
 use crate::branch::{self, Looking};
 use crate::changed;
+use crate::file_changes;
 use crate::git::{self, Started};
 use crate::held::{Failing, Held, Stop};
 use crate::host::{Asking, Branch, Failed, Host, NotMerged};
@@ -522,10 +523,10 @@ impl<H: Host> Inner<H> {
                         let waits_for = checked.held.as_ref().and_then(|_| main_block(&round.flow));
                         Ok(Done::HandsIn(Box::new(Came {
                             engine: checked.asks.into_iter().collect(),
-                            said: Said {
+                            said: Box::new(Said {
                                 observations: checked.observations,
                                 ..Said::default()
-                            },
+                            }),
                             waits_for,
                             ..Came::hands_in(handed)
                         })))
@@ -590,7 +591,7 @@ impl<H: Host> Inner<H> {
                     ],
                 );
                 Ok(Done::HandsIn(Box::new(Came {
-                    said,
+                    said: Box::new(said),
                     ..Came::hands_in(prose(&outputs, &content))
                 })))
             }
@@ -935,7 +936,7 @@ pub(crate) async fn check(
         let paths = &gate.protecting.paths;
         let change = {
             let _held = repository.lock().await;
-            protected::change(place, &checked.main, &checked.commit, paths).await
+            file_changes::change(place, &checked.main, &checked.commit, paths).await
         };
         let change = match change {
             Ok(change) => change,

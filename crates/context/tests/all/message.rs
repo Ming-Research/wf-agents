@@ -872,6 +872,7 @@ reasons! {
     NotAnswerable { name: "x".into() } => "not_answerable",
     NotAnswered { name: "x".into() } => "not_answered",
     Unexplained { path: "x".into() } => "unexplained",
+    UnexplainedExpected { path: "x".into() } => "unexplained_expected",
     NotATest { path: "x".into() } => "not_a_test",
     Uncommitted { changes: "x".into() } => "uncommitted",
     Merging { changes: "x".into() } => "merging",

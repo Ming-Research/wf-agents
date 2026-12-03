@@ -26,7 +26,9 @@ research = "research/"
 test_names = "a Rust test as nextest names it, such as `tests::a_row`, with no test binary; a page test as vitest lists it, its describes and its title joined by ` > `; a binary, module, file or describe alone names none"
 
 # Where the project's tests are, as git pathspecs, which are all a line that changes only the tests (`tests_only` in its
-# file) may change; and the data its tests expect.
+# file) may change; and the data its tests expect (`expected`), where a work that changes a file says why the new value is
+# right under its path in its return (`expected_changes`), and the test review is given each such change with its reason
+# (`flow/data/expected_files.toml`).
 [tests]
 paths = [
   ":(glob)crates/**/tests/**",
