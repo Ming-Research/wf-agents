@@ -485,7 +485,11 @@ impl Read {
         };
         // default: an unnamed model stays empty and has no learned price, so the call is priced as not known.
         let model = message["model"].as_str().unwrap_or_default().to_string();
-        let (unread, tokens) = (!counted(usage), tokens(usage));
+        // A subagent's call is told by its messages alone, which hold the tokens it began with, a few of those it wrote:
+        // the stream has no line for its end (its program's own record of the subagent's calls has the final count, as
+        // 544, 637 and 546 where the stream said 17, 6 and 16), so what it cost is a count of at least these.
+        let by_a_subagent = !v["parent_tool_use_id"].is_null();
+        let (unread, tokens) = (!counted(usage) || by_a_subagent, tokens(usage));
         match self.place(id) {
             // The end of a call has its final tokens, which nothing after it changes; the model it does not say.
             Some(n) if self.called[n].ended => {
@@ -818,6 +822,25 @@ mod tests {
                 .as_bytes(),
         );
         assert!(!read.calls()[0].unread);
+    }
+
+    // A call a subagent made is told by its messages alone, whose count of the tokens written is the few it began with
+    // (the real stream says 17 where the subagent's own record has 544), so it is said not to be counted, and what it
+    // cost is a count of at least what is read; the session's own call, told the same, is counted. Fails where a
+    // subagent's call is read as one whose count is whole.
+    #[test]
+    fn a_call_a_subagent_made_is_said_not_to_be_counted_whole_and_the_sessions_own_is_counted() {
+        let call = |parent: Value| {
+            json!({ "type": "assistant", "parent_tool_use_id": parent,
+                "message": { "id": "m1", "model": "claude-x", "usage": { "input_tokens": 2, "output_tokens": 17 } } })
+        };
+        let mut read = Read::default();
+        read.line(call(Value::Null).to_string().as_bytes());
+        assert!(!read.calls()[0].unread);
+        let mut read = Read::default();
+        read.line(call(json!("toolu_1")).to_string().as_bytes());
+        assert!(read.calls()[0].unread);
+        assert_eq!(read.calls()[0].tokens.output, 17, "what is read of it is still counted");
     }
 
     // The real stream gives every count, so none of its calls or results is said not to be counted, and each line of it
