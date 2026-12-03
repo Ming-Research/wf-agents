@@ -694,6 +694,7 @@ fn a_return_in_its_form_is_read_as_it_was() {
         "meaning_unchanged": [],
         "observations": [],
         "protected_changes": {"AGENTS.md": "The guide must say it."},
+        "expected_changes": {"data/a.txt": "The plan says two."},
         "outputs": {"plan": "Greet.", "write_questions": []},
     }});
     let outputs = ["plan", "ok", "write_words", "write_questions"];
