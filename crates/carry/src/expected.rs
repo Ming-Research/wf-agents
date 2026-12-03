@@ -261,6 +261,21 @@ mod tests {
         );
     }
 
+    // A file of the expected values that the work deletes is a change like any other: it is unexplained until a
+    // reason is given, and the datum says it with the words it removes. Fails where a deleted file is left out.
+    #[tokio::test]
+    async fn a_deleted_file_of_the_expected_values_is_a_change_that_asks_for_a_reason() {
+        let (repo, place) = started_on(&[("data/a.txt", "one two\n")]).await;
+        run(&place.dir, &["rm", "-q", "data/a.txt"]);
+        run(&place.dir, &["commit", "-q", "-m", "Delete the file"]);
+        let looked = found_saying_nothing(&repo, &place, &Work::default()).await;
+        assert_eq!(looked.unexplained, vec!["data/a.txt".to_string()]);
+        let said = because(&[("data/a.txt", "The plan drops it.")]);
+        let looked = found(&repo, &place, &Work::default(), Some(&said)).await.unwrap();
+        assert_eq!(looked.unexplained, Vec::<String>::new());
+        assert_eq!(looked.text, "`data/a.txt` (+0 -2 words): The plan drops it.");
+    }
+
     // A later return that says nothing of a file left as it was is not sent back: the reason a return before it gave
     // stands for the change it was given for. The work's records alone say it, with no datum among them. Fails where a
     // reason has to be given again, or is read from anything but the records.
