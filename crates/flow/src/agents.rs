@@ -2010,6 +2010,48 @@ impl ResultWords {
         out.push_str(rest);
         (out, added)
     }
+
+    /// A text made as a result is, without the paragraph that lists the tests that passed: a paragraph whose first line
+    /// is `passed_title`, up to the next blank line or the end. The result lists every other test asked for, so a name
+    /// asked for that it does not list passed. What stands in a fenced block, as what a test said does, is not read as
+    /// the result's own paragraphs. The paragraphs left are as they were, one blank line between each.
+    pub fn without_passed(&self, text: &str) -> String {
+        // Each such paragraph, as where it begins and where it ends.
+        let mut found: Vec<(usize, usize)> = Vec::new();
+        let mut at = 0;
+        while at < text.len() {
+            if let Some((fence, _, after)) = fenced_after(&text[at..]) {
+                // The line that closes the fence ends the block.
+                let closing = text.len() - after.len() + 1 + fence.len();
+                at = text[closing..].find('\n').map_or(text.len(), |i| closing + i + 1);
+                continue;
+            }
+            let end = text[at..].find('\n').map_or(text.len(), |i| at + i);
+            if text[at..end] == self.passed_title && (at == 0 || text[..at].ends_with("\n\n")) {
+                let stop = text[at..].find("\n\n").map_or(text.len(), |i| at + i);
+                found.push((at, stop));
+                at = (stop + 2).min(text.len());
+            } else {
+                at = end + 1;
+            }
+        }
+        if found.is_empty() {
+            return text.to_string();
+        }
+        let mut kept: Vec<&str> = Vec::new();
+        let mut from = 0;
+        for (start, stop) in found {
+            let before = start.saturating_sub(2);
+            if before > from {
+                kept.push(&text[from..before]);
+            }
+            from = (stop + 2).min(text.len());
+        }
+        if from < text.len() {
+            kept.push(&text[from..]);
+        }
+        kept.join("\n\n")
+    }
 }
 
 /// What a fenced text, as [`crate::system::fenced`] writes it, is at the start of `body`: its fence, what the fence
