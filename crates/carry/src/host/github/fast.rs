@@ -423,7 +423,7 @@ fn slow_new(ran: &[Ran], limit: u64, stop: &Stop) -> Vec<Candidate> {
 
 /// What one candidate's run again says of it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Judged {
+enum Reread {
     /// It took the limit or less.
     Under,
     /// It took longer, this many milliseconds.
@@ -435,22 +435,22 @@ enum Judged {
 }
 
 /// What the run again says of the candidate, from what became of the tests it named.
-fn judge_candidate(rows: &[results::Row<'_>], candidate: &Candidate, limit: u64) -> Judged {
+fn judge_candidate(rows: &[results::Row<'_>], candidate: &Candidate, limit: u64) -> Reread {
     let Some(row) = rows.iter().find(|row| row.named == candidate.name) else {
-        return Judged::Unjudged;
+        return Reread::Unjudged;
     };
     match row.became {
-        Became::Failed => Judged::Failed,
+        Became::Failed => Reread::Failed,
         Became::Passed => {
             let own = (row.matched.iter())
                 .find(|case| case.test.unit == candidate.unit && case.outcome == results::Outcome::Passed);
             match own.and_then(|case| case.millis) {
-                Some(millis) if millis > limit => Judged::Over(millis),
-                Some(_) => Judged::Under,
-                None => Judged::Unjudged,
+                Some(millis) if millis > limit => Reread::Over(millis),
+                Some(_) => Reread::Under,
+                None => Reread::Unjudged,
             }
         }
-        _ => Judged::Unjudged,
+        _ => Reread::Unjudged,
     }
 }
 
@@ -1549,9 +1549,9 @@ impl<A: Api> GitHub<A> {
         let mut unjudged = false;
         for candidate in &slow.candidates {
             match judge_candidate(&rows, candidate, slow.limit) {
-                Judged::Over(millis) => over.push((candidate, vec![candidate.millis, millis])),
-                Judged::Unjudged => unjudged = true,
-                Judged::Under | Judged::Failed => {}
+                Reread::Over(millis) => over.push((candidate, vec![candidate.millis, millis])),
+                Reread::Unjudged => unjudged = true,
+                Reread::Under | Reread::Failed => {}
             }
         }
         if not_run_again || unjudged {
@@ -1584,17 +1584,17 @@ impl<A: Api> GitHub<A> {
             };
             for (candidate, mut seen) in over {
                 match judge_candidate(&rows_again, candidate, slow.limit) {
-                    Judged::Over(millis) => {
+                    Reread::Over(millis) => {
                         seen.push(millis);
                         confirmed.push((candidate, seen));
                     }
-                    Judged::Failed => {
+                    Reread::Failed => {
                         if !red_tests.contains(&candidate.name) {
                             red_tests.push(candidate.name.clone());
                         }
                     }
-                    Judged::Unjudged => unjudged = true,
-                    Judged::Under => {}
+                    Reread::Unjudged => unjudged = true,
+                    Reread::Under => {}
                 }
             }
             if unjudged {

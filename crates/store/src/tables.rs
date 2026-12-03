@@ -700,7 +700,7 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
                     passed: row.get(3)?,
                     millis: row.get(4)?,
                     machine: row.get(5)?,
-                    over_line: row.get(5)?,
+                    over_line: row.get(6)?,
                 },
             ))
         },
