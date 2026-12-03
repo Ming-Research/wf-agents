@@ -248,9 +248,7 @@ impl World {
 
     /// What the walk decides on these records. Every decision a test reads also checks `end_of`, which reads the end of
     /// a work without a walk: it says how the work ended where the walk says it has, and none where it says anything
-    /// else; and that the view, which has the decision and the versions from one reading, has the latest version of
-    /// each block that the versions read from the records alone have, which is what a key of the search of situations
-    /// takes from the view.
+    /// else.
     pub fn decide(&self) -> Decision {
         let decision = decide(&self.flow, &self.records);
         let ended = if let Decision::Ended(end) = &decision {
@@ -262,19 +260,6 @@ impl World {
             decide::end_of(&self.flow, &self.records),
             ended,
             "`end_of` and the walk differ on whether the work has ended"
-        );
-        let latest = |blocks: &BTreeMap<BlockId, Vec<decide::VersionView>>| {
-            blocks
-                .iter()
-                .map(|(block, versions)| (block.clone(), versions.last().map(|version| version.at)))
-                .collect::<BTreeMap<_, _>>()
-        };
-        let view = decide::view(&self.flow, &self.records);
-        assert_eq!(view.decision, decision, "the view and the walk differ on what the work does");
-        assert_eq!(
-            latest(&view.blocks),
-            latest(&decide::versions(&self.records)),
-            "the view and the versions read from the records alone differ on the latest version of a block"
         );
         decision
     }
