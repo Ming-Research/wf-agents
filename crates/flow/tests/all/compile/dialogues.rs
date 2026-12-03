@@ -32,7 +32,7 @@ fn has() -> Has {
             "words",
         ]),
         acts: names(&["start", "check", "mergeable", "merge"]),
-        tools: names(&["query", "run_tests"]),
+        tools: names(&["query", "run_tests", "version"]),
         ..Default::default()
     }
 }

@@ -221,91 +221,17 @@ pub struct Read {
     begun: Option<Begun>,
     /// The session the program says it runs in, from the first line that names it.
     session: Option<String>,
+    /// The first call the line being read added or changed, where it did.
+    touched: Option<usize>,
 }
 
 impl program::Reader for Read {
-    /// Takes one line of the stream: every line is kept but a partial message, which is kept only where it rebuilds an
-    /// attempt at a return or starts or ends a call, so that what is kept rebuilds the attempts and the calls again, as
-    /// a try its engine did not see end is read, and holds each token of the model's once.
+    /// Takes one line of the stream, as [`Read::read_line`] reads it, and says from which call on it changed the calls.
     fn line(&mut self, line: &[u8]) -> Line {
-        self.lines += 1;
-        let kept = |said| Line { kept: true, said };
-        // default: a line that is no text is counted in `unreadable`, which prices the round as not known.
-        let Ok(text) = std::str::from_utf8(line) else {
-            self.unreadable += 1;
-            return kept(Vec::new());
-        };
-        // The first partial message of each call tells its prompt, whether or not it rebuilds an attempt at a return.
-        let starts = text.starts_with(PARTIAL) && text.contains(r#""message_start""#);
-        let ends = text.starts_with(PARTIAL) && text.contains(r#""message_delta""#);
-        if starts && self.result.is_some() {
-            self.next_message();
-        }
-        if text.starts_with(PARTIAL) && !starts && !ends && !self.attempts.wants(text) {
-            return Line::default();
-        }
-        // default: a line that is no JSON is counted in `unreadable`, which prices the round as not known.
-        let Ok(v) = serde_json::from_str::<Value>(text) else {
-            self.unreadable += 1;
-            return kept(Vec::new());
-        };
-        let own_message = matches!(v["type"].as_str(), Some("assistant" | "user")) && v["parent_tool_use_id"].is_null();
-        if own_message && self.result.is_some() {
-            self.next_message();
-        }
-        if self.session.is_none() {
-            self.session = v["session_id"].as_str().map(str::to_string);
-        }
-        failure::line(&mut self.fields, &v);
-        self.called(&v);
-        let mut said = Vec::new();
-        if let Some(usage) = crate::account::said(&v) {
-            said.push(Said::Usage(usage));
-        }
-        match v["type"].as_str() {
-            Some("stream_event") => {
-                let own = starts && v["parent_tool_use_id"].is_null();
-                if own {
-                    let usage = &v["event"]["message"]["usage"];
-                    // default: a count the live message does not give shows as 0 in the feed of what the agent did,
-                    // which nothing else reads; the cost is priced from the result.
-                    let tokens = |key: &str| usage[key].as_u64().unwrap_or(0);
-                    said.push(Said::Own {
-                        fresh: tokens("input_tokens"),
-                        read: tokens("cache_read_input_tokens"),
-                        written: tokens("cache_creation_input_tokens"),
-                    });
-                }
-                match v["event"]["type"].as_str() {
-                    Some("message_start") => self.started(&v["event"]["message"]),
-                    Some("message_delta") => self.ended(&v),
-                    _ => {}
-                }
-                // What a call cost is read from its start and its end, whoever made the call, so that a try the engine
-                // did not see end is priced again from what it kept as it was.
-                let wanted = self.attempts.event(&v) || starts || ends;
-                return Line { kept: wanted, said };
-            }
-            Some("result") => {
-                // A result given again for the message being answered replaces the one it gave before.
-                if self.result.is_some() {
-                    self.reported.pop();
-                }
-                self.reported.push(reported(&v));
-                self.result = Some(v);
-            }
-            Some("user") if v["parent_tool_use_id"].is_null() => self.refusals.extend(refusals(&v)),
-            Some("assistant") if v["parent_tool_use_id"].is_null() => said.extend(self.used(&v)),
-            Some("system") if v["subtype"] == "init" => {
-                self.begun = Some(Begun {
-                    version: v["claude_code_version"].as_str().map(str::to_string),
-                    tools: names(&v["tools"]),
-                    agents: names(&v["agents"]),
-                });
-            }
-            _ => {}
-        }
-        kept(said)
+        self.touched = None;
+        let mut read = self.read_line(line);
+        read.calls_from = self.touched.take();
+        read
     }
 
     fn is_empty(&self) -> bool {
@@ -412,6 +338,104 @@ impl program::Reader for Read {
 }
 
 impl Read {
+    /// Takes one line of the stream: every line is kept but a partial message, which is kept only where it rebuilds an
+    /// attempt at a return or starts or ends a call, so that what is kept rebuilds the attempts and the calls again, as
+    /// a try its engine did not see end is read, and holds each token of the model's once.
+    fn read_line(&mut self, line: &[u8]) -> Line {
+        self.lines += 1;
+        let kept = |said| Line {
+            kept: true,
+            said,
+            calls_from: None,
+        };
+        // default: a line that is no text is counted in `unreadable`, which prices the round as not known.
+        let Ok(text) = std::str::from_utf8(line) else {
+            self.unreadable += 1;
+            return kept(Vec::new());
+        };
+        // The first partial message of each call tells its prompt, whether or not it rebuilds an attempt at a return.
+        let starts = text.starts_with(PARTIAL) && text.contains(r#""message_start""#);
+        let ends = text.starts_with(PARTIAL) && text.contains(r#""message_delta""#);
+        if starts && self.result.is_some() {
+            self.next_message();
+        }
+        if text.starts_with(PARTIAL) && !starts && !ends && !self.attempts.wants(text) {
+            return Line::default();
+        }
+        // default: a line that is no JSON is counted in `unreadable`, which prices the round as not known.
+        let Ok(v) = serde_json::from_str::<Value>(text) else {
+            self.unreadable += 1;
+            return kept(Vec::new());
+        };
+        let own_message = matches!(v["type"].as_str(), Some("assistant" | "user")) && v["parent_tool_use_id"].is_null();
+        if own_message && self.result.is_some() {
+            self.next_message();
+        }
+        if self.session.is_none() {
+            self.session = v["session_id"].as_str().map(str::to_string);
+        }
+        failure::line(&mut self.fields, &v);
+        self.called(&v);
+        let mut said = Vec::new();
+        if let Some(usage) = crate::account::said(&v) {
+            said.push(Said::Usage(usage));
+        }
+        match v["type"].as_str() {
+            Some("stream_event") => {
+                let own = starts && v["parent_tool_use_id"].is_null();
+                if own {
+                    let usage = &v["event"]["message"]["usage"];
+                    // default: a count the live message does not give shows as 0 in the feed of what the agent did,
+                    // which nothing else reads; the cost is priced from the result.
+                    let tokens = |key: &str| usage[key].as_u64().unwrap_or(0);
+                    said.push(Said::Own {
+                        fresh: tokens("input_tokens"),
+                        read: tokens("cache_read_input_tokens"),
+                        written: tokens("cache_creation_input_tokens"),
+                    });
+                }
+                match v["event"]["type"].as_str() {
+                    Some("message_start") => self.started(&v["event"]["message"]),
+                    Some("message_delta") => self.ended(&v),
+                    _ => {}
+                }
+                // What a call cost is read from its start and its end, whoever made the call, so that a try the engine
+                // did not see end is priced again from what it kept as it was.
+                let wanted = self.attempts.event(&v) || starts || ends;
+                return Line {
+                    kept: wanted,
+                    said,
+                    calls_from: None,
+                };
+            }
+            Some("result") => {
+                // A result given again for the message being answered replaces the one it gave before.
+                if self.result.is_some() {
+                    self.reported.pop();
+                }
+                self.reported.push(reported(&v));
+                self.result = Some(v);
+            }
+            Some("user") if v["parent_tool_use_id"].is_null() => self.refusals.extend(refusals(&v)),
+            Some("assistant") if v["parent_tool_use_id"].is_null() => said.extend(self.used(&v)),
+            Some("system") if v["subtype"] == "init" => {
+                self.begun = Some(Begun {
+                    version: v["claude_code_version"].as_str().map(str::to_string),
+                    tools: names(&v["tools"]),
+                    agents: names(&v["agents"]),
+                });
+            }
+            _ => {}
+        }
+        kept(said)
+    }
+
+    /// Notes that the call at this place was added or changed by the line being read.
+    fn touch(&mut self, n: usize) {
+        // default: where no call was touched yet by this line, this one is the first.
+        self.touched = Some(self.touched.map_or(n, |first| first.min(n)));
+    }
+
     /// A message after the one the result ended begins: that result is kept with the earlier ones, and what is read of
     /// a message's return, its attempts, what the program refused and what it said of the service's errors, begins
     /// again, so that the return is read from the last message alone. A stream of one message never comes here.
@@ -464,10 +488,14 @@ impl Read {
         let (unread, tokens) = (!counted(usage), tokens(usage));
         match self.place(id) {
             // The end of a call has its final tokens, which nothing after it changes; the model it does not say.
-            Some(n) if self.called[n].ended => self.calls[n].model = Self::model_of(&self.calls[n].model, model),
+            Some(n) if self.called[n].ended => {
+                self.calls[n].model = Self::model_of(&self.calls[n].model, model);
+                self.touch(n);
+            }
             Some(n) => {
                 (self.calls[n].model, self.calls[n].tokens) = (model, tokens);
                 self.calls[n].unread = unread;
+                self.touch(n);
             }
             None => self.call(id, model, tokens, false, unread),
         }
@@ -482,6 +510,7 @@ impl Read {
         let model = message["model"].as_str().unwrap_or_default().to_string();
         if let Some(n) = self.place(id) {
             self.calls[n].model = Self::model_of(&self.calls[n].model, model);
+            self.touch(n);
             return;
         }
         let usage = &message["usage"];
@@ -505,14 +534,18 @@ impl Read {
             return;
         };
         match self.place(id) {
-            Some(n) => (self.calls[n].tokens.output, self.called[n].ended) = (output, true),
+            Some(n) => {
+                (self.calls[n].tokens.output, self.called[n].ended) = (output, true);
+                self.touch(n);
+            }
             None => self.call(id, String::new(), tokens(usage), true, !counted(usage)),
         }
     }
 
-    /// The place of the call its message's id names, among those taken.
+    /// The place of the call its message's id names, among those taken: looked for from the latest, which is the one the
+    /// lines of a stream name most.
     fn place(&self, id: &str) -> Option<usize> {
-        self.called.iter().position(|call| call.id == id)
+        self.called.iter().rposition(|call| call.id == id)
     }
 
     fn call(&mut self, id: &str, model: String, tokens: Tokens, ended: bool, unread: bool) {
@@ -527,6 +560,7 @@ impl Read {
             id: id.to_string(),
             ended,
         });
+        self.touch(self.calls.len() - 1);
     }
 }
 
