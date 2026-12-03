@@ -17,8 +17,8 @@ use tokio::io::AsyncWriteExt;
 
 use super::Credential;
 use super::api::{
-    Api, Check, File, Jobs, Latest, Layer, Listed, OPEN_PULLS, One, Outcome, Past, Pull, Run, Runner, Runners, State,
-    WINDOW, Window,
+    Api, Check, File, Jobs, Latest, Layer, Listed, OPEN_PULLS, One, Outcome, Past, Pull, RateLimit, Run, Runner,
+    Runners, State, WINDOW, Window,
 };
 use crate::acts::failing::told_by_its_words;
 use crate::host::Failed;
@@ -77,7 +77,7 @@ pub(super) struct Answer {
 const LIMIT_WAIT: u64 = 60;
 
 /// How many runs a page of GitHub's list of runs holds, at most.
-const PAGE: usize = 100;
+pub(super) const PAGE: usize = 100;
 
 /// How many pages GitHub gives of a list of runs it was asked to cut by a branch, an event or a time: the pages of the
 /// first [`WINDOW`] runs, and the page after the last is empty whatever the list holds.
@@ -534,6 +534,21 @@ impl Api for Gh {
             repository,
             organisation,
         }
+    }
+
+    async fn rate_limit(&self) -> Result<RateLimit, Failed> {
+        let listed = self.json("GET", "rate_limit", None, &[200]).await?;
+        let core = &listed["resources"]["core"];
+        let number = |key: &str| {
+            core[key]
+                .as_u64()
+                .ok_or_else(|| format!("GitHub's answer to GET rate_limit has no `resources.core.{key}`"))
+        };
+        Ok(RateLimit {
+            limit: number("limit")?,
+            remaining: number("remaining")?,
+            resets: number("reset")?.saturating_mul(1000),
+        })
     }
 
     async fn artifact(&self, run: u64, name: &str) -> Result<Option<Vec<File>>, Failed> {

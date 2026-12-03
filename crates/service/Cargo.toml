@@ -17,7 +17,6 @@ serde.workspace = true
 serde_json.workspace = true
 store = { path = "../store" }
 tokio = { workspace = true, features = ["rt", "sync", "time"] }
-toml.workspace = true
 # How many columns a character of a title takes (UAX #11, East Asian Width).
 unicode-width.workspace = true
 work = { path = "../work" }
