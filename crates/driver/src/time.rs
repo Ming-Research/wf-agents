@@ -557,8 +557,18 @@ impl<'a> Waits<'a> {
         };
         let mut points: Vec<Time> = vec![from, until];
         points.extend(self.kept.work.moments.iter().map(|m| m.at));
-        points.extend(self.spans.iter().flat_map(|span| [Some(span.from), span.until]).flatten());
-        points.extend(self.stops.iter().flat_map(|stop| [Some(stop.from), stop.until]).flatten());
+        points.extend(
+            self.spans
+                .iter()
+                .flat_map(|span| [Some(span.from), span.until])
+                .flatten(),
+        );
+        points.extend(
+            self.stops
+                .iter()
+                .flat_map(|stop| [Some(stop.from), stop.until])
+                .flatten(),
+        );
         for span in self.outside {
             points.extend([Some(span.from), span.until].into_iter().flatten());
             points.extend(span.failures.iter().map(|(at, _, _)| *at));
@@ -1225,7 +1235,12 @@ mod tests {
         turns: impl Fn() -> Vec<(WorkNumber, Vec<TurnSpan>)>,
     ) -> Readings {
         with_kept(flow, work, |kept| {
-            let waits = || Waits::new(*kept, spans, stops, &[], turns(), Time(20_000));
+            // The waits go on to the time the work is read at, as `stretches_to` has them where it is given one.
+            let waits = || {
+                let mut waits = Waits::new(*kept, spans, stops, &[], turns(), Time(20_000));
+                waits.until = waits.until.map(|until| until.max(Time(20_000)));
+                waits
+            };
             let (mut exact, mut looking) = (waits(), waits());
             let points = exact.points();
             assert_eq!(points, looking.points());
@@ -1242,9 +1257,9 @@ mod tests {
     }
 
     // A long wait of many records is read from two of its ends, and is the wait each record would have been decided as:
-    // the work here has waited for the owner after its last round for 3000 milliseconds, a record every ten. Fails where
-    // the looking is not what deciding each time gives, and where each time is still decided (the times decided are as
-    // many as the records, not a few).
+    // the work here waits after its last round up to the time it is read at, with a record every ten milliseconds from
+    // 10000. Fails where the looking is not what deciding each time gives, and where each time is still decided (the
+    // times decided are as many as the records, not a few).
     #[test]
     fn a_long_wait_of_many_records_is_what_deciding_each_time_gives_and_is_decided_at_few_of_them() {
         let flow = flow();
@@ -1253,7 +1268,11 @@ mod tests {
         let read = read_both(&flow, &work, &[], &[], Vec::new);
         assert_eq!(read.looked, read.by_time);
         assert!(read.decided_by_time > 300, "{} decided by time", read.decided_by_time);
-        assert!(read.decided_by_looking < 10, "{} decided by looking", read.decided_by_looking);
+        assert!(
+            read.decided_by_looking < 10,
+            "{} decided by looking",
+            read.decided_by_looking
+        );
     }
 
     // A wait between two rounds is seen whatever lies in the rounds either side of it: the times of the rounds are no
@@ -1263,7 +1282,10 @@ mod tests {
     #[test]
     fn a_wait_between_two_rounds_with_records_in_each_is_seen_as_it_is_decided_at_each_time() {
         let flow = flow();
-        let writes: Vec<u64> = (1..70).map(|i| i * 100).filter(|at| ![1000, 3000, 6000, 7000].contains(at)).collect();
+        let writes: Vec<u64> = (1..90)
+            .map(|i| i * 100)
+            .filter(|at| ![1000, 3000, 6000, 7000].contains(at))
+            .collect();
         let work = held_back_writing(&flow, &writes);
         let read = read_both(&flow, &work, &[], &[], Vec::new);
         assert_eq!(read.looked, read.by_time);
@@ -1300,7 +1322,11 @@ mod tests {
         let read = read_both(&flow, &work, &spans, &stops, holds);
         assert_eq!(read.looked, read.by_time);
         let at = |time: u64| {
-            let place = read.points.iter().position(|at| at.0 == time).expect("a time looked at");
+            let place = read
+                .points
+                .iter()
+                .position(|at| at.0 == time)
+                .expect("a time looked at");
             read.looked[place]
         };
         assert_eq!(at(3500), Some(Went::Stopping));
@@ -1340,7 +1366,11 @@ mod tests {
         for change in [1, 2, 333, 500, 501, 998, 999] {
             let one = truth(&[(change, Went::Slot)]);
             let (wents, looks) = by_looking(&one);
-            assert_eq!(wents, one.iter().map(|went| Some(*went)).collect::<Vec<_>>(), "change at {change}");
+            assert_eq!(
+                wents,
+                one.iter().map(|went| Some(*went)).collect::<Vec<_>>(),
+                "change at {change}"
+            );
             assert!(looks <= 10, "{looks} looks for a change at {change}");
         }
         // Two changes: found where each is.
