@@ -1495,7 +1495,7 @@ impl Driver {
                 let planned = Planned {
                     item: held.item.clone(),
                     merging: changes::merging(&held.flow, &held.work),
-                    merge_under_way: changes::merge_under_way(&held.flow, &held.work),
+                    merge_under_way: false,
                     ended: match held.standing {
                         Standing::Ended(end) => Some(end),
                         _ => None,
