@@ -613,10 +613,20 @@ impl Service {
                 // told only what the work holds, so that no program starts whose cost no record would hold.
                 let begun = |driver: &Driver| driver.work(work).map_or(0, |kept| kept.work.fork_began.len());
                 let before = begun(&self.driver);
+                let held = self.held_events.get(&work).map_or(0, Vec::len);
                 let todos = self.give_event(now, work, Event::ForkBegan { run, round, n })?;
                 let said = if begun(&self.driver) > before {
                     Ok(())
                 } else {
+                    // What the store did not keep is held to be given again once the owner lets the work on: not a
+                    // beginning answered as none, since no fork begins, and a fork asked after it takes its number.
+                    let none_left = self.held_events.get_mut(&work).is_some_and(|events| {
+                        events.truncate(held);
+                        events.is_empty()
+                    });
+                    if none_left {
+                        self.held_events.remove(&work);
+                    }
                     Err("The engine did not keep that the fork begins.".to_string())
                 };
                 // default: the asker of the reply has stopped waiting, so there is no one to give it to.
