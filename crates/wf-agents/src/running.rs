@@ -1436,7 +1436,7 @@ mod tests {
         .unwrap();
         std::fs::write(data.join(store::FILE), "this is no database").unwrap();
         let flows = Flows::Directories(vec![flows().join("engineer")]);
-        for account in [None, Some("work")] {
+        for account in [Some("work"), None] {
             let checked = checking(&data, &flows, &file, account);
             let said = checked.wrong.join("\n");
             let unread: Vec<&String> = (checked.wrong.iter())
