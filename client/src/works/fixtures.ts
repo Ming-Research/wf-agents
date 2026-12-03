@@ -4,7 +4,7 @@
 // agree with themselves as the interface's would. Times are counted back from when the page loads them.
 //
 // The works, one for each item: one with a round under way; one waiting for the owner's answer to a question; one
-// with a run at its limit of returns sent back; one with a cell at its limit of ways round; one paused; one paused by
+// with a run at its limit of returns sent back; one with a cell at its limit of send-backs; one paused; one paused by
 // the engine because a round failed; one merged; one cancelled after a let-go; one with a fault; and one long history, waiting at the merge for the owner, with a
 // return sent back, tool calls and their results, a round with what it was told and returned, a run abandoned because
 // the owner wrote an opinion for an earlier cell, a review's opinions sending the implementation round twice, and a
@@ -853,7 +853,7 @@ function build(now: number, projects: number): { works: Map<number, Built>; item
   }
 
   {
-    // A cell at its limit of ways round.
+    // A cell at its limit of send-backs.
     const h = new History(hours(12));
     upToReview(h, 'Draw the way back in the muted colour.', false);
     goRound(h, 3);
@@ -937,7 +937,7 @@ function build(now: number, projects: number): { works: Map<number, Built>; item
   }
 
   {
-    // Cancelled, after a let-go at the limit of ways round.
+    // Cancelled, after a let-go at the limit of send-backs.
     const h = new History(hours(70));
     upToReview(h, 'Draw the chart in a canvas.', false);
     goRound(h, 3);
