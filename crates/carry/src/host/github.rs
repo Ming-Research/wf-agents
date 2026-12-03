@@ -29,6 +29,7 @@
 //! - `log`: what a job's log says of the step that failed it, which is said of a job that failed with no failed test
 //!   of its own to say why.
 //! - `looks`: the looks at a workflow's runs, which every wait for a run of that workflow shares.
+//! - `looking`: what the check of the settings reads of GitHub for a project, by the reads the engine makes.
 //! - `machines`: the turns on the machines measurements run on, which every project's host shares.
 //! - `metrics`: what a measurement's run measured, as the CSV file it uploads holds it.
 //! - `nightly`: the workflows the project's schedule runs on main, whose latest results the engine reads and never runs.
@@ -39,6 +40,7 @@ mod app;
 mod fast;
 mod gh;
 mod log;
+mod looking;
 mod looks;
 pub mod machines;
 mod metrics;
@@ -65,6 +67,7 @@ use uuid::Uuid;
 pub use api::{Api, Pull, State};
 pub use app::{App, Credential};
 pub use gh::{Gh, GhOffsite, UPLOAD_RATE};
+pub use looking::{Looked, look_together};
 pub use machines::Machines;
 pub use nightly::{NIGHTLY_EVERY, Nightly};
 
@@ -184,12 +187,12 @@ impl GitHub<Gh> {
     /// requests are merged, `merging`), for the installation of this id, reached with `gh` and git as the engine's
     /// GitHub App (`app`), the one App every project on GitHub shares, made from the settings, so that its
     /// installation's token is got once for all of them. `env` gives the engine's environment, of which the home
-    /// directory is read. `gh` keeps its configuration in the data directory, which is an absolute path. Says why where
-    /// the settings name no App.
+    /// directory is read. `gh` keeps its configuration in `gh_dir`, which is made where it is not there; the data
+    /// directory `data` is an absolute path. Says why where the settings name no App.
     pub fn from_settings(
         (github, app): (&settings::GitHub, Option<Arc<App>>),
         project: &Project,
-        data: &Path,
+        (data, gh_dir): (&Path, &Path),
         (installation, machines): (Uuid, Arc<Machines>),
         env: impl Fn(&str) -> Option<String>,
         (ci, merging): (Option<flow::agents::Ci>, &flow::agents::Merging),
@@ -200,8 +203,7 @@ impl GitHub<Gh> {
         ),
     ) -> Result<GitHub<Gh>, String> {
         let app = app.ok_or(NO_APP)?;
-        let dir = data.join("gh");
-        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        std::fs::create_dir_all(gh_dir).map_err(|e| format!("{}: {e}", gh_dir.display()))?;
         let credential = Credential::App(app);
         let config = Config {
             url: github.url(),
@@ -221,7 +223,7 @@ impl GitHub<Gh> {
             installation,
             machines,
         };
-        let gh = Gh::new(&github.gh, &github.repository, credential, &dir);
+        let gh = Gh::new(&github.gh, &github.repository, credential, gh_dir);
         Ok(GitHub::new(gh, project.clone(), config))
     }
 }
