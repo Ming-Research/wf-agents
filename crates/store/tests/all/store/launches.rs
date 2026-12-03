@@ -284,12 +284,23 @@ fn a_settings_text_is_kept_by_the_sha1_of_its_bytes() {
     }
 }
 
-// A moment names a launch the store holds: a work whose moment names a launch no row of `launches` has is refused, and
-// the work loads back as it was last saved. Fails where the column's reference is not enforced, so that the store
-// keeps a moment of a launch it cannot say anything of, or where the refused save leaves part of itself.
+// A moment names a launch the store holds: a work whose moment names a launch that a row of `launches` has is kept, and
+// one whose moment names a launch no row has is refused for the reference, and the work loads back as it was last saved.
+// Fails where the column's reference is not enforced, so that the store keeps a moment of a launch it cannot say anything
+// of; where the launch the store holds is refused (so that the refusal is not for the reference); or where the refused
+// save leaves part of itself.
 #[test]
 fn a_moment_naming_a_launch_the_store_does_not_hold_is_refused_and_the_work_stays_as_it_was() {
     let mut d = Driver::saved();
+    let held = d
+        .saving
+        .as_mut()
+        .expect("the work is saved")
+        .store
+        .keep_launch(&launch(1, None, &[]));
+    assert_eq!(held, Ok(LaunchId(1)));
+    // A launch the store holds: the moment is kept, and the work loads back as it is.
+    d.launch = Some(LaunchId(1));
     d.on(Event::Paused {
         by: Pauser::Owner,
         why: None,
@@ -297,11 +308,15 @@ fn a_moment_naming_a_launch_the_store_does_not_hold_is_refused_and_the_work_stay
         batch: None,
     });
     let before = d.work.clone();
+    // A launch the store does not hold.
     d.launch = Some(LaunchId(99));
     d.take(Event::Resumed);
     let saving = d.saving.as_mut().expect("the work is saved");
     let refused = saving.store.save(saving.work, &d.work);
-    assert!(refused.is_err(), "the store kept a moment of launch 99: {refused:?}");
+    assert!(
+        matches!(&refused, Err(store::Fault::Database(why)) if why.contains("FOREIGN KEY constraint failed")),
+        "the store kept a moment of launch 99, or refused it for another reason: {refused:?}"
+    );
     let loaded = saving.db.open().load(saving.work).expect("the work loads");
     assert_eq!(loaded, before);
 }
