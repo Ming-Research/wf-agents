@@ -28,16 +28,16 @@ The other six `work_build` tests take 0.014 to 0.091 s.
 - `copy_build` of `.github/work-build.sh` starts `rsync` once for the tree and once for each of `deps` and
   `incremental` of each profile, three times for the test's one profile. In `a_new_work_starts_as_a_copy_of_mains_whole_build`
   the one `take` of the work is 163 ms, of which the three `rsync` take 45, 43 and 45 ms (measured; run 47023032796).
-  A copy of a directory with no `target/` starts one `rsync` (read from the script's loop, which then has no profile) and the copies of the three other tests take 59 to 106 ms in all (measured).
+  A copy of a directory with no `target/` starts one `rsync` (read from the script's loop, which then has no profile) and the slowest takes of the other tests take 59 to 106 ms (measured).
 - The other `take` calls of a test take 20 to 36 ms each, of git's fetch (8 ms), the lock's process (3 ms) and the
-  commands between them; a `release` takes 1 to 7 ms. They are about 25 programs started each.
+  commands between them; a `release` takes 1 to 7 ms. (Their number of programs started was not counted.)
 - Time of each test in calls of the script (measured, same run): `a_shared_file_...` 392 ms in all, of which the two
-  copies 118 and 124 ms, the other eight calls 150 ms; `a_lint_job_...` 451 ms, of which three copies 85, 59 and 106 ms;
+  copies 118 and 124 ms, the other eight calls 150 ms; `a_lint_job_...` 451 ms, of which three takes of 85, 59 and 106 ms;
   `a_work_caught_up_...` 373 ms, of which two copies 73 and 101 ms and four other takes 32 to 36 ms.
 - The backup test makes 20 passes of a store with fifty items (four settings of the failing call, each stopped at every
-  write until a step ends): 367 ms in the instrumented run, of which a new store 70 ms (3.5 ms a pass), the stopped step
+  write until a step ends; the pass count is the instrumented run's): 367 ms in the instrumented run, of which a new store 70 ms (3.5 ms a pass), the stopped step
   115 ms (5.7 ms), the three steps that follow 122 ms (6 ms) and the checks of the copies 53 ms. No one part is large;
-  the cost is the 20 passes, 5 for each setting of the failing call.
+  the cost is the 20 passes; how many each setting of the failing call makes was not counted.
 
 ## What was not measured
 
