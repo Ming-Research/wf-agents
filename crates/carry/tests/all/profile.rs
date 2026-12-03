@@ -12,7 +12,8 @@ use program::Program;
 /// and the tokens kept in memory: why they are not made, or nothing where they are.
 fn made_over(data: &Path) -> Result<(), String> {
     let programs = carry::Registry::new(vec![Arc::new(claude::Claude)], claude::NAME).expect("one program");
-    let settings = carry::Settings::read(include_str!("../../install.sample.toml"), &programs).expect("the sample reads");
+    let settings =
+        carry::Settings::read(include_str!("../../install.sample.toml"), &programs).expect("the sample reads");
     let beside =
         flow::agents::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow")).expect("beside the flows");
     carry::carriers_keeping(
@@ -43,7 +44,10 @@ fn a_settings_file_of_the_program_that_gives_it_a_credential_keeps_the_carriers_
     for (text, named) in [
         (r#"{"apiKeyHelper": "echo key"}"#, "apiKeyHelper"),
         (r#"{"env": {"ANTHROPIC_API_KEY": "key"}}"#, "env.ANTHROPIC_API_KEY"),
-        (r#"{"env": {"ANTHROPIC_AUTH_TOKEN": "token"}}"#, "env.ANTHROPIC_AUTH_TOKEN"),
+        (
+            r#"{"env": {"ANTHROPIC_AUTH_TOKEN": "token"}}"#,
+            "env.ANTHROPIC_AUTH_TOKEN",
+        ),
     ] {
         let dir = with_settings(text);
         let why = made_over(dir.path()).expect_err("the carriers are not made");

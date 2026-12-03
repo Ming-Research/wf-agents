@@ -188,10 +188,20 @@ async fn a_line_goes_on_in_its_session_under_the_account_taken_while_the_work_wa
         before.session(),
         "the line goes on in its session, whichever account"
     );
-    assert_eq!(given(&real, first, "token"), TOKEN, "the first run is under the account in use");
-    assert_eq!(given(&real, second, "token"), OTHER, "the run for the answer is under the one taken");
-    let accounts: std::collections::BTreeSet<&str> =
-        (real.work(work).ran.iter()).filter_map(|ran| ran.on.account.as_deref()).collect();
+    assert_eq!(
+        given(&real, first, "token"),
+        TOKEN,
+        "the first run is under the account in use"
+    );
+    assert_eq!(
+        given(&real, second, "token"),
+        OTHER,
+        "the run for the answer is under the one taken"
+    );
+    let kept = real.work(work);
+    let accounts: std::collections::BTreeSet<&str> = (kept.ran.iter())
+        .filter_map(|ran| ran.on.account.as_deref())
+        .collect();
     let expected: std::collections::BTreeSet<&str> = [ACCOUNT, "second"].into();
     assert_eq!(accounts, expected, "each try records its account");
 }
