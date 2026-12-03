@@ -174,29 +174,15 @@ struct Env {
     disk: Disk,
 }
 
-thread_local! {
-    static SPLIT: std::cell::RefCell<[Duration; 4]> = const { std::cell::RefCell::new([Duration::ZERO; 4]) };
-}
-
 fn env(keep: usize, off: bool) -> Env {
-    let t0 = std::time::Instant::now();
     let dir = tempfile::tempdir().expect("a directory");
     let path = dir.path().join("store.sqlite");
-    let t1 = std::time::Instant::now();
     let store = Store::open(&path).expect("the store opens");
-    let t2 = std::time::Instant::now();
     let conn = Connection::open(&path).expect("the file opens");
     for i in 0..50 {
         conn.execute("INSERT INTO items (title, added) VALUES (?1, 1)", [format!("item {i}")])
             .expect("an item");
     }
-    let t3 = std::time::Instant::now();
-    SPLIT.with(|s| {
-        let mut s = s.borrow_mut();
-        s[0] += t1 - t0;
-        s[1] += t2 - t1;
-        s[2] += t3 - t2;
-    });
     let fake = Fake::default();
     let backups = dir.path().join("backups");
     let plan = Plan {
@@ -343,8 +329,6 @@ async fn a_step_stopped_at_each_write_and_a_call_failing_anywhere_come_to_one_wh
         between_rename_and_record >= 1,
         "a stop between the rename of a copy and its record was made"
     );
-    let split = SPLIT.with(|s| *s.borrow());
-    panic!("MEASURE tempdir {:?} Store::open {:?} connection and 50 inserts {:?}", split[0], split[1], split[2]);
 }
 
 // Stops in a step that goes on from a failure: the place refused the upload, and the step after it, which uploads and
