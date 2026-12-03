@@ -302,6 +302,67 @@ pub fn read(files: &[(String, Vec<u8>)]) -> Result<Run, String> {
     Ok(run)
 }
 
+/// The end of the name of a file of the artifact that holds the seconds each step of a command took.
+pub const SECONDS_FILES: &str = ".seconds.csv";
+
+/// The header of a file of seconds: what each row says.
+const SECONDS_HEADER: [&str; 4] = ["command", "step", "unit", "seconds"];
+
+/// What a command of a fast run reports of one step it took: the job that reported it, as the path of its file gives it
+/// ([`job_of`]), the command, the step, the unit it worked on (empty for a step that has none) and the single-thread
+/// seconds, in milliseconds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Seconds {
+    pub job: String,
+    pub command: String,
+    pub step: String,
+    pub unit: String,
+    pub millis: u64,
+}
+
+/// The steps the files of an artifact that hold seconds ([`SECONDS_FILES`]) report, each file as CSV with the header
+/// `command,step,unit,seconds`, a row for each step. Fails, saying the file and the line, at the first file that is not
+/// so, and gives nothing of the others: a file that cannot be read is no steps read as none.
+pub fn seconds(files: &[(String, Vec<u8>)]) -> Result<Vec<Seconds>, String> {
+    let mut out = Vec::new();
+    for (path, bytes) in files.iter().filter(|(p, _)| p.ends_with(SECONDS_FILES)) {
+        let text = std::str::from_utf8(bytes).map_err(|e| format!("{path} is not UTF-8: {e}"))?;
+        let mut lines = text.lines().enumerate().filter(|(_, line)| !line.trim().is_empty());
+        let header = match lines.next() {
+            Some((_, line)) => super::metrics::values(line).map_err(|why| format!("{path}, line 1: {why}"))?,
+            None => return Err(format!("{path} is empty: it has no header line")),
+        };
+        if header != SECONDS_HEADER {
+            return Err(format!(
+                "{path}: its header is {:?}, not {:?}",
+                header.join(","),
+                SECONDS_HEADER.join(",")
+            ));
+        }
+        for (at, line) in lines {
+            let number = at + 1;
+            let row = super::metrics::values(line).map_err(|why| format!("{path}, line {number}: {why}"))?;
+            let [command, step, unit, seconds] = <[String; 4]>::try_from(row).map_err(|row| {
+                format!(
+                    "{path}, line {number}: {} values, and the header names 4 columns",
+                    row.len()
+                )
+            })?;
+            let millis = work::timed::millis_of(&seconds)
+                .map_err(|why| format!("{path}, line {number}: the seconds: {why}"))?
+                .ok_or_else(|| format!("{path}, line {number}: the seconds are empty"))?;
+            out.push(Seconds {
+                job: job_of(path).to_string(),
+                command,
+                step,
+                unit,
+                millis,
+            });
+        }
+    }
+    Ok(out)
+}
+
 /// The first line of a text that holds more than white space, trimmed.
 fn first_line(text: &str) -> Option<&str> {
     text.lines().map(str::trim).find(|l| !l.is_empty())
@@ -1034,5 +1095,85 @@ AssertionError: expected 1 to be 2 // Object.is equality
                 ("d", "other", None),
             ]
         );
+    }
+
+    fn csv(path: &str, text: &str) -> (String, Vec<u8>) {
+        (path.to_string(), text.as_bytes().to_vec())
+    }
+
+    // The files of seconds, each in the directory of the job that wrote it, give each row as a step of that job: seconds
+    // to the millisecond, a unit that holds a comma quoted, and files that are no files of seconds left alone.
+    #[test]
+    fn the_files_of_seconds_give_each_step_of_the_job_whose_directory_holds_the_file() {
+        let steps = seconds(&[
+            csv(
+                "test/rust.seconds.csv",
+                "command,step,unit,seconds\nrust,cargo,,0.4567\nrust,compiling,\"a, b (tests)\",3\n",
+            ),
+            csv(
+                "lint/lint.seconds.csv",
+                "command,step,unit,seconds\nlint,clippy,,12.5\n\n",
+            ),
+            file("test/rust.xml", "<testsuites/>"),
+            csv("test/notes.csv", "not,steps"),
+        ])
+        .unwrap();
+        let said: Vec<(&str, &str, &str, &str, u64)> = (steps.iter())
+            .map(|s| {
+                (
+                    s.job.as_str(),
+                    s.command.as_str(),
+                    s.step.as_str(),
+                    s.unit.as_str(),
+                    s.millis,
+                )
+            })
+            .collect();
+        assert_eq!(
+            said,
+            [
+                ("test", "rust", "cargo", "", 457),
+                ("test", "rust", "compiling", "a, b (tests)", 3000),
+                ("lint", "lint", "clippy", "", 12_500),
+            ]
+        );
+        assert_eq!(seconds(&[file("test/rust.xml", "<testsuites/>")]), Ok(Vec::new()));
+    }
+
+    // A file of seconds that is not so is refused, with the file and the line, and none of the others is read in part: a
+    // number that is none, a negative one, a row of another length, a header that is not the one, and an empty file.
+    #[test]
+    fn a_file_of_seconds_that_is_not_so_is_refused_with_its_file_and_its_line() {
+        let refused = |text: &str| {
+            seconds(&[
+                csv("lint/lint.seconds.csv", "command,step,unit,seconds\nlint,format,,1\n"),
+                csv("test/rust.seconds.csv", text),
+            ])
+            .unwrap_err()
+        };
+        let head = "command,step,unit,seconds\n";
+        let slow = refused(&format!("{head}rust,cargo,,0.5\nrust,linking,,slow\n"));
+        assert!(
+            slow.starts_with("test/rust.seconds.csv, line 3: the seconds: "),
+            "{slow}"
+        );
+        let negative = refused(&format!("{head}rust,cargo,,-1\n"));
+        assert!(
+            negative.starts_with("test/rust.seconds.csv, line 2: the seconds: "),
+            "{negative}"
+        );
+        let short = refused(&format!("{head}rust,cargo,0.5\n"));
+        assert_eq!(
+            short,
+            "test/rust.seconds.csv, line 2: 3 values, and the header names 4 columns"
+        );
+        let empty = refused(&format!("{head}rust,cargo,,\n"));
+        assert_eq!(empty, "test/rust.seconds.csv, line 2: the seconds are empty");
+        let other = refused("step,seconds\ncargo,1\n");
+        assert_eq!(
+            other,
+            "test/rust.seconds.csv: its header is \"step,seconds\", not \"command,step,unit,seconds\""
+        );
+        assert_eq!(refused(""), "test/rust.seconds.csv is empty: it has no header line");
     }
 }

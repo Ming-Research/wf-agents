@@ -19,7 +19,12 @@ name: fast
 #
 # The tests job uploads what became of each test it ran as JUnit XML, in the artifact `test-results`, which the engine
 # reads (crates/carry/src/host/github/results.rs): each test with its name, its outcome, its time and what a failed one
-# said. A test program that did not compile is in it too, as a testsuite with no testcase and an error, and the tests of
+# said.
+# Beside the JUnit, each command writes the single-thread seconds of each step it took into a file ending
+# `.seconds.csv` in the directory of its job (`test/rust.seconds.csv`, `test/page.seconds.csv`), and the lint job uploads
+# its own (`lint/lint.seconds.csv`) as the artifact `test-results-lint`, since an artifact is written by one job; the
+# engine reads them all, whichever job wrote them, to judge each step by the history of the same step.
+# A test program that did not compile is in the JUnit too, as a testsuite with no testcase and an error, and the tests of
 # the other programs still run. The files are in a directory of the artifact named by the job, `test`, so that the
 # engine reads each as the job's: a failed job whose own tests say why is not given the end of its log.
 #
@@ -126,7 +131,15 @@ jobs:
         working-directory: ${{ env.CHECKOUT }}
         run: |
           rustc --version
-          python3 -I ci/fast_lint.py ${LINT_BASE:+--base "$LINT_BASE"}
+          python3 -I ci/fast_lint.py --results "$RUNNER_TEMP/lint-results/lint" ${LINT_BASE:+--base "$LINT_BASE"}
+      # The seconds each step of the lint took, which the engine reads with the tests' results, in an artifact of its own:
+      # an artifact is written by one job, and the job of the tests writes `test-results`.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: test-results-lint
+          path: ${{ runner.temp }}/lint-results
+          if-no-files-found: ignore
       - name: Give the work's checkout back
         if: ${{ always() }}
         shell: bash

@@ -651,7 +651,17 @@ impl Service {
                     Event::Pinged { line, .. } => Some(line.clone()),
                     _ => None,
                 };
+                // A run of the fast workflow that said the seconds of its steps may show a step became slower.
+                let steps = matches!(&event, Event::Timed { reading }
+                    if reading.source == work::Source::Fast && !reading.steps.is_empty());
                 let mut todos = self.give_event(now, work, event)?;
+                if steps {
+                    let said = (self.driver)
+                        .note_slow_steps(now, &self.carriers.engine_project, work)
+                        .map_err(Fault::Driver)?;
+                    // The observations changed, which whoever listens is told as with any the engine adds.
+                    self.observed |= said > 0;
+                }
                 // What was held back for the work's pings goes on once nothing holds it back.
                 if let Some(line) = &pinged
                     && let Some(pinging) = self.pinging.get_mut(&work)
@@ -3023,5 +3033,86 @@ mod tests {
         assert!(o.text.contains(&format!("the work {}", going.work)), "{}", o.text);
         assert!(o.text.contains("the stopping of run 9"), "{}", o.text);
         assert!(o.text.contains("the work has no run 9"), "{}", o.text);
+    }
+
+    /// The run of this number of the fast workflow, which stood on the commit `c<n>` of main, made at `n` and merged by
+    /// the work `merged`, whose compiling of a crate took `millis` on the machine `m`.
+    fn stepped(run: u64, n: u64, merged: Option<u64>, millis: u64) -> Event {
+        Event::Timed {
+            reading: work::Reading {
+                asking: format!("call/{run}"),
+                source: work::Source::Fast,
+                commit: "c0ffee".to_string(),
+                workflow: "fast.yml".to_string(),
+                again: 0,
+                base: Some(work::timed::Base {
+                    commit: format!("c{n:03}"),
+                    time: n,
+                    work: merged,
+                }),
+                steps: vec![work::timed::Step {
+                    command: "rust".to_string(),
+                    step: "compiling".to_string(),
+                    unit: "carry".to_string(),
+                    machine: Some("m".to_string()),
+                    millis,
+                }],
+                jobs: Vec::new(),
+                tests: Vec::new(),
+            },
+        }
+    }
+
+    // A run of the fast workflow that shows a step slower from a commit of main is said as the loop takes it: the
+    // engine adds an observation of its own project, of the work whose merge made the commit, and whoever listens is
+    // told that the observations changed. The runs before it say nothing, and a run after it, though the step stays
+    // slow, adds none.
+    #[tokio::test(start_paused = true)]
+    async fn a_fast_run_that_shows_a_step_slower_adds_an_observation_of_the_engine_and_tells_those_who_listen() {
+        let mut going = Going::new();
+        let work = going.work;
+        let mut changes = going.service.handle().changes();
+        let mut told = false;
+        let mut give = |going: &mut Going, n: u64, merged: Option<u64>, millis: u64| -> bool {
+            for run in 0..2 {
+                let message = Message::Happened {
+                    work,
+                    event: stepped(n * 2 + run, n, merged, millis),
+                };
+                going.service.take(message).expect("the loop takes it");
+            }
+            let mut told = false;
+            while let Ok(changed) = changes.try_recv() {
+                told |= changed.observations;
+            }
+            told
+        };
+        let observations = |going: &Going| {
+            store::Observations::open(&going.path)
+                .expect("open")
+                .all()
+                .expect("read")
+        };
+        for n in 0..24 {
+            told |= give(&mut going, n, None, 1_000);
+        }
+        assert!(!told, "nothing was slower");
+        assert!(observations(&going).is_empty());
+        // The commit that made the step slower names the work; one group past the line is not yet a run of them.
+        assert!(!give(&mut going, 24, Some(work.0), 4_000));
+        assert!(observations(&going).is_empty());
+        assert!(give(&mut going, 25, None, 4_000), "whoever listens is told");
+        let said = observations(&going);
+        assert_eq!(said.len(), 1);
+        assert_eq!(said[0].engine_work, Some(work));
+        assert_eq!(said[0].project.as_deref(), Some(Scripted::ENGINE_PROJECT));
+        assert!(
+            said[0].text.contains("c024") && said[0].text.contains("compiling"),
+            "{}",
+            said[0].text
+        );
+        // The step stays slow: it is not said again.
+        assert!(!give(&mut going, 26, None, 4_000));
+        assert_eq!(observations(&going).len(), 1);
     }
 }

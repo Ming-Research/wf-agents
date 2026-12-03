@@ -69,7 +69,7 @@ impl Sorted for [f64] {
 
 /// The line of a history whose values are sorted, the smallest first: the place of the largest value left after the
 /// top `ceil(n / 20)` are set aside, the one value of a history of one.
-fn line_of_sorted<S: Sorted + ?Sized>(sorted: &S) -> Option<f64> {
+pub(crate) fn line_of_sorted<S: Sorted + ?Sized>(sorted: &S) -> Option<f64> {
     let n = sorted.count();
     let median = median_of_sorted(sorted)?;
     let place = n.saturating_sub(n.div_ceil(HISTORY_SET_ASIDE) + 1);
