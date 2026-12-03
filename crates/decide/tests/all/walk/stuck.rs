@@ -187,6 +187,19 @@ fn a_plan_that_has_a_version_already_is_no_block_the_return_lacks() {
     assert!(stuck_after(&mut w, &[("deep", Value("no"))]).is_empty());
 }
 
+// The research has many blocks it could be told to write, and only the plan, which the implementation reads, would let
+// the work go on: the walk is taken once for each block, and only the plan is named.
+#[test]
+fn a_cell_with_many_blocks_to_write_is_told_only_the_one_that_would_let_the_work_go_on() {
+    let research = cell(
+        "research",
+        &["background"],
+        &["deep", "notes", "risks", "sources", "plan", "summary"],
+    );
+    let mut w = research_to_merge(research);
+    assert_eq!(stuck_after(&mut w, &[("deep", Value("no"))]), ["plan".into()]);
+}
+
 #[test]
 fn a_stall_no_block_of_the_cell_would_end_is_the_flows_and_names_nothing() {
     let mut w = research_to_merge(cell("research", &["background"], &["deep"]));
