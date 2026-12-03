@@ -10,6 +10,10 @@ The engine reaches a project's host through one interface: on GitHub it pushes t
 The engine makes every call of GitHub, through gh and git over HTTPS, as a GitHub App of its own, with a token of the App's installation that curl gets anew before it expires.
 - replaced: A token in the engine's environment, the owner's own sign-in of gh, was on main; the owner changed it, because the engine shared that sign-in's 5,000 calls an hour with the owner and the assistant, and when they ran out the checks before the merges failed for hours.
 
+### decision the-github-host-reads-the-configuration-at-each-use-of-the-token
+Before every fetch, push and listing that carries the token, the GitHub host reads the repository's git configuration itself and refuses what could send the token elsewhere or run a program with it.
+- rejected: an agent proposed handing the host the listing the act had just read, so that it is read once; the owner rejected it, because the host's read is the check nearest to the token, costs one start of git a minute a project and does not grow with the works running.
+
 ### decision the-engine-merges-the-pull-request
 The engine merges a work's pull request itself once the check before the merge passes; the owner reviews no pull request.
 - rejected: an agent proposed asking the owner to review a work's pull request before it merges; the owner rejected it, because he reviews no pull request, as the process already said, and his questions go where he works.
