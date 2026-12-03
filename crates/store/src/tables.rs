@@ -1416,7 +1416,11 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
                 params![test.unit, test.name],
             )?;
             if let Some(machine) = &test.machine {
-                execute(db, "INSERT OR IGNORE INTO machines (name) VALUES (?1)", params![machine])?;
+                execute(
+                    db,
+                    "INSERT OR IGNORE INTO machines (name) VALUES (?1)",
+                    params![machine],
+                )?;
             }
             // A test that a run reports twice (as a run that ran it again) keeps its first reading.
             execute(

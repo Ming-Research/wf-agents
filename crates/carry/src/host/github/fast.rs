@@ -2271,6 +2271,7 @@ mod machines {
             job: job.to_string(),
             outcome: results::Outcome::Passed,
             ended: None,
+            kind: None,
             said: None,
             time: Some("0.1".to_string()),
             millis: Some(100),
