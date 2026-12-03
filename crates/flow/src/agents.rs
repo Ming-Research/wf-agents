@@ -314,6 +314,9 @@ pub struct OwnerWords {
     pub returns: String,
     pub made: String,
     pub ruling: String,
+    /// A block the owner may write, `{block}`, of which a new version would run the last cell `{cell}`, which nothing new
+    /// runs.
+    pub new_version: String,
     pub paused: String,
     pub no_reason: String,
     /// The works the engine paused together as it started again, `{works}` how many still are.

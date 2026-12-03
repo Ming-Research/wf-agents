@@ -683,6 +683,45 @@ mod tests {
         compile(&source, &has).expect("the definition compiles")
     }
 
+    /// A flow of one cell, the merge, which runs on a block people write and nothing else.
+    fn flow_of_a_last_cell() -> Compiled {
+        let text = r#"
+            name = "small"
+            order = ["merge"]
+            [limits]
+            runs = 2
+            returns = 2
+            calls = 3
+            [lines.main]
+            [blocks.request]
+            people = true
+            [blocks.merged]
+            shown = true
+        "#;
+        let merge = r#"
+            title = "Merge"
+            kind = "engine"
+            act = "merge"
+            watches = ["request"]
+            outputs = ["merged"]
+        "#;
+        let source = Source {
+            flow: text.to_string(),
+            cells: [("merge".to_string(), merge.to_string())].into(),
+            files: [(
+                flow::waits_file(),
+                include_str!("../../../flow/agents/waits.toml").to_string(),
+            )]
+            .into(),
+            ..Source::default()
+        };
+        let has = Has {
+            acts: ["merge".to_string()].into(),
+            ..Has::default()
+        };
+        compile(&source, &has).expect("the definition compiles")
+    }
+
     /// What is read of the work, held on this flow as the version installed.
     fn read<T>(flow: &Compiled, work: &Work, read: impl FnOnce(&Kept<'_>) -> T) -> T {
         read_added(flow, work, Time(0), read)
@@ -726,6 +765,22 @@ mod tests {
             value: value.map(str::to_string),
         };
         engine::handle(flow, work, now, event).expect("the write is taken");
+    }
+
+    // A work at its last cell, which nothing new runs, waits for a new version of the block that runs it, which the owner
+    // writes: it stands on the owner, in the one list of what waits on them, and not as a work that goes on, which no
+    // line of the planner's list would say needs anyone. Fails where it stands as going.
+    #[test]
+    fn a_work_at_its_last_cell_waiting_for_a_block_the_owner_writes_stands_on_the_owner() {
+        let flow = flow_of_a_last_cell();
+        let work = Work::default();
+        let standing = read(&flow, &work, |of| Standing::of(of, &of.work.records));
+        assert_eq!(
+            standing,
+            Standing::Owner {
+                keys: vec!["write-request".to_string()],
+            }
+        );
     }
 
     // A work with no moment at all has stood as it does since it was added, and not since the start of 1970. Fails where

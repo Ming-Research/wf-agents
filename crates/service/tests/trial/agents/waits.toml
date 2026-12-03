@@ -152,6 +152,7 @@ calls_flow = "The cell ran {runs} times in a row asking for calls and dealing wi
 returns = "The cell's run had {sent_back} returns sent back, its limit."
 made = "The cell's run made {made} calls, its limit."
 ruling = "`{block}` keeps `{key}` from holding."
+new_version = "Nothing new runs `{cell}`, and a new version of `{block}` would."
 paused = "The engine paused the work. {reason}"
 no_reason = "The engine paused the work and gave no reason."
 held = "The engine paused the works that were going on as it started again. Still paused: {works}."
