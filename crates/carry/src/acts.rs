@@ -253,6 +253,18 @@ fn began(round: &Round) -> Option<work::Time> {
     work::sessions::began_at(&round.kept, round.run, round.number).and_then(|at| round.kept.time_of(at))
 }
 
+/// How long the round's act may run before it is stopped: the line of what the rounds of its cell took before, which
+/// the round is given ([`driver::history::Lines::act_time`]). None where the cell has too short a history for a line,
+/// and for the check, which waits for the project's CI: the tests of a run have a line of their own, and stopping the
+/// check would have the run dispatched again.
+fn act_limit(round: &Round) -> Option<Duration> {
+    if round.cell.act.as_deref() == Some("check") {
+        return None;
+    }
+    let ms = round.lines.act_time.filter(|ms| ms.is_finite() && *ms > 0.0)?;
+    Some(Duration::from_millis(ms.ceil() as u64))
+}
+
 /// Forgets the rounds of the work the loop has taken the end of, as its records show them.
 pub(crate) fn prune(held: &Held<(WorkNumber, RunId, usize), RoundReply>, round: &Round) {
     let records = &round.kept.records;
@@ -278,8 +290,20 @@ impl<H: Host> Rounds for Acts<H> {
             .known_on_main(round.lines.on_main.clone())
             .began(began(&round));
         let inner = self.inner.clone();
+        // A cell with no act is an agent's and has no such line; the act goes with its limit, for the words of a stop.
+        let limit = act_limit(&round).zip(round.cell.act.clone());
         tokio::spawn(async move {
-            let done = inner.act(&round, &teller, &mut stop).await;
+            let done = match limit {
+                Some((limit, act)) => match tokio::time::timeout(limit, inner.act(&round, &teller, &mut stop)).await {
+                    Ok(done) => done,
+                    Err(_) => Err(Failed::passing(format!(
+                        "the {act} did not end within {} seconds, the line of what the rounds of its cell took before, \
+                         and was stopped",
+                        limit.as_secs().max(1)
+                    ))),
+                },
+                None => inner.act(&round, &teller, &mut stop).await,
+            };
             match done {
                 Ok(Done::HandsIn(came)) => {
                     if let Some(reply) = inner.held.take(key) {
@@ -518,7 +542,7 @@ impl<H: Host> Inner<H> {
                     return Err(Failed::passing(fill(&words.merge.unreviewed, &[("head", &head)])));
                 }
                 let checked = passed(&round.flow, &round.kept, &words.check)?;
-                let merged = merge(&host, &branch, checked.as_deref(), &self.repository).await;
+                let merged = merge(&host, &branch, checked.as_deref(), &self.repository, stop).await;
                 // Merged or refused for a moved main, the watches look at main at once.
                 self.merged.notify_one();
                 self.lined.notify_one();
@@ -682,9 +706,10 @@ pub(crate) async fn merge(
     branch: &Branch<'_>,
     checked: Option<&str>,
     repository: &Mutex<()>,
+    stop: &mut Stop,
 ) -> Result<String, NotMerged> {
     let _held = repository.lock().await;
-    let commit = host.merge(branch, checked).await?;
+    let commit = host.merge(branch, checked, stop).await?;
     host.main().await.map_err(|why| {
         NotMerged::Failed(Failed::passing(format!(
             "the head of main could not be read after the merge: {why}"
@@ -2026,8 +2051,13 @@ pub(crate) mod tests {
             self.fake.verdict(branch, commit, main, asking, repository, stop).await
         }
 
-        async fn merge(&self, branch: &Branch<'_>, checked: Option<&str>) -> Result<String, NotMerged> {
-            self.fake.merge(branch, checked).await
+        async fn merge(
+            &self,
+            branch: &Branch<'_>,
+            checked: Option<&str>,
+            stop: &mut Stop,
+        ) -> Result<String, NotMerged> {
+            self.fake.merge(branch, checked, stop).await
         }
 
         async fn continued(&self, what: &store::Continues) -> Result<String, Failed> {
@@ -3313,9 +3343,15 @@ pub(crate) mod tests {
         let checked = commit(&started.place.dir, "farewell.txt", "Bye.\n");
         let moved = commit(&repo.project.repo, "weather.txt", "Sunny.\n");
         let place = repo.place(WORK);
-        let refused = merge(&host, &branch(&place), Some(&checked), &Mutex::new(()))
-            .await
-            .expect_err("refused");
+        let refused = merge(
+            &host,
+            &branch(&place),
+            Some(&checked),
+            &Mutex::new(()),
+            &mut Stop::never(),
+        )
+        .await
+        .expect_err("refused");
         assert_eq!(
             refused,
             NotMerged::Moved {
@@ -3335,7 +3371,7 @@ pub(crate) mod tests {
         let repo = Repo::new("true");
         let host = Fake::new("0a1b2c3d");
         let place = repo.place(WORK);
-        let merged = merge(&host, &branch(&place), Some("abc"), &Mutex::new(())).await;
+        let merged = merge(&host, &branch(&place), Some("abc"), &Mutex::new(()), &mut Stop::never()).await;
         assert_eq!(merged, Ok("0a1b2c3d".to_string()));
         assert_eq!(host.asked(), [Asked::Merge(Some("abc".to_string())), Asked::Main]);
     }
@@ -3346,7 +3382,7 @@ pub(crate) mod tests {
         let host = Fake::new("0a1b2c3d");
         host.unreadable(Some("the network is down"));
         let place = repo.place(WORK);
-        let failed = merge(&host, &branch(&place), Some("abc"), &Mutex::new(()))
+        let failed = merge(&host, &branch(&place), Some("abc"), &Mutex::new(()), &mut Stop::never())
             .await
             .expect_err("a merge main of which is not read is not given");
         let NotMerged::Failed(failed) = failed else {
@@ -3355,7 +3391,7 @@ pub(crate) mod tests {
         assert!(failed.why.contains("the network is down"), "{}", failed.why);
         assert_eq!(failed.kind, Some(decide::run::Failure::Passing), "it is tried again");
         host.unreadable(None);
-        let merged = merge(&host, &branch(&place), Some("abc"), &Mutex::new(())).await;
+        let merged = merge(&host, &branch(&place), Some("abc"), &Mutex::new(()), &mut Stop::never()).await;
         assert_eq!(merged, Ok("0a1b2c3d".to_string()));
     }
 
@@ -3367,11 +3403,11 @@ pub(crate) mod tests {
         let checked = commit(&started.place.dir, "farewell.txt", "Bye.\n");
         let place = repo.place(WORK);
         let lock = Mutex::new(());
-        let merged = merge(&host, &branch(&place), Some(&checked), &lock)
+        let merged = merge(&host, &branch(&place), Some(&checked), &lock, &mut Stop::never())
             .await
             .expect("it merges");
         // Main moved by that very merge: the commit checked does not hold it.
-        let again = merge(&host, &branch(&place), Some(&checked), &lock).await;
+        let again = merge(&host, &branch(&place), Some(&checked), &lock, &mut Stop::never()).await;
         assert_eq!(again, Ok(merged));
     }
 
@@ -3698,7 +3734,7 @@ pub(crate) mod tests {
         let started = start_with(&repo, &host).await.unwrap();
         let head = commit(&started.place.dir, "farewell.txt", "Bye.\n");
         let place = repo.place(WORK);
-        let merged = host.merge(&branch(&place), Some(&head)).await.expect("it merges");
+        let merged = (host.merge(&branch(&place), Some(&head), &mut Stop::never()).await).expect("it merges");
         assert_eq!(merged, run(&repo.project.repo, &["rev-parse", "main"]));
         assert!(repo.project.repo.join("farewell.txt").is_file());
         let subject = run(&repo.project.repo, &["log", "-1", "--format=%s", "main"]);

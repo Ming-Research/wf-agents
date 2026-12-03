@@ -301,7 +301,13 @@ async fn the_merge_on_the_local_host() {
     let host = local(&repo);
     let (merged, starts) = counted(
         &repo,
-        crate::acts::merge(&host, &branch(&place), Some(&checked), &Held::new(())),
+        crate::acts::merge(
+            &host,
+            &branch(&place),
+            Some(&checked),
+            &Held::new(()),
+            &mut crate::held::Stop::never(),
+        ),
     )
     .await;
     merged.expect("the work merges");

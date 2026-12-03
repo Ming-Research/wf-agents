@@ -225,6 +225,216 @@ fn a_cancel_asked_once_the_merge_round_has_failed_is_taken() {
     assert_eq!(h.decision(wa), Decision::Ended(End::Cancelled));
 }
 
+/// The merge round of the work fails, having sent a request to merge the work's pull request which has the answers
+/// given: the work's run of the merge is open and at rest, nothing of it under way.
+fn merge_round_failed_after_sending(h: &mut H, work: WorkNumber, answered: Option<bool>) {
+    let (run, cell, ..) = h.round(work);
+    assert_eq!(cell, "merge");
+    h.on(
+        work,
+        Event::MergeSent {
+            pull: 7,
+            checked: "c0ffee".to_string(),
+        },
+    );
+    if let Some(landed) = answered {
+        h.on(
+            work,
+            Event::MergeSettled {
+                pull: 7,
+                checked: Some("c0ffee".to_string()),
+                landed,
+            },
+        );
+    }
+    let spent = h.spent();
+    h.on(
+        work,
+        Event::Failed {
+            run,
+            why: "GitHub did not answer".to_string(),
+            failure: decide::run::Failure::Passing,
+            resets: None,
+            hindrance: None,
+            spent,
+        },
+    );
+}
+
+/// The merge round of the work fails before it sent any request: the work's run of the merge is open and at rest.
+fn merge_round_failed_before_sending(h: &mut H, work: WorkNumber) {
+    let (run, cell, ..) = h.round(work);
+    assert_eq!(cell, "merge");
+    let spent = h.spent();
+    h.on(
+        work,
+        Event::Failed {
+            run,
+            why: "the head of main moved".to_string(),
+            failure: decide::run::Failure::Other,
+            resets: None,
+            hindrance: None,
+            spent,
+        },
+    );
+}
+
+// The merge request was sent and the round that sent it failed before it heard: no round is under way, and the merge may
+// be on main, so a cancel is refused, and kept nowhere; once the request is answered as not landed, the cancel is taken.
+// Fails where a cancel is taken while the request has no answer, which records the work as cancelled with the merge on
+// main.
+#[test]
+fn a_cancel_asked_while_the_merge_request_has_no_answer_is_refused_and_taken_once_it_is_answered_as_not_landed() {
+    let mut h = H::new();
+    let (a, wa) = h.add(new_item("a", &[], "short"));
+    h.let_on(wa);
+    h.hands_in(wa, &[("plan", None)]);
+    merge_round_failed_after_sending(&mut h, wa, None);
+    assert_eq!(
+        refused(&mut h, vec![(a, Asked::Cancel)]),
+        unchangeable(a, Unchangeable::MergeInDoubt)
+    );
+    assert!(h.d().work(wa).unwrap().work.records.cancelled().is_none());
+    h.on(
+        wa,
+        Event::MergeSettled {
+            pull: 7,
+            checked: None,
+            landed: false,
+        },
+    );
+    let (changed, todos) = h.changes(vec![(a, Asked::Cancel)]).expect("the cancel is taken");
+    assert_eq!(changed, [true]);
+    h.released(todos);
+    assert_eq!(h.decision(wa), Decision::Ended(End::Cancelled));
+}
+
+// The request landed and the round failed after it, in the deletion of the branch or the read of main: the run of the
+// merge is open, and the work will end as merged once it has finished. A cancel is refused, and so is the owner's word
+// that it merged outside the engine, which would end it as something it is not. Fails where either is taken.
+#[test]
+fn a_cancel_and_a_merge_outside_the_engine_are_refused_once_the_merge_request_landed_and_the_round_failed_after() {
+    let mut h = H::new();
+    let (a, wa) = h.add(new_item("a", &[], "short"));
+    h.let_on(wa);
+    h.hands_in(wa, &[("plan", None)]);
+    merge_round_failed_after_sending(&mut h, wa, Some(true));
+    assert_eq!(
+        refused(&mut h, vec![(a, Asked::Cancel)]),
+        unchangeable(a, Unchangeable::MergeLanded)
+    );
+    assert_eq!(
+        refused(&mut h, vec![(a, Asked::MergedOutside(9))]),
+        unchangeable(a, Unchangeable::MergeLanded)
+    );
+    assert!(h.d().work(wa).unwrap().work.records.cancelled().is_none());
+}
+
+// A merge round that failed before it sent any request leaves nothing on main: the work, paused or waiting to try again,
+// takes the cancel as any work does. Fails where a cancel is refused for the run of the merge being open alone.
+#[test]
+fn a_cancel_asked_after_a_merge_round_failed_before_it_sent_any_request_is_taken() {
+    let mut h = H::new();
+    let (a, wa) = h.add(new_item("a", &[], "short"));
+    h.let_on(wa);
+    h.hands_in(wa, &[("plan", None)]);
+    merge_round_failed_before_sending(&mut h, wa);
+    assert!(
+        h.d().work(wa).unwrap().work.merge_sent.is_empty(),
+        "no request was sent"
+    );
+    let (changed, todos) = h.changes(vec![(a, Asked::Cancel)]).expect("the cancel is taken");
+    assert_eq!(changed, [true]);
+    h.released(todos);
+    assert_eq!(h.decision(wa), Decision::Ended(End::Cancelled));
+}
+
+// A request answered as not landed is no doubt: the work, its merge failed, takes the cancel as any work does.
+#[test]
+fn a_cancel_asked_once_the_merge_request_was_answered_as_not_landed_is_taken() {
+    let mut h = H::new();
+    let (a, wa) = h.add(new_item("a", &[], "short"));
+    h.let_on(wa);
+    h.hands_in(wa, &[("plan", None)]);
+    merge_round_failed_after_sending(&mut h, wa, Some(false));
+    let (changed, todos) = h.changes(vec![(a, Asked::Cancel)]).expect("the cancel is taken");
+    assert_eq!(changed, [true]);
+    h.released(todos);
+    assert_eq!(h.decision(wa), Decision::Ended(End::Cancelled));
+}
+
+// A work whose merge failed and waits for the owner, or for a retry, is ended as merged outside the engine when the
+// owner says so, whether or not a request was sent and has no answer. Fails where the run of the merge being open
+// refuses it.
+#[test]
+fn a_work_whose_merge_round_failed_is_ended_as_merged_outside_the_engine() {
+    for sent in [false, true] {
+        let mut h = H::new();
+        let (a, wa) = h.add(new_item("a", &[], "short"));
+        h.let_on(wa);
+        h.hands_in(wa, &[("plan", None)]);
+        if sent {
+            merge_round_failed_after_sending(&mut h, wa, None);
+        } else {
+            merge_round_failed_before_sending(&mut h, wa);
+        }
+        let (changed, todos) = h
+            .changes(vec![(a, Asked::MergedOutside(9))])
+            .expect("it is ended as merged outside");
+        assert_eq!(changed, [true]);
+        h.released(todos);
+        assert_eq!(
+            h.decision(wa),
+            Decision::Ended(End::MergedOutside),
+            "request sent: {sent}"
+        );
+    }
+}
+
+// The record of a merge request that has no answer outlives the process: the work opened again from the store still
+// has the request in doubt, and a cancel is refused, with the doubt, or with the merge under way where the retry of the
+// failed round was given at once. What the store keeps of each answer is read back by `store::round_trip`; what this
+// shows is that the driver judges from the work as the store gives it. Reference: the item's own words, "from the merge
+// request being sent to a certain answer, the engine knows it". Fails where the request is not read back.
+#[test]
+fn a_merge_request_with_no_answer_still_refuses_a_cancel_once_the_engine_has_restarted() {
+    let mut h = H::new();
+    let (a, wa) = h.add(new_item("a", &[], "short"));
+    h.let_on(wa);
+    h.hands_in(wa, &[("plan", None)]);
+    merge_round_failed_after_sending(&mut h, wa, None);
+    h.restart();
+    let kept = &h.d().work(wa).expect("the work").work;
+    assert!(kept.merge_may_have_landed(), "the request is read back with no answer");
+    let got = refused(&mut h, vec![(a, Asked::Cancel)]);
+    let doubt = unchangeable(a, Unchangeable::MergeInDoubt);
+    let under_way = unchangeable(a, Unchangeable::MergeUnderWay);
+    assert!(got == doubt || got == under_way, "refused with {got:?}");
+    assert!(h.d().work(wa).unwrap().work.records.cancelled().is_none());
+}
+
+// A work whose merge request has no answer is held in doubt by the request, not by where the walk happens to stand: the
+// owner writes the request again, which the first cell reads, while the merge's run waits to be tried again, and a
+// cancel is still refused, for the merge may be on main. Reference: decision
+// `a-cancel-meeting-a-merge-under-way-is-refused`, "or the merge request the engine sent has no answer".
+#[test]
+fn a_cancel_is_still_refused_where_the_owner_wrote_the_request_again_while_the_merge_request_has_no_answer() {
+    let mut h = H::new();
+    let (a, wa) = h.add(new_item("a", &[], "short"));
+    h.let_on(wa);
+    h.hands_in(wa, &[("plan", None)]);
+    merge_round_failed_after_sending(&mut h, wa, None);
+    h.on(wa, wrote("request", Outsider::Person, None));
+    let got = refused(&mut h, vec![(a, Asked::Cancel)]);
+    assert_eq!(
+        got,
+        unchangeable(a, Unchangeable::MergeInDoubt),
+        "the work stands at {:?}",
+        h.decision(wa)
+    );
+    assert!(h.d().work(wa).unwrap().work.records.cancelled().is_none());
+}
+
 #[test]
 fn a_cancel_asked_before_the_merge_has_a_round_is_taken_as_ever() {
     let mut h = H::new();
