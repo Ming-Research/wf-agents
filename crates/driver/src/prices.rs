@@ -74,23 +74,35 @@ impl Prices {
 /// The model a try ran on, by the name of the model it names whatever its program writes beside it ([`model_of`]).
 pub type ModelOf<'a> = &'a dyn Fn(&str, &str) -> String;
 
-/// What the tokens of the model `model` cost, in the service's shape, as the work's own reports show them: the rounds
-/// of the work on the model whose cost the program reported, and the pings that read the sessions of its lines on the
-/// model, each try's model known by the name `model_of` gives it of its program's. None where they do not tell both
-/// prices: where fewer than two of them report a cost, where they all mix their tokens in one measure, or where a price
-/// comes out at nothing or below.
-pub fn learned(flow: &Compiled, work: &Work, model: &str, model_of: ModelOf<'_>, shape: &Shape) -> Option<Prices> {
+/// A model as the prices know it: the name of the program it ran under and the model's name by [`ModelOf`]. Two
+/// programs may name a model alike, and each is priced from its own reports.
+pub type Priced = (String, String);
+
+/// What the tokens of the model `model` of the program `program` cost, in the service's shape, as the work's own
+/// reports show them: the rounds of the work on the model whose cost the program reported, and the pings that read the
+/// sessions of its lines on the model, each try's model known by the name `model_of` gives it of its program's, and
+/// only of the program's own tries. None where they do not tell both prices: where fewer than two of them report a
+/// cost, where they all mix their tokens in one measure, or where a price comes out at nothing or below.
+pub fn learned(
+    flow: &Compiled,
+    work: &Work,
+    program: &str,
+    model: &str,
+    model_of: ModelOf<'_>,
+    shape: &Shape,
+) -> Option<Prices> {
+    let of_it = |on: &work::RanOn| on.program == program && model_of(&on.program, &on.model) == model;
     let mut reports = Reports::default();
     for (&(run, round), spent) in &work.spent {
         let told = work::measured::of_round(&work.measured, run, round).is_some_and(|m| !m.priced);
-        if told && on_of(work, run, round).is_some_and(|on| model_of(&on.program, &on.model) == model) {
+        if told && on_of(work, run, round).is_some_and(of_it) {
             reports.add(spent, shape);
         }
     }
     for ping in work.pinged.iter().filter(|p| p.failed.is_none()) {
         let on_line = |run: RunId| crate::warm::line_of_run(flow, work, run) == Some(ping.line.as_str());
         let began = work::sessions::began_on(work, &ping.line, on_line, ping.session);
-        if began.is_some_and(|on| model_of(&on.program, &on.model) == model) {
+        if began.is_some_and(of_it) {
             reports.add(&ping.spent, shape);
         }
     }
@@ -98,13 +110,16 @@ pub fn learned(flow: &Compiled, work: &Work, model: &str, model_of: ModelOf<'_>,
 }
 
 /// What the tokens of each model the work's rounds ran on cost, as the work's own reports show them ([`learned`]), by
-/// the name of the model `model_of` gives; a model they do not tell is not there.
-pub fn learned_all(flow: &Compiled, work: &Work, model_of: ModelOf<'_>, shape: &Shape) -> BTreeMap<String, Prices> {
-    let models: BTreeSet<String> = (work.ran.iter())
-        .map(|ran| model_of(&ran.on.program, &ran.on.model))
+/// the program and the name of the model `model_of` gives; a model they do not tell is not there.
+pub fn learned_all(flow: &Compiled, work: &Work, model_of: ModelOf<'_>, shape: &Shape) -> BTreeMap<Priced, Prices> {
+    let models: BTreeSet<Priced> = (work.ran.iter())
+        .map(|ran| (ran.on.program.clone(), model_of(&ran.on.program, &ran.on.model)))
         .collect();
     (models.into_iter())
-        .filter_map(|model| Some((model.clone(), learned(flow, work, &model, model_of, shape)?)))
+        .filter_map(|(program, model)| {
+            let prices = learned(flow, work, &program, &model, model_of, shape)?;
+            Some(((program, model), prices))
+        })
         .collect()
 }
 

@@ -1995,13 +1995,9 @@ pub enum TryBack {
         text: Option<String>,
         /// The structured return, as pretty-printed JSON.
         structured: Option<String>,
-        turns: Option<u64>,
-        duration_ms: Option<u64>,
-        /// The models it was answered by, by name.
-        models: Vec<String>,
-        /// The tokens it wrote to the prompt cache, as the program printed them: a try's own, where a round's are in
-        /// what it took.
-        cache_creation_input_tokens: Option<u64>,
+        /// What the program printed of how the try went, each by the key it printed it under, in the order it
+        /// printed them, with its value: a number or a text.
+        printed: Vec<(String, serde_json::Value)>,
     },
     /// The program said the try failed, for this reason.
     Failed { why: String },
@@ -3827,10 +3823,7 @@ impl ToldPage {
                     service::Back::Returned(r) => TryBack::Returned {
                         text: r.text,
                         structured: r.structured,
-                        turns: r.turns,
-                        duration_ms: r.duration_ms,
-                        models: r.models,
-                        cache_creation_input_tokens: r.cache_creation_input_tokens,
+                        printed: r.printed,
                     },
                     service::Back::Failed(why) => TryBack::Failed { why },
                     service::Back::Unreadable(why) => TryBack::Unreadable { why },

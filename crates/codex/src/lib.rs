@@ -171,6 +171,21 @@ impl program::Program for Codex {
         account::ADDING.to_string()
     }
 
+    fn logins(&self, command: &str) -> Option<program::LoginWay> {
+        Some(program::LoginWay {
+            command: format!("{command} login"),
+            file: account::LOGIN_FILE,
+        })
+    }
+
+    fn login_faults(&self, directory: &Path) -> Vec<String> {
+        account::login_faults(directory)
+    }
+
+    fn reports_usage(&self) -> bool {
+        false
+    }
+
     fn token_life_ms(&self) -> Option<u64> {
         None
     }

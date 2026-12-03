@@ -980,13 +980,9 @@ export type TryBack =
       text: string | null;
       /// The structured return, as pretty-printed JSON.
       structured: string | null;
-      turns: number | null;
-      durationMs: number | null;
-      /// The models it was answered by, by name.
-      models: string[];
-      /// The tokens it wrote to the prompt cache, as the program printed them: a try's own, where a round's are in
-      /// what it took. Absent from an engine that does not give it yet.
-      cacheCreationInputTokens?: number | null;
+      /// What the program printed of how the try went, each by the key it printed it under, in the order it printed
+      /// them, with its value: a number or a text.
+      printed: [string, number | string][];
     }
   | { kind: 'failed'; why: string }
   | { kind: 'unreadable'; why: string };

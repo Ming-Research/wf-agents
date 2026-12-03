@@ -228,7 +228,7 @@ fn next(flow: &Compiled, number: WorkNumber, work: &Work, item: &Item, line: &st
     // As many pings as the session's model makes worth it, as the work's own reports tell its prices.
     let model = (work.ran.iter().rev()).find(|t| t.run == run && t.round == k)?;
     let id = (policy.model_of)(&model.on.program, &model.on.model);
-    let most = (crate::prices::learned(flow, work, &id, &*policy.model_of, &warm.shape))
+    let most = (crate::prices::learned(flow, work, &model.on.program, &id, &*policy.model_of, &warm.shape))
         // default: a model with no learned price asks for the number of pings the warm shape names for an unmeasured
         // one.
         .map_or(warm.unmeasured_pings, |prices| prices.pings_worth(&warm.shape));
