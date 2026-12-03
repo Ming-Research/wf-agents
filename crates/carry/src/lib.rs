@@ -643,6 +643,7 @@ mod tests {
                 crate::tools::Said::of(&beside).expect("the files say what the tools tell"),
                 lock,
             ),
+            Arc::new(service::SystemClock),
         );
         let (to, mut came) = tokio::sync::mpsc::unbounded_channel();
         let call = crate::tools::tests::lock_call(r#"{"lock": true}"#, false, false);
