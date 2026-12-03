@@ -1,8 +1,8 @@
 # What it costs to work out the commit of main a fast run stood on, and what judging the steps costs
 
 Whom it serves: decision `the-seconds-of-each-step-of-a-fast-run-are-judged-by-the-history-of-the-same-step-and-unit`,
-whose rejected line about working out the bases at each judgment rests on it, and whoever next changes where the commit a
-run stood on is kept. It is kept until that decision changes.
+whose first line says the engine keeps the commit of main a run stood on, and whoever next changes where that commit is
+kept or how the steps are judged. It is kept until that decision changes.
 
 Each claim says how it is known: (read) from the engine's own records by `query`, on 2026-12-03; (measured) by hand on
 this repository, on 2026-12-03.
