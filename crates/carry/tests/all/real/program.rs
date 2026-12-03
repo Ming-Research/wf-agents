@@ -515,13 +515,15 @@ printf '{{"return":{{"reply":{{"outcome":{{"dealt_with":[%s],"meaning_unchanged"
 
 // Starts of the script that run at once each take a number of their own, and keep what they are given under it: a
 // round of one line beside a fork of another starts as they do. Eight starts are held at a gate and let go together,
-// two hundred times. Fails where two starts take one number, as the script's `mkdir` let them on the CI machines,
-// whose `mkdir` is the Rust coreutils', which may succeed for a name another `mkdir` made at the same moment
-// (`research/fork-test-flake.md`). Under a second.
+// a hundred times. Fails where two starts take one number, as the script's `mkdir` let them on the CI machines, whose
+// `mkdir` is the Rust coreutils', which may succeed for a name another `mkdir` made at the same moment: with the old
+// script the first round failed, and four unheld shells taking one name failed in 15 rounds of 300, so a hundred
+// rounds of eight miss it with a chance under 1% even at that lower rate (`research/fork-test-flake.md`). About
+// 0.7 seconds on the CI machine (1.4 for two hundred rounds).
 #[test]
 fn starts_that_run_at_once_each_take_a_number_of_their_own() {
     const STARTS: usize = 8;
-    for round in 0..200 {
+    for round in 0..100 {
         let dir = tempfile::tempdir().expect("a directory");
         let calls = dir.path().join(CALLS);
         std::fs::create_dir_all(&calls).expect("the directory of the calls is made");
