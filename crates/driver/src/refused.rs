@@ -321,11 +321,7 @@ pub(crate) fn unsaved_observed(waits: &Waits, work: WorkNumber, state: &str, cau
     let work = work.to_string();
     let text = fill(
         &waits.observed.unsaved_text,
-        &[
-            ("work", &work),
-            ("state", state),
-            ("why", &sentence(cause)),
-        ],
+        &[("work", &work), ("state", state), ("why", &sentence(cause))],
     );
     let title = fill(&waits.observed.unsaved_title, &[("state", state)]);
     (title, text)

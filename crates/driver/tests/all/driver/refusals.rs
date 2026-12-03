@@ -310,13 +310,14 @@ fn a_work_whose_round_is_being_stopped_takes_no_pause_and_the_engine_adds_an_obs
     assert!(paused.observed);
     assert_eq!(pauses(&h, w), before);
     let kept = h.reader.engine_observations().expect("the observations are read");
+    // The newest is first.
     let titles: Vec<_> = kept.iter().map(|o| o.title.as_deref()).collect();
     assert_eq!(
         titles,
         [
-            Some("A refusal for a work that was being stopped"),
-            Some("Something handed out for a work that was being stopped, which it lacks"),
             Some("A save the store did not take for a work that was being stopped"),
+            Some("Something handed out for a work that was being stopped, which it lacks"),
+            Some("A refusal for a work that was being stopped"),
         ]
     );
     for o in &kept {
@@ -324,7 +325,7 @@ fn a_work_whose_round_is_being_stopped_takes_no_pause_and_the_engine_adds_an_obs
         assert_eq!(o.project.as_deref(), Some(ENGINE));
     }
     assert_eq!(
-        kept[0].text,
+        kept[2].text,
         format!(
             "What a carrier gave of a round of run 1 was refused by the work {w}, which was being stopped, so that \
              nothing was paused. The cause: run 1 has no round 3 that began."
@@ -335,7 +336,7 @@ fn a_work_whose_round_is_being_stopped_takes_no_pause_and_the_engine_adds_an_obs
     refused_round(&mut h, w, RunId(1), &why);
     let kept = h.reader.engine_observations().expect("the observations are read");
     assert_eq!(kept.len(), 4);
-    assert_eq!(kept[3].title.as_deref(), Some("A refusal for a work that had ended"));
+    assert_eq!(kept[0].title.as_deref(), Some("A refusal for a work that had ended"));
 }
 
 // What the work in memory holds is what the store keeps whenever a refusal ends a step: a letting on whose own write
