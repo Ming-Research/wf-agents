@@ -8,7 +8,15 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_ACCENT, ownName, pickAccent, PRESETS, startAccent, type Theme, TONES, tones } from '../accent';
 import { type Source, SourceContext, sourceOf } from '../works/source';
 import type { Changed } from '../works-api';
-import type { AccountAsked, AccountDone, AccountsPage, SettingsChange, SettingsPage, SystemSource } from './api';
+import type {
+  AccountAsked,
+  AccountDone,
+  AccountsPage,
+  AccountUsage,
+  SettingsChange,
+  SettingsPage,
+  SystemSource,
+} from './api';
 import { SystemSourceContext } from './api';
 import { fixtureAccounts, fixtureProjects, fixtureSettings, fixtureSystem } from './fixtures';
 import { SettingsView } from './SettingsView';
@@ -512,6 +520,98 @@ describe('the Settings view', () => {
     expect(adding.querySelector('code.mono')?.textContent).toBe('claude setup-token');
   });
 
+  it('offers a login only where the program has one: the command with the name typed in it, and the account added by it', async () => {
+    const plain = draw(settingsSource().source);
+    await settle();
+    expect(plain.querySelectorAll('.account-add').length).toBe(1);
+    expect(buttons(plain)).not.toContain('Add login');
+    const s = settingsSource();
+    const command = 'mkdir -p /data/logins/{name} && CODEX_HOME=/data/logins/{name} codex login';
+    s.accounts = { ...fixtureAccounts(), login: command };
+    const page = draw(s.source);
+    await settle();
+    const login = page.querySelectorAll('.account-add')[1] as HTMLElement;
+    // Until the name typed is a name, the command says where it goes; then the command is the one to copy.
+    expect(login.querySelector('code.mono')?.textContent).toBe(
+      'mkdir -p /data/logins/<name> && CODEX_HOME=/data/logins/<name> codex login',
+    );
+    const add = () => button(login, 'Add login');
+    expect(add().disabled).toBe(true);
+    type(accountBox(page, 'name'), 'Plan!');
+    expect(add().title).toBe('A name is small letters, digits and dashes, beginning with a letter or a digit');
+    expect(login.querySelector('code.mono')?.textContent).toContain('<name>');
+    type(accountBox(page, 'name'), 'home');
+    expect(add().title).toBe('An account named home is added already');
+    type(accountBox(page, 'name'), 'plan');
+    expect(login.querySelector('code.mono')?.textContent).toBe(
+      'mkdir -p /data/logins/plan && CODEX_HOME=/data/logins/plan codex login',
+    );
+    expect(add().disabled).toBe(false);
+    act(() => add().click());
+    expect(s.asked).toEqual([{ kind: 'addLogin', name: 'plan' }]);
+    expect(page.querySelector('.account-add ~ [role="status"]')?.textContent).toBe(
+      'Checking the login: this may take up to two minutes.',
+    );
+    await settle();
+    expect(page.querySelector('.said')?.textContent).toBe('Added plan.');
+    expect(accountBox(page, 'name').value).toBe('');
+  });
+
+  it('says of an account of a login that it is one, that its spend is counted at API prices and, once its look failed, how to sign it in again', async () => {
+    const s = settingsSource();
+    const command = 'mkdir -p /data/logins/{name} && CODEX_HOME=/data/logins/{name} codex login';
+    const base = fixtureAccounts();
+    const quiet: AccountUsage = { seen: null, windows: [], atLimit: null, looking: false, failed: null, cannotRun: false };
+    const failed = 'Your access token could not be refreshed. Please log out and sign in again.';
+    const offline = "The network does not reach the agents' service.";
+    const login = (name: string, usage = quiet) => ({ ...base.accounts[2], name, login: true, lasts: null, usage });
+    s.accounts = {
+      ...base,
+      login: command,
+      usageReported: false,
+      accounts: [
+        base.accounts[0],
+        login('plan'),
+        login('lapsed', { ...quiet, failed, cannotRun: true }),
+        login('away', { ...quiet, failed: offline }),
+      ],
+      inUse: 'work',
+    };
+    const page = draw(s.source);
+    await settle();
+    const rows = accountRows(page);
+    // A token's row is as it was: no mark of a login, and its end on pointing.
+    expect(rows[0].children[0].textContent).toBe('work');
+    expect((rows[0].children[0] as HTMLElement).title).toMatch(/its token lasts until/);
+    // A login's row says it is one, and on pointing what it costs; it has no end of its own to warn of.
+    expect(rows[1].children[0].textContent).toBe('plan · login');
+    const title = (rows[1].children[0] as HTMLElement).title;
+    expect(title).toContain('counted at API prices');
+    expect(title).not.toContain('its token lasts');
+    expect(rows[1].children[0].querySelector('.warn-text')).toBeNull();
+    // Where the program says nothing of the usage, a row says so and not that none was seen.
+    expect(rows[1].children[1].textContent).toBe('no usage reported');
+    expect(rows[0].children[1].textContent).toContain('five_hour');
+    // Nothing to sign in again where its look found nothing wrong; where it failed, the command, for its name.
+    expect(rows[1].children[0].textContent).not.toContain('Sign it in again');
+    const again = rows[2].children[0].querySelector('.small') as HTMLElement;
+    expect(again.textContent).toBe(
+      'Sign it in again: mkdir -p /data/logins/lapsed && CODEX_HOME=/data/logins/lapsed codex login',
+    );
+    expect(again.querySelector('code.mono')?.textContent).toBe(
+      'mkdir -p /data/logins/lapsed && CODEX_HOME=/data/logins/lapsed codex login',
+    );
+    expect(rows[2].children[1].textContent).toBe('failed');
+    // A look that failed for a network that is down is said as failed, and holds no command: signing in again mends no
+    // network, and the next look finds the login well.
+    expect(rows[3].children[0].textContent).toBe('away · login');
+    expect(rows[3].children[1].textContent).toBe('failed');
+    expect((rows[3].children[1] as HTMLElement).title).toContain(offline);
+    // Removing one says what goes with it.
+    act(() => button(rows[1] as HTMLElement, 'Remove').click());
+    expect(accountRows(page)[1].textContent).toContain('Remove plan and its sign-in?');
+  });
+
   it("says how to get a token in the words of the program in use, and of a token with no end, no end", async () => {
     const s = settingsSource();
     const sentence =
@@ -540,7 +640,7 @@ describe('the Settings view', () => {
     const s = settingsSource();
     const accounts = fixtureAccounts();
     const failed = 'The network does not reach the agents\' service.';
-    const looking = { seen: null, windows: [], atLimit: null, looking: true, failed: null };
+    const looking = { seen: null, windows: [], atLimit: null, looking: true, failed: null, cannotRun: false };
     accounts.accounts[1] = { ...accounts.accounts[1], limit: null, usage: looking };
     accounts.accounts[2] = { ...accounts.accounts[2], usage: { ...looking, looking: false, failed } };
     s.accounts = accounts;
@@ -670,6 +770,81 @@ describe('the Settings view', () => {
     // A reset that has passed is said as the table says it, not as one to come.
     expect(cells[1][3]).toMatch(/^reached its usage limit, reset \d\d-\d\d \d\d:\d\d$/);
     expect(cells[2].slice(1)).toEqual(['old', 'home', 'reached its usage limit']);
+  });
+
+  // The way back in is for a login: a token whose look failed is mended by a new token, not by signing in, and a page
+  // whose program has no login command has none to give. Reference: acceptance 14 of the work (the row of a login
+  // account whose latest check failed shows the command, for its name).
+  it('gives the sign-in command only on the failed row of a login, and none where the program has no login command', async () => {
+    const s = settingsSource();
+    const command = 'mkdir -p /data/logins/{name} && CODEX_HOME=/data/logins/{name} codex login';
+    const base = fixtureAccounts();
+    const failed: AccountUsage = {
+      seen: null,
+      windows: [],
+      atLimit: null,
+      looking: false,
+      failed: 'API Error: 401 Unauthorized',
+      cannotRun: true,
+    };
+    const row = (name: string, login: boolean) => ({ ...base.accounts[2], name, login, lasts: null, usage: failed });
+    s.accounts = { ...base, login: null, accounts: [row('key', false), row('plan', true)], inUse: 'key' };
+    const page = draw(s.source);
+    await settle();
+    expect(page.textContent).not.toContain('Sign it in again');
+    s.accounts = { ...s.accounts, login: command };
+    const again = draw(s.source);
+    await settle();
+    const rows = accountRows(again);
+    expect(rows[0].children[0].textContent).toBe('key');
+    expect(rows[1].children[0].textContent).toBe(
+      'plan · loginSign it in again: mkdir -p /data/logins/plan && CODEX_HOME=/data/logins/plan codex login',
+    );
+  });
+
+  // The owner pastes a token in the box beside the form of a login, and presses Add login: the engine is asked for a
+  // login alone, and no token is sent or kept anywhere. A login refused leaves the name typed, for the owner to sign in
+  // and press again. Reference: the typed-words rule of the design tree (a secret is kept nowhere) and acceptance 4.
+  it('asks for a login with no token, though one is typed beside it, and keeps the name where the login is refused', async () => {
+    const s = settingsSource();
+    s.accounts = { ...fixtureAccounts(), login: 'mkdir -p /data/logins/{name} && CODEX_HOME=/data/logins/{name} codex login' };
+    s.answer = async () => {
+      throw new Error('No account was added: the login was refused: /data/logins/plan holds no sign-in (auth.json).');
+    };
+    const page = draw(s.source);
+    await settle();
+    type(accountBox(page, 'name'), 'plan');
+    type(accountBox(page, 'token'), 'sk-ant-oat01-secret');
+    const login = page.querySelectorAll('.account-add')[1] as HTMLElement;
+    act(() => button(login, 'Add login').click());
+    await settle();
+    expect(s.asked).toEqual([{ kind: 'addLogin', name: 'plan' }]);
+    expect(JSON.stringify(s.asked)).not.toContain('sk-ant');
+    expect(storedText()).not.toContain('sk-ant');
+    expect(accountBox(page, 'name').value).toBe('plan');
+    expect(page.querySelector('[role="alert"]')?.textContent).toContain('holds no sign-in (auth.json)');
+  });
+
+  // A login whose directory is in use by a round is removed all the same and its sign-in let go of later: the row's
+  // words say its sign-in, not a token or the keychain, which the account never had. Reference: acceptance 15.
+  it('says of a login removed while a round runs in it that its sign-in stays in its directory, with the engine\'s words', async () => {
+    const s = settingsSource();
+    const base = fixtureAccounts();
+    s.accounts = { ...base, accounts: [base.accounts[0], { ...base.accounts[2], name: 'plan', login: true, lasts: null }] };
+    s.answer = async () => ({
+      atLimit: false,
+      resets: null,
+      notLetGo: 'plan: the login directory of plan is in use by a round',
+    });
+    const page = draw(s.source);
+    await settle();
+    act(() => button(accountRows(page)[1], 'Remove').click());
+    act(() => button(accountRows(page)[1], 'Remove it').click());
+    await settle();
+    const said = page.querySelector('[role="alert"]')?.textContent ?? '';
+    expect(said).toContain('Removed plan, but its sign-in is still in its login directory');
+    expect(said).toContain('the login directory of plan is in use by a round');
+    expect(said).not.toContain('keychain');
   });
 
   it('takes an account at once with Use, and asks once beside an account before removing it', async () => {

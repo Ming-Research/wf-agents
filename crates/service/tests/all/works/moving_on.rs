@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use decide::{Decision, End};
 use driver::Found;
-use service::{Act, Heard, Outside};
+use service::{Account, Act, Heard, Outside};
 use store::AccountAct;
 
 use crate::works::Trial;
@@ -55,9 +55,9 @@ impl Outside for Seen {
         Box::pin(async { Found::Well.into() })
     }
 
-    fn check(&self, account: Option<String>) -> Pin<Box<dyn Future<Output = Heard> + Send + '_>> {
+    fn check(&self, account: Option<Account>) -> Pin<Box<dyn Future<Output = Heard> + Send + '_>> {
         Box::pin(async move {
-            self.under.lock().unwrap().push(account);
+            self.under.lock().unwrap().push(account.map(|account| account.name));
             Found::Well.into()
         })
     }

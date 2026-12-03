@@ -223,6 +223,7 @@ impl Trial {
         self.take(Message::Account {
             name: name.to_string(),
             what,
+            kind: (what == store::AccountAct::Added).then_some(store::AccountKind::Token),
             reply,
         });
         (answer.try_recv())
@@ -658,7 +659,9 @@ struct Warm {
 
 impl Rounds for Warm {
     fn give(&self, round: Round, reply: RoundReply) {
-        reply.teller().ran_on(1, ran_on(round.account.clone()));
+        reply
+            .teller()
+            .ran_on(1, ran_on(round.account.as_ref().map(|account| account.name.clone())));
         self.recording.give(round, reply);
     }
 

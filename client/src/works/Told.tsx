@@ -1,8 +1,8 @@
 // What a round was told and what came back of it, as its carrier kept them: two parts of a round in the panel of a
 // run, each read when the owner first opens it, and read again once the round under way when it was read has ended.
 // The message is shown as it was written; of what came back, the agent's closing words where they are not the
-// structured return itself, its structured return, and, by the keys the program printed them under, how many turns it
-// took, how long, by which models and how many tokens it wrote to the prompt cache; or that the try failed and why. A
+// structured return itself, its structured return, and what the program printed of how the try went, each by the key
+// the program printed it under; or that the try failed and why. A
 // round tried more than once shows each try in order; one its carrier kept nothing of says so; what was cut or left
 // out of a long round is said.
 
@@ -20,17 +20,11 @@ export function bytesWords(n: number): string {
   return `${(n / (1024 * 1024)).toFixed(1)} MiB`;
 }
 
-/// How many turns a try took, how long, by which models and how many tokens it wrote to the prompt cache, each by the
-/// key the program printed it under, with its value: `num_turns 3`; what the result does not give is left out.
+/// What the program printed of how a try went, each by the key it printed it under, in the order it printed them, with
+/// its value: `num_turns 3`. The page knows none of the keys: a number is written with its thousands apart, a text as it
+/// came.
 export function returnedKeys(r: TryBack & { kind: 'returned' }): [string, string][] {
-  // default: `cacheCreationInputTokens` is optional on the wire: a result that does not give it has the key left out.
-  const cacheWrites = r.cacheCreationInputTokens ?? null;
-  return [
-    ...(r.turns !== null ? [['num_turns', count(r.turns)] as [string, string]] : []),
-    ...(r.durationMs !== null ? [['duration_ms', count(r.durationMs)] as [string, string]] : []),
-    ...(r.models.length > 0 ? [['modelUsage', r.models.join(', ')] as [string, string]] : []),
-    ...(cacheWrites !== null ? [['cache_creation_input_tokens', count(cacheWrites)] as [string, string]] : []),
-  ];
+  return r.printed.map(([key, value]) => [key, typeof value === 'number' ? count(value) : value]);
 }
 
 /// Each try, labelled where there are more than one, and the tries left out; or that nothing is there.

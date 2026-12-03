@@ -462,18 +462,22 @@ CREATE TABLE stops (
 
 -- An account the agents' program may run under was added, removed, or taken by the owner as the one the agents run
 -- under (`what`: `Added`, `Removed` or `Taken`), by the name the owner gave it, at `time`, `n` counting from one. Its
--- token is kept outside the store, under the name. The account in use is the latest taken that was not removed since;
--- with none, the agents run on the sign-in of their directory. It is the installation's, not a work's, and it is the
--- engine's own state and no setting, so that a change takes effect at once. `taker` says who took the account, the
--- owner or the engine, which takes one only at a usage limit where the owner has switched that on; `left_resets` is,
--- for an account the engine took, when the usage limit of the account it left resets, where that was said.
+-- credential is kept outside the store, under the name: a token in the login keychain, or a login directory in the
+-- data directory, which `kind` says of a row that adds the account (`Token` or `Login`) and of no other. The account in
+-- use is the latest taken that was not removed since; with none, the agents run under no account and no round begins.
+-- It is the installation's, not a work's, and it is the engine's own state and no setting, so that a change takes
+-- effect at once. `taker` says who took the account, the owner or the engine, which takes one only at a usage limit
+-- where the owner has switched that on; `left_resets` is, for an account the engine took, when the usage limit of the
+-- account it left resets, where that was said.
 CREATE TABLE accounts (
     n INTEGER PRIMARY KEY,
     name TEXT NOT NULL,
     what TEXT NOT NULL CHECK (what IN ('Added', 'Removed', 'Taken')),
     time INTEGER NOT NULL,
     taker TEXT NOT NULL DEFAULT 'Owner' CHECK (taker IN ('Owner', 'Engine')),
-    left_resets INTEGER
+    left_resets INTEGER,
+    kind TEXT CHECK (kind IN ('Token', 'Login')),
+    CHECK ((what = 'Added') = (kind IS NOT NULL))
 );
 
 -- The slots, which bound how many rounds of agents go on at once, were set to this number at `time`, as the engine
@@ -766,7 +770,10 @@ CREATE TABLE machines (
 -- `full` (the full workflows) or `command` (a host's run of the project's check command, which has no job and no
 -- test), `commit_id` is the commit it ran on, and `workflow` is the workflow it is a run of, by the name of its file
 -- (empty for a host's command). The same asking of the same source on the same commit and workflow is kept once; the
--- check before a merge asks for each of the project's full workflows under one asking, so it has a run for each.
+-- check before a merge asks for each of the project's full workflows under one asking, so it has a run for each. The
+-- check asks for the same tests of one commit again where a test it is judging for its time took longer than the project's
+-- limit, and each such run is told from the one before it by `again`: none for the run first asked for, and one more for
+-- each run again, so that the same asking, source, commit, workflow and `again` is kept once.
 CREATE TABLE timed (
     work INTEGER NOT NULL REFERENCES works (number),
     at INTEGER NOT NULL,
@@ -774,6 +781,7 @@ CREATE TABLE timed (
     source TEXT NOT NULL,
     commit_id TEXT NOT NULL,
     workflow TEXT NOT NULL,
+    again INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (work, at)
 );
 
@@ -798,7 +806,9 @@ CREATE TABLE timed_jobs (
 
 -- Each test of a run kept in `timed` that the run ran: whether it passed, and how long it took, in milliseconds, as the
 -- run's results give it (`millis`, NULL where the results give no time), and the machine it ran on (`machine`, NULL where
--- the run did not say, and for a test kept before that was kept). A test the run did not run is not here.
+-- the run did not say, and for a test kept before that was kept). `over_line` is 1 where the check before a merge
+-- judged the test, one new to the project, to have taken longer than the project's limit for one test in this run, and 0
+-- for every test it did not judge. A test the run did not run is not here.
 CREATE TABLE timed_tests (
     work INTEGER NOT NULL,
     at INTEGER NOT NULL,
@@ -806,6 +816,7 @@ CREATE TABLE timed_tests (
     passed INTEGER NOT NULL,
     millis INTEGER,
     machine INTEGER REFERENCES machines (machine),
+    over_line INTEGER NOT NULL DEFAULT 0 CHECK (over_line IN (0, 1)),
     PRIMARY KEY (work, at, test),
     FOREIGN KEY (work, at) REFERENCES timed (work, at)
 );

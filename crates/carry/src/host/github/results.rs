@@ -1,7 +1,7 @@
 //! What a run of a project's workflow reports of its tests, read from the JUnit XML files of the artifact the project's
 //! declaration names (`ci.fast.results`, `ci.full.results`): each test it reported, with what became of it, how long
 //! it took and what it said, and each unit it did not build; and what became of each test an agent named. The workflow
-//! and the engine hold to five conventions:
+//! and the engine hold to six conventions:
 //!
 //! - The results are JUnit XML: the artifact holds one or more files ending in `.xml`. Each `testsuite` is a unit (a
 //!   test binary, a test file), named by its `name`; each `testcase` in it is a test, named by its `name`. A testcase
@@ -25,12 +25,51 @@
 //!   as an error whose message begins [`STOPPED`], and a test it did not start, the budget used up, as skipped with a
 //!   message that begins [`NOT_STARTED`]; a failure with the same message is read as an error. Neither passed or
 //!   failed: the budget, not the test, ended it.
+//! - A file of the artifact whose name ends in [`NIGHT_FILES`] lists tests the project runs every night and, before a
+//!   merge, only where a change touches what they read, one to a line: a test as its unit, a tab and its name; a unit
+//!   alone, as a line that holds no tab, names every test of it. The check before a merge does not judge the time of
+//!   such a test as it judges a test new to the project, since where a change touches the tests of such a group and
+//!   adds one, it takes the time it takes ([`Night`]).
 
 /// How the message of a test's error begins where the fast run stopped it as its budget ran out.
 pub const STOPPED: &str = "stopped: the fast check's time ran out";
 
 /// How the message of a skipped test begins where the fast run did not start it, its budget used up.
 pub const NOT_STARTED: &str = "not run: the fast check's time was used up";
+
+/// The end of the name of a file of the artifact that lists tests the project runs every night.
+pub const NIGHT_FILES: &str = "nightly-tests.txt";
+
+/// The tests the files of an artifact that list the project's nightly tests name ([`NIGHT_FILES`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Night {
+    /// The units all of whose tests are named.
+    pub units: std::collections::BTreeSet<String>,
+    /// The tests named singly, each as its unit and its name.
+    pub tests: std::collections::BTreeSet<(String, String)>,
+}
+
+impl Night {
+    /// Whether the test of this unit and this name is named.
+    pub fn has(&self, unit: &str, name: &str) -> bool {
+        self.units.contains(unit) || self.tests.contains(&(unit.to_string(), name.to_string()))
+    }
+
+    /// What a file of nightly tests names, one to a line: a unit, or a unit and a name after a tab. A line of white space
+    /// alone is no test. Added to what is named already.
+    fn add(&mut self, text: &str) {
+        for line in text.lines().filter(|line| !line.trim().is_empty()) {
+            match line.split_once('\t') {
+                Some((unit, name)) => {
+                    self.tests.insert((unit.to_string(), name.to_string()));
+                }
+                None => {
+                    self.units.insert(line.to_string());
+                }
+            }
+        }
+    }
+}
 
 /// A test as a run reported it: the unit it is in (a test binary, a test file) and its name.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -111,6 +150,8 @@ pub struct Run {
     pub cases: Vec<Case>,
     pub unbuilt: Vec<Unbuilt>,
     pub reported: Vec<String>,
+    /// The tests the artifact says the project runs every night, from the files that list them.
+    pub night: Night,
 }
 
 /// The job that reported a file: its name, of the path's last part, without `.xml`.
@@ -122,11 +163,16 @@ pub fn job_of(path: &str) -> &str {
 }
 
 /// Reads the files of a run's artifact, each as its path in the artifact and its bytes: every file whose path ends in
-/// `.xml`, the others left alone. Fails, saying which file and why, when one is not JUnit XML the engine reads, or when
-/// there is no such file: a test of a file that cannot be read may be any of those named, so none is read as passed.
+/// `.xml`, and every file that lists the project's nightly tests ([`NIGHT_FILES`]), the others left alone. Fails, saying
+/// which file and why, when one is not JUnit XML the engine reads, or a list is not text, or when there is no JUnit
+/// file: a test of a file that cannot be read may be any of those named, so none is read as passed.
 pub fn read(files: &[(String, Vec<u8>)]) -> Result<Run, String> {
     let mut run = Run::default();
     let mut any = false;
+    for (path, bytes) in files.iter().filter(|(p, _)| p.ends_with(NIGHT_FILES)) {
+        let text = std::str::from_utf8(bytes).map_err(|e| format!("{path} is not UTF-8: {e}"))?;
+        run.night.add(text);
+    }
     for (path, bytes) in files.iter().filter(|(p, _)| p.ends_with(".xml")) {
         any = true;
         let job = job_of(path);
@@ -494,6 +540,39 @@ error[E0599]: no method named `rounds_mark` found
         );
     }
 
+    // A file of the artifact that lists the project's nightly tests names each as a unit and a name after a tab, and a unit
+    // alone as every test of it; it is read from any path that ends so, beside the JUnit, which it is no part of, and a file
+    // that is not text is refused as a JUnit that is not XML is. A test it does not name is not named.
+    #[test]
+    fn the_files_that_list_the_nightly_tests_name_each_test_and_each_unit_they_list() {
+        let junit = file(
+            "a.xml",
+            r#"<testsuites><testsuite name="u"><testcase name="t" time="1"/></testsuite></testsuites>"#,
+        );
+        let run = read(&[
+            junit.clone(),
+            file(
+                "rust-nightly-tests.txt",
+                "binary::a\tslow_one\nbinary::a\tslow two\n\n  \n",
+            ),
+            file("deep/page-nightly-tests.txt", "src/console/console.browser.test.tsx\n"),
+        ])
+        .unwrap();
+        assert!(run.night.has("binary::a", "slow_one"));
+        assert!(run.night.has("binary::a", "slow two"), "a name holds a space");
+        assert!(!run.night.has("binary::a", "quick"), "only the tests it lists");
+        assert!(!run.night.has("binary::b", "slow_one"), "a test is of its unit");
+        assert!(
+            run.night.has("src/console/console.browser.test.tsx", "any > name"),
+            "a unit alone names all of it"
+        );
+        assert_eq!(run.cases.len(), 1, "a list holds no test of the run");
+        let none = read(std::slice::from_ref(&junit)).unwrap();
+        assert_eq!(none.night, Night::default(), "no list names no test");
+        let broken = read(&[junit, ("nightly-tests.txt".to_string(), vec![0xff, 0xfe])]);
+        assert!(broken.unwrap_err().contains("nightly-tests.txt is not UTF-8"));
+    }
+
     // Retries as nextest's JUnit documentation writes them (nexte.st/docs/machine-readable/junit): a test that failed on
     // every try has its last failure as `failure` and each earlier one as `rerunFailure`, and failed; one that failed
     // and then passed has only `flakyFailure` or `flakyError` elements, and passed; one marked to fail when flaky has
@@ -783,10 +862,10 @@ AssertionError: expected 1 to be 2 // Object.is equality
         assert_eq!(run.unbuilt[0].unit, "config::probe_broken");
     }
 
-    // The timings of a measurement, as the measure workflow writes them: a testcase named as the measurement for each timing
-    // in a testsuite named for what was timed, and the workflow's median of each side in a testsuite of its own. Each
-    // is read with its unit and its time, in the order of the file, and a name asked for has every one of them.
-    // Milliseconds alone; the one test that the reader gives the suites the measure workflow writes.
+    // A name timed in several testsuites, one of them named twice: a testcase for each timing in a testsuite named for
+    // what was timed, and a median of each in a testsuite of its own. Each is read with its unit and its time, in the
+    // order of the file, and a name asked for has every one of them. Milliseconds alone. A measurement's CSV is read by
+    // `metrics.rs`, not here.
     #[test]
     fn the_timings_of_a_measurement_are_read_with_what_was_timed_and_in_the_order_written() {
         let xml = r#"<testsuites>

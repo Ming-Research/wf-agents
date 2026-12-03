@@ -175,6 +175,12 @@ jobs:
       - name: Test the fast check of the lint
         id: fast_lint_test
         run: python3 ci/fast_lint_test.py
+      - name: Test the harness of the measurements
+        id: measure_test
+        run: python3 ci/measure_test.py
+      - name: Test the measurement of the Rust build
+        id: measure_rust_build_test
+        run: python3 ci/measure_rust_build_test.py
       # The results of the job, in a file named by it, as the other jobs name theirs (the job `page` says how). Where
       # all its steps passed it has no test to report, and writes a suite of its name with none in it, so that a run
       # of only the tree uploads a result the engine reads; where a step failed it is said as an error of that suite,
@@ -195,6 +201,8 @@ jobs:
             ${{ steps.fast_rust_tests_test.outcome }} Test the fast check of Rust tests
             ${{ steps.fast_page_tests_test.outcome }} Test the fast check of the page tests
             ${{ steps.fast_lint_test.outcome }} Test the fast check of the lint
+            ${{ steps.measure_test.outcome }} Test the harness of the measurements
+            ${{ steps.measure_rust_build_test.outcome }} Test the measurement of the Rust build
         run: |
           mkdir -p "$(dirname "$RESULTS")"
           failed=$(printf '%s\n' "$STEPS" | awk '$1 == "failure" { $1 = ""; print substr($0, 2); exit }')
@@ -342,6 +350,12 @@ jobs:
           # (client/vite.config.ts).
           WF_AGENTS_PAGE_SKIP: ${{ needs.scope.outputs.page_skip }}
         run: npm test -- --reporter=default --reporter=junit --outputFile.junit="$RUNNER_TEMP/page tests.xml"
+      # The files of the page's tests that the nightly groups hold, one to a line, for the engine: every test of such a file
+      # is a test of a group (see the step of the job `test` that lists the Rust tests of the groups).
+      - name: List the page files of the nightly groups
+        id: nightly
+        if: ${{ !cancelled() }}
+        run: python3 -I ../.config/nightly_groups.py page-files > "$RUNNER_TEMP/page-nightly-tests.txt"
       # What became of each test of the job, in a file named by the job, as the job `page` says: a step of the job's own
       # that failed, or its tests' where they wrote nothing, is said in it as a testsuite of the job's name with an
       # error naming the step, whatever became of the steps before.
@@ -358,6 +372,7 @@ jobs:
             ${{ steps.node.outcome }} Check the version of node
             ${{ steps.install.outcome }} Install the page's dependencies
             ${{ steps.chromium.outcome }} Chromium for the page's browser tests
+            ${{ steps.nightly.outcome }} List the page files of the nightly groups
         run: |
           mkdir -p "$(dirname "$RESULTS")"
           failed=$(printf '%s\n' "$STEPS" | awk '$1 == "failure" { $1 = ""; print substr($0, 2); exit }')
@@ -375,6 +390,12 @@ jobs:
         with:
           name: junit-page-tests
           path: ${{ runner.temp }}/page tests.xml
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: junit-nightly-page
+          path: ${{ runner.temp }}/page-nightly-tests.txt
           if-no-files-found: ignore
 
   # The Rust format and clippy with warnings as errors, beside the tests.
@@ -550,20 +571,29 @@ jobs:
       # Every filterset of the groups of `.config/nightly.toml` matches a test, after the tests have run (the build is
       # kept): a test renamed leaves its group's filterset matching nothing, and the group's tests would then be run
       # before every merge, the group file saying otherwise, which is said here where the test was renamed. Each
-      # filterset is told apart, so that one that matches while another does not is found.
+      # filterset is told apart, so that one that matches while another does not is found. The tests they match are kept
+      # in the file `rust-nightly-tests.txt`, each as the id of its test binary, a tab and its name, which is uploaded
+      # below. The check before a merge reads it: a test a change adds to a group runs in that merge, and its time is
+      # not judged there as the time of a test new to the project is.
       - name: Match each filterset of the nightly groups to a test
         id: groups
         if: ${{ !cancelled() }}
         working-directory: ${{ env.CHECKOUT }}
         run: |
+          list="$RUNNER_TEMP/rust-nightly-tests.txt"
+          : > "$list"
           selectors=$(python3 -I .config/nightly_groups.py selectors)
           failed=false
           while IFS= read -r selector; do
             [ -n "$selector" ] || continue
-            found=$(cargo nextest list --workspace --locked --cargo-profile ci --message-format oneline -E "$selector")
+            cargo nextest list --workspace --locked --cargo-profile ci --message-format json -E "$selector" \
+              > "$RUNNER_TEMP/listing.json"
+            found=$(python3 -I .config/nightly_groups.py matched < "$RUNNER_TEMP/listing.json")
             if [ -z "$found" ]; then
               echo "No test matches the filterset of a nightly group: $selector"
               failed=true
+            else
+              printf '%s\n' "$found" >> "$list"
             fi
           done <<< "$selectors"
           [ "$failed" = false ]
@@ -611,6 +641,13 @@ jobs:
         with:
           name: junit-test
           path: ${{ runner.temp }}/test.xml
+          if-no-files-found: ignore
+      # The tests of the nightly groups, for the engine, in the artifact the merge in `check` makes of them all (`junit-*`).
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: junit-nightly-rust
+          path: ${{ runner.temp }}/rust-nightly-tests.txt
           if-no-files-found: ignore
       - name: Give the work's checkout back
         if: ${{ always() }}
