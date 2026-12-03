@@ -127,3 +127,48 @@ hundred (the rule of the first criterion). The smallest k not rejected is taken.
 proposal is rejected, and only one build under the gate is left. For the k taken, the largest reading of each unit over
 the median of its readings is reported: it is the least that the line a reading is judged by must stand above the
 median, so that a commit that changed nothing is not named.
+
+## What the second measurement found
+
+Run 47069475964, 3 December 2026, on commit 3b06ac67a (the script as it is now), on one runner of the build machine (32
+processors). It built main's head, 558e547e8, from nothing (65 s by the clock, 354 processor seconds) and measured it
+45 times in 13.6 minutes. Before each measurement the load average of one minute was 3.5 to 65.7 (median 16.4) and 1 to
+8 runner jobs were running (median 3). No measured build compiled a third-party crate. One measurement, with nothing to
+bring up to date, took 15.4 s by the clock and 36.7 processor seconds at the median.
+
+The totals, in the order taken: 10.65, 10.71, 10.63, 10.77, 12.56, 15.63, 15.28, 13.81, 11.22, 11.00, 10.70, 10.68,
+10.98, 10.73, 10.68, 14.14, 14.77, 11.56, 11.19, 11.09, 11.34, 10.68, 10.82, 11.13, 11.25, 15.98, 14.34, 11.40, 11.09,
+13.85, 11.62, 16.11, 15.55, 15.27, 15.34, 11.87, 10.88, 10.76, 10.92, 14.42, 12.12, 13.48, 12.05, 11.76, 11.18.
+
+| k | Readings | Swing of the total | Units of 0.5 s or more swinging by more than 10 in a hundred | Largest reading over the median, among those units |
+|---|---|---|---|---|
+| 1 | 45 | 48.3 | 7 of 7 | 144.7 in a hundred |
+| 2 | 22 | 41.9 | 7 of 7 | 59.3 |
+| 3 | 15 | 13.4 | 6 of 7 | 15.0 |
+| 5 | 9 | 9.0 | 3 of 7 | 12.7 |
+
+The 16 units of 0.1 to 0.5 s swing by up to 135 in a hundred with k = 1, 50 with k = 3 and 16.5 with k = 5.
+
+By the criterion: every k is rejected, for the total's swing above 5 in a hundred, and k of 1 to 3 for their units too.
+The smallest of several builds without the gate is rejected, and only one build under the gate is left.
+
+What the numbers show, beyond the criterion (exploratory): the slow stretches last for several measurements in a row,
+such as 16.11, 15.55, 15.27 and 15.34, about a minute by the clock, so the smallest of a few builds in a row is taken
+inside the same stretch. The quiet floor of this commit is 10.63 to 10.77.
+
+## A third measurement: one build under the gate
+
+Written on 3 December 2026, before the third measurement, which waits for the gate to be installed on the build
+machine (`docs/installing.md`). It is taken by the implementation of #635, in the measure workflow's step that times,
+under the gate: main's head is built from nothing in the prepare phase, without the gate, and measured once in each of
+the 15 runs of the time phase, under the gate.
+
+The criterion: one build under the gate is rejected for its swing by the rule of the first criterion: the swing of the
+total above 5 in a hundred, or more than one in ten of the units whose median is 0.5 s or more swinging by more than 10
+in a hundred. Where it is rejected, no way of measuring the whole rebuild once per merge on the build machine is left
+that these measurements support.
+
+What it sets, where it is not rejected: the line a reading is judged by stands at the median of the piece's earlier
+readings times one plus `rise`. `rise` is the smallest multiple of 0.05 that is at least twice the largest reading over
+its median, of any piece whose median is at least one hundredth of the total's, over the 15 readings. A piece smaller
+than that is not judged: doubled, it moves the whole rebuild by less than one in a hundred.
