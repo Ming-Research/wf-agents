@@ -43,7 +43,7 @@ fn at_limit() -> Value {
 async fn a_work_is_given_as_it_is_now_and_step_by_step_with_the_flow_it_runs_on() {
     let running = running();
     greeted(&running.router).await;
-    let seen = get_json(&running.router, "/api/v1/works/1").await["summary"]["seen"].clone();
+    let seen = get_json(&running.router, "/api/v1/works/2").await["summary"]["seen"].clone();
     assert!(seen.as_u64().is_some_and(|seen| seen > 0), "{seen}");
     let (resumed, asked) = (START + 1000, START + 5500);
     let not_yet = |cell: &str| json!({ "cell": cell, "state": "notYet", "finished": 0, "record": null, "open": null });
@@ -79,11 +79,11 @@ async fn a_work_is_given_as_it_is_now_and_step_by_step_with_the_flow_it_runs_on(
         })
         .collect();
     assert_eq!(
-        get_json(&running.router, "/api/v1/works/1").await,
+        get_json(&running.router, "/api/v1/works/2").await,
         json!({
             "summary": {
-                "number": 1,
-                "item": 1,
+                "number": 2,
+                "item": 2,
                 "flow": "trial",
                 "delivers": false,
                 "added": START,
@@ -140,8 +140,8 @@ async fn a_work_is_given_as_it_is_now_and_step_by_step_with_the_flow_it_runs_on(
                 "first": { "title": "Greet the user", "level": "2", "dependsOn": [], "tags": [] },
                 "changes": [],
             },
-            // It depends on no item, and no item depends on it.
-            "dependencies": { "on": [], "by": [] },
+            // It depends on no item, and its home, #1, which is the only item that depends on it, has it for its main one.
+            "dependencies": { "on": [], "by": [{ "item": 1, "main": true }] },
             "project": "trial",
             // The version of the flow the work runs on, as its outline has it: what its history and its card are
             // drawn from.
@@ -283,30 +283,30 @@ async fn a_version_a_round_and_a_call_are_given_with_their_content() {
     let router = &running.router;
     greeted(router).await;
     assert_eq!(
-        get_json(router, "/api/v1/works/1/versions/request/1").await,
+        get_json(router, "/api/v1/works/2/versions/request/1").await,
         json!({ "block": "request", "number": 1, "content": "Greet the user, please." })
     );
     assert_eq!(
-        get_json(router, "/api/v1/works/1/runs/1/rounds/1").await,
+        get_json(router, "/api/v1/works/2/runs/1/rounds/1").await,
         json!({ "run": 1, "number": 1, "results": [], "handed": [] })
     );
     assert_eq!(
-        get_json(router, "/api/v1/works/1/calls/2").await,
+        get_json(router, "/api/v1/works/2/calls/2").await,
         json!({ "call": 2, "what": at_limit(), "result": null })
     );
 
     let answer = json!({ "kind": "goOn", "call": 2 });
     assert_eq!(
-        post(router, "/api/v1/works/1/acts", &answer).await.0,
+        post(router, "/api/v1/works/2/acts", &answer).await.0,
         StatusCode::NO_CONTENT
     );
     let answered = json!({ "call": 2, "what": at_limit(), "result": service::GO_ON });
-    assert_eq!(get_json(router, "/api/v1/works/1/calls/2").await, answered);
+    assert_eq!(get_json(router, "/api/v1/works/2/calls/2").await, answered);
     // The plan's run goes on, its fourth round given why the third was sent back, and hands in the plan a second and a
     // half later.
     pass(1600).await;
     assert_eq!(
-        get_json(router, "/api/v1/works/1/runs/1/rounds/4").await,
+        get_json(router, "/api/v1/works/2/runs/1/rounds/4").await,
         json!({
             "run": 1,
             "number": 4,
@@ -331,16 +331,16 @@ async fn what_there_is_none_of_is_refused_with_why() {
         (none, "There is no work W9.".to_string())
     );
     assert_eq!(
-        refused(router, "/api/v1/works/1/versions/request/2").await,
-        (none, "W1 has no version 2 of request.".to_string())
+        refused(router, "/api/v1/works/2/versions/request/2").await,
+        (none, "W2 has no version 2 of request.".to_string())
     );
     assert_eq!(
-        refused(router, "/api/v1/works/1/runs/1/rounds/7").await,
-        (none, "W1 has no round 7 of run 1.".to_string())
+        refused(router, "/api/v1/works/2/runs/1/rounds/7").await,
+        (none, "W2 has no round 7 of run 1.".to_string())
     );
     assert_eq!(
-        refused(router, "/api/v1/works/1/calls/3").await,
-        (none, "W1 has no call 3.".to_string())
+        refused(router, "/api/v1/works/2/calls/3").await,
+        (none, "W2 has no call 3.".to_string())
     );
     let (status, words) = refused(router, "/api/v1/works/one").await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
@@ -357,10 +357,10 @@ async fn a_version_says_whether_it_holds_nothing_as_the_engine_recorded_it() {
     greeted(router).await;
     let blank = json!({ "kind": "write", "block": "opinions", "content": " \n  ", "value": null });
     assert_eq!(
-        post(router, "/api/v1/works/1/acts", &blank).await,
+        post(router, "/api/v1/works/2/acts", &blank).await,
         (StatusCode::NO_CONTENT, Value::Null)
     );
-    let page = get_json(router, "/api/v1/works/1").await;
+    let page = get_json(router, "/api/v1/works/2").await;
     let first = |name: &str| {
         let blocks = page["blocks"].as_array().unwrap();
         let block = blocks.iter().find(|b| b["name"] == name).unwrap();

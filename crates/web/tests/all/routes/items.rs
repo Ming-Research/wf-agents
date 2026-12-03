@@ -7,15 +7,15 @@ use service::Scripted;
 use store::Store;
 
 use crate::routes::{
-    START, ask, edit, get_json, greeted, pass, post, post_text, running, running_flow_on_levels, trial_flow,
-    trial_script,
+    START, add_item, ask, edit, get_json, greeted, not_homes, pass, post, post_text, running, running_flow_on_levels,
+    trial_flow, trial_script,
 };
 
 #[tokio::test(start_paused = true)]
 async fn the_items_are_given_each_with_its_work_in_brief() {
     let running = running();
     greeted(&running.router).await;
-    let summary = get_json(&running.router, "/api/v1/works/1").await["summary"].clone();
+    let summary = get_json(&running.router, "/api/v1/works/2").await["summary"].clone();
     assert_eq!(summary["now"]["kind"], "waits");
     let read = get_json(&running.router, "/api/v1/items").await;
     // Read with no cursor, it gives every item, says so, and says when the page is to read again.
@@ -25,26 +25,27 @@ async fn the_items_are_given_each_with_its_work_in_brief() {
         read["cursor"].as_str().is_some_and(|cursor| cursor.contains('.')),
         "{read}"
     );
+    // The item, #2, stands under its home, #1, which is the only item that depends on it: its main dependent.
+    assert_eq!(read["outage"], Value::Null);
+    assert_eq!(read["items"].as_array().unwrap().len(), 2);
+    assert_eq!(read["items"][0]["title"], "Home");
+    assert_eq!(read["items"][0]["dependsOn"], json!([2]));
     assert_eq!(
-        json!({ "items": read["items"], "outage": read["outage"] }),
+        read["items"][1],
         json!({
-            "items": [{
-                "number": 1,
-                "title": "Greet the user",
-                "level": "2",
-                "project": "trial",
-                "added": START,
-                "dependsOn": [],
-                // No item depends on it.
-                "mainDependent": null,
-                "tags": [],
-                "history": {
-                    "first": { "title": "Greet the user", "level": "2", "dependsOn": [], "tags": [] },
-                    "changes": [],
-                },
-                "work": summary,
-            }],
-            "outage": null,
+            "number": 2,
+            "title": "Greet the user",
+            "level": "2",
+            "project": "trial",
+            "added": START,
+            "dependsOn": [],
+            "mainDependent": 1,
+            "tags": [],
+            "history": {
+                "first": { "title": "Greet the user", "level": "2", "dependsOn": [], "tags": [] },
+                "changes": [],
+            },
+            "work": summary,
         })
     );
 }
@@ -63,19 +64,20 @@ async fn an_item_is_added_with_its_work_paused_and_what_it_depends_on() {
         })
     };
     assert_eq!(
-        post(router, "/api/v1/items", &item("First", json!([]))).await,
-        (StatusCode::OK, json!({ "item": 1, "work": 1 }))
-    );
-    assert_eq!(
-        post(router, "/api/v1/items", &item("Second", json!([1]))).await,
+        add_item(router, &item("First", json!([]))).await,
         (StatusCode::OK, json!({ "item": 2, "work": 2 }))
     );
+    assert_eq!(
+        add_item(router, &item("Second", json!([2]))).await,
+        (StatusCode::OK, json!({ "item": 4, "work": 4 }))
+    );
     let items = get_json(router, "/api/v1/items").await;
-    let second = &items["items"][1];
-    assert_eq!(second["dependsOn"], json!([1]));
-    // The first dependency on an item is its main one, and an item nothing depends on has none.
-    assert_eq!(items["items"][0]["mainDependent"], json!(2));
-    assert_eq!(second["mainDependent"], Value::Null);
+    let (first, second) = (&items["items"][1], &items["items"][3]);
+    assert_eq!(second["dependsOn"], json!([2]));
+    // The first dependency on an item is its main one: the first's is its home's, made before the second's. An item
+    // nothing but its home depends on has that home for its main one.
+    assert_eq!(first["mainDependent"], json!(1));
+    assert_eq!(second["mainDependent"], json!(3));
     assert_eq!(second["work"]["paused"], "owner");
     // A precondition only the items it depends on make hold holds the work before its cell whether or not it is
     // paused, and says which of them have not merged.
@@ -84,11 +86,11 @@ async fn an_item_is_added_with_its_work_paused_and_what_it_depends_on() {
         json!({
             "kind": "waits",
             "at": "plan",
-            "on": [{ "kind": "items", "items": [1] }],
+            "on": [{ "kind": "items", "items": [2] }],
         })
     );
     assert_eq!(
-        items["items"][0]["work"]["now"],
+        first["work"]["now"],
         json!({ "kind": "paused", "at": "plan", "by": "owner", "ran": false, "why": null })
     );
 }
@@ -98,31 +100,29 @@ async fn an_item_is_added_at_the_level_it_asks_for_or_at_the_default_and_never_a
     let running = running();
     let router = &running.router;
     let item = |level: Value| json!({ "title": "Greet", "level": level, "dependsOn": [], "project": "trial", "flow": "trial", "writes": [] });
-    assert_eq!(post(router, "/api/v1/items", &item(json!("1"))).await.0, StatusCode::OK);
-    assert_eq!(
-        post(router, "/api/v1/items", &item(Value::Null)).await.0,
-        StatusCode::OK
-    );
+    assert_eq!(add_item(router, &item(json!("1"))).await.0, StatusCode::OK);
+    assert_eq!(add_item(router, &item(Value::Null)).await.0, StatusCode::OK);
     let unprocessable = StatusCode::UNPROCESSABLE_ENTITY;
     let error = |words: &str| json!({ "error": words });
     assert_eq!(
-        post(router, "/api/v1/items", &item(json!("3"))).await,
+        add_item(router, &item(json!("3"))).await,
         (
             unprocessable,
             error("The item's level: 3 is above 2, the highest level an item may be at (items.highest_level).")
         )
     );
     assert_eq!(
-        post(router, "/api/v1/items", &item(json!("9"))).await,
+        add_item(router, &item(json!("9"))).await,
         (
             unprocessable,
             error("The item's level: 9 is no level: the levels are 1, 2, 3 (agents.levels).")
         )
     );
     let items = get_json(router, "/api/v1/items").await;
-    let levels: Vec<&Value> = items["items"].as_array().unwrap().iter().map(|i| &i["level"]).collect();
+    let levels: Vec<&Value> = not_homes(&items).into_iter().map(|i| &i["level"]).collect();
     assert_eq!(levels, [&json!("1"), &json!("2")]);
-    assert_eq!(get_json(router, "/api/v1/works/2").await["level"], json!("2"));
+    // The second was added with a home, #3, before it: it is #4, and so is its work.
+    assert_eq!(get_json(router, "/api/v1/works/4").await["level"], json!("2"));
 }
 
 // An item is added to one of the projects the installation names, which the page reads, and keeps it; it may depend on
@@ -140,16 +140,10 @@ async fn an_item_is_added_to_a_project_the_installation_names_and_may_depend_on_
     let (status, _, body) = ask(router, Method::HEAD, "/api/v1/projects").await;
     assert_eq!((status, body.len()), (StatusCode::OK, 0));
     let item = |project: &str, on: Value| json!({ "title": "Greet", "dependsOn": on, "project": project, "flow": "trial", "writes": [] });
+    assert_eq!(add_item(router, &item("other", json!([]))).await.0, StatusCode::OK);
+    assert_eq!(add_item(router, &item("trial", json!([2]))).await.0, StatusCode::OK);
     assert_eq!(
-        post(router, "/api/v1/items", &item("other", json!([]))).await.0,
-        StatusCode::OK
-    );
-    assert_eq!(
-        post(router, "/api/v1/items", &item("trial", json!([1]))).await.0,
-        StatusCode::OK
-    );
-    assert_eq!(
-        post(router, "/api/v1/items", &item("elsewhere", json!([]))).await,
+        add_item(router, &item("elsewhere", json!([]))).await,
         (
             StatusCode::UNPROCESSABLE_ENTITY,
             json!({
@@ -159,17 +153,12 @@ async fn an_item_is_added_to_a_project_the_installation_names_and_may_depend_on_
         )
     );
     let items = get_json(router, "/api/v1/items").await;
-    let projects: Vec<&Value> = items["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|i| &i["project"])
-        .collect();
+    let projects: Vec<&Value> = not_homes(&items).into_iter().map(|i| &i["project"]).collect();
     assert_eq!(projects, [&json!("other"), &json!("trial")]);
-    assert_eq!(items["items"][1]["dependsOn"], json!([1]));
-    assert_eq!(get_json(router, "/api/v1/works/2").await["project"], json!("trial"));
+    assert_eq!(not_homes(&items)[1]["dependsOn"], json!([2]));
+    assert_eq!(get_json(router, "/api/v1/works/4").await["project"], json!("trial"));
     let unnamed = json!({ "title": "Greet", "dependsOn": [], "flow": "trial", "writes": [] });
-    assert_eq!(post(router, "/api/v1/items", &unnamed).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(add_item(router, &unnamed).await.0, StatusCode::BAD_REQUEST);
 }
 
 #[tokio::test(start_paused = true)]
@@ -177,20 +166,20 @@ async fn an_item_is_put_at_another_level_and_refused_as_an_added_one_is() {
     let running = running();
     let router = &running.router;
     let item = json!({ "title": "Greet", "dependsOn": [], "project": "trial", "flow": "trial", "writes": [] });
-    assert_eq!(post(router, "/api/v1/items", &item).await.0, StatusCode::OK);
+    assert_eq!(add_item(router, &item).await.0, StatusCode::OK);
     let set = |item: u64, level: &str| json!({ "why": "It is easier than it looked.", "changes": [{ "kind": "level", "item": item, "level": level }] });
     let changes = "/api/v1/items/changes";
     assert_eq!(
-        post(router, changes, &set(1, "1")).await,
+        post(router, changes, &set(2, "1")).await,
         (StatusCode::OK, json!({ "changed": [true] }))
     );
     assert_eq!(
-        post(router, changes, &set(1, "1")).await,
+        post(router, changes, &set(2, "1")).await,
         (StatusCode::OK, json!({ "changed": [false] }))
     );
     let unprocessable = StatusCode::UNPROCESSABLE_ENTITY;
     assert_eq!(
-        post(router, changes, &set(1, "3")).await,
+        post(router, changes, &set(2, "3")).await,
         (
             unprocessable,
             json!({ "error": "The item's level: 3 is above 2, the highest level an item may be at (items.highest_level)." })
@@ -200,7 +189,7 @@ async fn an_item_is_put_at_another_level_and_refused_as_an_added_one_is() {
         post(router, changes, &set(7, "1")).await,
         (unprocessable, json!({ "error": "There is no item #7." }))
     );
-    assert_eq!(get_json(router, "/api/v1/items").await["items"][0]["level"], json!("1"));
+    assert_eq!(get_json(router, "/api/v1/items").await["items"][1]["level"], json!("1"));
 }
 
 #[test]
@@ -237,12 +226,7 @@ async fn an_item_is_refused_continuing_what_no_branch_is_called_or_on_a_flow_tha
             "writes": [{ "block": "request", "content": "Please.", "value": null }],
         })
     };
-    let (status, body) = post(
-        router,
-        "/api/v1/items",
-        &item(json!({ "kind": "branch", "name": "-x" })),
-    )
-    .await;
+    let (status, body) = add_item(router, &item(json!({ "kind": "branch", "name": "-x" }))).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(
         body["error"]
@@ -252,7 +236,7 @@ async fn an_item_is_refused_continuing_what_no_branch_is_called_or_on_a_flow_tha
         "{body}"
     );
     // The trial flow has no cell that starts a work: nothing would read what the item continues.
-    let (status, body) = post(router, "/api/v1/items", &item(json!({ "kind": "pull", "number": 7 }))).await;
+    let (status, body) = add_item(router, &item(json!({ "kind": "pull", "number": 7 }))).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(
         body["error"]
@@ -262,14 +246,12 @@ async fn an_item_is_refused_continuing_what_no_branch_is_called_or_on_a_flow_tha
         "{body}"
     );
     let read = get_json(router, "/api/v1/items").await;
+    assert_eq!(read["outage"], Value::Null);
+    assert!(not_homes(&read).is_empty(), "{read}");
+    // Continuing nothing, said so, is an item as any other, standing under the third home.
     assert_eq!(
-        json!({ "items": read["items"], "outage": read["outage"] }),
-        json!({ "items": [], "outage": null })
-    );
-    // Continuing nothing, said so, is an item as any other.
-    assert_eq!(
-        post(router, "/api/v1/items", &item(Value::Null)).await,
-        (StatusCode::OK, json!({ "item": 1, "work": 1 }))
+        add_item(router, &item(Value::Null)).await,
+        (StatusCode::OK, json!({ "item": 4, "work": 4 }))
     );
 }
 
@@ -289,15 +271,15 @@ async fn an_item_that_cannot_be_added_is_refused_with_why() {
     let unprocessable = StatusCode::UNPROCESSABLE_ENTITY;
     let error = |words: &str| json!({ "error": words });
     assert_eq!(
-        post(router, "/api/v1/items", &item("other", json!([]), "request")).await,
+        add_item(router, &item("other", json!([]), "request")).await,
         (unprocessable, error("There is no flow named other."))
     );
     assert_eq!(
-        post(router, "/api/v1/items", &item("trial", json!([5]), "request")).await,
+        add_item(router, &item("trial", json!([5]), "request")).await,
         (unprocessable, error("There is no item #5."))
     );
     assert_eq!(
-        post(router, "/api/v1/items", &item("trial", json!([]), "plan")).await,
+        add_item(router, &item("trial", json!([]), "plan")).await,
         (unprocessable, error("People do not write the block `plan`."))
     );
     for body in [
@@ -312,17 +294,15 @@ async fn an_item_that_cannot_be_added_is_refused_with_why() {
         );
     }
     let read = get_json(router, "/api/v1/items").await;
-    assert_eq!(
-        json!({ "items": read["items"], "outage": read["outage"] }),
-        json!({ "items": [], "outage": null })
-    );
+    assert_eq!(read["outage"], Value::Null);
+    assert!(not_homes(&read).is_empty(), "{read}");
 }
 
-/// The summary of the first item's work in the list of items once this holds of it, the paused clock let on a quarter
-/// of a second at a time; it fails where it does not hold within a minute.
+/// The summary of the first item's work, #2, in the list of items once this holds of it, the paused clock let on a
+/// quarter of a second at a time; it fails where it does not hold within a minute.
 async fn listed_until(router: &axum::Router, holds: impl Fn(&Value) -> bool) -> Value {
     for _ in 0..240 {
-        let summary = get_json(router, "/api/v1/items").await["items"][0]["work"].clone();
+        let summary = get_json(router, "/api/v1/items").await["items"][1]["work"].clone();
         if holds(&summary) {
             return summary;
         }
@@ -360,8 +340,8 @@ async fn raised_at_on(level: &str, levels: service::Levels) -> crate::routes::Ru
         "flow": "trial",
         "writes": [{ "block": "request", "content": "Greet the user, please.", "value": null }],
     });
-    assert_eq!(post(router, "/api/v1/items", &item).await.0, StatusCode::OK);
-    let resumed = post(router, "/api/v1/works/1/acts", &json!({ "kind": "resume" })).await;
+    assert_eq!(add_item(router, &item).await.0, StatusCode::OK);
+    let resumed = post(router, "/api/v1/works/2/acts", &json!({ "kind": "resume" })).await;
     assert_eq!(resumed, (StatusCode::NO_CONTENT, Value::Null));
     running
 }
@@ -388,7 +368,7 @@ async fn answered(router: &axum::Router) -> Value {
     assert!(at(&asked, "plan"), "{asked}");
     let answer = json!({ "kind": "goOn", "call": 2 });
     assert_eq!(
-        post(router, "/api/v1/works/1/acts", &answer).await.0,
+        post(router, "/api/v1/works/2/acts", &answer).await.0,
         StatusCode::NO_CONTENT
     );
     asked
@@ -419,7 +399,7 @@ async fn a_works_summary_gives_its_level_and_that_of_the_cell_it_stands_at() {
     let merged = listed_until(router, |s| s["now"]["kind"] == "merged").await;
     assert_eq!(levels(&merged), (json!("1"), Value::Null, Value::Null, Value::Null));
     // A work's page gives the same summary.
-    let page = get_json(router, "/api/v1/works/1").await;
+    let page = get_json(router, "/api/v1/works/2").await;
     assert_eq!(
         levels(&page["summary"]),
         (json!("1"), Value::Null, Value::Null, Value::Null)

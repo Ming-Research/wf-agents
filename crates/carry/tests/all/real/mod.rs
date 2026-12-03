@@ -1116,8 +1116,12 @@ fn open(
     kept: Arc<dyn service::Tokens>,
     clock: &Arc<Moved>,
 ) -> (Service, Inbox) {
-    let flows = std::slice::from_ref(flow);
-    let mut carriers = carry::carriers_keeping(settings.clone(), programs.clone(), data, beside(), flows, kept)
+    // The items stand under homes, roots of the tree that only deliver: the flow they run on is held beside the tests'.
+    let mut flows = vec![flow.clone()];
+    if flow.name != "deliver" {
+        flows.push(compiled(On::Deliver));
+    }
+    let mut carriers = carry::carriers_keeping(settings.clone(), programs.clone(), data, beside(), &flows, kept)
         .expect("the carriers are made");
     if deaf {
         carriers.agents = Arc::new(Deaf(carriers.agents));
@@ -1125,7 +1129,7 @@ fn open(
     carriers.tools = Arc::new(Queries { real: carriers.tools });
     let store = Store::open(data.join("store.sqlite")).expect("the store opens");
     let clock: Arc<dyn Clock> = clock.clone();
-    Service::open(Box::new(store), vec![flow.clone()], carriers, clock).expect("the loop opens")
+    Service::open(Box::new(store), flows, carriers, clock).expect("the loop opens")
 }
 
 /// The project the tests' items belong to where a test names none.
@@ -1416,11 +1420,38 @@ impl Real {
         self.add_made_of(&[]).await
     }
 
-    /// Adds an item that depends on these items, with a request where its flow has one, paused so that its work begins
-    /// once the test lets it on, and makes its work's place where the flow has agents to run in it and no cell that
-    /// makes it. There it stands in for the start's act, which the trial flows have no cell of, so that the tests of
-    /// what the carriers do for its agents need none.
+    /// The number of the item of this work.
+    pub fn item_of(&self, work: WorkNumber) -> ItemNumber {
+        self.service.driver().work(work).expect("the work").head.item
+    }
+
+    /// Adds the home an item is to stand under, a root of the tree of its own that waits for the item, and gives its
+    /// number: an item added is the home's number and one, and so is its work's.
+    fn add_home(&mut self) -> ItemNumber {
+        let home = NewItem {
+            title: "Home".to_string(),
+            level: self.level.clone(),
+            project: self.project.clone(),
+            flow: "deliver".to_string(),
+            why: Some("The home of an item a test adds.".to_string()),
+            root: true,
+            ..NewItem::default()
+        };
+        let (reply, mut answer) = oneshot::channel();
+        self.service
+            .take(Message::Add { item: home, reply })
+            .expect("the loop takes it");
+        let (item, _, _) = answer.try_recv().expect("answered").expect("the home is added");
+        item
+    }
+
+    /// Adds an item that depends on these items, under a home of its own, with a request where its flow has one, paused
+    /// so that its work begins once the test lets it on, and makes its work's place where the flow has agents to run in
+    /// it and no cell that makes it. There it stands in for the start's act, which the trial flows have no cell of, so
+    /// that the tests of what the carriers do for its agents need none. The first item added is #2, its home being #1,
+    /// the second #4.
     pub async fn add_made_of(&mut self, depends_on: &[ItemNumber]) -> WorkNumber {
+        let home = self.add_home();
         let request = (self.flow.blocks.contains_key(&"request".into())).then(|| FirstWrite {
             block: "request".into(),
             content: "Greet the user, please.".to_string(),
@@ -1438,6 +1469,8 @@ impl Real {
             why: None,
             waits_for: Vec::new(),
             follow: false,
+            under: vec![home],
+            root: false,
         };
         let (reply, mut answer) = oneshot::channel();
         self.service
