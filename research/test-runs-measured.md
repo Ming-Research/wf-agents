@@ -154,4 +154,24 @@ and what counts as the same answer. The versions as given were 29,037, 35,663 an
 19,666, 15,673 and 12,185 (32%, 56% and 67% less; the three rounds were taken for their size, small enough to rebuild by
 hand, not for being typical).
 
-The forks' answers are not in yet.
+The forks were run on 2026-12-03 by the architect, for the owner, with the commands in `research/test-runs-forks/README.md`.
+Each gave `test_ok` yes and `needs_testing` no, as the round gave `test_ok` yes. The runs each cites in the answers to
+questions 1 and 2, against the round's own:
+
+| round | question 1: the round / the fork | question 2: the round / the fork | the same? | cost |
+| --- | --- | --- | --- | --- |
+| W616 run 43 | calls 1, 2, 3, 6 to 10 / the same | calls 4, 5 / the same | yes | $0.2403 |
+| W448 run 41 | calls 4, 3, 5, 8 / calls 3, 5, 7, 8, 9, 10 | calls 4, 6 / calls 4, 6, 7, 8, 9 | no | $0.2757 |
+| W638 run 43 | calls 9, 8, 11, 12, 10, 3, 5 / calls 9, 11, 12, 10, 3, 5 | call 9 / call 9 | no | $0.1864 |
+
+Together $0.70. The sessions' caches had expired: the first request of each read 0%, 0% and 18% of its prompt from the
+cache.
+
+What the differences are. W638's fork left out call 8, one of three runs on which the new test passed (calls 8, 11 and
+12); it named calls 11 and 12, whose results hold only the count of the tests that passed, as runs on which the new test
+passed. W448's fork put call 4, the red run, under question 2 instead of question 1, added calls 7, 8 and 9 under
+question 2, and read call 8 as red for the explored test, which it was (9 of the 10 tests passed, the test it names did
+not); the round had counted call 8 among the green runs, by the two `groups` tests it names. No fork's answer shows it
+needed a line the change leaves out, and none shows the words of the datum read otherwise than meant: each took a test
+asked for that the result does not list as passed (W448's fork called the two `groups` tests of call 3 green, from
+"3 of the 3 tests passed"). Three rounds are too few to say how often a review names other runs for the same facts.
