@@ -692,13 +692,11 @@ mod tests {
         let text = r#"
             name = "asking"
             order = ["write", "merge"]
+            card = ["text"]
             [limits]
             runs = 3
             returns = 2
             calls = 3
-            [blocks.write_words.writes]
-            owner = "The owner:\n\n{words}"
-            reply = "An agent:\n\n{reply}"
         "#;
         let write = r#"
             title = "Write"
@@ -734,7 +732,10 @@ mod tests {
                 ("blocks/text.toml", ""),
                 ("blocks/notes.toml", ""),
                 ("blocks/write_questions.toml", "from = \"answer\"\n"),
-                ("blocks/write_words.toml", "from = \"words\"\n"),
+                (
+                    "blocks/write_words.toml",
+                    "from = \"words\"\n[writes]\nowner = \"The owner:\\n\\n{words}\"\nreply = \"An agent:\\n\\n{reply}\"\n",
+                ),
                 ("blocks/merged.toml", "shown = true\n"),
             ]),
         };
@@ -743,11 +744,7 @@ mod tests {
             acts: ["merge".to_string()].into(),
             ..Has::default()
         };
-        // A definition in one file names no card; the flow that is laid out one thing to a file does, and the card is set
-        // as that does.
-        let mut flow = compile(&source, &has).expect("the definition compiles");
-        flow.card = vec![block("text")];
-        flow
+        compile(&source, &has).expect("the definition compiles")
     }
 
     // The flow says which block is a cell's words and which blocks its card shows, and what is new follows it: a cell's

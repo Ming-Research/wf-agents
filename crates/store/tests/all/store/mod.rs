@@ -51,20 +51,6 @@ fn judged() -> Compiled {
         runs = 3
         returns = 2
         calls = 3
-        [blocks.write_questions.writes]
-        text = "{question}, {version}: {option}, {does}."
-        asked = "{question}, {version}: {ask}{options}{recommends}{waits}"
-        asked_anew = "{question}, {version} for {was}: {ask}{options}{recommends}{waits}"
-        option = " [{option}. {does}]"
-        recommends = " Recommends {option}."
-        waits = " Waits."
-        goes_on = " Goes on."
-        tree = " Goes into the design tree."
-        withdrawn = "{question}, {version}: {was} withdrawn.{reason}"
-        why = " Why: {why}"
-        [blocks.write_words.writes]
-        owner = "The owner: {words}"
-        reply = "{reply}"
     "#;
     let parts = [
         ("lines/main.toml", ""),
@@ -81,8 +67,20 @@ fn judged() -> Compiled {
         ("blocks/text.toml", ""),
         ("blocks/verdict.toml", "values = [\"yes\", \"no\"]\nfrom = \"owner\"\n"),
         ("blocks/merged.toml", "shown = true\n"),
-        ("blocks/write_questions.toml", "from = \"answer\"\n"),
-        ("blocks/write_words.toml", "from = \"words\"\n"),
+        (
+            "blocks/write_questions.toml",
+            "from = \"answer\"\n[writes]\n\
+             text = \"{question}, {version}: {option}, {does}.\"\n\
+             asked = \"{question}, {version}: {ask}{options}{recommends}{waits}\"\n\
+             asked_anew = \"{question}, {version} for {was}: {ask}{options}{recommends}{waits}\"\n\
+             option = \" [{option}. {does}]\"\nrecommends = \" Recommends {option}.\"\nwaits = \" Waits.\"\n\
+             goes_on = \" Goes on.\"\ntree = \" Goes into the design tree.\"\n\
+             withdrawn = \"{question}, {version}: {was} withdrawn.{reason}\"\nwhy = \" Why: {why}\"\n",
+        ),
+        (
+            "blocks/write_words.toml",
+            "from = \"words\"\n[writes]\nowner = \"The owner: {words}\"\nreply = \"{reply}\"\n",
+        ),
     ];
     let write = r#"
         title = "Write"
