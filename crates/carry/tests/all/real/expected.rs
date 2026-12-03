@@ -84,7 +84,16 @@ async fn a_reason_given_in_a_return_sent_back_for_something_else_stands_in_the_r
     };
     real.until(|real| returns(real).len() >= 2).await;
     let backs = returns(&real);
-    let [Back::Returned { found: first, .. }, Back::Returned { found: second, expected, .. }, ..] = &backs[..] else {
+    let [
+        Back::Returned { found: first, .. },
+        Back::Returned {
+            found: second,
+            expected,
+            ..
+        },
+        ..,
+    ] = &backs[..]
+    else {
         panic!("the build's first two returns were not kept: {backs:?}");
     };
     // The first return said why and left an edit uncommitted: it was sent back for that alone.
