@@ -34,7 +34,7 @@ The engine finds the run it dispatched among the latest runs of the workflow, el
 - rejected: an agent proposed having GitHub return the new run's number at the dispatch, so a wait reads it by number from the start; the owner rejected it, because it is a second way beside the list read, which a 204 answer and a restarted engine still need, and the gap it closes is a few seconds.
 
 ### decision a-red-the-change-did-not-make-is-not-sent-back
-Where only tests and checks run by name failed in the full workflows, the check runs them again: one that passes is flaky, one red on main too holds the work and is main's red, any other fails it.
+Where only tests and checks run by name failed, or new tests ran over the limit, the check reruns them: a failed one that passes is flaky, one red on main too holds the work as main's red, else fails.
 - replaced: Any red in the check holding the work until the owner let it go was on main; the owner changed it, because a red the change did not cause, such as a test that sometimes hangs, held every work it met for the owner.
 - replaced: Running again on main only the tests that failed, and failing the work at once for a check run by name that was red, was on main; the owner changed it, because while main's lint was red every work was sent back with a red it had not made.
 - rejected: an agent proposed letting through every red the change did not cause, with an item to fix it; the owner rejected it, because while main is red, a change that broke the same test would not be seen.

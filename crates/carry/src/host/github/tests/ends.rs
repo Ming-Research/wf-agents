@@ -152,12 +152,14 @@ async fn the_check_says_how_long_the_jobs_and_tests_of_its_run_took_as_the_full_
             source: work::Source::Full,
             commit: head,
             workflow: "ci.yml".to_string(),
+            again: 0,
             jobs: vec![job("lint"), job("test")],
             tests: vec![work::timed::Test {
                 unit: "carry".to_string(),
                 name: "tools::tests::a".to_string(),
                 passed: true,
                 millis: Some(120),
+                over_line: false,
                 machine: None,
             }],
         }]
@@ -166,7 +168,7 @@ async fn the_check_says_how_long_the_jobs_and_tests_of_its_run_took_as_the_full_
 
 /// The merged checks of a machine `m`, each with the one test the full workflows of the tests' project report, which took
 /// 100 ms in each.
-fn history_of_m(checks: u64) -> Vec<driver::timed::Merge> {
+pub(super) fn history_of_m(checks: u64) -> Vec<driver::timed::Merge> {
     let key = ("carry".to_string(), "tools::tests::a".to_string());
     (1..=checks)
         .map(|n| driver::timed::Merge {

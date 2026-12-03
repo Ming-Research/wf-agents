@@ -40,6 +40,17 @@ test_named = "`{test}`"
 check_named = "`{check}`"
 tests_between = ", "
 
+# A test new to the project that took longer than the limit the project declares for one test (`test_too_long` of `[ci]`)
+# in the full workflows is run again by the fast workflow on the commit, and once more where it took longer again. Where
+# it took longer in all three, it fails the commit as `too_slow` says, with `{test}` its name, `{times}` what it took in
+# the three runs, in seconds, joined by commas, and `{line}` the limit in seconds. It is then run on the head of main, as
+# what failed again is, and said as `slow_only_here` and `slow_on_main_too` say them, with `{main}`, `{head}` and
+# `{tests}` as above. Where the commit fails before it is run again, `unconfirmed` says it is not judged yet, with
+# `{test}`, `{time}` what it took in the full workflows, in seconds, and `{line}`.
+too_slow = "The test `{test}` is new to the project and took {times} seconds in the three runs of it the check made, the full workflows and the fast workflow twice, each over the {line} seconds one test may take. Make it faster, do its work in memory, or, where the project runs some tests only at night, move it there."
+slow_only_here = "These took longer than the limit on the commit, and not on the head of {main}: {tests}."
+slow_on_main_too = "These took longer than the limit on the commit, and on the head of {main}, {head}, as well: {tests}."
+unconfirmed = "The test `{test}` is new to the project and took {time} seconds in the full workflows, over the {line} seconds one test may take. That is one reading and is not judged: it is run again once nothing else fails the commit."
 # What the check before a merge says of how long the tests that passed took, against the history of the machine each ran
 # on: the commit's tests that the machine's last merged checks all have, added up here and in each of those checks. Where
 # the sum is past the line of that machine's own history the check fails, saying `slower`; filled in a run: `{machine}`;

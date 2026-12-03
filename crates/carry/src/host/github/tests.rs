@@ -6,6 +6,10 @@
 //! - `again`: a check or a call of `run_tests` given again after the engine started again, which finds the runs it
 //!   asked for.
 //! - `red`: a check whose full workflows failed tests alone, which are run again on the commit and on main's head.
+//! - `slow`: a check where a test new to the project passed and took longer than the limit the project declares for one
+//!   test, which is run again twice and fails the commit where it takes longer each time.
+//! - `slow_edges`: the same check at its edges: a reading of exactly the line, one name in two units, and tests that
+//!   are not judged for their time.
 //! - `failures`: what a failed test says and the kind of its failure, as the results of a run write them.
 //! - `found`: a call's run found however many runs were made after it, by its number or in the runs made since the
 //!   call began, and said not to be found where GitHub's list cannot show it.
@@ -28,6 +32,8 @@ mod nightly_edges;
 mod pushed;
 mod queued;
 mod red;
+mod slow;
+mod slow_edges;
 mod starts;
 
 use std::sync::atomic::{AtomicU64, Ordering};
