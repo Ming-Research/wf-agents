@@ -82,7 +82,7 @@ pub use nightly::{
     NightlyFound, NightlyJob, NightlyRead, NightlyRun, NightlyState, NightlyTest, NightlyTests, NightlyUnbuilt,
 };
 pub use observations::{
-    FromRound, NewObservation, NotMade, Observation, ObservationChange, Observations, Refusal, TagCount,
+    FromRound, NewObservation, NotMade, Observation, ObservationChange, Observations, Refusal, SlowStep, TagCount,
 };
 pub use talks::{Message, Talk, TalkListed, TalkStanding, Talks, Unanswered, Who};
 
@@ -480,6 +480,13 @@ pub trait Storage {
     /// Adds an observation the engine makes, as [`Observations::add`] adds one, and gives its number.
     fn add_observation(&mut self, new: &NewObservation, at: Time) -> Result<u64, Fault>;
 
+    /// Adds an observation that says a step became slower, and keeps that it was said, in one transaction, and gives its
+    /// number.
+    fn add_slow_step_observation(&mut self, new: &NewObservation, at: Time, said: &SlowStep) -> Result<u64, Fault>;
+
+    /// Every step the engine said became slower.
+    fn slow_steps_said(&self) -> Result<std::collections::BTreeSet<SlowStep>, Fault>;
+
     /// Every observation the engine added, as [`Observations::all`] gives them: those not deleted, the newest first.
     /// Nothing but those is read.
     fn engine_observations(&self) -> Result<Vec<Observation>, Fault>;
@@ -829,6 +836,14 @@ impl Storage for Store {
 
     fn add_observation(&mut self, new: &NewObservation, at: Time) -> Result<u64, Fault> {
         Observations::insert(&mut self.db, new, at)
+    }
+
+    fn add_slow_step_observation(&mut self, new: &NewObservation, at: Time, said: &SlowStep) -> Result<u64, Fault> {
+        Observations::insert_saying(&mut self.db, new, at, said)
+    }
+
+    fn slow_steps_said(&self) -> Result<std::collections::BTreeSet<SlowStep>, Fault> {
+        Observations::said_slow(&self.db)
     }
 
     fn engine_observations(&self) -> Result<Vec<Observation>, Fault> {
