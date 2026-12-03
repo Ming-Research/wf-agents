@@ -7,18 +7,19 @@
 //! questions, the block the engine's source of answers writes ([`flow::ANSWER`]), read as the questions it asks, which
 //! are kept with it and, once its run finishes, become data of their own and versions of the cell's questions; the
 //! tools it asks for, each request of a tool one call; what it says beside its work, its observations, which are kept
-//! with it; and why it says the work changes each file the project protects, which the engine's look at the work's
-//! branch takes as the round ends and asks the owner with, and which is not kept with the return
-//! (`carry::protected`). What only its reading can see wrong with it against the cell is found as it is read and kept
-//! with it: a return of both kinds, a name in `dealt_with` that is none of what the cell is given, a tool the cell may
-//! not ask for, a name in `meaning_unchanged` that is none of the cell's blocks, a block it writes in `outputs` that is
-//! not among the cell's outputs or in a shape it does not take, and a question that recommends none of its options or
-//! has the name of a question the engine itself asks. What a return names as dealt with that the cell is given and
-//! that did not run the round, or names twice, and a block of the cell's that it names as written with its meaning
-//! unchanged and does not write, change nothing, and are no fault; the run's check leaves them out, and finds the
-//! cell's own words named and not answered in them (crate `decide`, module `run`). The run's
-//! check names these with everything else wrong with the return, in one send-back (crate `decide`, module `run`). Why
-//! what came back cannot be read at all is said in the words of `agents/return/sent_back.toml`.
+//! with it; and why it says the work changes each file the project protects, and each file of its expected values,
+//! which the engine's look at the work's branch takes as the round ends, to ask the owner with and to give the test
+//! review, and which are kept with the return (`carry::protected`, `carry::expected`). What only its reading can
+//! see wrong with it against the cell is found as it is read and kept with it: a return of both kinds, a name in
+//! `dealt_with` that is none of what the cell is given, a tool the cell may not ask for, a name in `meaning_unchanged`
+//! that is none of the cell's blocks, a block it writes in `outputs` that is not among the cell's outputs or in a shape
+//! it does not take, and a question that recommends none of its options or has the name of a question the engine itself
+//! asks. What a return names as dealt with that the cell is given and that did not run the round, or names twice, and a
+//! block of the cell's that it names as written with its meaning unchanged and does not write, change nothing, and are
+//! no fault; the run's check leaves them out, and finds the cell's own words named and not answered in them (crate
+//! `decide`, module `run`). The run's check names these with everything else wrong with the return, in one send-back
+//! (crate `decide`, module `run`). Why what came back cannot be read at all is said in the words of
+//! `agents/return/sent_back.toml`.
 
 use std::collections::BTreeMap;
 
@@ -39,6 +40,10 @@ const OUTPUTS: &str = flow::agents::OUTPUTS;
 
 /// The field that says why the work changes each file the project protects, as the engine reads it.
 const PROTECTED_CHANGES: &str = "protected_changes";
+
+/// The field that says why the work changes each file of the project's expected values, as the engine reads it. A session
+/// begun before the form had it keeps the form it began with, so its returns have none, which is none to say.
+const EXPECTED_CHANGES: &str = "expected_changes";
 
 /// The fields of a question, of either shape, as the engine reads them, the mark `tree` of a form made while questions
 /// had it among them.
@@ -61,17 +66,21 @@ struct Outcome {
     meaning_unchanged: Vec<String>,
     observations: Vec<String>,
     protected_changes: BTreeMap<String, String>,
+    expected_changes: BTreeMap<String, String>,
     outputs: Map<String, Value>,
 }
 
 /// What came back, as its reading finds it: what the engine takes of it, and, of a return that does the cell's work,
 /// why it says the work changes each file the project protects, by the file's path, which the engine's look at the
-/// work's branch as the round ends takes (`carry::protected`); none of a return that only asks for tools, which
-/// cannot say it.
+/// work's branch as the round ends takes (`carry::protected`), and why it says it changes each file of the project's
+/// expected values; none of a return that only asks for tools, which cannot say it.
 #[derive(Debug)]
 pub struct Reading {
     pub came: Came,
     pub protected: Option<BTreeMap<String, String>>,
+    /// The same of the files of the project's expected values, which the look at the branch as the round ends takes
+    /// (`carry::expected`).
+    pub expected: Option<BTreeMap<String, String>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -217,7 +226,7 @@ fn normalised(structured: &Value, questions: &[&str], outputs: &[&str]) -> Value
             let list = list_of(outcome.remove(name));
             outcome.insert(name.to_string(), list);
         }
-        for name in [OUTPUTS, PROTECTED_CHANGES] {
+        for name in [OUTPUTS, PROTECTED_CHANGES, EXPECTED_CHANGES] {
             let table = table_of(outcome.remove(name));
             outcome.insert(name.to_string(), table);
         }
@@ -225,7 +234,7 @@ fn normalised(structured: &Value, questions: &[&str], outputs: &[&str]) -> Value
         // it is written.
         let to_move: Vec<&str> = match outcome.get(OUTPUTS) {
             Some(Value::Object(written)) => (outputs.iter().copied())
-                .filter(|n| !LISTS.contains(n) && *n != OUTPUTS && *n != PROTECTED_CHANGES)
+                .filter(|n| !LISTS.contains(n) && ![OUTPUTS, PROTECTED_CHANGES, EXPECTED_CHANGES].contains(n))
                 .filter(|n| outcome.contains_key(*n) && !written.contains_key(*n))
                 .collect(),
             _ => Vec::new(),
@@ -269,11 +278,12 @@ pub fn came(structured: &Value, flow: &Compiled, cell: &CellSpec, words: &Agents
     };
     // A return is of one kind, never both, whatever each holds.
     let both = r.tools.is_some() && r.outcome.is_some();
-    let mut protected = None;
+    let (mut protected, mut expected) = (None, None);
     if let Some(mut outcome) = r.outcome {
         let said = std::mem::take(&mut outcome.protected_changes);
         came.protected = said.clone();
         protected = Some(said);
+        expected = Some(std::mem::take(&mut outcome.expected_changes));
         let (dealt_with, none) = cell.dealt_with(&outcome.dealt_with);
         found.extend(none.into_iter().map(|name| Unmet::NotWatched { name }));
         came.dealt_with = Some(dealt_with);
@@ -293,10 +303,10 @@ pub fn came(structured: &Value, flow: &Compiled, cell: &CellSpec, words: &Agents
             let asked: Vec<QuestionIn> = serde_json::from_value(value).map_err(not_of_its_form)?;
             questions.extend(asked.into_iter().map(question));
         }
-        came.said = Said {
+        came.said = Box::new(Said {
             questions,
             observations: outcome.observations,
-        };
+        });
         self::questions(&came.said.questions, words, &mut found);
     }
     if let Some(tools) = r.tools {
@@ -306,7 +316,11 @@ pub fn came(structured: &Value, flow: &Compiled, cell: &CellSpec, words: &Agents
         found.push(Unmet::AsksAndWorks);
     }
     came.found = found;
-    Ok(Reading { came, protected })
+    Ok(Reading {
+        came,
+        protected,
+        expected,
+    })
 }
 
 /// What is wrong with the questions the return asks that its reading sees, in the order it wrote them: one that

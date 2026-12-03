@@ -99,11 +99,11 @@ fn protecting(paths: &[&str]) -> Protected {
 #[test]
 fn an_agent_is_told_what_its_line_may_do() {
     assert_eq!(
-        of(true).told(&words(), &protecting(&[]), None),
+        of(true).told(&words(), &protecting(&[]), None, &[]),
         "You only read it, and change no file."
     );
     assert_eq!(
-        of(false).told(&words(), &protecting(&[]), None),
+        of(false).told(&words(), &protecting(&[]), None, &[]),
         "Make your changes there and commit them there."
     );
 }
@@ -113,21 +113,43 @@ fn an_agent_is_told_what_its_line_may_do() {
 #[test]
 fn a_line_that_writes_is_told_the_paths_the_project_protects() {
     let protected = protecting(&["AGENTS.md", "flow/", ".github/workflows/"]);
-    let writes = of(false).told(&words(), &protected, None);
+    let writes = of(false).told(&words(), &protected, None, &[]);
     assert_eq!(
         writes,
         "Make your changes there and commit them there. The project protects `AGENTS.md`, `flow/` and \
          `.github/workflows/`: change what is there only where the work needs it."
     );
-    let one = of(false).told(&words(), &protecting(&["AGENTS.md"]), None);
+    let one = of(false).told(&words(), &protecting(&["AGENTS.md"]), None, &[]);
     assert!(
         one.ends_with(" The project protects `AGENTS.md`: change what is there only where the work needs it."),
         "{one}"
     );
     assert_eq!(
-        of(true).told(&words(), &protected, None),
+        of(true).told(&words(), &protected, None, &[]),
         "You only read it, and change no file. The project protects `AGENTS.md`, `flow/` and `.github/workflows/`: the \
          work may change what is there only where it needs to."
+    );
+}
+
+// A line that writes is told where the project's expected values are, before the paths it protects; one that only reads
+// is not, as it learns the files of a change from the datum it judges them by; a project with none says nothing.
+#[test]
+fn a_line_that_writes_is_told_where_the_expected_values_are_and_one_that_reads_is_not() {
+    let expected = strings(&["crates/a/tests/data/", "fixtures/"]);
+    let protected = protecting(&["AGENTS.md"]);
+    assert_eq!(
+        of(false).told(&words(), &protected, None, &expected),
+        "Make your changes there and commit them there. The project's expected values are \
+         `crates/a/tests/data/` and `fixtures/`. The project protects `AGENTS.md`: change what is there only where \
+         the work needs it."
+    );
+    assert_eq!(
+        of(true).told(&words(), &protected, None, &expected),
+        of(true).told(&words(), &protected, None, &[])
+    );
+    assert_eq!(
+        of(false).told(&words(), &protecting(&[]), None, &[]),
+        "Make your changes there and commit them there."
     );
 }
 
@@ -140,7 +162,7 @@ fn a_line_that_writes_is_told_what_to_say_of_a_change_under_each_path_that_asks_
     for (path, say) in [("AGENTS.md", "who reads {paths}"), ("flow/", "how it was tried")] {
         protected.say.insert(path.to_string(), say.to_string());
     }
-    let writes = of(false).told(&words(), &protected, None);
+    let writes = of(false).told(&words(), &protected, None, &[]);
     assert!(
         writes.ends_with(
             ": change what is there only where the work needs it. Of a change to `flow/`, say also how it was tried. \
@@ -148,7 +170,7 @@ fn a_line_that_writes_is_told_what_to_say_of_a_change_under_each_path_that_asks_
         ),
         "{writes}"
     );
-    let reads = of(true).told(&words(), &protected, None);
+    let reads = of(true).told(&words(), &protected, None, &[]);
     assert!(!reads.contains("say also"), "{reads}");
 }
 
@@ -159,14 +181,14 @@ fn a_line_that_changes_only_the_tests_is_told_their_paths() {
     let tests = strings(&[":(glob)crates/**/tests/**", ":(glob)client/**/*.test.ts"]);
     let protected = protecting(&["AGENTS.md"]);
     assert_eq!(
-        of(false).told(&words(), &protected, Some(&tests[..])),
+        of(false).told(&words(), &protected, Some(&tests[..]), &[]),
         "Make your changes there and commit them there. Change only the project's tests, the files that \
          `:(glob)crates/**/tests/**` or `:(glob)client/**/*.test.ts` match. If a test must go into another file, say \
          so in what you hand in. The project protects `AGENTS.md`: change \
          what is there only where the work needs it."
     );
     assert_eq!(
-        of(true).told(&words(), &protected, Some(&tests[..])),
+        of(true).told(&words(), &protected, Some(&tests[..]), &[]),
         "You only read it, and change no file. The project protects `AGENTS.md`: the work may change what is there \
          only where it needs to."
     );

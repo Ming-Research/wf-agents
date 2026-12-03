@@ -12,7 +12,7 @@
 # names, in the order it names them, and nothing else, and is left out where the flow names none; `outcome`, which
 # does the cell's work, holds these fields in this order, short ones first and long texts last.
 [form]
-outcome = ["dealt_with", "meaning_unchanged", "observations", "protected_changes", "outputs"]
+outcome = ["dealt_with", "meaning_unchanged", "observations", "protected_changes", "expected_changes", "outputs"]
 
 # The part on returning of a line's system prompt, after the engine's words (`../session.toml`): the same for every
 # cell of the flow. `heading`, `first` and `kinds`; each field told `alone`, in the order of the form, with those told
@@ -29,7 +29,7 @@ nothing else.'''
 # An item of the list of the fields, and of the tools.
 item = "- {text}"
 # The fields told `listed`, in this order.
-listed = ["observations", "protected_changes"]
+listed = ["observations", "protected_changes", "expected_changes"]
 fields = '''
 Fields that are not blocks of the work:'''
 owner_reads = "The owner reads {fields}: write it in `owner.language`, with technical terms in their English original."

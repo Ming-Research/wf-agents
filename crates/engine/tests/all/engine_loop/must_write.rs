@@ -91,10 +91,10 @@ fn a_hand_in_sent_back_for_what_it_lacks_is_completed_by_the_next_that_gives_onl
 fn the_observations_of_each_return_of_a_run_are_kept_once() {
     let (mut w, judge) = judging();
     let saying = |text: &str, came: Came| Came {
-        said: work::Said {
+        said: Box::new(work::Said {
             observations: vec![text.to_string()],
             ..Default::default()
-        },
+        }),
         ..came
     };
     w.returns(judge, saying("one", hands_in(&[("opinions", None)])));
