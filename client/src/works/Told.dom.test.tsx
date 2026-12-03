@@ -108,9 +108,7 @@ const returned = (over: Partial<TryBack & { kind: 'returned' }> = {}): TryBack =
   kind: 'returned',
   text: null,
   structured: null,
-  turns: null,
-  durationMs: null,
-  models: [],
+  printed: [],
   ...over,
 });
 
@@ -157,7 +155,17 @@ describe('what a round was told and returned', () => {
         {
           message: 'The third try.',
           cut: null,
-          back: returned({ text: 'Done.', structured: '{\n  "asks": []\n}', turns: 1 }),
+          // Keys of another program than the first's, which the page was never told of: a number and a text.
+          back: returned({
+            text: 'Done.',
+            structured: '{\n  "asks": []\n}',
+            printed: [
+              ['num_turns', 1],
+              ['cached_input_tokens', 1_200_000],
+              ['reasoning_output_tokens', 9],
+              ['service_tier', 'flex'],
+            ],
+          }),
           ran: null,
         },
       ],
@@ -181,7 +189,10 @@ describe('what a round was told and returned', () => {
     expect(texts(round, 'pre.content')).toEqual(['Done.']);
     await click(button(round, 'Show structured return'));
     expect(texts(round, 'pre.content')).toEqual(['Done.', '{\n  "asks": []\n}']);
-    expect(round.textContent).toContain('num_turns 1');
+    // Each key as it was printed, in the order printed: a number with its thousands apart, a text as it came.
+    expect(texts(round, '.keys.small')).toEqual([
+      'num_turns 1cached_input_tokens 1,200,000reasoning_output_tokens 9service_tier flex',
+    ]);
   });
 
   it('says in one muted line that nothing was kept of a round that ended', async () => {

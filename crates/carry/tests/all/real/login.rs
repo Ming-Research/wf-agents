@@ -65,7 +65,7 @@ fn gh_finds_no_login_in_the_environment_an_agents_program_is_given() {
         engine,
         &BTreeMap::new(),
         &BTreeMap::new(),
-        &Token::new("sk-ant-oat01-secret".to_string()),
+        &carry::account::Credential::Token(Token::new("sk-ant-oat01-secret".to_string())),
     );
     let home = (given.iter().rev())
         .find(|(name, _)| name == "HOME")
@@ -89,7 +89,7 @@ fn given_from(data: &Path, engine: Vec<(String, String)>) -> Vec<(String, String
         engine,
         &BTreeMap::new(),
         &BTreeMap::new(),
-        &Token::new("sk-ant-oat01-secret".to_string()),
+        &carry::account::Credential::Token(Token::new("sk-ant-oat01-secret".to_string())),
     )
 }
 
