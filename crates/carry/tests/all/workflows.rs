@@ -1625,7 +1625,7 @@ fn the_install_guide_names_the_artifact_and_the_workflow_the_build_makes() {
     );
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/installing.md");
     let guide = read(&path);
-    for held in [name, "build.yml", "git rev-parse origin/main", "gh run download"] {
+    for held in [name, "build.yml", "wf-agents install", "gh run download"] {
         assert!(guide.contains(held), "docs/installing.md does not hold {held:?}");
     }
 }

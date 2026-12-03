@@ -1058,6 +1058,42 @@ async fn the_requests_the_app_may_still_make_are_read_from_the_core_resource_of_
     }
 }
 
+// The commit a branch is at is the `sha` of the commit GitHub answers to `GET repos/<repository>/commits/<branch>`, as
+// GitHub's reference shows that answer: the commit's own `sha` at the top, with the tree's and each parent's below it,
+// which are not the branch's. It is one request to that path. An answer with no `sha` is refused naming the path, and
+// so is a branch GitHub has none of. Fails where another path is asked, or another key is read for the commit.
+#[tokio::test]
+async fn the_commit_a_branch_is_at_is_the_sha_of_the_commit_githubs_answer_to_the_branch_gives() {
+    let recorded = json!({
+        "sha": "6dcb09b5b57875f334f61aebed695e2e4193db5e",
+        "node_id": "C_kwDOABC",
+        "commit": {
+            "message": "Merge a work",
+            "tree": { "sha": "0123456789abcdef0123456789abcdef01234567" },
+        },
+        "parents": [{ "sha": "1111111111111111111111111111111111111111" }],
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let gh = gh_with_pages(dir.path(), &[answer("200 OK", &recorded.to_string())]);
+    let head = gh.branch_head("main").await.expect("the commit");
+    assert_eq!(head, "6dcb09b5b57875f334f61aebed695e2e4193db5e");
+    let asked = std::fs::read_to_string(dir.path().join("asked")).unwrap();
+    assert_eq!(asked.lines().count(), 1, "{asked}");
+    assert!(asked.contains("repos/o/r/commits/main"), "{asked}");
+    let dir = tempfile::tempdir().unwrap();
+    let gh = gh_with_pages(dir.path(), &[answer("200 OK", r#"{"node_id":"C_kwDOABC"}"#)]);
+    let refused = gh.branch_head("main").await.expect_err("an answer with no sha");
+    assert!(
+        refused.why.contains("repos/o/r/commits/main") && refused.why.contains("has no `sha`"),
+        "{}",
+        refused.why
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let gh = gh_with_pages(dir.path(), &[answer("404 Not Found", r#"{"message":"Not Found"}"#)]);
+    let refused = gh.branch_head("gone").await.expect_err("a branch GitHub has none of");
+    assert!(refused.why.contains("404"), "{}", refused.why);
+}
+
 // A workflow with 2,500 runs on main, of which GitHub gives the latest thousand and a page of a hundred at a time, has
 // the hundred of its first page read as the latest runs the nightly watch looks at, with one request: a read that follows
 // `total_count` asks for pages GitHub will not give, which on 2026-11-30 kept every test and every merge check from
