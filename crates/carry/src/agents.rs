@@ -1145,17 +1145,6 @@ impl Inner {
                 // The work's head as the round ended.
                 let ended = looking.head().map(str::to_string);
                 came.read = committed;
-                // While another cell that may change the work waits for results, nothing of the branch is taken, but a
-                // return that deals with what an act of the engine's after the cell wrote is told whether the branch
-                // holds what the act reads (decision a-version-read-at-a-rounds-end-is-that-rounds).
-                if let Err(why) =
-                    see_what_a_held_read_leaves(&place, &looking, round.cell.reads_only, &mut came, |named| {
-                        engine::answered_by(flow, work, round.run, named)
-                    })
-                    .await
-                {
-                    return Ok(branch_unread(&why, read.spent));
-                }
                 // What the returns of the run sent back before this one, which it completes, said and was not told was
                 // wrong, which the look at the protected paths holds what it says to as well as what it says itself
                 // (`decide::run::carried`). A return that asks for calls completes nothing and is held to none of it:
@@ -1166,6 +1155,22 @@ impl Inner {
                 } else {
                     Default::default()
                 };
+                // While another cell that may change the work waits for results, nothing of the branch is taken, but a
+                // return that deals with what an act of the engine's after the cell wrote, itself or in the returns it
+                // completes, is told whether the branch holds what the act reads (decision
+                // a-version-read-at-a-rounds-end-is-that-rounds).
+                if let Err(why) = see_what_a_held_read_leaves(
+                    &place,
+                    &looking,
+                    round.cell.reads_only,
+                    &mut came,
+                    &carried.dealt_with,
+                    |named| engine::answered_by(flow, work, round.run, named),
+                )
+                .await
+                {
+                    return Ok(branch_unread(&why, read.spent));
+                }
                 let mut said_why = reading.protected.clone();
                 if let Some(said) = said_why.as_mut() {
                     for (path, why) in &carried.protected {
@@ -2613,22 +2618,31 @@ fn branch_unread(why: &str, spent: Spent) -> Carried {
 /// that may change the work waits for the results of calls, and what the branch holds is that cell's to hand in): set
 /// in `came.seen`, the blocks of the branch's data that the branch holds new and that an act of the engine's after the
 /// cell reads, for a return that deals with what such an act wrote, since it is held to leaving one of them new. Nothing
-/// of the branch is taken. `answered_by` names those blocks for the blocks the return deals with. Done only for a round
-/// of a line that may change the work, whose return asks for no call and deals with a block an act answers: every other
-/// round starts nothing more. The look is git's alone to make, so it must start git, as the read of the head does: 3
-/// starts for a plain commit on the head.
+/// of the branch is taken. What the return deals with is what the returns before it that it completes dealt with
+/// (`carried`) and what it deals with itself, as the deciding code takes them together, so a return that commits after
+/// one sent back, and names nothing again, is looked at for what the run dealt with. `answered_by` names the blocks the
+/// act reads for those names. Done only for a round of a line that may change the work, whose return asks for no call
+/// and deals with a block an act answers: every other round starts nothing more. The look is git's alone to make, so it
+/// must start git, as the read of the head does: 3 starts for a plain commit on the head.
 pub(crate) async fn see_what_a_held_read_leaves(
     place: &git::Place,
     looking: &branch::Looking,
     reads_only: bool,
     came: &mut Came,
+    carried: &[BlockId],
     answered_by: impl FnOnce(&[BlockId]) -> Vec<BlockId>,
 ) -> Result<(), String> {
     if !looking.awaiting() || reads_only || !came.asks.is_empty() {
         return Ok(());
     }
-    // Where no act answers what the return deals with, no block is named, and nothing is looked at.
-    let reads = answered_by(came.dealt_with.as_deref().unwrap_or_default());
+    let mut named = carried.to_vec();
+    for own in came.dealt_with.as_deref().unwrap_or_default() {
+        if !named.contains(own) {
+            named.push(own.clone());
+        }
+    }
+    // Where no act answers what the run deals with, no block is named, and nothing is looked at.
+    let reads = answered_by(&named);
     came.seen = looking.seen(place, &reads).await?;
     Ok(())
 }

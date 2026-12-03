@@ -230,22 +230,27 @@ fn a_commit_answers_the_check_whatever_the_blocks_the_return_wrote_say_of_their_
     );
 }
 
-// What stood of a return sent back for something else is carried into the return that completes it (`dealt_with`, and
-// what the return saw of the branch with it): the run dealt with the check, and the branch held what runs it as that
-// return was given, which a later return that deals with nothing of its own does not undo. Reference: the doc of
-// `fold` in `decide::run` ("what stood of a return sent back is carried into the next") and the same test for what a
-// return committed, which the carrier reads at every round's end whatever the return deals with.
+// What the carrier saw of the branch at a return's end is that return's own, as what it read is: the carrier looks for
+// what the run dealt with, which a return that completes one sent back deals with beside its own, so the head seen
+// answers the check for the return that sees it; and where that return saw nothing, the sight of the return before is
+// not carried in its place. Reference: the doc of `fold` in `decide::run` ("what stood of a return sent back is carried
+// into the next") for what is carried, which is what the return said and not what the branch held then.
 #[test]
-fn a_head_seen_by_a_return_sent_back_for_another_cause_still_answers_the_check_for_the_return_that_completes_it() {
-    let sent_back_for_the_form = Round {
+fn what_the_branch_held_at_the_end_of_the_return_that_completes_one_sent_back_answers_the_check() {
+    let sent_back_for_the_form = || Round {
         sent_back: vec![Unmet::TreeForm {
             lines: vec!["a line is not in the form".to_string()],
         }],
         ..answer_seen(&["check"], &["head"])
     };
-    let completes = answer(&[], vec![], &[], vec![]);
+    let sees_the_head = answer_seen(&[], &["head"]);
     assert_eq!(
-        step(vec![sent_back_for_the_form, completes], &answering(true)),
+        step(vec![sent_back_for_the_form(), sees_the_head], &answering(true)),
         finish_with(&["check"], vec![])
+    );
+    let sees_nothing = answer(&[], vec![], &[], vec![]);
+    assert_eq!(
+        step(vec![sent_back_for_the_form(), sees_nothing], &answering(true)),
+        send_back(unanswered(&["head", "asked"]))
     );
 }

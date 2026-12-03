@@ -514,18 +514,20 @@ fn reading_of_the_tests() -> crate::branch::Reading {
 }
 
 /// What a round's end sees of the branch while another cell waits for results, as `see_what_a_held_read_leaves` does it
-/// for a return that deals with `named`, `answered` being the blocks the acts after its cell read for those, with the
-/// names the closure was asked for.
+/// for a return that deals with what it names and, completing the returns before it, with what they dealt with
+/// (`carried`), `answered` being the blocks the acts after its cell read for those, with the names the closure was asked
+/// for.
 async fn seen_at_the_end(
     repo: &Repo,
     looking: &crate::branch::Looking,
     (reads_only, mut came): (bool, engine::Came),
-    answered: &[&str],
+    (carried, answered): (&[&str], &[&str]),
 ) -> (Result<(), String>, engine::Came, Vec<Made>, Vec<String>) {
     let place = repo.place(WORK);
     let asked = Mutex::new(Vec::new());
+    let carried: Vec<decide::BlockId> = carried.iter().map(|&b| b.into()).collect();
     let answered: Vec<decide::BlockId> = answered.iter().map(|&b| b.into()).collect();
-    let end = crate::agents::see_what_a_held_read_leaves(&place, looking, reads_only, &mut came, |named| {
+    let end = crate::agents::see_what_a_held_read_leaves(&place, looking, reads_only, &mut came, &carried, |named| {
         *asked.lock().unwrap_or_else(PoisonError::into_inner) = named.iter().map(ToString::to_string).collect();
         answered
     });
@@ -547,13 +549,46 @@ async fn the_look_at_a_held_rounds_end() {
     let repo = Repo::new("true");
     begun(&repo).await;
     let looking = crate::branch::Looking::head_only_held(reading_of_the_tests());
-    let (ended, came, starts, asked) = seen_at_the_end(&repo, &looking, dealing_with_the_check(), &["head"]).await;
+    let (ended, came, starts, asked) =
+        seen_at_the_end(&repo, &looking, dealing_with_the_check(), (&[], &["head"])).await;
     ended.expect("the branch is looked at");
     assert_eq!(asked, ["check"], "the act is asked of the blocks the return deals with");
     assert_eq!(came.seen.len(), 1, "the head is new: {came:?}");
     assert_eq!(came.seen[0].block.as_str(), "head");
     assert!(came.read.is_empty(), "nothing is read");
     made(&starts, &[("git read", 3)]);
+}
+
+/// A return that commits after one sent back for another cause, and deals with nothing again, still completes what the
+/// run dealt with: the look is for the names of the returns before it and its own together, each once, as the deciding
+/// code takes them. Where the check is named by both, the act is asked of it once.
+#[tokio::test]
+async fn the_look_at_a_held_rounds_end_is_for_what_the_run_dealt_with_and_not_what_the_return_names_again() {
+    let repo = Repo::new("true");
+    begun(&repo).await;
+    let looking = crate::branch::Looking::head_only_held(reading_of_the_tests());
+    let nothing_again = (false, engine::Came::works(Vec::new(), Vec::new()));
+    let (ended, came, starts, asked) = seen_at_the_end(&repo, &looking, nothing_again, (&["check"], &["head"])).await;
+    ended.expect("the branch is looked at");
+    assert_eq!(asked, ["check"]);
+    assert_eq!(came.seen.len(), 1, "the head is new: {came:?}");
+    assert_eq!(came.seen[0].block.as_str(), "head");
+    made(&starts, &[("git read", 3)]);
+    let (_, _, _, asked) = seen_at_the_end(
+        &repo,
+        &looking,
+        (
+            false,
+            engine::Came::works(vec!["check".into(), "other".into()], Vec::new()),
+        ),
+        (&["check", "again"], &["head"]),
+    )
+    .await;
+    assert_eq!(
+        asked,
+        ["check", "again", "other"],
+        "what the run dealt with, each name once, the earlier first"
+    );
 }
 
 /// Each condition of the look alone: where another cell does not hold the read, the round's line only reads, the return
@@ -591,7 +626,7 @@ async fn no_look_is_made_at_a_round_end_unless_each_condition_of_it_holds() {
         ),
     ];
     for (why, looking, round, answered) in cases {
-        let (ended, came, starts, _) = seen_at_the_end(&repo, looking, round, answered).await;
+        let (ended, came, starts, _) = seen_at_the_end(&repo, looking, round, (&[], answered)).await;
         ended.expect("nothing is looked at");
         assert!(came.seen.is_empty(), "{why}: {came:?}");
         made(&starts, &[]);
@@ -606,7 +641,7 @@ async fn a_look_at_a_held_rounds_end_that_cannot_read_the_branch_is_an_error() {
     begun(&repo).await;
     let looking = crate::branch::Looking::head_only_held(reading_of_the_tests());
     std::fs::remove_dir_all(repo.place(WORK).dir).expect("the worktree is taken away");
-    let (ended, came, _, _) = seen_at_the_end(&repo, &looking, dealing_with_the_check(), &["head"]).await;
+    let (ended, came, _, _) = seen_at_the_end(&repo, &looking, dealing_with_the_check(), (&[], &["head"])).await;
     assert!(!ended.expect_err("the look fails").is_empty());
     assert!(came.seen.is_empty());
 }
