@@ -1276,11 +1276,28 @@ fn a_job_of_tests_names_its_results_by_itself_and_says_a_step_of_its_own_that_fa
     }
 }
 
+/// What a results file says of the machine in its root's properties, and the file without them.
+fn split_machine(text: &str) -> (Option<String>, String) {
+    const OPEN: &str = "<properties><property name=\"machine\" value=\"";
+    const CLOSE: &str = "\"/></properties>";
+    let Some(start) = text.find(OPEN) else {
+        return (None, text.to_string());
+    };
+    let from = start + OPEN.len();
+    let end = from + text[from..].find(CLOSE).expect("the properties are closed");
+    (
+        Some(text[from..end].to_string()),
+        format!("{}{}", &text[..start], &text[end + CLOSE.len()..]),
+    )
+}
+
 // The jobs that run no tests of their own name their results by what they found. `page` writes results only where a
 // step of its own failed, which it says as a suite of its name with an error naming the step. `tree` always writes a
 // file, so that a run of only the design tree has results the engine reads: a suite of its name with no test in it where
 // its steps passed, and an error naming the first step that failed where one did, which the engine reads as a unit not
-// built and not as a test that failed, which it would run again by name. Run under bash: a few milliseconds.
+// built and not as a test that failed, which it would run again by name. `tree` runs on a machine of GitHub's, so its
+// file also says the machine in a property of its root: the processor and the image the runner names. Run under bash: a
+// few milliseconds.
 #[test]
 fn the_jobs_that_run_no_tests_say_a_step_that_failed_and_the_tree_job_always_has_results() {
     let (page, tree) = (naming_script(Names::Fails), naming_script(Names::Tree));
@@ -1299,14 +1316,30 @@ fn the_jobs_that_run_no_tests_say_a_step_that_failed_and_the_tree_job_always_has
         let file = dir.path().join("temp").join(format!("{job}.xml"));
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         let results = file.display().to_string();
-        let env = [("JOB", job), ("RESULTS", results.as_str()), ("STEPS", &steps(failed))];
+        let env = [
+            ("JOB", job),
+            ("RESULTS", results.as_str()),
+            ("STEPS", &steps(failed)),
+            ("ImageOS", "ubuntu24"),
+            ("ImageVersion", "20261101.1"),
+        ];
         run_script(script, dir.path(), &env);
-        file.exists().then(|| read(&file))
+        file.exists().then(|| split_machine(&read(&file)))
     };
+    let (machine, file) = named(&tree, "tree", None).expect("the tree job's file");
     assert_eq!(
-        named(&tree, "tree", None).as_deref(),
-        Some("<testsuites><testsuite name=\"tree\"/></testsuites>\n"),
+        file, "<testsuites><testsuite name=\"tree\"/></testsuites>\n",
         "the tree job's steps passed"
+    );
+    let machine = machine.expect("the tree job says the machine it ran on");
+    let (processor, image) = machine.split_once(", ").expect("the processor and the image");
+    assert_eq!(image, "ubuntu24 20261101.1", "the image the runner names");
+    assert!(
+        !processor.is_empty()
+            && processor
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || " ._()-".contains(c)),
+        "the processor, in characters an attribute holds as they are: {processor:?}"
     );
     for failed in [
         "Check out the commit",
@@ -1316,10 +1349,11 @@ fn the_jobs_that_run_no_tests_say_a_step_that_failed_and_the_tree_job_always_has
         let error = format!(
             "<testsuites><testsuite name=\"tree\"><error message=\"the step {failed} of the job failed\"/></testsuite></testsuites>\n"
         );
-        assert_eq!(named(&tree, "tree", Some(failed)), Some(error.clone()), "{failed}");
+        let (machine, file) = named(&tree, "tree", Some(failed)).expect("the tree job's file");
+        assert_eq!((machine.is_some(), file), (true, error.clone()), "{failed}");
         assert_eq!(
             named(&page, "page", Some(failed)),
-            Some(error.replace("\"tree\"", "\"page\"")),
+            Some((None, error.replace("\"tree\"", "\"page\""))),
             "{failed}"
         );
     }

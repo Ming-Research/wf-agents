@@ -745,6 +745,7 @@ fn a_jobs_conclusion_a_test_with_no_time_and_a_merge_load_back_as_they_were() {
         name: name.to_string(),
         passed,
         millis,
+        machine: None,
     };
     let reading = work::Reading {
         asking: "run/1/round/1".to_string(),
