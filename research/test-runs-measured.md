@@ -70,12 +70,16 @@ of 76,737 bytes and W572's 273 of 68,547, are over 64 KiB and cannot be read), 2
 | the tests that passed | 3,497,724 | 15% |
 
 The end of a log beside the tests that did not pass is a fault. The engine gives the end of a failed job's log only
-where no failed test of the job's own says why it failed, and tells a job's tests by the names of the result files: a
-file `<job>.xml` is the job's. This project's fast workflow writes the results of its job `test` as `rust-1.xml`,
-`rust-unbuilt.xml`, `page.xml` and others, so none is the job's, and every red `test` job is given its log's end, which
-repeats what the failed tests said with the workflow's own script. Query 4: of the results of this project's fast
-workflow whose `test` job failed with a test listed as not passing, 1,070 of 1,070 carry it (66 of 66 in works 620 and
-later). A result the implementation reads is the same, so each red run gives it 3 to 4 KB more than it needs.
+where no failed test of the job's own says why it failed, and told a job's tests by the names of the result files: a
+file `<job>.xml` is the job's. This project's fast workflow wrote the results of its job `test` as `rust-1.xml`,
+`rust-unbuilt.xml`, `page.xml` and others, at the top of the artifact, so none was the job's, and every red `test` job
+was given its log's end, which repeats what the failed tests said with the workflow's own script. Query 4: of the
+results of this project's fast workflow whose `test` job failed with a test listed as not passing, 1,070 of 1,070
+carry it (66 of 66 in works 620 and later). A result the implementation reads was the same, so each red run gave it 3
+to 4 KB more than it needed. Item 564 changed it: the fast workflow writes its files in a directory of the artifact
+named `test`, the engine reads a file in a directory as the job of the directory's name, and a failed job is given the
+end of its log only where none of its own tests failed, was stopped or was not started, or where one of its own units
+was not built.
 
 ## 5. What each way would keep
 
@@ -124,10 +128,30 @@ as not built. On 2026-12-02, later the same day as the counts above, the rounds 
 190 of these versions were cut at the datum's bound, so on them part of what is left out would have been beyond the cut
 anyway; and 5 log ends were cut before their end, so they are counted to the cut. Both make 40% a little high.
 
+What the code removes, against what query 9 counts. The code keeps a job's log end where any test of the job's own
+that the run reported failed, was stopped or was not started explains it, and where no unit of the job's own was not
+built; the fast workflow runs only the tests a request names, so those tests are the ones the result lists. Query 9
+sees a unit not built only where a test named is listed as not built, so it counts as removable a result where a unit
+was not built but a test of the same name ran in another program (a name two programs hold runs in each): the count
+is an upper bound by those results, which are rare. The paragraph of the tests that passed is left out whole, and the
+cut of the datum's bound is made after it, so a result that was cut before is cut later now (measured on the stored
+versions, which were cut where they were).
+
 ## 6. What this does not show
 
-- No round was replayed: that the review judges the same from a shorter version is not shown here. A run's result is
-  read by the review as a text, so the words that say what is left out must be tried on forks of real rounds before
-  they take effect.
+- No round was replayed in sections 1 to 5: that the review judges the same from a shorter version is not shown there.
+  A run's result is read by the review as a text, so the words that say what is left out are tried on forks of real
+  rounds before they take effect (section 7).
 - The dollars rest on a fit of prices to the recorded costs, not on prices the program reported per token.
 - The figures are of the rounds that ran; a change of how often the line's sessions begin again changes them all.
+
+## 7. The forks
+
+Three rounds of the test review, each the first of its session and given ten or more versions, were chosen; each
+answered `test_ok` yes, citing a run that passed and a test red before the change. Their messages, with the versions of
+`test_runs` as the engine now writes them, are the question files in `research/test-runs-forks/`, with the forks to run
+and what counts as the same answer. The versions as given were 29,037, 35,663 and 36,437 bytes, and in the new form
+19,666, 15,673 and 12,185 (32%, 56% and 67% less; the three rounds were taken for their size, small enough to rebuild by
+hand, not for being typical).
+
+The forks' answers are not in yet.
