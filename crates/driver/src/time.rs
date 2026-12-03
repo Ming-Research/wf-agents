@@ -1385,6 +1385,36 @@ mod tests {
         assert_ne!(wents, blip.iter().map(|went| Some(*went)).collect::<Vec<_>>());
     }
 
+    #[test]
+    fn scratch_bar_time() {
+        let flow = flow();
+        let mut said = Vec::new();
+        for n in [100u64, 1000, 2000] {
+            let writes: Vec<u64> = (0..n).map(|i| 10_000 + i * 10).collect();
+            let work = held_back_writing(&flow, &writes);
+            let to = Time(10_000 + n * 10 + 1000);
+            let (exact_ms, looked_ms, decided) = with_kept(&flow, &work, |kept| {
+                let waits = || {
+                    let mut waits = Waits::new(*kept, &[], &[], &[], Vec::new(), to);
+                    waits.until = waits.until.map(|until| until.max(to));
+                    waits
+                };
+                let (mut exact, mut looking) = (waits(), waits());
+                let points = exact.points();
+                let began = std::time::Instant::now();
+                let by_time: Vec<_> = points.iter().map(|at| exact.at(*at)).collect();
+                let exact_ms = began.elapsed().as_secs_f64() * 1000.0;
+                let began = std::time::Instant::now();
+                let looked = looking.wents(&points);
+                let looked_ms = began.elapsed().as_secs_f64() * 1000.0;
+                assert_eq!(by_time, looked);
+                (exact_ms, looked_ms, looking.decided.len())
+            });
+            said.push(format!("{n} writes: by time {exact_ms:.1} ms, by looking {looked_ms:.1} ms ({decided} decided)"));
+        }
+        panic!("SCRATCH {}", said.join("; "));
+    }
+
     // The retired pause of everything holds a work that would begin a round from the time it was set, and no longer from
     // the time it was lifted, a pause not lifted holding it to the end: between, the work waited for nothing
     // that holds it. The work here, let on as the agents' wait held its round back, would begin the round all along.
