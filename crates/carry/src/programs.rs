@@ -1,6 +1,6 @@
-//! The programs the engine starts as children, and what they are given of the engine's environment.
+//! The programs `wf-agents` starts as children, and what they are given of the engine's environment.
 //!
-//! Every program the engine starts is started here, for a purpose of [`Purpose`]: a start of a program costs
+//! Every program `wf-agents` starts is started here, for a purpose of [`Purpose`]: a start of a program costs
 //! milliseconds, so each purpose says why its program must be started and why no cheaper way does. The standard
 //! library's and tokio's `Command::new` are refused everywhere else by clippy (`disallowed-methods` of `clippy.toml`),
 //! but in tests; so a change that starts a program another way fails the lint, and one that adds a purpose adds it to
@@ -31,12 +31,9 @@ use crate::cli;
 /// makes is no purpose's to say: the tests that count each operation's starts, and the review of the change that adds
 /// one, hold that.
 #[derive(Clone, Copy, Debug)]
-pub(crate) enum Purpose<'a> {
+pub enum Purpose<'a> {
     /// Git, for one of the reasons [`Git`] names, given what every git command of the engine's is given ([`git`]).
-    Git {
-        #[cfg_attr(not(test), expect(dead_code, reason = "the tests count git by it"))]
-        why: Git,
-    },
+    Git { why: Git },
     /// `gh`, by the name the host's settings give it: a call of GitHub's API, or one of `gh`'s commands, made as the
     /// engine's GitHub App with its installation's token (decision the-engine-acts-on-github-as-its-app). Each such
     /// call goes over the network to GitHub, which takes far longer than the start; a client of GitHub's API in the
@@ -98,6 +95,15 @@ pub(crate) enum Purpose<'a> {
     /// A table of the time zones read in the engine's process would save the start, and is a dependency kept for a
     /// rare read.
     ZoneOffset,
+    /// `tar`: the artifact of the build of main's head, a tar the build workflow makes, unpacked into the download's own
+    /// directory as `wf-agents install` runs, once for each install. A library that reads tar in the program's process
+    /// would save the start, and is a dependency kept for one start an install.
+    Unpack,
+    /// The program an install downloaded, by its path: asked its version, and to check the installation as the engine
+    /// reads it as it starts, before it is put in the place of the running one, as `wf-agents install` runs. Only the
+    /// new program's own code knows its version and how it reads the settings and the flows, so only a run of it can
+    /// say them; twice for each install.
+    Installed(&'a Path),
 }
 
 /// Why the engine starts git. Every reason has the same ground: the repository is in git's own format, which the
@@ -107,7 +113,7 @@ pub(crate) enum Purpose<'a> {
 /// as gitoxide, would save each start, and would be a second implementation of git's behaviour to keep the same as
 /// git's; it is not used. Each start is given what [`git`] gives every git command.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Git {
+pub enum Git {
     /// A read of the repository or of a worktree: references, objects, the commits' graph, diffs, what a worktree
     /// holds, the configuration, and a merge worked out by `git merge-tree`, whose objects nothing refers to.
     Read,
@@ -129,7 +135,7 @@ pub(crate) fn command(purpose: Purpose<'_>) -> Command {
 /// The program of this purpose as a child: a program named without a path started by its path ([`path`]) and given
 /// the name as its first argument; a program named by a path started by it. Git is given what every git command of
 /// the engine's is given, as [`git`] says.
-pub(crate) fn command_std(purpose: Purpose<'_>) -> std::process::Command {
+pub fn command_std(purpose: Purpose<'_>) -> std::process::Command {
     #[cfg(test)]
     tests::record(purpose, None, &[]);
     started(purpose)
@@ -206,8 +212,9 @@ impl<'a> Purpose<'a> {
             | Purpose::WorkingDirectory(name) => Program::Named(name),
             Purpose::AppSigning => Program::Named("openssl"),
             Purpose::Declared | Purpose::Overseer => Program::Named("sh"),
-            Purpose::Keychain(at) => Program::At(at),
+            Purpose::Keychain(at) | Purpose::Installed(at) => Program::At(at),
             Purpose::ZoneOffset => Program::Named("date"),
+            Purpose::Unpack => Program::Named("tar"),
         }
     }
 }

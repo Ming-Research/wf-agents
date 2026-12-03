@@ -50,6 +50,8 @@ pub(crate) fn name(purpose: Purpose<'_>) -> &'static str {
         Purpose::WorkingDirectory(_) => "working directory",
         Purpose::Keychain(_) => "keychain",
         Purpose::ZoneOffset => "zone offset",
+        Purpose::Unpack => "unpack",
+        Purpose::Installed(_) => "installed",
     }
 }
 
