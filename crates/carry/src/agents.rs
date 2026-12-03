@@ -344,7 +344,7 @@ impl Of {
 
 /// What came of running a round's program.
 enum Carried {
-    Came(Came, Spent),
+    Came(Box<Came>, Spent),
     /// It failed, for this reason, of this kind of cause, with what its stream said of the service's errors, having
     /// taken this, as the result it printed says, or nothing where it printed none.
     Failed(String, Failure, program::Fields, Spent),
@@ -431,8 +431,8 @@ impl Rounds for Agents {
                         return;
                     };
                     match inner.to_wait(&round, &spent) {
-                        Some(why) => reply.ended_and_paused(came, spent, why),
-                        None => reply.ended(came, spent),
+                        Some(why) => reply.ended_and_paused(*came, spent, why),
+                        None => reply.ended(*came, spent),
                     }
                 }
                 Ok(Carried::Stopped) => {
@@ -1186,7 +1186,7 @@ impl Inner {
                         read.spent,
                     ));
                 }
-                Ok(Carried::Came(came, read.spent))
+                Ok(Carried::Came(Box::new(came), read.spent))
             }
             Err(why) => Ok(Carried::Failed(
                 why,
@@ -2590,6 +2590,9 @@ pub(crate) async fn read_at_the_end(
     }
 }
 
+/// Why a return says the work changes each file of a kind, by the file's path, where it does the cell's work.
+type Reasons<'r> = Option<&'r BTreeMap<String, String>>;
+
 /// What a round's end finds of the work in git once its return is read, added to what the round came back with
 /// (`came`), after [`read_at_the_end`]: the work's change under the paths the project protects, the return saying why
 /// the work changes each file where it does the cell's work (`given`); the names of the design tree's entries the
@@ -2603,7 +2606,7 @@ pub(crate) async fn looks_at_the_end(
     place: &git::Place,
     (flow, cell, kept): (&flow::Compiled, &flow::CellSpec, &Work),
     came: &mut Came,
-    (given, given_expected): (Option<&BTreeMap<String, String>>, Option<&BTreeMap<String, String>>),
+    (given, given_expected): (Reasons, Reasons),
     (began, ended): (Option<&str>, Option<&str>),
 ) -> Result<(), String> {
     // The look at the protected paths, where the line may change the work and the project protects a path, the look at

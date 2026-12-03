@@ -674,7 +674,11 @@ fn why_a_return_changes_each_expected_file_is_read_for_the_look_at_the_branch() 
     let said = reading(&r);
     let expected = BTreeMap::from([("data/a.txt".to_string(), "The plan says two.".to_string())]);
     assert_eq!(said.expected.as_ref(), Some(&expected));
-    assert_eq!(said.protected, Some(BTreeMap::new()), "it is no reason for a protected file");
+    assert_eq!(
+        said.protected,
+        Some(BTreeMap::new()),
+        "it is no reason for a protected file"
+    );
     assert_eq!(said.came, worked(), "it changes nothing else of the reading");
     // Left out, as a form without the field has it, or null.
     assert_eq!(reading(&work()).expected, Some(BTreeMap::new()));
