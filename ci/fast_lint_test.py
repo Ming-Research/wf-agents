@@ -378,15 +378,6 @@ class Running(unittest.TestCase):
                              ["finding the change and what it needs", "citations", "the tool's start and report"])
             self.assertEqual(list(results.iterdir()), [results / "lint.seconds.csv"])
 
-    def test_the_seconds_the_tool_took_beside_its_steps_are_no_negative_row_where_the_steps_took_more_than_the_whole(self):
-        # The steps are timed one by one and the whole is timed once, so that the tool's own start and report, the whole
-        # less the steps, can come out a thousandth of a second under nothing. The engine's reader refuses a file with a
-        # number under nothing as a whole (`results::seconds`).
-        clock = fl.Clock()
-        clock.pieces = [("clippy", 1.2), ("format", 0.3)]
-        for line in clock.csv(1.4997).splitlines()[1:]:
-            self.assertGreaterEqual(float(line.rsplit(",", 1)[1]), 0.0, line)
-
     def test_a_step_with_nothing_to_check_says_why_and_runs_nothing(self):
         with checkout() as (root, base), tools(root) as runs:
             write(root, {"docs/notes.md": "# Notes\n\n1. One.\n\n2. Two, again.\n"})

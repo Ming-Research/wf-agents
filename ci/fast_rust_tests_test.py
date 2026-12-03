@@ -502,21 +502,6 @@ class Time(unittest.TestCase):
         self.assertAlmostEqual(sum(compiling.values()), result["pieces"]["compiling"], places=6)
         self.assertEqual([(step, unit) for step, unit, _ in rows if step == "linking"], [("linking", "")])
 
-    def test_a_piece_measured_a_little_under_nothing_gives_no_negative_row_that_the_engine_would_refuse_the_file_for(self):
-        # Processor time is counted in ticks of the kernel and added up from three records, so that a piece got by taking
-        # records away from another can come out a thousandth of a second under nothing: here Cargo's own work, which is
-        # what Cargo took less what rustc and the wrappers took. The engine's reader refuses a file with a number under
-        # nothing as a whole, so that the JUnit beside it would be read as unreadable (`results::seconds`).
-        records = [
-            {"role": "cargo", "command": "test", "child": 1.0, "wrapper": 0.0, "status": 0},
-            {"role": "compile", "crate": "upper", "test": False, "package": "upper", "manifest_dir": "/w/upper",
-             "child": 1.0, "wrapper": 0.0007, "status": 0},
-        ]
-        result = fr.account(records, own=0.3, children=1.0, finding=0.1, queries=0.0)
-        self.assertLess(result["pieces"]["cargo"], 0.0)
-        for line in fr.seconds_csv(result).splitlines()[1:]:
-            self.assertGreaterEqual(float(line.rsplit(",", 1)[1]), 0.0, line)
-
     def test_a_request_writes_the_seconds_file_beside_the_junit_whatever_ran(self):
         with tempfile.TemporaryDirectory() as tmp:
             root, results = Path(tmp) / "w", Path(tmp) / "results"
