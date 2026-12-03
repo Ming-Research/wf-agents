@@ -383,6 +383,95 @@ describe('the System view', () => {
     expect(said('Other')?.textContent).not.toContain('fails on its head');
   });
 
+  it('counts the commits that came into main outside the flow and the merges main does not hold in two tiles, each unfolding its list, and says the projects it cannot say it of', async () => {
+    const s = sources();
+    const at = Date.UTC(2026, 10, 25, 14, 3);
+    s.system.loadSystem = async (weeks) => ({
+      ...fixtureSystem(weeks),
+      outsideMain: [
+        {
+          project: 'Firn-wf',
+          since: at - 3_600_000,
+          untold: [{ work: 11, item: 11, at: at - 3_600_000 }],
+          commits: [
+            { sha: 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678', time: at, author: 'Ada', subject: 'Fix the clock', pulls: [] },
+            { sha: 'b1b2c3d4e5f60718293a4b5c6d7e8f9012345678', time: at - 60_000, author: 'Bo', subject: 'Merge by hand', pulls: [479] },
+          ],
+          unreachable: [{ work: 5, item: 105, at, pull: 44, by: 'outside', why: 'done in a session' }],
+        },
+        { project: 'Local', untold: [], commits: [], unreachable: [], cannot: { kind: 'without' } },
+        { project: 'Down', untold: [], commits: [], unreachable: [], cannot: { kind: 'unread', since: at, why: 'git failed' } },
+      ],
+    });
+    const { container } = draw(<SystemView period="week" />, s);
+    await settle();
+    const produced = part(container, 'Produced');
+    const tile = (label: string) =>
+      [...produced.querySelectorAll('.tile')].find((t) => t.querySelector('.label')?.textContent === label) as HTMLElement;
+    const commits = tile('Commits outside the flow');
+    expect(commits.querySelector('.tile-value')?.textContent?.trim()).toBe('2 2 not said');
+    expect(tile('Merges not on main').querySelector('.tile-value')?.textContent?.trim()).toBe('1');
+    // The projects it cannot say it of, and the works it cannot count from, are said where the numbers are.
+    const notes = texts(produced, 'p.small');
+    expect(notes).toContain('Local: its host has no pull requests, so the engine cannot say which commits of its main came in through the flow');
+    expect(notes.some((n) => n.startsWith('Down: the commits of its main have not been read since') && n.endsWith('git failed'))).toBe(true);
+    expect(notes.some((n) => n.startsWith('Firn-wf: 1 work the engine merged has no pull request kept, so commits are counted from'))).toBe(true);
+    expect(produced.querySelector('table')).toBeNull();
+    act(() => commits.click());
+    expect(commits.getAttribute('aria-expanded')).toBe('true');
+    const rows = [...produced.querySelectorAll('tbody tr')].map((tr) => texts(tr, 'td'));
+    expect(rows.map((r) => [r[0], r[1], r[3], r[4], r[5]])).toEqual([
+      ['Firn-wf', 'a1b2c3d4e', 'Ada', 'Fix the clock', 'none'],
+      ['Firn-wf', 'b1b2c3d4e', 'Bo', 'Merge by hand', 'pull request 479'],
+    ]);
+    act(() => tile('Merges not on main').click());
+    expect(commits.getAttribute('aria-expanded')).toBe('false');
+    const merges = [...produced.querySelectorAll('tbody tr')].map((tr) => texts(tr, 'td'));
+    expect(merges).toHaveLength(1);
+    expect(merges[0][0]).toBe('Firn-wf');
+    expect(merges[0][2]).toBe('W5');
+    expect(merges[0][4]).toBe('its item was ended as merged outside the engine');
+    expect(merges[0][5]).toBe('44');
+    expect([...produced.querySelectorAll('tbody td')].some((td) => td.getAttribute('title') === 'done in a session')).toBe(true);
+  });
+
+  it('cuts the list of merges main does not hold at the rows a list draws, as the lists beside it, and says how many it left out and what the mark of the projects not said means', async () => {
+    const s = sources();
+    const at = Date.UTC(2026, 10, 25, 14, 3);
+    s.system.loadSystem = async (weeks) => ({
+      ...fixtureSystem(weeks),
+      outsideMain: [
+        {
+          project: 'Firn-wf',
+          since: at - 3_600_000,
+          untold: [],
+          commits: [],
+          unreachable: Array.from({ length: 53 }, (_, n) => ({ work: 100 + n, item: 200 + n, at: at - n * 60_000, pull: 300 + n, by: 'engine' as const })),
+        },
+        { project: 'Local', untold: [], commits: [], unreachable: [], cannot: { kind: 'without' } },
+      ],
+    });
+    const { container } = draw(<SystemView period="week" />, s);
+    await settle();
+    const produced = part(container, 'Produced');
+    const tile = [...produced.querySelectorAll('.tile')].find((t) => t.querySelector('.label')?.textContent === 'Merges not on main') as HTMLElement;
+    expect(tile.querySelector('.tile-value')?.textContent?.trim()).toBe('53');
+    const commits = [...produced.querySelectorAll('.tile')].find((t) => t.querySelector('.label')?.textContent === 'Commits outside the flow') as HTMLElement;
+    expect(commits.querySelector('.tile-more span')?.getAttribute('title')).toBe('The projects the engine cannot say it of are named below.');
+    act(() => tile.click());
+    expect(produced.querySelectorAll('tbody tr')).toHaveLength(50);
+    expect(texts(produced, 'p.small')).toContain('and 3 more, the earliest');
+  });
+
+  it('shows no tile of main where the engine says nothing of any project\'s main', async () => {
+    const s = sources();
+    const { container } = draw(<SystemView period="week" />, s);
+    await settle();
+    const labels = texts(part(container, 'Produced'), '.tile .label');
+    expect(labels).not.toContain('Commits outside the flow');
+    expect(labels).not.toContain('Merges not on main');
+  });
+
   it('says, of a nightly workflow that failed on main, its commit, jobs and tests in red with a link to its run and the end of its failed step a click away; of one the engine cannot say, why, in orange but for what GitHub refused', async () => {
     const s = sources();
     s.system.loadSystem = async (weeks) => ({

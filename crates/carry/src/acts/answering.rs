@@ -107,6 +107,13 @@ impl<H: Host> Host for Answering<H> {
         self.host.pull_at(number)
     }
 
+    async fn main_pulls(
+        &self,
+        commits: &[String],
+    ) -> Result<Option<std::collections::BTreeMap<String, Vec<u64>>>, String> {
+        self.host.main_pulls(commits).await
+    }
+
     async fn open_pulls(&self) -> Result<Option<Vec<OpenPull>>, String> {
         let open = self.host.open_pulls().await;
         self.tell(open.is_ok());
