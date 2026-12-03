@@ -94,9 +94,12 @@ async fn only_the_build_workflow_on_the_branch_is_read() {
         vec![],
         None,
     );
+    github.branch_at("main", "commit-1");
     let building = Building::new(github, "main");
     assert_eq!(building.latest().await.expect("read").map(|b| b.run), Some(1));
-    assert_eq!(Building::new(fake(), "main").latest().await.expect("read"), None);
+    let empty = fake();
+    empty.branch_at("main", "commit-1");
+    assert_eq!(Building::new(empty, "main").latest().await.expect("read"), None);
 }
 
 // The program is the tar in the artifact named for the commit; an artifact that is not there, or holds no tar, is
