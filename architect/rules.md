@@ -259,16 +259,13 @@ reports (`wf-agents wait`):
 
 ## 10. What the session builds or measures
 
-Where the architect has something changed or measured in the session, itself or by subagents:
+Where the architect has something changed or measured in the session, itself or by subagents, the agents' general rules
+say when a cause is confirmed and what a change that gained nothing shows. In addition:
 
-1. A cause is stated only with the measurement or the run that showed it; anything else is called a guess. Two
-   measured facts do not make one the cause of the other: the link is shown by taking the suspected thing out, in the
-   cheapest way, and measuring again.
-2. No change is started, and no subagent is asked for one, on a cause not shown that way. Until then a brief asks only
-   for a measurement.
-3. Before a change meant to move a number is built, its item holds the command that measures it, the number now and
-   the number expected. After it, the same command is run. Where the number misses, the cause was wrong: a change
-   that gained nothing is taken back, and the next step is a measurement that explains the miss, not another change.
-   Until one does, the item says the cause is not found.
-4. A number told to the owner says where it is from: measured by the architect, with the command; a subagent's, not
+1. No change is started, and no subagent is asked for one, on a cause not confirmed that way. Until then a brief asks
+   only for a measurement.
+2. Before a change meant to move a number is built, its item holds the command that measures it, the number now and
+   the number expected. After it, the same command is run. Until a measurement explains a miss, the item says the
+   cause is not found.
+3. A number told to the owner says where it is from: measured by the architect, with the command; a subagent's, not
    checked; or worked out.
