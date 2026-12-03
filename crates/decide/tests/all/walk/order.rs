@@ -217,18 +217,20 @@ fn a_cancelled_work_stays_busy_for_the_round_of_one_run_though_another_run_has_n
     let mut w = World::with_gate(vec![cell("a", &["x"], &[]), cell("b", &["y"], &[])]);
     w.person_writes("x");
     w.person_writes("y");
-    w.start("a");
-    w.returns("a");
-    let b = w.start("b");
+    w.run("a", &[]);
+    w.start("b");
+    // `b` rests at a call of the owner's with no round under way; `a`'s second run has a round under way.
+    w.calls("b", Some(Who::Owner));
+    w.person_writes("x");
+    let a = w.start("a");
     w.cancel();
-    // `a` has no round under way, `b` has: the work has ended only when both runs are abandoned and the round of `b`
-    // is back.
+    // The work has ended only when both runs are abandoned and the round of `a` is back.
     while !matches!(w.decide(), Decision::Busy { .. }) {
         assert!(matches!(w.decide(), Decision::Abandon { .. }), "{:?}", w.decide());
         w.abandon();
     }
-    assert_eq!(w.decide(), busy("b", b));
-    w.stopped(b);
+    assert_eq!(w.decide(), busy("a", a));
+    w.stopped(a);
     assert_eq!(w.decide(), Decision::Ended(End::Cancelled));
 }
 
