@@ -2042,9 +2042,16 @@ fn time(words: &ResultWords, case: &Case) -> String {
 
 /// A test as a line of what became of it and how long it took, and what a failed one said beneath it.
 fn case_lines(words: &ResultWords, case: &Case, also: Option<String>) -> Vec<String> {
+    let failed_as;
     let became = match case.outcome {
         results::Outcome::Passed => &words.passed,
-        results::Outcome::Failed => &words.failed,
+        results::Outcome::Failed => match &case.kind {
+            Some(kind) => {
+                failed_as = fill(&words.failed_as, &[("kind", kind)]);
+                &failed_as
+            }
+            None => &words.failed,
+        },
         results::Outcome::Skipped => &words.skipped,
         results::Outcome::Stopped => &words.stopped,
         results::Outcome::NotStarted => &words.not_started,

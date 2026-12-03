@@ -1908,6 +1908,9 @@ pub struct ResultWords {
     pub time: String,
     pub passed: String,
     pub failed: String,
+    /// A test that failed where its results call the kind of its failure (`type`), said as `{became}` of `test`:
+    /// `{kind}` that word.
+    pub failed_as: String,
     pub skipped: String,
     /// A name asked for that no test of the run has: `{why}`.
     pub not_run: String,
