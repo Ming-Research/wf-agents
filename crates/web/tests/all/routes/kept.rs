@@ -880,6 +880,10 @@ async fn a_look_that_failed_gives_no_lines_and_is_made_again_when_the_work_moves
         read(router, Some(&cursor(&failed))).await;
     }
     assert_eq!(looking.asked(), asked, "until the work moves again");
+    // Meanwhile the page still says it could not look, and why.
+    let still = read(router, None).await;
+    assert_eq!(still["items"][1]["work"]["changed"], Value::Null);
+    assert_eq!(still["items"][1]["work"]["lookFailed"], "git is not there");
     looking.fails.store(false, Ordering::SeqCst);
     assert_eq!(
         post(router, "/api/v1/works/2/acts", &json!({ "kind": "resume" }))

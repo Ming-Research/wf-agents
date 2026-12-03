@@ -418,6 +418,26 @@ async fn the_count_the_list_and_a_diff_are_of_the_head_the_last_look_read_until_
     assert!(diff("other.txt").await.unwrap().is_some());
 }
 
+// A head read while the worktree was there is not the work's last: once the worktree is gone, the head kept under the
+// engine's reference is, and it may be a later commit than the last look saw.
+#[tokio::test]
+async fn once_the_worktree_is_gone_the_kept_head_replaces_the_head_a_look_read_while_it_was_there() {
+    let (repo, place) = started().await;
+    let r = &repo.project.repo;
+    let known = Known::default();
+    commit(&place.dir, "farewell.txt", "Bye.\n");
+    let counted = looked(&known, &repo, &place).await;
+    assert_eq!(counted.map(|stat| stat.files), Some(1));
+    let last = commit(&place.dir, "other.txt", "Other.\n");
+    crate::head::keep(&place, &last).await.unwrap();
+    git::remove(&repo.project, &place).await.unwrap();
+    run(r, &["branch", "-D", &place.branch]);
+    let counted = looked(&known, &repo, &place).await;
+    assert_eq!(counted.map(|stat| stat.files), Some(2));
+    let changes = listed(&known, &repo, &place).await;
+    assert_eq!(changes.head, last);
+}
+
 #[tokio::test]
 async fn once_the_worktree_is_gone_a_file_s_diff_is_taken_between_the_base_and_the_kept_head() {
     let (repo, place, _) = committed_and_gone().await;
