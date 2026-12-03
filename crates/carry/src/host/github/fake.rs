@@ -88,12 +88,18 @@ struct Kept {
     scheduled: Vec<Scheduled>,
     /// Why the latest runs of a workflow are refused, where they are.
     refuses_latest: Option<String>,
+    /// The commit each branch is at on GitHub, where a test gave one.
+    heads: BTreeMap<String, String>,
     /// The looks at the latest runs of a workflow, in order.
     latest_looked: Vec<Looked>,
     /// What GitHub says of the requests the App may still make, or why it refuses to; none where nothing was given.
     rate: Option<Result<RateLimit, String>>,
     /// Every request of the host, by the name of what it asks, in order, whatever it was answered.
     calls: Vec<&'static str>,
+    /// The pull requests into main that GitHub says each commit is part of, by commit; a commit not here has none.
+    commits_pulled: BTreeMap<String, Vec<u64>>,
+    /// Why saying which pull requests commits are part of is refused, where it is.
+    refuses_commit_pulls: Option<String>,
 }
 
 /// A run another request than the host's started, as a schedule does: of which workflow, on which branch, as GitHub
@@ -170,6 +176,11 @@ pub(crate) const CLOCK_START: u64 = 1_796_040_000_000;
 pub(crate) enum Asked {
     Pulls(String),
     OpenPulls,
+    /// Which pull requests into the branch these commits are part of.
+    CommitPulls {
+        base: String,
+        commits: Vec<String>,
+    },
     Open {
         branch: String,
         base: String,
@@ -481,6 +492,16 @@ impl Fake {
         self.kept().pulls.iter().map(|(_, p)| p.clone()).collect()
     }
 
+    /// Says that these commits are part of these pull requests, and any other commit of none.
+    pub(crate) fn commits_pulled(&self, by: BTreeMap<String, Vec<u64>>) {
+        self.kept().commits_pulled = by;
+    }
+
+    /// Refuses to say which pull requests commits are part of, with these words.
+    pub(crate) fn refuse_commit_pulls(&self, why: &str) {
+        self.kept().refuses_commit_pulls = Some(why.to_string());
+    }
+
     /// Refuses the list of every open pull request, with these words.
     pub(crate) fn refuse_listing(&self, why: &str) {
         self.kept().refuses_listing = Some(why.to_string());
@@ -610,6 +631,11 @@ impl Fake {
         });
     }
 
+    /// Puts the branch at this commit, as far as GitHub says where a branch is.
+    pub(crate) fn branch_at(&self, branch: &str, commit: &str) {
+        self.kept().heads.insert(branch.to_string(), commit.to_string());
+    }
+
     /// Refuses the latest runs of every workflow, with these words, until it is told otherwise.
     pub(crate) fn refuse_latest(&self, why: Option<&str>) {
         self.kept().refuses_latest = why.map(str::to_string);
@@ -717,6 +743,27 @@ impl Api for Fake {
         }
         drop(kept);
         Ok(self.of(branch))
+    }
+
+    async fn commit_pulls(&self, base: &str, commits: &[String]) -> Result<BTreeMap<String, Vec<u64>>, Failed> {
+        self.kept().calls.push("commit_pulls");
+        let mut kept = self.kept();
+        kept.asked.push(Asked::CommitPulls {
+            base: base.to_string(),
+            commits: commits.to_vec(),
+        });
+        if let Some(why) = &kept.refuses_commit_pulls {
+            return Err(answered(why));
+        }
+        Ok(commits
+            .iter()
+            .map(|commit| {
+                (
+                    commit.clone(),
+                    kept.commits_pulled.get(commit).cloned().unwrap_or_default(),
+                )
+            })
+            .collect())
     }
 
     async fn open_pulls(&self) -> Result<Vec<Pull>, Failed> {
@@ -888,6 +935,11 @@ impl Api for Fake {
             true => One::Run { run, tag: Some(now) },
             false => One::Unchanged,
         })
+    }
+
+    async fn branch_head(&self, branch: &str) -> Result<String, Failed> {
+        self.kept().calls.push("branch_head");
+        (self.kept().heads.get(branch).cloned()).ok_or_else(|| answered("HTTP 404: Not Found"))
     }
 
     async fn latest_runs(&self, workflow: &str, branch: &str, tag: Option<&str>) -> Result<Latest, Failed> {

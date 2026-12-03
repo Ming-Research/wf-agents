@@ -128,6 +128,22 @@ pub fn said(line: &Value) -> Option<UsageSaid> {
 mod tests {
     use super::*;
 
+    // Microseconds: a settings file that cannot be read, here a directory of its name, is one fault that names it, and
+    // not taken for no file or for one with no credential, which would let a credential in it pass. Fails where it is
+    // passed over.
+    #[test]
+    fn a_settings_file_that_cannot_be_read_is_one_fault_and_not_no_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = dir.path().join("settings.json");
+        std::fs::create_dir(&at).unwrap();
+        let faults = settings_file_faults(dir.path());
+        assert_eq!(faults.len(), 1, "{faults:?}");
+        assert!(
+            faults[0].starts_with(&format!("{} cannot be read: ", at.display())),
+            "{faults:?}"
+        );
+    }
+
     // Microseconds, one small file read: the engine must not start where the program's own settings would put it
     // under a credential of no account's, or name a permission mode the program ignores under the variable the
     // carrier sets.

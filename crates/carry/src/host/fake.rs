@@ -4,7 +4,7 @@
 //! stop it was given told it of the head of main, and when each began. It runs no test for the agents' tool, and keeps
 //! what it was asked to run, giving the words it is set to. Its pull requests are at addresses of its own.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use driver::red_main::{Known, RedCheck, RedTest};
@@ -14,6 +14,9 @@ use tokio::sync::Notify;
 
 use super::{Asking, Branch, Failed, Host, Named, NotMerged, Verdict};
 use crate::held::Stop;
+
+/// What the fake host says of the pull requests commits of main came in by: by commit, or why it cannot say.
+type Pulling = Result<BTreeMap<String, Vec<u64>>, String>;
 
 /// The host's answers, and what it was asked.
 pub(crate) struct Fake {
@@ -40,6 +43,14 @@ pub(crate) struct Fake {
     continuing: Mutex<Option<Result<String, Failed>>>,
     /// What the stop of each verdict and each run of the tests told it of main, in order.
     told: Mutex<Vec<Told>>,
+    /// The pull requests it says a commit of main came in by, where it is given any; a commit not in it has none. With
+    /// none given it has no pull requests, as the local repository.
+    pulling: Mutex<Option<Pulling>>,
+    /// What lets each answer of the pull requests commits came in by go, where it is held until then.
+    pulls_held: Option<Arc<Notify>>,
+    /// The commits it leaves out of its answer of the pull requests commits came in by, as a host that does not say
+    /// each commit it is asked of.
+    pulls_left_out: Mutex<Vec<String>>,
 }
 
 /// What the stop a host was given told it of the head of main.
@@ -81,6 +92,8 @@ pub(crate) enum Asked {
     Reopen(String),
     /// The head of what an item continues.
     Continued(Continues),
+    /// The pull requests these commits of main came in by.
+    MainPulls(Vec<String>),
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -104,7 +117,31 @@ impl Fake {
             began: Mutex::new(Vec::new()),
             continuing: Mutex::new(None),
             told: Mutex::new(Vec::new()),
+            pulling: Mutex::new(None),
+            pulls_held: None,
+            pulls_left_out: Mutex::new(Vec::new()),
         }
+    }
+
+    /// Holds each answer of the pull requests commits of main came in by until `until` lets it go, as a host that is slow.
+    pub(crate) fn holding_pulls(mut self, until: Arc<Notify>) -> Fake {
+        self.pulls_held = Some(until);
+        self
+    }
+
+    /// Says that these commits of main came in by these pull requests, and any other by none, until it is told otherwise.
+    pub(crate) fn pulled(&self, by: BTreeMap<String, Vec<u64>>) {
+        *lock(&self.pulling) = Some(Ok(by));
+    }
+
+    /// Leaves this commit out of its answers of the pull requests commits of main came in by, saying nothing of it.
+    pub(crate) fn pulls_leaving_out(&self, commit: &str) {
+        lock(&self.pulls_left_out).push(commit.to_string());
+    }
+
+    /// Fails to say which pull requests the commits of main came in by, with these words, until it is told otherwise.
+    pub(crate) fn pulls_unsaid(&self, why: &str) {
+        *lock(&self.pulling) = Some(Err(why.to_string()));
     }
 
     /// Gives this when it is asked for the head of what an item continues.
@@ -263,6 +300,24 @@ impl Host for Fake {
 
     async fn open_pulls(&self) -> Result<Option<Vec<OpenPull>>, String> {
         Ok(None)
+    }
+
+    async fn main_pulls(&self, commits: &[String]) -> Result<Option<BTreeMap<String, Vec<u64>>>, String> {
+        lock(&self.asked).push(Asked::MainPulls(commits.to_vec()));
+        if let Some(until) = &self.pulls_held {
+            until.notified().await;
+        }
+        match lock(&self.pulling).clone() {
+            None => Ok(None),
+            Some(Err(why)) => Err(why),
+            Some(Ok(by)) => Ok(Some(
+                commits
+                    .iter()
+                    .filter(|commit| !lock(&self.pulls_left_out).contains(commit))
+                    .map(|commit| (commit.clone(), by.get(commit).cloned().unwrap_or_default()))
+                    .collect(),
+            )),
+        }
     }
 }
 

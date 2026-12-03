@@ -113,6 +113,8 @@ pub mod history;
 
 pub mod judged;
 
+pub mod main_line;
+
 pub mod nightly;
 
 pub mod owner;
@@ -487,6 +489,10 @@ pub struct Driver {
     /// memory and read by nothing that decides. A head read ends it ([`Driver::outside`]); lost in a stop, it is said
     /// again at the next look.
     unread_main: BTreeMap<String, (Time, String)>,
+    /// What the watch of each project's main last said of its first-parent commits ([`main_line`]): what the outside
+    /// says at a moment, kept only in memory and read by nothing that decides; lost in a stop, it is said again at the
+    /// next look.
+    main_lines: BTreeMap<String, main_line::Line>,
     /// What the agents' service last said of each account's usage, and the looks under way ([`usage`]). What the
     /// outside says at a moment, kept only in memory and read by nothing that decides: lost in a stop, it is said again
     /// at the next call under each account, or the next look.
@@ -1113,6 +1119,7 @@ impl Driver {
             checked: BTreeMap::new(),
             looked_at_host: None,
             unread_main: BTreeMap::new(),
+            main_lines: BTreeMap::new(),
             ticked: None,
             answered: BTreeSet::new(),
             pinging: BTreeSet::new(),
@@ -1408,6 +1415,7 @@ impl Driver {
                 Planned {
                     item: Item::new(adding, now, first.clone(), Vec::new()),
                     merging: false,
+                    merge_under_way: false,
                     ended: None,
                     letting_go: false,
                     placed: false,
@@ -1494,6 +1502,7 @@ impl Driver {
                 let planned = Planned {
                     item: held.item.clone(),
                     merging: changes::merging(&held.flow, &held.work),
+                    merge_under_way: changes::merge_under_way(&held.flow, &held.work),
                     ended: match held.standing {
                         Standing::Ended(end) => Some(end),
                         _ => None,
@@ -3226,6 +3235,19 @@ impl Driver {
                 why: why.clone(),
             })
             .collect()
+    }
+
+    /// Takes what the watch of the main branch of the project of this name read of its first-parent commits at the
+    /// time the caller's clock gives, or why it could not ([`main_line::Line::after`]): it holds back no work and
+    /// writes nothing.
+    pub fn main_line(&mut self, now: Time, project: &str, read: Result<Option<Vec<main_line::MainCommit>>, String>) {
+        let line = main_line::Line::after(self.main_lines.get(project), now, read);
+        self.main_lines.insert(project.to_string(), line);
+    }
+
+    /// What the watch of each project's main last said of its first-parent commits, by the project's name.
+    pub fn main_lines(&self) -> &BTreeMap<String, main_line::Line> {
+        &self.main_lines
     }
 
     /// Takes what a source outside the works says now of the project of this name, such as the head of its main

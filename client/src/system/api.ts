@@ -39,6 +39,10 @@ export interface Week {
   added: number;
   sentBack: number;
   failed: number;
+  /// The commits of main committed in it that did not come in through the flow, of the projects the engine can say it of.
+  outsideMain: number;
+  /// The merges recorded in it that main does not hold, of the projects the engine can say it of.
+  unreachable: number;
   /// What the works waited for in it. Absent from an engine that does not say.
   waited?: WeekWaited;
 }
@@ -220,9 +224,57 @@ export interface System {
   /// Each project whose main's head the engine could not read at its latest look: the projects in the order of their
   /// names, none where none is. Absent from an engine that does not say.
   unreadMain?: UnreadMain[];
+  /// For each project whose main the engine reads, in the order of the projects' names: the commits of the span that did
+  /// not come in through the flow and the merges of the span that its main does not hold, or why the engine cannot say.
+  /// Absent from an engine that does not say.
+  outsideMain?: OutsideMain[];
   /// What the works waited for over the span, how long CI took them, and how many slots they held. Absent from an engine
   /// that does not say.
   waited?: Waited;
+}
+
+/// Why the engine cannot say which commits of a project's main came in through the flow: its commits could not be read,
+/// since when the looks have failed (the first of the run that did) and why the latest did; or the project's host has no
+/// pull requests to say how a commit came in.
+export type Cannot = { kind: 'unread'; since: number; why: string } | { kind: 'without' };
+
+/// A commit of a project's main that did not come in through the flow: by the pull requests the host says it came in
+/// by, none where it came in by none.
+export interface OutsideCommit {
+  sha: string;
+  time: number;
+  author: string;
+  subject: string;
+  pulls: number[];
+}
+
+/// A work the engine merged and kept no pull request for, so that the commit it put on main cannot be told.
+export interface Untold {
+  work: number;
+  item: number;
+  at: number;
+}
+
+/// A work recorded as merged, by the engine or ended as merged outside it, whose pull request is the pull request of no
+/// commit of main, with what whoever ended the item said of it, where they said it.
+export interface UnreachableMerge {
+  work: number;
+  item: number;
+  at: number;
+  pull: number;
+  by: 'engine' | 'outside';
+  why?: string;
+}
+
+/// What the engine says of one project's main over the span: the lists are empty where it cannot say.
+export interface OutsideMain {
+  project: string;
+  cannot?: Cannot;
+  /// When commits are counted from; absent where there is no such time.
+  since?: number;
+  untold: Untold[];
+  commits: OutsideCommit[];
+  unreachable: UnreachableMerge[];
 }
 
 /// The main branch of a project is red: the tests and checks that fail on its head, since when the earliest of those

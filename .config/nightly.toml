@@ -120,6 +120,7 @@ paths = [
   "Cargo.toml",
   "crates/backup/",
   "crates/carry/",
+  "crates/carry_base/",
   "crates/claude/",
   "crates/context/",
   "crates/decide/",

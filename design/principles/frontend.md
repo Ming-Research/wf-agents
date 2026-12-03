@@ -8,7 +8,7 @@ Why: The owner works from one place and must find everything there, and does not
 
 ### principle owner-taste-judges
 A design on the owner's page is judged by the owner's taste and use; user research and general design guidelines are no argument against them.
-Why: wf-agents serves only its owner; research and guidelines are the grounds of products made for the public. (Article 8)
+Why: wf-agents serves only its owner; research and guidelines are the grounds of products made for the public. Judged by them, an agent or a reviewer would turn the owner's choice down for a guideline, and the page would drift to a taste nobody here has. (Article 8)
 
 ### principle scarce-emphasis
 The strongest marks (a filled background, colour, motion) and the first places go to what matters most, weaker marks and later places to the rest; one meaning has one colour.
@@ -56,7 +56,7 @@ Why: A question is always about what stands around it: gathered elsewhere, the o
 
 ### principle what-an-agent-keeps-is-readable
 What an agent keeps for its own use the owner can read, each earlier version of it and what changed.
-Why: What an agent keeps for itself and the owner cannot see leaves the owner uneasy about it.
+Why: What an agent keeps for itself and the owner cannot see steers its work unchecked: a wrong note goes on acting with no one to correct it, and the owner is left uneasy about it.
 
 ### principle asks-beside-what-it-is-about
 Where the page asks before it acts, it asks in a line beside what the owner decides by, and not in a dialog laid over it.
@@ -68,7 +68,7 @@ Why: Otherwise the owner learns what a control does only by pressing it, and can
 
 ### principle every-mark-is-explained
 Every extra mark on a chart or in a list (a badge, a weight, a colour, a word, the style of a line) is explained where it is used, in a legend or on pointing at it.
-Why: Without the words the owner cannot read the marks.
+Why: An unexplained mark is guessed at, and the owner acts on a wrong guess; without the words the owner cannot read the marks.
 
 ### principle what-opens-can-be-copied
 What is drawn as a link and opens something on the page can be selected and copied as text.
@@ -76,7 +76,7 @@ Why: The owner copies what the page shows to say what is wrong, and a copied pan
 
 ### principle one-catalogue-of-words
 All the page's own words are in English and come from one catalogue.
-Why: The owner reads the page in English, and one catalogue makes the name of each thing the same wherever the page shows it.
+Why: Words written where they are used end up in another language, or name one thing two ways in two places. The owner reads the page in English, and one catalogue gives each thing the same name wherever the page shows it.
 
 ### principle one-count-of-what-waits
 The owner is shown one count of what waits on them, and each thing it counts is shown where the owner can act on it: every count, mark and notification of what waits reads one list of it.
