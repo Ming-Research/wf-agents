@@ -195,6 +195,20 @@ pub fn plain(text: &str) -> String {
     format!("{}{end}", lines.join("\n"))
 }
 
+/// The launches the data directory's store holds, each with how it ended and why: none where it has no end. Read from the
+/// store's file once the engine has ended.
+pub fn launches(data: &Path) -> Vec<(i64, Option<String>, Option<String>)> {
+    let db = rusqlite::Connection::open(data.join("store.sqlite")).expect("the store opens");
+    let mut query = db
+        .prepare("SELECT l.n, e.how, e.why FROM launches l LEFT JOIN launch_ends e ON e.launch = l.n ORDER BY l.n")
+        .expect("the query is made");
+    query
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .expect("the rows are read")
+        .collect::<Result<_, _>>()
+        .expect("the rows are read")
+}
+
 /// A running engine, stopped when it is dropped.
 pub struct Engine {
     child: Child,
@@ -241,6 +255,13 @@ impl Engine {
             port,
             _output: log,
         }
+    }
+
+    /// Sends the engine's process this signal.
+    pub fn signal(&self, signal: rustix::process::Signal) {
+        let id = i32::try_from(self.child.id()).expect("a process number fits");
+        let pid = rustix::process::Pid::from_raw(id).expect("the engine's process has a number");
+        rustix::process::kill_process(pid, signal).expect("the signal is sent");
     }
 
     /// The next line the engine's log gives, as it was written; empty where the log ended.

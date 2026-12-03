@@ -331,17 +331,9 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
         };
         // The program says the commit it was built from, which installing a build reads from the engine it started.
         let router = router.merge(web::build::router(crate::COMMIT));
-        engine_log::say!("The owner's pages are at {}", works_page(address));
-        let launched = service.driver().launched().clone();
-        engine_log::say!("wf-agents {} launch {} began", launched.program, launched.id.0);
-        if web::works::Engine::of(service.driver()).paused_together.by_engine > 0 {
-            engine_log::say!(
-                "Works were going on when the engine stopped: each is paused until the owner has looked and lets them \
-                 go on with `wf-agents resume --all`."
-            );
-        }
         // A signal that ends the program ends the launch as the loop keeps it, and the process ends as it does where the
-        // owner asked it to stop at once.
+        // owner asked it to stop at once. It is taken before the engine says where it serves, which is what whoever starts it
+        // waits for, so that none that comes after is left to end the program as it is.
         let mut signals = match Signals::new() {
             Ok(signals) => signals,
             Err(why) => {
@@ -354,6 +346,15 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
             let name = signals.first().await;
             signalled.ending(store::EndHow::Signal, format!("the program was sent {name}"));
         });
+        engine_log::say!("The owner's pages are at {}", works_page(address));
+        let launched = service.driver().launched().clone();
+        engine_log::say!("wf-agents {} launch {} began", launched.program, launched.id.0);
+        if web::works::Engine::of(service.driver()).paused_together.by_engine > 0 {
+            engine_log::say!(
+                "Works were going on when the engine stopped: each is paused until the owner has looked and lets them \
+                 go on with `wf-agents resume --all`."
+            );
+        }
         let server_ended = service.handle();
         let ended = loop_and_server(service.run(inbox), web::serve(listener, router, page::FILES), |why| {
             server_ended.ending(store::EndHow::Server, format!("the server of the pages ended: {why}"));

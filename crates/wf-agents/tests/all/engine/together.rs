@@ -2,7 +2,7 @@
 //! the others in the batch and goes on again once `resume --all` lets it on. And the stop of the engine, which is asked
 //! for on the command line alone.
 
-use crate::engine::{Engine, Place, SCRIPT, plain};
+use crate::engine::{Engine, Place, SCRIPT, launches, plain};
 
 #[test]
 fn pause_all_pauses_the_work_going_on_and_resume_all_lets_it_on_again_from_the_command_line() {
@@ -73,6 +73,30 @@ fn a_stop_at_once_waits_for_its_yes_and_a_stop_with_nothing_under_way_ends_the_e
     );
     assert_eq!(engine.says(&["stop"]), "The engine stopped; no round was under way.\n");
     assert!(engine.ended().success(), "a stop ends the engine with status 0");
+    // The stop the owner asked for is how the first launch ended.
+    let first = launches(&place.data());
+    assert_eq!(first.len(), 1, "{first:?}");
+    assert_eq!(first[0].1.as_deref(), Some("Stopped"), "{first:?}");
     let again = Engine::start(&place);
     assert!(plain(&again.says(&["list"])).starts_with("Works go on; "));
+}
+
+// A signal that would end the program ends the engine in order instead, with status 0, and the launch's end is kept as
+// that signal, saying which. Fails where the signal kills the program, which then has no exit code, or where the launch
+// is left with no end or with another.
+#[test]
+fn a_signal_that_would_end_the_program_ends_the_engine_in_order_and_keeps_its_launch_as_ended_by_it() {
+    let place = Place::new(SCRIPT);
+    let mut engine = Engine::start(&place);
+    engine.signal(rustix::process::Signal::TERM);
+    let status = engine.ended();
+    assert_eq!(status.code(), Some(0), "the signal ended the program: {status:?}");
+    assert_eq!(
+        launches(&place.data()),
+        [(
+            1,
+            Some("Signal".to_string()),
+            Some("the program was sent TERM".to_string())
+        )]
+    );
 }

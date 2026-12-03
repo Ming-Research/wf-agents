@@ -38,6 +38,9 @@ web = { path = "../web" }
 # The guard of defaults (`src/silent.rs`) reads each source with a Rust parser, with the line of each token, and the
 # project's declaration for which files are tests.
 proc-macro2 = { workspace = true, features = ["span-locations"] }
+# The tests of the engine as a program read the launches it kept from its store's file and send it a signal.
+rusqlite.workspace = true
+rustix = { workspace = true, features = ["process"] }
 syn = { workspace = true, features = ["full", "visit"] }
 test_support = { path = "../test_support" }
 third-party = { path = "../third-party" }
