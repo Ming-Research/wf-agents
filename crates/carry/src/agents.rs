@@ -2627,10 +2627,8 @@ pub(crate) async fn see_what_a_held_read_leaves(
     if !looking.awaiting() || reads_only || !came.asks.is_empty() {
         return Ok(());
     }
+    // Where no act answers what the return deals with, no block is named, and nothing is looked at.
     let reads = answered_by(came.dealt_with.as_deref().unwrap_or_default());
-    if reads.is_empty() {
-        return Ok(());
-    }
     came.seen = looking.seen(place, &reads).await?;
     Ok(())
 }
