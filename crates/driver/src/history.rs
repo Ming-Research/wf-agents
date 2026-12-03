@@ -918,6 +918,41 @@ mod tests {
         );
     }
 
+    // A cell that got slower raises its line only once its slow rounds are more than the top one in twenty of its whole
+    // history and the one value past it: with so many fast rounds already, that takes more slow rounds than a short
+    // history needs. The limit of a round of an act grows with its tries meanwhile, so that a slow round succeeds.
+    #[test]
+    fn a_cells_line_rises_after_so_many_slow_rounds_as_the_size_of_its_history_makes_it() {
+        let rounds = |fast: usize, slow: usize| -> Vec<ActRound> {
+            let round = |ms| ActRound {
+                cell: Some(CellId::from("merge")),
+                ms,
+            };
+            (0..fast)
+                .map(|_| round(100))
+                .chain((0..slow).map(|_| round(250)))
+                .collect()
+        };
+        let merge = CellId::from("merge");
+        let line = |fast, slow| {
+            let rounds = rounds(fast, slow);
+            let refs: Vec<&ActRound> = rounds.iter().collect();
+            act_line(&refs, &merge, 19)
+        };
+        assert_eq!(
+            line(400, 22),
+            Some(100.0),
+            "22 of 422: the 22nd largest is still a fast round"
+        );
+        assert_eq!(
+            line(400, 23),
+            Some(400.0),
+            "23 of 423: twice the slow one, past the median"
+        );
+        assert_eq!(line(20, 2), Some(100.0), "2 of 22");
+        assert_eq!(line(20, 3), Some(400.0), "3 of 23");
+    }
+
     #[test]
     fn a_rounds_lines_are_its_cells_and_its_cost_is_judged_among_rounds_on_its_model() {
         let history = vec![

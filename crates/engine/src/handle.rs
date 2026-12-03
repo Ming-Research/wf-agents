@@ -1643,6 +1643,16 @@ pub fn carried(flow: &Compiled, work: &Work, run: RunId) -> run::Together {
     run::carried(&log(flow, work, run, &told).rounds, questions_block(flow, work, run))
 }
 
+/// How many of the rounds of the run before its `number`th failed in passing, in a row from the one before it, as the
+/// deciding code counts them to wait and to pause (`run::passing_before`): the carrier of an engine's act gives its round
+/// a limit that grows with them.
+pub fn passing_before(flow: &Compiled, work: &Work, run: RunId, number: usize) -> u32 {
+    // default: told is none only for a run that never started, which has no rounds, so the empty result is the true
+    // one.
+    let told = told(&flow.flow, &work.records, run).unwrap_or_default();
+    run::passing_before(&log(flow, work, run, &told), number)
+}
+
 /// The block the questions of the run's cell are written in, where it has its own.
 fn questions_block<'f>(flow: &'f Compiled, work: &Work, run: RunId) -> Option<&'f BlockId> {
     let started = work.records.started.iter().find(|s| s.run == run)?;

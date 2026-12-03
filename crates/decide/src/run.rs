@@ -1186,8 +1186,14 @@ fn sent_back(round: &Round) -> bool {
 /// The failures the run's last rounds ended in, in a row, the last first: those since the owner last let the work on,
 /// up to the last round that did not fail.
 fn failures_in_a_row(log: &Log) -> impl Iterator<Item = Failure> + '_ {
-    let since = log.let_on.min(log.rounds.len());
-    (log.rounds[since..].iter().rev()).map_while(|round| match &round.returned {
+    failures_of(&log.rounds, log.let_on)
+}
+
+/// The failures of these rounds, in a row from the last, counted from where the owner let the work on after `let_on`
+/// of them had ended.
+fn failures_of(rounds: &[Round], let_on: usize) -> impl Iterator<Item = Failure> + '_ {
+    let since = let_on.min(rounds.len());
+    (rounds[since..].iter().rev()).map_while(|round| match &round.returned {
         Some(Return::Failed { failure, .. }) => Some(*failure),
         _ => None,
     })
@@ -1196,6 +1202,17 @@ fn failures_in_a_row(log: &Log) -> impl Iterator<Item = Failure> + '_ {
 /// How many of the run's last rounds in a row failed in passing ([`failures_in_a_row`]).
 fn passing_in_a_row(log: &Log) -> u32 {
     failures_in_a_row(log).filter(|f| *f == Failure::Passing).count() as u32
+}
+
+/// How many of the rounds of the run before its `number`th (the first being one) failed in passing, in a row from the
+/// one before it and since the owner last let the work on, as the engine counts them to wait and to pause
+/// ([`passing_in_a_row`]). The `number`th round itself is left out: while it is under way it has returned nothing, and
+/// a row counted from it would be none.
+pub fn passing_before(log: &Log, number: usize) -> u32 {
+    let before = number.saturating_sub(1).min(log.rounds.len());
+    failures_of(&log.rounds[..before], log.let_on)
+        .filter(|f| *f == Failure::Passing)
+        .count() as u32
 }
 
 /// How many of the run's last rounds in a row the host kept from running for now ([`failures_in_a_row`]). Such a round

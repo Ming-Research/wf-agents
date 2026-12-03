@@ -253,16 +253,27 @@ fn began(round: &Round) -> Option<work::Time> {
     work::sessions::began_at(&round.kept, round.run, round.number).and_then(|at| round.kept.time_of(at))
 }
 
-/// How long the round's act may run before it is stopped: the line of what the rounds of its cell took before, which
-/// the round is given ([`driver::history::Lines::act_time`]). None where the cell has too short a history for a line,
-/// and for the check, which waits for the project's CI: the tests of a run have a line of their own, and stopping the
-/// check would have the run dispatched again.
-fn act_limit(round: &Round) -> Option<Duration> {
+/// How long a round of an act may run before it is stopped, given the line of what the rounds of its cell took before,
+/// in milliseconds, and how many rounds of its run failed in passing in a row before it: the line, and one more line for
+/// each of those. A cell that really got slower is stopped at its line on every try, and a stopped round is no history,
+/// so the line never rises; each try is let run longer than the one before, so that a round that takes so long
+/// succeeds, and enters the history with the time it took.
+fn limit_of(line_ms: f64, before: u32) -> Duration {
+    Duration::from_millis((line_ms.ceil() as u64).saturating_mul(1 + u64::from(before)))
+}
+
+/// How long the round's act may run before it is stopped ([`limit_of`]), with how many rounds of its run failed in
+/// passing in a row before it, as the engine counts them to wait and to pause ([`engine::passing_before`]). None where
+/// the cell has too short a history for a line ([`driver::history::Lines::act_time`]), and for the check, which waits
+/// for the project's CI: the tests of a run have a line of their own, and stopping the check would have the run
+/// dispatched again.
+fn act_limit(round: &Round) -> Option<(Duration, u32)> {
     if round.cell.act.as_deref() == Some("check") {
         return None;
     }
-    let ms = round.lines.act_time.filter(|ms| ms.is_finite() && *ms > 0.0)?;
-    Some(Duration::from_millis(ms.ceil() as u64))
+    let line = round.lines.act_time.filter(|ms| ms.is_finite() && *ms > 0.0)?;
+    let before = engine::passing_before(&round.flow, &round.kept, round.run, round.number);
+    Some((limit_of(line, before), before))
 }
 
 /// Forgets the rounds of the work the loop has taken the end of, as its records show them.
@@ -294,14 +305,17 @@ impl<H: Host> Rounds for Acts<H> {
         let limit = act_limit(&round).zip(round.cell.act.clone());
         tokio::spawn(async move {
             let done = match limit {
-                Some((limit, act)) => match tokio::time::timeout(limit, inner.act(&round, &teller, &mut stop)).await {
-                    Ok(done) => done,
-                    Err(_) => Err(Failed::passing(format!(
-                        "the {act} did not end within {} seconds, the line of what the rounds of its cell took before, \
-                         and was stopped",
-                        limit.as_secs().max(1)
-                    ))),
-                },
+                Some(((limit, before), act)) => {
+                    match tokio::time::timeout(limit, inner.act(&round, &teller, &mut stop)).await {
+                        Ok(done) => done,
+                        Err(_) => Err(Failed::passing(format!(
+                            "the {act} did not end within {} seconds on its try number {}, the line of what the rounds of \
+                         its cell took before, widened by one line for each try before it, and was stopped",
+                            limit.as_secs().max(1),
+                            before + 1
+                        ))),
+                    }
+                }
                 None => inner.act(&round, &teller, &mut stop).await,
             };
             match done {
