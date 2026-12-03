@@ -69,14 +69,129 @@ fn stuck_after_pausing(w: &mut World, writes: &[(&str, Says)], pausing: bool) ->
             },
         })
         .collect();
-    stuck_blocks(
+    let blocks = stuck_blocks(
         &w.flow,
         &w.records,
         run,
         &["background".into()],
         &writes,
         &deep_is_a_choice(),
-    )
+    );
+    assert_eq!(
+        blocks,
+        one_copy_for_each_block(
+            &w.flow,
+            &w.records,
+            run,
+            &["background".into()],
+            &writes,
+            &deep_is_a_choice()
+        ),
+        "the blocks differ from those of a walk on its own copy of the records for each block"
+    );
+    blocks
+}
+
+/// What `stuck_blocks` says, worked out as its documentation says it: the walk is taken on a copy of the records with
+/// the finish added, and, where that leaves the work held for what cells write, once more on a copy of its own for each
+/// block of the cell that could be written in turn, with each value of a choice, and for the blocks that are no choice
+/// together where none alone is enough.
+fn one_copy_for_each_block(
+    flow: &Flow,
+    records: &decide::Records,
+    run: RunId,
+    dealt_with: &[BlockId],
+    writes: &[Write],
+    choices: &BTreeMap<BlockId, Vec<String>>,
+) -> Vec<BlockId> {
+    let cell = &flow.cells()[flow
+        .place(
+            &records
+                .started
+                .iter()
+                .find(|s| s.run == run)
+                .expect("the run started")
+                .cell,
+        )
+        .expect("the cell is in the flow")];
+    let leaves_to_cells = |decision: &Decision| match decision {
+        Decision::Stalled { by, .. } => !by.is_empty(),
+        Decision::Wait { on, .. } => {
+            !on.is_empty()
+                && on.iter().all(|waited| match waited {
+                    Waited::Precondition { by, .. } | Waited::New { by, .. } => {
+                        by.iter().any(|m| matches!(m, Maker::Cell { .. }))
+                            && !by.iter().any(|m| matches!(m, Maker::Outside { .. }))
+                    }
+                    _ => false,
+                })
+        }
+        _ => false,
+    };
+    let stalled = |extra: &[(&BlockId, Option<&str>)]| {
+        let mut with = records.clone();
+        let at = with.next_place();
+        let mut writes = writes.to_vec();
+        writes.extend(extra.iter().map(|(block, value)| Write {
+            block: (*block).clone(),
+            meaning_unchanged: false,
+            value: value.map(str::to_string),
+            empty: false,
+        }));
+        with.finished.push(decide::Finished {
+            run,
+            at,
+            writes,
+            dealt_with: Some(dealt_with.to_vec()),
+            waits_for: None,
+        });
+        leaves_to_cells(&decide::decide_in(flow, &with, decide::Room::FREE))
+    };
+    if !stalled(&[]) {
+        return Vec::new();
+    }
+    let ever_held_something = |block: &BlockId| {
+        (records.written.iter().any(|w| &w.block == block && !w.empty))
+            || (records.finished.iter()).any(|f| f.writes.iter().any(|w| &w.block == block && !w.empty))
+    };
+    let dialogues: Vec<&BlockId> = (cell.dialogues.keys())
+        .chain(cell.verdicts.values().map(|v| &v.dialogue))
+        .collect();
+    let candidates: Vec<&BlockId> = (cell.outputs.iter())
+        .filter(|block| !dialogues.contains(block) && !cell.runs_on.contains(*block))
+        .filter(|block| !writes.iter().any(|w| &w.block == *block))
+        .filter(|block| !ever_held_something(block))
+        .collect();
+    let lets_go = |block: &BlockId| -> bool {
+        match choices.get(block) {
+            Some(values) => values.iter().any(|value| !stalled(&[(block, Some(value.as_str()))])),
+            None => !stalled(&[(block, None)]),
+        }
+    };
+    let alone: Vec<BlockId> = (candidates.iter())
+        .filter(|block| lets_go(block))
+        .map(|block| (**block).clone())
+        .collect();
+    if !alone.is_empty() {
+        return alone;
+    }
+    let plain: Vec<&BlockId> = (candidates.iter())
+        .filter(|block| !choices.contains_key(**block))
+        .copied()
+        .collect();
+    let all: Vec<(&BlockId, Option<&str>)> = plain.iter().map(|block| (*block, None)).collect();
+    if plain.len() < 2 || stalled(&all) {
+        return Vec::new();
+    }
+    let mut needed = all;
+    for block in &plain {
+        let without: Vec<(&BlockId, Option<&str>)> =
+            (needed.iter()).filter(|(kept, _)| kept != block).copied().collect();
+        if !stalled(&without) {
+            needed = without;
+        }
+    }
+    needed.into_iter().map(|(block, _)| block.clone()).collect()
 }
 
 // The item's case: the research says no deeper look is needed and hands in no plan, so nothing runs the implementation,
@@ -103,6 +218,19 @@ fn a_plan_that_has_a_version_already_is_no_block_the_return_lacks() {
     // The research runs again for the background and changes nothing: the work would stall at the merge, but the plan
     // has a version, so there is no block of the research's that has none.
     assert!(stuck_after(&mut w, &[("deep", Value("no"))]).is_empty());
+}
+
+// The research has many blocks it could be told to write, and only the plan, which the implementation reads, would let
+// the work go on: the walk is taken once for each block, and only the plan is named.
+#[test]
+fn a_cell_with_many_blocks_to_write_is_told_only_the_one_that_would_let_the_work_go_on() {
+    let research = cell(
+        "research",
+        &["background"],
+        &["deep", "notes", "risks", "sources", "plan", "summary"],
+    );
+    let mut w = research_to_merge(research);
+    assert_eq!(stuck_after(&mut w, &[("deep", Value("no"))]), ["plan".into()]);
 }
 
 #[test]
