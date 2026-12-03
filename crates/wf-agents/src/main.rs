@@ -12,7 +12,10 @@
 //! - `third_party`, a test: every crate has the crate `third-party` as a dev-dependency, which names each third-party
 //!   crate with every feature the crates ask for.
 
-#![cfg_attr(test, allow(clippy::disallowed_methods, reason = "tests start programs to make what they test"))]
+#![cfg_attr(
+    test,
+    allow(clippy::disallowed_methods, reason = "the tests start programs of their own")
+)]
 #[cfg(test)]
 #[macro_use]
 extern crate test_support;

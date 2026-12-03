@@ -33,7 +33,10 @@ use crate::cli;
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Purpose<'a> {
     /// Git, for one of the reasons [`Git`] names, given what every git command of the engine's is given ([`git`]).
-    Git(Git),
+    Git {
+        #[cfg_attr(not(test), expect(dead_code, reason = "the tests count git by it"))]
+        why: Git,
+    },
     /// `gh`, by the name the host's settings give it: a call of GitHub's API, or one of `gh`'s commands, made as the
     /// engine's GitHub App with its installation's token (decision the-engine-acts-on-github-as-its-app). Each such
     /// call goes over the network to GitHub, which takes far longer than the start; a client of GitHub's API in the
@@ -135,8 +138,8 @@ pub(crate) fn command_std(purpose: Purpose<'_>) -> std::process::Command {
 /// caller gives one.
 pub(crate) fn git(purpose: Git, dir: &Path, settings: &[String], args: &[&str]) -> std::process::Command {
     #[cfg(test)]
-    tests::record(Purpose::Git(purpose), Some(dir), args);
-    let mut command = started(Purpose::Git(purpose));
+    tests::record(Purpose::Git { why: purpose }, Some(dir), args);
+    let mut command = started(Purpose::Git { why: purpose });
     command
         .arg("-C")
         .arg(dir)
@@ -160,7 +163,7 @@ fn started(purpose: Purpose<'_>) -> std::process::Command {
     if let Some(name) = name {
         command.arg0(name);
     }
-    if let Purpose::Git(_) = purpose {
+    if let Purpose::Git { .. } = purpose {
         command
             .args(crate::git::SAFE)
             .env_clear()
@@ -189,7 +192,7 @@ impl<'a> Purpose<'a> {
     /// The program this purpose starts.
     fn program(self) -> Program<'a> {
         match self {
-            Purpose::Git(_) => Program::Named("git"),
+            Purpose::Git { .. } => Program::Named("git"),
             Purpose::GitHub(name)
             | Purpose::AppToken(name)
             | Purpose::Round(name)

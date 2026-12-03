@@ -7,7 +7,10 @@
 //! session the engine names: begun under the id the engine works out for it (`--session-id`) and gone on in under it
 //! (`--resume`).
 
-#![cfg_attr(test, allow(clippy::disallowed_methods, reason = "tests start programs to make what they test"))]
+#![cfg_attr(
+    test,
+    allow(clippy::disallowed_methods, reason = "the tests start programs of their own")
+)]
 #[cfg(test)]
 #[macro_use]
 extern crate test_support;

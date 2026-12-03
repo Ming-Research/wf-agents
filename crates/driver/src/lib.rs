@@ -93,7 +93,10 @@
 //!
 //! It keeps, while a round or a call is under way, where it stands as what carries it out says as it goes ([`along`]).
 
-#![cfg_attr(test, allow(clippy::disallowed_methods, reason = "tests start programs to make what they test"))]
+#![cfg_attr(
+    test,
+    allow(clippy::disallowed_methods, reason = "the tests start programs of their own")
+)]
 #[cfg(test)]
 #[macro_use]
 extern crate test_support;

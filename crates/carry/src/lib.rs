@@ -34,7 +34,10 @@
 //!   or the login directory of the account in use, the program's directory, and the usage its stream says.
 //! - [`keychain`]: the tokens of the accounts, kept in the login keychain.
 
-#![cfg_attr(test, allow(clippy::disallowed_methods, reason = "tests start programs to make what they test"))]
+#![cfg_attr(
+    test,
+    allow(clippy::disallowed_methods, reason = "the tests start programs of their own")
+)]
 #[cfg(test)]
 #[macro_use]
 extern crate test_support;

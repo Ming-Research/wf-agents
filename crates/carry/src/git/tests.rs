@@ -1143,7 +1143,7 @@ fn a_git_waited_for_in_a_thread_is_given_none_of_the_engines_environment_but_wha
 #[tokio::test]
 async fn a_git_waited_for_in_a_task_is_given_none_of_the_engines_environment_but_what_is_kept() {
     let repo = Repo::new("true");
-    let dump = git(&repo.project.repo, &DUMP).await.unwrap();
+    let dump = git(Git::Read, &repo.project.repo, &DUMP).await.unwrap();
     assert_environment_is_only_what_is_kept(&dump);
 }
 

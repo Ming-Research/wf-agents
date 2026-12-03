@@ -34,10 +34,10 @@ pub(crate) fn record(purpose: Purpose<'_>, dir: Option<&Path>, args: &[&str]) {
 /// The name a start of the purpose is counted by.
 pub(crate) fn name(purpose: Purpose<'_>) -> &'static str {
     match purpose {
-        Purpose::Git(Git::Read) => "git read",
-        Purpose::Git(Git::Change) => "git change",
-        Purpose::Git(Git::Remote) => "git remote",
-        Purpose::Git(Git::Settings) => "git settings",
+        Purpose::Git { why: Git::Read } => "git read",
+        Purpose::Git { why: Git::Change } => "git change",
+        Purpose::Git { why: Git::Remote } => "git remote",
+        Purpose::Git { why: Git::Settings } => "git settings",
         Purpose::GitHub(_) => "github",
         Purpose::AppToken(_) => "app token",
         Purpose::AppSigning => "app signing",
@@ -139,24 +139,29 @@ fn a_child_is_given_of_the_engines_environment_only_what_is_kept() {
 #[test]
 fn every_git_command_is_given_safe_and_only_what_is_kept_of_a_cleared_environment() {
     for purpose in [Git::Read, Git::Change, Git::Remote, Git::Settings] {
-        let git = git(purpose, Path::new("/"), &["core.quotepath=off".to_string()], &["status"]);
+        let settings = ["core.quotepath=off".to_string()];
+        let git = git(purpose, Path::new("/"), &settings, &["status"]);
         let program = Path::new(git.get_program());
         assert!(program.is_absolute(), "{purpose:?}: {}", program.display());
         assert_eq!(named(program.as_os_str()), "git");
         let args: Vec<String> = git.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
-        assert_eq!(args[..crate::git::SAFE.len()], crate::git::SAFE, "{purpose:?}: {args:?}");
-        let rest = &args[crate::git::SAFE.len()..];
+        let safe = crate::git::SAFE;
+        assert_eq!(args[..safe.len()], safe, "{purpose:?}: {args:?}");
+        let rest = &args[safe.len()..];
         assert_eq!(rest, ["-C", "/", "-c", "core.quotepath=off", "status"], "{purpose:?}");
         let shown = format!("{git:#?}");
-        assert!(shown.contains("clear: true"), "{purpose:?}: the environment is not cleared first: {shown}");
+        assert!(
+            shown.contains("clear: true"),
+            "{purpose:?}: the environment is not cleared first: {shown}"
+        );
         let given: Vec<(String, Option<String>)> = (git.get_envs())
             .map(|(name, value)| {
                 let value = value.map(|value| value.to_string_lossy().into_owned());
                 (name.to_string_lossy().into_owned(), value)
             })
             .collect();
-        let mut wanted: Vec<(String, Option<String>)> =
-            (kept().iter()).map(|(name, value)| (name.clone(), Some(value.clone()))).collect();
+        let kept_given = kept().iter().map(|(name, value)| (name.clone(), Some(value.clone())));
+        let mut wanted: Vec<(String, Option<String>)> = kept_given.collect();
         wanted.push(("GIT_TERMINAL_PROMPT".to_string(), Some("0".to_string())));
         wanted.sort();
         assert_eq!(given, wanted, "{purpose:?}");
