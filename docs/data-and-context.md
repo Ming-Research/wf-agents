@@ -330,7 +330,7 @@ new session lacks it.
 ## The engineer flow, laid out by this design
 
 45. The engineer flow, cell by cell, in the order of the walk. "Plan" is the group of `plan_owner`, `plan_agent` and
-    `acceptance`; "change" the group of `code`, `title`, `decisions`, `evidence`, `tests` and `head`.
+    `acceptance`; "change" the group of `code`, `title`, `evidence`, `tests` and `head`.
     A dialogue is named by the datum its two sides write. Every agent's cell reads every cell's questions and every
     cell's words (33, 35); each cell that may ask also watches its own questions and its own words (30, 35); a cell that
     reads `tree_entries` is given the entries it names whole, and reads the tree further as its rules say (25). None of
@@ -348,7 +348,7 @@ new session lacks it.
     | P2 Design tree review | | plan, `tree_review` | `background`, `tree`, `tree_entries` | `tree_ok` every time; points in `tree_review` where it fails |
     | Q1 The owner's choices | no deep research; `plan_ok` and `tree_ok` are yes | plan | `background`, `better_found`, `plan_review`, `tree_review`, `plan_doubts`, `tree`, `tree_entries` | questions about the plan's choices; the plan and `tree_entries`, where the owner takes an option other than its own |
     | Q2 The owner's choices | deep research; `plan_ok` and `tree_ok` are yes | plan, Q1's questions | `background`, `better_found`, `plan_review`, `tree_review`, `plan_doubts`, `tree`, `tree_entries` | questions about the plan's choices; the plan and `tree_entries`, where the owner takes an option other than its own |
-    | I1 Implement | | plan, `plan_doubts`, `review`, `test_review`, `design_review`, `testing`, `check`, `mergeable_found` | `background`, `tree`, `tree_entries` | `code`, `title`, `decisions`, `evidence`, `head` by its commits; answers in `review`, `test_review`, `design_review` and `testing`; doubts in `plan_doubts`; questions, which hold the engine's (34) |
+    | I1 Implement | | plan, `plan_doubts`, `review`, `test_review`, `design_review`, `testing`, `check`, `mergeable_found` | `background`, `tree`, `tree_entries` | `code`, `title`, `evidence`, `head` by its commits; answers in `review`, `test_review`, `design_review` and `testing`; doubts in `plan_doubts`; questions, which hold the engine's (34) |
     | I2 Look at whether the work merges | | `head`, `main` | | `mergeable_found`, only where the branch does not merge into main without a conflict, or the tree of the merge has files of the design tree that are not in the forms the tree's rules give; the check before the merge finds the same again at the commit it merges |
     | T1 Code review | | change, `review` | plan, `background`, `tree`, `tree_entries` | `review_ok` every time; points in `review` where it fails |
     | T2 Test review | | change, `test_review` | plan, `background`, `tree`, `tree_entries` | `test_ok` and `needs_testing` every time; points in `test_review` where it fails |

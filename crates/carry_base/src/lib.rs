@@ -10,7 +10,8 @@
 //! - [`keychain`]: the tokens of the accounts, kept in the login keychain.
 //! - [`session`]: the sessions of each line of each work, worked out from the installation's id.
 //! - [`permissions`]: what the agents of a line may run, and what they are told of it.
-//! - [`programs`]: the programs the engine starts as children, and what they are given of the engine's environment.
+//! - [`programs`]: the one entry by which every program is started, for a purpose of its list, and what the
+//!   children are given of the engine's environment.
 //! - [`cli`]: the command line of a round, the same for every program: its environment, its session, the files its
 //!   hooks read and write, and its stream, read by the program's reader, made into what came back and what it took.
 //! - `cost`: what a call to the model cost, from its tokens.
@@ -19,6 +20,10 @@
 //!   service's errors in and by the words of what it reported.
 //! - [`returns`]: what came back, read in the form of return of its flow against the cell it was entered for.
 
+#![cfg_attr(
+    test,
+    allow(clippy::disallowed_methods, reason = "the tests start programs of their own")
+)]
 #[cfg(test)]
 #[macro_use]
 extern crate test_support;

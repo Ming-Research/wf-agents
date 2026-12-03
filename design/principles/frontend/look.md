@@ -8,19 +8,19 @@ Why: The owner reads many works and many blocks at once, and every row spent on 
 
 ### principle full-width
 Content takes the full width of the window: no centred column, and no cards round what is already in a table.
-Why: A chart and a table need every column (principle room-goes-to-content).
+Why: A centred column or a card round a table takes width from the chart and the table, which then cut or drop columns they need (principle room-goes-to-content).
 
 ### principle few-sizes-two-weights
 Text has four sizes and two weights, and no others: one size for labels and tags, one for secondary words and everything in monospace, one for body text, and one, semibold, for the title of the page and of a panel. Numbers are tabular.
-Why: A few sizes far enough apart read as an order at a glance.
+Why: Many sizes and weights close to each other give no order to read and look like mistakes; a few sizes far enough apart read as an order at a glance.
 
 ### principle monospace-for-names-and-values
 Ids, the names of blocks, values and versions are in monospace.
-Why: They are what the owner types and compares letter by letter.
+Why: They are what the owner types and compares letter by letter, and in a proportional font look-alike characters (l, 1, I; 0, O) are misread and a name is typed wrong.
 
 ### principle colour-only-for-state
 A colour marks a state or a mark, never decoration. A mark or a tag takes the colour itself, small text its darker step, and a fill its tint.
-Why: So that a colour always means one thing (principle scarce-emphasis).
+Why: A colour used for decoration is read as a state, and one colour with two meanings is read as the wrong one: a colour always means one thing (principle scarce-emphasis).
 
 ### principle quiet-motion
 Under the pointer, what can be pressed is filled with the accent's tint and a row of a list is a step darker, quickly; nothing on the page moves for looks.
@@ -28,11 +28,11 @@ Why: Motion is kept for what the owner did and for what really changed (principl
 
 ### principle focus-always-shows
 Whatever holds the keyboard's focus shows it by an outline in the accent.
-Why: So that the page can be used with the keyboard.
+Why: With no sign of where the focus is, a keyboard user presses and types into something they cannot see, so the page cannot be used with the keyboard.
 
 ### principle widths-are-the-owners
 An edge that divides two parts drags, shows under the pointer that it does, keeps its width in the browser, and goes back to the width the page works out on a double click.
-Why: Cut words can then be read in full where they stand.
+Why: A width fixed by the page cuts a long name or value, with no way to read it in full except to leave the place; with the edge dragged, cut words can be read in full where they stand.
 
 ### principle say-a-thing-once
 What belongs to the whole view is said in the view's line, or in a band of the chart's own rows, and a panel says only what differs from it. The view's line may also name a thing a band draws, as the same way into its panel on every chart of the view.
@@ -48,11 +48,11 @@ Why: A table is read across many rows at once, and rows that wrap slow the readi
 
 ### principle no-raw-values-in-styles
 A style of the page writes no raw value of a colour, a size or a space: it uses the look's named values, and the checks a change passes before it merges hold it to that. A media condition cannot read a named value, so its breakpoints are listed in the check, each with its reason.
-Why: So that no change goes round the look. A breakpoint is the one value that cannot be named, so each is listed with its reason, and a new one turns the check red until it is listed on purpose.
+Why: A raw value written into one style drifts from the look's and the next change copies it, so the look is no longer one; held to named values, no change goes round it. A breakpoint cannot be named, so each is listed with its reason, and a new one turns the check red until it is listed on purpose.
 
 ### principle an-agents-heading-is-small
 A heading in what an agent wrote, of whatever level, is drawn as a small heading.
-Why: An agent's heading must not stand above the page's own.
+Why: An agent's heading drawn large would stand above the page's own and be read as part of the page's structure.
 
 ### principle marks-are-drawn-not-typed
 A mark is a drawn sign, never a character such as a tick, a triangle or a circle.

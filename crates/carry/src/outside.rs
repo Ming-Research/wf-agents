@@ -28,6 +28,7 @@ use work::Time;
 use program::{CheckStart, Program, Start};
 
 use crate::account::Credential;
+use crate::programs::Purpose;
 use crate::settings::{Agents, Settings};
 use crate::{account, cli, failure, process};
 
@@ -115,7 +116,7 @@ impl Check {
     /// The agents' program's command line for this start of it, its environment, with the credential, and its
     /// directory.
     fn command(&self, start: &Start, credential: &Credential) -> Command {
-        let mut command = crate::programs::command(&self.command);
+        let mut command = crate::programs::command(Purpose::OutsideCheck(&self.command));
         command
             .args(&start.args)
             .env_clear()

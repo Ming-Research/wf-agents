@@ -29,6 +29,7 @@ use tokio::process::Command;
 use tokio::sync::oneshot;
 
 use crate::held::Stop;
+use crate::programs::Purpose;
 
 /// How long a process group told to stop with TERM is given to end before it is killed.
 pub const STOP_WAIT: Duration = Duration::from_secs(3);
@@ -512,7 +513,7 @@ fn list_each((every, lister): (Duration, &'static str), sender: tokio::sync::wat
 /// The process table as `lister` lists it, within `limit`; why where it cannot be run or fails, or where it has not
 /// ended once `limit` has passed, when it is killed.
 fn listed_within(lister: &str, limit: Duration) -> Table {
-    let mut child = (std::process::Command::new(lister).args(TABLE))
+    let mut child = (crate::programs::command_std(Purpose::ProcessTable(lister)).args(TABLE))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -559,7 +560,7 @@ fn listed_within(lister: &str, limit: Duration) -> Table {
 /// the program's own, as the process table now says, listed by `lister`: see [`noted_in`]. Why, where the process table
 /// cannot be listed or read, or the file cannot be written.
 async fn note(program: u32, noted: &Mutex<Noted>, lister: &str) -> Result<(), String> {
-    let table = table_of(lister, ps_of(lister, &TABLE).await?);
+    let table = table_of(lister, ps_of(Purpose::ProcessTable(lister), &TABLE).await?);
     noted_in(program, noted, &table).await
 }
 
@@ -658,7 +659,7 @@ impl Overseer {
     /// The overseer of the group, and of the groups the program's file notes where it has one, which gives a group it
     /// tells TERM `stop_wait` before it kills it; or why no shell could be started for it.
     fn of(group: u32, file: Option<&Path>, stop_wait: Duration) -> Result<Overseer, String> {
-        let mut command = Command::new("sh");
+        let mut command = crate::programs::command(Purpose::Overseer);
         let wait = seconds(stop_wait);
         // default: a program with no file gives the shell an empty name, of which `tail` reads no groups, and it stops
         // the program's own group alone.
@@ -880,20 +881,21 @@ async fn ours(group: u32, written: &str, dir: &Path) -> Result<bool, String> {
 
 /// What `ps` prints of a process, or none where it has no such process; why where `ps` cannot be run or fails.
 async fn ps(args: &[&str]) -> Result<Option<String>, String> {
-    ps_of("ps", args).await
+    ps_of(Purpose::ProcessLook("ps"), args).await
 }
 
-/// What this program, which prints as `ps` does, prints of a process: none where it has no such process, which `ps`
-/// says by ending with 1 and printing nothing; why where it cannot be run or ends otherwise than so.
-async fn ps_of(program: &str, args: &[&str]) -> Result<Option<String>, String> {
-    let shown = Command::new(program)
+/// What the program of the purpose, which prints as `ps` does, prints of a process: none where it has no such process,
+/// which `ps` says by ending with 1 and printing nothing; why where it cannot be run or ends otherwise than so.
+async fn ps_of(purpose: Purpose<'_>, args: &[&str]) -> Result<Option<String>, String> {
+    let program = purpose.name();
+    let shown = crate::programs::command(purpose)
         .args(args)
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()
         .await
         .map_err(|e| format!("{program} could not be run: {e}"))?;
-    ps_said(program, &shown)
+    ps_said(&program, &shown)
 }
 
 /// What this program, which prints as `ps` does, said as it ended so: see [`ps_of`].
@@ -925,7 +927,7 @@ async fn members(group: u32) -> Result<Vec<u32>, String> {
 
 /// The processes of the group, as this program, which lists every process as `ps -A -o pid=,pgid=` does, says them.
 async fn listing(program: &str, group: u32) -> Result<Vec<u32>, String> {
-    let shown = Command::new(program)
+    let shown = crate::programs::command(Purpose::ProcessLook(program))
         .args(["-A", "-o", "pid=,pgid="])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
@@ -972,7 +974,7 @@ async fn cwd_by(process: u32, proc: &Path, lsof: &str) -> Result<Option<std::pat
             Err(e) => Err(format!("{} cannot be read: {e}", link.display())),
         };
     }
-    let listed = Command::new(lsof)
+    let listed = crate::programs::command(Purpose::WorkingDirectory(lsof))
         .args(["-a", "-d", "cwd", "-p", &process.to_string(), "-Fn"])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
@@ -1068,7 +1070,7 @@ pub(crate) fn shell_given(
 ) -> Command {
     let kept =
         |name: &str| crate::cli::KEPT.contains(&name) || name.starts_with("LC_") || named.iter().any(|n| n == name);
-    let mut shell = crate::programs::command("sh");
+    let mut shell = crate::programs::command(Purpose::Declared);
     shell
         .arg("-c")
         .arg("exec 2>&1; eval \"$1\"")
@@ -2320,21 +2322,21 @@ mod tests {
     // way of saying there is no such process. Fails where a failure to ask is read as a process that is not there.
     #[tokio::test]
     async fn a_process_that_cannot_be_asked_about_is_why_and_not_a_process_that_is_not_there() {
-        let not_there = ps_of("/nonexistent/ps", &["-p", "1"])
+        let not_there = ps_of(Purpose::ProcessLook("/nonexistent/ps"), &["-p", "1"])
             .await
             .expect_err("no such program");
         assert!(not_there.contains("could not be run"), "{not_there}");
-        let other = ps_of("sh", &["-c", "exit 2"])
+        let other = ps_of(Purpose::ProcessLook("sh"), &["-c", "exit 2"])
             .await
             .expect_err("a program that ends with 2");
         assert!(other.contains("failed"), "{other}");
         assert_eq!(
-            ps_of("sh", &["-c", "exit 1"]).await,
+            ps_of(Purpose::ProcessLook("sh"), &["-c", "exit 1"]).await,
             Ok(None),
             "ps's own word for no such process"
         );
         assert_eq!(
-            ps_of("echo", &["  a b  "]).await,
+            ps_of(Purpose::ProcessLook("echo"), &["  a b  "]).await,
             Ok(Some("a b".to_string())),
             "what ps prints, without the blanks around it"
         );

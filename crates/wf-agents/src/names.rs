@@ -29,8 +29,6 @@
 //! reports: the word is no name a flow gives any more, or it stands nowhere in the item, or it is never found there to
 //! begin with, as a plain word that is a key.
 //!
-//! The scan of the Rust sources it makes is the one `git_sites` counts the starts of git by.
-//!
 //! It reads every source of the repository once and compiles the two flows, 0.9 s on CI. It is worth that: a name
 //! written in the code holds for one flow alone, and nothing else finds it until a flow renames the thing and the code
 //! silently stops finding it.
