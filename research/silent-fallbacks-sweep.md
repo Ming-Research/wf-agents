@@ -4,7 +4,8 @@ A silent fallback is a place in the code where a value that is not known, is mis
 default or normal, and nothing says so. Principle nothing-passes-for-normal asks that each be refused, or said in a place
 the owner or the architect already sees. This is the record of the sweep that work #572 made of the non-test code of
 `crates/{backup,carry,claude,context,decide,driver,engine,flow,program,reading,service,store,web,wf-agents,work}` and
-`client/src` on 2026-11-29, after the audit of 2026-11-26 had found the first ones. `crates/program` has no hit.
+`client/src` on 2026-11-29, after the audit of 2026-11-26 had found the first ones. `crates/program` has no hit. The
+files of `crates/carry_base/src` named below were in `crates/carry/src` when the sweep was made.
 
 ## How the hits were found
 
@@ -100,19 +101,19 @@ share a line. A line says the function, a class, and why.
 - crates/carry/src/changed.rs:base — not a fallback: any exit code of `merge-base --is-ancestor` other than 0 or 1 is returned as an error.
 - crates/carry/src/changed.rs:numstat — default is right: git prints `-` for both counts of a binary file, which is shown as binary with no counts, and `--numstat -z` records always have three fields.
 - crates/carry/src/changed.rs:merged_commit — not a fallback: `map_or` only trims the words around `{head}`, and a commit name that cannot be read back gives none.
-- crates/carry/src/cli.rs:Stream::spent — fixed here: a stream with no call but a line that could not be read now gives not known and not nothing, and `NOTHING` is kept only for a stream every line of which was read; test: a_stream_with_a_line_that_cannot_be_read_took_what_is_not_known; and, with calls read and a line that cannot be read, test: a_stream_with_calls_read_and_a_line_that_cannot_be_read_took_what_is_not_all_known.
-- crates/carry/src/cli.rs:Stream::cost — default is right: a call of a model the earlier reports do not price adds nothing to the dollars, and `Stream::unpriced` says its cost is not known.
-- crates/carry/src/cli.rs:Stream::unpriced — default is right: a call whose span has no result before it was not priced by a result, so `false` is the true answer for "told", and the unread or unpriced call is then flagged.
-- crates/carry/src/cli.rs:Stream::what_it_took — fixed here: with no readable result it falls to `Stream::spent`, which now says not known where lines were unreadable; test: a_stream_with_a_line_that_cannot_be_read_took_what_is_not_known.
-- crates/carry/src/cli.rs:Stream::read — not a fallback: a stream with no result is refused as `NoResult` with what it took, which is not known where a line could not be read; test: a_stream_with_a_line_that_cannot_be_read_took_what_is_not_known.
+- crates/carry_base/src/cli.rs:Stream::spent — fixed here: a stream with no call but a line that could not be read now gives not known and not nothing, and `NOTHING` is kept only for a stream every line of which was read; test: a_stream_with_a_line_that_cannot_be_read_took_what_is_not_known; and, with calls read and a line that cannot be read, test: a_stream_with_calls_read_and_a_line_that_cannot_be_read_took_what_is_not_all_known.
+- crates/carry_base/src/cli.rs:Stream::cost — default is right: a call of a model the earlier reports do not price adds nothing to the dollars, and `Stream::unpriced` says its cost is not known.
+- crates/carry_base/src/cli.rs:Stream::unpriced — default is right: a call whose span has no result before it was not priced by a result, so `false` is the true answer for "told", and the unread or unpriced call is then flagged.
+- crates/carry_base/src/cli.rs:Stream::what_it_took — fixed here: with no readable result it falls to `Stream::spent`, which now says not known where lines were unreadable; test: a_stream_with_a_line_that_cannot_be_read_took_what_is_not_known.
+- crates/carry_base/src/cli.rs:Stream::read — not a fallback: a stream with no result is refused as `NoResult` with what it took, which is not known where a line could not be read; test: a_stream_with_a_line_that_cannot_be_read_took_what_is_not_known.
 - crates/carry/src/commit_lines.rs:install — default is right: a hook that cannot be read or is not as it should be is written again, so the `is_ok_and` feeds logic that handles both cases.
 - crates/carry/src/commit_lines.rs:executable — default is right: a hook whose mode cannot be read is taken as not executable, and `install` then writes it again.
 - crates/carry/src/commit_lines.rs:squashed — default is right: a message whose lines were all the engine's own or co-author lines has an empty subject, which is what it holds.
-- crates/carry/src/failure.rs:Look::reached — default is right: an unset or non-text environment variable is a setting that is not given, as the program's `service` takes it.
-- crates/carry/src/failure.rs:reaches — default is right: the function answers whether the host resolves and takes a connection, so a failure to resolve or connect is the answer "no".
-- crates/carry/src/failure.rs:Class::of — not a fallback: a status with no class gives none, and `failure::of` then goes on to the words and does not take the failure as passing.
-- crates/carry/src/failure.rs:Class::kind — default is right: a refusal whose words tell no kind is `Other`, which pauses the work with why, not `Passing`.
-- crates/carry/src/failure.rs:zone_offset — not a fallback: a `date` that cannot run or an offset that cannot be read gives none, which `resets_at` takes as the reset not being known.
+- crates/carry_base/src/failure.rs:Look::reached — default is right: an unset or non-text environment variable is a setting that is not given, as the program's `service` takes it.
+- crates/carry_base/src/failure.rs:reaches — default is right: the function answers whether the host resolves and takes a connection, so a failure to resolve or connect is the answer "no".
+- crates/carry_base/src/failure.rs:Class::of — not a fallback: a status with no class gives none, and `failure::of` then goes on to the words and does not take the failure as passing.
+- crates/carry_base/src/failure.rs:Class::kind — default is right: a refusal whose words tell no kind is `Other`, which pauses the work with why, not `Passing`.
+- crates/carry_base/src/failure.rs:zone_offset — not a fallback: a `date` that cannot run or an offset that cannot be read gives none, which `resets_at` takes as the reset not being known.
 - crates/carry/src/git.rs:cat_file — not a fallback: a timeout is returned as an error naming the limit.
 - crates/carry/src/git.rs:batch — default is right: a missing separator after the last object is harmless, and a size that cannot be read, or output that ends early, is an error.
 - crates/carry/src/git.rs:start — not a fallback: any exit code of `merge-base` other than 0 or 1 is returned as an error.
@@ -133,7 +134,7 @@ share a line. A line says the function, a class, and why.
 - crates/carry/src/git/aside.rs:put_back — default is right: the directories that cannot be read or removed are left, and the result is read again from disk by `set_aside_for`.
 - crates/carry/src/git/aside.rs:prune — default is right: it takes away empty directories as a best effort and leaves any that is not empty.
 - crates/carry/src/git/aside.rs:is_of — default is right: a name that is not the name or the name and a number after a hyphen is not a copy set aside of it.
-- crates/carry/src/guard.rs:Crossing::words — default is right: the signal is `"jump"` or `"growth"` by construction (the only two `Crossing`s `Guard` makes), so `_` is the growth signal.
+- crates/carry_base/src/guard.rs:Crossing::words — default is right: the signal is `"jump"` or `"growth"` by construction (the only two `Crossing`s `Guard` makes), so `_` is the growth signal.
 - crates/carry/src/head.rs:under — not a fallback: any exit code of `merge-base --is-ancestor` other than 0 or 1 is returned as an error.
 - crates/carry/src/head.rs:merged — not a fallback: any exit code of `merge-tree` other than 0 or 1 is returned as an error.
 - crates/carry/src/head.rs:held_main — not a fallback: any exit code of `merge-base` other than 0 or 1 is returned as an error.
@@ -215,12 +216,12 @@ share a line. A line says the function, a class, and why.
 - crates/carry/src/kept.rs:size — default is right: a text that is not there takes no room, which is zero bytes, and is counted so.
 - crates/carry/src/kept.rs:back — default is right: a program that failed and gave no reason is said with the words for no reason given, not shown as a pass.
 - crates/carry/src/kept.rs:doing — not a fallback: the strip of the data directory only shortens the name of a file in a message.
-- crates/carry/src/keychain.rs:Keychain::run — default is right: an output pipe whose reader thread was lost reads as empty, and an empty token is refused by `token` and an empty message is filled with the program's exit status.
-- crates/carry/src/keychain.rs:reader — fixed here: a pipe that cannot be read to its end is why and no longer the part read taken as the whole; test: a_pipe_that_fails_before_its_end_is_why_and_not_the_part_read_as_the_whole.
-- crates/carry/src/keychain.rs:waited — default is right: a failed `try_wait` is tried again until the time is up and then said as no answer, and the kill and wait after the time is up are a best-effort clean-up of a process already given up on.
-- crates/carry/src/keychain.rs:Keychain::token — not a fallback: only a trailing newline is stripped, and an empty or non-text token is refused.
-- crates/carry/src/keychain.rs:Keychain::let_go — not a fallback: only an item that is not there (the NOT_FOUND code) counts as let go and every other end is the error.
-- crates/carry/src/keychain.rs:Keychain::pipe — fixed here: a pipe that fails before its end, or whose reading thread panics, is why and not the part read as the whole; a pipe the program was never given has no bytes; test: a_pipe_that_fails_before_its_end_is_why_and_not_the_part_read_as_the_whole.
+- crates/carry_base/src/keychain.rs:Keychain::run — default is right: an output pipe whose reader thread was lost reads as empty, and an empty token is refused by `token` and an empty message is filled with the program's exit status.
+- crates/carry_base/src/keychain.rs:reader — fixed here: a pipe that cannot be read to its end is why and no longer the part read taken as the whole; test: a_pipe_that_fails_before_its_end_is_why_and_not_the_part_read_as_the_whole.
+- crates/carry_base/src/keychain.rs:waited — default is right: a failed `try_wait` is tried again until the time is up and then said as no answer, and the kill and wait after the time is up are a best-effort clean-up of a process already given up on.
+- crates/carry_base/src/keychain.rs:Keychain::token — not a fallback: only a trailing newline is stripped, and an empty or non-text token is refused.
+- crates/carry_base/src/keychain.rs:Keychain::let_go — not a fallback: only an item that is not there (the NOT_FOUND code) counts as let go and every other end is the error.
+- crates/carry_base/src/keychain.rs:Keychain::pipe — fixed here: a pipe that fails before its end, or whose reading thread panics, is why and not the part read as the whole; a pipe the program was never given has no bytes; test: a_pipe_that_fails_before_its_end_is_why_and_not_the_part_read_as_the_whole.
 - crates/carry/src/lib.rs:carry_keeping — default is right: no tokens given means use the login keychain, which the doc says, and an unset `HOME` means there is no home directory to withhold from the agents' view.
 - crates/carry/src/outside.rs:Check::found — fixed here: a look at the network that panicked was read as a network that does not reach the service and is now said to have failed, with the panic; test: a_look_at_the_network_that_panics_is_said_so_and_not_taken_for_a_network_that_is_down.
 - crates/carry/src/outside.rs:Check::asked — fixed here: a clock that cannot be read no longer makes the reset of a usage limit from time 0: the reset is none and the words say why; test: a_limit_whose_reset_is_a_time_of_day_has_no_reset_where_the_clock_cannot_be_read_and_the_words_say_so.
@@ -241,9 +242,9 @@ share a line. A line says the function, a class, and why.
 - crates/carry/src/process.rs:output_given — default is right: a program that ends before reading its input closes the pipe, which is its own to do, and the elapsed timeout is turned into the Timeout error that says so.
 - crates/carry/src/process.rs:stderr_joined — fixed here: a standard error whose reading ended in a failure is kept with why in its place; test: a_standard_error_that_cannot_be_read_to_its_end_is_kept_with_why.
 - crates/carry/src/process.rs:written_down — fixed here: a group of which `ps` knows no process, or whose file cannot be written, fails the run where it was started with nothing written; test: a_group_that_cannot_be_written_down_is_stopped_as_its_program_begins_and_the_run_fails.
-- crates/carry/src/programs.rs:path — not a fallback: a poisoned lock of the table of found paths is recovered, as the table is only ever whole inserted entries.
-- crates/carry/src/programs.rs:named — not a fallback: a poisoned lock is recovered and a program not found in the table is shown as it is.
-- crates/carry/src/programs.rs:runnable — default is right: a path whose metadata cannot be read is not run by that path, and the name is then looked up and started by the system, which says why where it cannot.
+- crates/carry_base/src/programs.rs:path — not a fallback: a poisoned lock of the table of found paths is recovered, as the table is only ever whole inserted entries.
+- crates/carry_base/src/programs.rs:named — not a fallback: a poisoned lock is recovered and a program not found in the table is shown as it is.
+- crates/carry_base/src/programs.rs:runnable — default is right: a path whose metadata cannot be read is not run by that path, and the name is then looked up and started by the system, which says why where it cannot.
 - crates/carry/src/projects.rs:declared — default is right: a repository path that cannot be made canonical is compared as written for the check of two projects naming one repository, and a missing repository fails when its declaration is read.
 - crates/carry/src/projects.rs:needs_of_its_host — not a fallback: a `too_long` that is no time was already refused when the declaration was read (`Declaration::read` faults `ci.fast.too_long`), so the `.ok()` never drops one.
 - crates/carry/src/projects.rs:ByProject<dyn Rounds>::stop — default is right: a stopped round of an item whose project is lost or held had nothing carried out, so it ends with nothing (this work only renamed the empty spend to `Spent::NOTHING`).
@@ -259,19 +260,19 @@ share a line. A line says the function, a class, and why.
 - crates/carry/src/repair.rs:read — not a fallback: a stream that cannot be read gives none, which both callers list as not kept or not read and never repair from.
 - crates/carry/src/repair.rs:costs — not a fallback: the round is always among the rounds of its own session, so the position is always found and the `unwrap_or(0)` is never reached.
 - crates/carry/src/repair.rs:forks — default is right: a path with no file name or no try file only leads to a count of streams that does not match, which is listed, and a missing program of the try is listed too.
-- crates/carry/src/returns.rs:object_of — not a fallback: a text that is no object gives none and is left as written, to fail as it is read.
-- crates/carry/src/returns.rs:list_of — default is right: a list left out or null is empty by the form's rule, and a string that is no list is kept as it is to fail as it is read.
-- crates/carry/src/returns.rs:table_of — default is right: a part left out or null is empty by the form's rule, and a string that is no object is kept as it is to fail as it is read.
-- crates/carry/src/returns.rs:questions_blocks — not a fallback: the cell comes from this compiled flow, so its place is always found.
-- crates/carry/src/returns.rs:normalised — not a fallback: a text that is no object stays as it is, a shape that is none of the wrapped ones gives no inner form, and the strict read of the return then fails what was not reached.
-- crates/carry/src/returns.rs:came — not a fallback: the cell comes from this flow, so its outputs are found, and a name that is none of them is found and said.
-- crates/carry/src/returns.rs:writes — not a fallback: unknown block names sort last and are found as `NotAnOutput`, and a value of a shape neither a block nor a choice has is found as misshapen.
-- crates/carry/src/returns.rs:asks — not a fallback: a tool the cell does not name sorts last and is found as `NotATool`, and a request that is no list is refused with why.
-- crates/carry/src/settings.rs:Agents::wrong — not a fallback: a program named in the settings that the binary does not register is already said as a fault just above, so skipping it here drops nothing.
-- crates/carry/src/settings.rs:Settings::read — not a fallback: the `.ok()` of the first parse only feeds the checks for keys of older settings, and the full parse that follows returns its error; the empty variable name only words a message.
-- crates/carry/src/settings.rs:Settings::programs — not a fallback: a program the binary does not register is refused when the settings are read, so none is dropped here.
-- crates/carry/src/settings.rs:Settings::policy — default is right: the model of a cell that cannot run is none, as the field's doc says, and the driver handles none by not running it.
-- crates/carry/src/settings.rs:Settings::value — default is right: none is the answer for a key the settings do not have, and serializing the plain settings cannot fail.
+- crates/carry_base/src/returns.rs:object_of — not a fallback: a text that is no object gives none and is left as written, to fail as it is read.
+- crates/carry_base/src/returns.rs:list_of — default is right: a list left out or null is empty by the form's rule, and a string that is no list is kept as it is to fail as it is read.
+- crates/carry_base/src/returns.rs:table_of — default is right: a part left out or null is empty by the form's rule, and a string that is no object is kept as it is to fail as it is read.
+- crates/carry_base/src/returns.rs:questions_blocks — not a fallback: the cell comes from this compiled flow, so its place is always found.
+- crates/carry_base/src/returns.rs:normalised — not a fallback: a text that is no object stays as it is, a shape that is none of the wrapped ones gives no inner form, and the strict read of the return then fails what was not reached.
+- crates/carry_base/src/returns.rs:came — not a fallback: the cell comes from this flow, so its outputs are found, and a name that is none of them is found and said.
+- crates/carry_base/src/returns.rs:writes — not a fallback: unknown block names sort last and are found as `NotAnOutput`, and a value of a shape neither a block nor a choice has is found as misshapen.
+- crates/carry_base/src/returns.rs:asks — not a fallback: a tool the cell does not name sorts last and is found as `NotATool`, and a request that is no list is refused with why.
+- crates/carry_base/src/settings.rs:Agents::wrong — not a fallback: a program named in the settings that the binary does not register is already said as a fault just above, so skipping it here drops nothing.
+- crates/carry_base/src/settings.rs:Settings::read — not a fallback: the `.ok()` of the first parse only feeds the checks for keys of older settings, and the full parse that follows returns its error; the empty variable name only words a message.
+- crates/carry_base/src/settings.rs:Settings::programs — not a fallback: a program the binary does not register is refused when the settings are read, so none is dropped here.
+- crates/carry_base/src/settings.rs:Settings::policy — default is right: the model of a cell that cannot run is none, as the field's doc says, and the driver handles none by not running it.
+- crates/carry_base/src/settings.rs:Settings::value — default is right: none is the answer for a key the settings do not have, and serializing the plain settings cannot fail.
 - crates/carry/src/system.rs:changed — default is right: a kept file that cannot be read gives no change here because the round that reads it fails saying why (`of_session`), and a prompt that cannot be made counts as changed.
 - crates/carry/src/system.rs:read_within — not a fallback: the path is always under the root, so the prefix strip only shortens a name for the message.
 - crates/carry/src/system.rs:filled — not a fallback: a place the engine does not fill gives none, which the prompt and the check of the system prompts report as a fault.
@@ -307,14 +308,14 @@ share a line. A line says the function, a class, and why.
 - crates/carry/src/tree/forms.rs:Read::file — not a fallback: a file with no text is a `NotText` fault, a missing first heading is a fault, and a kind with no rule has no further check.
 - crates/carry/src/tree/forms.rs:matched — not a fallback: it is a text matcher, and a stripped `#` that is not there just leaves the digits to be read.
 - crates/carry/src/tree/forms.rs:data_of — not a fallback: a marker that is not closed is skipped and the scan goes on, which gives no path.
-- crates/carry/src/account.rs:token_of — not a fallback: an account of none is refused with the words for it (`Err(none)`), and no token is made up.
+- crates/carry_base/src/account.rs:token_of — not a fallback: an account of none is refused with the words for it (`Err(none)`), and no token is made up.
 - crates/carry/src/acts.rs:latest_check — not a fallback: `is_some_and` asks whether the latest started run is the check's; a work with no started run has no check to give, and no value is made up for it.
 - crates/carry/src/agents.rs:heard — default is right: a round that is not among the tellings was told nothing to take (it ended, or its line takes no words), so the arm returns with nothing to say.
 - crates/carry/src/agents.rs:let_run — not a fallback: it answers whether the round before failed of this kind and the owner let the work on since: no failed round before is `false`, which is the answer and not a replaced value.
 - crates/carry/src/agents.rs:lost_in — default is right: `began_at` is the place of the record that began the round; a round whose records hold no beginning did not begin, and a session lost is lost in a round that began before it, so `false` is the answer.
 - crates/carry/src/agents.rs:results_given — default is right: where the flow gives no words for the result of `run_tests`, no text of a test result is cut or marked, so no change is given and none is replaced: an empty change is what no words mean.
 - crates/carry/src/changed.rs:changed — default is right: a work with no head has no branch yet and so changed nothing: `Ok(None)` is no change, and the page shows a work with no head as one with no change.
-- crates/carry/src/cli.rs:take_back — default is right: nothing waiting to be taken back is `false`, the answer to whether anything was taken; a failed read of the file is the `?` before it.
+- crates/carry_base/src/cli.rs:take_back — default is right: nothing waiting to be taken back is `false`, the answer to whether anything was taken; a failed read of the file is the `?` before it.
 - crates/carry/src/commit_lines.rs:co_author — default is right: a trailer is written only for a name and an address that git reads as such; one that is not is none, which is what the function is for.
 - crates/carry/src/git.rs:is_a_works_branch — not a fallback: a predicate on a branch name: a name that does not have the shape is not a work's branch, and no value is replaced.
 - crates/carry/src/git/aside.rs:in_the_way — default is right: a `merge-tree` that exits with a failure says why in what the caller does next, which is the merge itself, and a merge that finds a file standing in its way refuses and says so; with no tree printed there is no list of files to set aside, and the merge that follows is the one that says what it finds.
@@ -336,8 +337,8 @@ share a line. A line says the function, a class, and why.
 - crates/carry/src/protected.rs:let_merge — not a fallback: `is_some_and` over the standing of an earlier question: no standing is no let to merge, which is the answer; no value is replaced.
 - crates/carry/src/protected.rs:of — not a fallback: a predicate: a question that no longer stands, or whose text does not hold the line, does not stand for the file.
 - crates/carry/src/protected.rs:unexplained — not a fallback: a file with no standing answer that merges it as it is, and no reason from a round, is unexplained, which is listed for the round to explain; nothing is replaced.
-- crates/carry/src/returns.rs:outputs_of — default is right: a `CellSpec` is made only from the cells of the flow that is looked in, so its place is found; a cell the flow did not have would write no blocks, which is the answer to what it writes.
-- crates/carry/src/returns.rs:questions — not a fallback: a `recommends` that is absent or not an option of the question is pushed as `Unmet::NotAnOption`, which sends the return back saying so.
+- crates/carry_base/src/returns.rs:outputs_of — default is right: a `CellSpec` is made only from the cells of the flow that is looked in, so its place is found; a cell the flow did not have would write no blocks, which is the answer to what it writes.
+- crates/carry_base/src/returns.rs:questions — not a fallback: a `recommends` that is absent or not an option of the question is pushed as `Unmet::NotAnOption`, which sends the return back saying so.
 - crates/carry/src/tests_only.rs:outside — default is right: `now` is none, by the doc of the function, where the branch holds no change of its own, and then no file was changed; a failed git is an `Err`.
 - crates/carry/src/tools.rs:cut — default is right: a call with no words that say how to cut its result gives the result whole, as the flow says nothing of cutting it.
 - crates/carry/src/tools.rs:may_change — not a fallback: a predicate over the cell of the call: a call from no cell is not one of a line that may change the work.
