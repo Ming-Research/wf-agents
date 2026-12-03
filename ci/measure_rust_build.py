@@ -30,11 +30,14 @@ scratch directory's file system has `--room-gib` free, then runs `whole_rebuild.
 1. The whole rebuild: `whole_rebuild.py --lowest`, which adds a private function to the lowest crate, builds, and puts
    the file back and builds again itself. It writes a row `whole-PIECE` for each piece of its table (`library`,
    `program`, `test`, `third-party`, `links`, `cargo`, `total`).
-2. The request: it puts one comment line on top of the file, which moves every line below it, the most a change of
-   one line costs; runs `fast_rust_tests.py` on the tests named; puts the file back byte for byte; and runs the request
-   once more, untimed, so that the directory is up to date for the next pair. It writes a row `request-PIECE` for each
-   piece of the fast check's table, a piece of none as 0, and `request-total`. A request in which a test named failed,
-   a program did not build, or a name was held by no test program is refused: its time would not be a request's.
+2. The request. It first runs the request once, untimed: the whole rebuild put the lowest crate's file back newer
+   than the request's directory was built from, and that is brought up to date apart from what is timed. It then puts
+   one comment line on top of the file, which moves every line below it, the most a change of one line costs; runs
+   `fast_rust_tests.py` on the tests named; and puts the file back byte for byte. It writes a row `request-PIECE` for
+   each piece of the fast check's table, a piece of none as 0, and `request-total`. A request is refused where a test
+   named failed, a program did not build, a name was held by no test program, or it compiled a package of the
+   workspace that a change of the file does not reach (by `cargo metadata`: the package that holds the file and those
+   that use it): its time would not be that of one change.
 
 It exits with 0 when it measured, and with 1 when it refused or a tool failed, saying why.
 """
@@ -122,6 +125,32 @@ def line_on_top(path: Path):
         path.write_bytes(original)
 
 
+def reached(metadata: dict, file: Path) -> set:
+    """The packages of the workspace that `metadata` (`cargo metadata --no-deps`) describes which a change of `file`
+    reaches: the package whose directory holds the file, and every member that uses it, directly or through others, as
+    a dependency of any kind."""
+    members = set(metadata["workspace_members"])
+    packages = [p for p in metadata["packages"] if p["id"] in members]
+    names = {p["name"] for p in packages}
+    users = {name: set() for name in names}
+    for p in packages:
+        for dependency in p["dependencies"]:
+            if dependency["name"] in names:
+                users[dependency["name"]].add(p["name"])
+    real = file.resolve()
+    holders = [(len(Path(p["manifest_path"]).parent.resolve().parts), p["name"]) for p in packages
+               if real.is_relative_to(Path(p["manifest_path"]).parent.resolve())]
+    if not holders:
+        raise Refused(f"no package of the workspace holds {file}")
+    reach, left = set(), [max(holders)[1]]
+    while left:
+        name = left.pop()
+        if name not in reach:
+            reach.add(name)
+            left.extend(users[name])
+    return reach
+
+
 def pin(core):
     """What holds a tool to the processor `core`, run in the tool's process before it starts; None for no core."""
     if core is None:
@@ -166,6 +195,16 @@ class Measurement:
             raise Refused(f"{name} failed with {done.returncode} in the {self.side} checkout; the end of its "
                           f"output:\n{tail}")
 
+    def packages(self) -> dict:
+        """The workspace's members as `cargo metadata --no-deps` gives them."""
+        command = ["cargo", "metadata", "--format-version", "1", "--no-deps", "--locked", "--manifest-path",
+                   str(self.root / "Cargo.toml")]
+        done = subprocess.run(command, cwd=self.root, env=self.environ, stdin=subprocess.DEVNULL, capture_output=True,
+                              text=True)
+        if done.returncode != 0:
+            raise Refused(f"`{' '.join(command)}` failed with {done.returncode}: {done.stderr.strip()}")
+        return json.loads(done.stdout)
+
     def whole(self, core=None, json_file=None) -> None:
         args = ["--lowest", "--profile", self.profile, "--manifest-path", str(self.root / "Cargo.toml")]
         if core is not None:
@@ -207,15 +246,22 @@ class Measurement:
             [crate] = json.loads(whole.read_text(encoding="utf-8"))["crates"]
             written += [(f"whole-{piece}", row["seconds"]) for piece, row in crate["rows"].items()]
             if self.request:
+                reach = reached(self.packages(), self.file)
+                # The whole rebuild put the lowest crate's file back, newer than what the request's directory was built
+                # from, and the request's own change of the last pair is newer too: brought up to date untimed, so that
+                # the timed request compiles only what its own change reaches.
+                self.ask()
                 request = Path(tmp) / "request.json"
                 with line_on_top(self.file):
                     self.ask(core, request)
                 spent = json.loads(request.read_text(encoding="utf-8"))
+                beyond = sorted({str(unit.get("package")) for unit in spent["compiled"]} - reach)
+                if beyond:
+                    raise Refused(f"the request in the {self.side} checkout compiled {', '.join(beyond)}, which a "
+                                  f"change of {self.request.file_of(self.side)} does not reach: its directory was not "
+                                  "up to date before it, and its time would not be that of one change")
                 written += [(f"request-{piece}", seconds) for piece, seconds in spent["pieces"].items()]
                 written.append(("request-total", spent["total"]))
-                # The file is back as it was, and newer than what was built from it: the directory is brought up to
-                # date again for the next pair, untimed.
-                self.ask()
         with open(rows, "a", encoding="utf-8") as out:
             out.writelines(f"{piece},{seconds:.6f}\n" for piece, seconds in written)
 

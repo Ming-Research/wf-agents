@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Tests of `measure_rust_build.py`, the measurement `rust-build`: its reading of the request's text, the paths it
 refuses, the line it puts on top of a file and takes away, and both phases run on a checkout made in a temporary
-directory with stand-ins, short Python scripts, in place of `whole_rebuild.py` and `fast_rust_tests.py`. Each scenario
-that `research/carry-lower-crate-measured.md` writes down for a later measurement is read as the measurement reads it.
+directory with stand-ins, short Python scripts, in place of `whole_rebuild.py`, `fast_rust_tests.py` and `cargo
+metadata`; and which packages a change of a file reaches. Each scenario that `research/carry-lower-crate-measured.md`
+writes down for a later measurement is read as the measurement reads it.
 Run it with `python3 ci/measure_rust_build_test.py` from any directory.
 """
 
@@ -12,6 +13,7 @@ import io
 import json
 import os
 import re
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -52,9 +54,24 @@ if os.environ.get("STAND_IN_OTHERS"):
 if after("--json"):
     pieces = {"finding": 0.1, "preparing": 0.0, "cargo": 0.5, "compiling": 3.0, "linking": 0.6, "tests": 0.4,
               "own": 0.2}
-    Path(after("--json")).write_text(json.dumps({"pieces": pieces, "total": 4.8}))
+    compiled = [{"package": p, "crate": p, "test": True, "seconds": 1.0}
+                for p in os.environ.get("STAND_IN_COMPILED", "upper").split(",")]
+    Path(after("--json")).write_text(json.dumps({"pieces": pieces, "total": 4.8, "compiled": compiled}))
 print("the fast check's own output")
-sys.exit(int(os.environ.get("STAND_IN_EXIT", "0")))
+# STAND_IN_EXIT ends the timed run alone, the one with the line on top of the file.
+timed = os.environ.get("STAND_IN_FILE") and Path(os.environ["STAND_IN_FILE"]).read_text().startswith("// A line")
+sys.exit(int(os.environ.get("STAND_IN_EXIT", "0")) if timed else 0)
+"""
+# The workspace as `cargo metadata --no-deps` gives it: `lower`, and `upper`, which uses it.
+CARGO = """
+import json, sys
+from pathlib import Path
+root = Path(sys.argv[sys.argv.index("--manifest-path") + 1]).parent
+member = lambda name, uses: {"name": name, "id": f"path+file://{root}/crates/{name}#0.1.0",
+                             "manifest_path": str(root / "crates" / name / "Cargo.toml"),
+                             "dependencies": [{"name": u, "path": str(root / "crates" / u)} for u in uses]}
+packages = [member("lower", []), member("upper", ["lower"])]
+print(json.dumps({"packages": packages, "workspace_members": [p["id"] for p in packages]}))
 """
 
 
@@ -70,12 +87,16 @@ class Checkout:
         (self.candidate / "ci").mkdir(parents=True)
         (self.candidate / "ci/whole_rebuild.py").write_text(WHOLE)
         (self.candidate / "ci/fast_rust_tests.py").write_text(FAST)
+        (tmp / "bin").mkdir()
+        cargo = tmp / "bin/cargo"
+        cargo.write_text(f"#!{sys.executable}\n{CARGO}")
+        cargo.chmod(0o755)
         self.rows = tmp / "rows"
         self.rows.touch()
         self.environ = dict(os.environ, MEASURE_SIDE=side, MEASURE_CANDIDATE=str(self.candidate),
                             MEASURE_SCRATCH=str(tmp / "scratch" / side), MEASURE_ARGUMENTS=arguments,
                             MEASURE_ROWS=str(self.rows), STAND_IN_LOG=str(self.log), STAND_IN_FILE=str(self.file),
-                            **extra)
+                            PATH=f"{tmp / 'bin'}{os.pathsep}{os.environ['PATH']}", **extra)
 
     def run(self, *args: str):
         """Runs the measurement in the checkout, the processor it holds a tool to recorded, and returns its exit code,
@@ -185,7 +206,8 @@ class Phases(unittest.TestCase):
             c = Checkout(Path(tmp), arguments=f"file=crates/upper/src/lib.rs tests={TESTS}")
             code, said, cores = c.run("time", "--profile", "ci", "--core", "2")
             self.assertEqual((code, said), (0, ""))
-            whole, timed, again = c.calls()
+            self.assertEqual([call["tool"] for call in c.calls()], ["whole", "fast", "fast"])
+            whole, before, timed = c.calls()
             scratch = Path(tmp) / "scratch/base"
             # The whole rebuild, held to the core, in a build directory of its own, its jobs held by its own tool.
             self.assertEqual(whole["tool"], "whole")
@@ -193,17 +215,19 @@ class Phases(unittest.TestCase):
             for flag in (["--lowest"], ["--profile", "ci"], ["--core", "2"],
                          ["--manifest-path", str(c.root.resolve() / "Cargo.toml")]):
                 self.assertIn(" ".join(flag), " ".join(whole["args"]))
+            # Before the request is timed, its directory is brought up to date, untimed, on every core, with the file
+            # as it is: the whole rebuild put the lowest crate's file back newer than that directory was built from.
+            self.assertEqual((before["tool"], before["target"], before["jobs"]), ("fast", str(scratch / "request"), None))
+            self.assertEqual(before["first"], "//! The upper crate.")
+            self.assertNotIn("--json", before["args"])
             # The request: on one core with one job, in its own build directory, with the line on top of the file.
             self.assertEqual((timed["tool"], timed["target"], timed["jobs"]), ("fast", str(scratch / "request"), "1"))
             self.assertEqual(timed["first"], rb.LINE.decode().rstrip("\n"))
             self.assertEqual(timed["args"][-2:], ["upper::tests::a", "upper::tests::b"])
             self.assertIn("--cargo-profile ci --profile ci", " ".join(timed["args"]))
-            # Then once more, untimed, on every core, with the file as it was.
-            self.assertEqual((again["tool"], again["jobs"], again["first"]), ("fast", None, "//! The upper crate."))
-            self.assertNotIn("--json", again["args"])
             # whole_rebuild.py is given the core and holds its measured builds to it itself, and builds the file put
-            # back on every core; the request is held to the core from outside.
-            self.assertEqual(cores, [None, 2, None])
+            # back on every core; the timed request is held to the core from outside.
+            self.assertEqual(cores, [None, None, 2])
             self.assertEqual(c.file.read_bytes(), c.original)
             written = dict(c.written())
         self.assertEqual(list(written), [
@@ -227,7 +251,7 @@ class Phases(unittest.TestCase):
             c = Checkout(Path(tmp), side="candidate", arguments=f"file=crates/gone.rs tests={TESTS} "
                                                                  "candidate_file=crates/upper/src/lib.rs")
             self.assertEqual(c.run("time", "--profile", "ci", "--core", "2")[:2], (0, ""))
-            self.assertEqual(c.calls()[1]["first"], rb.LINE.decode().rstrip("\n"))
+            self.assertEqual(c.calls()[2]["first"], rb.LINE.decode().rstrip("\n"))
             # The base has no such file at the candidate's path: it is refused there before anything is built.
             c.environ["MEASURE_SIDE"] = "base"
             c.log.unlink()
@@ -248,6 +272,41 @@ class Phases(unittest.TestCase):
                 self.assertIn(why, said)
                 self.assertEqual(c.file.read_bytes(), c.original)
                 self.assertEqual(c.written(), [], "a refused run writes no row")
+
+    def test_a_timed_request_is_refused_where_it_compiled_a_package_its_change_does_not_reach(self):
+        # The stand-in's request compiled `lower` and `upper`: a change of upper's file reaches `upper` alone, and a
+        # change of lower's reaches both, as `upper` uses `lower`.
+        for file, refused in [("crates/upper/src/lib.rs", True), ("crates/lower/src/lib.rs", False)]:
+            with self.subTest(file=file), tempfile.TemporaryDirectory() as tmp:
+                c = Checkout(Path(tmp), arguments=f"file={file} tests={TESTS}", STAND_IN_COMPILED="lower,upper")
+                (c.root / "crates/lower/src").mkdir(parents=True)
+                (c.root / "crates/lower/src/lib.rs").write_bytes(c.original)
+                code, said, _ = c.run("time", "--profile", "ci", "--core", "2")
+                if refused:
+                    self.assertEqual(code, 1)
+                    self.assertIn(f"compiled lower, which a change of {file} does not reach", said)
+                    self.assertEqual(c.written(), [])
+                else:
+                    self.assertEqual((code, said), (0, ""))
+                    self.assertEqual(dict(c.written())["request-total"], "4.800000")
+                self.assertEqual((c.root / file).read_bytes(), c.original)
+
+    def test_a_change_reaches_the_package_that_holds_the_file_and_every_member_that_uses_it(self):
+        def member(name, uses, directory=None):
+            return {"name": name, "id": name, "manifest_path": f"/w/{directory or name}/Cargo.toml",
+                    "dependencies": [{"name": u} for u in uses] + [{"name": "serde"}]}
+        metadata = {"packages": [member("lower", []), member("mid", ["lower"]), member("upper", ["mid"]),
+                                 member("upper-fuzz", ["upper"], "upper/fuzz"), member("apart", []),
+                                 member("helpers", ["apart"], "lower-helpers")],
+                    "workspace_members": ["lower", "mid", "upper", "upper-fuzz", "apart", "helpers"]}
+        self.assertEqual(rb.reached(metadata, Path("/w/lower/src/lib.rs")), {"lower", "mid", "upper", "upper-fuzz"})
+        self.assertEqual(rb.reached(metadata, Path("/w/upper/tests/all.rs")), {"upper", "upper-fuzz"})
+        # A package inside another's directory holds its own files.
+        self.assertEqual(rb.reached(metadata, Path("/w/upper/fuzz/src/main.rs")), {"upper-fuzz"})
+        # The directory of `lower` is a prefix of the name of `lower-helpers`, not of its path.
+        self.assertEqual(rb.reached(metadata, Path("/w/lower-helpers/src/lib.rs")), {"helpers"})
+        with self.assertRaises(rb.Refused):
+            rb.reached(metadata, Path("/elsewhere/lib.rs"))
 
     def test_a_text_that_is_refused_builds_nothing(self):
         with tempfile.TemporaryDirectory() as tmp:
