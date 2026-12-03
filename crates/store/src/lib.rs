@@ -58,15 +58,20 @@ pub mod repair;
 mod tables;
 mod talks;
 
+#[cfg(test)]
+mod tests;
+
 // The build script's own code, which the tests of the crate hold to what it should do: it is not part of the crate.
 #[cfg(test)]
 #[path = "../build_support/migrations.rs"]
 mod migrations_build;
 
 use std::path::Path;
+use std::time::Duration;
 
 use decide::{BlockId, CallId, Pauser, RunId, Seq};
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
+use rusqlite::config::DbConfig;
+use rusqlite::{CachedStatement, Connection, OptionalExtension, Params, TransactionBehavior};
 use work::{Time, Work};
 
 pub use backups::{Backups, Failure, Kept, Records};
@@ -439,16 +444,63 @@ pub trait Storage {
     fn keep_nightly(&mut self, read: &NightlyRead) -> Result<(), Fault>;
 }
 
+/// How long a connection of the store's waits for another that holds the file before it gives up.
+pub(crate) const WAIT: Duration = Duration::from_secs(10);
+
+/// How many statements a connection of the store's keeps prepared ([`cached`]): several times the statements the store
+/// has, which are fixed text. Past it the one used longest ago is dropped and compiled again when next run.
+const KEPT: usize = 512;
+
+/// Sets up a connection to the store's file as the store's every connection is: foreign keys checked; the statements
+/// [`cached`] gives kept, up to [`KEPT`]; and the query planner holding one plan for a statement whatever values are
+/// bound to it. SQLite, built with STAT4, otherwise compiles a statement again at its first run after a bound value
+/// changes where the value is compared with an indexed column, which is every load of another work; the store runs no
+/// `ANALYZE`, so the planner has no samples of values that a plan could take from them.
+pub(crate) fn set_up(db: &Connection) -> rusqlite::Result<()> {
+    db.pragma_update(None, "foreign_keys", "ON")?;
+    db.set_prepared_statement_cache_capacity(KEPT);
+    db.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_QPSG, true)?;
+    Ok(())
+}
+
+/// A connection of its own to the store's file, set up as every connection of the store's is ([`set_up`]), which waits
+/// for one that holds the file ([`WAIT`]).
+pub(crate) fn connect(path: &Path) -> Result<Connection, Fault> {
+    let db = Connection::open(path)?;
+    db.busy_timeout(WAIT)?;
+    set_up(&db)?;
+    Ok(db)
+}
+
+/// A statement of the store's own, prepared once in the connection and kept there for the next call, so that SQLite does
+/// not compile it again. It is for the fixed text of a statement: one made at run time, which differs from call to
+/// call, would only push the others out. A statement kept across a change of the schema is compiled again by SQLite at
+/// its next run.
+pub(crate) fn cached<'c>(db: &'c Connection, sql: &str) -> rusqlite::Result<CachedStatement<'c>> {
+    let statement = db.prepare_cached(sql)?;
+    // How often SQLite compiled the statement again at a run since it was last taken out, which the tests read.
+    #[cfg(test)]
+    tests::RECOMPILED
+        .with(|count| count.set(count.get() + statement.reset_status(rusqlite::StatementStatus::RePrepare)));
+    Ok(statement)
+}
+
+/// Runs a statement of the store's own, kept prepared as [`cached`] keeps it.
+pub(crate) fn execute(db: &Connection, sql: &str, params: impl Params) -> rusqlite::Result<usize> {
+    cached(db, sql)?.execute(params)
+}
+
 impl Store {
     /// The latest row of a switch: whether it is on, who turned it so and when; none where it has no row.
     fn latest(&self, switch: Switch) -> Result<Option<(bool, Pauser, Time)>, Fault> {
-        let latest = (self.db)
-            .query_row(
-                "SELECT is_on, by, time FROM switches WHERE switch = ?1 ORDER BY n DESC LIMIT 1",
-                [switch.name()],
-                |row| Ok((row.get::<_, bool>(0)?, row.get::<_, String>(1)?, row.get::<_, u64>(2)?)),
-            )
-            .optional()?;
+        let latest = cached(
+            &self.db,
+            "SELECT is_on, by, time FROM switches WHERE switch = ?1 ORDER BY n DESC LIMIT 1",
+        )?
+        .query_row([switch.name()], |row| {
+            Ok((row.get::<_, bool>(0)?, row.get::<_, String>(1)?, row.get::<_, u64>(2)?))
+        })
+        .optional()?;
         latest
             .map(|(on, by, time)| Ok((on, tables::from_name("switches", by)?, Time(time))))
             .transpose()
@@ -456,7 +508,8 @@ impl Store {
 
     /// Keeps a switch as turned on or off by this person at this time.
     fn keep_switch(&mut self, switch: Switch, on: bool, by: Pauser, at: Time) -> Result<(), Fault> {
-        (self.db).execute(
+        execute(
+            &self.db,
             "INSERT INTO switches (switch, is_on, by, time) VALUES (?1, ?2, ?3, ?4)",
             rusqlite::params![switch.name(), on, tables::name("switches", &by)?, at.0],
         )?;
@@ -481,7 +534,7 @@ impl Store {
     }
 
     fn start(mut db: Connection) -> Result<Store, Fault> {
-        db.pragma_update(None, "foreign_keys", "ON")?;
+        set_up(&db)?;
         let known = known();
         // A database that is to be changed by the opening is copied whole before it is. SQLite takes no such copy
         // inside a transaction, so it is taken ahead of the one that migrates, which reads what was done again.
@@ -586,12 +639,12 @@ impl Storage for Store {
     }
 
     fn keep_pause_batch(&mut self, at: Time) -> Result<u64, Fault> {
-        (self.db).execute("INSERT INTO pause_batches (time) VALUES (?1)", [at.0])?;
+        execute(&self.db, "INSERT INTO pause_batches (time) VALUES (?1)", [at.0])?;
         Ok((self.db).last_insert_rowid() as u64)
     }
 
     fn pause_batches(&self) -> Result<Vec<PauseBatch>, Fault> {
-        let mut query = (self.db).prepare("SELECT n, time FROM pause_batches ORDER BY n")?;
+        let mut query = cached(&self.db, "SELECT n, time FROM pause_batches ORDER BY n")?;
         let rows = query.query_map([], |row| Ok((row.get::<_, u64>(0)?, row.get::<_, u64>(1)?)))?;
         let mut batches = Vec::new();
         for row in rows {
@@ -602,7 +655,8 @@ impl Storage for Store {
     }
 
     fn end_retired_pause(&mut self, at: Time) -> Result<(), Fault> {
-        (self.db).execute(
+        execute(
+            &self.db,
             "INSERT INTO switches (switch, is_on, by, time) VALUES (?1, 0, ?2, ?3)",
             rusqlite::params![RETIRED_PAUSE, tables::name("switches", &Pauser::Engine)?, at.0],
         )?;
@@ -632,7 +686,10 @@ impl Storage for Store {
     }
 
     fn accounts(&self) -> Result<Vec<AccountRecord>, Fault> {
-        let mut query = (self.db).prepare("SELECT name, what, time, taker, left_resets FROM accounts ORDER BY n")?;
+        let mut query = cached(
+            &self.db,
+            "SELECT name, what, time, taker, left_resets FROM accounts ORDER BY n",
+        )?;
         let rows = query.query_map([], |row| {
             Ok((
                 row.get::<_, String>(0)?,
@@ -659,7 +716,8 @@ impl Storage for Store {
     fn keep_account(&mut self, record: &AccountRecord) -> Result<(), Fault> {
         let what = tables::name("accounts", &record.what)?;
         let taker = tables::name("accounts", &record.taker)?;
-        (self.db).execute(
+        execute(
+            &self.db,
             "INSERT INTO accounts (name, what, time, taker, left_resets) VALUES (?1, ?2, ?3, ?4, ?5)",
             rusqlite::params![record.name, what, record.at.0, taker, record.left_resets.map(|t| t.0)],
         )?;
@@ -667,7 +725,7 @@ impl Storage for Store {
     }
 
     fn stops(&self) -> Result<Vec<StopRecord>, Fault> {
-        let mut query = (self.db).prepare("SELECT what, time FROM stops ORDER BY n")?;
+        let mut query = cached(&self.db, "SELECT what, time FROM stops ORDER BY n")?;
         let rows = query.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, u64>(1)?)))?;
         let mut records = Vec::new();
         for row in rows {
@@ -682,7 +740,8 @@ impl Storage for Store {
 
     fn keep_stop(&mut self, record: &StopRecord) -> Result<(), Fault> {
         let what = tables::name("stops", &record.what)?;
-        (self.db).execute(
+        execute(
+            &self.db,
             "INSERT INTO stops (what, time) VALUES (?1, ?2)",
             rusqlite::params![what, record.at.0],
         )?;
@@ -698,7 +757,7 @@ impl Storage for Store {
     }
 
     fn slots_set(&self) -> Result<Vec<SlotsRecord>, Fault> {
-        let mut query = (self.db).prepare("SELECT slots, time FROM slots_set ORDER BY n")?;
+        let mut query = cached(&self.db, "SELECT slots, time FROM slots_set ORDER BY n")?;
         let rows = query.query_map([], |row| Ok((row.get::<_, usize>(0)?, row.get::<_, u64>(1)?)))?;
         let mut records = Vec::new();
         for row in rows {
@@ -709,7 +768,8 @@ impl Storage for Store {
     }
 
     fn keep_slots(&mut self, record: &SlotsRecord) -> Result<(), Fault> {
-        (self.db).execute(
+        execute(
+            &self.db,
             "INSERT INTO slots_set (slots, time) VALUES (?1, ?2)",
             rusqlite::params![record.slots, record.at.0],
         )?;
@@ -725,7 +785,10 @@ impl Storage for Store {
     }
 
     fn retired_pauses(&self) -> Result<Vec<RetiredPause>, Fault> {
-        let mut query = (self.db).prepare("SELECT is_on, by, time FROM switches WHERE switch = ?1 ORDER BY n")?;
+        let mut query = cached(
+            &self.db,
+            "SELECT is_on, by, time FROM switches WHERE switch = ?1 ORDER BY n",
+        )?;
         let rows = query.query_map([RETIRED_PAUSE], |row| {
             Ok((row.get::<_, bool>(0)?, row.get::<_, String>(1)?, row.get::<_, u64>(2)?))
         })?;

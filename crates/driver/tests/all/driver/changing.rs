@@ -1,0 +1,664 @@
+//! Changing items after they were added, several at once and all or none, each change saying why: an item's title,
+//! level, tags and what it depends on until its work ends, each kept as the item's own record, after which the work's
+//! dependencies block says what it now waits for; its cancel, which takes away no dependency on it, so that what
+//! depends on it waits for it no more; and the reopening of a cancelled item, whose work is paused, and once let on
+//! makes its place again, and which what depends on it waits for again. A change that would close a circle of
+//! dependencies, that its work has gone too far for, or that would leave a work that merges as its last run finishes
+//! depending on an item that has not ended, is refused and changes nothing, nor do the changes asked with it.
+
+use driver::changes::Refused;
+use driver::{Asked, MERGED, NotMade, Unchangeable, WAITING};
+use store::{Change, ItemChange, Storage};
+
+use super::*;
+
+/// The changes kept of the item, as the driver holds it.
+fn changes(h: &H, work: WorkNumber) -> Vec<Change> {
+    h.d().work(work).expect("the work is there").item.changes.clone()
+}
+
+/// Why changes asked together, for a reason, are refused; the driver and the store are left as they were.
+fn refused(h: &mut H, asked: Vec<(ItemNumber, Asked)>) -> Failed {
+    h.refused(|driver, now| driver.change(now, Some("why not"), asked).map(drop))
+}
+
+/// The refusal of one change asked alone.
+fn not_made(item: ItemNumber, why: Refused) -> Failed {
+    Failed::NotChanged {
+        asked: 1,
+        refused: vec![NotMade { at: 0, item, why }],
+    }
+}
+
+fn unchangeable(item: ItemNumber, why: Unchangeable) -> Failed {
+    not_made(item, Refused::Unchangeable(why))
+}
+
+fn item(change: ItemChange) -> Asked {
+    Asked::Item(change)
+}
+
+#[test]
+fn an_item_not_begun_comes_to_wait_for_an_item_and_goes_on_once_that_one_no_longer_holds_it() {
+    let mut h = H::new();
+    let (a, _) = h.add(new_item("a", &[], "plain"));
+    let (b, wb) = h.add(new_item("b", &[], "short"));
+    h.let_on(wb);
+    // c, added to wait for b, comes to wait for a as well.
+    let (c, wc) = h.add(new_item("c", &[b], "short"));
+    assert_eq!(h.change(c, ItemChange::DependsOn(a)), (true, vec![]));
+    assert_eq!(h.dependencies(wc).as_deref(), Some(WAITING));
+    assert_eq!(h.d().work(wc).unwrap().item.depends_on, [a, b]);
+    h.let_on(wc);
+    assert_eq!(h.decision(wc), waits_for_dependencies("draft"));
+    // Taken away again, c waits only for b; and once b merges it begins.
+    let (changed, todos) = h.change(c, ItemChange::NoLongerDependsOn(a));
+    assert!(changed);
+    assert_eq!(todos, vec![]);
+    assert_eq!(h.d().work(wc).unwrap().item.depends_on, [b]);
+    let todos = h.through(wb);
+    assert_eq!(rounds(&todos), [(wc, "draft".to_string(), 1)]);
+    let made: Vec<ItemChange> = changes(&h, wc).into_iter().map(|c| c.what).collect();
+    assert_eq!(made, [ItemChange::DependsOn(a), ItemChange::NoLongerDependsOn(a)]);
+    // Each change keeps the reason it was made for.
+    assert!(
+        (changes(&h, wc).iter()).all(|c| c.why.as_deref() == Some("the planner says why")),
+        "a change was kept without its reason"
+    );
+}
+
+#[test]
+fn a_dependency_taken_away_lets_a_waiting_work_begin_in_that_very_call() {
+    let mut h = H::new();
+    let (a, _) = h.add(new_item("a", &[], "plain"));
+    let (b, wb) = h.add(new_item("b", &[a], "short"));
+    h.let_on(wb);
+    assert_eq!(h.decision(wb), waits_for_dependencies("draft"));
+    let (changed, todos) = h.change(b, ItemChange::NoLongerDependsOn(a));
+    assert!(changed);
+    assert_eq!(rounds(&todos), [(wb, "draft".to_string(), 1)]);
+    assert_eq!(h.dependencies(wb).as_deref(), Some(MERGED));
+}
+
+#[test]
+fn an_item_may_come_to_depend_on_one_added_after_it_but_never_in_a_circle() {
+    let mut h = H::new();
+    let (a, wa) = h.add(new_item("a", &[], "short"));
+    let (b, _) = h.add(new_item("b", &[a], "short"));
+    let (c, wc) = h.add(new_item("c", &[b], "short"));
+    let (d, _) = h.add(new_item("d", &[], "short"));
+    assert!(h.change(a, ItemChange::DependsOn(d)).0);
+    let circle =
+        |h: &mut H, item: ItemNumber, on: ItemNumber| refused(h, vec![(item, Asked::Item(ItemChange::DependsOn(on)))]);
+    assert_eq!(
+        circle(&mut h, a, c),
+        unchangeable(a, Unchangeable::Circle(vec![c, b, a]))
+    );
+    assert_eq!(
+        circle(&mut h, d, c),
+        unchangeable(d, Unchangeable::Circle(vec![c, b, a, d]))
+    );
+    assert_eq!(circle(&mut h, c, c), unchangeable(c, Unchangeable::Circle(vec![c])));
+    assert_eq!(
+        circle(&mut h, c, ItemNumber(9)),
+        not_made(c, Refused::NoSuchItem(ItemNumber(9)))
+    );
+    // What is changed is what the driver holds when it opens again.
+    h.reopen();
+    assert_eq!(h.d().work(wc).unwrap().item.depends_on, [b]);
+    let first = h.d().work(wa).expect("a is there").item.clone();
+    assert_eq!((first.number, first.depends_on.clone()), (a, vec![d]));
+    assert_eq!(
+        first.first.depends_on,
+        Vec::<ItemNumber>::new(),
+        "it was added depending on nothing"
+    );
+}
+
+#[test]
+fn a_started_work_takes_a_dependency_gives_it_up_and_takes_another_title_level_and_tags() {
+    let mut h = H::new();
+    let (a, wa) = h.add(new_item("a", &[], "short"));
+    let (b, _) = h.add(new_item("b", &[], "short"));
+    h.let_on(wa);
+    h.round(wa);
+    assert_eq!(h.change(a, ItemChange::DependsOn(b)), (true, vec![]));
+    assert_eq!(h.dependencies(wa).as_deref(), Some(WAITING));
+    assert_eq!(h.change(a, ItemChange::NoLongerDependsOn(b)), (true, vec![]));
+    assert_eq!(h.dependencies(wa).as_deref(), Some(MERGED));
+    assert_eq!(
+        h.change(a, ItemChange::Title("what is left of a".into())),
+        (true, vec![])
+    );
+    assert_eq!(
+        h.change(a, ItemChange::Title("what is left of a".into())),
+        (false, vec![])
+    );
+    assert_eq!(h.change(a, ItemChange::Level("3".into())), (true, vec![]));
+    assert_eq!(h.change(a, ItemChange::Tagged("parser".into())), (true, vec![]));
+    assert_eq!(h.change(a, ItemChange::Tagged("parser".into())), (false, vec![]));
+    let kept = h.d().work(wa).unwrap().item.clone();
+    assert_eq!(
+        (kept.title.as_str(), kept.level.as_deref(), kept.tags.as_slice()),
+        ("what is left of a", Some("3"), ["parser".to_string()].as_slice())
+    );
+    assert_eq!(kept.first.title, "a");
+    assert_eq!(kept.changes.len(), 5, "a change that changed nothing was kept");
+    // A circle is refused for a started work as for any.
+    let (c, _) = h.add(new_item("c", &[a], "short"));
+    assert_eq!(
+        refused(&mut h, vec![(a, item(ItemChange::DependsOn(c)))]),
+        unchangeable(a, Unchangeable::Circle(vec![c, a]))
+    );
+}
+
+#[test]
+fn a_work_whose_merge_is_under_way_takes_no_dependency_on_an_item_that_has_not_ended() {
+    let mut h = H::new();
+    let (a, wa) = h.add(new_item("a", &[], "short"));
+    let (b, _) = h.add(new_item("b", &[], "short"));
+    let (c, wc) = h.add(new_item("c", &[], "short"));
+    h.let_on(wa);
+    h.hands_in(wa, &[("plan", None)]);
+    assert_eq!(h.round(wa).1, "merge");
+    assert_eq!(
+        refused(&mut h, vec![(a, item(ItemChange::DependsOn(b)))]),
+        unchangeable(a, Unchangeable::Merging(b))
+    );
+    // An item that has ended holds nothing, and giving a dependency up is always let through.
+    let (_, todos) = h.changes(vec![(c, Asked::Cancel)]).expect("c is cancelled");
+    h.released(todos);
+    assert_eq!(h.decision(wc), Decision::Ended(End::Cancelled));
+    assert_eq!(h.change(a, ItemChange::DependsOn(c)), (true, vec![]));
+    assert_eq!(h.change(a, ItemChange::NoLongerDependsOn(c)), (true, vec![]));
+}
+
+#[test]
+fn an_item_whose_work_ended_takes_no_change_until_it_is_reopened() {
+    let mut h = H::new();
+    let (a, wa) = h.add(new_item("a", &[], "plain"));
+    let (b, wb) = h.add(new_item("b", &[], "plain"));
+    h.let_on(wa);
+    h.through(wa);
+    let (changed, todos) = (h.changes(vec![(b, Asked::Cancel)])).expect("b is cancelled");
+    assert_eq!(changed, [true]);
+    h.released(todos);
+    let kept = h.d().work(wb).unwrap();
+    assert_eq!(
+        kept.work.why_cancelled.values().collect::<Vec<_>>(),
+        ["the planner says why"]
+    );
+    for (item, end) in [(a, End::Merged), (b, End::Cancelled)] {
+        for change in [ItemChange::Title("other".into()), ItemChange::Level("1".into())] {
+            assert_eq!(
+                refused(&mut h, vec![(item, Asked::Item(change))]),
+                unchangeable(item, Unchangeable::Ended(end))
+            );
+        }
+        assert_eq!(
+            refused(&mut h, vec![(item, Asked::Cancel)]),
+            unchangeable(item, Unchangeable::Ended(end))
+        );
+    }
+    assert_eq!(
+        refused(&mut h, vec![(a, Asked::Reopen)]),
+        unchangeable(a, Unchangeable::NotCancelled)
+    );
+    assert_eq!(
+        refused(&mut h, vec![(ItemNumber(7), item(ItemChange::Title("x".into())))]),
+        not_made(ItemNumber(7), Refused::NoSuchItem(ItemNumber(7)))
+    );
+    // Reopened, and retitled in the same breath.
+    let asked = vec![(b, Asked::Reopen), (b, item(ItemChange::Title("b, again".into())))];
+    assert_eq!(h.changes(asked).map(|(changed, _)| changed), Ok(vec![true, true]));
+    assert_eq!(h.d().work(wb).unwrap().item.title, "b, again");
+}
+
+#[test]
+fn an_item_merged_outside_the_engine_ends_as_that_and_those_that_depend_on_it_wait_for_it_no_more() {
+    let mut h = H::new();
+    let (a, wa) = h.add(new_item("a", &[], "short"));
+    let (_, wb) = h.add(new_item("b", &[a], "short"));
+    h.let_on(wb);
+    assert_eq!(h.decision(wb), waits_for_dependencies("draft"));
+    let (changed, todos) = h.changes(vec![(a, Asked::MergedOutside(559))]).expect("a is ended");
+    assert_eq!(changed, [true]);
+    // b, which waits for a, begins in the same call, as it does for a merge or a cancel.
+    let todos = h.released(todos);
+    assert_eq!(rounds(&todos), [(wb, "draft".to_string(), 1)]);
+    assert_eq!(h.decision(wa), Decision::Ended(End::MergedOutside));
+    assert_eq!(h.dependencies(wb).as_deref(), Some(MERGED));
+    let merges = h
+        .d()
+        .work(wa)
+        .expect("the work is there")
+        .work
+        .records
+        .outside_merges
+        .clone();
+    assert_eq!(merges.len(), 1);
+    assert_eq!(
+        (merges[0].pull, merges[0].why.as_deref()),
+        (559, Some("the planner says why"))
+    );
+    // It is no merge of the engine's and no cancel: nothing of it was merged, and nothing took the item away.
+    assert!(
+        h.d()
+            .work(wa)
+            .expect("the work is there")
+            .work
+            .records
+            .cancelled()
+            .is_none()
+    );
+}
+
+#[test]
+fn an_item_merged_outside_the_engine_takes_no_other_change_no_cancel_and_no_reopen() {
+    let mut h = H::new();
+    let (a, _) = h.add(new_item("a", &[], "short"));
+    let (_, todos) = h.changes(vec![(a, Asked::MergedOutside(559))]).expect("a is ended");
+    h.released(todos);
+    let ended = Unchangeable::Ended(End::MergedOutside);
+    for asked in [
+        item(ItemChange::Title("other".into())),
+        Asked::Cancel,
+        Asked::MergedOutside(560),
+    ] {
+        assert_eq!(refused(&mut h, vec![(a, asked)]), unchangeable(a, ended.clone()));
+    }
+    // Only a cancelled item is reopened, and a merge is never undone.
+    assert_eq!(
+        refused(&mut h, vec![(a, Asked::Reopen)]),
+        unchangeable(a, Unchangeable::NotCancelled)
+    );
+}
+
+#[test]
+fn a_cancelled_item_and_a_pull_request_that_is_no_pull_request_are_not_merged_outside_the_engine() {
+    let mut h = H::new();
+    let (a, _) = h.add(new_item("a", &[], "short"));
+    let (b, _) = h.add(new_item("b", &[], "short"));
+    assert_eq!(
+        refused(&mut h, vec![(a, Asked::MergedOutside(0))]),
+        not_made(a, Refused::BadPull)
+    );
+    let (_, todos) = h.changes(vec![(b, Asked::Cancel)]).expect("b is cancelled");
+    h.released(todos);
+    assert_eq!(
+        refused(&mut h, vec![(b, Asked::MergedOutside(559))]),
+        unchangeable(b, Unchangeable::Ended(End::Cancelled))
+    );
+}
+
+#[test]
+fn an_item_whose_work_has_begun_is_merged_outside_the_engine_once_what_it_had_under_way_has_ended() {
+    let mut h = H::new();
+    let (a, wa) = h.add(new_item("a", &[], "plain"));
+    h.let_on(wa);
+    let (run, ..) = h.round(wa);
+    let (_, todos) = h.changes(vec![(a, Asked::MergedOutside(559))]).expect("a is ended");
+    assert_eq!(
+        todos,
+        vec![Todo {
+            work: wa,
+            effect: Effect::Stop { run }
+        }]
+    );
+    let spent = h.spent();
+    let todos = h.on(
+        wa,
+        Event::Returned {
+            run,
+            came: Came::default(),
+            spent,
+        },
+    );
+    // What the work held is let go as for a cancel: its own pull request, if it has one, is closed.
+    assert!(
+        (todos.iter()).any(|t| matches!(
+            t.effect,
+            Effect::Release {
+                end: End::MergedOutside
+            }
+        )),
+        "{todos:?}"
+    );
+    assert_eq!(h.decision(wa), Decision::Ended(End::MergedOutside));
+    h.released(todos);
+}
+
+#[test]
+fn an_item_is_not_reopened_under_an_item_that_was_merged_outside_the_engine() {
+    let mut h = H::new();
+    let (a, _) = h.add(new_item("a", &[], "short"));
+    let (b, wb) = h.add(new_item("b", &[a], "short"));
+    let (_, todos) = h.changes(vec![(a, Asked::Cancel)]).expect("a is cancelled");
+    h.released(todos);
+    let (_, todos) = h.changes(vec![(b, Asked::MergedOutside(559))]).expect("b is ended");
+    h.released(todos);
+    assert_eq!(h.decision(wb), Decision::Ended(End::MergedOutside));
+    assert_eq!(
+        refused(&mut h, vec![(a, Asked::Reopen)]),
+        unchangeable(a, Unchangeable::MergedDependants(vec![b]))
+    );
+}
+
+#[test]
+fn an_item_is_cancelled_under_the_items_that_depend_on_it_and_they_keep_their_dependency_and_wait_no_more() {
+    let mut h = H::new();
+    let (a, wa) = h.add(new_item("a", &[], "short"));
+    let (b, wb) = h.add(new_item("b", &[a], "short"));
+    let (_, wc) = h.add(new_item("c", &[b], "short"));
+    h.let_on(wb);
+    assert_eq!(h.decision(wb), waits_for_dependencies("draft"));
+    // a is cancelled though b, which has not ended, depends on it: b begins in the same call.
+    let (changed, todos) = h.changes(vec![(a, Asked::Cancel)]).expect("a is cancelled");
+    assert_eq!(changed, [true]);
+    let todos = h.released(todos);
+    assert_eq!(rounds(&todos), [(wb, "draft".to_string(), 1)]);
+    assert_eq!(h.decision(wa), Decision::Ended(End::Cancelled));
+    assert_eq!(h.dependencies(wb).as_deref(), Some(MERGED));
+    // b keeps its dependency on a; c still waits for b.
+    assert_eq!(h.d().work(wb).unwrap().item.depends_on, [a]);
+    assert_eq!(h.dependencies(wc).as_deref(), Some(WAITING));
+    // An item may come to depend on a cancelled one, as it is added or after: it waits for nothing.
+    let (_, wd) = h.add(new_item("d", &[a], "short"));
+    assert_eq!(h.dependencies(wd).as_deref(), Some(MERGED));
+    let (e, we) = h.add(new_item("e", &[], "short"));
+    assert_eq!(h.change(e, ItemChange::DependsOn(a)), (true, vec![]));
+    assert_eq!(h.d().work(we).unwrap().item.depends_on, [a]);
+    assert_eq!(h.dependencies(we).as_deref(), Some(MERGED));
+}
+
+#[test]
+fn changes_asked_together_are_made_all_or_none_and_every_refusal_is_said() {
+    let mut h = H::new();
+    let (a, wa) = h.add(new_item("a", &[], "short"));
+    let (b, _) = h.add(new_item("b", &[a], "short"));
+    let (c, wc) = h.add(new_item("c", &[], "short"));
+    let asked = vec![
+        (c, item(ItemChange::Title("c, narrowed".into()))),
+        (a, Asked::Cancel),
+        (c, item(ItemChange::Tagged("two words".into()))),
+        (c, item(ItemChange::DependsOn(b))),
+    ];
+    assert_eq!(
+        refused(&mut h, asked),
+        Failed::NotChanged {
+            asked: 4,
+            refused: vec![NotMade {
+                at: 2,
+                item: c,
+                why: Refused::BadTag("two words".into()),
+            }],
+        }
+    );
+    // Neither the title nor the cancel was made.
+    assert_eq!(h.d().work(wc).unwrap().item.title, "c");
+    assert_eq!(h.dependencies(wc).as_deref(), Some(MERGED));
+    assert_ne!(h.decision(wa), Decision::Ended(End::Cancelled));
+}
+
+// Changes asked together are kept in one transaction (the document of `Driver::change`). Where the store fails at it,
+// none is kept, and the driver stops saying so; opened anew, the changes asked again are made. Where the process stops
+// right after it, every change is kept, the driver says so, and opened anew it brings the block of the work that waited
+// for the cancelled item to agree. Fails where the driver says otherwise of what was kept than the store holds, or where
+// the store keeps the changes in part.
+#[test]
+fn changes_asked_together_that_a_stop_cuts_short_are_kept_all_or_none_as_the_driver_says() {
+    for dies in [false, true] {
+        let mut h = H::new();
+        let (a, wa) = h.add(new_item("a", &[], "short"));
+        let (b, wb) = h.add(new_item("b", &[a], "short"));
+        h.let_on(wa);
+        assert_eq!(h.dependencies(wb).as_deref(), Some(WAITING));
+        let asked = vec![(b, item(ItemChange::Title("b, narrowed".into()))), (a, Asked::Cancel)];
+        h.arm(if dies {
+            Plan::DieAfter { n: 1 }
+        } else {
+            Plan::Fail {
+                op: Some(Op::Change),
+                n: 1,
+                on: false,
+            }
+        });
+        let now = h.now();
+        let kept = match h.dm().change(now, Some("why"), asked.clone()) {
+            Err(Failed::Stopped { kept, .. }) => kept,
+            other => panic!("the driver did not stop: {other:?}"),
+        };
+        assert_eq!(
+            h.ops().first(),
+            Some(&Op::Change),
+            "the store was first asked otherwise"
+        );
+        assert_eq!(
+            kept, dies,
+            "the driver says kept: {kept}, the process having stopped: {dies}"
+        );
+        // What the store holds: the title changed and the cancel, both or neither.
+        let held = |h: &H| {
+            let titled =
+                (h.reader.items().expect("the items are read").iter()).any(|i| i.number == b && !i.changes.is_empty());
+            let cancelled = (h.reader.load(wa).expect("the work loads").records.cancelled()).is_some();
+            (titled, cancelled)
+        };
+        assert_eq!(held(&h), (dies, dies), "the process having stopped: {dies}");
+        h.restart();
+        if !dies {
+            h.changes(asked).expect("the changes are made");
+        }
+        assert_eq!(held(&h), (true, true));
+        assert_eq!(h.decision(wa), Decision::Ended(End::Cancelled));
+        assert_eq!(h.dependencies(wb).as_deref(), Some(MERGED));
+    }
+}
+
+#[test]
+fn a_cancelled_item_is_reopened_paused_and_let_on_makes_its_place_again() {
+    let mut h = H::new();
+    let (a, wa) = h.add(new_item("a", &[], "plain"));
+    let starts = |h: &H| {
+        let kept = h.d().work(wa).expect("the work is there");
+        let block = (kept.flow.blocks.iter()).find(|(_, b)| b.writers.outside.as_deref() == Some(driver::START));
+        let block = block.map(|(name, _)| name.clone()).expect("the flow has a start block");
+        (kept.work.records.written.iter()).filter(|w| w.block == block).count()
+    };
+    h.let_on(wa);
+    assert_eq!(starts(&h), 1);
+    let (run, ..) = h.round(wa);
+    let (_, todos) = h.changes(vec![(a, Asked::Cancel)]).expect("a is cancelled");
+    assert_eq!(
+        todos,
+        vec![Todo {
+            work: wa,
+            effect: Effect::Stop { run }
+        }]
+    );
+    // While what its cancel let go is still being let go, it is not reopened.
+    let spent = h.spent();
+    let todos = h.on(
+        wa,
+        Event::Returned {
+            run,
+            came: Came::default(),
+            spent,
+        },
+    );
+    assert!(
+        (todos.iter()).any(|t| matches!(t.effect, Effect::Release { .. })),
+        "the cancelled work lets go of what it held"
+    );
+    assert_eq!(
+        refused(&mut h, vec![(a, Asked::Reopen)]),
+        unchangeable(a, Unchangeable::LettingGo)
+    );
+    h.released(todos);
+    // Reopened, it is paused, as an item added is, and nothing of it begins.
+    let (changed, todos) = h.changes(vec![(a, Asked::Reopen)]).expect("a is reopened");
+    assert_eq!((changed, todos), (vec![true], vec![]));
+    assert!(matches!(h.decision(wa), Decision::Paused { .. }));
+    let kept = h.d().work(wa).expect("the work is there");
+    assert_eq!(kept.work.records.reopens.len(), 1);
+    assert_eq!(
+        kept.work.why_reopened.values().collect::<Vec<_>>(),
+        ["the planner says why"]
+    );
+    assert_eq!(starts(&h), 1, "the start is not written before the work is let on");
+    // Let on, the start is written again, and the first cell runs again, in the place made again.
+    let todos = h.let_on(wa);
+    assert_eq!(starts(&h), 2);
+    assert_eq!(rounds(&todos), [(wa, "write".to_string(), 1)]);
+    // Cancelled again, it lets go again.
+    let (run, ..) = h.round(wa);
+    h.changes(vec![(a, Asked::Cancel)]).expect("a is cancelled again");
+    let spent = h.spent();
+    let todos = h.on(
+        wa,
+        Event::Returned {
+            run,
+            came: Came::default(),
+            spent,
+        },
+    );
+    assert!((todos.iter()).any(|t| matches!(t.effect, Effect::Release { .. })));
+    h.released(todos);
+    assert_eq!(h.d().work(wa).unwrap().work.records.releases.len(), 2);
+}
+
+// The cancel of an item withdraws a call its work's run asked for and that has no result: the letting go the cancel
+// begins is not done while the call is under way, and the item is not reopened meanwhile, as the call would be asked
+// for again though it was withdrawn.
+#[test]
+fn a_cancelled_item_is_not_reopened_while_a_call_withdrawn_for_its_cancel_has_no_result() {
+    let mut h = H::new();
+    let (a, wa) = h.add(new_item("a", &[], "plain"));
+    h.let_on(wa);
+    let todos = h.returns(wa, Came::asks(vec![tool("tool 0")]));
+    let calls: Vec<CallId> = (todos.iter())
+        .filter_map(|todo| match &todo.effect {
+            Effect::Call { call, .. } => Some(*call),
+            _ => None,
+        })
+        .collect();
+    let [call] = calls[..] else {
+        panic!("one call is asked for: {todos:?}")
+    };
+    let (_, todos) = h.changes(vec![(a, Asked::Cancel)]).expect("a is cancelled");
+    assert_eq!(
+        todos,
+        vec![Todo {
+            work: wa,
+            effect: Effect::Withdraw { call }
+        }]
+    );
+    assert_eq!(
+        refused(&mut h, vec![(a, Asked::Reopen)]),
+        unchangeable(a, Unchangeable::LettingGo)
+    );
+    // The call has its result: the work lets go of what it held, and the item is reopened once that is done.
+    let todos = h.answer(wa, call);
+    assert!(
+        (todos.iter()).any(|t| matches!(t.effect, Effect::Release { .. })),
+        "the cancelled work lets go of what it held: {todos:?}"
+    );
+    assert_eq!(
+        refused(&mut h, vec![(a, Asked::Reopen)]),
+        unchangeable(a, Unchangeable::LettingGo)
+    );
+    h.released(todos);
+    h.changes(vec![(a, Asked::Reopen)]).expect("a is reopened");
+}
+
+#[test]
+fn an_item_reopened_is_waited_for_again_by_those_that_depend_on_it_and_have_not_started() {
+    let mut h = H::new();
+    let (a, wa) = h.add(new_item("a", &[], "short"));
+    let (_, wb) = h.add(new_item("b", &[a], "short"));
+    let (_, todos) = h.changes(vec![(a, Asked::Cancel)]).expect("a is cancelled");
+    h.released(todos);
+    assert_eq!(h.dependencies(wb).as_deref(), Some(MERGED));
+    // Reopened, a is waited for again, in the words the block says it with, and b let on waits for it.
+    let (changed, todos) = h.changes(vec![(a, Asked::Reopen)]).expect("a is reopened");
+    assert_eq!((changed, todos), (vec![true], vec![]));
+    assert_eq!(h.dependencies(wb).as_deref(), Some(WAITING));
+    let kept = h.d().work(wb).expect("the work is there");
+    assert_eq!(
+        dependencies_text(kept.flow, kept.work).as_deref(),
+        Some("Waits for the items #2 to merge.")
+    );
+    assert_eq!(h.let_on(wb), vec![]);
+    assert_eq!(h.decision(wb), waits_for_dependencies("draft"));
+    // a merges: b begins.
+    h.let_on(wa);
+    let todos = h.through(wa);
+    assert_eq!(rounds(&todos), [(wb, "draft".to_string(), 1)]);
+}
+
+#[test]
+fn an_item_is_reopened_under_a_started_work_which_waits_for_it_where_it_stands() {
+    let mut h = H::new();
+    let (a, wa) = h.add(new_item("a", &[], "short"));
+    let (_, wb) = h.add(new_item("b", &[a], "short"));
+    let (_, todos) = h.changes(vec![(a, Asked::Cancel)]).expect("a is cancelled");
+    h.released(todos);
+    // b begins past a, cancelled, and a is reopened under it: b waits for a again, once its round has ended.
+    let todos = h.let_on(wb);
+    assert_eq!(rounds(&todos), [(wb, "draft".to_string(), 1)]);
+    let (changed, todos) = h.changes(vec![(a, Asked::Reopen)]).expect("a is reopened");
+    assert_eq!((changed, todos), (vec![true], vec![]));
+    assert_eq!(h.dependencies(wb).as_deref(), Some(WAITING));
+    let kept = h.d().work(wb).expect("the work is there");
+    let came = proper(kept.flow, "draft");
+    assert_eq!(h.returns(wb, came), vec![]);
+    assert_eq!(h.decision(wb), waits_for_dependencies("merge"));
+    // a goes on and merges: b goes on at its merge, with nothing before it run again.
+    h.let_on(wa);
+    let todos = h.through(wa);
+    assert_eq!(rounds(&todos), [(wb, "merge".to_string(), 1)]);
+    assert_eq!(h.dependencies(wb).as_deref(), Some(MERGED));
+}
+
+#[test]
+fn an_item_is_not_reopened_under_a_work_that_merged_or_whose_merge_is_under_way() {
+    let mut h = H::new();
+    let (a, _) = h.add(new_item("a", &[], "short"));
+    let (_, wb) = h.add(new_item("b", &[a], "short"));
+    let (_, todos) = h.changes(vec![(a, Asked::Cancel)]).expect("a is cancelled");
+    h.released(todos);
+    h.let_on(wb);
+    let asked = vec![(a, Asked::Reopen)];
+    // b's merge under way: it merges as the round ends, and would be merged on an item that has not ended.
+    h.hands_in(wb, &[("plan", None)]);
+    assert_eq!(h.round(wb).1, "merge");
+    assert_eq!(
+        refused(&mut h, asked.clone()),
+        unchangeable(a, Unchangeable::MergingDependants(vec![b_item(&h, wb)]))
+    );
+    // Merged, b keeps a cancelled as well.
+    h.through(wb);
+    assert_eq!(h.decision(wb), Decision::Ended(End::Merged));
+    assert_eq!(
+        refused(&mut h, asked),
+        unchangeable(a, Unchangeable::MergedDependants(vec![b_item(&h, wb)]))
+    );
+}
+
+/// The number of the work's item.
+fn b_item(h: &H, work: WorkNumber) -> ItemNumber {
+    h.d().work(work).expect("the work is there").item.number
+}
+
+#[test]
+fn an_item_is_added_with_tags_and_a_tag_that_is_no_name_is_refused() {
+    let mut h = H::new();
+    let mut tagged = new_item("a", &[], "short");
+    tagged.tags = vec!["page".into(), "engine".into(), "page".into()];
+    let (_, wa) = h.add(tagged);
+    assert_eq!(h.d().work(wa).unwrap().item.tags, ["engine", "page"]);
+    let mut bad = new_item("b", &[], "short");
+    bad.tags = vec!["a,b".into()];
+    let refused = h.refused(|driver, now| driver.add(now, bad).map(drop));
+    assert_eq!(refused, Failed::BadTag("a,b".into()));
+}

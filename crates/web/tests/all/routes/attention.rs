@@ -1,0 +1,969 @@
+//! `GET /api/v1/attention`: what needs whoever plans the work, what came since a mark at once and what stands whole
+//! again once the time set for it has passed, answered at once or held open until there is something or the time asked
+//! for has passed; and what it counts, as the page counts it.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::http::StatusCode;
+use serde_json::{Value, json};
+use service::{Along, CallReply, Round, RoundReply, Rounds, Scripted, ToolCall, Tools};
+use store::{ItemChange, Storage, Store, WorkNumber};
+
+use crate::routes::{
+    START, add_item, deliver_flow, edit, get_json, greeted, home, not_homes, pass, post, refused, running,
+    running_flow, running_on, running_scripted, times, trial_dir, trial_flow, trial_has, trial_script,
+};
+
+/// The trial item's line once its plan's run reached its limit of returns and called the owner, call 2, five and a half
+/// seconds in: the item is #2, standing under its home, #1.
+fn asked() -> Value {
+    json!({
+        "kind": "forAPerson",
+        "of": { "work": 2, "item": 2, "title": "Greet the user" },
+        "since": START + 5500,
+        "now": {
+            "kind": "waits",
+            "at": "plan",
+            "on": [{
+                "kind": "call",
+                "call": 2,
+                "who": "owner",
+                "what": { "kind": "atLimit", "limit": { "of": "returns", "sentBack": 2 } },
+                "made": START + 5500,
+                "at": null,
+                "queuedFor": null,
+                "machine": null,
+                "held": null,
+            }],
+        },
+        // What it waits on the owner for, as the engine's one list of it says.
+        "waits": [{
+            "key": "limit",
+            "why": "The cell's run had 2 returns sent back, its limit.",
+            "ends": { "kind": "goOn", "call": 2 },
+        }],
+    })
+}
+
+/// The lines of an answer, those of the homes the items stand under left out: a home waits for its item, and stands as a
+/// work that waits for items does, which these tests are not about.
+fn standing(answer: &Value) -> Vec<Value> {
+    (answer["lines"].as_array().unwrap().iter())
+        .filter(|line| line["of"]["title"] != "Home")
+        .cloned()
+        .collect()
+}
+
+/// An item of the trial flow, added held with no reason, depending on these items.
+fn item(title: &str, on: Value) -> Value {
+    json!({
+        "title": title,
+        "dependsOn": on,
+        "project": "trial",
+        "flow": "trial",
+        "writes": [{ "block": "request", "content": "Please.", "value": null }],
+    })
+}
+
+/// The kinds of the answer's lines, in their order, those of the homes left out ([`standing`]).
+fn kinds(answer: &Value) -> Vec<String> {
+    standing(answer)
+        .iter()
+        .map(|line| line["kind"].as_str().unwrap().to_string())
+        .collect()
+}
+
+/// The answer's mark.
+fn mark(answer: &Value) -> String {
+    answer["mark"].as_str().unwrap().to_string()
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_stands_is_given_whole_with_no_mark_and_nothing_again_from_the_mark_given_with_it() {
+    let running = running();
+    let router = &running.router;
+    greeted(router).await;
+    let answer = get_json(router, "/api/v1/attention").await;
+    assert_eq!(standing(&answer), [asked()]);
+    assert_eq!((&answer["whole"], &answer["leftOut"]), (&json!(true), &json!(0)));
+    assert_eq!(answer["again"], json!(times().again));
+    let again = get_json(router, &format!("/api/v1/attention?since={}", mark(&answer))).await;
+    assert_eq!(again["lines"], json!([]), "{again}");
+    assert_eq!(again["whole"], json!(false));
+}
+
+// What stands and is not handled is given whole again once the time set for it has passed since it was last given
+// whole, and not before; a request held open with the mark is answered as it comes due. Fails where what stands is
+// given once and forgotten, or given again before its time. Paused time; the set time is 5 minutes.
+#[tokio::test(start_paused = true)]
+async fn what_stands_is_given_again_once_the_time_set_for_it_has_passed_and_not_before() {
+    let running = running();
+    let router = running.router.clone();
+    greeted(&router).await;
+    let first = get_json(&router, "/api/v1/attention").await;
+    assert_eq!(standing(&first), [asked()]);
+    pass(times().again - 1000).await;
+    let early = get_json(&router, &format!("/api/v1/attention?since={}", mark(&first))).await;
+    assert_eq!(early["lines"], json!([]), "given again before its time: {early}");
+    pass(1000).await;
+    let due = get_json(&router, &format!("/api/v1/attention?since={}", mark(&early))).await;
+    assert_eq!(due["whole"], json!(true), "{due}");
+    assert_eq!(standing(&due), [asked()]);
+    // Held open, the request is answered as what stands comes due again, though nothing happens.
+    let since = mark(&due);
+    let held =
+        tokio::spawn(async move { get_json(&router, &format!("/api/v1/attention?since={since}&wait=3600")).await });
+    pass(times().again - 1000).await;
+    assert!(!held.is_finished(), "answered before what stands came due");
+    pass(2000).await;
+    let again = held.await.unwrap();
+    assert_eq!(again["whole"], json!(true), "{again}");
+    assert_eq!(standing(&again), [asked()]);
+}
+
+// What `wait` says waits on the owner is what the page counts in red, thing by thing and work by work, and the
+// questions it says the owner may answer ahead are as many as the page counts in orange, read from the same store at
+// once. Fails where a wait the page counts is left out of what `wait` gives, or one is given that the page does not
+// count. The trial's script asks the owner no question of a cell's own, so that the count in orange is nought on both
+// sides.
+#[tokio::test(start_paused = true)]
+async fn what_wait_gives_as_waiting_on_the_owner_is_what_the_page_counts() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path().join("store.sqlite")).unwrap();
+    let mut script = trial_script();
+    let plan = script.flows.get_mut("trial").unwrap();
+    let mut failing = plan.rounds[0].clone();
+    failing.round = 4;
+    failing.asks = None;
+    failing.took = Default::default();
+    failing.fails = Some("The agent's program could not start.".to_string());
+    plan.rounds.push(failing);
+    let running = running_scripted(Box::new(store), dir, script);
+    let router = &running.router;
+    greeted(router).await;
+    // A second item waits at its limit as well, and the first, let go on, fails its round and is paused by the engine.
+    assert_eq!(add_item(router, &item("Second", json!([]))).await.0, StatusCode::OK);
+    let resume = json!({ "kind": "resume" });
+    assert_eq!(
+        post(router, "/api/v1/works/4/acts", &resume).await.0,
+        StatusCode::NO_CONTENT
+    );
+    let go_on = json!({ "kind": "goOn", "call": 2 });
+    assert_eq!(
+        post(router, "/api/v1/works/2/acts", &go_on).await.0,
+        StatusCode::NO_CONTENT
+    );
+    pass(6000).await;
+    let items = get_json(router, "/api/v1/items").await;
+    let mut counted: BTreeMap<u64, Vec<Value>> = BTreeMap::new();
+    let mut ahead = 0;
+    for item in not_homes(&items) {
+        let work = &item["work"];
+        let waits = work["waits"].as_array().unwrap();
+        if !waits.is_empty() {
+            counted.insert(work["number"].as_u64().unwrap(), waits.clone());
+        }
+        if !matches!(work["now"]["kind"].as_str(), Some("merged" | "cancelled")) {
+            ahead += work["ahead"].as_u64().unwrap();
+        }
+    }
+    assert_eq!(counted.len(), 2, "both works wait on the owner: {items}");
+    let answer = get_json(router, "/api/v1/attention").await;
+    assert_eq!(answer["leftOut"], json!(0));
+    let lines = answer["lines"].as_array().unwrap();
+    let given: BTreeMap<u64, Vec<Value>> = (lines.iter())
+        .filter(|line| line["kind"] == "forAPerson")
+        .map(|line| {
+            (
+                line["of"]["work"].as_u64().unwrap(),
+                line["waits"].as_array().unwrap().clone(),
+            )
+        })
+        .collect();
+    assert_eq!(given, counted);
+    let asked_ahead: usize = (lines.iter())
+        .filter(|line| line["kind"] == "ahead")
+        .map(|line| line["questions"].as_array().unwrap().len())
+        .sum();
+    assert_eq!(asked_ahead as u64, ahead);
+}
+
+// A work the owner paused and said no reason for, and slots free while items could be let on, stand to be handled, each
+// since it came to; a pause that says why is none, and an item that waits for one that has not ended is none to let on.
+// The base is #2 and the item after it #4, each under a home that says why it is paused.
+#[tokio::test(start_paused = true)]
+async fn a_pause_with_no_reason_and_slots_free_while_items_could_be_let_on_are_given() {
+    let running = running();
+    let router = &running.router;
+    assert_eq!(add_item(router, &item("Base", json!([]))).await.0, StatusCode::OK);
+    pass(1000).await;
+    assert_eq!(add_item(router, &item("After", json!([2]))).await.0, StatusCode::OK);
+    pass(500).await;
+    let answer = get_json(router, "/api/v1/attention").await;
+    assert_eq!(kinds(&answer), ["unexplained", "unexplained", "slots"], "{answer}");
+    let lines = standing(&answer);
+    assert_eq!(
+        (&lines[0]["of"]["work"], &lines[0]["since"]),
+        (&json!(2), &json!(START))
+    );
+    assert_eq!(
+        (&lines[1]["of"]["work"], &lines[1]["since"]),
+        (&json!(4), &json!(START + 1000))
+    );
+    assert_eq!(
+        (&lines[2]["free"], &lines[2]["items"], &lines[2]["since"]),
+        (&json!(2), &json!(1), &json!(START)),
+        "the base alone could be let on"
+    );
+    // Paused again with a reason, the base stands no more, and is still to be let on from when it was first paused:
+    // what came since the mark is only that the work after it waits for it, paused anew, which is said once.
+    let marked = mark(&answer);
+    pass(500).await;
+    let why = json!({ "kind": "pause", "why": "The owner says when." });
+    assert_eq!(
+        post(router, "/api/v1/works/2/acts", &why).await.0,
+        StatusCode::NO_CONTENT
+    );
+    pass(500).await;
+    let whole = get_json(router, "/api/v1/attention").await;
+    assert_eq!(kinds(&whole), ["unexplained", "slots"], "{whole}");
+    let since = get_json(router, &format!("/api/v1/attention?since={marked}")).await;
+    assert_eq!(kinds(&since), ["idle"], "{since}");
+    assert_eq!(
+        (&standing(&since)[0]["of"]["work"], &standing(&since)[0]["since"]),
+        (&json!(4), &json!(START + 2000))
+    );
+    let after = get_json(router, &format!("/api/v1/attention?since={}", mark(&since))).await;
+    assert_eq!(kinds(&after), Vec::<String>::new(), "{after}");
+}
+
+/// The trial's acts, each of whose rounds is said to wait for the runner `14900k` from as it begins, which no record of
+/// the work tells.
+struct Queueing {
+    acts: Arc<dyn Rounds>,
+}
+
+impl Rounds for Queueing {
+    fn give(&self, round: Round, reply: RoundReply) {
+        let saying = reply.saying(round.number);
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            saying.say(Some(Along::Runs {
+                at: "https://ci.example/runs/9".to_string(),
+                queued_for: Some("14900k".to_string()),
+            }));
+        });
+        self.acts.give(round, reply);
+    }
+
+    fn stop(&self, round: Round, reply: RoundReply) {
+        self.acts.stop(round, reply);
+    }
+}
+
+// A work whose merge takes its project's turn, its act waiting for a runner for forty minutes while another work waits
+// for the turn: the round waiting for the runner is given once it has waited the set time, and the turn once the act
+// has been under way the set time, each not before, and each says since when what it is about began. Paused time, a
+// minute at a step; the set times are 15 and 30 minutes.
+#[tokio::test(start_paused = true)]
+async fn a_round_waiting_for_a_runner_and_a_turn_held_while_another_waits_are_given_once_they_have_lasted_the_set_time()
+{
+    let taking = edit(
+        trial_flow(),
+        Some("merge"),
+        "outputs = [\"merged\"]",
+        "outputs = [\"merged\"]\ntakes_turn = true",
+    );
+    let text = std::fs::read_to_string(trial_dir().join("script.toml")).unwrap();
+    let long = text.replacen("took = { ms = 500 }", "took = { ms = 2400000 }", 1);
+    assert_ne!(long, text, "the script's merge takes half a second");
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path().join("store.sqlite")).unwrap();
+    let mut carriers = Scripted::new(service::Script::read(&long).unwrap()).carriers();
+    carriers.acts = Arc::new(Queueing {
+        acts: carriers.acts.clone(),
+    });
+    let began = tokio::time::Instant::now();
+    let running = running_flow(Box::new(store), dir, carriers, &taking);
+    let router = &running.router;
+    for title in ["First", "Second"] {
+        assert_eq!(add_item(router, &item(title, json!([]))).await.0, StatusCode::OK);
+    }
+    for work in [2, 4] {
+        let resume = json!({ "kind": "resume" });
+        assert_eq!(
+            post(router, &format!("/api/v1/works/{work}/acts"), &resume).await.0,
+            StatusCode::NO_CONTENT
+        );
+    }
+    pass(6000).await;
+    for work in [2, 4] {
+        let go_on = json!({ "kind": "goOn", "call": 2 });
+        assert_eq!(
+            post(router, &format!("/api/v1/works/{work}/acts"), &go_on).await.0,
+            StatusCode::NO_CONTENT
+        );
+    }
+    // Until one work holds the turn with its merge and the other waits for it.
+    let mut holding = None;
+    for _ in 0..400 {
+        pass(250).await;
+        let items = get_json(router, "/api/v1/items").await;
+        for item in items["items"].as_array().unwrap() {
+            for waited in item["work"]["now"]["on"].as_array().into_iter().flatten() {
+                if waited["kind"] == "turn" {
+                    holding = waited["holder"].as_u64();
+                }
+            }
+        }
+        if holding.is_some() {
+            break;
+        }
+    }
+    let holder = holding.expect("a work came to wait for the turn of the other");
+    let summary = get_json(router, &format!("/api/v1/works/{holder}")).await["summary"].clone();
+    assert_eq!(
+        (&summary["now"]["kind"], &summary["now"]["cell"]),
+        (&json!("round"), &json!("merge")),
+        "{summary}"
+    );
+    let under_way = summary["now"]["since"].as_u64().unwrap();
+    let of = |answer: &Value, kind: &str| -> Vec<Value> {
+        (answer["lines"].as_array().unwrap().iter())
+            .filter(|line| line["kind"] == kind)
+            .cloned()
+            .collect()
+    };
+    let (mut queued, mut turned) = (false, false);
+    for _ in 0..40 {
+        pass(60_000).await;
+        let now = START + began.elapsed().as_millis() as u64;
+        let answer = get_json(router, "/api/v1/attention").await;
+        let (runner, turn) = (of(&answer, "queued"), of(&answer, "turn"));
+        // The act said it waits for the runner ten milliseconds after it began.
+        if now < under_way + 10 + times().queued {
+            assert_eq!(runner, Vec::<Value>::new(), "given before its time, at {now}");
+        } else {
+            assert_eq!(runner.len(), 1, "{answer}");
+            assert_eq!(
+                (&runner[0]["of"]["work"], &runner[0]["runner"]),
+                (&json!(holder), &json!("14900k"))
+            );
+            assert_eq!(runner[0]["since"], json!(under_way + 10));
+            queued = true;
+        }
+        if now < under_way + times().turn {
+            assert_eq!(turn, Vec::<Value>::new(), "given before its time, at {now}");
+        } else {
+            assert_eq!(turn.len(), 1, "{answer}");
+            assert_eq!(
+                (&turn[0]["holder"]["work"], &turn[0]["since"], &turn[0]["project"]),
+                (&json!(holder), &json!(under_way), &json!("trial"))
+            );
+            assert_eq!(turn[0]["waiting"].as_array().unwrap().len(), 1);
+            turned = true;
+            break;
+        }
+    }
+    assert!(queued && turned, "the round and the turn were each given");
+}
+
+/// The trial's tools, whose call of the first work, #2, is said to wait for its turn on the machine `14900k` behind the
+/// second work, #4, from ten milliseconds after it was made, as a measurement's call does where another work's measurement
+/// has the turn; the second work's call is carried out as the script says.
+struct Measuring {
+    tools: Arc<dyn Tools>,
+    began: tokio::time::Instant,
+}
+
+impl Tools for Measuring {
+    fn call(&self, call: ToolCall, reply: CallReply) {
+        if call.work == WorkNumber(2) {
+            let saying = reply.saying();
+            let began = self.began;
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+                saying.say(Some(Along::WaitsForMachine {
+                    machine: "14900k".to_string(),
+                    since: START + began.elapsed().as_millis() as u64,
+                    behind: Some(WorkNumber(4)),
+                }));
+            });
+        }
+        self.tools.call(call, reply);
+    }
+
+    fn withdraw(&self, call: ToolCall, reply: CallReply) {
+        self.tools.withdraw(call, reply);
+    }
+}
+
+// A measurement that waits for its turn on its machine is given once it has waited the set time, and not before, with
+// the machine, since when it waits and the work it waits behind, as the page's summary of the work says them; the work
+// waits for a machine, which the page does not count as waiting on the owner, and `wait` gives no line of it for the
+// owner either. Paused time, a minute at a step; the set time is an hour.
+#[tokio::test(start_paused = true)]
+async fn a_measurement_waiting_for_its_machine_is_given_once_it_has_waited_the_set_time_as_the_page_says_it() {
+    let mut script = trial_script();
+    script.tools.get_mut("ci").unwrap().ms = Some(3 * 3_600_000);
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path().join("store.sqlite")).unwrap();
+    let mut carriers = Scripted::new(script).carriers();
+    let began = tokio::time::Instant::now();
+    carriers.tools = Arc::new(Measuring {
+        tools: carriers.tools.clone(),
+        began,
+    });
+    let running = running_flow(Box::new(store), dir, carriers, &trial_flow());
+    let router = &running.router;
+    for title in ["First", "Second"] {
+        assert_eq!(add_item(router, &item(title, json!([]))).await.0, StatusCode::OK);
+    }
+    for work in [2, 4] {
+        let resume = json!({ "kind": "resume" });
+        assert_eq!(
+            post(router, &format!("/api/v1/works/{work}/acts"), &resume).await.0,
+            StatusCode::NO_CONTENT
+        );
+    }
+    pass(6000).await;
+    for work in [2, 4] {
+        let go_on = json!({ "kind": "goOn", "call": 2 });
+        assert_eq!(
+            post(router, &format!("/api/v1/works/{work}/acts"), &go_on).await.0,
+            StatusCode::NO_CONTENT
+        );
+    }
+    // Until the first work's call says it waits for the machine.
+    let mut summary = Value::Null;
+    for _ in 0..400 {
+        pass(250).await;
+        summary = get_json(router, "/api/v1/works/2").await["summary"].clone();
+        if !summary["now"]["on"][0]["machine"].is_null() {
+            break;
+        }
+    }
+    let wait = summary["now"]["on"][0]["machine"].clone();
+    assert_eq!(
+        (&wait["machine"], &wait["behind"]),
+        (&json!("14900k"), &json!(4)),
+        "{summary}"
+    );
+    assert_eq!(
+        summary["waits"],
+        json!([]),
+        "the page counts no wait on the owner: {summary}"
+    );
+    let since = wait["since"].as_u64().unwrap();
+    let mut given = false;
+    for _ in 0..70 {
+        pass(60_000).await;
+        let now = START + began.elapsed().as_millis() as u64;
+        let answer = get_json(router, "/api/v1/attention").await;
+        let of = |kind: &str| -> Vec<Value> {
+            (answer["lines"].as_array().unwrap().iter())
+                .filter(|line| line["kind"] == kind && line["of"]["work"] == 2)
+                .cloned()
+                .collect()
+        };
+        assert_eq!(of("forAPerson"), Vec::<Value>::new(), "{answer}");
+        let machine = of("machine");
+        if now < since + times().machine {
+            assert_eq!(machine, Vec::<Value>::new(), "given before its time, at {now}");
+            continue;
+        }
+        let page = get_json(router, "/api/v1/works/2").await["summary"].clone();
+        assert_eq!(
+            page["now"]["on"][0]["machine"], wait,
+            "the page says the same wait: {page}"
+        );
+        assert_eq!(machine.len(), 1, "{answer}");
+        assert_eq!(
+            (
+                &machine[0]["since"],
+                &machine[0]["machine"],
+                &machine[0]["behind"]["work"]
+            ),
+            (&json!(since), &json!("14900k"), &json!(4)),
+            "{answer}"
+        );
+        assert_eq!(machine[0]["now"], page["now"], "{answer}");
+        given = true;
+        break;
+    }
+    assert!(given, "the wait for the machine was given");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_work_the_engine_paused_as_its_round_failed_is_given_with_the_reason_since_it_failed() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path().join("store.sqlite")).unwrap();
+    let mut script = trial_script();
+    let plan = script.flows.get_mut("trial").unwrap();
+    let mut failing = plan.rounds[0].clone();
+    failing.round = 4;
+    failing.asks = None;
+    failing.took = Default::default();
+    failing.fails = Some("The agent's program could not start.".to_string());
+    plan.rounds.push(failing);
+    let running = running_scripted(Box::new(store), dir, script);
+    let router = &running.router;
+    greeted(router).await;
+    let marked = mark(&get_json(router, "/api/v1/attention").await);
+    let answer = json!({ "kind": "goOn", "call": 2 });
+    assert_eq!(
+        post(router, "/api/v1/works/2/acts", &answer).await.0,
+        StatusCode::NO_CONTENT
+    );
+    // The plan's fourth round, begun as the owner let its run go on at 6 seconds, fails a second and a half later.
+    pass(2000).await;
+    let answer = get_json(router, &format!("/api/v1/attention?since={marked}")).await;
+    assert_eq!(
+        json!(standing(&answer)),
+        json!([{
+            "kind": "forAPerson",
+            "of": { "work": 2, "item": 2, "title": "Greet the user" },
+            "since": START + 7500,
+            "now": { "kind": "paused", "at": "plan", "by": "engine", "ran": true, "why": "The round failed. The cause: The agent's program could not start." },
+            "waits": [{
+                "key": "pause",
+                "why": "The engine paused the work. The round failed. The cause: The agent's program could not start.",
+                "ends": { "kind": "resume" },
+            }],
+        }])
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_request_held_open_is_answered_as_soon_as_something_comes() {
+    let running = running();
+    let router = running.router.clone();
+    assert_eq!(
+        add_item(&router, &item("Greet the user", json!([]))).await.0,
+        StatusCode::OK
+    );
+    pass(1000).await;
+    let resumed = post(&router, "/api/v1/works/2/acts", &json!({ "kind": "resume" })).await;
+    assert_eq!(resumed.0, StatusCode::NO_CONTENT);
+    let marked = mark(&get_json(&router, "/api/v1/attention").await);
+    let held =
+        tokio::spawn(async move { get_json(&router, &format!("/api/v1/attention?since={marked}&wait=600")).await });
+    pass(1000).await;
+    assert!(!held.is_finished(), "answered while the plan's rounds were under way");
+    pass(4000).await;
+    let answer = held.await.unwrap();
+    assert_eq!(kinds(&answer), ["forAPerson"], "{answer}");
+    assert_eq!(standing(&answer)[0]["of"]["work"], json!(2));
+}
+
+// A request held open with no mark, nothing standing as it was asked, gives what came while it was held, from the time
+// it was asked.
+#[tokio::test(start_paused = true)]
+async fn a_request_held_open_with_no_mark_gives_what_came_while_it_was_held() {
+    let running = running();
+    let router = running.router.clone();
+    let asking = router.clone();
+    let held = tokio::spawn(async move { get_json(&asking, "/api/v1/attention?wait=600").await });
+    pass(1000).await;
+    assert!(!held.is_finished(), "answered with nothing standing");
+    // The home an item stands under is added first, and is what comes first: it is paused with its reason, to be let on
+    // while slots are free, which is all it gives.
+    let under = home(&router, "trial").await;
+    pass(1000).await;
+    assert!(held.is_finished(), "what came was not given");
+    let answer = held.await.unwrap();
+    assert_eq!(answer["whole"], json!(false), "{answer}");
+    assert_eq!(kinds(&answer), ["slots"], "{answer}");
+    assert_eq!(answer["lines"][0]["items"], json!(1), "{answer}");
+    // The item added under it, and held with no reason, comes as it did before the homes: a pause with no reason stands.
+    let marked = mark(&answer);
+    pass(1000).await;
+    let mut added = item("Greet the user", json!([]));
+    added["under"] = json!([under]);
+    assert_eq!(post(&router, "/api/v1/items", &added).await.0, StatusCode::OK);
+    let then = get_json(&router, &format!("/api/v1/attention?since={marked}")).await;
+    assert_eq!(kinds(&then)[0], "unexplained", "{then}");
+}
+
+// A work that ended while a request was held is given, once.
+#[tokio::test(start_paused = true)]
+async fn a_work_that_ended_while_a_request_was_held_is_given_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path().join("store.sqlite")).unwrap();
+    let mut script = trial_script();
+    // The plan's first round hands in the plan, so that nothing of the work is for a person before it merges.
+    script.flows.get_mut("trial").unwrap().rounds[0].asks = None;
+    let running = running_scripted(Box::new(store), dir, script);
+    let router = running.router.clone();
+    assert_eq!(
+        add_item(&router, &item("Greet the user", json!([]))).await.0,
+        StatusCode::OK
+    );
+    let resumed = post(&router, "/api/v1/works/2/acts", &json!({ "kind": "resume" })).await;
+    assert_eq!(resumed.0, StatusCode::NO_CONTENT);
+    pass(500).await;
+    let marked = mark(&get_json(&router, "/api/v1/attention").await);
+    let asking = router.clone();
+    let held =
+        tokio::spawn(async move { get_json(&asking, &format!("/api/v1/attention?since={marked}&wait=600")).await });
+    pass(1000).await;
+    assert!(!held.is_finished(), "answered while the work was going on");
+    pass(60_000).await;
+    assert!(held.is_finished(), "the work never merged, or its merge was not given");
+    let answer = held.await.unwrap();
+    // Its home, which waited for it alone, is paused with nothing left to wait for, and could be let on: a slot is free.
+    assert_eq!(kinds(&answer), ["slots", "ended"], "{answer}");
+    assert_eq!(standing(&answer)[1]["now"]["kind"], "merged", "{answer}");
+    let after = get_json(&router, &format!("/api/v1/attention?since={}", mark(&answer))).await;
+    assert_eq!(kinds(&after), Vec::<String>::new(), "{after}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_request_held_open_with_nothing_is_answered_with_no_line_once_its_time_has_passed() {
+    let running = running();
+    let router = running.router.clone();
+    let held = tokio::spawn(async move { get_json(&router, "/api/v1/attention?wait=5").await });
+    pass(4900).await;
+    assert!(!held.is_finished(), "answered before its time");
+    pass(200).await;
+    let answer = held.await.unwrap();
+    assert_eq!(
+        (&answer["whole"], &answer["lines"], &answer["leftOut"]),
+        (&json!(true), &json!([]), &json!(0)),
+        "{answer}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_mark_that_cannot_be_read_or_is_later_than_the_engines_clock_is_refused() {
+    let running = running();
+    let router = &running.router;
+    greeted(router).await;
+    let (status, words) = refused(router, "/api/v1/attention?since=nonsense").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{words}");
+    let (status, words) = refused(router, "/api/v1/attention?since=7").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{words}");
+    let later = START + 86_400_000;
+    let (status, words) = refused(router, &format!("/api/v1/attention?since={later}.{later}.0")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{words}");
+    assert!(words.contains("later than the engine's clock"), "{words}");
+    let (status, words) = refused(router, &format!("/api/v1/attention?wait={}", u64::MAX)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{words}");
+    let (status, words) = refused(router, "/api/v1/attention?after=1").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{words}");
+}
+
+/// Says this in the item's talk, from this side, as having read up to this message: the answer.
+async fn says(router: &axum::Router, item: u64, from: &str, after: u64, text: &str) -> (StatusCode, Value) {
+    let body = json!({ "from": from, "after": after, "text": text });
+    post(router, &format!("/api/v1/items/{item}/talk"), &body).await
+}
+
+/// The answer's lines about a talk.
+fn talk_lines(answer: &Value) -> Vec<Value> {
+    (answer["lines"].as_array().unwrap().iter())
+        .filter(|line| line["kind"] == json!("talk"))
+        .cloned()
+        .collect()
+}
+
+// What the owner said in an item's talk is given, with how many messages stand and since when the oldest, for as long as
+// the architect has not answered it as having read it, and is gone once it has: given whole again each time the time set
+// for it has passed, and not before. The item's work has not begun. Fails where what the owner said is not given, is
+// given once and forgotten, is given again before its time, or is given after it was answered.
+#[tokio::test(start_paused = true)]
+async fn what_the_owner_said_in_a_talk_is_given_until_the_architect_has_read_and_answered_it() {
+    let running = running();
+    let router = &running.router;
+    assert_eq!(
+        add_item(router, &item("Greet the user", json!([]))).await.0,
+        StatusCode::OK
+    );
+    pass(1000).await;
+    assert_eq!(says(router, 2, "owner", 0, "Why is it paused?").await.0, StatusCode::OK);
+    pass(500).await;
+    let answer = get_json(router, "/api/v1/attention").await;
+    assert_eq!(
+        talk_lines(&answer),
+        [json!({
+            "kind": "talk",
+            "of": { "work": 2, "item": 2, "title": "Greet the user" },
+            "since": START + 1000,
+            "messages": 1,
+        })],
+        "{answer}"
+    );
+    let early = get_json(router, &format!("/api/v1/attention?since={}", mark(&answer))).await;
+    assert_eq!(talk_lines(&early), Vec::<Value>::new(), "given again at once: {early}");
+    pass(times().again).await;
+    let due = get_json(router, &format!("/api/v1/attention?since={}", mark(&early))).await;
+    assert_eq!(due["whole"], json!(true), "{due}");
+    assert_eq!(
+        talk_lines(&due),
+        talk_lines(&answer),
+        "not given again when its time came: {due}"
+    );
+    assert_eq!(
+        says(router, 2, "architect", 1, "It waits for you.").await.0,
+        StatusCode::OK
+    );
+    let after = get_json(router, "/api/v1/attention").await;
+    assert_eq!(talk_lines(&after), Vec::<Value>::new(), "{after}");
+}
+
+// A request held open is answered as the owner says something in a talk, not when its time has passed, and again as the
+// owner says another while the first stands unanswered: the second is new, though the first has stood, and the line
+// says both, since the first. Fails where a message wakes no held request, or where a second message said while the
+// first stands is given only when what stands is given again.
+#[tokio::test(start_paused = true)]
+async fn a_request_held_open_is_answered_as_the_owner_says_something_in_a_talk_and_again_as_they_say_more() {
+    let running = running();
+    let router = running.router.clone();
+    assert_eq!(
+        add_item(&router, &item("Greet the user", json!([]))).await.0,
+        StatusCode::OK
+    );
+    pass(1000).await;
+    let marked = mark(&get_json(&router, "/api/v1/attention").await);
+    let asking = router.clone();
+    let held =
+        tokio::spawn(async move { get_json(&asking, &format!("/api/v1/attention?since={marked}&wait=600")).await });
+    pass(1000).await;
+    assert!(!held.is_finished(), "answered with nothing new");
+    assert_eq!(says(&router, 2, "owner", 0, "First.").await.0, StatusCode::OK);
+    pass(100).await;
+    assert!(held.is_finished(), "a message said in a talk woke no held request");
+    let first = held.await.unwrap();
+    assert_eq!(kinds(&first), ["talk"], "{first}");
+    assert_eq!(
+        (&first["lines"][0]["messages"], &first["lines"][0]["since"]),
+        (&json!(1), &json!(START + 2000))
+    );
+    let asking = router.clone();
+    let marked = mark(&first);
+    let held =
+        tokio::spawn(async move { get_json(&asking, &format!("/api/v1/attention?since={marked}&wait=600")).await });
+    pass(500).await;
+    assert!(!held.is_finished(), "the first message was given again");
+    assert_eq!(says(&router, 2, "owner", 0, "Second.").await.0, StatusCode::OK);
+    pass(100).await;
+    assert!(
+        held.is_finished(),
+        "a second message said while the first stands was not given"
+    );
+    let second = held.await.unwrap();
+    assert_eq!(kinds(&second), ["talk"], "{second}");
+    assert_eq!(
+        (&second["lines"][0]["messages"], &second["lines"][0]["since"]),
+        (&json!(2), &json!(START + 2000))
+    );
+}
+
+// What the owner said in a talk stands as what a work waits on the owner for stands: after the lines of faults and before
+// those of a turn, among the lines of the same rank by since when. An item's talk begun before its work waited and
+// another's begun after stand either side of it. Fails where a talk's line stands before every line of a person's wait or
+// after every one.
+#[tokio::test(start_paused = true)]
+async fn what_the_owner_said_in_a_talk_stands_in_the_rank_of_what_a_work_waits_on_the_owner_for() {
+    let running = running();
+    let router = &running.router;
+    assert_eq!(
+        add_item(router, &item("Greet the user", json!([]))).await.0,
+        StatusCode::OK
+    );
+    pass(100).await;
+    assert_eq!(says(router, 2, "owner", 0, "Early.").await.0, StatusCode::OK);
+    pass(900).await;
+    let resumed = post(router, "/api/v1/works/2/acts", &json!({ "kind": "resume" })).await;
+    assert_eq!(resumed.0, StatusCode::NO_CONTENT);
+    pass(5000).await;
+    assert_eq!(add_item(router, &item("Another", json!([]))).await.0, StatusCode::OK);
+    pass(100).await;
+    assert_eq!(says(router, 4, "owner", 0, "Late.").await.0, StatusCode::OK);
+    let answer = get_json(router, "/api/v1/attention").await;
+    let standing: Vec<(String, u64)> = (answer["lines"].as_array().unwrap().iter())
+        .filter(|line| ["talk", "forAPerson"].contains(&line["kind"].as_str().unwrap()))
+        .map(|line| {
+            (
+                line["kind"].as_str().unwrap().to_string(),
+                line["of"]["item"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        standing,
+        [
+            ("talk".to_string(), 2),
+            ("forAPerson".to_string(), 2),
+            ("talk".to_string(), 4)
+        ],
+        "{answer}"
+    );
+}
+
+/// A store whose items stand at a root, as items added before the engine refused one left at a root do: this many items
+/// of the trial flow added under a home, which then lets go of them all, as the store keeps it whatever the driver
+/// would say of the change.
+fn legacy_roots(dir: &Path, items: usize) -> Store {
+    let flow = flow::compile(&trial_flow(), &trial_has(&flow::Source::default())).unwrap();
+    let store = Store::open(dir.join("store.sqlite")).unwrap();
+    let (mut driver, _) = driver::Driver::open(
+        Box::new(store),
+        vec![flow, deliver_flow()],
+        2,
+        None,
+        None,
+        work::Time(START),
+    )
+    .unwrap();
+    let home = driver::NewItem {
+        title: "Home".to_string(),
+        level: "2".to_string(),
+        project: "trial".to_string(),
+        flow: "deliver".to_string(),
+        why: Some("The home of the items.".to_string()),
+        root: true,
+        ..driver::NewItem::default()
+    };
+    let (home, _, _, _) = driver.add(work::Time(START), home).unwrap();
+    let mut held = Vec::new();
+    for n in 1..=items {
+        let new = driver::NewItem {
+            title: format!("Item {n}"),
+            level: "2".to_string(),
+            project: "trial".to_string(),
+            flow: "trial".to_string(),
+            why: Some("Held.".to_string()),
+            under: vec![home],
+            ..driver::NewItem::default()
+        };
+        held.push(driver.add(work::Time(START), new).unwrap().0);
+    }
+    drop(driver);
+    let mut store = Store::open(dir.join("store.sqlite")).unwrap();
+    let lets_go: Vec<_> = held
+        .iter()
+        .map(|item| (home, ItemChange::NoLongerDependsOn(*item)))
+        .collect();
+    store
+        .change(
+            work::Time(START),
+            Some("Added before items needed a parent."),
+            &lets_go,
+            &[],
+        )
+        .unwrap();
+    store
+}
+
+/// The one line of the items that stand at a root, as an answer gives it.
+#[derive(Debug, PartialEq)]
+struct RootsLine {
+    /// The items said whole, as (item, ended).
+    items: Vec<(u64, bool)>,
+    /// How many more there are than those said whole.
+    more: u64,
+    /// The numbers of the items past those, which the line names.
+    others: Vec<u64>,
+}
+
+/// The one line of those that stand at a root; none where the answer has no such line.
+fn roots_of(answer: &Value) -> Option<RootsLine> {
+    let lines: Vec<&Value> = (answer["lines"].as_array().unwrap().iter())
+        .filter(|line| line["kind"] == "roots")
+        .collect();
+    assert!(lines.len() <= 1, "the items at a root are one line: {answer}");
+    let line = lines.first()?;
+    let items = (line["items"].as_array().unwrap().iter())
+        .map(|root| (root["of"]["item"].as_u64().unwrap(), root["ended"].as_bool().unwrap()))
+        .collect();
+    let others = (line["others"].as_array().unwrap().iter())
+        .map(|item| item.as_u64().unwrap())
+        .collect();
+    Some(RootsLine {
+        items,
+        more: line["more"].as_u64().unwrap(),
+        others,
+    })
+}
+
+// The items that stand at a root, those that ended among them, are one line, those that have not ended first; no item the
+// engine added stands at one, and a deliverable that does is not given. Fails where an item that ended is left out of
+// the line, or each stands in a line of its own.
+#[tokio::test(start_paused = true)]
+async fn the_items_at_a_root_are_one_line_with_those_that_ended_among_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = legacy_roots(dir.path(), 2);
+    let running = running_on(Box::new(store), dir);
+    let router = &running.router;
+    // The items are #2 and #3 under the home, #1, which stands at a root as a project's root does and is no line.
+    let answer = get_json(router, "/api/v1/attention").await;
+    assert_eq!(
+        roots_of(&answer),
+        Some(RootsLine {
+            items: vec![(2, false), (3, false)],
+            more: 0,
+            others: vec![]
+        }),
+        "{answer}"
+    );
+    // One of them ends: it stands at the root all the same, after the one that has not.
+    let cancel = json!({ "kind": "cancel", "why": "Not needed." });
+    assert_eq!(
+        post(router, "/api/v1/works/2/acts", &cancel).await.0,
+        StatusCode::NO_CONTENT
+    );
+    pass(100).await;
+    let answer = get_json(router, "/api/v1/attention").await;
+    assert_eq!(
+        roots_of(&answer),
+        Some(RootsLine {
+            items: vec![(3, false), (2, true)],
+            more: 0,
+            others: vec![]
+        }),
+        "{answer}"
+    );
+}
+
+// The line of the items at a root holds at most `ROOTS` of them whole, those that have not ended first, names the next
+// by number, and says how many more there are. Fails where the line grows with the items, or leaves some out without
+// saying so.
+#[tokio::test(start_paused = true)]
+async fn the_line_of_the_items_at_a_root_holds_the_most_and_says_how_many_more_there_are() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = legacy_roots(dir.path(), web::attention::ROOTS + 3);
+    let running = running_on(Box::new(store), dir);
+    let answer = get_json(&running.router, "/api/v1/attention").await;
+    let line = roots_of(&answer).expect("the items at a root are a line");
+    assert_eq!(line.items.len(), web::attention::ROOTS, "{answer}");
+    assert_eq!(line.more, 3, "{answer}");
+    assert!(line.items.iter().all(|(_, ended)| !ended));
+    // The home is #1 and each item stands under it: the three left out are the three after the twenty said whole.
+    let first_left_out = web::attention::ROOTS as u64 + 2;
+    assert_eq!(
+        line.others,
+        [first_left_out, first_left_out + 1, first_left_out + 2],
+        "{answer}"
+    );
+}
+
+// Past the items the line holds whole it names at most `ROOT_NUMBERS` more by number, and says how many there are; the
+// rest come as these are given a parent. Fails where the line names more than it may, or says too few are left out.
+#[tokio::test(start_paused = true)]
+async fn the_line_of_the_items_at_a_root_names_at_most_the_numbers_it_may_and_counts_all_that_it_leaves_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let items = web::attention::ROOTS + web::attention::ROOT_NUMBERS + 5;
+    let store = legacy_roots(dir.path(), items);
+    let running = running_on(Box::new(store), dir);
+    let answer = get_json(&running.router, "/api/v1/attention").await;
+    let line = roots_of(&answer).expect("the items at a root are a line");
+    assert_eq!(line.items.len(), web::attention::ROOTS, "{answer}");
+    assert_eq!(line.more, (web::attention::ROOT_NUMBERS + 5) as u64, "{answer}");
+    assert_eq!(line.others.len(), web::attention::ROOT_NUMBERS, "{answer}");
+    let first_left_out = web::attention::ROOTS as u64 + 2;
+    assert_eq!(line.others[0], first_left_out, "{answer}");
+}

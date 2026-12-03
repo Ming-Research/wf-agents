@@ -1,0 +1,857 @@
+//! The loop with the test carriers, over a store in a temporary directory, on the trial flow and its script
+//! (`tests/trial`). Each test takes the loop one thing at a time, as the loop takes them, with the runtime's time paused
+//! so that each round ends when the script says; after every step it checks what the loop must always keep:
+//!
+//! - every todo handed out is answered once, or is still to be done;
+//! - nothing is handed out that the store does not hold as to be done.
+//!
+//! The tests are kept in modules by subject, so that a new test goes into the module of what it tests.
+
+mod accounts;
+mod acts;
+mod cancelling;
+mod continuing;
+mod contract;
+mod dependencies;
+mod failing;
+mod figures;
+mod forking;
+mod going;
+mod main_unread;
+mod moving_on;
+mod pausing;
+mod pinging;
+mod shared_wait;
+mod stopped;
+mod stopping;
+mod usage;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::Duration;
+
+use decide::{CallId, Decision, RunId, Waited, Who};
+use driver::{FirstWrite, NewItem, Todo};
+use engine::{Effect, Event};
+use flow::Compiled;
+use service::{
+    Act, Acted, CallReply, Carriers, Inbox, Message, Ping, PingReply, Refusal, Release, ReleaseReply, Round,
+    RoundReply, Rounds, Script, Scripted, Service, TokioClock, ToolCall, Tools,
+};
+use store::{ItemNumber, Storage, Store, WorkNumber};
+use tokio::sync::oneshot;
+use work::{Ask, Call, RanOn, Spent, Time, Work};
+
+/// An item of the trial flow with a request, depending on these items, added paused: its work begins nothing until it is
+/// let on.
+pub fn new_item(title: &str, depends_on: &[u64]) -> NewItem {
+    NewItem {
+        title: title.to_string(),
+        level: "1".to_string(),
+        project: "trial".to_string(),
+        depends_on: depends_on.iter().copied().map(ItemNumber).collect(),
+        tags: Vec::new(),
+        continues: None,
+        flow: "trial".to_string(),
+        writes: vec![FirstWrite {
+            block: "request".into(),
+            content: format!("{title}, please."),
+            value: None,
+        }],
+        why: None,
+        waits_for: Vec::new(),
+        follow: false,
+        under: Vec::new(),
+        root: false,
+    }
+}
+
+/// Gives the loop what the owner does, and gives what the loop answered and what came of its taking it.
+pub fn act_on(
+    service: &mut Service,
+    work: WorkNumber,
+    act: Act,
+) -> (Result<Acted, Refusal>, Result<(), service::Fault>) {
+    let (reply, mut answer) = oneshot::channel();
+    let taken = service.take(Message::Act { work, act, reply });
+    (answer.try_recv().expect("the loop answers at once"), taken)
+}
+
+/// Adds the item through the loop, which must take it. An item with no place, under an item or as a root, stands under
+/// a root of its own ([`home`]).
+pub fn add_to(service: &mut Service, item: NewItem) -> (ItemNumber, WorkNumber) {
+    let item = if item.root || !item.under.is_empty() {
+        item
+    } else {
+        let (home, _) = add_placed(service, home());
+        NewItem {
+            under: vec![home],
+            ..item
+        }
+    };
+    add_placed(service, item)
+}
+
+/// Adds the item, which has its place, through the loop, which must take it.
+fn add_placed(service: &mut Service, item: NewItem) -> (ItemNumber, WorkNumber) {
+    let (reply, mut answer) = oneshot::channel();
+    service.take(Message::Add { item, reply }).expect("the loop takes it");
+    let (item, work, _) = answer
+        .try_recv()
+        .expect("the loop answers at once")
+        .expect("the item is added");
+    (item, work)
+}
+
+/// A root of the tree, paused for good with a reason: the item an item a test adds with no place stands under.
+pub fn home() -> NewItem {
+    NewItem {
+        title: "Home".to_string(),
+        level: "1".to_string(),
+        project: "trial".to_string(),
+        flow: "deliver".to_string(),
+        why: Some("The home of the items a test adds with no place.".to_string()),
+        root: true,
+        ..NewItem::default()
+    }
+}
+
+/// The flow of a deliverable item as the repository defines it (`flow/deliver`), which the root of the tree the items
+/// of the tests stand under runs on.
+pub fn deliver_flow() -> Compiled {
+    let source = flow::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/deliver"))
+        .expect("the deliver flow is read");
+    let has = flow::Has {
+        sources: BTreeSet::from([driver::DEPENDENCIES.to_string()]),
+        texts: driver::texts(),
+        acts: BTreeSet::from(["deliver".to_string()]),
+        ..Default::default()
+    };
+    flow::compile(&source, &has).expect("the deliver flow compiles")
+}
+
+/// When the tests' clock starts: 2026-11-10, at midnight.
+pub const START: Time = Time(1_794_268_800_000);
+
+/// The slots of the loops of the tests that do not count them: more than any of them has works.
+pub const SLOTS: usize = 1000;
+
+/// The directory of the trial flow, `flow`, and its script, `script.toml`.
+pub fn trial_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/trial")
+}
+
+/// The trial flow, compiled once for the test program: every loop opened and everything handed out reads it.
+static TRIAL_FLOW: LazyLock<Compiled> = LazyLock::new(|| {
+    let source = flow::read(&trial_dir().join("flow")).expect("the trial flow is read");
+    let has = flow::Has {
+        sources: BTreeSet::from([driver::DEPENDENCIES.to_string(), flow::ANSWER.to_string()]),
+        acts: BTreeSet::from(["merge".to_string()]),
+        ..Default::default()
+    };
+    flow::compile(&source, &has).expect("the trial flow compiles")
+});
+
+/// The trial flow, compiled.
+pub fn trial_flow() -> Compiled {
+    TRIAL_FLOW.clone()
+}
+
+/// The text of the trial flow's script, read once for the test program.
+pub fn trial_script_text() -> &'static str {
+    static TEXT: LazyLock<String> =
+        LazyLock::new(|| std::fs::read_to_string(trial_dir().join("script.toml")).expect("the script is read"));
+    &TEXT
+}
+
+/// The trial flow's script.
+pub fn trial_script() -> Script {
+    Script::read(trial_script_text()).expect("the script reads")
+}
+
+/// A thing to be done that a carrier answers: a round, which its end or its stop answers, or a tool's call, which
+/// its result or its withdrawing answers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Unit {
+    Round(WorkNumber, RunId, usize),
+    Call(WorkNumber, CallId),
+    /// What the work held, let go once it ended.
+    Release(WorkNumber),
+}
+
+/// The loop over a store in a directory of its own, with carriers that record what they are handed.
+pub struct Trial {
+    /// Kept so that the store's directory lives as long as the trial.
+    _dir: tempfile::TempDir,
+    path: PathBuf,
+    script: Script,
+    clock: Arc<TokioClock>,
+    service: Service,
+    inbox: Inbox,
+    /// What the carriers were handed since the process last started.
+    handed: Arc<Mutex<BTreeSet<Unit>>>,
+    /// How often the loop took an answer to each unit, over every start of the process.
+    answered: BTreeMap<Unit, usize>,
+    /// How many things the loop took, over every start.
+    pub steps: usize,
+    /// The keep-warm pings handed out and not yet answered, where the agents' sessions are kept warm.
+    pings: Option<Pings>,
+    /// What the forks asked of the agents' sessions are to answer, the first first, where they are kept warm.
+    forks: Forks,
+    /// The check of the outside of the agents' rounds, where it is not the script's, which always finds it well.
+    outside: Option<Arc<dyn service::Outside>>,
+    /// The result a call the engine ends itself has, in the carriers' words.
+    calls: flow::agents::Calls,
+}
+
+/// The keep-warm pings handed out and not yet answered, each with its reply.
+type Pings = Arc<Mutex<Vec<(Ping, PingReply)>>>;
+
+/// The answers the agents' carrier gives to the forks it is asked, in order.
+type Forks = Arc<Mutex<std::collections::VecDeque<Result<service::Forked, service::ForkFailed>>>>;
+
+impl Trial {
+    /// The loop with the trial's script, on an empty store.
+    pub fn open() -> Trial {
+        Trial::with(trial_script())
+    }
+
+    /// The loop with this script, on an empty store.
+    pub fn with(script: Script) -> Trial {
+        Trial::opened(script, None, None)
+    }
+
+    /// The loop with this script, on an empty store, the outside of the agents' rounds checked by this.
+    pub fn with_outside(script: Script, outside: Arc<dyn service::Outside>) -> Trial {
+        Trial::opened(script, None, Some(outside))
+    }
+
+    /// The loop with the trial's script, on an empty store, the result of a call the engine ends itself being these
+    /// words.
+    pub fn with_calls(calls: flow::agents::Calls) -> Trial {
+        Trial::opened_with(trial_script(), (None, None), calls)
+    }
+
+    /// The loop with this script, on an empty store, the result of a call the engine ends itself being these words.
+    pub fn with_script_and_calls(script: Script, calls: flow::agents::Calls) -> Trial {
+        Trial::opened_with(script, (None, None), calls)
+    }
+
+    /// The loop with the trial's script, on an empty store, whose agents' rounds run in sessions kept warm: every round
+    /// runs on one model, and a line that waits has its session pinged 55 minutes after its last call, at most twice
+    /// in a wait. The owner has taken an account, which a session is kept warm only under.
+    pub fn warm() -> Trial {
+        let mut trial = Trial::opened(trial_script(), Some(Pings::default()), None);
+        trial.take_account(ACCOUNT);
+        trial
+    }
+
+    /// The loop as [`Trial::warm`] has it, with this script, the outside of the agents' rounds checked by this.
+    pub fn warm_with(script: Script, outside: Arc<dyn service::Outside>) -> Trial {
+        let mut trial = Trial::opened(script, Some(Pings::default()), Some(outside));
+        trial.take_account(ACCOUNT);
+        trial
+    }
+
+    /// The owner adds an account of this name, and takes it as the one the agents run under.
+    fn take_account(&mut self, name: &str) {
+        for what in [store::AccountAct::Added, store::AccountAct::Taken] {
+            self.account(name, what);
+        }
+    }
+
+    /// The owner adds, removes or takes the account of this name.
+    pub fn account(&mut self, name: &str, what: store::AccountAct) {
+        let (reply, mut answer) = oneshot::channel();
+        self.take(Message::Account {
+            name: name.to_string(),
+            what,
+            reply,
+        });
+        (answer.try_recv())
+            .expect("the loop answers at once")
+            .expect("the account is done");
+    }
+
+    /// The owner lets the engine move to another account at a usage limit, or does not.
+    pub fn set_moving_on(&mut self, moving: bool) {
+        let (reply, mut answer) = oneshot::channel();
+        self.take(Message::SetMovingOn { moving, reply });
+        (answer.try_recv())
+            .expect("the loop answers at once")
+            .expect("the switch is set");
+    }
+
+    /// The loop with this script, on an empty store, its sessions kept warm where `pings` holds the pings in hand, and
+    /// the outside checked by `outside` where one is given.
+    fn opened(script: Script, pings: Option<Pings>, outside: Option<Arc<dyn service::Outside>>) -> Trial {
+        Trial::opened_with(script, (pings, outside), Scripted::calls())
+    }
+
+    /// The loop as [`Trial::opened`] opens it, the result of a call the engine ends itself being these words.
+    fn opened_with(
+        script: Script,
+        (pings, outside): (Option<Pings>, Option<Arc<dyn service::Outside>>),
+        calls: flow::agents::Calls,
+    ) -> Trial {
+        let dir = tempfile::tempdir().expect("a directory for the store");
+        let path = dir.path().join("store.sqlite");
+        let clock = Arc::new(TokioClock::new(START));
+        let handed = Arc::new(Mutex::new(BTreeSet::new()));
+        let forks = Forks::default();
+        let carried = (pings.as_ref(), outside.as_ref(), &forks);
+        let (service, inbox) = open(&path, &script, &clock, &handed, carried, &calls);
+        let trial = Trial {
+            _dir: dir,
+            path,
+            script,
+            clock,
+            service,
+            inbox,
+            handed,
+            answered: BTreeMap::new(),
+            steps: 0,
+            pings,
+            forks,
+            outside,
+            calls,
+        };
+        trial.check();
+        trial
+    }
+
+    /// The works with a keep-warm ping in hand.
+    pub fn pinged(&self) -> BTreeSet<WorkNumber> {
+        let pings = self
+            .pings
+            .as_ref()
+            .map(|pings| pings.lock().expect("the pings").iter().map(|(p, _)| p.work).collect());
+        pings.unwrap_or_default()
+    }
+
+    /// The first keep-warm ping in hand ends, having read the session from the cache.
+    pub fn ping_ends(&mut self) {
+        let pings = self.pings.as_ref().expect("sessions kept warm");
+        let (_, reply) = pings.lock().expect("the pings").remove(0);
+        reply.ended(Spent {
+            cached_tokens: 14_000,
+            ..Spent::NOTHING
+        });
+    }
+
+    /// Stops the process and starts it again on the same store: what was under way is lost with it, and the loop
+    /// hands out again what is to be done.
+    pub fn restart(&mut self) {
+        self.handed = Arc::new(Mutex::new(BTreeSet::new()));
+        if let Some(pings) = &self.pings {
+            pings.lock().expect("the pings").clear();
+        }
+        let carried = (self.pings.as_ref(), self.outside.as_ref(), &self.forks);
+        let (service, inbox) = open(
+            &self.path,
+            &self.script,
+            &self.clock,
+            &self.handed,
+            carried,
+            &self.calls,
+        );
+        self.service = service;
+        self.inbox = inbox;
+        self.check();
+    }
+
+    /// Stops the process and starts it again, and the owner, having looked, presses Start all at once where the engine
+    /// paused the works going on as it started again.
+    pub fn restart_and_lift(&mut self) {
+        self.restart();
+        if self.held_by_its_start() {
+            self.together(false);
+        }
+    }
+
+    /// Whether the engine paused the works going on since it started again, and they stand paused until the owner lets
+    /// them on.
+    pub fn held_by_its_start(&self) -> bool {
+        self.service.driver().paused_together().by_engine > 0
+    }
+
+    /// The owner presses Pause all (`pause`) or Start all.
+    pub fn together(&mut self, pause: bool) {
+        let (reply, mut answer) = oneshot::channel();
+        self.take(Message::Together { pause, reply });
+        self.steps += 1;
+        (answer.try_recv())
+            .expect("the loop answers at once")
+            .expect("the press is taken");
+    }
+
+    /// Takes the next thing that comes, once it comes, and checks what must always hold; says what it was, or none
+    /// where nothing more comes.
+    pub async fn step(&mut self) -> Option<Event> {
+        // An hour of the paused clock passes at once where nothing is under way.
+        let message = tokio::time::timeout(Duration::from_secs(3600), self.inbox.recv())
+            .await
+            .ok()??;
+        let (work, event) = match message {
+            Message::Happened { work, event } => (work, event),
+            // The time a wait was for has come: the loop takes it as it comes, and nothing more is said of it.
+            // So is what a look or a call said of an account's usage.
+            message @ (Message::Due { .. } | Message::Tick { .. } | Message::Looked { .. } | Message::Usage { .. }) => {
+                self.service.take(message).expect("the loop takes it");
+                self.steps += 1;
+                self.check();
+                return Some(Event::Look);
+            }
+            _ => panic!("only the carriers and the timers send to the loop in these tests"),
+        };
+        Some(self.happened(work, event))
+    }
+
+    /// The loop takes what a carrier said happened to the work, the unit it answers counted as answered, and what must
+    /// always hold is checked; says what it was.
+    fn happened(&mut self, work: WorkNumber, event: Event) -> Event {
+        let unit = match &event {
+            Event::Returned { run, .. } | Event::Failed { run, .. } => {
+                Some(Unit::Round(work, *run, self.began(work, *run)))
+            }
+            Event::Done { call, .. } => Some(Unit::Call(work, *call)),
+            Event::Released => Some(Unit::Release(work)),
+            _ => None,
+        };
+        if let Some(unit) = unit {
+            *self.answered.entry(unit).or_default() += 1;
+        }
+        let taken = event.clone();
+        self.service
+            .take(Message::Happened { work, event })
+            .expect("the loop takes it");
+        self.steps += 1;
+        self.check();
+        taken
+    }
+
+    /// Takes what comes until the work's decision is as `wanted` says, and gives it; fails where nothing more comes
+    /// before.
+    pub async fn until(&mut self, work: WorkNumber, wanted: impl Fn(&Decision) -> bool) -> Decision {
+        loop {
+            let decision = self.decision(work);
+            if wanted(&decision) {
+                return decision;
+            }
+            if self.step().await.is_none() {
+                panic!("nothing more comes, and work {} is at {decision:?}", work.0);
+            }
+        }
+    }
+
+    /// Takes what the owner sends, and checks what must always hold.
+    pub fn take(&mut self, message: Message) {
+        self.service.take(message).expect("the loop takes it");
+        self.check();
+    }
+
+    /// Adds an item with a request, depending on these items.
+    pub fn add(&mut self, title: &str, depends_on: &[u64]) -> (ItemNumber, WorkNumber) {
+        let (home, _) = self.add_placed(home());
+        self.add_placed(NewItem {
+            under: vec![home],
+            ..new_item(title, depends_on)
+        })
+    }
+
+    /// Adds an item, which has its place.
+    fn add_placed(&mut self, item: NewItem) -> (ItemNumber, WorkNumber) {
+        let (reply, mut answer) = oneshot::channel();
+        self.take(Message::Add { item, reply });
+        let (item, work, _) = answer
+            .try_recv()
+            .expect("the loop answers at once")
+            .expect("the item is added");
+        (item, work)
+    }
+
+    /// Does what the owner does to the work.
+    pub fn act(&mut self, work: WorkNumber, act: Act) -> Result<Acted, Refusal> {
+        let (reply, mut answer) = oneshot::channel();
+        self.take(Message::Act { work, act, reply });
+        self.steps += 1;
+        answer.try_recv().expect("the loop answers at once")
+    }
+
+    /// Lets the run go on whose call at its limit the work waits for the owner on.
+    pub fn let_go_on(&mut self, work: WorkNumber) {
+        let call = self.owners_call(work).expect("the work waits for the owner's call");
+        self.act(work, Act::GoOn { call }).expect("the run is let go on");
+    }
+
+    /// The owner's call the work waits for, where it waits for one.
+    pub fn owners_call(&self, work: WorkNumber) -> Option<CallId> {
+        match self.decision(work) {
+            Decision::Wait { on, .. } => on.iter().find_map(|waited| match waited {
+                Waited::Call {
+                    call,
+                    on: Some(Who::Owner),
+                } => Some(*call),
+                _ => None,
+            }),
+            _ => None,
+        }
+    }
+
+    /// Takes what comes until the work waits for the owner's call, and gives it: the plan's run reaches its limit of
+    /// returns after its first three rounds.
+    pub async fn until_the_owners_call(&mut self, work: WorkNumber) -> CallId {
+        loop {
+            if let Some(call) = self.owners_call(work) {
+                return call;
+            }
+            if self.step().await.is_none() {
+                panic!(
+                    "nothing more comes, and work {} waits for no call of the owner's",
+                    work.0
+                );
+            }
+        }
+    }
+
+    /// Takes the work to its end, answering the owner's calls as they come.
+    pub async fn drive(&mut self, work: WorkNumber) -> Decision {
+        loop {
+            let decision = self.decision(work);
+            if matches!(decision, Decision::Ended(_)) {
+                return decision;
+            }
+            if self.owners_call(work).is_some() {
+                self.let_go_on(work);
+                continue;
+            }
+            if self.step().await.is_none() {
+                panic!("nothing more comes, and work {} is at {decision:?}", work.0);
+            }
+        }
+    }
+
+    /// What the work does next.
+    pub fn decision(&self, work: WorkNumber) -> Decision {
+        self.service
+            .driver()
+            .view(work)
+            .expect("the driver has the work")
+            .decision
+    }
+
+    /// Everything kept of the work.
+    pub fn work(&self, work: WorkNumber) -> Work {
+        self.service
+            .driver()
+            .work(work)
+            .expect("the driver has the work")
+            .work
+            .clone()
+    }
+
+    /// The cells of the work's runs that finished doing their work, in the order they finished: a run whose return only
+    /// asked for calls is left out.
+    pub fn finished(&self, work: WorkNumber) -> Vec<String> {
+        let kept = self.work(work);
+        let r = &kept.records;
+        // A run whose return only asked for calls made them after its last round ended.
+        let asked = |run: RunId| {
+            let ended = r.returned.iter().filter(|e| e.run == run).map(|e| e.at).max();
+            r.called.iter().any(|c| c.run == run && ended.is_some_and(|e| c.at > e))
+        };
+        (r.finished.iter())
+            .filter(|finished| !asked(finished.run))
+            .map(|finished| {
+                let started = r.started.iter().find(|s| s.run == finished.run);
+                started.expect("a finished run started").cell.to_string()
+            })
+            .collect()
+    }
+
+    /// How many rounds of the run began.
+    fn began(&self, work: WorkNumber, run: RunId) -> usize {
+        let kept = self.service.driver().work(work).expect("the driver has the work");
+        kept.work.records.rounds.iter().filter(|r| r.run == run).count()
+    }
+
+    /// What the loop must always keep: every unit handed out is answered once or still to be done, and what is to be
+    /// done and carried out by someone was handed out.
+    fn check(&self) {
+        if let Some((unit, times)) = self.answered.iter().find(|(_, times)| **times > 1) {
+            panic!("{unit:?} was answered {times} times");
+        }
+        let handed = self.handed.lock().expect("the record of what was handed out").clone();
+        let open: BTreeSet<Unit> = handed
+            .into_iter()
+            .filter(|unit| !self.answered.contains_key(unit))
+            .collect();
+        let driver = self.service.driver();
+        // What is to be done for a work whose ping is in hand waits for the ping, the loop handing none of it out.
+        let pinged = self.pinged();
+        let pending: BTreeSet<Unit> = (driver.pending().iter())
+            .filter_map(|todo| carried(driver, todo))
+            .filter(|unit| !pinged.contains(&unit.work()) || open.contains(unit))
+            .collect();
+        assert_eq!(
+            open, pending,
+            "what was handed out and not answered is what is to be done"
+        );
+    }
+}
+
+impl Unit {
+    /// The work it is of.
+    fn work(&self) -> WorkNumber {
+        match self {
+            Unit::Round(work, ..) | Unit::Call(work, _) | Unit::Release(work) => *work,
+        }
+    }
+}
+
+/// The unit a todo is, where a carrier carries it out.
+fn carried(driver: &driver::Driver, todo: &Todo) -> Option<Unit> {
+    let work = todo.work;
+    match &todo.effect {
+        Effect::Round { run, number, .. } => Some(Unit::Round(work, *run, *number)),
+        Effect::Stop { run } => {
+            let kept = driver.work(work)?;
+            Some(Unit::Round(
+                work,
+                *run,
+                kept.work.records.rounds.iter().filter(|r| r.run == *run).count(),
+            ))
+        }
+        Effect::Call {
+            call,
+            what: Call::Asked(Ask::Tool { .. }),
+            ..
+        } => Some(Unit::Call(work, *call)),
+        Effect::Call { .. } => None,
+        Effect::Withdraw { call } => Some(Unit::Call(work, *call)),
+        Effect::Release { .. } => Some(Unit::Release(work)),
+        // A ping is carried out beside the rounds, and is no unit of one.
+        Effect::Ping { .. } => None,
+        // Told to a round under way, the words are its round's: no unit of their own.
+        Effect::Tell { .. } => None,
+    }
+}
+
+/// Opens the loop on the store at this path, with carriers following the script that record in `handed` what they
+/// are given, and keep the agents' sessions warm where `pings` holds the pings in hand; the outside of the agents' rounds is checked by `outside` where one is given, and else is
+/// always well.
+fn open(
+    path: &Path,
+    script: &Script,
+    clock: &Arc<TokioClock>,
+    handed: &Arc<Mutex<BTreeSet<Unit>>>,
+    (pings, outside, forks): (Option<&Pings>, Option<&Arc<dyn service::Outside>>, &Forks),
+    calls: &flow::agents::Calls,
+) -> (Service, Inbox) {
+    let store = Store::open(path).expect("the store opens");
+    let recording = Arc::new(Recording {
+        scripted: Scripted::new(script.clone()),
+        handed: handed.clone(),
+        reader: Mutex::new(Store::open(path).expect("the store opens beside the loop's")),
+    });
+    let agents: Arc<dyn Rounds> = match pings {
+        Some(pings) => Arc::new(Warm {
+            recording: recording.clone(),
+            pings: pings.clone(),
+            forks: forks.clone(),
+        }),
+        None => recording.clone(),
+    };
+    let carriers = Carriers {
+        agents,
+        acts: recording.clone(),
+        tools: recording.clone(),
+        outside: (outside.cloned()).unwrap_or_else(|| Arc::new(recording.scripted.clone())),
+        host: Some(Arc::new(recording.scripted.clone())),
+        slots: SLOTS,
+        engine_project: Scripted::ENGINE_PROJECT.to_string(),
+        children: None,
+        tokens: Arc::new(service::KeptTokens::new()),
+        calls: calls.clone(),
+        tests_tool: None,
+    };
+    let clock: Arc<dyn service::Clock> = clock.clone();
+    Service::open(Box::new(store), vec![trial_flow(), deliver_flow()], carriers, clock).expect("the loop opens")
+}
+
+/// The model every round of the agents runs on where their sessions are kept warm.
+const MODEL: &str = "the model";
+
+/// The account the owner takes where the agents' sessions are kept warm.
+const ACCOUNT: &str = "work";
+
+/// What a round runs on where the agents' sessions are kept warm, under the account it was handed out with.
+fn ran_on(account: Option<String>) -> RanOn {
+    RanOn {
+        program: "claude".to_string(),
+        level: "1".to_string(),
+        model: MODEL.to_string(),
+        effort: None,
+        directory: None,
+        account,
+    }
+}
+
+/// The agents' recording carrier, whose rounds run in sessions kept warm: each round's try says what it runs on, and
+/// each ping is kept in hand until the test answers it.
+struct Warm {
+    recording: Arc<Recording>,
+    pings: Pings,
+    forks: Forks,
+}
+
+impl Rounds for Warm {
+    fn give(&self, round: Round, reply: RoundReply) {
+        reply.teller().ran_on(1, ran_on(round.account.clone()));
+        self.recording.give(round, reply);
+    }
+
+    fn stop(&self, round: Round, reply: RoundReply) {
+        self.recording.stop(round, reply);
+    }
+
+    fn release(&self, release: Release, reply: ReleaseReply) {
+        self.recording.release(release, reply);
+    }
+
+    fn policy(&self) -> Option<driver::Policy> {
+        Some(driver::Policy {
+            samples: 19,
+            program: "claude".to_string(),
+            model_of: Box::new(|_, model| model.to_string()),
+            model: Box::new(|_, _| Some(MODEL.to_string())),
+            changed: None,
+            warm: Some(driver::Warm {
+                life_ms: 3_600_000,
+                after_ms: 3_300_000,
+                unmeasured_pings: 2,
+                shape: driver::prices::Shape {
+                    written: 2.0,
+                    output: Some(5.0),
+                    read_most: 0.1,
+                },
+                budget: None,
+            }),
+        })
+    }
+
+    fn ping(&self, ping: Ping, reply: PingReply) {
+        self.pings.lock().expect("the pings").push((ping, reply));
+    }
+
+    fn fork(
+        &self,
+        fork: service::Fork,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<service::Forked, service::ForkFailed>> + Send + '_>>
+    {
+        let _ = fork;
+        let answer = self.forks.lock().expect("the forks").pop_front();
+        Box::pin(async move { answer.expect("a fork is asked that the test gave no answer for") })
+    }
+}
+
+/// The scripted carriers, recording what they are handed after checking that the store holds it as to be done.
+struct Recording {
+    scripted: Scripted,
+    handed: Arc<Mutex<BTreeSet<Unit>>>,
+    /// A store opened beside the loop's on the same file, through which what is handed out is read as the file holds
+    /// it.
+    reader: Mutex<Store>,
+}
+
+impl Recording {
+    /// Checks that the store holds the effect as to be done, and records the unit as handed out. A round given and then
+    /// stopped, or a call made and then withdrawn, is one unit, answered once; anything else is handed out once.
+    fn hand(&self, work: WorkNumber, effect: Effect, unit: Unit) {
+        let kept = (self.reader.lock().expect("the store beside the loop's"))
+            .load(work)
+            .expect("the store has the work");
+        assert!(
+            engine::pending(&TRIAL_FLOW, &kept).contains(&effect),
+            "{effect:?} of work {} is handed out, and the store does not hold it as to be done",
+            work.0
+        );
+        let again = matches!(effect, Effect::Stop { .. } | Effect::Withdraw { .. });
+        let mut handed = self.handed.lock().expect("the record of what was handed out");
+        assert!(handed.insert(unit) || again, "{unit:?} is handed out twice");
+    }
+}
+
+impl Rounds for Recording {
+    fn give(&self, round: Round, reply: RoundReply) {
+        let effect = Effect::Round {
+            run: round.run,
+            cell: round.cell.id.clone(),
+            number: round.number,
+            given: round.given.clone(),
+        };
+        self.hand(round.work, effect, Unit::Round(round.work, round.run, round.number));
+        self.scripted.give(round, reply);
+    }
+
+    fn stop(&self, round: Round, reply: RoundReply) {
+        let unit = Unit::Round(round.work, round.run, round.number);
+        self.hand(round.work, Effect::Stop { run: round.run }, unit);
+        self.scripted.stop(round, reply);
+    }
+
+    fn release(&self, release: Release, reply: ReleaseReply) {
+        let effect = Effect::Release { end: release.end };
+        self.hand(release.work, effect, Unit::Release(release.work));
+        self.scripted.release(release, reply);
+    }
+}
+
+impl Tools for Recording {
+    fn call(&self, call: ToolCall, reply: CallReply) {
+        let effect = Effect::Call {
+            call: call.call,
+            run: call.run,
+            what: Call::Asked(Ask::Tool {
+                name: call.name.clone(),
+                input: call.input.clone(),
+            }),
+        };
+        self.hand(call.work, effect, Unit::Call(call.work, call.call));
+        self.scripted.call(call, reply);
+    }
+
+    fn withdraw(&self, call: ToolCall, reply: CallReply) {
+        let unit = Unit::Call(call.work, call.call);
+        self.hand(call.work, Effect::Withdraw { call: call.call }, unit);
+        self.scripted.withdraw(call, reply);
+    }
+}
+
+/// Everything kept of the work, told as a text that says the same whether or not the process stopped and started again
+/// while the work went on and the owner let it on at once: the pause the engine wrote as it started, in a batch, and the
+/// letting on after it, are left out, and the places of the other entries are told by their order and time.
+pub fn as_kept_by_time(work: &Work) -> String {
+    let mut kept = work.clone();
+    let mut letting_on_follows = false;
+    kept.records.pauses = (work.records.pauses.iter())
+        .filter(|pause| {
+            if pause.paused && pause.by == decide::Pauser::Engine && pause.batch.is_some() {
+                letting_on_follows = true;
+                false
+            } else if !pause.paused && letting_on_follows {
+                letting_on_follows = false;
+                false
+            } else {
+                true
+            }
+        })
+        .cloned()
+        .collect();
+    // Which time each place belongs to is read from the moments the work was kept with, which are left out of the text.
+    kept.moments = Vec::new();
+    test_support::by_rank(&format!("{kept:?}"), |place| {
+        format!("{:?}", work.time_of(decide::Seq(place)))
+    })
+}

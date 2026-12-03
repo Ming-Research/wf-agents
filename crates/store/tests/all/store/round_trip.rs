@@ -1,0 +1,817 @@
+//! A work saved after each thing that happens loads back, in a store opened anew on the same file, as it was.
+
+use decide::Pauser;
+use decide::run::Limit;
+use engine::{Back, Call, Given};
+
+use super::*;
+
+#[test]
+fn a_work_saved_after_each_thing_that_happens_loads_back_as_it_was_with_an_entry_of_every_kind() {
+    let mut d = Driver::saved();
+    // The driver saves and loads back after each event, and compares.
+    reopened_after(&mut d);
+    // The owner and the architect say something in the item's talk.
+    for (who, after, text) in [
+        (store::Who::Owner, 0, "Why was it cancelled?"),
+        (store::Who::Architect, 1, "It was joined into another."),
+    ] {
+        d.on(Event::Talked {
+            who,
+            after,
+            text: text.to_string(),
+        });
+    }
+    let w = &d.work;
+    let r = &w.records;
+
+    let given: Vec<&Given> = w.given.values().collect();
+    assert!(given.iter().any(|g| matches!(g, Given::Task)), "no task");
+    assert!(given.iter().any(|g| matches!(g, Given::Results(_))), "no results");
+    assert!(
+        given.iter().any(|g| matches!(g, Given::SentBack(_))),
+        "nothing sent back"
+    );
+    let back: Vec<&Back> = w.back.values().collect();
+    assert!(
+        back.iter()
+            .any(|b| matches!(b, Back::Returned { asks, .. } if !asks.is_empty())),
+        "nothing asked"
+    );
+    assert!(
+        back.iter()
+            .any(|b| matches!(b, Back::Returned { handed, .. } if !handed.is_empty())),
+        "nothing handed in"
+    );
+    assert!(back.iter().any(|b| matches!(b, Back::Failed { .. })), "nothing failed");
+    assert!(
+        (r.pauses.iter()).any(|p| p.by == Pauser::Engine && p.why.is_some()),
+        "no pause of the engine's with its reason"
+    );
+    assert!(
+        (r.pauses.iter()).any(|p| p.paused && p.by == Pauser::Owner && p.why.is_none()),
+        "no pause of the owner's"
+    );
+
+    assert_eq!(w.sessions.len(), 2, "the sessions begun");
+    let pulls: Vec<(u64, &str)> = w.pulls.iter().map(|p| (p.number, p.url.as_str())).collect();
+    assert_eq!(
+        pulls,
+        [(41, "https://github.com/o/r/pull/41")],
+        "the pull request found"
+    );
+    assert_eq!(
+        w.timed.len(),
+        2,
+        "the run's times, read twice and kept once, and the same asking's other workflow beside it"
+    );
+    let reading = &w.timed[0].reading;
+    assert_eq!(reading.source, work::Source::Full);
+    assert_eq!(reading.workflow, "ci.yml");
+    assert_eq!(
+        (w.timed[1].reading.workflow.as_str(), w.timed[1].reading.asking.as_str()),
+        ("slow.yml", "run/1/round/1"),
+        "the other workflow's run, of the same asking"
+    );
+    let jobs: Vec<(&str, Option<u64>)> = reading.jobs.iter().map(|j| (j.name.as_str(), j.millis)).collect();
+    assert_eq!(
+        jobs,
+        [("lint", Some(7_000)), ("test 1 of 3", Some(61_000))],
+        "its jobs, by name"
+    );
+    let tests: Vec<(&str, bool, Option<u64>)> = (reading.tests.iter())
+        .map(|t| (t.name.as_str(), t.passed, t.millis))
+        .collect();
+    assert_eq!(
+        tests,
+        [
+            ("tools::tests::a", true, Some(120)),
+            ("tools::tests::b", false, Some(2_500))
+        ],
+        "its tests, by name"
+    );
+    assert_eq!(w.ran.len(), 2, "the tries and what they ran on");
+    assert!(
+        w.spent
+            .values()
+            .any(|s| s.context_tokens.is_some() && s.compactions > 0),
+        "no context kept"
+    );
+    assert!(
+        w.spent.values().any(|s| s.context_tokens.is_none()),
+        "no round of no known context"
+    );
+
+    let calls: Vec<&Call> = w.calls.values().collect();
+    let kinds = [
+        calls.iter().any(|c| matches!(c, Call::Asked(Ask::Tool { .. }))),
+        calls.iter().any(|c| matches!(c, Call::Asked(Ask::Person { .. }))),
+        calls.contains(&&Call::AtLimit(Limit::Returns { sent_back: 2 })),
+    ];
+    assert_eq!(kinds, [true; 3], "a kind of call is missing: {calls:?}");
+    assert!(r.called.iter().any(|c| c.on.is_none()), "no call the engine makes");
+    assert!(
+        r.called.iter().any(|c| c.on == Some(Who::Owner)),
+        "no call on the owner"
+    );
+    assert_eq!(r.done.len(), w.results.len());
+    assert!(w.results.values().any(|v| v == "withdrawn"), "no call withdrawn");
+
+    let every = [
+        (Outsider::Person, false),
+        (Outsider::Person, true),
+        (Outsider::Outside, false),
+        (Outsider::Outside, true),
+    ];
+    for (by, valued) in every {
+        assert!(
+            (r.written.iter()).any(|e| e.by == by && e.value.is_some() == valued),
+            "no write by {by:?} with a value: {valued}"
+        );
+    }
+
+    assert!(r.finished.len() >= 3, "too few runs finished: {:?}", r.finished);
+    assert!(
+        (r.finished.iter()).any(|f| f.writes.iter().any(|w| w.value.is_some())),
+        "no run wrote a choice"
+    );
+    // A run is abandoned only as its cell is skipped, a round is stopped, or the work is cancelled: here once.
+    assert!(!r.abandoned.is_empty(), "no run abandoned: {:?}", r.abandoned);
+    assert_eq!(r.let_go.len(), 1);
+    assert_eq!(
+        (r.follows.len(), r.clears.len()),
+        (1, 1),
+        "the owner's follow and clear of the text"
+    );
+    assert_eq!(w.talked.len(), 2, "the owner's message and the architect's answer");
+    // The last pause is the reopen's: a work reopened is paused until it is let on.
+    assert_eq!(
+        r.pauses.iter().map(|p| p.paused).collect::<Vec<_>>(),
+        [true, false, true, false, true]
+    );
+    assert!(r.cancelled().is_some());
+    assert_eq!((r.cancels.len(), r.reopens.len(), r.releases.len()), (2, 1, 2));
+    assert_eq!(
+        (r.questions.len(), r.answers.len()),
+        (1, 1),
+        "the question and its answer"
+    );
+    assert_eq!(w.spent.len(), d.ended as usize, "a round's cost was not kept");
+    assert_eq!(r.returned.len(), d.ended as usize);
+    // Each round that began was given something, and each that ended came back with something: no round is under way
+    // at the cancel, a run that asks having ended with its round.
+    assert_eq!(given.len(), r.rounds.len());
+    assert_eq!(back.len(), r.returned.len());
+    // A content for each write, and for each finish that wrote something: a run that only asked writes nothing.
+    let wrote = r.finished.iter().filter(|f| !f.writes.is_empty()).count();
+    assert!(w.contents.len() >= r.written.len() + wrote);
+    assert!(w.moments.len() > 20);
+}
+
+// What a try's program said its calls came to, with and without the tokens it thought, and a keep-warm ping of a line's
+// session, one that ended and one that failed, are kept with the work and load back as they were, in a store opened
+// anew after each. Fails where a field of them is not kept, or is kept of another try or ping. Milliseconds.
+#[test]
+fn what_a_try_measured_and_a_keep_warm_ping_load_back_as_they_were() {
+    let mut d = Driver::saved();
+    d.wrote("request", Outsider::Person, None);
+    let (run, _) = d.under_way();
+    for (attempt, thinking) in [(1, Some(13)), (2, None)] {
+        let measures = work::Measures {
+            input_tokens: 7 * attempt as u64,
+            cache_read_tokens: 997,
+            cache_written_tokens: 991,
+            thinking_tokens: thinking,
+            turns: 3,
+            calls: 2,
+            first_read: (attempt == 1).then_some(500),
+            first_context: (attempt == 1).then_some(1_500),
+            added: 89,
+            given: 83,
+            before: [("model".to_string(), format!("m{attempt}"))].into(),
+            received: attempt == 1,
+            crossed: attempt == 2,
+            priced: attempt == 1,
+        };
+        d.on(Event::Measured { run, attempt, measures });
+    }
+    for (session, failed) in [(0, None), (1, Some("the network".to_string()))] {
+        let spent = d.spent();
+        d.on(Event::Pinged {
+            line: "other".to_string(),
+            session,
+            spent,
+            failed,
+        });
+    }
+    d.end(hands_in(&[("text", None)]));
+    let w = &d.work;
+    let tries: Vec<(usize, Option<u64>)> = (w.measured.iter())
+        .map(|m| (m.attempt, m.measures.thinking_tokens))
+        .collect();
+    assert_eq!(tries, [(1, Some(13)), (2, None)]);
+    let pings: Vec<(u32, Option<&str>)> = (w.pinged.iter()).map(|p| (p.session, p.failed.as_deref())).collect();
+    assert_eq!(pings, [(0, None), (1, Some("the network"))]);
+}
+
+// Each try loads back with the agents' program it ran with, one try of another program beside one of `claude`, and the
+// session id its program said loads back with the try that said it. Fails where the program or the id is not kept, or
+// is kept of another try. Milliseconds, on a file of its own.
+#[test]
+fn a_try_loads_back_with_the_program_it_ran_with_and_the_session_id_its_program_said() {
+    let mut d = Driver::saved();
+    d.wrote("request", Outsider::Person, None);
+    let (run, _) = d.under_way();
+    for (attempt, program) in [(1, "claude"), (2, "another program")] {
+        let on = engine::RanOn {
+            program: program.to_string(),
+            level: "2".to_string(),
+            model: "a model".to_string(),
+            effort: None,
+            directory: None,
+            account: None,
+        };
+        d.on(Event::Ran { run, attempt, on });
+    }
+    d.on(Event::SaidSession {
+        run,
+        attempt: 2,
+        id: "the program's own id".to_string(),
+    });
+    let tries: Vec<(usize, &str)> = (d.work.ran.iter())
+        .map(|r| (r.attempt, r.on.program.as_str()))
+        .collect();
+    assert_eq!(tries, [(1, "claude"), (2, "another program")]);
+    let said: Vec<(RunId, usize, usize, &str)> = (d.work.said_sessions.iter())
+        .map(|s| (s.run, s.round, s.attempt, s.id.as_str()))
+        .collect();
+    assert_eq!(said, [(run, 1, 2, "the program's own id")]);
+}
+
+#[test]
+fn a_new_work_loads_with_nothing_kept_of_it() {
+    let mut store = Store::in_memory().expect("the store opens");
+    let work = first_work(&mut store);
+    assert_eq!(store.load(work), Ok(Work::default()));
+    store.save(work, &Work::default()).expect("nothing is saved");
+    assert_eq!(store.load(work), Ok(Work::default()));
+}
+
+#[test]
+fn a_write_said_to_a_cell_loads_back_said_to_it() {
+    // As the owner's entry of the record of what is said is kept: with the cell the words were given to, beside a write
+    // said to none.
+    let mut store = Store::in_memory().expect("the store opens");
+    let number = first_work(&mut store);
+    let mut work = Work::default();
+    for said_to in [Some("judge"), None] {
+        let at = work.tick();
+        (work.contents).insert(("discussion".into(), at), "The owner:\n\nShorter.".to_string());
+        work.records.written.push(Written {
+            block: "discussion".into(),
+            by: Outsider::Outside,
+            matters: true,
+            value: None,
+            said_to: said_to.map(Into::into),
+            empty: false,
+            at,
+        });
+        // Every entry has the time of the thing that happened it, as the engine keeps them.
+        work.moments.push(Moment {
+            from: at,
+            at: Time(START),
+        });
+    }
+    store.save(number, &work).expect("the work is saved");
+    let loaded = store.load(number).expect("the work loads");
+    let said: Vec<Option<&str>> = (loaded.records.written.iter())
+        .map(|w| w.said_to.as_ref().map(|c| c.as_str()))
+        .collect();
+    assert_eq!(said, [Some("judge"), None]);
+}
+
+// A run that finished waiting for a block is kept with that block and loads back waiting for it. Well under a second
+// alone, a store on disk; no other test holds the block a finished run waits for through the file.
+#[test]
+fn a_run_that_finished_waiting_for_a_block_loads_back_waiting_for_it() {
+    let mut new = of_the_new_form();
+    let last = new.records.finished.last_mut().expect("a finished run");
+    last.waits_for = Some("main".into());
+    let db = Db::new();
+    let mut store = db.open();
+    first_work(&mut store);
+    let (_, work) = store
+        .add(
+            &first("second", "2", &[]),
+            "judged",
+            Time(START),
+            &Work::default(),
+            &[],
+            None,
+        )
+        .expect("the item is added");
+    store.save(work, &new).expect("the work is saved");
+    let loaded = db.open().load(work).expect("it loads");
+    let waits = loaded.records.finished.last().and_then(|f| f.waits_for.clone());
+    assert_eq!(waits, Some("main".into()));
+    assert_eq!(loaded, new);
+}
+
+// A question kept while questions said whether the option taken goes into the design tree holds that mark in its row,
+// marked or not: it loads back as the question alone, and the work saved again leaves the row as it was kept. Well under
+// a second alone, a store on disk; no other test reads a question that holds more than questions say now.
+#[test]
+fn a_question_kept_with_its_tree_mark_loads_back_without_it_and_its_row_stays_as_kept() {
+    let asked = |name: &str| engine::Question::Asked {
+        name: name.to_string(),
+        waits: true,
+        recommends: None,
+        ask: format!("Which way, {name}?"),
+        options: vec![engine::Way {
+            does: "the short way".to_string(),
+            follows: "less to read".to_string(),
+        }],
+        about: None,
+        reasons: BTreeMap::new(),
+    };
+    let mut new = of_the_new_form();
+    new.back.insert(
+        (RunId(1), 1),
+        Back::Returned {
+            dealt_with: vec![],
+            handed: vec![],
+            asks: vec![],
+            found: vec![],
+            said: work::Said {
+                questions: vec![asked("marked"), asked("marked_not"), asked("unmarked")],
+                observations: vec![],
+            },
+            engine: vec![],
+            waits_for: None,
+            read: vec![],
+            protected: BTreeMap::new(),
+        },
+    );
+    let db = Db::new();
+    let mut store = db.open();
+    first_work(&mut store);
+    let (_, work) = store
+        .add(
+            &first("second", "2", &[]),
+            "judged",
+            Time(START),
+            &Work::default(),
+            &[],
+            None,
+        )
+        .expect("the item is added");
+    store.save(work, &new).expect("the work is saved");
+    let row = |kept: &Connection| -> String {
+        kept.query_row(
+            "SELECT back FROM back WHERE work = ?1 AND run = 1 AND round = 1",
+            [work.0],
+            |row| row.get(0),
+        )
+        .expect("the row of the return")
+    };
+    let kept = Connection::open(&db.path).expect("the database opens");
+    let mut then = row(&kept);
+    for (name, mark) in [("marked", "true"), ("marked_not", "false")] {
+        let now = format!(r#""name":"{name}","waits":true,"#);
+        assert!(then.contains(&now), "{then}");
+        then = then.replace(&now, &format!(r#"{now}"tree":{mark},"#));
+    }
+    kept.execute(
+        "UPDATE back SET back = ?1 WHERE work = ?2 AND run = 1 AND round = 1",
+        rusqlite::params![then, work.0],
+    )
+    .expect("the row is changed");
+    assert_eq!(db.open().load(work).expect("it loads"), new);
+    db.open().save(work, &new).expect("the work is saved again");
+    assert_eq!(row(&kept), then);
+}
+
+#[test]
+fn runs_of_the_new_form_load_back_with_what_they_dealt_with_what_was_put_in_and_what_filled_their_sessions() {
+    let new = of_the_new_form();
+    // They are records a work can have.
+    let flow = judged();
+    let decision = decide::decide(&flow.flow, &new.records);
+    assert!(!matches!(decision, decide::Decision::Fault(_)), "{decision:?}");
+    assert_eq!(work::filled::check(&new), Ok(()));
+    let mut d = Driver::new();
+    history(&mut d);
+    let db = Db::new();
+    let mut store = db.open();
+    let before = first_work(&mut store);
+    let (_, work) = store
+        .add(
+            &first("second", "2", &[]),
+            "judged",
+            Time(START),
+            &Work::default(),
+            &[],
+            None,
+        )
+        .expect("the item is added");
+    store.save(before, &d.work).expect("the work is saved");
+    store.save(work, &new).expect("the work is saved");
+    let opened = db.open();
+    assert_eq!(opened.load(work), Ok(new.clone()));
+    assert_eq!(opened.load(before), Ok(d.work.clone()));
+
+    // In the file, every run the engine finished says what it dealt with, and so does each of the new form, some naming
+    // nothing.
+    let rows = dump(&db.path);
+    let of = |n: WorkNumber| move |row: &&Vec<String>| row[0] == format!("Integer({})", n.0);
+    let dealt = |n: WorkNumber| -> Vec<String> {
+        rows["finished"]
+            .iter()
+            .filter(of(n))
+            .map(|row| row[3].clone())
+            .collect()
+    };
+    assert!(dealt(before).iter().all(|v| v != "Null"));
+    // The line of calls a round was given is kept with its end, in three columns that are null together.
+    let lines: Vec<String> = (rows["returned"].iter().filter(of(work)))
+        .filter(|row| row[3] != "Null")
+        .map(|row| row[3..6].join(","))
+        .collect();
+    assert_eq!(lines, ["Integer(7),Integer(31),Integer(1)"]);
+    assert!(
+        rows["returned"]
+            .iter()
+            .filter(of(work))
+            .all(|row| (row[3] == "Null") == (row[4] == "Null"))
+    );
+    let mut said = dealt(work);
+    said.sort();
+    let mut expected = [
+        r#"Text("[\"request\"]")"#,
+        r#"Text("[]")"#,
+        r#"Text("[]")"#,
+        r#"Text("[\"request\",\"opinions\"]")"#,
+    ];
+    expected.sort();
+    assert_eq!(said, expected);
+    // A version handed in as changing nothing in meaning is kept as a change that does not matter, as one was before.
+    let mattering: Vec<&str> = (rows["writes"].iter().filter(of(work)))
+        .filter(|row| row[3] == r#"Text("text")"#)
+        .map(|row| row[4].as_str())
+        .collect();
+    assert_eq!(mattering, ["Integer(1)", "Integer(0)"]);
+    assert_eq!(rows["put_in"].len(), 1);
+    assert_eq!(rows["hurried"].len(), 1);
+    assert_eq!(rows["held"].len(), 1, "the call held until a wait of the engine's");
+    assert_eq!(d.work.records.held[0].obstacle, decide::Obstacle::Limit);
+    // Each try that was filled, the round tried twice among them.
+    assert_eq!(rows["filled"].len(), 5);
+    assert!(new.filled.iter().any(|f| f.attempt == 2));
+}
+
+// A reason a return was sent back for was kept under the name it had then (`NotATrigger`, now `NotWatched`): a work kept
+// before is read with the name it has now, and what is kept of it is not changed by reading it.
+#[test]
+fn a_reason_a_return_was_sent_back_for_that_was_kept_under_its_earlier_name_loads_under_its_name_now() {
+    use decide::run::Unmet;
+    let db = Db::new();
+    let mut store = db.open();
+    let number = first_work(&mut store);
+    let mut d = Driver::new();
+    reopened_after(&mut d);
+    let (&(run, round), _) = (d.work.given.iter())
+        .find(|(_, given)| matches!(given, Given::SentBack(_)))
+        .expect("a round that was sent back");
+    store.save(number, &d.work).expect("the work is saved");
+    let now = Given::SentBack(vec![Unmet::NotWatched {
+        name: "opinions".to_string(),
+    }]);
+    let then = serde_json::to_string(&now)
+        .expect("it is JSON")
+        .replace("NotWatched", "NotATrigger");
+    assert!(then.contains("NotATrigger"), "{then}");
+    let kept = Connection::open(&db.path).expect("the database opens");
+    let changed = kept
+        .execute(
+            "UPDATE given SET given = ?1 WHERE work = ?2 AND run = ?3 AND round = ?4",
+            rusqlite::params![then, number.0, run.0, round],
+        )
+        .expect("the row is changed");
+    assert_eq!(changed, 1);
+    let loaded = db.open().load(number).expect("the work loads");
+    assert_eq!(loaded.given.get(&(run, round)), Some(&now));
+}
+
+// A reason a return was sent back for was kept before it named the blocks it is about: a work kept before reads it
+// as it was, naming none, and one kept with them reads back as written (records are only added to, so those of before
+// are read all the same).
+#[test]
+fn a_reason_kept_before_it_named_its_blocks_reads_back_naming_none_and_one_kept_with_them_as_written() {
+    use decide::run::Unmet;
+    let entry: Unmet = serde_json::from_str(r#"{"NotAnEntry":{"line":"principle x"}}"#).expect("a reason kept before");
+    assert_eq!(
+        entry,
+        Unmet::NotAnEntry {
+            block: None,
+            line: "principle x".to_string(),
+        }
+    );
+    let tree: Unmet = serde_json::from_str(r#"{"TreeUnchanged":{"name":"which"}}"#).expect("a reason kept before");
+    assert_eq!(
+        tree,
+        Unmet::TreeUnchanged {
+            name: "which".to_string(),
+            blocks: Vec::new(),
+        }
+    );
+    let named = Unmet::NotAnEntry {
+        block: Some("tree_entries".into()),
+        line: "principle x".to_string(),
+    };
+    let kept = serde_json::to_string(&named).expect("it is JSON");
+    assert_eq!(serde_json::from_str::<Unmet>(&kept).expect("it reads"), named);
+}
+
+// A failed round that the host only kept from running for now is kept with what kept it and when it may be asked again,
+// beside its kind, which stays a plain word in the file; one kept before it said so has none and reads back as it was
+// (records are only added to, so those of before are read all the same).
+#[test]
+fn a_round_the_host_kept_from_running_keeps_what_kept_it_and_one_kept_before_reads_back_with_none() {
+    use decide::run::Failure;
+    use decide::{Hindrance, Obstacle, Retry};
+    let kept = Hindrance {
+        obstacle: Obstacle::Limit,
+        retry: Some(Retry::In(3600)),
+    };
+    let mut d = Driver::saved();
+    d.wrote("request", Outsider::Person, None);
+    let (run, _) = d.under_way();
+    let spent = d.spent();
+    // The work is saved after the event and must load back as it is, with the hindrance.
+    d.on(Event::Failed {
+        run,
+        why: "HTTP 429: rate limit".to_string(),
+        failure: Failure::Held,
+        resets: None,
+        hindrance: Some(kept),
+        spent,
+    });
+    d.answer();
+    assert!(
+        d.work.back.values().any(|b| matches!(
+            b,
+            Back::Failed { failure: Failure::Held, hindrance: Some(h), .. } if *h == kept
+        )),
+        "the round kept from running keeps what kept it"
+    );
+    // In the file, the kind stays a word that a query reads as one, and the hindrance has its own field.
+    let rows = dump(&d.saving.as_ref().expect("the work is saved").db.path);
+    let held: Vec<&String> = rows["back"]
+        .iter()
+        .flatten()
+        .filter(|v| v.contains("\\\"held\\\""))
+        .collect();
+    assert_eq!(held.len(), 1, "{:?}", rows["back"]);
+    assert!(held[0].contains("\\\"hindrance\\\""), "{}", held[0]);
+    // A round that failed before the field was kept reads with none, and one with none is kept as it was.
+    let old = r#"{"Failed":{"why":"it failed","failure":"passing","resets":null}}"#;
+    let read: Back = serde_json::from_str(old).expect("a return kept before reads");
+    assert_eq!(
+        read,
+        Back::Failed {
+            why: "it failed".to_string(),
+            failure: Failure::Passing,
+            resets: None,
+            hindrance: None,
+        }
+    );
+    let text = serde_json::to_string(&read).expect("it is JSON");
+    assert!(!text.contains("hindrance"), "{text}");
+}
+
+// A cause recorded before the version the cell last worked from was recorded in it has none and reads back as it was
+// kept; one recorded with it reads back as written (records are only added to, so those of before are read all the
+// same).
+#[test]
+fn a_cause_kept_without_the_version_worked_from_reads_back_with_none_and_one_kept_with_it_as_written() {
+    use decide::{Cause, Seq};
+    let kept = r#"{"Changed":{"block":"plan","was":3,"behind":false}}"#;
+    let old: Cause = serde_json::from_str(kept).expect("a cause kept before reads");
+    assert_eq!(
+        old,
+        Cause::Changed {
+            block: "plan".into(),
+            was: Some(Seq(3)),
+            worked: None,
+            behind: false,
+        }
+    );
+    let new = Cause::Changed {
+        block: "plan".into(),
+        was: Some(Seq(3)),
+        worked: Some(Seq(5)),
+        behind: true,
+    };
+    let text = serde_json::to_string(&new).expect("it is JSON");
+    assert_eq!(serde_json::from_str::<Cause>(&text).expect("it reads back"), new);
+}
+
+// A call of run_tests whose tests the fast workflow's budget kept from their end loads back as it was kept, with its
+// budget and each test in the order the request named them, what the budget did to it and its time where it has one.
+#[test]
+fn a_call_short_of_time_loads_back_with_its_budget_and_each_test_in_the_order_named() {
+    let mut d = Driver::saved();
+    d.wrote("request", Outsider::Person, None);
+    let call = (d.end(Came::asks(vec![tool("a")])).into_iter())
+        .find_map(|e| match e {
+            Effect::Call {
+                call,
+                what: engine::Call::Asked(_),
+                ..
+            } => Some(call),
+            _ => None,
+        })
+        .expect("the tool is to be called");
+    let short = |name: &str, how: work::ShortHow, millis: Option<u64>| work::Short {
+        name: name.to_string(),
+        how,
+        millis,
+    };
+    // The driver saves the work and loads it back after the event, and compares the two.
+    d.on(Event::ShortOfTime {
+        call,
+        budget: 600,
+        tests: vec![
+            short("zeta", work::ShortHow::Stopped, Some(598_500)),
+            short("alpha", work::ShortHow::NotStarted, None),
+        ],
+    });
+    d.on(Event::ShortOfTime {
+        call,
+        budget: 600,
+        tests: vec![short("never kept", work::ShortHow::Refused, None)],
+    });
+    let kept = &d.work.short_of_time;
+    assert_eq!(kept.len(), 1, "kept once for the call");
+    let tests: Vec<(&str, work::ShortHow)> = kept[0].tests.iter().map(|t| (t.name.as_str(), t.how)).collect();
+    assert_eq!(
+        tests,
+        [("zeta", work::ShortHow::Stopped), ("alpha", work::ShortHow::NotStarted)],
+        "in the order named"
+    );
+}
+
+// Reference: the records a store keeps are what the work's tables give back whole (principle state-from-records), so a
+// follow of each cause and each reason, with its baseline or none, an unfollow with a reason and one with none, and the
+// clears, load back as they were: the driver saves after each event and compares what it loads.
+#[test]
+fn follows_and_clears_of_each_cause_and_reason_load_back_as_they_were() {
+    let mut d = Driver::saved();
+    d.wrote("request", Outsider::Person, None);
+    // Added with the follow option: no baseline, no reason. Then an unfollow with a reason that is not plain text.
+    d.on(Event::Followed {
+        added: true,
+        why: Some("not kept for an item added followed".to_string()),
+    });
+    d.on(Event::Unfollowed {
+        why: Some("It's done, \"mostly\"; see 'ü' and\nthe next line.".to_string()),
+    });
+    // Asked for, with a reason, and unfollowed with none, and asked for with none.
+    d.on(Event::Followed {
+        added: false,
+        why: Some("Look again.".to_string()),
+    });
+    d.on(Event::Unfollowed { why: None });
+    d.on(Event::Followed {
+        added: false,
+        why: None,
+    });
+    d.wrote("request", Outsider::Person, None);
+    let upto = Seq(d.work.tick().0 - 1);
+    d.on(Event::Cleared { upto });
+    let follows: Vec<_> = (d.work.records.follows.iter())
+        .map(|f| (f.followed, f.cause.clone(), f.baseline.is_some()))
+        .collect();
+    assert_eq!(
+        follows,
+        [
+            (true, decide::FollowCause::Added, false),
+            (
+                false,
+                decide::FollowCause::Asked {
+                    why: Some("It's done, \"mostly\"; see 'ü' and\nthe next line.".to_string())
+                },
+                false
+            ),
+            (
+                true,
+                decide::FollowCause::Asked {
+                    why: Some("Look again.".to_string())
+                },
+                true
+            ),
+            (false, decide::FollowCause::Asked { why: None }, false),
+            (true, decide::FollowCause::Asked { why: None }, true),
+        ]
+    );
+    assert_eq!(d.work.records.clears.len(), 1);
+}
+
+// An entry no moment covers has no time, which readers of the work take as the start of 1970 or as now, so the store
+// refuses to give such a work and says the place. The rows are made to disagree by hand, since the engine never writes
+// them so. Fails where the work loads with its entries and no moments.
+#[test]
+fn a_work_with_an_entry_no_moment_covers_is_a_fault_naming_the_place_and_is_not_given() {
+    let mut d = Driver::saved();
+    d.wrote("request", Outsider::Person, None);
+    let s = d.saving.as_ref().expect("saved after each event");
+    let (work, db) = (s.work, &s.db);
+    assert!(
+        db.open().load(work).is_ok(),
+        "the work loads while its moments are held"
+    );
+    let file = Connection::open(db.path.as_path()).expect("the database opens");
+    file.execute_batch("DELETE FROM moments")
+        .expect("the moments are removed by hand");
+    match db.open().load(work) {
+        Err(store::Fault::Value { table, message }) => {
+            assert_eq!(table, "moments");
+            assert!(
+                message.starts_with("the entry at place ")
+                    && message.ends_with(&format!("of {work} has no moment that covers it")),
+                "{message}"
+            );
+        }
+        other => panic!("not a fault of a value: {other:?}"),
+    }
+}
+
+// Reference: the records a store keeps are what the work's tables give back whole (principle state-from-records): a job
+// with its conclusion and whether its name was a named check, one with a conclusion and no time, one with a time and no
+// conclusion, a test the run gave no time for, and the merges the engine made, load back as they were: the driver
+// saves after each event and compares what it loads. A merge said twice is kept once.
+#[test]
+fn a_jobs_conclusion_a_test_with_no_time_and_a_merge_load_back_as_they_were() {
+    let mut d = Driver::saved();
+    d.wrote("request", Outsider::Person, None);
+    let job = |name: &str, millis, passed, named_check| work::timed::Job {
+        name: name.to_string(),
+        millis,
+        queued_millis: None,
+        passed,
+        named_check,
+    };
+    let test = |name: &str, passed, millis| work::timed::Test {
+        unit: "carry".to_string(),
+        name: name.to_string(),
+        passed,
+        millis,
+    };
+    let reading = work::Reading {
+        asking: "run/1/round/1".to_string(),
+        source: work::Source::Fast,
+        commit: "0123abc".to_string(),
+        workflow: "fast.yml".to_string(),
+        jobs: vec![
+            job("lint", None, Some(false), true),
+            job("test", Some(9_000), Some(true), false),
+            job("cancelled", Some(2_000), None, false),
+        ],
+        tests: vec![
+            test("tools::tests::a", false, None),
+            test("tools::tests::b", true, Some(40)),
+        ],
+    };
+    d.on(Event::Timed { reading });
+    let merged = || Event::Merged {
+        checked: "0123abc".to_string(),
+        commit: "4567def".to_string(),
+    };
+    d.on(merged());
+    d.on(merged());
+    let kept = &d.work.timed[0].reading;
+    let jobs: Vec<(&str, Option<u64>, Option<bool>, bool)> = (kept.jobs.iter())
+        .map(|j| (j.name.as_str(), j.millis, j.passed, j.named_check))
+        .collect();
+    assert_eq!(
+        jobs,
+        [
+            ("cancelled", Some(2_000), None, false),
+            ("lint", None, Some(false), true),
+            ("test", Some(9_000), Some(true), false),
+        ],
+        "each job as it came to be, by name"
+    );
+    let tests: Vec<(&str, bool, Option<u64>)> = (kept.tests.iter())
+        .map(|t| (t.name.as_str(), t.passed, t.millis))
+        .collect();
+    assert_eq!(
+        tests,
+        [("tools::tests::a", false, None), ("tools::tests::b", true, Some(40))],
+        "a test with no time is kept"
+    );
+    let merges: Vec<(&str, &str)> = (d.work.merges.iter())
+        .map(|m| (m.checked.as_str(), m.commit.as_str()))
+        .collect();
+    assert_eq!(merges, [("0123abc", "4567def")], "kept once");
+}

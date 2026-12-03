@@ -262,3 +262,19 @@ reports (`wf-agents wait`):
   page then shows it as merged, and what waits for it goes on, as for a merge of the engine's; it is never cancelled
   for this. Where a design document, the owner's word or the item itself already says where it goes and what it shows,
   it needs no talk and runs in the engine as any other item.
+
+## 10. What the session builds or measures
+
+Where the architect has something changed or measured in the session, itself or by subagents:
+
+1. A cause is stated only with the measurement or the run that showed it; anything else is called a guess. Two
+   measured facts do not make one the cause of the other: the link is shown by taking the suspected thing out, in the
+   cheapest way, and measuring again.
+2. No change is started, and no subagent is asked for one, on a cause not shown that way. Until then a brief asks only
+   for a measurement.
+3. Before a change meant to move a number is built, its item holds the command that measures it, the number now and
+   the number expected. After it, the same command is run. Where the number misses, the cause was wrong: a change
+   that gained nothing is taken back, and the next step is a measurement that explains the miss, not another change.
+   Until one does, the item says the cause is not found.
+4. A number told to the owner says where it is from: measured by the architect, with the command; a subagent's, not
+   checked; or worked out.
