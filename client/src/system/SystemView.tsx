@@ -18,6 +18,7 @@ import { NowLine } from '../works/marks';
 import { useChanges, useGoings, useItems, useReading, useSource } from '../works/source';
 import { waitingCount } from '../works/waiting';
 import {
+  CANCELLED_WHY,
   allTokens,
   clock,
   costWords,
@@ -549,8 +550,8 @@ function Produced({ s, items }: { s: System; items: Map<number, Item> }) {
               <td title={fullTime(c.at)}>{clock(c.at)}</td>
               {/* default: a cancel with no reason has no hint, and says so in words below. */}
               <td className="view-cell-wide" title={c.why ?? undefined}>
-                {/* default: a cancel with no reason says `no reason given` in words. */}
-                {c.why ?? <span className="muted">no reason given</span>}
+                {/* default: a cancel with no reason says that none was given, in words. */}
+                {c.why ?? <span className="muted">{CANCELLED_WHY.none}</span>}
               </td>
             </tr>
           ))}
