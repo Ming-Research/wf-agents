@@ -113,7 +113,10 @@ fn the_flows_of_the_program_are_taken_out_where_the_check_leaves_nothing() {
     let in_data = names(&data);
     assert!(in_data.is_empty(), "the check made {in_data:?} in the data directory");
     let in_temp = names(&temp);
-    assert!(in_temp.is_empty(), "the check left {in_temp:?} in the temporary directory");
+    assert!(
+        in_temp.is_empty(),
+        "the check left {in_temp:?} in the temporary directory"
+    );
 }
 
 // A settings path that cannot be read as text (a directory, bytes that are no text) is a fault said by the path and
@@ -129,7 +132,10 @@ fn a_settings_path_that_cannot_be_read_as_text_is_said_and_makes_nothing() {
     std::fs::write(&as_bytes, [0xff_u8, 0xfe, 0x00, 0x80]).expect("bytes");
     for file in [as_directory, as_bytes] {
         let mut command = check(&data, &file);
-        let out = command.args(["--flow", &engineer()]).output().expect("the command runs");
+        let out = command
+            .args(["--flow", &engineer()])
+            .output()
+            .expect("the command runs");
         assert!(!out.status.success(), "{out:?}");
         let said = stderr(&out);
         assert!(!said.contains("panicked"), "{said}");
@@ -167,7 +173,10 @@ fn a_declaration_with_two_unknown_keys_holds_its_project_and_both_are_named() {
     let text = sample().replace("/path/to/the/repository", &repo.display().to_string());
     std::fs::write(&settings, text).expect("the settings are written");
     let mut command = check(&data, &settings);
-    let out = command.args(["--flow", &engineer()]).output().expect("the command runs");
+    let out = command
+        .args(["--flow", &engineer()])
+        .output()
+        .expect("the command runs");
     assert!(!out.status.success(), "{out:?}");
     let said = stderr(&out);
     let mut held = Vec::new();
