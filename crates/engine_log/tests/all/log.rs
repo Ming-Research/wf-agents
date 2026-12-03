@@ -118,7 +118,7 @@ fn threads_that_say_the_same_text_write_it_once_and_the_count_is_exact() {
         [
             "the same fault",
             "after the threads",
-            "lines said before and left out as repeats: 199"
+            "lines left out as repeats and said in no line above: 199"
         ]
     );
 }
@@ -143,7 +143,11 @@ fn a_text_of_several_lines_is_one_text_with_the_time_on_each_line() {
     let texts: Vec<&str> = log.iter().map(|line| parts(line).1).collect();
     assert_eq!(
         texts,
-        ["first", "second", "lines said before and left out as repeats: 1"]
+        [
+            "first",
+            "second",
+            "lines left out as repeats and said in no line above: 1"
+        ]
     );
 }
 
@@ -179,6 +183,6 @@ fn a_run_that_says_more_texts_than_the_log_remembers_says_it_forgot_once_and_say
     assert_eq!(texts.iter().filter(|text| **text == "text 0").count(), 2);
     assert_eq!(
         texts.last().copied(),
-        Some("lines said before and left out as repeats: 1")
+        Some("lines left out as repeats and said in no line above: 1")
     );
 }

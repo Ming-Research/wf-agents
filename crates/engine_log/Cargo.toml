@@ -1,6 +1,6 @@
 [package]
 name = "engine_log"
-description = "The engine's log: every line has its time, and a line said once in a run is not said again"
+description = "The engine's log: every line has its time, and a text said again is written at most once an hour, with how many times it came between"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

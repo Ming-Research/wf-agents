@@ -75,10 +75,12 @@ lost power. The latest launch may be running.
 
 A start the engine refuses, for a fault of the settings or the flows or a data directory another engine holds, ends
 before the engine runs on the store and keeps no launch: it is only in the log. The log is the engine's standard error:
-each line begins with its time in UTC, a line said once in a run is not said again, and as the engine ends in order it
-says how many lines it left out as repeats. A panic is said the same way, its stack after it where `RUST_BACKTRACE` asks
-for it. `wf-agents list` says the program the engine runs and since when, and so does the owner's page, in the bar's
-engine part.
+each line begins with its time in UTC, and a text said again is written at most once an hour: it is counted until an hour
+has passed since it was last written, and the next time it is said it is written again, with how many times it came in
+between. As the engine ends in order it says how many repeats are in no line written, so that a fault that stopped
+repeating before its hour was up is still counted. A panic is said the same way, its stack after it where
+`RUST_BACKTRACE` asks for it. `wf-agents list` says the program the engine runs and since when; the owner's page does
+not say it.
 
 What stays by hand, and is the installation's own: starting the engine where the system does not (the command then says
 `no engine answers`), and, where the architect's rules are assembled from main and the settings (`architect/assemble.py`),

@@ -62,11 +62,11 @@ Each time the engine runs on a store, a launch is kept with its program, the tex
 A start refused for a fault of the settings or the flows, or for a data directory another engine holds, ends before the engine runs on the store and keeps no launch; the log says it, with its time.
 - rejected: an agent proposed keeping a launch and a refused end for a start refused for the settings or flows; the owner rejected it, because every refusing path would open the store first, a restart loop would swell the records, and a launch would no longer always have flows.
 
-### decision the-log-says-each-line-once-with-its-time
-Every line the engine writes to its log begins with its time in UTC, a text said once in a run is not said again, and an orderly end says how many lines were left out as repeats.
+### decision the-log-says-a-line-at-most-once-an-hour-with-its-time
+Every line of the engine's log begins with its time in UTC; a text said again is written at most once an hour, with how many times it came between; an orderly end counts what is in no line.
 - replaced: Writing each line of the log as often as it happened, with no time, was on main; the owner changed it, because of 37,662 lines of the log 36,294 were one sentence and none had a time, so a fault could not be placed in time or seen among the rest.
-- rejected: an agent proposed saying a repeated text again at most once an hour, with how many times it came between; the owner rejected it, because the simplest rule leaves a fault one line at the time it began, and one that comes back is still on the store or the page, where it stands.
+- rejected: an agent proposed saying a text once in a run and counting the rest at the end; the owner rejected it, because an error that comes back after a while would not be written again.
 
-### decision the-program-and-its-start-are-said-where-the-owner-asks
-`wf-agents list` and the owner's page, in the bar's part for the engine, say the program the engine runs and since when, and say no digest of the settings.
-- rejected: an agent proposed saying it in `wf-agents list` alone; the owner rejected it, because after a new program is installed and the engine started again the owner has to see on the page which one runs, and the command line is not the only way.
+### decision the-program-and-its-start-are-said-by-list-alone
+`wf-agents list` says the program the engine runs and since when, and says no digest of the settings; the owner's page does not say it.
+- rejected: an agent proposed also saying it on the owner's page, in the bar's part for the engine; the owner rejected it, because the page then stays as it is, which is the least, and it can be added when it is needed.

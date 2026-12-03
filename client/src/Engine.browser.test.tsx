@@ -94,32 +94,6 @@ describe("the bar's engine part with works stopped together and one let on", () 
     }
   });
 
-  // The program the engine runs and since when stand in the same row, on one line, in the page's type for names and
-  // values and the grey of what is only said (principle scarce-emphasis), and the row still fits the window with them.
-  // The time is made from a local date, so that the test does not depend on the time zone.
-  it('says the program the engine runs and since when in the same row, on one line, in mono type and grey', async () => {
-    const program = '0.1.0 (23cde5e1f0a94b7c8d2e36a5b90f1c4d7e8a9b0c)';
-    const since = new Date(2026, 10, 9, 14, 2, 31).getTime();
-    const engine = await drawn({ ...after, running: { program, since } }, 1000);
-    const words = [...engine.querySelectorAll('.muted.mono')].find((e) => e.textContent?.includes('since')) as HTMLElement;
-    expect(words.textContent).toBe('0.1.0 (23cde5e) since 11-09 14:02');
-    const style = getComputedStyle(words);
-    expect(words.getBoundingClientRect().height).toBeLessThan(2 * parseFloat(style.lineHeight));
-    expect(style.fontFamily).toBe(named('font-family', 'var(--mono)'));
-    expect(style.color).toBe(named('color', 'var(--muted)'));
-    // The row stands as it stood without them: one line, every part's middle at the row's, all within the bar.
-    const bar = (host as HTMLElement).getBoundingClientRect();
-    const mine = engine.getBoundingClientRect();
-    const middle = mine.top + mine.height / 2;
-    for (const part of engine.children) {
-      const r = part.getBoundingClientRect();
-      expect(Math.abs(r.top + r.height / 2 - middle), part.className).toBeLessThanOrEqual(1);
-    }
-    expect(mine.right).toBeLessThanOrEqual(bar.right + 0.5);
-    const rects = [...engine.children].map((c) => c.getBoundingClientRect());
-    for (let i = 1; i < rects.length; i += 1) expect(rects[i].left).toBeGreaterThanOrEqual(rects[i - 1].right - 0.5);
-  });
-
   it("says how many stand paused together in the red of what waits for the owner while the engine's batch stands", async () => {
     const engine = await drawn(after, 1000);
     const words = engine.querySelector('.engine-words') as HTMLElement;

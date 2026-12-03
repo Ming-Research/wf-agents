@@ -289,8 +289,8 @@ async fn started_on_a_work_going_on_the_engine_pauses_it_and_says_so_until_the_o
     assert_eq!(get_json(router, "/api/v1/items").await["waits"], json!([]));
 }
 
-// The engine says which program it runs and since when, as the launch it kept says them: the page and `wf-agents list`
-// show it. Fails where the engine leaves the program out, or says the time of another event than the launch.
+// The engine says which program it runs and since when, as the launch it kept says them, which `wf-agents list` reads
+// and says. Fails where the engine leaves the program out, or says the time of another event than the launch.
 #[tokio::test(start_paused = true)]
 async fn the_engine_says_the_program_it_runs_and_since_when() {
     let running = running();

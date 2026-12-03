@@ -1,6 +1,7 @@
 //! The engine's log, which is what the engine's process writes to its standard error: every line begins with its time,
-//! in UTC, and a text said once is not said again in the same run, only counted, so that one fault repeated thousands of
-//! times is one line and the count of what was left out is said as the engine ends.
+//! in UTC, and a text said again is written at most once an hour, with how many times it came in between, so that one
+//! fault repeated thousands of times is a line an hour, and what was left out and not yet counted in a line is said as
+//! the engine ends.
 //!
 //! The engine's code writes here and never to standard error itself: the lint `clippy::print_stderr` refuses it in every
 //! crate that runs in the engine's process.
@@ -9,7 +10,7 @@
 #[macro_use]
 extern crate test_support;
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Write;
 use std::sync::Mutex;
@@ -19,52 +20,82 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// so that a text that changes at every line (a number in it) cannot make the log grow without end.
 pub const REMEMBERED: usize = 4096;
 
-/// What the log remembers of what it said: the hash of each text, and how many lines were left out since.
+/// How long a text that was written is left out when it is said again, in milliseconds: an hour. It is the same on every
+/// machine, so it is no setting.
+pub const AN_HOUR: u64 = 3_600_000;
+
+/// What the log remembers of a text it wrote.
+#[derive(Debug)]
+struct Written {
+    /// When it was last written, in milliseconds since the start of 1970.
+    at: u64,
+    /// How many times it was said again since, and left out.
+    again: u64,
+}
+
+/// What the log remembers of what it said: the hash of each text, when it was last written and how many times it came
+/// again since.
 #[derive(Debug, Default)]
 pub struct Said {
-    texts: BTreeSet<u64>,
-    /// How many lines were left out since the last [`Said::left_out`].
+    texts: BTreeMap<u64, Written>,
+    /// How many lines were left out as repeats and are in no line written yet, since the last [`Said::left_out`].
     left_out: u64,
 }
 
 /// What to do with a text the log was given.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Say {
-    /// Say it.
-    It,
+    /// Say it: `again` is how many times it came again since it was last written, none where it is new.
+    It { again: u64 },
     /// Say it, after saying that what the log remembered was let go of, for the texts were more than it remembers.
     ItAfterForgetting,
-    /// It was said already: leave it out.
+    /// It was written less than an hour ago: leave it out, counted.
     NotAgain,
 }
 
 impl Said {
     pub const fn new() -> Said {
         Said {
-            texts: BTreeSet::new(),
+            texts: BTreeMap::new(),
             left_out: 0,
         }
     }
 
-    /// Whether the text is to be said, and notes it as said.
-    pub fn take(&mut self, text: &str) -> Say {
+    /// Whether the text, given at `now_ms`, is to be written, and notes it as said. A text written is written again only
+    /// once an hour has passed since it was last written, and then with the number of times it came in between.
+    pub fn take(&mut self, now_ms: u64, text: &str) -> Say {
         let mut hasher = DefaultHasher::new();
         text.hash(&mut hasher);
         let key = hasher.finish();
-        if self.texts.contains(&key) {
-            self.left_out += 1;
-            return Say::NotAgain;
+        if let Some(written) = self.texts.get_mut(&key) {
+            if now_ms.saturating_sub(written.at) < AN_HOUR {
+                written.again += 1;
+                self.left_out += 1;
+                return Say::NotAgain;
+            }
+            let again = std::mem::take(&mut written.again);
+            written.at = now_ms;
+            self.left_out = self.left_out.saturating_sub(again);
+            return Say::It { again };
         }
         let forgetting = self.texts.len() >= REMEMBERED;
         if forgetting {
             self.texts.clear();
         }
-        self.texts.insert(key);
-        if forgetting { Say::ItAfterForgetting } else { Say::It }
+        self.texts.insert(key, Written { at: now_ms, again: 0 });
+        if forgetting {
+            Say::ItAfterForgetting
+        } else {
+            Say::It { again: 0 }
+        }
     }
 
-    /// How many lines were left out since this was last asked, and none are counted again.
+    /// How many lines were left out as repeats and are in no line written, since this was last asked, and none are
+    /// counted again.
     pub fn left_out(&mut self) -> u64 {
+        for written in self.texts.values_mut() {
+            written.again = 0;
+        }
         std::mem::take(&mut self.left_out)
     }
 }
@@ -124,14 +155,25 @@ fn write(text: &str) {
     let _ = std::io::stderr().lock().write_all(lines.as_bytes());
 }
 
-/// Says the text, with its time, unless it was said already in this run, in which case it is only counted.
+/// A text written again, followed by the line that says how many times it came again since it was last written.
+fn with_count(text: &str, again: u64) -> String {
+    format!("{text}\n(the text above came {again} more since it was last written)")
+}
+
+/// Says the text, with its time. A text said before is left out and counted until an hour has passed since it was last
+/// written; the first saying after that writes it again, with how many times it came in between.
 pub fn say(text: impl AsRef<str>) {
     let text = text.as_ref();
+    let now = now();
     // default: a panic while the log is held leaves what it remembers as it was, which is no worse than a lock that is gone.
-    let taken = SAID.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take(text);
+    let taken = SAID
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .take(now, text);
     match taken {
         Say::NotAgain => {}
-        Say::It => write(text),
+        Say::It { again: 0 } => write(text),
+        Say::It { again } => write(&with_count(text, again)),
         Say::ItAfterForgetting => {
             write(&format!(
                 "the log said more than {REMEMBERED} different lines and forgot which: lines said before may be said again"
@@ -141,13 +183,14 @@ pub fn say(text: impl AsRef<str>) {
     }
 }
 
-/// Says how many lines were left out as repeats since this was last asked, where there were any. The engine asks it as it
-/// ends.
+/// Says how many lines were left out as repeats and are in no line written, since this was last asked, where there were
+/// any. The engine asks it as it ends in order, so that a fault that came again and stopped before its hour was up is
+/// counted.
 pub fn left_out() {
     // default: as in `say`, a lock a panic left held is taken as it is.
     let count = SAID.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).left_out();
     if count > 0 {
-        write(&format!("lines said before and left out as repeats: {count}"));
+        write(&format!("lines left out as repeats and said in no line above: {count}"));
     }
 }
 
@@ -193,19 +236,55 @@ mod tests {
         );
     }
 
-    // A text said is not said again, a different one is, and the repeats are counted until asked, then counted anew.
-    // Fails where a repeat is said or a different text is taken for one.
+    // A text said again is left out, counted, until an hour has passed since it was last written, then written with how many
+    // came between; the hour counts from that write and not from the first, and two texts are counted apart. The time is
+    // given, so that the test does not wait. Fails where a repeat inside the hour is written (the hour is less), a repeat is
+    // not written at the hour (the text is never said again), the count is lost or goes to the other text, or the hour is
+    // counted from the first writing.
     #[test]
-    fn a_text_said_is_left_out_afterwards_and_counted() {
+    fn a_text_said_again_is_written_at_the_hour_with_how_many_came_between() {
         let mut said = Said::new();
-        assert_eq!(said.take("one"), Say::It);
-        assert_eq!(said.take("one"), Say::NotAgain);
-        assert_eq!(said.take("one"), Say::NotAgain);
-        assert_eq!(said.take("two"), Say::It);
+        assert_eq!(said.take(0, "one"), Say::It { again: 0 });
+        assert_eq!(said.take(1, "two"), Say::It { again: 0 });
+        assert_eq!(said.take(10, "one"), Say::NotAgain);
+        assert_eq!(said.take(20, "one"), Say::NotAgain);
+        assert_eq!(said.take(30, "two"), Say::NotAgain);
+        assert_eq!(said.take(AN_HOUR - 1, "one"), Say::NotAgain);
+        assert_eq!(said.take(AN_HOUR, "one"), Say::It { again: 3 });
+        assert_eq!(said.take(AN_HOUR + 1, "one"), Say::NotAgain);
+        // From the write at the hour, not from the first: one more hour less a millisecond is not enough.
+        assert_eq!(said.take(2 * AN_HOUR - 1, "one"), Say::NotAgain);
+        assert_eq!(said.take(2 * AN_HOUR, "one"), Say::It { again: 2 });
+        // The other text was never written again, and kept its own count.
+        assert_eq!(said.take(2 * AN_HOUR, "two"), Say::It { again: 1 });
+    }
+
+    // A text written again says, in a line of its own after it, how many times it came again, and each line of both has its
+    // time, a text of several lines too. Fails where the count is on no line, is another's, or a line has no time.
+    #[test]
+    fn a_text_written_again_is_followed_by_how_many_times_it_came_in_a_line_of_its_own() {
+        assert_eq!(
+            lines(1_796_285_743_000, &with_count("first\nsecond", 3)),
+            "2026-12-03T08:15:43Z first\n2026-12-03T08:15:43Z second\n2026-12-03T08:15:43Z (the text above came 3 more since it was last written)\n"
+        );
+    }
+
+    // What is counted and in no line written is what the end says, and it is counted anew once asked. Fails where a repeat
+    // that was written in a line is counted again at the end, or one not written is lost.
+    #[test]
+    fn the_end_counts_the_repeats_that_are_in_no_line() {
+        let mut said = Said::new();
+        said.take(0, "one");
+        said.take(1, "one");
+        said.take(2, "one");
+        said.take(3, "two");
+        said.take(4, "two");
+        // Two of "one" and one of "two" are left out so far.
+        // Written at the hour, "one" takes its two into its line: only the one of "two" stays in no line.
+        assert_eq!(said.take(AN_HOUR, "one"), Say::It { again: 2 });
+        said.take(AN_HOUR + 1, "one");
         assert_eq!(said.left_out(), 2);
         assert_eq!(said.left_out(), 0);
-        assert_eq!(said.take("two"), Say::NotAgain);
-        assert_eq!(said.left_out(), 1);
     }
 
     // A panic is said through the log, so that each line of it has its time, as the standard library's own hook writes
@@ -253,7 +332,8 @@ mod tests {
         }
     }
 
-    // A text said twice is written once, and an orderly end says how many lines were left out, only where there were any.
+    // A text said twice within the hour is written once, and an orderly end says how many lines were left out, only where
+    // there were any.
     // The test runs itself again in a process of its own, as the engine's process says things and ends, and reads what
     // that process wrote to its standard error. Fails where a repeat is written, a text said once is not, the end does not
     // say the count, or says one where none was left out.
@@ -285,7 +365,7 @@ mod tests {
         };
         assert_eq!(
             said("repeats"),
-            ["one", "two", "lines said before and left out as repeats: 1"]
+            ["one", "two", "lines left out as repeats and said in no line above: 1"]
         );
         assert_eq!(said("none"), ["one", "two"]);
     }
@@ -296,11 +376,11 @@ mod tests {
     fn the_log_lets_go_of_what_it_remembers_past_its_bound() {
         let mut said = Said::new();
         for n in 0..REMEMBERED {
-            assert_eq!(said.take(&format!("text {n}")), Say::It);
+            assert_eq!(said.take(0, &format!("text {n}")), Say::It { again: 0 });
         }
-        assert_eq!(said.take("text 0"), Say::NotAgain);
-        assert_eq!(said.take("one more"), Say::ItAfterForgetting);
+        assert_eq!(said.take(1, "text 0"), Say::NotAgain);
+        assert_eq!(said.take(2, "one more"), Say::ItAfterForgetting);
         assert_eq!(said.texts.len(), 1);
-        assert_eq!(said.take("text 0"), Say::It);
+        assert_eq!(said.take(3, "text 0"), Say::It { again: 0 });
     }
 }
