@@ -196,11 +196,13 @@ with its tests, uses nothing of the carriers outside it. Beside the trial it mak
 `returns` private again, removes `returns::tests::words`, keeps `cost` a private module as it was in carry, and writes
 the six links of its documentation that named items of carry as plain names.
 
-Each scenario was measured once on each of three commits, each run 695 to 761 seconds of its job. 5a68a0e8 was measured
+Each scenario was measured once on each of four commits, each run 695 to 761 seconds of its job. 5a68a0e8 was measured
 against main at 6030a869. Main's #643 then added a test of the keychain that needs `rustix`, which `carry_base`'s tests
 did not have, and the commit that gave it to them changed a manifest: d0e6abd9 was measured against main at 5c2ebcf9.
-A review then had `cost` made private again, a change of code: b14e699f was measured against main at 5c2ebcf9, and it
-is the commit the merge rests on.
+A review then had `cost` made private again, a change of code: b14e699f was measured against main at 5c2ebcf9. The
+check before the merge then found that a test of carry's acts copies the design tree with `research` alone, where the
+new entry names a document as its data; the test copies `docs` too now, a change of a test's code: b71e21a5 was
+measured against main at 5c2ebcf9, and it is the commit the merge rests on.
 
 | Commit, scenario | Base | Candidate | The change (`candidate-base`) | The noise (`twin-base`) |
 |---|---|---|---|---|
@@ -222,15 +224,21 @@ is the commit the merge rests on.
 | b14e699f, (iii) `whole-total` | 10.808 | 10.916 | 0.108 more, 1.0 in a hundred | 0.069 |
 | b14e699f, (iv) `request-total` | 2.659 | 0.764 | 1.895 less, 71 in a hundred | 0.003 |
 | b14e699f, (iv) `whole-total` | 10.808 | 10.907 | 0.099 more, 0.9 in a hundred | 0.013 |
+| b71e21a5, (i) `request-total` | 3.975 | 3.610 | 0.365 less, 9.2 in a hundred | 0.003 |
+| b71e21a5, (i) `whole-total` | 10.812 | 10.956 | 0.144 more, 1.3 in a hundred | 0.034 |
+| b71e21a5, (iii) `request-total` | 3.811 | 3.351 | 0.460 less, 12.1 in a hundred | 0.001 |
+| b71e21a5, (iii) `whole-total` | 10.784 | 10.902 | 0.119 more, 1.1 in a hundred | 0.034 |
+| b71e21a5, (iv) `request-total` | 2.674 | 0.767 | 1.907 less, 71 in a hundred | 0.003 |
+| b71e21a5, (iv) `whole-total` | 10.848 | 10.962 | 0.115 more, 1.1 in a hundred | 0.042 |
 
-All three conditions hold at each of the three commits. At b14e699f:
+All three conditions hold at each of the four commits. At b71e21a5:
 
-1. In (i), `request-total` falls by 9.5 in a hundred, where 5 are asked, and by 0.376, where the noise is 0.020. The
-   fall is in `request-compiling` (3.351 to 2.975).
-2. `whole-total` rises by 0.9 to 1.3 in a hundred, where at most 2 are allowed. The rise is again the link of one more
-   test program (`whole-links` 0.114 to 0.116 more). Over the three commits it rose 0.9 to 1.5 in a hundred, less
+1. In (i), `request-total` falls by 9.2 in a hundred, where 5 are asked, and by 0.365, where the noise is 0.003. The
+   fall is in `request-compiling` (3.347 to 2.987).
+2. `whole-total` rises by 1.1 to 1.3 in a hundred, where at most 2 are allowed. The rise is again the link of one more
+   test program (`whole-links` 0.110 to 0.115 more). Over the four commits it rose 0.9 to 1.5 in a hundred, less
    than the trial's 1.6 to 1.8; what made it less was not looked for.
-3. In (iii), `request-total` does not rise: it falls by 0.441.
+3. In (iii), `request-total` does not rise: it falls by 0.460.
 
-The two tests that draw 400 returns each, named alone by the fast workflow at the three commits, read 0.089 to 0.102
+The two tests that draw 400 returns each, named alone by the fast workflow at the first three commits, read 0.089 to 0.102
 and 0.070 to 0.081 in seven readings each, under the 200 ms limit of a test new to the project.
