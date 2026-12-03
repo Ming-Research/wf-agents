@@ -64,6 +64,41 @@ fn online(label: &str) -> Runner {
     }
 }
 
+/// What GitHub answers to a request for a list of runs: a page of these runs, each completed and made at the same time;
+/// and, where there are `more`, a total of 2,500 and a link to the next page, as for a list that is cut.
+fn runs_answer(ids: impl Iterator<Item = u64>, more: bool) -> String {
+    let runs: Vec<serde_json::Value> = ids
+        .map(|id| {
+            serde_json::json!({
+                "id": id, "display_title": "fast", "status": "completed", "conclusion": "success",
+                "html_url": format!("https://github.com/o/r/actions/runs/{id}"),
+                "created_at": "2026-11-26T02:59:58Z",
+            })
+        })
+        .collect();
+    let total = if more { 2500 } else { runs.len() };
+    let body = serde_json::json!({ "total_count": total, "workflow_runs": runs });
+    let link = "Link: <https://api.github.com/repositories/1/actions/workflows/2/runs?page=2>; rel=\"next\"\r\n";
+    let link = if more { link } else { "" };
+    format!("HTTP/2.0 200 OK\r\n{link}\r\n{body}")
+}
+
+/// `gh` as a script in `dir` that writes the arguments of each request on a line of the file `asked` there, and then
+/// runs `answer`, a shell script in which `{dir}` is `dir`.
+fn gh_script(dir: &std::path::Path, answer: &str) -> Gh {
+    let script = dir.join("gh");
+    let text = format!("#!/bin/sh\necho \"$*\" >> '{{dir}}/asked'\n{answer}");
+    std::fs::write(&script, text.replace("{dir}", &dir.display().to_string())).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    Gh::new(
+        &script.display().to_string(),
+        "o/r",
+        Credential::Given("the-token".to_string()),
+        dir,
+    )
+}
+
 // Every read of a project is made, in the order of what it reads, and each is said by what it found; and nothing is
 // asked of GitHub that changes anything: of the requests it knows, only reads. Fails where a read is left out, where the
 // count of the App's requests is read with the project's, or where a request that writes is made.
@@ -351,34 +386,12 @@ async fn the_reads_of_several_projects_are_made_together_and_the_apps_requests_a
 async fn the_check_reads_a_workflow_with_2500_runs_by_one_look_at_the_latest_and_ten_pages_at_most_since_a_time() {
     let hub = Hub::new();
     let dir = tempfile::tempdir().unwrap();
-    let runs: Vec<serde_json::Value> = (0..100u64)
-        .map(|n| {
-            let id = 5000 - n;
-            serde_json::json!({
-                "id": id, "display_title": "fast", "status": "completed", "conclusion": "success",
-                "html_url": format!("https://github.com/o/r/actions/runs/{id}"),
-                "created_at": "2026-11-26T02:59:58Z",
-            })
-        })
-        .collect();
-    let body = serde_json::json!({ "total_count": 2500, "workflow_runs": runs });
-    let more = "Link: <https://api.github.com/repositories/1/actions/workflows/2/runs?page=2>; rel=\"next\"";
     std::fs::write(
         dir.path().join("page"),
-        format!("HTTP/2.0 200 OK\r\n{more}\r\n\r\n{body}"),
+        runs_answer((0..100u64).map(|n| 5000 - n), true),
     )
     .unwrap();
-    let script = dir.path().join("gh");
-    let text = "#!/bin/sh\necho \"$*\" >> '{dir}/asked'\ncat '{dir}/page'\n";
-    std::fs::write(&script, text.replace("{dir}", &dir.path().display().to_string())).unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let gh = Gh::new(
-        &script.display().to_string(),
-        "o/r",
-        Credential::Given("the-token".to_string()),
-        dir.path(),
-    );
+    let gh = gh_script(dir.path(), "cat '{dir}/page'\n");
     let github = GitHub::new(gh, hub.repo.project.clone(), hub.host.config.clone());
     let looked = github.look(Time(NOW)).await;
     let asked = std::fs::read_to_string(dir.path().join("asked")).unwrap();
@@ -405,5 +418,57 @@ async fn the_check_reads_a_workflow_with_2500_runs_by_one_look_at_the_latest_and
         assert!(!latest[0].contains("&page="), "{asked}");
         assert_eq!(since.len(), 10, "{asked}");
         assert!(since.iter().all(|ask| !ask.contains("page=11")), "{asked}");
+    }
+}
+
+// The runs made since a time are read page after page, and said to be read in as many pages as there were requests,
+// whether the last page holds fewer than a hundred runs, none, or is the only one: the pages the check says are worked
+// out from the number of runs, since the engine's window holds no count of its pages, so each case is held to the
+// requests the script, standing in for `gh`, was asked. It answers the latest runs as a list that is cut, and each page
+// of the runs since a time with as many runs as the case says. Fails where the pages said are not the requests made, or
+// the runs said are not the runs the pages held.
+#[tokio::test]
+async fn the_pages_said_of_the_runs_made_since_a_time_are_the_requests_made_whether_the_last_is_short_empty_or_alone() {
+    for (sizes, said) in [
+        (vec![100usize, 40], "140 runs, every one made since, read in 2 pages"),
+        (vec![100, 0], "100 runs, every one made since, read in 2 pages"),
+        (vec![30], "30 runs, every one made since, read in 1 page"),
+    ] {
+        let hub = Hub::new();
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("latest"),
+            runs_answer((0..100u64).map(|n| 5000 - n), true),
+        )
+        .unwrap();
+        for (n, size) in sizes.iter().enumerate() {
+            let first = 100_000 + 1_000 * n as u64;
+            std::fs::write(
+                dir.path().join(format!("since{}", n + 1)),
+                runs_answer(first..first + *size as u64, false),
+            )
+            .unwrap();
+        }
+        let gh = gh_script(
+            dir.path(),
+            "case \"$*\" in\n*created=*'&page=2'*) cat '{dir}/since2' ;;\n*created=*) cat '{dir}/since1' ;;\n\
+             *) cat '{dir}/latest' ;;\nesac\n",
+        );
+        let github = GitHub::new(gh, hub.repo.project.clone(), hub.host.config.clone());
+        let looked = github.look(Time(NOW)).await;
+        let asked = std::fs::read_to_string(dir.path().join("asked")).unwrap();
+        for workflow in ["fast.yml", "ci.yml"] {
+            let what = format!("the runs of {workflow} on main made since the oldest of the latest");
+            let found = looked.iter().find(|read| read.what == what);
+            assert_eq!(
+                found.map(|read| read.said.clone()),
+                Some(Ok(said.to_string())),
+                "{sizes:?} {what}: {looked:?}"
+            );
+            let since = (asked.lines())
+                .filter(|ask| ask.contains(&format!("workflows/{workflow}/runs")) && ask.contains("created="))
+                .count();
+            assert_eq!(since, sizes.len(), "{sizes:?} {workflow}: {asked}");
+        }
     }
 }
