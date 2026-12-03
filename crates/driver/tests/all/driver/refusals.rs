@@ -167,6 +167,8 @@ fn a_work_that_lacks_what_the_engine_handed_out_for_it_is_paused_by_the_engine_s
 fn a_work_that_had_ended_and_refused_what_a_carrier_gave_is_not_paused_and_the_engine_adds_an_observation() {
     let (mut h, w) = started();
     h.on(w, Event::Cancelled { why: None });
+    // It has ended once the round it is being stopped of has come back.
+    h.stops(w);
     assert!(matches!(h.decision(w), Decision::Ended(End::Cancelled)));
     let before = pauses(&h, w);
     let why = Refused::NoSuchRound {
@@ -207,6 +209,8 @@ fn a_work_that_had_ended_and_refused_what_a_carrier_gave_is_not_paused_and_the_e
 fn a_work_that_had_ended_and_lacks_what_the_engine_handed_out_for_it_has_an_observation_of_the_engine_said_so() {
     let (mut h, w) = started();
     h.on(w, Event::Cancelled { why: None });
+    // It has ended once the round it is being stopped of has come back.
+    h.stops(w);
     let now = h.now();
     let lacks = Lacks::Cell("nowhere".into());
     let paused = h
@@ -232,6 +236,8 @@ fn a_work_that_had_ended_and_lacks_what_the_engine_handed_out_for_it_has_an_obse
 fn a_work_that_had_ended_and_was_not_taken_by_the_store_has_an_observation_of_the_engine_said_so() {
     let (mut h, w) = started();
     h.on(w, Event::Cancelled { why: None });
+    // It has ended once the round it is being stopped of has come back.
+    h.stops(w);
     let before = pauses(&h, w);
     let now = h.now();
     let paused = h

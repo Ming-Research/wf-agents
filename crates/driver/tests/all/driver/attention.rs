@@ -1834,6 +1834,8 @@ fn an_observation_the_engine_added_is_a_line_until_it_is_handled_and_one_an_arch
     let (_, w) = h.add(new_item("a", &[], "plain"));
     h.let_on(w);
     h.on(w, Event::Cancelled { why: None });
+    // It has ended once the round it is being stopped of has come back.
+    h.stops(w);
     // Nothing stands before the engine adds one.
     assert_eq!(heeds(&since(&h, None)), vec![]);
     let now = h.now();
