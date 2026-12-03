@@ -105,11 +105,8 @@ pub async fn given(
     work: &work::Work,
     dir: &Path,
 ) -> Result<BTreeMap<CallId, String>, String> {
-    let bound = ResultGiven {
-        bound: beside.given.bound.content_bytes,
-        cut: text(beside, "cut").to_string(),
-        cut_each: String::new(),
-    };
+    let content_bytes = beside.given.bound.content_bytes;
+    let cut_words = text(beside, "cut").to_string();
     let mut out = BTreeMap::new();
     for (call, asked) in &work.calls {
         let Call::Asked(Ask::Tool { name, .. }) = asked else {
@@ -118,22 +115,35 @@ pub async fn given(
         let Some(result) = (name == VERSION).then(|| work.results.get(call)).flatten() else {
             continue;
         };
-        let text = match Gave::read(result) {
-            Some(Gave::Version { block, at }) => context::given_version(flow, beside, work, &block, at)?,
-            Some(Gave::Said(said)) => said,
+        // A version is measured as a message measures it, by its content alone: the bytes of its heading and its fence
+        // are added to the bound, so that a version a message gives whole the tool gives whole too.
+        let (whole, around) = match Gave::read(result) {
+            Some(Gave::Version { block, at }) => {
+                let given = context::given_version(flow, beside, work, &block, at)?;
+                // default: `given_version` refuses a version the work keeps no content of, so none is missing here.
+                let content = (work.contents.get(&(block, at))).map_or(0, |c| c.trim_end_matches('\n').len());
+                let around = given.len().saturating_sub(content);
+                (given, around)
+            }
+            Some(Gave::Said(said)) => (said, 0),
             // A call the engine ended itself, as one withdrawn, or answered as no tool it has, has those words.
-            None => result.clone(),
+            None => (result.clone(), 0),
+        };
+        let bound = ResultGiven {
+            bound: content_bytes + around,
+            cut: cut_words.clone(),
+            cut_each: String::new(),
         };
         let file = super::file_of(dir, *call);
-        if text.len() > bound.bound {
+        if whole.len() > bound.bound {
             tokio::fs::create_dir_all(dir)
                 .await
                 .map_err(|e| format!("{}: {e}", dir.display()))?;
-            tokio::fs::write(&file, &text)
+            tokio::fs::write(&file, &whole)
                 .await
                 .map_err(|e| format!("{}: {e}", file.display()))?;
         }
-        let shown = super::cut(&text, text.len(), false, Some(&bound), &file.display().to_string());
+        let shown = super::cut(&whole, whole.len(), false, Some(&bound), &file.display().to_string());
         out.insert(*call, shown);
     }
     Ok(out)
