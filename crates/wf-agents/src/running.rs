@@ -435,9 +435,9 @@ impl Signals {
     /// The name of the first of them that comes.
     async fn first(&mut self) -> &'static str {
         tokio::select! {
-            _ = self.terminate.recv() => "TERM",
-            _ = self.interrupt.recv() => "INT",
-            _ = self.hang_up.recv() => "HUP",
+            _term = self.terminate.recv() => "TERM",
+            _int = self.interrupt.recv() => "INT",
+            _hup = self.hang_up.recv() => "HUP",
         }
     }
 }

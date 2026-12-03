@@ -1352,7 +1352,8 @@ impl Driver {
         match begin() {
             Ok(todos) => Ok((driver, todos)),
             Err(fault) => {
-                // Best effort: a failure of the store is what stopped the engine, and may stop this too.
+                // default: a failure of the store is what stopped the engine and may stop this too, and the fault given
+                // below is what is left to say.
                 let _ = driver.end_launch(
                     now,
                     store::EndHow::Fault,

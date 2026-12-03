@@ -85,7 +85,8 @@ pub fn lines(at_ms: u64, text: &str) -> String {
 
 /// A time in milliseconds since the start of 1970 as `2026-12-03T08:15:43Z`.
 pub fn utc(ms: u64) -> String {
-    let secs = i64::try_from(ms / 1000).unwrap_or(i64::MAX);
+    // Under 2^54 seconds, whatever the milliseconds, so it fits.
+    let secs = (ms / 1000) as i64;
     let (days, rest) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
     // The civil date of a day count from 1970-01-01, as Howard Hinnant's days_from_civil inverts it.
     let z = days + 719_468;
@@ -110,9 +111,10 @@ static SAID: Mutex<Said> = Mutex::new(Said::new());
 
 /// The time now, in milliseconds since the start of 1970; where the clock is before it, 0.
 fn now() -> u64 {
-    // default: a clock set before 1970 gives the start of it, which is plainly wrong in a line and loses no line.
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
+        // default: a clock before 1970 gives 0 and one past what a u64 of milliseconds holds gives its largest, each
+        // plainly wrong in a line, and no line is lost for it.
         .map_or(0, |since| u64::try_from(since.as_millis()).unwrap_or(u64::MAX))
 }
 
@@ -126,7 +128,7 @@ fn write(text: &str) {
 /// Says the text, with its time, unless it was said already in this run, in which case it is only counted.
 pub fn say(text: impl AsRef<str>) {
     let text = text.as_ref();
-    // A panic while the log is held leaves what it remembers as it was, which is no worse than a lock that is gone.
+    // default: a panic while the log is held leaves what it remembers as it was, which is no worse than a lock that is gone.
     let taken = SAID.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take(text);
     match taken {
         Say::NotAgain => {}
@@ -143,6 +145,7 @@ pub fn say(text: impl AsRef<str>) {
 /// Says how many lines were left out as repeats since this was last asked, where there were any. The engine asks it as it
 /// ends.
 pub fn left_out() {
+    // default: as in `say`, a lock a panic left held is taken as it is.
     let count = SAID.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).left_out();
     if count > 0 {
         write(&format!("{count} lines said before were left out as repeats"));
@@ -162,6 +165,7 @@ macro_rules! say {
 pub fn say_panics() {
     std::panic::set_hook(Box::new(|info| {
         let thread = std::thread::current();
+        // default: a thread with no name is said as one, which is what it is.
         say(format!("thread '{}' {info}", thread.name().unwrap_or("<unnamed>")));
     }));
 }
