@@ -974,6 +974,44 @@ async fn the_open_pull_requests_are_the_open_ones_and_a_list_github_refuses_is_s
     assert!(refused.contains("API rate limit exceeded"), "{refused}");
 }
 
+// The host asks GitHub which pull requests commits of main came in by a hundred at a time, into main, and says each
+// commit asked, with the pull requests GitHub says and none where it says none: the first reading of 420 commits is
+// five requests, the reading of one new commit one, and a refusal is said with GitHub's words, never as none.
+#[tokio::test]
+async fn the_host_asks_which_pull_requests_commits_came_in_by_a_hundred_at_a_time() {
+    let hub = Hub::new();
+    let commits: Vec<String> = (0..420).map(|n| format!("{n:040x}")).collect();
+    hub.github().commits_pulled(BTreeMap::from([
+        (commits[3].clone(), vec![12]),
+        (commits[419].clone(), vec![7, 9]),
+    ]));
+    let said = hub
+        .host
+        .main_pulls(&commits)
+        .await
+        .expect("said")
+        .expect("GitHub has pull requests");
+    assert_eq!(said.len(), 420, "each commit asked is answered");
+    assert_eq!(said[&commits[3]], [12]);
+    assert_eq!(said[&commits[419]], [7, 9]);
+    assert_eq!(said[&commits[4]], Vec::<u64>::new());
+    let sizes = |hub: &Hub| -> Vec<(String, usize)> {
+        (hub.github().asked().into_iter())
+            .filter_map(|asked| match asked {
+                Asked::CommitPulls { base, commits } => Some((base, commits.len())),
+                _ => None,
+            })
+            .collect()
+    };
+    let main = |n: usize| ("main".to_string(), n);
+    assert_eq!(sizes(&hub), [main(100), main(100), main(100), main(100), main(20)]);
+    hub.host.main_pulls(&commits[..1]).await.expect("said");
+    assert_eq!(sizes(&hub).len(), 6, "one new commit is one request");
+    hub.github().refuse_commit_pulls("HTTP 403: API rate limit exceeded");
+    let refused = hub.host.main_pulls(&commits[..1]).await.expect_err("GitHub refuses");
+    assert!(refused.contains("API rate limit exceeded"), "{refused}");
+}
+
 #[tokio::test]
 async fn a_stopped_wait_gives_nothing() {
     let hub = Hub::new();

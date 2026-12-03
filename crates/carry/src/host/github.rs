@@ -56,6 +56,7 @@ mod fake;
 #[cfg(test)]
 mod tests;
 
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::path::Path;
 use std::pin::Pin;
@@ -737,6 +738,14 @@ impl<A: Api> Host for GitHub<A> {
                 })
                 .collect(),
         ))
+    }
+
+    async fn main_pulls(&self, commits: &[String]) -> Result<Option<BTreeMap<String, Vec<u64>>>, String> {
+        let mut said = BTreeMap::new();
+        for some in commits.chunks(api::COMMITS) {
+            said.extend(self.api.commit_pulls(&self.project.main, some).await?);
+        }
+        Ok(Some(said))
     }
 
     async fn reopen(&self, branch: &Branch<'_>) -> Result<(), String> {
