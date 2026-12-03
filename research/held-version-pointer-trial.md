@@ -48,9 +48,11 @@ The answers are kept by the engine as `207-1.fork.N.answer`: arm a is 1 to 5, b 
 - The unchanged message shows the fault in all 5 tries, so the trial can tell a change from none.
 - Arm b answers 3 of 5 and arm d 2 of 5; arm c, the clause in the heading alone, answers none. With 5 tries each, b and d
   cannot be told apart.
-- The fork differs from round 208 in three things, each of which can lower the number of successes. Its effort is
-  `xhigh` where round 208 ran `high` (`207-1.entered.json` and `208-1.entered.json`). It refuses every tool, where R1 had
-  Grep and could read its own return. Its form of return has no `version`, which the sentence of arm b names; a request
-  for it counts as a failure here, and none of the 20 made one.
+- The fork differs from round 208 in three things, and the direction of each on the number of successes is not
+  measured. Its effort is `xhigh` where round 208 ran `high` (`207-1.entered.json` and `208-1.entered.json`). It refuses
+  every tool, where R1 had Grep and searched the session file, which was the step that went wrong; with no tool the fork
+  can only look in its context, which may raise the successes. Its form of return has no `version`, which the sentence
+  of arm b names; a request for it counts as a failure here, and none of the 20 made one.
+- Before the trial the plan said the arm built must fail in none of 5. No arm met that: b failed 2, c 5, d 3.
 - Arm b puts the sentence in a message; a system prompt is weighed differently, and a fork keeps the session's own
   system prompt, so the sentence in the system prompt cannot be tried by a fork.
