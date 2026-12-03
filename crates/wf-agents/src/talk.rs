@@ -2805,11 +2805,11 @@ fn heed(line: &Line, now: u64) -> String {
             let said: Vec<String> = (items.iter())
                 .map(|root| {
                     format!(
-                        "item {} \"{}\"{} for {}",
-                        item_number(root.of.item),
-                        cut_title(&root.of.title),
-                        if root.ended { " (ended)" } else { "" },
-                        duration(now.saturating_sub(root.since))
+                        "item {item} \"{title}\"{ended} for {since}",
+                        item = item_number(root.of.item),
+                        title = cut_title(&root.of.title),
+                        ended = if root.ended { " (ended)" } else { "" },
+                        since = duration(now.saturating_sub(root.since))
                     )
                 })
                 .collect();

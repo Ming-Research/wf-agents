@@ -4826,7 +4826,7 @@ mod tests {
         let store = Store::open(dir.path().join("store.db")).expect("the store opens");
         let mut now = Time(1_800_000_000_000);
         let (mut driver, _) =
-            Driver::open(Box::new(store), vec![flow()], 10, None, None, now).expect("the driver opens");
+            Driver::open(Box::new(store), vec![flow(), deliver()], 10, None, None, now).expect("the driver opens");
         let first = written(&mut driver, &mut now);
         let going = written(&mut driver, &mut now);
         assert!(
@@ -5048,8 +5048,8 @@ mod tests {
             changed: None,
             warm: None,
         };
-        let (mut driver, _) =
-            Driver::open(Box::new(store), vec![flow()], 10, Some(policy), None, now).expect("the driver opens");
+        let (mut driver, _) = Driver::open(Box::new(store), vec![flow(), deliver()], 10, Some(policy), None, now)
+            .expect("the driver opens");
         let works: Vec<WorkNumber> = (0..4).map(|_| written(&mut driver, &mut now)).collect();
         for work in &works {
             hands_in(&mut driver, &mut now, *work, "merged");
