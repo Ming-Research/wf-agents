@@ -8,7 +8,7 @@ use decide::{BlockId, CellId};
 use flow::FaultKind::*;
 use flow::{CellSpec, Compiled, FLOW_FILE, Has, InputKind, Listed, Source, Taken, Watched};
 
-use crate::support::{at, compiled, edit, faults, faults_with, has, laid_out, set, unreadable};
+use crate::support::{at, compiled, edit, faults, faults_with, has, laid_out, set, unknown_key};
 
 /// What the planning cell of the twin laid out one thing to a file watches.
 const PLAN_TAKES: &str = "watches = [\"request\", \"opinions\"]";
@@ -172,8 +172,40 @@ fn a_key_of_a_form_before_watches_is_none_of_a_cell_s_file() {
             "outputs = [\"design\"]",
             &format!("outputs = [\"design\"]\n{text}"),
         );
-        let message = unreadable(&source, "cells/design.toml");
-        assert!(message.contains(&format!("unknown field `{key}`")), "{key}: {message}");
+        unknown_key(&source, "cells/design.toml", key);
+    }
+}
+
+// A flow's files are read into their shapes by one reader, so that each key of them the format does not have is named by
+// one compile, each as a fault of its file with its path: two in a cell's file and one in the flow's own. A compile that
+// stopped at the first would say them one a time. Fails where a key is left out, said twice, or said as another fault.
+#[test]
+fn every_key_of_the_files_of_a_flow_that_its_format_does_not_have_is_named_by_one_compile() {
+    let mut source = edit(
+        laid_out(),
+        "cells/design.toml",
+        "outputs = [\"design\"]",
+        "outputs = [\"design\"]\nfirst = 1\nsecond = 2",
+    );
+    source.flow = format!("third = 3\n{}", source.flow);
+    let found = faults(&source);
+    let unknown = |file: &str, key: &str| {
+        let what = Unreadable {
+            message: format!("unknown field `{key}`"),
+        };
+        at(file, key, what)
+    };
+    assert_eq!(found.len(), 3, "{}", test_support::short(&found));
+    for expected in [
+        unknown("cells/design.toml", "first"),
+        unknown("cells/design.toml", "second"),
+        unknown(FLOW_FILE, "third"),
+    ] {
+        assert!(
+            found.contains(&expected),
+            "{expected:?} is not said: {}",
+            test_support::short(&found)
+        );
     }
 }
 
@@ -241,8 +273,7 @@ fn what_every_agent_cell_takes_is_only_read() {
     source
         .flow
         .push_str("\n[every_agent]\nwatches = [\"request\"]\n\n[every_agent.kinds]\nrequest = \"latest\"\n");
-    let message = unreadable(&source, FLOW_FILE);
-    assert!(message.contains("unknown field `watches`"), "{message}");
+    unknown_key(&source, FLOW_FILE, "watches");
 }
 
 // Nor does `[every_agent]` say what a cell does when a datum is new: it runs no cell, so there is nothing to do.
@@ -250,8 +281,7 @@ fn what_every_agent_cell_takes_is_only_read() {
 fn what_every_agent_cell_takes_has_no_say_of_what_to_do() {
     let mut source = plan_takes("watches = [\"request\"]\nreads = [\"opinions\"]");
     source.flow.push_str("\n[every_agent.do]\nrequest = \"Read it.\"\n");
-    let message = unreadable(&source, FLOW_FILE);
-    assert!(message.contains("unknown field `do`"), "{message}");
+    unknown_key(&source, FLOW_FILE, "do");
 }
 
 #[test]

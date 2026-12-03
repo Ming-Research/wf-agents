@@ -262,7 +262,6 @@ fn written_before(path: &str) -> Option<Kept<'_>> {
 /// `flow.toml` of a flow written before it was laid out one thing to a file: what belongs to the flow as a whole, its
 /// lines, its blocks and its named tests among it.
 #[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct FlowFile {
     /// The flow's name.
     pub name: String,
@@ -294,7 +293,6 @@ pub struct FlowFile {
 /// `flow.toml` of a flow laid out one thing to a file: what is the flow's as a whole. Its lines, blocks and named tests
 /// are each in a file of its own.
 #[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct LaidOutFlowFile {
     /// The flow's name.
     pub name: String,
@@ -336,7 +334,6 @@ pub struct LaidOutFlowFile {
 /// A renumbering of the table of earlier ids, as `flow.toml` writes it: each cell whose id changed, by the id it had,
 /// with the id it took, and each cell taken out, by the id it had.
 #[derive(Clone, Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct RenumberingFile {
     #[serde(default)]
     pub ids: BTreeMap<String, String>,
@@ -349,7 +346,6 @@ pub struct RenumberingFile {
 /// for that datum of each cell that has one. A cell watches or reads a datum this names only once, as its own file
 /// names it where it does.
 #[derive(Clone, Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct EveryAgentFile {
     /// The data every agent cell is given that run nothing, in the order named.
     #[serde(default)]
@@ -362,7 +358,6 @@ pub struct EveryAgentFile {
 /// The limits as written. They are read as any whole number so that one that is not positive is a fault of the
 /// definition, not of its shape.
 #[derive(Clone, Copy, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct LimitsFile {
     /// How many runs of a cell in a row may be ways round.
     pub runs: i64,
@@ -374,7 +369,6 @@ pub struct LimitsFile {
 
 /// A line as written.
 #[derive(Clone, Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct LineFile {
     /// The line's agents only read: they edit no file and change nothing of the repository. A line that writes code,
     /// tests or anything else it commits leaves it out.
@@ -398,7 +392,6 @@ pub struct LineFile {
 
 /// The file of a line, in a flow laid out one thing to a file.
 #[derive(Clone, Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct LaidOutLineFile {
     /// The line's agents only read: they edit no file and change nothing of the repository. A line that writes code,
     /// tests or anything else it commits leaves it out.
@@ -427,7 +420,6 @@ pub const OWNER: &str = "owner";
 
 /// A block as written in the `flow.toml` of a flow written before it was laid out one thing to a file.
 #[derive(Clone, Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct BlockFile {
     /// The values of a block that is a choice; a block with none is not one.
     pub values: Option<Vec<String>>,
@@ -489,7 +481,6 @@ pub enum ChangedBy {
 /// A block as written in a file of a flow's `blocks/`, or, of the engine's own data, in a file of `../data/`: as in
 /// `flow.toml` before, but that who writes it from outside the cells is said by one key, `from`.
 #[derive(Clone, Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct LaidOutBlockFile {
     /// The values of a block that is a choice; a block with none is not one.
     pub values: Option<Vec<String>>,
@@ -574,7 +565,6 @@ impl From<LaidOutBlockFile> for BlockFile {
 
 /// A named test as written: a test of the blocks of the work itself.
 #[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct TestFile {
     /// The words shown for the test.
     pub says: String,
@@ -589,7 +579,6 @@ pub struct TestFile {
 
 /// The file of one cell.
 #[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct CellFile {
     /// What the cell is called on the chart.
     pub title: String,
@@ -741,16 +730,35 @@ pub enum Kind {
 /// A cell's task as written: its text in place (`task = '''...'''`), or a Markdown file whose whole text it is
 /// (`task = { file = "tasks/better_way.md" }`, from the flow's directory), so that cells told the same are told it from
 /// one place.
-#[derive(Clone, Debug, Deserialize)]
-#[serde(untagged)]
+#[derive(Clone, Debug)]
 pub enum Task {
     Text(String),
     File(TaskFile),
 }
 
+impl<'de> Deserialize<'de> for Task {
+    /// A text is read as a text and a table as the file it names, by a visitor and not as an untagged choice between
+    /// the two, which no reader could name an unknown key of ([`crate::strict`]).
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct InPlaceOrInAFile;
+        impl<'de> serde::de::Visitor<'de> for InPlaceOrInAFile {
+            type Value = Task;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a text, or a table that names a `file`")
+            }
+            fn visit_str<E: serde::de::Error>(self, text: &str) -> Result<Task, E> {
+                Ok(Task::Text(text.to_string()))
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(self, map: A) -> Result<Task, A::Error> {
+                TaskFile::deserialize(serde::de::value::MapAccessDeserializer::new(map)).map(Task::File)
+            }
+        }
+        deserializer.deserialize_any(InPlaceOrInAFile)
+    }
+}
+
 /// A task written in a file of its own.
 #[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct TaskFile {
     /// The file, from the flow's directory, which it does not leave.
     pub file: String,

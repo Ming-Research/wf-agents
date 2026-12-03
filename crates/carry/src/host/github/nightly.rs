@@ -199,7 +199,7 @@ fn run_of(run: &Past, at: u64) -> NightlyRun {
 
 /// What the engine keeps between its readings of one workflow.
 #[derive(Default)]
-struct Seen {
+pub(super) struct Seen {
     /// The runs the last answer gave, and the entity tag it gave, which the next request sends.
     runs: Vec<Past>,
     tag: Option<String>,
@@ -275,7 +275,7 @@ impl<A: Api> GitHub<A> {
     }
 
     /// One reading of the nightly workflow of the project at the time `now`.
-    async fn read_nightly(
+    pub(super) async fn read_nightly(
         &self,
         project: &str,
         workflow: &str,

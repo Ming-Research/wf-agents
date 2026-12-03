@@ -143,7 +143,7 @@ enum Seeking {
 }
 
 /// Whether a runner of a kind is online.
-enum Online {
+pub(super) enum Online {
     Yes,
     No,
     /// It could not be told: no layer of runners lists one, and GitHub's words for why a layer could not be read.
@@ -2034,7 +2034,7 @@ impl<A: Api> GitHub<A> {
     /// machines always are; any other is, where a layer lists an online runner, busy or not, with a label equal to it,
     /// ignoring the case; it cannot be told where no layer lists one and a layer could not be read, as a token that may
     /// not read runners is refused.
-    async fn online(&self, runner: &str) -> Online {
+    pub(super) async fn online(&self, runner: &str) -> Online {
         if runner == HOSTED {
             return Online::Yes;
         }

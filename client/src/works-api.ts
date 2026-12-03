@@ -404,7 +404,7 @@ export interface Summary {
   /// has none, as on a host with no pull requests. Absent from made-up data, as none.
   pull?: Pull | null;
   /// What it changed: the files touched and the lines added and removed between where its branch left main and its
-  /// latest head, together with what its worktree holds not yet committed while the worktree is there. None where
+  /// latest head the engine looked at, which the engine looks at again when the work has a new record. None where
   /// nothing of it is there to tell, as before its branch is made, and where git could not say. Absent from made-up
   /// data, as none.
   changed?: Diffstat | null;
@@ -434,23 +434,19 @@ export interface Diffstat {
 }
 
 /// Each file a work changed, as its summary counts them, in the order of their paths, with the commit where its branch
-/// left main and its latest head they are between, and whether what its worktree holds not yet committed was counted,
-/// the worktree being there.
+/// left main and the head they are between.
 export interface ChangesPage {
   base: string;
   head: string;
-  worktree: boolean;
   files: FileChange[];
 }
 
-/// A file a work changed: its path; the lines added and removed, none of a binary file; and whether its latest head
-/// holds a change of it, or only its worktree does.
+/// A file a work changed: its path, and the lines added and removed, none of a binary file.
 export interface FileChange {
   path: string;
   added: number;
   removed: number;
   binary: boolean;
-  committed: boolean;
 }
 
 /// The unified diff of one file a work changed, up to where it was cut, with its whole length in bytes where it was.
