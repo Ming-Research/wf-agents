@@ -85,6 +85,12 @@ impl GhOffsite {
         if self.gh.output(&view, self.gh.limit).await.is_ok() {
             return Ok(());
         }
+        self.create().await
+    }
+
+    /// Makes the release, which is not the latest and holds the copies as assets; why where it cannot be made, as where
+    /// it is there already.
+    async fn create(&self) -> Result<(), String> {
         let create = [
             "release",
             "create",
@@ -133,9 +139,6 @@ impl Offsite for GhOffsite {
     }
 
     async fn list(&self) -> Result<Vec<String>, String> {
-        // The release is there before it is listed, so that a place with none is an empty one, and a listing that
-        // fails for any reason is an error and never looks like an empty place.
-        self.ensure_release().await?;
         let args = [
             "release",
             "view",
@@ -147,8 +150,17 @@ impl Offsite for GhOffsite {
             "--jq",
             ".assets[].name",
         ];
-        let listed = self.gh.output(&args, self.gh.limit).await?;
-        Ok(listed.lines().map(str::to_string).collect())
+        // The listing is the look at whether the release is there. Where it cannot be listed, the release is made,
+        // which holds nothing then: so a place with no release is an empty one, and a listing that fails for any other
+        // reason fails to make a release that is there, or one where none can be reached, and is an error, never an
+        // empty place.
+        match self.gh.output(&args, self.gh.limit).await {
+            Ok(listed) => Ok(listed.lines().map(str::to_string).collect()),
+            Err(unlisted) => match self.create().await {
+                Ok(()) => Ok(Vec::new()),
+                Err(why) => Err(format!("{}; {why}", unlisted.why)),
+            },
+        }
     }
 
     async fn remove(&self, name: &str) -> Result<(), String> {

@@ -160,8 +160,12 @@ pub(crate) async fn update(
     match made {
         Made::Said(said) => Ok(Updated::Said(said)),
         Made::Withdrawn => Ok(Updated::Withdrawn),
-        Made::Landed => {
-            let commit = git::git(&dir, &["rev-parse", "HEAD"]).await?;
+        Made::Landed(landed) => {
+            // The commit the worktree took by a fast-forward is its head; with none taken, its head is read.
+            let commit = match landed {
+                Some(commit) => commit,
+                None => git::git(&dir, &["rev-parse", "HEAD"]).await?,
+            };
             let mut said = fill(&words.standing, &[("commit", &commit)]);
             let untracked = git::untracked(&dir).await?;
             if !untracked.trim().is_empty() {
@@ -186,6 +190,9 @@ async fn refusal(locking: &Locking, request: &Update<'_>, named: &Named) -> Resu
     }
     let place = request.branch.place;
     let dir = git::worktree(place)?;
+    // The looks at what the worktree holds uncommitted run the filters the configuration names on a file whose time
+    // changed, as the agent's round left it: the configuration is refused first.
+    git::configuration(request.project, place).await?;
     if let Err(why) = git::on_branch(place).await {
         return Ok(Some(fill(&words.not_on_branch, &[("why", &why)])));
     }
@@ -226,8 +233,8 @@ async fn status_of(dir: &Path, files: &[String]) -> Result<String, String> {
 enum Made {
     Said(String),
     Withdrawn,
-    /// The commit, if any, is on the work's branch.
-    Landed,
+    /// The commit, if any, is on the work's branch: the one the engine made, which the worktree took by a fast-forward.
+    Landed(Option<String>),
 }
 
 /// What came of the commands in the checkout.
@@ -254,10 +261,10 @@ async fn make(
     Ok(match prepare(locking, request, checkout, files, stop).await? {
         Prepared::Said(said) => Made::Said(said),
         Prepared::Withdrawn => Made::Withdrawn,
-        Prepared::Nothing => Made::Landed,
+        Prepared::Nothing => Made::Landed(None),
         Prepared::Commit(commit) => {
             git::git(worktree, &["merge", "--ff-only", &commit]).await?;
-            Made::Landed
+            Made::Landed(Some(commit))
         }
     })
 }
@@ -296,6 +303,10 @@ async fn prepare(
             }
         }
     }
+    // What the commands wrote is added, which runs the clean filters the configuration names, and the commit made of
+    // it is taken into the worktree, which runs its smudge filters: the configuration is refused again after the
+    // commands, which another work's agent may have written meanwhile.
+    git::configuration(request.project, request.branch.place).await?;
     let present = present(checkout, files).await?;
     if present.is_empty() {
         return Ok(Prepared::Nothing);
@@ -462,6 +473,64 @@ mod tests {
     fn a_checkout_is_left(repo: &Repo, place: &Place) -> bool {
         let listed = run(&repo.project.repo, &["worktree", "list", "--porcelain"]);
         git::checking(place).exists() || listed.contains(".check")
+    }
+
+    // The request first looks at what the worktree holds uncommitted, as the agent's round left it, which runs the
+    // clean filter the configuration names on a tracked file whose time changed: the configuration is refused before
+    // that look, and the filter does not run.
+    #[tokio::test]
+    async fn a_filter_refuses_the_request_before_the_worktree_is_looked_at() {
+        let repo = Repo::new("true");
+        let place = made(&repo).await;
+        let (program, marked) = (repo.data.join("clean"), repo.data.join("clean-ran"));
+        crate::git::tests::marking(&program, &marked);
+        crate::git::tests::filtering(&repo.project.repo, &program, &place.dir.join("greeting.txt"));
+        let commands = locking(vec![entry("echo one > a.lock", &["a.lock"])]);
+        let refused = updated(&repo, &place, &commands, &asking_for_the_lock(), true).await;
+        assert!(
+            matches!(&refused, Err(failed) if failed.why.contains("filter.x.clean")),
+            "{refused:?}"
+        );
+        assert!(!marked.exists(), "the clean filter was run");
+    }
+
+    // What the commands wrote is added and taken into the worktree, which runs the filters the configuration names for
+    // those files. A smudge filter named while the commands ran, here by the command itself, refuses the request
+    // before the worktree takes the commit, and the filter does not run.
+    #[tokio::test]
+    async fn a_filter_named_while_the_commands_ran_refuses_the_request_before_the_worktree_takes_the_commit() {
+        let repo = Repo::new("true");
+        let place = made(&repo).await;
+        let (program, marked) = (repo.data.join("smudge"), repo.data.join("smudge-ran"));
+        crate::git::tests::marking(&program, &marked);
+        std::fs::write(repo.project.repo.join(".git/info/attributes"), "* filter=x\n").unwrap();
+        let config = repo.project.repo.join(".git/config");
+        let command = format!(
+            "echo one > a.lock && printf '[filter \"x\"]\\n\\tsmudge = %s\\n' '{}' >> '{}'",
+            program.display(),
+            config.display()
+        );
+        let commands = locking(vec![entry(&command, &["a.lock"])]);
+        let refused = updated(&repo, &place, &commands, &asking_for_the_lock(), true).await;
+        assert!(
+            matches!(&refused, Err(failed) if failed.why.contains("filter.x.smudge")),
+            "{refused:?}"
+        );
+        assert!(!marked.exists(), "the smudge filter was run");
+    }
+
+    // How often a request for the lock files that lands a commit starts git: the look at the worktree, the checkout, the
+    // commit made there, the worktree taking it, and the checkout taken away.
+    #[tokio::test]
+    async fn a_request_for_the_lock_files_that_lands_a_commit_starts_git_this_often() {
+        let repo = Repo::new("true");
+        let place = made(&repo).await;
+        let commands = locking(vec![entry("echo one > a.lock", &["a.lock"])]);
+        let (said, starts) =
+            crate::git::tests::starts::counted(&repo, updated(&repo, &place, &commands, &asking_for_the_lock(), true))
+                .await;
+        assert!(matches!(said, Ok(Updated::Standing(_))), "{said:?}");
+        crate::git::tests::starts::made(&starts, 21);
     }
 
     // The commands of two entries each write their own declared file, and one commit holds both: the engine's identity,
