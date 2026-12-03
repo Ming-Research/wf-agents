@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use store::Store;
 use tower::ServiceExt;
 
-use crate::routes::{Running, START, get_json, next, pass, post, running_scripted};
+use crate::routes::{Running, START, add_item, get_json, next, pass, post, running_scripted};
 
 /// The trial flow's script with the plan's first round handing in its plan and saying two observations.
 const SCRIPT: &str = r#"
@@ -33,9 +33,9 @@ async fn planned() -> Running {
         "flow": "trial",
         "writes": [{ "block": "request", "content": "Greet the user, please.", "value": null }],
     });
-    assert_eq!(post(&running.router, "/api/v1/items", &item).await.0, StatusCode::OK);
+    assert_eq!(add_item(&running.router, &item).await.0, StatusCode::OK);
     pass(1000).await;
-    let resumed = post(&running.router, "/api/v1/works/1/acts", &json!({ "kind": "resume" })).await;
+    let resumed = post(&running.router, "/api/v1/works/2/acts", &json!({ "kind": "resume" })).await;
     assert_eq!(resumed, (StatusCode::NO_CONTENT, Value::Null));
     pass(2000).await;
     running
@@ -51,8 +51,8 @@ fn of_the_plan(number: u64, text: &str) -> Value {
         "project": "trial",
         "reportedBy": "trial",
         "round": {
-            "work": 1,
-            "item": 1,
+            "work": 2,
+            "item": 2,
             "itemTitle": "Greet the user",
             "cell": "plan",
             "run": 1,
@@ -188,7 +188,7 @@ async fn changes_are_refused_whole_with_every_reason() {
         "flow": "trial",
         "writes": [{ "block": "request", "content": "Please.", "value": null }],
     });
-    assert_eq!(post(&running.router, "/api/v1/items", &other).await.0, StatusCode::OK);
+    assert_eq!(add_item(&running.router, &other).await.0, StatusCode::OK);
     let refused = changing(
         &running,
         "Tidying.",
@@ -197,7 +197,7 @@ async fn changes_are_refused_whole_with_every_reason() {
             { "kind": "tag", "observation": 99, "tag": "flow" },
             { "kind": "tag", "observation": 2, "tag": "two words" },
             { "kind": "takenIn", "observation": 1, "item": 7 },
-            { "kind": "takenIn", "observation": 1, "item": 2 },
+            { "kind": "takenIn", "observation": 1, "item": 4 },
         ]),
     )
     .await;
@@ -207,7 +207,7 @@ async fn changes_are_refused_whole_with_every_reason() {
         "Change 2 (O99): there is no such observation",
         "change 3 (O2): \"two words\" is no tag",
         "change 4 (O1): there is no item #7",
-        "change 5 (O1): #2 is of another project than the observation",
+        "change 5 (O1): #4 is of another project than the observation",
         "none of the changes was made",
     ] {
         assert!(error.contains(said), "{error:?} lacks {said:?}");
@@ -254,7 +254,7 @@ async fn the_list_gives_title_tags_projects_round_and_handled_and_leaves_out_a_d
         json!([
             { "kind": "title", "observation": 1, "title": "Test the greeting" },
             { "kind": "tag", "observation": 1, "tag": "tests" },
-            { "kind": "takenIn", "observation": 1, "item": 1 },
+            { "kind": "takenIn", "observation": 1, "item": 2 },
             { "kind": "delete", "observation": 2 },
         ]),
     )
@@ -264,7 +264,7 @@ async fn the_list_gives_title_tags_projects_round_and_handled_and_leaves_out_a_d
     let mut expected = of_the_plan(1, "The greeting has no test.");
     expected["title"] = json!("Test the greeting");
     expected["tags"] = json!(["tests"]);
-    expected["takenInBy"] = json!(1);
+    expected["takenInBy"] = json!(2);
     expected["handled"] = json!(true);
     assert_eq!(
         get_json(router, "/api/v1/observations").await,
@@ -300,7 +300,7 @@ async fn the_tags_route_counts_observations() {
         "Sorting.",
         json!([
             { "kind": "tag", "observation": 1, "tag": "tests" },
-            { "kind": "takenIn", "observation": 1, "item": 1 },
+            { "kind": "takenIn", "observation": 1, "item": 2 },
         ]),
     )
     .await;
@@ -503,28 +503,22 @@ async fn an_observation_the_engine_added_says_its_work_and_is_a_line_of_wait_unt
             "writes": [{ "block": "request", "content": "Please.", "value": null }],
         })
     };
-    assert_eq!(
-        post(router, "/api/v1/items", &item("Greet the user")).await.0,
-        StatusCode::OK
-    );
-    assert_eq!(
-        post(router, "/api/v1/items", &item("Mend the engine")).await.0,
-        StatusCode::OK
-    );
-    let cancelled = post(router, "/api/v1/works/1/acts", &json!({ "kind": "cancel" })).await;
+    assert_eq!(add_item(router, &item("Greet the user")).await.0, StatusCode::OK);
+    assert_eq!(add_item(router, &item("Mend the engine")).await.0, StatusCode::OK);
+    let cancelled = post(router, "/api/v1/works/2/acts", &json!({ "kind": "cancel" })).await;
     assert_eq!(cancelled.0, StatusCode::NO_CONTENT, "{cancelled:?}");
     let observations = Observations::open(&path).unwrap();
     let added = NewObservation {
-        text: "The work W1 had ended, so nothing was paused.".to_string(),
+        text: "The work W2 had ended, so nothing was paused.".to_string(),
         title: Some("A refusal for a work that had ended".to_string()),
         tags: Vec::new(),
         project: "trial".to_string(),
         reported_by: "trial".to_string(),
-        engine_work: Some(store::WorkNumber(1)),
+        engine_work: Some(store::WorkNumber(2)),
     };
     assert_eq!(observations.add(&added, Time(START + 3000)).unwrap(), 1);
     let listed = get_json(router, "/api/v1/observations").await;
-    assert_eq!(listed["observations"][0]["engineWork"], json!(1), "{listed}");
+    assert_eq!(listed["observations"][0]["engineWork"], json!(2), "{listed}");
     assert_eq!(listed["observations"][0]["round"], Value::Null, "{listed}");
     let line = |answer: &Value| {
         (answer["lines"].as_array().unwrap().iter())
@@ -536,7 +530,7 @@ async fn an_observation_the_engine_added_says_its_work_and_is_a_line_of_wait_unt
         line(&wait),
         Some(json!({
             "kind": "observed",
-            "of": { "work": 1, "item": 1, "title": "Greet the user" },
+            "of": { "work": 2, "item": 2, "title": "Greet the user" },
             "since": START + 3000,
             "observation": 1,
             "title": "A refusal for a work that had ended",
@@ -544,7 +538,7 @@ async fn an_observation_the_engine_added_says_its_work_and_is_a_line_of_wait_unt
         "{wait}"
     );
     // The item that takes it in, whose work is going on, handles it: the line is no more.
-    let change = [(1, ObservationChange::TakenIn(store::ItemNumber(2)))];
+    let change = [(1, ObservationChange::TakenIn(store::ItemNumber(4)))];
     observations
         .change("Mended by the item.", &change, Time(START + 4000))
         .unwrap()

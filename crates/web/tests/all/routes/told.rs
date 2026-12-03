@@ -16,7 +16,9 @@ use store::{Store, WorkNumber};
 use tower::ServiceExt;
 use work::{Fill, RanOn};
 
-use crate::routes::{Running, get_json, greeted, pass, post, refused, running, running_carried, trial_script};
+use crate::routes::{
+    Running, add_item, get_json, greeted, pass, post, refused, running, running_carried, trial_script,
+};
 
 /// The script's agents, keeping for each round, by its work, run and number, what it is said here to have been told
 /// and what its agent was seen doing, and the system prompt of the engineer's first session of the first work.
@@ -34,7 +36,7 @@ const SYSTEM: &str = "# How you work here\n\nYou are an engineer.";
 impl Rounds for Keeping {
     fn give(&self, round: Round, reply: RoundReply) {
         // A try of the first round says what it ran on, as a real carrier does.
-        if (round.work.0, round.run.0, round.number) == (1, 1, 1) {
+        if (round.work.0, round.run.0, round.number) == (2, 1, 1) {
             reply.teller().ran_on(
                 self.attempt,
                 RanOn {
@@ -65,7 +67,7 @@ impl Rounds for Keeping {
     }
 
     fn system(&self, work: WorkNumber, line: &str, session: u32) -> Result<Option<String>, String> {
-        Ok(((work.0, line, session) == (1, "engineer", 0)).then(|| SYSTEM.to_string()))
+        Ok(((work.0, line, session) == (2, "engineer", 0)).then(|| SYSTEM.to_string()))
     }
 
     fn doing(&self, work: WorkNumber, run: RunId, round: usize, from: Mark) -> Result<Doings, String> {
@@ -139,10 +141,10 @@ async fn a_round_is_given_each_try_with_what_came_back() {
         ],
         left_out: 2,
     };
-    let running = keeping(BTreeMap::from([((1, 1, 1), told)]));
+    let running = keeping(BTreeMap::from([((2, 1, 1), told)]));
     greeted(&running.router).await;
     assert_eq!(
-        get_json(&running.router, "/api/v1/works/1/runs/1/rounds/1/told").await,
+        get_json(&running.router, "/api/v1/works/2/runs/1/rounds/1/told").await,
         json!({
             "tries": [
                 {
@@ -201,9 +203,9 @@ async fn a_try_is_given_what_the_record_of_its_number_says_it_ran_on_or_else_wha
         ],
         left_out: 0,
     };
-    let running = keeping_at(BTreeMap::from([((1, 1, 1), told)]), 2);
+    let running = keeping_at(BTreeMap::from([((2, 1, 1), told)]), 2);
     greeted(&running.router).await;
-    let got = get_json(&running.router, "/api/v1/works/1/runs/1/rounds/1/told").await;
+    let got = get_json(&running.router, "/api/v1/works/2/runs/1/rounds/1/told").await;
     assert_eq!(
         got["tries"][0]["ran"],
         json!({ "level": "2", "model": "claude-sonnet-5-5", "effort": null })
@@ -220,22 +222,22 @@ async fn a_round_under_way_is_given_its_message_and_nothing_back() {
         tries: vec![tried("The owner answered.", Back::Nothing)],
         left_out: 0,
     };
-    let running = keeping(BTreeMap::from([((1, 1, 4), told)]));
+    let running = keeping(BTreeMap::from([((2, 1, 4), told)]));
     let router = &running.router;
     greeted(router).await;
     let answer = json!({ "kind": "goOn", "call": 2 });
     assert_eq!(
-        post(router, "/api/v1/works/1/acts", &answer).await.0,
+        post(router, "/api/v1/works/2/acts", &answer).await.0,
         StatusCode::NO_CONTENT
     );
     // The plan's run, let go on, has its fourth round under way for a second and a half.
     pass(100).await;
     assert_eq!(
-        get_json(router, "/api/v1/works/1").await["summary"]["now"]["kind"],
+        get_json(router, "/api/v1/works/2").await["summary"]["now"]["kind"],
         "round"
     );
     assert_eq!(
-        get_json(router, "/api/v1/works/1/runs/1/rounds/4/told").await,
+        get_json(router, "/api/v1/works/2/runs/1/rounds/4/told").await,
         json!({
             "tries": [{ "message": "The owner answered.", "cut": null, "back": { "kind": "nothing" }, "ran": null }],
             "leftOut": 0,
@@ -282,16 +284,16 @@ async fn what_a_round_was_told_is_read_off_the_loop_and_only_for_a_round_there_i
     greeted(&router).await;
     let reading = tokio::spawn({
         let router = router.clone();
-        async move { get_json(&router, "/api/v1/works/1/runs/1/rounds/1/told").await }
+        async move { get_json(&router, "/api/v1/works/2/runs/1/rounds/1/told").await }
     });
     while calls.load(Ordering::SeqCst) == 0 {
         tokio::task::yield_now().await;
     }
     // While the carrier reads, the loop answers.
-    assert_eq!(get_json(&router, "/api/v1/works/1").await["summary"]["number"], 1);
+    assert_eq!(get_json(&router, "/api/v1/works/2").await["summary"]["number"], 2);
     // A round the records lack never reaches the carrier.
     assert_eq!(
-        refused(&router, "/api/v1/works/1/runs/1/rounds/7/told").await.0,
+        refused(&router, "/api/v1/works/2/runs/1/rounds/7/told").await.0,
         StatusCode::NOT_FOUND
     );
     assert_eq!(calls.load(Ordering::SeqCst), 1);
@@ -304,7 +306,7 @@ async fn a_round_its_carrier_kept_nothing_of_is_given_no_try() {
     let running = running();
     greeted(&running.router).await;
     assert_eq!(
-        get_json(&running.router, "/api/v1/works/1/runs/1/rounds/1/told").await,
+        get_json(&running.router, "/api/v1/works/2/runs/1/rounds/1/told").await,
         json!({ "tries": [], "leftOut": 0 })
     );
 }
@@ -320,14 +322,14 @@ async fn a_round_there_is_none_of_is_refused_with_why() {
         (none, "There is no work W9.".to_string())
     );
     assert_eq!(
-        refused(router, "/api/v1/works/1/runs/1/rounds/7/told").await,
-        (none, "W1 has no round 7 of run 1.".to_string())
+        refused(router, "/api/v1/works/2/runs/1/rounds/7/told").await,
+        (none, "W2 has no round 7 of run 1.".to_string())
     );
     assert_eq!(
-        refused(router, "/api/v1/works/1/runs/5/rounds/1/told").await,
-        (none, "W1 has no round 1 of run 5.".to_string())
+        refused(router, "/api/v1/works/2/runs/5/rounds/1/told").await,
+        (none, "W2 has no round 1 of run 5.".to_string())
     );
-    let (status, words) = refused(router, "/api/v1/works/1/runs/1/rounds/one/told").await;
+    let (status, words) = refused(router, "/api/v1/works/2/runs/1/rounds/one/told").await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert!(words.starts_with("The path cannot be read: "), "{words}");
 }
@@ -336,7 +338,7 @@ async fn a_round_there_is_none_of_is_refused_with_why() {
 async fn a_round_is_given_each_try_with_what_it_ran_on_and_what_was_filled_into_its_session() {
     let running = keeping(BTreeMap::new());
     greeted(&running.router).await;
-    let page = get_json(&running.router, "/api/v1/works/1").await;
+    let page = get_json(&running.router, "/api/v1/works/2").await;
     let run = (page["steps"].as_array().unwrap().iter())
         .find(|s| s["kind"] == "run" && s["run"] == 1)
         .expect("the plan's first run")
@@ -377,11 +379,11 @@ async fn what_the_agent_of_a_round_did_from_its_start_is_read_from_its_carrier_e
             },
         ),
     ];
-    let seeing = keeping_all(BTreeMap::new(), 1, BTreeMap::from([((1, 1, 1), seen)]));
+    let seeing = keeping_all(BTreeMap::new(), 1, BTreeMap::from([((2, 1, 1), seen)]));
     let router = &seeing.router;
     greeted(router).await;
     assert_eq!(
-        get_json(router, "/api/v1/works/1/runs/1/rounds/1/doing").await,
+        get_json(router, "/api/v1/works/2/runs/1/rounds/1/doing").await,
         json!({
             "doing": [
                 { "attempt": 1, "kind": "tool", "name": "Bash", "on": "cargo test" },
@@ -393,8 +395,8 @@ async fn what_the_agent_of_a_round_did_from_its_start_is_read_from_its_carrier_e
     );
     // A round the records lack is refused; one whose carrier keeps nothing of it is given nothing.
     assert_eq!(
-        refused(router, "/api/v1/works/1/runs/1/rounds/7/doing").await,
-        (StatusCode::NOT_FOUND, "W1 has no round 7 of run 1.".to_string())
+        refused(router, "/api/v1/works/2/runs/1/rounds/7/doing").await,
+        (StatusCode::NOT_FOUND, "W2 has no round 7 of run 1.".to_string())
     );
     assert_eq!(
         refused(router, "/api/v1/works/9/runs/1/rounds/1/doing").await,
@@ -403,7 +405,7 @@ async fn what_the_agent_of_a_round_did_from_its_start_is_read_from_its_carrier_e
     let scripted = running();
     greeted(&scripted.router).await;
     assert_eq!(
-        get_json(&scripted.router, "/api/v1/works/1/runs/1/rounds/1/doing").await,
+        get_json(&scripted.router, "/api/v1/works/2/runs/1/rounds/1/doing").await,
         json!({ "doing": [] })
     );
 }
@@ -425,7 +427,7 @@ impl Rounds for Following {
     }
 
     fn doing(&self, work: WorkNumber, run: RunId, round: usize, from: Mark) -> Result<Doings, String> {
-        if (work.0, run.0, round) != (1, 1, 1) {
+        if (work.0, run.0, round) != (2, 1, 1) {
             return Ok(Doings {
                 done: Vec::new(),
                 next: from,
@@ -484,12 +486,12 @@ async fn what_a_rounds_agent_does_is_sent_as_it_comes_to_the_page_following_it_a
         "flow": "trial",
         "writes": [{ "block": "request", "content": "Greet the user, please.", "value": null }],
     });
-    assert_eq!(post(router, "/api/v1/items", &item).await.0, StatusCode::OK);
-    let resumed = post(router, "/api/v1/works/1/acts", &json!({ "kind": "resume" })).await;
+    assert_eq!(add_item(router, &item).await.0, StatusCode::OK);
+    let resumed = post(router, "/api/v1/works/2/acts", &json!({ "kind": "resume" })).await;
     assert_eq!(resumed.0, StatusCode::NO_CONTENT);
     // The plan's first round is under way for a second and a half.
     pass(100).await;
-    let path = "/api/v1/works/1/runs/1/rounds/1/doing/stream";
+    let path = "/api/v1/works/2/runs/1/rounds/1/doing/stream";
     let request = Request::builder().uri(path).body(Body::empty()).unwrap();
     let response = router.clone().oneshot(request).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
@@ -517,8 +519,8 @@ async fn what_a_rounds_agent_does_is_sent_as_it_comes_to_the_page_following_it_a
     assert_eq!(next_event(&mut body).await, None, "the stream ends with the round");
     // A round the records lack is refused before any stream opens.
     assert_eq!(
-        refused(router, "/api/v1/works/1/runs/1/rounds/7/doing/stream").await,
-        (StatusCode::NOT_FOUND, "W1 has no round 7 of run 1.".to_string())
+        refused(router, "/api/v1/works/2/runs/1/rounds/7/doing/stream").await,
+        (StatusCode::NOT_FOUND, "W2 has no round 7 of run 1.".to_string())
     );
 }
 
@@ -528,18 +530,18 @@ async fn the_system_prompt_a_session_began_with_is_given_by_the_session_s_number
     let router = &running.router;
     greeted(router).await;
     assert_eq!(
-        get_json(router, "/api/v1/works/1/lines/engineer/sessions/0/system").await,
+        get_json(router, "/api/v1/works/2/lines/engineer/sessions/0/system").await,
         json!({ "line": "engineer", "session": 0, "text": SYSTEM })
     );
     let none = StatusCode::NOT_FOUND;
     for (path, words) in [
         (
-            "/api/v1/works/1/lines/engineer/sessions/1/system",
-            "W1 kept no system prompt of session 1 of engineer.",
+            "/api/v1/works/2/lines/engineer/sessions/1/system",
+            "W2 kept no system prompt of session 1 of engineer.",
         ),
         (
-            "/api/v1/works/1/lines/reviewer/sessions/0/system",
-            "W1 kept no system prompt of session 0 of reviewer.",
+            "/api/v1/works/2/lines/reviewer/sessions/0/system",
+            "W2 kept no system prompt of session 0 of reviewer.",
         ),
         (
             "/api/v1/works/9/lines/engineer/sessions/0/system",

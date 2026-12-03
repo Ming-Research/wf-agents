@@ -1168,6 +1168,12 @@ export interface NewItem {
   flow: string;
   /// What is written for it as it is added, each a block people write.
   writes: { block: string; content: string; value: string | null }[];
+  /// The items it stands under: each comes to depend on it as it is added. An item is added under at least one, or as
+  /// a root.
+  under?: number[];
+  /// Whether it is added as a root of the tree, named with the owner: only an item whose flow has no cell of an
+  /// agent's may be.
+  root?: boolean;
 }
 
 /// The engine as a whole: its slots, how many works go on, the works that stand paused together, and whether it keeps

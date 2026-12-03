@@ -73,7 +73,7 @@ fn a_block_the_driver_writes_that_is_no_choice_of_waiting_and_merged_is_refused(
 fn a_stored_work_whose_flow_was_not_given_is_refused() {
     let mut h = H::new();
     let (_, work) = h.add(new_item("the item", &[], "short"));
-    let opened = open_with(&h.db, vec![judged(), plain()]);
+    let opened = open_with(&h.db, vec![judged(), plain(), deliver()]);
     let fault = Fault::NoSuchFlow {
         work,
         flow: "short".into(),
@@ -88,8 +88,9 @@ fn a_store_holding_an_item_with_no_work_is_refused() {
     let db = Connection::open(&h.db.path).expect("the database opens");
     db.execute("INSERT INTO items (title, added) VALUES ('b', ?1)", params![START])
         .expect("an item is added behind the driver's back");
-    let opened = open_with(&h.db, flows());
-    assert_eq!(opened.err(), Some(Fault::NotOneWork(ItemNumber(2))));
+    let opened = open_with(&h.db, [flows(), vec![deliver()]].concat());
+    // The home of a is the first item, a the second.
+    assert_eq!(opened.err(), Some(Fault::NotOneWork(ItemNumber(3))));
 }
 
 #[test]
@@ -103,7 +104,7 @@ fn a_store_holding_an_item_with_two_works_is_refused() {
         params![START],
     )
     .expect("a work is added behind the driver's back");
-    let opened = open_with(&h.db, flows());
+    let opened = open_with(&h.db, [flows(), vec![deliver()]].concat());
     assert_eq!(opened.err(), Some(Fault::NotOneWork(ItemNumber(2))));
 }
 
@@ -234,11 +235,25 @@ fn a_store_that_fails_as_the_driver_opens_is_the_fault_and_opening_again_gives_w
             n: at,
             on: false,
         };
-        let opened = Driver::open(Box::new(store), flows(), SLOTS, None, None, Time(h.clock));
+        let opened = Driver::open(
+            Box::new(store),
+            [flows(), vec![deliver()]].concat(),
+            SLOTS,
+            None,
+            None,
+            Time(h.clock),
+        );
         assert_eq!(opened.err(), Some(Fault::Store(failure())), "the call {at} failed");
         let (store, _) = Failing::new(h.db.open());
-        let (driver, todos) =
-            Driver::open(Box::new(store), flows(), SLOTS, None, None, Time(h.clock)).expect("the driver opens");
+        let (driver, todos) = Driver::open(
+            Box::new(store),
+            [flows(), vec![deliver()]].concat(),
+            SLOTS,
+            None,
+            None,
+            Time(h.clock),
+        )
+        .expect("the driver opens");
         assert_eq!(todos, pending, "opened after the call {at} failed");
         // Each work going on is paused by the engine, in the batch of the failed opening where it got so far, or in the
         // one of this: none is left going on, none is paused twice.

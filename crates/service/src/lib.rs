@@ -2602,7 +2602,31 @@ mod tests {
             let trial = flow::compile(&source, &has).expect("the trial flow compiles");
             let carriers = Scripted::new(Script::default()).carriers();
             let clock = Arc::new(TokioClock::new(Time(1_800_000_000_000)));
-            let (mut service, inbox) = Service::open(Box::new(store), vec![trial], carriers, clock).expect("it opens");
+            let source = flow::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/deliver"))
+                .expect("the deliver flow is read");
+            let has = Has {
+                sources: [driver::DEPENDENCIES.to_string()].into(),
+                texts: driver::texts(),
+                acts: ["deliver".to_string()].into(),
+                ..Has::default()
+            };
+            let deliver = flow::compile(&source, &has).expect("the deliver flow compiles");
+            let (mut service, inbox) =
+                Service::open(Box::new(store), vec![trial, deliver], carriers, clock).expect("it opens");
+            let home = NewItem {
+                title: "Home".to_string(),
+                level: "1".to_string(),
+                project: "trial".to_string(),
+                flow: "deliver".to_string(),
+                why: Some("The work stands under it.".to_string()),
+                root: true,
+                ..NewItem::default()
+            };
+            let (reply, mut answer) = oneshot::channel();
+            service
+                .take(Message::Add { item: home, reply })
+                .expect("the loop takes it");
+            let (home, _, _) = answer.try_recv().expect("answered").expect("the home is added");
             let item = NewItem {
                 title: "Greet the user".to_string(),
                 level: "1".to_string(),
@@ -2619,6 +2643,8 @@ mod tests {
                 why: None,
                 waits_for: Vec::new(),
                 follow: false,
+                under: vec![home],
+                root: false,
             };
             let (reply, mut answer) = oneshot::channel();
             service.take(Message::Add { item, reply }).expect("the loop takes it");
