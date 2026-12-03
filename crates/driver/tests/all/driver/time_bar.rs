@@ -279,8 +279,9 @@ fn writes() -> Vec<u64> {
 }
 
 // Looking at the two ends of a run gives what deciding each time gives, whatever holds the work inside a long wait:
-// each of twelve cases of a pause, a stop, causes on the outside, a hold for the host and another work's turn at random
-// times, read at every hundredth millisecond and again at only those times that wait (the way a bar is given them).
+// a stop alone, and each of twelve cases of a pause, a stop, causes on the outside, a hold for the host and another
+// work's turn at random times, read at every hundredth millisecond and again at only those times that wait (the way a
+// bar is given them).
 // Fails where a factor that is read at every time is read at the ends of a run only, where a run is not cut where one
 // changes, or where a time is put in the wrong place.
 #[test]
@@ -289,8 +290,17 @@ fn what_holds_a_work_inside_a_long_wait_is_what_deciding_each_time_gives_whateve
     let work = work_writing(&flow, &writes());
     let mut rng = Rng(7);
     let mut kinds = BTreeSet::new();
-    for case_number in 0..12 {
-        let case = Case::random(&mut rng);
+    // A stop of the engine alone in the wait for a slot, then twelve cases at random times.
+    let stop = StopSpan {
+        from: Time(3500),
+        until: Some(Time(4500)),
+    };
+    let mut cases = vec![Case {
+        stops: vec![stop],
+        ..Case::bare()
+    }];
+    cases.extend((0..12).map(|_| Case::random(&mut rng)));
+    for (case_number, case) in cases.iter().enumerate() {
         with_kept(&flow, &work, |kept| {
             let (mut exact, mut looking) = (case.waits(*kept), case.waits(*kept));
             let every: Vec<Time> = (0..120u64).map(|i| Time(i * 100)).collect();
@@ -310,6 +320,7 @@ fn what_holds_a_work_inside_a_long_wait_is_what_deciding_each_time_gives_whateve
     }
     // The cases hold the work in many ways, not one.
     assert!(kinds.len() >= 4, "the cases made the work wait for {kinds:?}");
+    assert!(kinds.contains(&Went::Stopping), "no case made the work wait for a stop: {kinds:?}");
 }
 
 // What the engine held back for the host inside a long wait of many records is what it held, from the time it began up
