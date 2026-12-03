@@ -24,6 +24,9 @@ impl Trial {
         tokio::pin!(ask);
         loop {
             tokio::select! {
+                // The answer first where it and what its fork said are both there: the fork's task says what it took
+                // before it ends, and what it said is taken after the answer is given, as a page's request gives it.
+                biased;
                 asked = &mut ask => return asked,
                 message = self.inbox.recv() => {
                     match message.expect("the loop's channel stays open") {
@@ -58,7 +61,7 @@ impl Trial {
     }
 
     fn will_answer(&self, answer: Result<Forked, ForkFailed>) {
-        self.forks.lock().expect("the forks").push_back(answer);
+        self.forks.lock().expect("the forks").answers.push_back(answer);
     }
 }
 
@@ -201,4 +204,130 @@ async fn a_fork_of_a_work_that_has_ended_is_kept_with_it_too() {
     let kept = trial.work(work).forked;
     assert_eq!(kept.len(), 1, "an ended work keeps what its fork took");
     assert_eq!(kept[0].usd_micros, 81_000);
+}
+
+// Reads: a fork is kept as begun, at a place before what it took, with the run, the round and its number, before its
+// answer is given: what a fork the engine ends on took is read from that entry. Once it ends, none of its kind is left.
+#[tokio::test(start_paused = true)]
+async fn a_fork_is_kept_as_begun_before_what_it_took_and_is_unended_until_that_is_kept() {
+    let mut trial = Trial::warm();
+    let (_, work) = trial.add("Greet the user", &[]);
+    trial.act(work, Act::Resume).unwrap();
+    let run = trial.first_run(work).await;
+    trial.will_answer(Ok(answered(took())));
+    trial
+        .fork(work, run, "Which words can be read two ways?")
+        .await
+        .expect("asked");
+    let kept = trial.work(work);
+    assert_eq!(kept.fork_began.len(), 1, "begun before it answered");
+    assert_eq!(
+        (kept.fork_began[0].run, kept.fork_began[0].round, kept.fork_began[0].n),
+        (run, 1, 1)
+    );
+    assert_eq!(work::unended_forks(&kept).len(), 1, "what it took is not kept yet");
+    trial.until_forked().await;
+    let kept = trial.work(work);
+    assert!(kept.fork_began[0].at < kept.forked[0].at, "begun before it ended");
+    assert!(work::unended_forks(&kept).is_empty(), "ended once what it took is kept");
+}
+
+// Reads: no fork begins once the engine is to stop, as no round does: the fork is refused, saying why, and kept nowhere.
+// Fails where a fork asked after a stop was asked for begins as before.
+#[tokio::test(start_paused = true)]
+async fn a_fork_asked_once_the_engine_is_to_stop_is_refused_and_kept_nowhere() {
+    let mut trial = Trial::warm();
+    let (_, work) = trial.add("Greet the user", &[]);
+    trial.act(work, Act::Resume).unwrap();
+    let run = trial.first_run(work).await;
+    let (reply, _) = tokio::sync::oneshot::channel();
+    trial.take(Message::Stop { at_once: false, reply });
+    trial.will_answer(Ok(answered(took())));
+    let asked = trial.fork(work, run, "Which words can be read two ways?").await;
+    let Ok(Some(Err(said))) = asked else {
+        panic!("a fork asked after a stop is refused: {asked:?}");
+    };
+    assert!(said.contains("to stop"), "{said}");
+    let kept = trial.work(work);
+    assert!(kept.fork_began.is_empty() && kept.forked.is_empty());
+}
+
+// Reads: whoever asks a fork gives the request up, and the fork is cut and kept with what it took, which no one is told:
+// its program is stopped, and a fork the carrier ends so takes what its stream says. Fails where the fork is dropped with
+// the request, and nothing is kept of what it took.
+#[tokio::test(start_paused = true)]
+async fn a_fork_whose_request_is_given_up_is_cut_and_kept_with_what_it_took() {
+    let mut trial = Trial::warm();
+    let (_, work) = trial.add("Greet the user", &[]);
+    trial.act(work, Act::Resume).unwrap();
+    let run = trial.first_run(work).await;
+    trial.forks.lock().expect("the forks").waits = true;
+    let handle = trial.service.handle();
+    let mut ask = Box::pin(handle.fork(work, run, None, "Which words can be read two ways?".to_string()));
+    loop {
+        tokio::select! {
+            _ = &mut ask => panic!("the fork waits to be cut"),
+            message = trial.inbox.recv() => {
+                match message.expect("the loop's channel stays open") {
+                    Message::Happened { work, event } => {
+                        trial.happened(work, event);
+                    }
+                    message => trial.service.take(message).expect("the loop takes it"),
+                }
+                if !trial.work(work).fork_began.is_empty() {
+                    break;
+                }
+            }
+        }
+    }
+    drop(ask);
+    let event = trial.until_forked().await;
+    assert_eq!(
+        event,
+        Event::Forked {
+            run,
+            round: 1,
+            spent: super::what_a_cut_fork_took()
+        }
+    );
+    assert!(work::unended_forks(&trial.work(work)).is_empty());
+}
+
+// Reads: a fork that began and was not recorded as ended, the engine having ended, is recorded as the engine starts
+// again, with what the carrier says it took; one recorded as ended is not asked about again. Fails where the engine
+// ending first loses what the fork took.
+#[tokio::test(start_paused = true)]
+async fn a_fork_the_engine_ended_on_is_kept_with_what_it_took_as_the_engine_starts_again_and_once() {
+    let mut trial = Trial::warm();
+    let (_, work) = trial.add("Greet the user", &[]);
+    trial.act(work, Act::Resume).unwrap();
+    let run = trial.first_run(work).await;
+    let (reply, answer) = tokio::sync::oneshot::channel();
+    trial.take(Message::ForkBegins {
+        work,
+        run,
+        round: 1,
+        n: 3,
+        reply,
+    });
+    assert_eq!(answer.await, Ok(Ok(())), "the loop recorded the beginning");
+    trial.restart();
+    assert_eq!(
+        work::unended_forks(&trial.work(work)).len(),
+        1,
+        "the engine ended before it was kept"
+    );
+    trial.service.recover_forks().await.expect("the forks are recovered");
+    let kept = trial.work(work);
+    assert!(work::unended_forks(&kept).is_empty());
+    assert_eq!(kept.forked.len(), 1);
+    assert_eq!(kept.forked[0].usd_micros, super::what_a_left_fork_took().usd_micros);
+    assert_eq!((kept.forked[0].run, kept.forked[0].round), (run, 1));
+    let lefts: Vec<_> = (trial.forks.lock().expect("the forks").lefts.iter())
+        .map(|l| (l.work, l.run, l.round, l.n))
+        .collect();
+    assert_eq!(lefts, [(work, run, 1, 3)]);
+    trial.service.recover_forks().await.expect("nothing is left to recover");
+    assert_eq!(trial.work(work).forked.len(), 1, "once");
+    assert_eq!(trial.forks.lock().expect("the forks").lefts.len(), 1);
 }

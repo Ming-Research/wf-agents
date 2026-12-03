@@ -27,7 +27,8 @@
 //! is held to the budget as any round is, its work paused where it went over; where the program printed nothing that
 //! reads as a result, what the round took is not known, and is recorded as nothing. Stopped while its program runs in
 //! this process, the program's process group is sent TERM, and KILL after three seconds, and the round ends with
-//! nothing handed in; what it spent is not known, and is recorded as nothing.
+//! nothing handed in, having taken what its stream says: its result where it printed one, else its calls at their
+//! models' prices.
 //!
 //! The program is given an environment of its own, not the engine's (`cli::environment`), and in it the program's
 //! directory, the engine's (`account::profile`) or, for an account of a login, that account's own, its home, the
@@ -124,8 +125,8 @@ use engine::Came;
 use flow::agents::Declaration;
 use serde::{Deserialize, Serialize};
 use service::{
-    Clock, Doings, Fork, ForkFailed, Forked, Mark, Ping, PingReply, Round, RoundReply, Rounds, SystemClock, Teller,
-    Telling, Tokens, Told,
+    Clock, Doings, Fork, ForkFailed, ForkLeft, Forked, Mark, Ping, PingReply, Round, RoundReply, Rounds, SystemClock,
+    Teller, Telling, Tokens, Told,
 };
 use store::WorkNumber;
 use tokio::process::Command;
@@ -345,7 +346,8 @@ enum Carried {
     /// It failed, for this reason, of this kind of cause, with what its stream said of the service's errors, having
     /// taken this, as the result it printed says, or nothing where it printed none.
     Failed(String, Failure, program::Fields, Spent),
-    Stopped,
+    /// It was stopped while its program ran, having taken this, as its stream says it ([`cli::Stream::what_it_took`]).
+    Stopped(Spent),
 }
 
 impl Agents {
@@ -432,9 +434,9 @@ impl Rounds for Agents {
                         None => reply.ended(came, spent),
                     }
                 }
-                Ok(Carried::Stopped) => {
+                Ok(Carried::Stopped(spent)) => {
                     if let Some(reply) = inner.held.take(key) {
-                        reply.ended(Came::hands_in(Vec::new()), Spent::NOTHING);
+                        reply.ended(Came::hands_in(Vec::new()), spent);
                     }
                 }
                 Ok(Carried::Failed(why, failure, said, spent)) => match inner.held.fail(key) {
@@ -552,8 +554,12 @@ impl Rounds for Agents {
         &self,
         fork: Fork,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Forked, ForkFailed>> + Send + '_>> {
-        // Whoever asks stops the fork by giving the request up: its program ends with it.
+        // Whoever asks cuts the fork by giving the request up ([`Fork::cut`]), and it ends having taken what its stream says.
         Box::pin(async move { self.inner.fork(&fork).await })
+    }
+
+    fn fork_left(&self, left: ForkLeft) -> std::pin::Pin<Box<dyn std::future::Future<Output = Spent> + Send + '_>> {
+        Box::pin(async move { self.inner.fork_spent(&left).await })
     }
 
     fn ping(&self, ping: Ping, reply: PingReply) {
@@ -588,6 +594,24 @@ impl Inner {
         let model_of =
             |program: &str, model: &str| crate::settings::model_id(self.programs.registered(), program, model);
         driver::prices::learned_all(flow, work, &model_of, &crate::settings::shape(program.price_shape()))
+    }
+
+    /// What the tokens of each model cost, as [`Inner::learned`] tells it, for a work read by the version of its flow it
+    /// is on, whose cells the outline of that version places in their lines: a fork of a work that ended on an earlier
+    /// version has no compiled flow of it to read by, and the installed one may lack its cells.
+    fn learned_in(&self, outline: &flow::Outline, work: &Work, program: &dyn Program) -> BTreeMap<Priced, Prices> {
+        if let Some(given) = self.given_prices(program) {
+            return given;
+        }
+        let model_of =
+            |program: &str, model: &str| crate::settings::model_id(self.programs.registered(), program, model);
+        let line_of = |cell: &CellId| outline.cell(cell).and_then(|c| c.line.clone());
+        driver::prices::learned_all_by(
+            &line_of,
+            work,
+            &model_of,
+            &crate::settings::shape(program.price_shape()),
+        )
     }
 
     /// The prices of each model of a program that reports no cost, which has no reports to learn from, as its own table
@@ -999,8 +1023,9 @@ impl Inner {
                     // what a try took whose program ended of itself with no result to say it, as one that crashed.
                     let compactions = marked(&compacted.marks).await?;
                     let halted = crossed.is_some() && guard.stops();
-                    let ended = matches!(&ran, Ok(Ran::Ended { .. }));
-                    let priced = halted || (ended && kept.stream.estimated());
+                    // So is what a try took that was stopped, and what it took is what its stream says.
+                    let ran_to_its_end = ran.is_ok();
+                    let priced = halted || (ran_to_its_end && kept.stream.estimated());
                     let measures = kept.measures(given, before, crossed.is_some(), priced);
                     tell_try(teller, line, n, compactions, measures);
                     // The session the program said it runs in, by its own id, which a program that names its sessions
@@ -1041,7 +1066,10 @@ impl Inner {
                                 compactions,
                             ));
                         }
-                        return Ok(Carried::Stopped);
+                        return Ok(Carried::Stopped(Spent {
+                            compactions,
+                            ..kept.stream.what_it_took()
+                        }));
                     };
                     let stream = kept.done()?;
                     let stderr = String::from_utf8_lossy(&stderr).into_owned();
@@ -1446,6 +1474,62 @@ impl Inner {
                 Spent::not_known()
             }
         }
+    }
+
+    /// What a fork took that began and was not recorded as ended: what the streams of its starts say, each kept as it came
+    /// beside the round's, the hook's lines for calls it did not take among them, as a round's stream is read where the
+    /// engine ended on it ([`left_try`]), and priced by the work's own reports by the version of its flow the work is on.
+    /// A fork has the files of each of its starts, one after another from the number it began at, so that one that ran
+    /// again under another account counts both. Nothing where no start of it had begun its files, its program not having
+    /// been started; not known where what it kept cannot be read, or is of the program that is not the one in use.
+    async fn fork_spent(&self, left: &ForkLeft) -> Spent {
+        let base = kept::base(&self.data, left.work, left.run, left.round);
+        // default: a base path always has a file name, which only shapes the names of the files beside it.
+        let name = base.file_name().unwrap_or_default().to_string_lossy().to_string();
+        let program = self.programs.in_use();
+        let learned = self.learned_in(&left.outline, &left.kept, program.as_ref());
+        let mut took = Spent::NOTHING;
+        for n in left.n.. {
+            let at = |what: &str| base.with_file_name(format!("{name}.fork.{n}.{what}"));
+            if !at("message.md").exists() {
+                break;
+            }
+            let printed = match tokio::fs::read(at("stream.jsonl")).await {
+                Ok(printed) => printed,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) => {
+                    eprintln!("{}: what the fork {n} took was not read: {e}", left.work);
+                    return Spent::not_known();
+                }
+            };
+            let mut stream = cli::Stream::of(program);
+            stream.learned = learned.clone();
+            let lines = || printed.split(|b| *b == b'\n').filter(|line| !line.is_empty());
+            for line in lines() {
+                stream.line(line);
+            }
+            // The calls a hook appended that the stream did not take in before the engine ended.
+            let calls_at = at("calls");
+            let calls = match Tail::of(&calls_at).lines() {
+                Ok(calls) => calls,
+                Err(e) => {
+                    eprintln!(
+                        "{}: what the fork {n} took was not read: {}: {e}",
+                        left.work,
+                        calls_at.display()
+                    );
+                    return Spent::not_known();
+                }
+            };
+            let kept_lines: std::collections::BTreeSet<&[u8]> = lines().collect();
+            for call in calls {
+                if !kept_lines.contains(call.as_slice()) {
+                    stream.line(&call);
+                }
+            }
+            took = plus(took, stream.what_it_took());
+        }
+        took
     }
 
     /// Where what the round was told and returned are kept, without the extension.
@@ -2125,7 +2209,7 @@ impl Inner {
             added.map_err(|why| format!("The work's worktree is gone, and its branch could not stand in: {why}"))?;
         }
         let mut asked = self
-            .forked(fork, &made, begins.as_deref(), (&place.dir, &credential))
+            .forked(fork, &made, begins.as_deref(), (&place.dir, &credential), true)
             .await;
         // Its session's account at a usage limit the engine did not know of: once more under the one in use, which it
         // says, what the first cost and left counted with what the second does.
@@ -2145,7 +2229,7 @@ impl Inner {
             account = in_use;
             asked = match credential {
                 Ok(credential) => {
-                    self.forked(fork, &made, begins.as_deref(), (&place.dir, &credential))
+                    self.forked(fork, &made, begins.as_deref(), (&place.dir, &credential), false)
                         .await
                 }
                 Err(why) => Err(Unforked::from(why)),
@@ -2240,6 +2324,7 @@ impl Inner {
         made: &SessionLine,
         begins: Option<&str>,
         (dir, credential): (&Path, &Credential),
+        first: bool,
     ) -> Result<Forking, Unforked> {
         let base = kept::base(&self.data, fork.work, fork.run, fork.round);
         // default: a base path always has a file name, which only shapes the names of the files beside it.
@@ -2248,6 +2333,12 @@ impl Inner {
             .find(|n| !base.with_file_name(format!("{name}.fork.{n}.message.md")).exists())
             // default: the range is endless, so a free number is always found.
             .unwrap_or(1);
+        // The first start of the fork is recorded before its program runs: a fork the engine ends before it records what
+        // it took is found as the engine starts again, by this record and the files it names. The loop refuses it while
+        // the engine is to stop. Another start of the same fork, under another account, is of the same record.
+        if first {
+            fork.began.begins(fork.run, fork.round, n).await?;
+        }
         let at = |what: &str| base.with_file_name(format!("{name}.fork.{n}.{what}"));
         if let Some(parent) = base.parent() {
             tokio::fs::create_dir_all(parent)
@@ -2266,6 +2357,8 @@ impl Inner {
         // A fork's compaction gives the session nothing again.
         write(&compacted.again, b"").await?;
         write(&at("message.md"), fork.question.as_bytes()).await?;
+        // The stream is kept as it comes, so that what a fork the engine ended on took is read from it.
+        write(&at("stream.jsonl"), b"").await?;
         let of = crate::projects::of(&self.projects, &fork.item)?;
         let round = RoundStart {
             model: &made.on.model,
@@ -2288,25 +2381,23 @@ impl Inner {
         let command = self.started(&start, dir, of, credential, &[]);
         let messages = start.messages;
         let mut stream = cli::Stream::of(self.programs.in_use());
-        // A program that reports no cost has the fork's calls priced at the settings' prices, as a round's are; one
-        // that reports its cost prices them in its results.
-        if let Some(given) = self.given_prices(self.programs.in_use().as_ref()) {
-            stream.learned = given;
-        }
-        let mut lines = Vec::new();
+        // A program that reports no cost has the fork's calls priced at the settings' prices; one that reports its cost
+        // prices a call its result does not tell, as a round's calls are, at the prices the work's own reports tell, by
+        // the version of its flow the work is on.
+        stream.learned = self.learned_in(&fork.outline, &fork.kept, self.programs.in_use().as_ref());
+        let mut lines = Lines::of(&at("stream.jsonl"))?;
         // The lines a hook appends for the calls come in the order they were made, before the program's own after
         // them ([`Keeping::calls_in`]).
         let mut calls = Tail::of(&calls_at);
-        let take = |line: &[u8], stream: &mut cli::Stream, lines: &mut Vec<u8>| {
+        let take = |line: &[u8], stream: &mut cli::Stream, lines: &mut Lines| {
             stream.line(line);
-            lines.extend_from_slice(line);
-            lines.push(b'\n');
+            lines.push(line);
         };
         // A calls file that cannot be read fails the fork, as it fails a round's try, since the calls it holds would go
         // uncounted: why, the first time.
         let mut unread = None;
         let mut calls_in =
-            |stream: &mut cli::Stream, lines: &mut Vec<u8>, unread: &mut Option<String>| match calls.lines() {
+            |stream: &mut cli::Stream, lines: &mut Lines, unread: &mut Option<String>| match calls.lines() {
                 Ok(calls) => calls.iter().for_each(|call| take(call, stream, lines)),
                 Err(e) => {
                     unread.get_or_insert_with(|| format!("{}: {e}", calls_at.display()));
@@ -2326,14 +2417,15 @@ impl Inner {
                 let _ = halt.send(());
             }
         };
-        let mut never = crate::held::Stop::never();
-        let ran = process::streamed(command, Some(start.stdin), None, &mut never, Some(halted), &mut each).await;
+        // Told to stop once whoever asked the fork has given the request up.
+        let mut cut = crate::held::Stop::told_by(fork.cut.clone());
+        let ran = process::streamed(command, Some(start.stdin), None, &mut cut, Some(halted), &mut each).await;
         calls_in(&mut stream, &mut lines, &mut unread);
         for file in [&compacted.marks, &compacted.again, &words.waiting, &calls_at] {
             // default: the files are taken away after the fork, and one that is not there is what is wanted.
             let _ = tokio::fs::remove_file(file).await;
         }
-        write(&at("stream.jsonl"), &lines).await?;
+        write(&at("stream.jsonl"), &lines.bytes).await?;
         // What the calls it could not read cost is not known, stopped or ended.
         let took = || match &unread {
             None => stream.took_or_not_known(),
@@ -2362,7 +2454,8 @@ impl Inner {
                 });
             }
             return Err(ForkFailed {
-                why: "The fork's program was stopped before it ended.".to_string(),
+                why: "The fork's program was stopped before it ended: whoever asked it gave the request up."
+                    .to_string(),
                 spent: took(),
                 left: 0,
             }
@@ -2379,7 +2472,7 @@ impl Inner {
         let limited = || {
             let report =
                 (!stream.has_result()).then(|| process::tail(String::from_utf8_lossy(&stderr).trim().as_bytes()));
-            limit_met(self.programs.in_use(), &lines, report, &of.beside.cost.program)
+            limit_met(self.programs.in_use(), &lines.bytes, report, &of.beside.cost.program)
         };
         // The question is the last of the messages the start gives: a stream that holds fewer results than the start
         // gives messages holds no answer to it, the last result it holds answering an earlier message.
@@ -2407,7 +2500,7 @@ impl Inner {
         // with no result.
         let text = stream.answer().unwrap_or_default();
         // Read whole again, at the prices the stream was read at.
-        let mut whole = cli::whole(self.programs.in_use(), &lines);
+        let mut whole = cli::whole(self.programs.in_use(), &lines.bytes);
         whole.learned = stream.learned.clone();
         let (answer, spent) = match whole.read(&of.beside.cost.program) {
             Ok(read) => (Some(read.structured.to_string()), read.spent),
@@ -2912,6 +3005,41 @@ struct Keeping {
     fault: Option<std::io::Error>,
     /// The file a hook of the program appends a line to for each call, read as the program's own lines come.
     calls: Option<Tail>,
+}
+
+/// What a fork's program printed, line by line in the order its stream took them, the hook's lines for the calls
+/// among them, kept in memory and in the file the fork keeps its stream in.
+struct Lines {
+    /// Every line taken, each with its newline.
+    bytes: Vec<u8>,
+    file: std::fs::File,
+}
+
+impl Lines {
+    /// No line yet, each line to be kept in the file at this path too as it is taken.
+    fn of(path: &Path) -> Result<Lines, String> {
+        let file = std::fs::OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(path)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        Ok(Lines {
+            bytes: Vec::new(),
+            file,
+        })
+    }
+
+    /// Takes the line, whole, in memory and in the file, so that a fork the engine ends on has its stream as far as it
+    /// came.
+    fn push(&mut self, line: &[u8]) {
+        use std::io::Write;
+        let before = self.bytes.len();
+        self.bytes.extend_from_slice(line);
+        self.bytes.push(b'\n');
+        // default: a line the file did not take is in memory, and the file is written whole as the fork ends; only a
+        // fork the engine ends first has the file short, and what it took is then read from what the file holds.
+        let _ = self.file.write_all(&self.bytes[before..]);
+    }
 }
 
 /// A file another process appends lines to, read from where it was last read: each line once it is whole.
@@ -3894,7 +4022,7 @@ mod tests {
 
     /// The stand-in program of the fork tests in this directory: it keeps its arguments, where it ran and what it found
     /// there, the token, the directory and the git transports' variable it was given, and what it was sent on its
-    /// input, and prints `stream`.
+    /// input, prints `stream`, and, where a file `hang` is in the directory, waits thirty seconds after it.
     fn write_program(data: &Path, stream: &[&str]) -> PathBuf {
         let program = data.join("program.sh");
         let printed: String = stream.iter().map(|line| format!("printf '%s\\n' '{line}'\n")).collect();
@@ -3904,7 +4032,8 @@ mod tests {
              printf '%s' \"$CLAUDE_CONFIG_DIR\" > '{0}/directory'\n\
              printf '%s' \"${{HOME-unset}}\" > '{0}/home'\n\
              printf '%s' \"${{GIT_ALLOW_PROTOCOL-unset}}\" > '{0}/protocol'\ncat > '{0}/input'\n\
-             if [ -f '{0}/leave' ]; then sleep 30 >/dev/null 2>&1 & echo $! > '{0}/left'; fi\n{printed}",
+             if [ -f '{0}/leave' ]; then sleep 30 >/dev/null 2>&1 & echo $! > '{0}/left'; fi\n{printed}\
+             if [ -f '{0}/hang' ]; then sleep 30 >/dev/null 2>&1; fi\n",
             data.display()
         );
         std::fs::write(&program, script).expect("written");
@@ -4029,6 +4158,8 @@ mod tests {
                 ("work", AccountAct::Taken),
             ])),
             limits: BTreeMap::new(),
+            began: service::ForkBegins::to_none(WorkNumber(3)),
+            cut: tokio::sync::watch::channel(false).1,
         };
         (agents, repo, fork)
     }
@@ -4467,6 +4598,108 @@ mod tests {
             })
         );
         assert_eq!(failed.left, 1, "what the fork's program left is counted");
+    }
+
+    // A fork whose request is given up is stopped while its program runs, and gives what the lines of its stream it had
+    // taken cost, as a failure that says so; the stream was kept as it came, line by line, before the fork ended; and the
+    // fork's first start was said to the loop, with its number, before its program was started. The stand-in program
+    // prints a call and a result, and then waits, as a program whose request was given up does. Fails where a fork cannot
+    // be stopped: it waits its thirty seconds, and the test is held to a few. One fork of a stand-in program: a few tens
+    // of milliseconds, the program's ending on TERM a few more.
+    #[tokio::test]
+    async fn a_fork_whose_request_is_given_up_is_stopped_and_gives_what_the_lines_it_took_cost() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let data = std::path::absolute(dir.path()).expect("absolute");
+        let (agents, _repo, fork) = forking(&data);
+        write_program(&data, &[FORK_STREAM[0], FIRST_CALL, FORK_STREAM[3]]);
+        std::fs::write(data.join("hang"), "").expect("written");
+        let (to, mut said) = tokio::sync::mpsc::unbounded_channel();
+        let (cut_by, cut) = tokio::sync::watch::channel(false);
+        let fork = Fork {
+            began: service::ForkBegins::new(WorkNumber(3), to),
+            cut,
+            ..fork
+        };
+        let base = kept::base(&data, WorkNumber(3), RunId(7), 1);
+        let name = base.file_name().expect("a name").to_string_lossy().to_string();
+        let kept_stream = base.with_file_name(format!("{name}.fork.1.stream.jsonl"));
+        // Answers what the fork says of its beginning, and keeps it.
+        let loop_says = async {
+            let service::Message::ForkBegins {
+                run, round, n, reply, ..
+            } = said.recv().await.expect("the fork begins")
+            else {
+                panic!("the fork said something else");
+            };
+            assert!(!kept_stream.exists() || std::fs::read_to_string(&kept_stream).unwrap().is_empty());
+            // default: the fork waits for the reply, which is given here.
+            let _ = reply.send(Ok(()));
+            (run, round, n)
+        };
+        let giving_up = async {
+            // The three lines are kept as they come, with the program still waiting.
+            while std::fs::read_to_string(&kept_stream).map_or(0, |text| text.lines().count()) < 3 {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            cut_by.send(true).expect("the fork is waiting to be cut");
+        };
+        let (asked, began, ()) = tokio::time::timeout(std::time::Duration::from_secs(20), async {
+            tokio::join!(agents.inner.fork(&fork), loop_says, giving_up)
+        })
+        .await
+        .expect("the fork was stopped");
+        assert_eq!(began, (RunId(7), 1, 1));
+        let failed = asked.expect_err("the fork was stopped");
+        assert!(failed.why.contains("stopped before it ended"), "{}", failed.why);
+        let spent = failed.spent.expect("what its call cost");
+        assert_eq!(
+            (spent.uncached_tokens, spent.cached_tokens, spent.output_tokens),
+            (100, 9000, 10)
+        );
+    }
+
+    // What a fork the engine ended on took is what the streams of its starts say, each kept as it came: the stream of a
+    // fork that began and was stopped where the first of its two messages was answered gives that message's call; the
+    // calls its hook appended for it that the stream did not take in are taken in; a start of it that ran again under
+    // another account is counted with the first, and the fork before it is none of it; and what was not begun takes
+    // nothing. Fails where a fork's stream is not read from where the engine ended, or only one of its starts is.
+    // Milliseconds, nothing run.
+    #[tokio::test]
+    async fn a_fork_the_engine_ended_on_took_what_the_streams_of_its_starts_say() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let data = std::path::absolute(dir.path()).expect("absolute");
+        let (agents, _repo, fork) = forking(&data);
+        let base = kept::base(&data, WorkNumber(3), RunId(7), 1);
+        let name = base.file_name().expect("a name").to_string_lossy().to_string();
+        std::fs::create_dir_all(base.parent().expect("a directory")).expect("made");
+        let at = |n: usize, what: &str| base.with_file_name(format!("{name}.fork.{n}.{what}"));
+        let left = || ForkLeft {
+            work: WorkNumber(3),
+            outline: fork.outline.clone(),
+            kept: fork.kept.clone(),
+            run: RunId(7),
+            round: 1,
+            n: 2,
+        };
+        // None of the starts of fork 2 was begun: nothing.
+        assert_eq!(agents.inner.fork_spent(&left()).await, Spent::NOTHING);
+        // Its first start was stopped after the first message's call.
+        std::fs::write(at(2, "message.md"), "Why?").unwrap();
+        std::fs::write(at(2, "stream.jsonl"), format!("{}\n{FIRST_CALL}\n", FORK_STREAM[0])).unwrap();
+        // Its second start, under another account, was stopped after the second message's call, which the hook appended
+        // and the stream did not take in.
+        std::fs::write(at(3, "message.md"), "Why?").unwrap();
+        std::fs::write(at(3, "stream.jsonl"), format!("{}\n", FORK_STREAM[0])).unwrap();
+        std::fs::write(at(3, "calls"), format!("{SECOND_CALL}\n")).unwrap();
+        // The starts are numbered one after another, so that fork 2 counts the starts from its number on, and ends where a
+        // number has none: the fork before it, 1, is none of it.
+        std::fs::write(at(1, "message.md"), "Before?").unwrap();
+        std::fs::write(at(1, "stream.jsonl"), format!("{}\n{SECOND_CALL}\n", FORK_STREAM[0])).unwrap();
+        let spent = agents.inner.fork_spent(&left()).await;
+        assert_eq!(
+            (spent.uncached_tokens, spent.cached_tokens, spent.output_tokens),
+            (100 + 20, 9000 + 9100, 10 + 20)
+        );
     }
 
     // A fork whose question's result holds no return and no words says why with the sentence of the words beside the

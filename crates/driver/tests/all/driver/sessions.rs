@@ -1580,6 +1580,21 @@ fn a_session_is_pinged_as_often_as_the_works_own_reports_of_its_model_make_worth
         !kept_warm(&s).is_empty(),
         "three pings of the 39 the wait is worth were sent"
     );
+    // A work is read by the version of its flow it is on whichever is installed: by the outline of that version, which
+    // places each run's cell in its line, the prices are those the compiled flow gives; by one that places the cell
+    // nowhere the pings are of no line the rounds ran on, and the round alone tells no two prices. Fails where the
+    // prices are read by the compiled flow of today whatever the outline says.
+    let outline = flow::Outline::of(held.flow);
+    let by_outline = |cell: &decide::CellId| outline.cell(cell).and_then(|c| c.line.clone());
+    assert_eq!(
+        driver::prices::learned_by(&by_outline, held.work, "claude", "opus", &as_recorded, &SHAPE),
+        Some(prices)
+    );
+    let nowhere = |_: &decide::CellId| None;
+    assert_eq!(
+        driver::prices::learned_by(&nowhere, held.work, "claude", "opus", &as_recorded, &SHAPE),
+        None
+    );
 }
 
 #[test]
