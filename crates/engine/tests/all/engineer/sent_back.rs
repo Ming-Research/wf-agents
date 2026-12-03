@@ -56,13 +56,18 @@ fn implemented() -> W {
 fn sends_back(w: &mut W, judge: &str, head: &str) {
     loop {
         let (_, cell) = w.round();
+        assert!(
+            matches!(cell.as_str(), "T1" | "T2" | "T3"),
+            "{cell} is under way where {judge} should be: {:?}",
+            w.decision()
+        );
         if cell == judge {
             w.hands_in(judge, &no(judge), Vec::new());
             break;
         }
         w.hands_in(&cell, &yes(&cell), Vec::new());
     }
-    if matches!(w.decision(), Decision::Run { .. }) {
+    if limit_of(w).is_none() {
         assert_eq!(w.round().1, "I1", "the implementation answers the judge's points");
         w.commits("I1", &[("code", None), (points(judge), None)], &[("head", head)]);
     }
