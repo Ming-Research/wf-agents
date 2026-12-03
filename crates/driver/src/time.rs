@@ -357,8 +357,8 @@ pub struct Waits<'a> {
 }
 
 /// What a wait is decided by: the place of the first entry after the time, whether the work's own pause held it then,
-/// whether the retired pause of everything stood, whether a stop stood, what held the rounds of the agents' service and of the acts' host, and what kept
-/// the work from the turn.
+/// whether the retired pause of everything stood, whether a stop stood, what held the rounds of the agents' service and
+/// of the acts' host, and what kept the work from the turn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Then {
     place: Option<Seq>,
