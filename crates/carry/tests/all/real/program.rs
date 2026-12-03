@@ -25,6 +25,7 @@ use serde_json::{Value, json};
 use service::{Act, Message};
 use store::WorkNumber;
 use tokio::sync::oneshot;
+use work::Back;
 
 use crate::real::{ACCOUNT, Before, DECLARED_VARIABLE, Fake, On, Real, beside, ended};
 
@@ -461,7 +462,8 @@ impl Reader for Read {
 /// its message says ran it; a fork and a ping return which they are and the session they went on in. It keeps the file
 /// its start had written before it, and where a file `stop` is beside what it keeps, it says it will not end by itself
 /// and waits to be stopped, having made the file of its calls a directory, which cannot be read, where a file
-/// `unreadable` is there too.
+/// `unreadable` is there too. Where a file `hold` is beside what it keeps, it makes the file `<n>.held` as it begins and
+/// waits, once its call is made, until a file `go` is.
 fn script(dir: &Path, calls: &Path) -> PathBuf {
     let script = format!(
         r#"#!/bin/sh
@@ -503,7 +505,13 @@ fi
 call() {{
     printf '{{"call":{{"model":"%s","input":100,"read":1000,"written":0,"output":10}}}}\n' "$model" >> "$calls"
 }}
+if [ -e "$log/hold" ]; then
+    : > "$log/$n.held"
+fi
 call
+if [ -e "$log/hold" ]; then
+    while [ ! -e "$log/go" ]; do sleep 0.01; done
+fi
 if [ -e "$log/stop" ]; then
     if [ -e "$log/unreadable" ]; then
         rm -f "$calls"
@@ -1284,16 +1292,11 @@ async fn a_line_whose_session_claude_made_begins_a_new_one_under_the_program_tak
     assert!(starts_with(&real, "--fork").is_empty(), "a refused fork runs nothing");
 }
 
-// A round under an account of a login directory, through the loop and the carriers, with the keychain made with the
-// program's login directories: every start of the work is given the account's own directory as the program's directory
-// and none of the token's variable, each try records the directory it ran in, and the directory is let go of once the
-// work has ended, so that the account can be removed. The program's `sessions` are linked to the engine's. Fails where a
-// login account is run in the engine's directory or under a token, the try records the engine's directory, or the
-// directory is held after its rounds. Three rounds of the stand-in, with git: about a second.
-#[tokio::test]
-async fn a_round_under_an_account_of_a_login_runs_in_its_directory_records_it_and_lets_it_go_as_it_ends() {
+/// The loop with the program that signs in by a login directory, `plan` the account of one the owner has signed in in,
+/// added and taken, the keychain made with the program's login directories; the fake answering as given.
+fn signed_in_as_plan(fake: Fake) -> (Real, Arc<carry::account::Logins>) {
     let mut command = String::new();
-    let mut real = Real::with_no_account_as(On::Trial, Fake::default(), None, "true", |before| {
+    let mut real = Real::with_no_account_as(On::Trial, fake, None, "true", |before| {
         command = beside_claude(before);
         *before.programs =
             carry::Registry::new(vec![Arc::new(claude::Claude), Arc::new(SIGNED)], claude::NAME).expect("two programs");
@@ -1321,8 +1324,42 @@ async fn a_round_under_an_account_of_a_login_runs_in_its_directory_records_it_an
         real.service.take(account).expect("the loop takes it");
         answer.try_recv().expect("answered").expect("the account is changed");
     }
+    (real, logins)
+}
+
+// A round under an account of a login directory, through the loop and the carriers, with the keychain made with the
+// program's login directories: every start of the work is given the account's own directory as the program's directory
+// and none of the token's variable, each try records the directory it ran in, the directory is held while a start runs
+// in it, so that the account cannot be removed under the round (the program is held at its first call until the test
+// lets it go), and let go of once the work has ended, so that the account can be removed. The program's `sessions` are
+// linked to the engine's. Fails where a login account is run in the engine's directory or under a token, the try
+// records the engine's directory, the directory is not held while a start runs in it, or it is held after its rounds.
+// Three rounds of the stand-in, with git: about 180 ms in the CI's own times.
+#[tokio::test]
+async fn a_round_under_an_account_of_a_login_runs_in_its_directory_records_it_holds_it_and_lets_it_go_as_it_ends() {
+    let (mut real, logins) = signed_in_as_plan(Fake::default());
+    std::fs::write(calls(&real).join("hold"), "").expect("the script is told to hold");
     let work = real.add().await;
     real.act(work, Act::Resume);
+    // The held program says nothing more to the loop, so the loop is taken from for a few milliseconds at a time until
+    // the program has begun (taking only the messages the loop is sent would wait for one that never comes).
+    let held = calls(&real).join("1.held");
+    for _ in 0..500 {
+        if held.exists() {
+            break;
+        }
+        let _ = tokio::time::timeout(Duration::from_millis(20), real.until(|_| held.exists())).await;
+    }
+    assert!(held.exists(), "the program did not begin");
+    let removed = logins.remove("plan");
+    let stays = logins.dir("plan").join("auth.json").exists();
+    // The round is let go before the answers are judged, so that a wrong one does not leave it held.
+    std::fs::write(calls(&real).join("go"), "").expect("the script is let go");
+    assert_eq!(
+        removed,
+        Err("the login directory of plan is in use by a round".to_string())
+    );
+    assert!(stays, "the directory stays");
     real.until(|real| ended(&real.decision(work))).await;
     // Each of the flow's three rounds starts the program at least once.
     let starts = starts(&real);
@@ -1356,4 +1393,30 @@ async fn a_round_under_an_account_of_a_login_runs_in_its_directory_records_it_an
         Ok(()),
         "no start of the work holds the directory once it has ended"
     );
+}
+
+// The directory of an account of a login is gone, as when it was taken away by hand: the round does not run the
+// program, and fails as a command line that cannot run, saying to sign in again. Fails where the program is run
+// without its directory, or the failure says a token could not be read. About 80 ms in the CI's own times: git and the
+// loop, no start of the program.
+#[tokio::test]
+async fn a_round_under_a_login_whose_directory_is_gone_fails_saying_to_sign_in_again_and_runs_nothing() {
+    let (mut real, logins) = signed_in_as_plan(Fake::default());
+    logins.remove("plan").expect("no round runs in it");
+    let work = real.add().await;
+    real.act(work, Act::Resume);
+    real.until(|real| (real.work(work).back.values()).any(|back| matches!(back, Back::Failed { .. })))
+        .await;
+    let kept = real.work(work);
+    let failed = (kept.back.values()).find_map(|back| match back {
+        Back::Failed { why, failure, .. } => Some((why.clone(), *failure)),
+        _ => None,
+    });
+    let (why, failure) = failed.expect("the round failed");
+    assert_eq!(failure, decide::run::Failure::CannotRun);
+    assert!(
+        why.contains("the login directory of plan is gone: sign the program in again"),
+        "{why}"
+    );
+    assert_eq!(starts(&real), 0, "the program was run");
 }

@@ -6,10 +6,14 @@
 use decide::RunId;
 use engine::Event;
 use service::{Act, ForkFailed, Forked, Message, Refusal};
-use store::WorkNumber;
-use work::{Left, Spent};
+use store::{AccountAct, WorkNumber};
+use work::{Left, Spent, Time};
 
-use crate::works::{ACCOUNT, Trial};
+use crate::works::failing::failing_as;
+use crate::works::{ACCOUNT, Pings, START, Trial};
+
+/// How long after the start the usage limit the plan's round meets resets, in milliseconds.
+const RESETS_AFTER: u64 = 3_600_000;
 
 impl Trial {
     /// Asks a fork of the run's last round that ran, while the loop takes what it is sent, as it does beside a page.
@@ -61,7 +65,7 @@ impl Trial {
     }
 
     fn will_answer(&self, answer: Result<Forked, ForkFailed>) {
-        self.forks.lock().expect("the forks").answers.push_back(answer);
+        self.forks.answers.lock().expect("the forks").push_back(answer);
     }
 }
 
@@ -93,6 +97,48 @@ fn took() -> Spent {
         output_tokens: 30,
         ..Spent::NOTHING
     }
+}
+
+// The fork is given the accounts and the usage limits as they stand when it is asked, by which the carrier chooses the
+// account it runs under: the plan's round met the usage limit under the first account, the owner took another after
+// that, and the fork is given the second as the one in use and the first's limit with when it resets, so that a fork of
+// a session of the first account is not run under it. The scripted carriers on the paused clock: milliseconds.
+#[tokio::test(start_paused = true)]
+async fn a_fork_is_given_the_accounts_and_limits_as_they_stand_when_it_is_asked() {
+    let mut trial = Trial::opened(
+        failing_as("usage_limit", Some(RESETS_AFTER)),
+        Some(Pings::default()),
+        None,
+    );
+    trial.take_account(ACCOUNT);
+    let (_, work) = trial.add("Greet the user", &[]);
+    trial.act(work, Act::Resume).unwrap();
+    trial.until_the_owners_call(work).await;
+    trial.let_go_on(work);
+    while !trial.service.driver().limits().contains_key(ACCOUNT) {
+        assert!(trial.step().await.is_some(), "the plan's round meets the limit");
+    }
+    let run = trial.first_run(work).await;
+    trial.account("second", AccountAct::Added);
+    trial.account("second", AccountAct::Taken);
+    trial.will_answer(Ok(answered(took())));
+    let asked = trial.fork(work, run, "Which words can be read two ways?").await;
+    assert!(matches!(asked, Ok(Some(Ok(_)))), "{asked:?}");
+    let given = trial.forks.asked.lock().expect("the forks asked").clone();
+    assert_eq!(given.len(), 1);
+    assert_eq!(
+        given[0].accounts.in_use(),
+        Some("second"),
+        "the one in use as it is asked"
+    );
+    let limits: Vec<(&str, Option<Time>)> = (given[0].limits.iter())
+        .map(|(name, limit)| (name.as_str(), limit.resets))
+        .collect();
+    assert_eq!(
+        limits,
+        [(ACCOUNT, Some(Time(START.0 + RESETS_AFTER)))],
+        "the limit that stands as it is asked"
+    );
 }
 
 // Reads: the fork's run, round and what it took are what the work keeps, as one entry of its own.
@@ -261,7 +307,7 @@ async fn a_fork_whose_request_is_given_up_is_cut_and_kept_with_what_it_took() {
     let (_, work) = trial.add("Greet the user", &[]);
     trial.act(work, Act::Resume).unwrap();
     let run = trial.first_run(work).await;
-    trial.forks.lock().expect("the forks").waits = true;
+    trial.forks.script.lock().expect("the forks").waits = true;
     let handle = trial.service.handle();
     let mut ask = Box::pin(handle.fork(work, run, None, "Which words can be read two ways?".to_string()));
     loop {
@@ -323,13 +369,13 @@ async fn a_fork_the_engine_ended_on_is_kept_with_what_it_took_as_the_engine_star
     assert_eq!(kept.forked.len(), 1);
     assert_eq!(kept.forked[0].usd_micros, super::what_a_left_fork_took().usd_micros);
     assert_eq!((kept.forked[0].run, kept.forked[0].round), (run, 1));
-    let lefts: Vec<_> = (trial.forks.lock().expect("the forks").lefts.iter())
+    let lefts: Vec<_> = (trial.forks.script.lock().expect("the forks").lefts.iter())
         .map(|l| (l.work, l.run, l.round, l.n))
         .collect();
     assert_eq!(lefts, [(work, run, 1, 3)]);
     trial.service.recover_forks().await.expect("nothing is left to recover");
     assert_eq!(trial.work(work).forked.len(), 1, "once");
-    assert_eq!(trial.forks.lock().expect("the forks").lefts.len(), 1);
+    assert_eq!(trial.forks.script.lock().expect("the forks").lefts.len(), 1);
 }
 
 // Reads: a fork whose carrier broke after it said it began, so that its task ended without saying what it took, is
@@ -342,7 +388,7 @@ async fn a_fork_whose_carrier_broke_after_it_began_is_ended_by_a_spend_not_known
     let (_, work) = trial.add("Greet the user", &[]);
     trial.act(work, Act::Resume).unwrap();
     let run = trial.first_run(work).await;
-    trial.forks.lock().expect("the forks").panics = true;
+    trial.forks.script.lock().expect("the forks").panics = true;
     let broken = trial.fork(work, run, "Which words can be read two ways?").await;
     let Ok(Some(Err(said))) = broken else {
         panic!("a fork whose carrier broke says so: {broken:?}");
@@ -467,7 +513,7 @@ async fn forks_the_engine_ended_on_are_recorded_for_a_work_that_ended_and_for_on
         assert_eq!(kept.forked.len(), 1, "work {}", work.0);
         assert_eq!(kept.forked[0].usd_micros, super::what_a_left_fork_took().usd_micros);
     }
-    let mut lefts: Vec<_> = (trial.forks.lock().expect("the forks").lefts.iter())
+    let mut lefts: Vec<_> = (trial.forks.script.lock().expect("the forks").lefts.iter())
         .map(|l| (l.work, l.run, l.round, l.n))
         .collect();
     lefts.sort();

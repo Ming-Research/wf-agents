@@ -817,6 +817,8 @@ pub struct KeptTokens {
     refusing: Mutex<Option<String>>,
     /// Why no token can be let go of, where a test says so.
     holding: Mutex<Option<String>>,
+    /// Why a token cannot be kept, where a test says so, though the tokens are open and give those they hold.
+    failing: Mutex<Option<String>>,
     /// Whether a token has no end, as an API key has none, where a test says so; else it lasts a year.
     endless: bool,
     /// The sentence the page shows under the form that adds an account, where a test gives the program's own.
@@ -887,6 +889,11 @@ impl KeptTokens {
         *locked(&self.holding) = why.map(str::to_string);
     }
 
+    /// From now on no token can be kept, for this reason, or, with none, every one can; those held are given still.
+    pub fn fail_keeping(&self, why: Option<&str>) {
+        *locked(&self.failing) = why.map(str::to_string);
+    }
+
     /// The names tokens are kept under.
     pub fn names(&self) -> Vec<String> {
         locked(&self.kept).keys().cloned().collect()
@@ -895,6 +902,9 @@ impl KeptTokens {
 
 impl Tokens for KeptTokens {
     fn keep(&self, name: &str, token: &Token) -> Result<(), String> {
+        if let Some(why) = locked(&self.failing).clone() {
+            return Err(why);
+        }
         locked(&self.kept).insert(name.to_string(), token.clone());
         Ok(())
     }

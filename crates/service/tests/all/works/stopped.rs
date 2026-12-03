@@ -10,7 +10,9 @@ use std::time::Duration;
 use driver::{Asked, Failed, Fault};
 use engine::Event;
 use service::{Act, Inbox, Message, Refusal, Scripted, Service, TokioClock};
-use store::{Item, ItemChange, ItemNumber, Observations, Storage, Store, WorkHead, WorkNumber};
+use store::{
+    AccountAct, AccountKind, Item, ItemChange, ItemNumber, Observations, Storage, Store, WorkHead, WorkNumber,
+};
 use tokio::sync::oneshot;
 use work::{Spent, Time, Work};
 
@@ -26,6 +28,8 @@ struct Failing {
     diverge: Arc<AtomicBool>,
     /// Whether every observation the engine adds fails to be written.
     observations: Arc<AtomicBool>,
+    /// Whether every record of what the owner did to an account fails to be kept.
+    accounts: Arc<AtomicBool>,
     /// The contents a save of a work that holds one of them is refused for, as the store refuses a work that differs
     /// from the rows it keeps, every time.
     refuse: Arc<Mutex<Vec<String>>>,
@@ -39,6 +43,7 @@ struct Rigs {
     saves: Arc<Mutex<Option<usize>>>,
     diverge: Arc<AtomicBool>,
     observations: Arc<AtomicBool>,
+    accounts: Arc<AtomicBool>,
     refuse: Arc<Mutex<Vec<String>>>,
     untimed: Arc<Mutex<Option<WorkNumber>>>,
 }
@@ -135,6 +140,9 @@ impl Storage for Failing {
     }
 
     fn keep_account(&mut self, record: &store::AccountRecord) -> Result<(), store::Fault> {
+        if self.accounts.load(Ordering::SeqCst) {
+            return Err(full());
+        }
         self.store.keep_account(record)
     }
 
@@ -213,6 +221,7 @@ fn rigged_with_inbox() -> (Service, Inbox, Rigs, tempfile::TempDir) {
         saves: Arc::new(Mutex::new(None)),
         diverge: Arc::new(AtomicBool::new(false)),
         observations: Arc::new(AtomicBool::new(false)),
+        accounts: Arc::new(AtomicBool::new(false)),
         refuse: Arc::default(),
         untimed: Arc::default(),
     };
@@ -227,6 +236,7 @@ fn opened_on(dir: &tempfile::TempDir, rigs: &Rigs) -> Result<(Service, Inbox), s
         saves: rigs.saves.clone(),
         diverge: rigs.diverge.clone(),
         observations: rigs.observations.clone(),
+        accounts: rigs.accounts.clone(),
         refuse: rigs.refuse.clone(),
         untimed: rigs.untimed.clone(),
     };
@@ -554,6 +564,34 @@ async fn an_observation_of_the_engine_the_store_fails_to_keep_stops_the_engine()
     };
     let taken = service.take(Message::Happened { work, event: late });
     assert_eq!(taken, Err(service::Fault::Driver(Fault::Store(full()))));
+}
+
+// A record of an account the store cannot keep stops the engine as any record it cannot keep does: the owner's act is
+// refused saying it was not kept, no account stands that was not recorded, and the engine stays stopped for the next act
+// though the store would keep it. Fails where an account is listed that the store lacks, or the engine goes on.
+#[tokio::test(start_paused = true)]
+async fn an_account_the_store_could_not_record_stops_the_engine_and_is_not_listed() {
+    let (mut service, _inbox, rigs, _dir) = rigged_with_inbox();
+    rigs.accounts.store(true, Ordering::SeqCst);
+    let account = |name: &str| {
+        let (reply, answer) = oneshot::channel();
+        let message = Message::Account {
+            name: name.to_string(),
+            what: AccountAct::Added,
+            kind: Some(AccountKind::Token),
+            reply,
+        };
+        (message, answer)
+    };
+    let (message, mut answer) = account("work");
+    assert_eq!(service.take(message), Err(service::Fault::Driver(Fault::Store(full()))));
+    assert_eq!(answer.try_recv().expect("answered"), Err(stopped(false)));
+    assert!(!service.driver().accounts().is_live("work"), "listed, not recorded");
+    rigs.accounts.store(false, Ordering::SeqCst);
+    let (message, mut answer) = account("home");
+    assert!(service.take(message).is_err(), "the engine goes on");
+    assert_eq!(answer.try_recv().expect("answered"), Err(stopped(false)));
+    assert!(!service.driver().accounts().is_live("home"));
 }
 
 // A beginning of a fork that the store did not keep is answered as none, and is not among what the store did not keep

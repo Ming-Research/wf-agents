@@ -208,11 +208,18 @@ pub struct Trial {
 /// The keep-warm pings handed out and not yet answered, each with its reply.
 type Pings = Arc<Mutex<Vec<(Ping, PingReply)>>>;
 
-/// What the agents' carrier does with the forks it is asked, and with those the engine ended on.
+/// The forks the agents' carrier is asked, as it was given them, the answers it gives, in order, and what else it does
+/// with them and with those the engine ended on.
+#[derive(Clone, Default)]
+struct Forks {
+    answers: Arc<Mutex<std::collections::VecDeque<Result<service::Forked, service::ForkFailed>>>>,
+    asked: Arc<Mutex<Vec<service::Fork>>>,
+    script: Arc<Mutex<ForkScript>>,
+}
+
+/// What the agents' carrier does with the forks it is asked beside answering them, and with those the engine ended on.
 #[derive(Default)]
 struct ForkScript {
-    /// The answers it gives to the forks it is asked, in order.
-    answers: std::collections::VecDeque<Result<service::Forked, service::ForkFailed>>,
     /// Whether the next fork it is asked waits until whoever asked it gives the request up, and then ends as one cut,
     /// having taken what [`what_a_cut_fork_took`] says.
     waits: bool,
@@ -222,8 +229,6 @@ struct ForkScript {
     /// The forks the engine was found to have ended on, as the loop asked it what they took.
     lefts: Vec<service::ForkLeft>,
 }
-
-type Forks = Arc<Mutex<ForkScript>>;
 
 /// What a fork the engine ended on took, as the carrier says where the loop asks it.
 pub fn what_a_left_fork_took() -> Spent {
@@ -365,6 +370,13 @@ impl Trial {
             .as_ref()
             .map(|pings| pings.lock().expect("the pings").iter().map(|(p, _)| p.work).collect());
         pings.unwrap_or_default()
+    }
+
+    /// The account each keep-warm ping in hand was handed out with, in order.
+    pub fn ping_accounts(&self) -> Vec<Option<service::Account>> {
+        let pings = self.pings.as_ref().expect("sessions kept warm");
+        let pings = pings.lock().expect("the pings");
+        pings.iter().map(|(ping, _)| ping.account.clone()).collect()
     }
 
     /// The first keep-warm ping in hand ends, having read the session from the cache.
@@ -789,10 +801,11 @@ impl Rounds for Warm {
         fork: service::Fork,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<service::Forked, service::ForkFailed>> + Send + '_>>
     {
+        self.forks.asked.lock().expect("the forks asked").push(fork.clone());
         let forks = self.forks.clone();
         Box::pin(async move {
             let (waits, panics) = {
-                let mut script = forks.lock().expect("the forks");
+                let mut script = forks.script.lock().expect("the forks");
                 (std::mem::take(&mut script.waits), std::mem::take(&mut script.panics))
             };
             if panics {
@@ -819,7 +832,7 @@ impl Rounds for Warm {
                     left: 0,
                 });
             }
-            let answer = forks.lock().expect("the forks").answers.pop_front();
+            let answer = forks.answers.lock().expect("the forks").pop_front();
             let answer = answer.expect("a fork is asked that the test gave no answer for");
             // A fork refused before its program ran begins nothing; one that ran says it begins, which the loop refuses
             // once it is to stop.
@@ -841,7 +854,7 @@ impl Rounds for Warm {
         &self,
         left: service::ForkLeft,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Spent> + Send + '_>> {
-        self.forks.lock().expect("the forks").lefts.push(left);
+        self.forks.script.lock().expect("the forks").lefts.push(left);
         Box::pin(async { what_a_left_fork_took() })
     }
 }
