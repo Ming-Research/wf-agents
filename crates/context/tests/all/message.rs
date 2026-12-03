@@ -29,7 +29,7 @@ fn part_of(part: Part) -> &'static MessagePart {
 }
 
 /// What a part says as it is written, which the words must give.
-fn spoken<'a>(words: &'a Option<String>) -> &'a str {
+fn spoken(words: &Option<String>) -> &str {
     words.as_deref().expect("the part has the words")
 }
 
@@ -444,7 +444,9 @@ fn a_cell_of_another_line_is_sent_whole_what_its_session_lacks() {
     ]);
     assert_eq!(entered.text, expected);
     let (code, plan) = (sim.version("code"), sim.version("plan"));
-    assert_eq!(entered.fills[..2], [whole("plan", plan), whole("code", code)]);
+    // The line is new to the session, so what the work is comes first, then each datum whole in the order it is given.
+    assert_eq!(entered.fills[0], part("work", &work()));
+    assert_eq!(entered.fills[1..3], [whole("plan", plan), whole("code", code)]);
 }
 
 #[test]
@@ -677,8 +679,10 @@ fn a_session_compacted_during_a_round_holds_only_what_that_round_handed_in() {
     let round = sim.round().expect("the build is entered");
     let entered = sim.enter(&round, false);
     let request = sim.version("request");
-    // The request filled before the compaction is filled again; the plan handed in after it is held.
-    assert_eq!(entered.fills[0], whole("request", request));
+    // The request filled before the compaction is filled again, after what the work is; the plan handed in after it is
+    // held.
+    assert_eq!(entered.fills[0], part("work", &work()));
+    assert_eq!(entered.fills[1], whole("request", request));
     assert!(!entered.fills.contains(&whole("plan", sim.version("plan"))));
     assert!(
         entered.text.starts_with(&kept(&[("plan", sim.number("plan"))])),
@@ -2487,7 +2491,7 @@ fn the_bytes_left_out_are_counted_where_the_bound_keeps_the_marker_of_one_cut_an
     // keeps, the second in what it leaves out with the middle. Each marker has a line break on each side.
     let cuts = [
         (lines.len() / 10, lines.len() * 13 / 100),
-        (lines.len() * 4 / 5, lines.len() * 83 / 100),
+        (lines.len() * 4 / 5, lines.len() * 831 / 1000),
     ];
     let markers: Vec<String> = (cuts.iter())
         .map(|(from, to)| {
