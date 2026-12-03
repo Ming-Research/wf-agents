@@ -720,11 +720,6 @@ mod tests {
             runs = 2
             returns = 2
             calls = 3
-            [lines.main]
-            [blocks.request]
-            people = true
-            [blocks.merged]
-            shown = true
         "#;
         let merge = r#"
             title = "Merge"
@@ -736,12 +731,12 @@ mod tests {
         let source = Source {
             flow: text.to_string(),
             cells: [("merge".to_string(), merge.to_string())].into(),
-            files: [(
-                flow::waits_file(),
-                include_str!("../../../flow/agents/waits.toml").to_string(),
-            )]
-            .into(),
-            ..Source::default()
+            files: test_support::texts(&[
+                (&flow::waits_file(), include_str!("../../../flow/agents/waits.toml")),
+                ("lines/main.toml", ""),
+                ("blocks/request.toml", "from = \"owner\"\n"),
+                ("blocks/merged.toml", "shown = true\n"),
+            ]),
         };
         let has = Has {
             acts: ["merge".to_string()].into(),
