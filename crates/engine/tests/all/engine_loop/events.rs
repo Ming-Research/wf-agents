@@ -366,3 +366,51 @@ fn a_fork_of_a_round_is_kept_with_what_it_took_for_a_work_under_way_and_for_one_
     assert_eq!(kept[1].run, write);
     assert_eq!(kept[1].usd_micros, 400_000);
 }
+
+// A fork of a round's session that began is kept with the run, the round and its number, at a place and a moment of its
+// own, before anything of what it took is, and runs no cell: for a work under way and for one that has ended. A fork of a
+// round that never began, or of no run, is refused and changes nothing.
+#[test]
+fn a_fork_that_began_is_kept_with_its_round_and_number_for_a_work_under_way_and_for_one_that_has_ended() {
+    let (mut w, write, _) = W::requested();
+    let began = |run: RunId, round: usize, n: usize| Event::ForkBegan { run, round, n };
+    let started = w.work.records.started.len();
+    let moments = w.work.moments.len();
+    assert_eq!(w.on(began(write, 1, 1)), vec![]);
+    let first = w.work.tick().0 - 1;
+    assert_eq!(w.work.moments.len(), moments + 1, "kept as a moment of its own");
+    assert_eq!(w.work.records.started.len(), started, "no cell runs for it");
+    assert_eq!(
+        w.work.fork_began,
+        [work::ForkBegan {
+            at: Seq(first),
+            run: write,
+            round: 1,
+            n: 1
+        }]
+    );
+    assert!(
+        w.work.forked.is_empty(),
+        "nothing is kept of what it took before it ends"
+    );
+    assert_eq!(work::unended_forks(&w.work).len(), 1);
+
+    let before = w.work.clone();
+    assert_eq!(
+        w.refused(began(write, 2, 2)),
+        Refused::NoSuchRound { run: write, round: 2 }
+    );
+    assert_eq!(
+        w.refused(began(RunId(99), 1, 1)),
+        Refused::NoSuchRound {
+            run: RunId(99),
+            round: 1
+        }
+    );
+    assert_eq!(w.work, before);
+
+    w.on(Event::Cancelled { why: None });
+    w.on(began(write, 1, 2));
+    assert_eq!(w.work.fork_began.len(), 2, "kept for a work that has ended too");
+    assert_eq!(w.work.fork_began[1].n, 2);
+}
