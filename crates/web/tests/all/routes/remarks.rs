@@ -13,9 +13,9 @@ use service::{Round, RoundReply, Rounds, Scripted};
 use store::Store;
 
 use crate::routes::acts::trial_with_words;
-use crate::routes::{Running, START, get_json, levels, pass, post, running_compiled};
+use crate::routes::{Running, START, add_item, get_json, levels, pass, post, running_compiled};
 
-const ACTS: &str = "/api/v1/works/1/acts";
+const ACTS: &str = "/api/v1/works/2/acts";
 
 /// A question, which the plan waits for or not, with two options, the first recommended.
 fn asked(name: &str, waits: bool) -> Question {
@@ -91,7 +91,7 @@ async fn asking(rounds: Vec<Vec<Question>>) -> Running {
         "writes": [{ "block": "request", "content": "Greet the user, please.", "value": null }],
         "follow": true,
     });
-    assert_eq!(post(&running.router, "/api/v1/items", &item).await.0, StatusCode::OK);
+    assert_eq!(add_item(&running.router, &item).await.0, StatusCode::OK);
     pass(1000).await;
     act(&running.router, json!({ "kind": "resume" })).await;
     running
@@ -117,7 +117,7 @@ async fn remarks(router: &Router, question: &str, version: u64, text: &str) -> (
 
 /// The question of this name as the work's page gives it: its latest version and its remark.
 async fn question(router: &Router, name: &str) -> (Value, Value) {
-    let page = get_json(router, "/api/v1/works/1").await;
+    let page = get_json(router, "/api/v1/works/2").await;
     let question = (page["questions"].as_array().unwrap().iter())
         .find(|q| q["name"] == name)
         .unwrap_or_else(|| panic!("no question {name}: {page}"));
@@ -144,7 +144,7 @@ async fn missed_now(router: &Router) -> Vec<Vec<(String, u64)>> {
 /// What the items say of the work that the page counts and marks: what it waits on the owner for, how many questions
 /// may be answered ahead, and what is new.
 async fn counted(router: &Router) -> Value {
-    let work = get_json(router, "/api/v1/items").await["items"][0]["work"].clone();
+    let work = get_json(router, "/api/v1/items").await["items"][1]["work"].clone();
     json!({ "waits": work["waits"], "ahead": work["ahead"], "news": work["news"], "now": work["now"] })
 }
 
@@ -294,7 +294,7 @@ async fn wait_names_each_question_with_no_remark_until_it_has_one_or_is_no_longe
         *line,
         json!({
             "kind": "unremarked",
-            "of": { "work": 1, "item": 1, "title": "Greet the user" },
+            "of": { "work": 2, "item": 2, "title": "Greet the user" },
             "since": START + 1000,
             "questions": [
                 { "name": "bench", "version": 2, "since": START + 1000 },
