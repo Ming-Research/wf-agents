@@ -93,6 +93,7 @@ fn start_all_lets_on_the_works_standing_in_any_batch_and_no_other() {
         panic!("five works were added");
     };
     h.on(ended, Event::Cancelled { why: None });
+    h.stops(ended);
     assert_eq!(h.pause_all(), []);
     // One is let on by hand and paused by hand again, one is let on and goes on: neither is a batch's now.
     h.let_on(let_on_then_paused);
@@ -355,6 +356,9 @@ fn a_work_cancelled_while_paused_in_a_batch_leaves_the_count_and_the_wait() {
     h.reopen();
     assert!(installation_wait(&h).expect("three stand").0.ends_with("3."));
     h.on(numbers[0], Event::Cancelled { why: None });
+    // It has not ended while the round it is stopped of has not, and stands in the batch till then.
+    assert_eq!(h.d().paused_together().by_engine, 3);
+    h.stops(numbers[0]);
     assert_eq!(h.d().paused_together().by_engine, 2);
     assert!(installation_wait(&h).expect("two stand").0.ends_with("2."));
     h.start_all();

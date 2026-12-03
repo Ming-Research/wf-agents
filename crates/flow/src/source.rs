@@ -449,8 +449,8 @@ impl From<BlockFile> for BlockDef {
 pub struct TestFile {
     /// The words shown for the test.
     pub says: String,
-    /// How the blocks it reads make it hold: `all`, `any`, `none`, `none_standing` or `any_content`; another is
-    /// refused.
+    /// How the blocks it reads make it hold: `all`, `any`, `none`, `none_standing`, `any_content` or
+    /// `all_content`; another is refused.
     pub kind: TestKind,
     /// The blocks it reads: each a choice, or, of a test of content, any block.
     pub reads: Vec<String>,

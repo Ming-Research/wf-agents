@@ -231,14 +231,25 @@ fn at_cell(
                     };
                     push(waits, format!("write-{block}"), fill(&words.ruling, &places), ends);
                 } else if outsiders.by_owner {
-                    // What its source writes changes as the owner answers the work's questions: each that stands
-                    // without the owner's answer to its latest version, which the cell waits for.
-                    for (name, standing) in questions::questions(records) {
-                        if standing.unanswered() {
-                            question(kept, name, &standing, waits);
-                        }
-                    }
+                    unanswered(kept, records, waits);
                 }
+            }
+        }
+        // At its last cell, which nothing new runs, the work waits for a new version of a block that runs it, and the
+        // owner may write one: no value ends that wait, as a precondition's key says one, so the control gives none.
+        Waited::New { block, by } if by.contains(&Maker::Owner) => {
+            let Some(outsiders) = kept.flow.flow.outsiders(block) else {
+                return;
+            };
+            if outsiders.people {
+                let places = [("block", block.as_str()), ("cell", cell)];
+                let ends = Ends::Write {
+                    block: block.clone(),
+                    value: None,
+                };
+                push(waits, format!("write-{block}"), fill(&words.new_version, &places), ends);
+            } else if outsiders.by_owner {
+                unanswered(kept, records, waits);
             }
         }
         Waited::Limit { runs } => {
@@ -270,7 +281,17 @@ fn at_cell(
                 question(kept, name, standing, waits);
             }
         }
-        Waited::Precondition { .. } | Waited::Slot | Waited::Turn(_) | Waited::Outside { .. } => {}
+        Waited::Precondition { .. } | Waited::New { .. } | Waited::Slot | Waited::Turn(_) | Waited::Outside { .. } => {}
+    }
+}
+
+/// What its source writes changes as the owner answers the work's questions: each that stands without the owner's
+/// answer to its latest version, which the cell waits for, is a wait on them.
+fn unanswered(kept: &Kept<'_>, records: &Records, waits: &mut Vec<Waiting>) {
+    for (name, standing) in questions::questions(records) {
+        if standing.unanswered() {
+            question(kept, name, &standing, waits);
+        }
     }
 }
 
@@ -331,7 +352,7 @@ fn holding(kept: &Kept<'_>, key: &Condition, block: &BlockId) -> Option<String> 
                         _ => None,
                     }
                 }
-                TestKind::AnyContent => None,
+                TestKind::AnyContent | TestKind::AllContent => None,
             }
         }
     }
@@ -638,6 +659,62 @@ mod tests {
             of(&work, &at("merge", vec![Waited::Precondition { on: key, by }])),
             Vec::<Waiting>::new()
         );
+    }
+
+    #[test]
+    fn a_new_version_of_a_block_the_owner_writes_that_the_last_cell_waits_for_is_the_owners_to_write() {
+        let work = Work::default();
+        let new = |by: Vec<Maker>| Waited::New {
+            block: "request".into(),
+            by,
+        };
+        let by = vec![Maker::Owner, Maker::Cell { cell: "write".into() }];
+        // Nothing says what value would end the wait, as a precondition's key does: the control writes none, and the
+        // reason says what the work waits for.
+        assert_eq!(
+            of(&work, &at("merge", vec![new(by)])),
+            [Waiting {
+                key: "write-request".to_string(),
+                why: "Nothing new runs `merge`, and a new version of `request` would.".to_string(),
+                ends: Ends::Write {
+                    block: "request".into(),
+                    value: None,
+                },
+            }]
+        );
+        // One only cells or a source outside the work can write is not the owner's.
+        let others = vec![
+            Maker::Cell { cell: "write".into() },
+            Maker::Outside {
+                source: "dependencies".to_string(),
+            },
+        ];
+        assert_eq!(of(&work, &at("merge", vec![new(others)])), Vec::<Waiting>::new());
+        // Nor is one the owner is said to write that people do not: the flow's declaration decides who writes it.
+        let by = vec![Maker::Owner];
+        let text = Waited::New {
+            block: "text".into(),
+            by,
+        };
+        assert_eq!(of(&work, &at("merge", vec![text])), Vec::<Waiting>::new());
+    }
+
+    #[test]
+    fn a_new_version_of_a_block_the_owner_changes_by_answering_is_the_owners_answers_to_the_questions_that_stand() {
+        let mut work = asking(&[("a", false), ("b", false), ("c", false)], &["c"]);
+        written(&mut work, "asked", Outsider::Outside, "waiting", 10);
+        let new = || Waited::New {
+            block: "asked".into(),
+            by: vec![Maker::Owner],
+        };
+        // The owner writes `asked` only by answering: each question that stands without his answer is a wait, said by
+        // what it asks, as for a precondition on the same block.
+        let waits = of(&work, &at("merge", vec![new()]));
+        assert_eq!(keys(&waits), ["answer-a", "answer-b"]);
+        assert_eq!(waits[1].why, "Which way for b?");
+        // Where every question has its answer there is nothing for him to answer.
+        let answered = asking(&[("a", false)], &["a"]);
+        assert_eq!(of(&answered, &at("merge", vec![new()])), Vec::<Waiting>::new());
     }
 
     #[test]

@@ -114,6 +114,23 @@ fn a_test_of_content_reads_any_declared_block_and_looks_for_no_value() {
 }
 
 #[test]
+fn a_test_of_all_content_reads_any_declared_block_and_looks_for_no_value_as_one_of_any_content_does() {
+    let all = "kind = \"all_content\"\nreads = [\"commented\", \"comments\"]";
+    let source = edit(valid(), "tests/has_comment.toml", HAS_COMMENT, all);
+    let flow = compiled(&source);
+    let test = &flow.flow.tests()[&TestName::from("has_comment")];
+    assert_eq!(test.kind, TestKind::AllContent);
+    assert_eq!(test.reads, [BlockId::from("commented"), BlockId::from("comments")]);
+    assert_eq!(test.is, None);
+    // One that names a value is refused, as is one of any content.
+    let named = edit(source, "tests/has_comment.toml", all, &format!("{all}\nis = \"yes\""));
+    let what = ContentTestNamesValue {
+        test: "has_comment".to_string(),
+    };
+    assert_eq!(faults(&named), [at("tests/has_comment.toml", "is", what)]);
+}
+
+#[test]
 fn a_test_of_a_value_names_the_value_it_looks_for() {
     let source = edit(
         valid(),

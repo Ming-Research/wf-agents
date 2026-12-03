@@ -1135,15 +1135,27 @@ fn a_read_of_the_system_works_out_again_only_the_works_that_changed_and_gives_wh
     );
     assert_eq!(read(&driver, START + 500 * S), 1, "the work that forked alone");
     let item = driver.work(asked).unwrap().item.number;
+    let run = driver.work(asked).unwrap().work.records.rounds.last().unwrap().run;
     let cancel = vec![(item, driver::Asked::Cancel)];
     (driver.change(work::Time(START + 600 * S), Some("Not needed."), cancel)).unwrap();
     assert_eq!(
-        read(&driver, START + 700 * S),
+        read(&driver, START + 650 * S),
+        1,
+        "the work cancelled alone: its round is being stopped, so the home that depends on it waits"
+    );
+    let returned = engine::Event::Returned {
+        run,
+        came: engine::Came::default(),
+        spent: engine::Spent::NOTHING,
+    };
+    happened(&mut driver, START + 700 * S, asked, returned);
+    assert_eq!(
+        read(&driver, START + 750 * S),
         2,
-        "the work cancelled and the home that depends on it, whose dependencies changed with it"
+        "the work, ended as its stopped round returned, and the home whose dependencies changed with it"
     );
     let system =
-        serde_json::to_value(web::system::System::of(&driver, work::Time(START + 700 * S), &[]).unwrap()).unwrap();
+        serde_json::to_value(web::system::System::of(&driver, work::Time(START + 750 * S), &[]).unwrap()).unwrap();
     assert_eq!(system["cancelled"].as_array().map(Vec::len), Some(1), "{system}");
 }
 

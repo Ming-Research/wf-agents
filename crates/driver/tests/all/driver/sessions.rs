@@ -2892,10 +2892,10 @@ fn a_ping_that_compacted_its_session_beside_a_round_of_another_line_leaves_that_
     assert_eq!(runs(&s, "load"), 1, "the compaction ran no cell");
 }
 
-// A cancelled work has all its runs abandoned and is decided as ended, though the round of another line that was under
-// way when it was cancelled has not yet returned: with no ping held back by a round of the work under way, that
-// the work has ended is what keeps its sessions from being pinged. The cancel comes while the review's round is under
-// way and the engineer's session is due: no ping is given as the round is stopped, nor after.
+// A cancelled work has all its runs abandoned and has not ended while the round of another line that was under way when
+// it was cancelled has not yet returned: with no ping held back by a round of the work under way, that the work was
+// stopped is what keeps its sessions from being pinged. The cancel comes while the review's round is under way and the
+// engineer's session is due: no ping is given as the round is stopped, nor after.
 #[test]
 fn no_session_of_a_cancelled_work_is_pinged_though_another_lines_round_was_under_way() {
     let (mut s, build_ended) = awaiting_a_tool();

@@ -290,6 +290,9 @@ pub struct Standing {
     pub told: Option<Seq>,
     /// The block's latest version.
     pub latest: Option<Seq>,
+    /// Whether the version the round was last told of has the meaning of the latest version: the round saw what a write
+    /// of it would leave unchanged. Not so where the round was told of none.
+    pub saw: bool,
     /// The latest version's value, where the block is a choice.
     pub value: Option<String>,
     /// The latest version holds nothing: no value, and its content is empty or only whitespace.
@@ -565,8 +568,8 @@ pub enum Unmet {
     Unanswered { block: BlockId },
     /// The return meets everything else the flow requires, and with it taken the work could not go on: nothing would
     /// run to give what a cell after the work's place needs, as the walk reads the records with the return taken
-    /// ([`crate::walk::stuck_blocks`]). Each of these blocks, which the cell may write, has no version yet, and a
-    /// version of it would let the work go on.
+    /// ([`crate::walk::stuck_blocks`]). These blocks, which the cell may write, have no version that holds something: a
+    /// version of any one of them would let the work go on, or, where none alone would, all of them are needed together.
     WouldStall { blocks: Vec<BlockId> },
 }
 
@@ -1105,9 +1108,10 @@ pub fn next(log: &Log, requires: Requires, hold: Hold) -> Step {
                 let dealt_with = consumed(&taken.dealt_with, requires);
                 let writes: Vec<Write> = taken.writes.iter().cloned().chain(committed).collect();
                 // With the return taken the work could not go on: a block its cell may write, which has no version
-                // yet, would let it. Asked of a return held to the blocks its cell must hand in, which asks no
-                // question, since a question's answer and a call's result may run what nothing else would.
-                let holds = held_to_hand_in(&came, requires) && taken.questions.is_empty();
+                // yet, would let it. Asked of a return held to the blocks its cell must hand in, which asks for no
+                // call and no question that waits, since a call's result and the answer to a question waited for may
+                // run what nothing else would; a question that does not wait runs nothing.
+                let holds = held_to_hand_in(&came, requires);
                 let stuck = match requires.stuck {
                     Some(Stuck(stuck)) if holds => stuck(&dealt_with[..], &writes[..]),
                     _ => Vec::new(),
@@ -1347,7 +1351,7 @@ fn unmet(came: &Came<'_>, requires: Requires) -> Vec<Unmet> {
         let changes = |w: &Write| {
             let standing = told.outputs.get(&w.block).filter(|s| s.latest.is_some());
             let over = standing.map(|s| s.value.as_deref());
-            let saw = standing.is_none_or(|s| s.added || s.told == s.latest);
+            let saw = standing.is_none_or(|s| s.added || s.saw);
             let nothing =
                 crate::walk::says_nothing(w.empty, standing.map(|s| s.empty), standing.is_some_and(|s| s.added));
             // A mark that is sent back for stands for nothing: the write is read as the version it is.

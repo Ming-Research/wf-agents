@@ -310,6 +310,7 @@ const EXPECTED_FLOW: &[&str] = &[
     "cells/D2.toml: when (0 lines name it)",
     "cells/I1.toml: do (0 lines name it)",
     "cells/I1.toml: kinds (0 lines name it)",
+    "cells/I2.toml: requires (0 lines name it)",
     "cells/M1.toml: requires (0 lines name it)",
     "cells/M2.toml: requires (0 lines name it)",
     "cells/P1.toml: do (0 lines name it)",

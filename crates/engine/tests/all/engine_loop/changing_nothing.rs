@@ -140,7 +140,10 @@ fn merged_outside_after_its_round() -> W {
 
 #[test]
 fn a_person_s_block_written_to_a_work_that_merged_is_refused_and_the_outside_still_writes() {
-    for (mut w, end) in [(merged(), End::Merged), (merged_outside(), End::MergedOutside)] {
+    for (mut w, end) in [
+        (merged(), End::Merged),
+        (merged_outside_after_its_round(), End::MergedOutside),
+    ] {
         assert_eq!(
             w.refused(wrote("request", Outsider::Person, true, None)),
             Refused::HasEnded(end)

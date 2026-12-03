@@ -11,6 +11,7 @@ fn standing(at: u64) -> Standing {
     Standing {
         told: Some(Seq(at)),
         latest: Some(Seq(at)),
+        saw: true,
         value: None,
         empty: false,
         added: false,
@@ -139,5 +140,40 @@ fn a_dialogue_block_the_cell_may_not_write_is_sent_back_as_not_an_output_alone()
         send_back(vec![Unmet::NotAnOutput {
             block: "opinions".into()
         }])
+    );
+}
+
+// A write handed in as changing nothing over a version its round was not told of is sent back for that. What it says
+// meanwhile is read by what its round saw: where the version it was told of has the meaning of the latest, the mark is
+// believed, and the word the maker owes is still owed; where it has not, the write changes the block and answers.
+#[test]
+fn a_mark_over_a_version_the_round_was_not_told_of_is_believed_where_the_round_saw_its_meaning() {
+    let written_over = Unmet::WrittenOver {
+        block: "plan".into(),
+        version: Seq(6),
+    };
+    let owed = Unmet::WordOwed {
+        name: "opinions".into(),
+        watched: vec!["plan".into()],
+    };
+    let mut s = maker();
+    s.told.points = vec!["opinions".into()];
+    let later = Standing {
+        told: Some(Seq(4)),
+        latest: Some(Seq(6)),
+        saw: true,
+        value: None,
+        empty: false,
+        added: false,
+    };
+    s.told.outputs.insert("plan".into(), later.clone());
+    assert_eq!(
+        step(vec![handed_in(vec![unchanged("plan")])], &s),
+        send_back(vec![written_over.clone(), owed])
+    );
+    s.told.outputs.insert("plan".into(), Standing { saw: false, ..later });
+    assert_eq!(
+        step(vec![handed_in(vec![unchanged("plan")])], &s),
+        send_back(vec![written_over])
     );
 }
