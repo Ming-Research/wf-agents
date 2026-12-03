@@ -824,10 +824,12 @@ textarea:disabled {
   margin-bottom: var(--space-12);
 }
 
-/* What a section new to the owner holds, as the engine says: on the ground of what is new, as wide as a message and
-   its words set in as a message's are (`.cw-message`). The section's head stays on the window's own ground, the word
-   New after its name. */
+/* What a section new to the owner holds, as the engine says: on the ground of what is new. The ground reaches past the
+   words on every side, as it does under a block that changed (`.cw-md-edit`), and the words stand where they stand
+   without it, so that nothing moves as the owner clears what is new. The section's head stays on the window's own
+   ground, the word New after its name. */
 .cw-fold-new > .cw-fold-body {
+  margin: calc(-1 * var(--space-4)) calc(-1 * var(--space-8));
   padding: var(--space-4) var(--space-8);
   background: var(--new-ground);
 }
