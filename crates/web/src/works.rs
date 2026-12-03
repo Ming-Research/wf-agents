@@ -5888,7 +5888,7 @@ pub(crate) mod tests {
                 _ => None,
             })
         };
-        let effects = engine::handle(&flow, &mut work, Time(0), wrote).expect("the request is taken");
+        let effects = engine::handle(&flow, &mut work, Time(0).into(), wrote).expect("the request is taken");
         let mut run = round(&effects).expect("the writer's round begins");
         let mut retired = Vec::new();
         let mut t = 0;
@@ -5902,17 +5902,18 @@ pub(crate) mod tests {
                 hindrance: None,
                 spent: work::Spent::NOTHING,
             };
-            engine::handle(&flow, &mut work, Time(t), failed).expect("the round fails");
+            engine::handle(&flow, &mut work, Time(t).into(), failed).expect("the round fails");
             t += 400 + 90 * i;
             let free = decide::Room::FREE;
-            engine::handle_held(&flow, &mut work, Time(t), Event::Resumed, free, Gate::Agents).expect("it is let on");
+            engine::handle_held(&flow, &mut work, Time(t).into(), Event::Resumed, free, Gate::Agents)
+                .expect("it is let on");
             retired.push(driver::Span {
                 from: Time(t + 150),
                 until: Some(Time(t + 350 + 50 * i)),
             });
             t += 600 + 70 * i;
-            let effects =
-                engine::handle_held(&flow, &mut work, Time(t), Event::Look, free, Gate::Open).expect("it is looked at");
+            let effects = engine::handle_held(&flow, &mut work, Time(t).into(), Event::Look, free, Gate::Open)
+                .expect("it is looked at");
             run = round(&effects).expect("the round begins again");
         }
         let now = Time(t + 500);
@@ -5966,7 +5967,7 @@ pub(crate) mod tests {
             waits_for: Vec::new(),
             batch: None,
         };
-        engine::handle_held(&flow, &mut work, Time(0), paused, free, Gate::Open).expect("the owner pauses it");
+        engine::handle_held(&flow, &mut work, Time(0).into(), paused, free, Gate::Open).expect("the owner pauses it");
         let wrote = Event::Wrote {
             block: "request".into(),
             by: Outsider::Person,
@@ -5974,10 +5975,12 @@ pub(crate) mod tests {
             matters: true,
             value: None,
         };
-        engine::handle_held(&flow, &mut work, Time(1000), wrote, free, Gate::Open).expect("the request is taken");
-        engine::handle_held(&flow, &mut work, Time(3000), Event::Resumed, free, Gate::Agents).expect("it is let on");
-        let effects =
-            engine::handle_held(&flow, &mut work, Time(9000), Event::Look, free, Gate::Open).expect("it is looked at");
+        engine::handle_held(&flow, &mut work, Time(1000).into(), wrote, free, Gate::Open)
+            .expect("the request is taken");
+        engine::handle_held(&flow, &mut work, Time(3000).into(), Event::Resumed, free, Gate::Agents)
+            .expect("it is let on");
+        let effects = engine::handle_held(&flow, &mut work, Time(9000).into(), Event::Look, free, Gate::Open)
+            .expect("it is looked at");
         let run = effects
             .iter()
             .find_map(|effect| match effect {
@@ -5993,7 +5996,7 @@ pub(crate) mod tests {
             hindrance: None,
             spent: work::Spent::NOTHING,
         };
-        engine::handle(&flow, &mut work, Time(12_000), failed).expect("the round fails");
+        engine::handle(&flow, &mut work, Time(12_000).into(), failed).expect("the round fails");
         let span = |from: u64, until: u64, failure| driver::OutsideSpan {
             service: driver::Service::Agents,
             from: Time(from),
@@ -6079,7 +6082,7 @@ pub(crate) mod tests {
             matters: true,
             value: None,
         };
-        let effects = engine::handle(&flow, &mut work, Time(0), wrote).expect("the request is taken");
+        let effects = engine::handle(&flow, &mut work, Time(0).into(), wrote).expect("the request is taken");
         let run = effects
             .iter()
             .find_map(|effect| match effect {
@@ -6107,7 +6110,7 @@ pub(crate) mod tests {
                 spent: work::Spent::NOTHING,
             };
             let at = Time(1_000 * (n as u64 + 1));
-            let effects = engine::handle(&flow, &mut work, at, failed).expect("the round fails");
+            let effects = engine::handle(&flow, &mut work, at.into(), failed).expect("the round fails");
             let wait = effects
                 .iter()
                 .find_map(|effect| match effect {
@@ -6127,7 +6130,7 @@ pub(crate) mod tests {
                 call: wait,
                 result: String::new(),
             };
-            engine::handle(&flow, &mut work, Time(at.0 + 1_000_000), over).expect("the wait is over");
+            engine::handle(&flow, &mut work, Time(at.0 + 1_000_000).into(), over).expect("the wait is over");
         }
     }
 
@@ -6149,7 +6152,7 @@ pub(crate) mod tests {
             matters: true,
             value: None,
         };
-        let effects = engine::handle(&flow, &mut work, Time(0), wrote).expect("the request is taken");
+        let effects = engine::handle(&flow, &mut work, Time(0).into(), wrote).expect("the request is taken");
         let run = effects
             .iter()
             .find_map(|effect| match effect {
@@ -6165,11 +6168,13 @@ pub(crate) mod tests {
             hindrance: None,
             spent: work::Spent::NOTHING,
         };
-        engine::handle(&flow, &mut work, Time(1000), failed()).expect("the round fails");
+        engine::handle(&flow, &mut work, Time(1000).into(), failed()).expect("the round fails");
         let free = decide::Room::FREE;
-        engine::handle_held(&flow, &mut work, Time(3000), Event::Resumed, free, Gate::Agents).expect("it is let on");
-        engine::handle_held(&flow, &mut work, Time(6000), Event::Look, free, Gate::Open).expect("it is looked at");
-        engine::handle(&flow, &mut work, Time(7000), failed()).expect("the round fails again");
+        engine::handle_held(&flow, &mut work, Time(3000).into(), Event::Resumed, free, Gate::Agents)
+            .expect("it is let on");
+        engine::handle_held(&flow, &mut work, Time(6000).into(), Event::Look, free, Gate::Open)
+            .expect("it is looked at");
+        engine::handle(&flow, &mut work, Time(7000).into(), failed()).expect("the round fails again");
         let held = |turns| HeldAll {
             retired: Vec::new(),
             stops: Vec::new(),

@@ -153,7 +153,7 @@ impl W {
     /// Takes the event, which the loop must take, and gives what is to be done.
     fn on(&mut self, event: Event) -> Vec<Effect> {
         let now = self.tick();
-        handle(&self.flow, &mut self.work, now, event).expect("the event is taken")
+        handle(&self.flow, &mut self.work, now.into(), event).expect("the event is taken")
     }
 
     /// The owner gives the word that lets the work merge.
@@ -170,7 +170,7 @@ impl W {
     fn refused(&mut self, event: Event) -> Refused {
         let before = self.work.clone();
         let now = self.tick();
-        let why = handle(&self.flow, &mut self.work, now, event).expect_err("the event is refused");
+        let why = handle(&self.flow, &mut self.work, now.into(), event).expect_err("the event is refused");
         assert_eq!(self.work, before, "a refused event changed the work");
         why
     }

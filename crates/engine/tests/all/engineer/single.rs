@@ -46,7 +46,7 @@ impl W {
 
     pub(super) fn on(&mut self, event: Event) -> Vec<Effect> {
         self.clock += 1000;
-        handle_in(&self.flow, &mut self.work, Time(self.clock), event, self.room).expect("the event is taken")
+        handle_in(&self.flow, &mut self.work, Time(self.clock).into(), event, self.room).expect("the event is taken")
     }
 
     pub(super) fn decision(&self) -> Decision {

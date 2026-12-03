@@ -100,11 +100,11 @@ impl Work {
     /// Puts the work on this version of its flow at this time, from its next place on, what it recorded before reading
     /// through this reading. Nothing else is added to the work before it is saved, so that what the store holds of it
     /// before the entry is what it held already.
-    pub fn onto(&mut self, now: impl Into<Taken>, version: Option<String>, reading: Reading) {
+    pub fn onto(&mut self, now: Taken, version: Option<String>, reading: Reading) {
         let at = self.tick();
         self.read(at, reading);
         self.flows.push(OnFlow { at, version });
-        self.moments.push(Moment::of(at, now.into()));
+        self.moments.push(Moment::of(at, now));
     }
 }
 
@@ -240,7 +240,7 @@ mod tests {
         let mut work = work();
         work.given.insert((RunId(1), 1), crate::Given::Task);
         work.onto(
-            Time(10),
+            Time(10).into(),
             Some("b".into()),
             reading(&[("T2", "T4")], &[("t2_words", "t4_words")]),
         );
@@ -254,7 +254,7 @@ mod tests {
         // Recorded after the first move: a new T2's run.
         work.records.started.push(started(8, "T2", "t2_words"));
         work.onto(
-            Time(20),
+            Time(20).into(),
             Some("c".into()),
             reading(&[("T4", "T5")], &[("t4_words", "t5_words")]),
         );

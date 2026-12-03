@@ -288,7 +288,7 @@ impl Driver {
             at: Time(self.clock),
             launch: self.launch,
         };
-        handle(&self.flow, &mut self.work, now, event).expect("the event is taken")
+        handle(&self.flow, &mut self.work, now.into(), event).expect("the event is taken")
     }
 
     /// Where the work is saved, saves it and checks that it loads back as it is.

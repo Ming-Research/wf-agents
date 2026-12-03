@@ -67,7 +67,7 @@ fn the_moment_of_an_event_names_the_launch_its_taken_names_and_each_entry_reads_
         let taken = Taken { at, launch };
         let taken_by = match launch {
             Some(_) => handle(&w.flow, &mut w.work, taken, event),
-            None => handle(&w.flow, &mut w.work, at, event),
+            None => handle(&w.flow, &mut w.work, at.into(), event),
         };
         taken_by.expect("the event is taken");
         let added: Vec<Seq> = places(&w.work).into_iter().filter(|p| !seen.contains(p)).collect();

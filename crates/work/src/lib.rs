@@ -349,7 +349,8 @@ pub struct Time(pub u64);
 pub struct LaunchId(pub u64);
 
 /// When a thing that happened to a work was taken, and by which launch of the engine. A time alone, as what is tested
-/// or simulated has, is taken by no launch ([`From<Time>`]): the engine's own driver always gives the launch it runs on.
+/// or simulated has, is taken by no launch ([`From<Time>`]), which a site says by converting the time; the engine's own
+/// driver always gives the launch it runs on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Taken {
     pub at: Time,

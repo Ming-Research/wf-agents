@@ -1087,7 +1087,7 @@ mod tests {
             matters: true,
             value: None,
         };
-        let effects = engine::handle(&flow, &mut work, Time(0), wrote).expect("the request is taken");
+        let effects = engine::handle(&flow, &mut work, Time(0).into(), wrote).expect("the request is taken");
         let run = effects
             .iter()
             .find_map(|effect| match effect {
@@ -1103,9 +1103,9 @@ mod tests {
             hindrance: None,
             spent: Spent::NOTHING,
         };
-        engine::handle(&flow, &mut work, Time(1000), failed()).expect("the round fails");
-        engine::handle(&flow, &mut work, Time(3000), Event::Resumed).expect("the owner lets it on");
-        engine::handle(&flow, &mut work, Time(4000), failed()).expect("the round fails again");
+        engine::handle(&flow, &mut work, Time(1000).into(), failed()).expect("the round fails");
+        engine::handle(&flow, &mut work, Time(3000).into(), Event::Resumed).expect("the owner lets it on");
+        engine::handle(&flow, &mut work, Time(4000).into(), failed()).expect("the round fails again");
         let stretches = with_kept(&flow, &work, |kept| {
             stretches(kept, &[], &[], &[], Vec::new(), Time(9000))
         });
@@ -1139,7 +1139,7 @@ mod tests {
             matters: true,
             value: None,
         };
-        let effects = engine::handle(&flow, &mut work, Time(0), wrote).expect("the request is taken");
+        let effects = engine::handle(&flow, &mut work, Time(0).into(), wrote).expect("the request is taken");
         let run = effects
             .iter()
             .find_map(|effect| match effect {
@@ -1155,9 +1155,9 @@ mod tests {
             hindrance: None,
             spent: Spent::NOTHING,
         };
-        engine::handle(&flow, &mut work, Time(1000), failed()).expect("the round fails");
-        engine::handle(&flow, &mut work, Time(3000), Event::Resumed).expect("the owner lets it on");
-        engine::handle(&flow, &mut work, Time(4000), failed()).expect("the round fails again");
+        engine::handle(&flow, &mut work, Time(1000).into(), failed()).expect("the round fails");
+        engine::handle(&flow, &mut work, Time(3000).into(), Event::Resumed).expect("the owner lets it on");
+        engine::handle(&flow, &mut work, Time(4000).into(), failed()).expect("the round fails again");
         let read = |work: &Work, decided: &mut Decided| {
             with_kept(&flow, work, |kept| {
                 stretches_to(kept, &[], &[], &[], Vec::new(), Time(9000), Some(Time(9000)), decided)
@@ -1195,7 +1195,7 @@ mod tests {
             waits_for: Vec::new(),
             batch: None,
         };
-        engine::handle(&flow, &mut work, Time(5000), paused).expect("the owner pauses it");
+        engine::handle(&flow, &mut work, Time(5000).into(), paused).expect("the owner pauses it");
         let again = read(&work, &mut decided);
         assert_eq!(again, read(&work, &mut Decided::default()));
         assert_eq!(again.last(), Some(&stretch(5000, 9000, Went::Paused)));
@@ -1601,7 +1601,7 @@ mod tests {
         engine::handle_held(
             &flow,
             &mut work,
-            Time(8000),
+            Time(8000).into(),
             Event::Resumed,
             Room::FREE,
             engine::Gate::Agents,
@@ -1954,7 +1954,7 @@ mod tests {
         let flow = flow();
         let mut work = Work::default();
         let held = |work: &mut Work, at: u64, event: Event, gate: engine::Gate| {
-            engine::handle_held(&flow, work, Time(at), event, decide::Room::FREE, gate).expect("it is taken")
+            engine::handle_held(&flow, work, Time(at).into(), event, decide::Room::FREE, gate).expect("it is taken")
         };
         let paused = Event::Paused {
             by: Pauser::Owner,
@@ -1992,7 +1992,7 @@ mod tests {
             hindrance: None,
             spent: Spent::NOTHING,
         };
-        engine::handle(&flow, &mut work, Time(7000), failed).expect("the round fails");
+        engine::handle(&flow, &mut work, Time(7000).into(), failed).expect("the round fails");
         let got = with_kept(&flow, &work, |kept| {
             stretches(kept, &[], &[], &[], Vec::new(), Time(9000))
         });
@@ -2350,7 +2350,7 @@ mod tests {
             value: None,
         };
         let effects =
-            engine::handle(flow, &mut work, Time(0), wrote("Greet.".to_string())).expect("the request is taken");
+            engine::handle(flow, &mut work, Time(0).into(), wrote("Greet.".to_string())).expect("the request is taken");
         let run = effects
             .iter()
             .find_map(|effect| match effect {
@@ -2367,7 +2367,7 @@ mod tests {
             spent: Spent::NOTHING,
         };
         let held = |work: &mut Work, at: u64, event: Event, gate: engine::Gate| {
-            engine::handle_held(flow, work, Time(at), event, decide::Room::FREE, gate).expect("it is taken")
+            engine::handle_held(flow, work, Time(at).into(), event, decide::Room::FREE, gate).expect("it is taken")
         };
         let mut writes: std::collections::VecDeque<u64> = writes.iter().copied().collect();
         // The writes before this time, held back while the agents' wait holds the round, which it does from 3000 to 6000.
@@ -2382,13 +2382,13 @@ mod tests {
             }
         };
         write_before(&mut work, 1000);
-        engine::handle(flow, &mut work, Time(1000), failed()).expect("the round fails");
+        engine::handle(flow, &mut work, Time(1000).into(), failed()).expect("the round fails");
         write_before(&mut work, 3000);
         held(&mut work, 3000, Event::Resumed, engine::Gate::Agents);
         write_before(&mut work, 6000);
         held(&mut work, 6000, Event::Look, engine::Gate::Open);
         write_before(&mut work, 7000);
-        engine::handle(flow, &mut work, Time(7000), failed()).expect("the round fails again");
+        engine::handle(flow, &mut work, Time(7000).into(), failed()).expect("the round fails again");
         write_before(&mut work, u64::MAX);
         work
     }

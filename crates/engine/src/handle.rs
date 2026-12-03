@@ -24,7 +24,7 @@ use work::{
 /// Takes one thing that happened to the work, at the time the driver's clock gives, and gives what is to be done for
 /// it outside the engine, were nothing outside the work to hold it back ([`Room::FREE`], [`Gate::Open`]). Where the
 /// records cannot be those of a work nothing is given: the deciding code says so when asked.
-pub fn handle(flow: &Compiled, work: &mut Work, now: impl Into<Taken>, event: Event) -> Result<Vec<Effect>, Refused> {
+pub fn handle(flow: &Compiled, work: &mut Work, now: Taken, event: Event) -> Result<Vec<Effect>, Refused> {
     handle_held(flow, work, now, event, Room::FREE, Gate::Open)
 }
 
@@ -34,7 +34,7 @@ pub fn handle(flow: &Compiled, work: &mut Work, now: impl Into<Taken>, event: Ev
 pub fn handle_in(
     flow: &Compiled,
     work: &mut Work,
-    now: impl Into<Taken>,
+    now: Taken,
     event: Event,
     room: Room,
 ) -> Result<Vec<Effect>, Refused> {
@@ -47,7 +47,7 @@ pub fn handle_in(
 pub fn handle_with(
     flow: &Compiled,
     work: &mut Work,
-    now: impl Into<Taken>,
+    now: Taken,
     event: Event,
     gate: Gate,
 ) -> Result<Vec<Effect>, Refused> {
@@ -60,7 +60,7 @@ pub fn handle_with(
 pub fn handle_held(
     flow: &Compiled,
     work: &mut Work,
-    now: impl Into<Taken>,
+    now: Taken,
     event: Event,
     room: Room,
     hold: impl Into<Hold>,
@@ -74,14 +74,14 @@ pub fn handle_held(
 pub fn handle_then(
     flow: &Compiled,
     work: &mut Work,
-    now: impl Into<Taken>,
+    now: Taken,
     event: Event,
     room: Room,
     hold: impl Into<Hold>,
     then: &dyn Fn(&Compiled, &Work) -> Vec<Event>,
 ) -> Result<Vec<Effect>, Refused> {
     let hold: Hold = hold.into();
-    let taken = now.into();
+    let taken = now;
     let now = taken.at;
     let returned = match &event {
         Event::Returned { run, .. } => Some(*run),
@@ -164,14 +164,8 @@ pub fn handle_then(
 /// What its records keep with no flow is taken: what a round under way of a run abandoned came to, the results of its
 /// calls, its pauses, its pull requests and the letting go of what it holds outside, which `let_go` words where it
 /// failed, as the engine's pause of the work. Anything else would be decided by a flow, and is refused.
-pub fn handle_ended(
-    end: End,
-    let_go: &str,
-    work: &mut Work,
-    now: impl Into<Taken>,
-    event: Event,
-) -> Result<Vec<Effect>, Refused> {
-    let taken = now.into();
+pub fn handle_ended(end: End, let_go: &str, work: &mut Work, now: Taken, event: Event) -> Result<Vec<Effect>, Refused> {
+    let taken = now;
     let from = work.tick();
     let releasing = release(Some(end), work).is_some();
     match event {

@@ -425,7 +425,7 @@ fn words_to_a_work_that_has_ended_are_refused_and_go_to_no_cell() {
         to: To::Line("engineer".into()),
         words: "Too late.".to_string(),
     };
-    let refused = engine::handle(&sim.flow, &mut sim.work, engine::Time(1_000), said);
+    let refused = engine::handle(&sim.flow, &mut sim.work, engine::Time(1_000).into(), said);
     assert_eq!(refused, Err(engine::Refused::NoOneSpokenTo(NoOne::Ended)));
     assert_eq!(sim.versions("i1_words").len(), entries, "nothing is written");
 }
@@ -1985,7 +1985,7 @@ fn an_answer_to_the_questions_of_a_cell_since_skipped_runs_the_cell_in_charge() 
         to: To::Line("engineer".into()),
         words: "Which name does the item give?".to_string(),
     };
-    let refused = engine::handle(&sim.flow, &mut sim.work, engine::Time(1_000), said);
+    let refused = engine::handle(&sim.flow, &mut sim.work, engine::Time(1_000).into(), said);
     assert_eq!(
         refused,
         Err(engine::Refused::NoOneSpokenTo(NoOne::Skipped(CellId::from("R1"))))

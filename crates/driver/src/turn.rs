@@ -309,7 +309,7 @@ mod tests {
             matters: true,
             value: None,
         };
-        engine::handle(&flow, &mut work, Time(1000), wrote).expect("the request is taken");
+        engine::handle(&flow, &mut work, Time(1000).into(), wrote).expect("the request is taken");
         let head = WorkHead {
             number: WorkNumber(1),
             item: ItemNumber(1),
