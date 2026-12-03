@@ -243,6 +243,10 @@ fn read_only(path: &Path) -> Result<Connection, Fault> {
     )?)
 }
 
+/// The migration that made the accounts keep the kind of their credential. A database that lacks it was made by a program
+/// from before an account could be a login, and every account in it is a token.
+pub const ACCOUNT_KINDS_MIGRATION: &str = "202611302100-keep-the-kind-of-each-account-added.sql";
+
 /// Why the store did not do what it was asked.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Fault {
@@ -296,6 +300,14 @@ pub enum Divergence {
     Changed,
     /// The work lacks the entry.
     Missing,
+}
+
+impl Fault {
+    /// Whether the store was refused for lacking the migration that made the accounts keep their kind: its accounts are
+    /// all tokens, though it is not one this program reads.
+    pub fn lacks_account_kinds(&self) -> bool {
+        matches!(self, Fault::MigrationsNotDone(lacking) if lacking.iter().any(|name| name == ACCOUNT_KINDS_MIGRATION))
+    }
 }
 
 /// Why the store failed, as a clause.

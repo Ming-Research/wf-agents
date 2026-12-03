@@ -34,8 +34,9 @@ wf-agents runs coding agents through a defined flow.
   run by its number and its jobs, its nightly runs, its pull requests and its runners, and how many requests the
   GitHub App may still make; and whether the agents' program starts and its service answers under the account in use
   (or `--account`), with that account's usage. The account's credential is what the store says it was added as: a token
-  of the keychain, or a login directory, of which the check runs the program in a copy. Where the store cannot be read,
-  as the store of an engine that is not yet this program's, `--account` is a token. It fails where it finds a fault. It
+  of the keychain, or a login directory, of which the check runs the program in a copy. Where the store is
+  one of an engine from before an account could be a login, which keeps no kind, `--account` is a token, and the check
+  says so; a store refused for any other reason is a fault. It fails where it finds a fault. It
   only reads: it writes nothing to the data directory, GitHub or a project, takes no hold of the data directory, and so
   runs beside a running engine; the one short request to the agents' service spends a little of the account's usage,
   and the runs made since a time cost up to ten more requests for each workflow whose latest runs are not every run. It

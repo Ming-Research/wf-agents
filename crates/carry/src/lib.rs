@@ -384,8 +384,7 @@ fn github_host(
     (data, gh_dir): (&Path, &Path),
     ids: (uuid::Uuid, Arc<host::github::Machines>),
 ) -> Result<host::GitHub<host::github::Gh>, String> {
-    // default: no tokens given means use the login keychain, which the doc says, and an unset `HOME` means there is no
-    // home directory to withhold from the agents' view.
+    // default: an unset `HOME` means there is no home directory to withhold from the agents' view.
     let env = |name: &str| std::env::var(name).ok();
     let merging = (declaration.pull_request.as_ref())
         .ok_or_else(|| format!("projects.{name}: {} has no [pull_request]", flow::agents::DECLARATION))?;

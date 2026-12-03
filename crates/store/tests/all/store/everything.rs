@@ -5,8 +5,8 @@
 //! if it had never been set.
 
 use store::{
-    AccountAct, AccountKind, AccountRecord, AccountTaker, Fault, PauseBatch, RetiredPause, SlotsRecord, StopAct,
-    StopRecord, Switch, migration_names,
+    ACCOUNT_KINDS_MIGRATION, AccountAct, AccountKind, AccountRecord, AccountTaker, Fault, PauseBatch, RetiredPause,
+    SlotsRecord, StopAct, StopRecord, Switch, migration_names,
 };
 
 use super::opening::{SCHEMA_1, all_migrations, done, done_before, migrate_before, shape};
@@ -517,12 +517,29 @@ fn the_accounts_of_a_file_that_is_not_there_or_is_of_other_migrations_than_the_p
     .expect("the name is taken away");
     file.execute("DELETE FROM migrations WHERE name = ?1", [&last])
         .expect("a name is taken away");
+    let before = dump(&db.path);
+    let refused = Store::read_accounts(&db.path);
+    assert_eq!(refused, Err(Fault::MigrationsNotDone(vec![last.clone()])));
+    assert!(
+        !refused.unwrap_err().lacks_account_kinds(),
+        "a store that has the kind of its accounts and lacks another migration is said to have none"
+    );
+    assert_eq!(dump(&db.path), before, "the read changed the database");
+    // A store that lacks the migration that made the accounts keep their kind is told so, with the others it lacks.
+    assert!(migration_names().contains(&ACCOUNT_KINDS_MIGRATION));
+    file.execute("DELETE FROM migrations WHERE name = ?1", [ACCOUNT_KINDS_MIGRATION])
+        .expect("a name is taken away");
     drop(file);
     let before = dump(&db.path);
+    let refused = Store::read_accounts(&db.path);
     assert_eq!(
-        Store::read_accounts(&db.path),
-        Err(Fault::MigrationsNotDone(vec![last]))
+        refused,
+        Err(Fault::MigrationsNotDone(vec![
+            ACCOUNT_KINDS_MIGRATION.to_string(),
+            last
+        ]))
     );
+    assert!(refused.unwrap_err().lacks_account_kinds());
     assert_eq!(dump(&db.path), before, "the read changed the database");
 }
 
