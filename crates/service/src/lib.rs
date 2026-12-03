@@ -1331,7 +1331,7 @@ impl Service {
         count: fn(&work::Work) -> usize,
     ) -> Result<(bool, Vec<Todo>), Fault> {
         // default: a work the driver does not hold has kept nothing, so none is counted, before and after alike.
-        let kept_of = |this: &Self| this.driver.work(work).map_or(0, |kept| count(&kept.work));
+        let kept_of = |this: &Self| this.driver.work(work).map_or(0, |kept| count(kept.work));
         // default: a work with nothing held back holds none, and none is the count of what is held.
         let held_of = |this: &Self| this.held_events.get(&work).map_or(0, Vec::len);
         let (kept_before, held_before) = (kept_of(self), held_of(self));
