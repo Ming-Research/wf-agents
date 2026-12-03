@@ -551,6 +551,14 @@ impl<'a> Waits<'a> {
         })
     }
 
+    /// Whether something of the work began to run after `a` and before `b`, so that the two times, both waits, have a
+    /// round between them.
+    fn ran_between(&self, a: Time, b: Time) -> bool {
+        // The stretches of `busy` are in order and do not touch, so only the first that began after `a` can.
+        let began = self.busy.partition_point(|(x, _)| *x <= a);
+        self.busy.get(began).is_some_and(|(x, _)| *x < b)
+    }
+
     /// The times at which what holds the work may change: as something happened to it, and as what holds every work
     /// changed, from the first of its time to the last, in order. None where it has no time yet.
     fn points(&self) -> Vec<Time> {
@@ -595,7 +603,8 @@ impl<'a> Waits<'a> {
     /// decided at each time. Whether a time is one something ran in or is outside the span, what the engine held back
     /// and what held every work at once are worked out at every time. What the records decide, which is the dear part
     /// (the walk reads all the records before the time), is looked at only at the two ends of a run: times in a row that
-    /// are all waits and are alike but for the records before them. Where the two ends of a run are the same wait, the
+    /// are all waits, are alike but for the records before them, and have no round of the work between any two of them,
+    /// whether or not a time given falls in it. Where the two ends of a run are the same wait, the
     /// times between are taken as that wait; where they differ the run is cut at its middle and each half looked at in
     /// the same way. So a wait that began and ended between two times looked at, and left the work waiting as it was,
     /// is not seen; one that is seen is seen at the time it began. The times are given in order: the times the work's
@@ -617,7 +626,10 @@ impl<'a> Waits<'a> {
                     while let Some(Standing::Waiting { key: next, cannot_run }) =
                         standing.get(at + run.len()).copied().flatten()
                     {
-                        if next.but_for_place() != key.but_for_place() {
+                        // A round that ran between two of the times ends the run, whether or not a time given falls
+                        // inside it: a bar is given only the times that wait.
+                        let (prev, this) = (points[at + run.len() - 1], points[at + run.len()]);
+                        if next.but_for_place() != key.but_for_place() || self.ran_between(prev, this) {
                             break;
                         }
                         run.push((next, cannot_run));
@@ -1327,6 +1339,35 @@ mod tests {
                 looking.decided.len(),
                 exact.decided.len()
             );
+        });
+    }
+
+    // A bar is given only the times that wait, with the times of its rounds left out, and the waits either side of a round
+    // are still two runs: the work here waits for the owner from 1000 to 3000, for the agents' wait from 3000 to 6000,
+    // runs a round to 7000 and waits for the owner again, so that the first and the last time given are the same wait
+    // and the one between them is not. Fails where a round no time given falls in does not end a run, as the wait between
+    // is then taken for the owner's.
+    #[test]
+    fn the_waits_either_side_of_a_round_are_two_runs_where_no_time_given_falls_in_the_round() {
+        let flow = flow();
+        let work = held_back(&flow);
+        with_kept(&flow, &work, |kept| {
+            let waits = || {
+                let mut waits = Waits::new(*kept, &[], &[], &[], Vec::new(), Time(20_000));
+                waits.until = waits.until.map(|until| until.max(Time(20_000)));
+                waits
+            };
+            let (mut exact, mut looking) = (waits(), waits());
+            let waiting: Vec<Time> = (0..200u64)
+                .map(|i| Time(i * 100))
+                .filter(|at| exact.at(*at).is_some())
+                .collect();
+            assert!(exact.at(Time(6500)).is_none(), "a round runs from 6000 to 7000");
+            let by_time: Vec<Option<Went>> = waiting.iter().map(|at| exact.at(*at)).collect();
+            let kinds: std::collections::BTreeSet<Went> = by_time.iter().flatten().copied().collect();
+            assert!(kinds.len() >= 2, "the work waits for {kinds:?}");
+            assert_eq!(by_time.first(), by_time.last(), "the first and the last time given are the same wait");
+            assert_eq!(looking.wents(&waiting), by_time);
         });
     }
 

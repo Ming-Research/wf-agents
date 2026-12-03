@@ -119,8 +119,9 @@ run's two ends only; where the two ends are the same wait the times between take
 at its middle and each half is looked at in the same way, down to two neighbours (`Waits::wents`). A work that ended keeps
 its stretches by that reading at every time its waits may change at (`time::stretches`). The bar of a work going on asks
 the same reading (`Waits::wents`) at the middle of each of its cells that less than half ran, where before it asked the
-exact reading (`Waits::at`) for each such cell. The next section gives why it does not read the stretches the kept bar
-is made of.
+exact reading (`Waits::at`) for each such cell. The bar is given only the cells' times that wait, so a run also ends where a round of the work ran between two
+times given, whether or not a time given falls in it; else the waits either side of a round are one run, and where
+its two ends are alike the wait between them is drawn as theirs. The next section gives why it does not read the stretches the kept bar is made of.
 
 Readings of the same scratch work as above (a work the engine paused after its second failed round, N writes ten
 milliseconds apart after it), the exact reading (`Waits::at` at every time, which the tests keep as the oracle) and the
