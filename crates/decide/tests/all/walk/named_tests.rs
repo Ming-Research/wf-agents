@@ -131,10 +131,7 @@ fn a_test_of_all_content_holds_only_while_every_block_it_reads_holds_anything() 
     let annotated = || {
         let cells = vec![
             cell("planner", &["brief"], &["plan", "edits", "notes"]),
-            on_test(
-                "both_held",
-                cell("reviewer", &["plan", "edits", "notes"], &["review"]),
-            ),
+            on_test("both_held", cell("reviewer", &["plan", "edits", "notes"], &["review"])),
             cell("merge", &["plan"], &[]),
         ];
         let both = Test {

@@ -358,6 +358,8 @@ fn a_work_held_by_a_test_of_all_content_is_stalled_until_every_block_it_reads_ho
         vec![cell("first", &["brief"], &["a", "b"]), merge],
         BTreeMap::from([("handed_in".into(), both)]),
     );
+    w.written_by_cells("a");
+    w.written_by_cells("b");
     w.person_writes("brief");
     // One of them written: the other has nothing, so the test does not hold and nothing will run to write it.
     w.run("first", &[("a", Matters)]);

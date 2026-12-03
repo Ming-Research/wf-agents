@@ -527,11 +527,7 @@ fn the_check_waits_for_the_reviews_yes_whatever_main_does() {
     w.hands_in("P1", &[("plan_ok", Some("yes"))], Vec::new());
     w.on(wrote("plan_ok", Outsider::Person, Some("no")));
     // While the tree's review judges, the work is busy with its round and waits for no one.
-    assert!(
-        matches!(w.decision(), Decision::Busy { .. }),
-        "{:?}",
-        w.decision()
-    );
+    assert!(matches!(w.decision(), Decision::Busy { .. }), "{:?}", w.decision());
     w.hands_in("P2", &[("tree_ok", Some("yes"))], Vec::new());
     for _ in 0..3 {
         let Decision::Wait { at, on } = w.decision() else {
