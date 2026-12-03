@@ -45,6 +45,7 @@ use answering::Answering;
 
 use crate::branch::{self, Looking};
 use crate::changed;
+use crate::file_changes;
 use crate::git::{self, Started};
 use crate::held::{Failing, Held, Stop};
 use crate::host::{Asking, Branch, Failed, Host, NotMerged};
@@ -885,7 +886,7 @@ pub(crate) async fn check(
         let paths = &gate.protecting.paths;
         let change = {
             let _held = repository.lock().await;
-            protected::change(place, &checked.main, &checked.commit, paths).await
+            file_changes::change(place, &checked.main, &checked.commit, paths).await
         };
         let change = match change {
             Ok(change) => change,

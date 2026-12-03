@@ -110,7 +110,15 @@ fn the_engineer_s_outline_holds_each_cell_in_order_with_what_reading_a_work_on_i
     );
     assert_eq!(
         t2.reads.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(),
-        ["plan", "background", "tree", "tree_entries", "test_times", "test_runs", "expected_files"]
+        [
+            "plan",
+            "background",
+            "tree",
+            "tree_entries",
+            "test_times",
+            "test_runs",
+            "expected_files"
+        ]
     );
     // The tests' times are read where the change and its tests are written and judged, and watched by no cell: what the
     // engine writes of them as a run reports them runs none.
