@@ -298,6 +298,51 @@ async fn an_account_is_added_once_its_token_is_checked_and_no_answer_holds_a_tok
     }
 }
 
+// A token the keychain cannot keep, though the service took it, is not recorded as an account: the page says the
+// keychain's words without the token, and no account stands that has no token to run under. Taken up again when the
+// keychain keeps, it is added. Fails where the account is recorded before its token is kept.
+#[tokio::test(start_paused = true)]
+async fn a_token_the_keychain_cannot_keep_is_no_account_and_the_page_says_the_keychains_words() {
+    let tokens = Arc::new(KeptTokens::new());
+    let (router, _dir) = serving(tokens.clone());
+    tokens.fail_keeping(Some(
+        "the login keychain did not keep the token: User interaction is not allowed",
+    ));
+    let (status, said) = post(&router, PATH, &add("work", "sk-ant-oat01-good")).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        said["error"],
+        "No account was added: the login keychain did not keep the token: User interaction is not allowed."
+    );
+    assert!(!said.to_string().contains("sk-ant"), "{said}");
+    assert_eq!(names(&get_json(&router, PATH).await), Vec::<String>::new());
+    assert_eq!(tokens.names(), Vec::<String>::new());
+    tokens.fail_keeping(None);
+    assert_eq!(
+        post(&router, PATH, &add("work", "sk-ant-oat01-good")).await,
+        (StatusCode::OK, nothing())
+    );
+    assert_eq!(names(&get_json(&router, PATH).await), ["work"]);
+}
+
+// A name that is a path, or is no name, is refused for a login before the check is made or anything is recorded, in
+// words that name the rule: a login's name is a part of the path of its directory. Fails where a name that goes
+// elsewhere is checked or recorded.
+#[tokio::test(start_paused = true)]
+async fn a_login_whose_name_is_a_path_is_refused_and_nothing_is_recorded() {
+    let tokens = Arc::new(KeptTokens::new().with_login("codex login").without_usage());
+    let (router, _dir) = serving(tokens.clone());
+    for name in ["../outside", "/etc", "Work", "a b", ""] {
+        let (status, said) = post(&router, PATH, &json!({ "kind": "addLogin", "name": name })).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{name:?}");
+        assert!(
+            said["error"].as_str().is_some_and(|e| e.contains("is no account's name")),
+            "{name:?}: {said}"
+        );
+    }
+    assert_eq!(names(&get_json(&router, PATH).await), Vec::<String>::new());
+}
+
 // An account of a login directory is added once the check under its directory passes, with no token kept: a sign-in
 // the program cannot run in is refused with its words and records nothing, one at its usage limit is added saying its
 // reset, one well is added; it is listed as a login, lasting until no time since the program renews it, beside a token's

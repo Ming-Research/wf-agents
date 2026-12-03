@@ -99,3 +99,27 @@ fn faults_of_every_kind_are_said_in_one_run() {
     assert!(!said.contains("panicked"), "{said}");
     assert_eq!(names(&data), Vec::<String>::new());
 }
+
+// The data directory's settings file of the agents' program that gives it a credential is said by `settings check`, as
+// it keeps the engine from starting, and the command writes nothing in the data directory; one that gives none is not
+// said. Fails where the check passes over the file, or makes a file of its own.
+#[test]
+fn a_settings_file_of_the_program_that_gives_it_a_credential_fails_the_check_and_writes_nothing() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let data = dir.path().join("data");
+    let profile = data.join("profile");
+    std::fs::create_dir_all(&profile).expect("the program's directory");
+    let file = dir.path().join("install.toml");
+    std::fs::write(&file, sample()).expect("written");
+    std::fs::write(profile.join("settings.json"), r#"{"apiKeyHelper": "echo key"}"#).expect("written");
+    let out = run(&[Path::new("--data"), &data, Path::new("--settings"), &file]);
+    assert!(!out.status.success(), "{out:?}");
+    let said = stderr(&out);
+    assert!(said.contains("settings.json") && said.contains("apiKeyHelper"), "{said}");
+    assert!(!said.contains("panicked"), "{said}");
+    assert_eq!(names(&data), vec!["profile".to_string()]);
+    assert_eq!(names(&profile), vec!["settings.json".to_string()]);
+    std::fs::write(profile.join("settings.json"), "{}").expect("written");
+    let said = stderr(&run(&[Path::new("--data"), &data, Path::new("--settings"), &file]));
+    assert!(!said.contains("settings.json"), "{said}");
+}

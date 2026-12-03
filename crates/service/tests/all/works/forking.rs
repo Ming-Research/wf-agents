@@ -6,7 +6,7 @@
 use decide::RunId;
 use engine::Event;
 use service::{Act, ForkFailed, Forked, Message, Refusal};
-use store::WorkNumber;
+use store::{AccountAct, WorkNumber};
 use work::{Left, Spent};
 
 use crate::works::{ACCOUNT, Trial};
@@ -58,7 +58,7 @@ impl Trial {
     }
 
     fn will_answer(&self, answer: Result<Forked, ForkFailed>) {
-        self.forks.lock().expect("the forks").push_back(answer);
+        self.forks.answers.lock().expect("the forks").push_back(answer);
     }
 }
 
@@ -90,6 +90,27 @@ fn took() -> Spent {
         output_tokens: 30,
         ..Spent::NOTHING
     }
+}
+
+// The fork is given the accounts and the usage limits as they stand when it is asked, by which the carrier chooses the
+// account it runs under: the owner took another account after the round ran, and the fork is given that one in use
+// beside the one the session's try ran under, both still live. Milliseconds of the paused clock, nothing run.
+#[tokio::test(start_paused = true)]
+async fn a_fork_is_given_the_accounts_as_they_stand_when_it_is_asked() {
+    let mut trial = Trial::warm();
+    let (_, work) = trial.add("Greet the user", &[]);
+    trial.act(work, Act::Resume).unwrap();
+    let run = trial.first_run(work).await;
+    trial.account("second", AccountAct::Added);
+    trial.account("second", AccountAct::Taken);
+    trial.will_answer(Ok(answered(took())));
+    let asked = trial.fork(work, run, "Which words can be read two ways?").await;
+    assert!(matches!(asked, Ok(Some(Ok(_)))), "{asked:?}");
+    let given = trial.forks.asked.lock().expect("the forks asked").clone();
+    assert_eq!(given.len(), 1);
+    assert_eq!(given[0].accounts.in_use(), Some("second"), "the one in use as it is asked");
+    assert!(given[0].accounts.is_live(ACCOUNT), "the account the round ran under is still live");
+    assert!(given[0].limits.is_empty(), "no usage limit stands");
 }
 
 // Reads: the fork's run, round and what it took are what the work keeps, as one entry of its own.
