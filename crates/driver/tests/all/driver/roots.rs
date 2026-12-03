@@ -493,7 +493,7 @@ fn an_item_added_under_an_item_it_depends_on_is_refused_as_a_circle() {
         ..new_item("round", &[below], "short")
     };
     let failed = h.refused(|d, now| d.add(now, new).map(drop));
-    let Failed::NotChanged { refused, .. } = failed else {
+    let Failed::NotChanged { refused, .. } = &failed else {
         panic!("{failed:?}")
     };
     assert!(matches!(refused[..], [NotMade { why: Refused::Unchangeable(Unchangeable::Circle(_)), .. }]));
