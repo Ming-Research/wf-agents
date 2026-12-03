@@ -308,6 +308,15 @@ async fn a_block_the_outside_writes_is_given_with_the_name_of_its_source_and_a_b
     assert_eq!(answer["flow"]["tests"][0]["reads"], json!(["go", "content"]));
 }
 
+/// The first fault an answer gives for this file, whatever faults other files give before it.
+fn fault_in(answer: &Value, file: &str) -> Value {
+    let faults = answer["faults"].as_array().expect("the answer gives faults");
+    let fault = faults.iter().find(|fault| fault["file"] == file);
+    fault
+        .unwrap_or_else(|| panic!("no fault in {file}: {faults:?}"))
+        .clone()
+}
+
 #[tokio::test]
 async fn the_faults_of_named_tests_and_of_sources_are_given_with_their_blocks() {
     let source = set(tiny(), "blocks/request.toml", "from = \"mirror\"\n");
@@ -365,9 +374,9 @@ async fn the_faults_of_named_tests_and_of_sources_are_given_with_their_blocks() 
         "outputs = [\"plan\", \"content\"]",
     );
     let router = serve(&Shared::new(Ok(source)));
-    let faults = &get_json(&router, "/api/v1/flows/shown").await["faults"];
+    let faults = get_json(&router, "/api/v1/flows/shown").await;
     assert_eq!(
-        faults[1],
+        fault_in(&faults, "tests/may_merge.toml"),
         json!({
             "file": "tests/may_merge.toml",
             "field": "reads[0]",
@@ -377,9 +386,9 @@ async fn the_faults_of_named_tests_and_of_sources_are_given_with_their_blocks() 
 
     let source = edit(tiny(), "tests/may_merge.toml", "reads = [\"go\"]", "reads = []");
     let router = serve(&Shared::new(Ok(source)));
-    let faults = &get_json(&router, "/api/v1/flows/shown").await["faults"];
+    let faults = get_json(&router, "/api/v1/flows/shown").await;
     assert_eq!(
-        faults[1],
+        fault_in(&faults, "tests/may_merge.toml"),
         json!({
             "file": "tests/may_merge.toml",
             "field": "reads",
