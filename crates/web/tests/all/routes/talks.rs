@@ -10,8 +10,8 @@ use store::Store;
 use tokio::sync::broadcast::error::TryRecvError;
 
 use crate::routes::{
-    START, get_json, levels, pass, post, post_text, projects, refused, running, running_kept, times, trial_dir,
-    trial_flow, trial_has, trial_script,
+    START, add_item, get_json, levels, pass, post, post_text, projects, refused, running, running_kept, times,
+    trial_dir, trial_flow, trial_has, trial_script,
 };
 
 /// An item of the trial flow, of this project, added held: no work of it is going on.
@@ -25,9 +25,9 @@ fn item(title: &str, project: &str) -> Value {
     })
 }
 
-/// Adds the item and says what number it was given.
+/// Adds the item, under a home of its own, and says what number it was given: the home has the number before it.
 async fn added(router: &Router, title: &str, project: &str) -> u64 {
-    let (status, body) = post(router, "/api/v1/items", &item(title, project)).await;
+    let (status, body) = add_item(router, &item(title, project)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     body["item"].as_u64().unwrap()
 }
@@ -80,7 +80,7 @@ async fn an_item_with_no_work_going_on_has_a_talk_that_is_said_listed_and_read_w
     assert_eq!(
         page,
         json!({ "talks": [{
-            "item": 1,
+            "item": 2,
             "title": "Greet the user",
             "project": "trial",
             "messages": 2,
@@ -96,11 +96,11 @@ async fn an_item_with_no_work_going_on_has_a_talk_that_is_said_listed_and_read_w
         says(router, item, "architect", 1, "It waits for the owner.").await,
         (StatusCode::OK, json!({ "n": 3 }))
     );
-    let talk = get_json(router, "/api/v1/items/1/talk").await;
+    let talk = get_json(router, "/api/v1/items/2/talk").await;
     assert_eq!(
         talk,
         json!({
-            "item": 1,
+            "item": 2,
             "title": "Greet the user",
             "project": "trial",
             "messages": [
@@ -172,10 +172,10 @@ async fn a_message_that_cannot_be_kept_is_refused_with_why_and_nothing_is_kept()
     let running = running();
     let router = &running.router;
     added(router, "Greet the user", "trial").await;
-    let (status, body) = says(router, 1, "owner", 0, "  ").await;
+    let (status, body) = says(router, 2, "owner", 0, "  ").await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(body["error"], json!("A message of the item's talk says nothing."));
-    let (status, body) = says(router, 1, "owner", 2, "Hello.").await;
+    let (status, body) = says(router, 2, "owner", 2, "Hello.").await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(
         body["error"],
@@ -186,18 +186,18 @@ async fn a_message_that_cannot_be_kept_is_refused_with_why_and_nothing_is_kept()
         (status, &body["error"]),
         (StatusCode::NOT_FOUND, &json!("There is no item #9."))
     );
-    let (status, _) = post_text(router, "/api/v1/items/1/talk", "not json").await;
+    let (status, _) = post_text(router, "/api/v1/items/2/talk", "not json").await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     let (status, _) = post(
         router,
-        "/api/v1/items/1/talk",
+        "/api/v1/items/2/talk",
         &json!({ "from": "owner", "after": 0, "text": "Hello.", "more": 1 }),
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     let (status, _) = post(
         router,
-        "/api/v1/items/1/talk",
+        "/api/v1/items/2/talk",
         &json!({ "from": "someone", "after": 0, "text": "Hello." }),
     )
     .await;
@@ -210,7 +210,7 @@ async fn a_message_that_cannot_be_kept_is_refused_with_why_and_nothing_is_kept()
     let (status, _) = refused(router, "/api/v1/items/abc/talk").await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(get_json(router, "/api/v1/talks").await, json!({ "talks": [] }));
-    assert_eq!(get_json(router, "/api/v1/items/1/talk").await["messages"], json!([]));
+    assert_eq!(get_json(router, "/api/v1/items/2/talk").await["messages"], json!([]));
 }
 
 // Reference: #556 as the owner settled it: the page learns of a new message as it learns of other changes, so that its
@@ -235,7 +235,7 @@ async fn a_message_sends_the_notice_of_a_change_of_its_items_work() {
     pass(2000).await;
     let mut changes = handle.changes();
     while changes.try_recv().is_ok() {}
-    assert_eq!(says(router, 1, "architect", 0, "A question.").await.0, StatusCode::OK);
+    assert_eq!(says(router, 2, "architect", 0, "A question.").await.0, StatusCode::OK);
     pass(1000).await;
     let mut named = Vec::new();
     loop {
@@ -245,7 +245,7 @@ async fn a_message_sends_the_notice_of_a_change_of_its_items_work() {
             Err(e) => panic!("the changes cannot be read: {e:?}"),
         }
     }
-    assert_eq!(named, [1], "the notices name other than the item's work");
+    assert_eq!(named, [2], "the notices name other than the item's work");
 }
 
 // Reference: #556 as the owner settled it: a new message of the architect, an answer or a question alike, is one area
@@ -268,12 +268,12 @@ async fn the_architects_message_is_new_in_a_followed_item_and_the_owners_clear_c
     let mut first = Value::Null;
     for _ in 0..100 {
         first = get_json(router, "/api/v1/items").await;
-        if first["items"][0]["work"]["followed"].is_boolean() {
+        if first["items"][1]["work"]["followed"].is_boolean() {
             break;
         }
         pass(250).await;
     }
-    let work = &first["items"][0]["work"];
+    let work = &first["items"][1]["work"];
     assert_eq!(
         work["followed"],
         json!(true),
@@ -324,7 +324,7 @@ async fn what_the_owner_said_before_the_engine_started_again_is_given_by_talks_o
     added(&running.router, "Greet the user", "trial").await;
     pass(1000).await;
     assert_eq!(
-        says(&running.router, 1, "owner", 0, "Said before.").await.0,
+        says(&running.router, 2, "owner", 0, "Said before.").await.0,
         StatusCode::OK
     );
     let restarted = web::talks::Talks::open(&file).expect("the talks open");
@@ -338,7 +338,7 @@ async fn what_the_owner_said_before_the_engine_started_again_is_given_by_talks_o
         talk,
         [&json!({
             "kind": "talk",
-            "of": { "work": 1, "item": 1, "title": "Greet the user" },
+            "of": { "work": 2, "item": 2, "title": "Greet the user" },
             "since": START + 1000,
             "messages": 1,
         })],
