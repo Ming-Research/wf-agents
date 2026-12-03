@@ -15,10 +15,8 @@ design tree.
    needs?
 2. Is it well built, by the standards of software engineering?
 3. Does the change reach every place where the same thing happens, not only the one the item names?
-4. Does each decision in `decisions`, and each one the code makes that `decisions` does not list, rest on a reason that
-   holds?
-5. Is each exception that the change gives a check a deliberate design choice, not a fault it hides?
-6. Is each change to a file the project protects one the work needs?
+4. Is each exception that the change gives a check a deliberate design choice, not a fault it hides?
+5. Is each change to a file the project protects one the work needs?
 
 In the why of `review_ok`, answer each question by its number: what you checked and what you found. A question you did
 not check is a point: say what must be shown. Write every point in `review` at once. Leave out preferences: the engineer
@@ -47,7 +45,6 @@ tree_entries = "latest"
 review = "all"
 code = "last_and_latest"
 title = "latest"
-decisions = "last_and_latest"
 evidence = "latest"
 plan_owner = "last_and_latest"
 plan_agent = "last_and_latest"
