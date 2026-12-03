@@ -1750,7 +1750,7 @@ describe('the console page', () => {
     await expect.poll(found).toEqual(['#26', '#27', '#30', '#31']);
     const rows = () => [...container.querySelectorAll('.console-found-row')];
     // The pointer comes onto the row as the page hears it: the browser's own (`userEvent.hover`) takes over a second to
-    // arrive; the browser's own pointer is used in the click of the test below and on the legend's mark.
+    // arrive; the browser's own pointer is used in the click of the test below and in the test of the legend's fade.
     (rows()[2] as HTMLElement).dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
     await expect
       .poll(() => rows().map((r) => r.getAttribute('aria-selected')))
