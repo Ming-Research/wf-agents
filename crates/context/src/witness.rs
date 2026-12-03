@@ -751,7 +751,7 @@ impl Node {
 
     fn key_of(&self) -> (String, u64) {
         let mut hasher = DefaultHasher::new();
-        let cell = match self.sim.round() {
+        let (cell, versions) = match self.sim.round() {
             Some(round) => {
                 let spec = self.sim.cell(&round);
                 if spec.line.is_some() {
@@ -770,15 +770,19 @@ impl Node {
                         .map(|s| s.cell.clone());
                     format!("{last:?}").hash(&mut hasher);
                 }
-                round.cell.as_str().to_string()
+                (
+                    round.cell.as_str().to_string(),
+                    decide::versions(&self.sim.work.records),
+                )
             }
             None => {
-                let at = format!("{:?}", decide(&self.sim.flow.flow, &self.sim.work.records));
+                // What the work does and the versions of its blocks are read from the records once, in one view.
+                let view = decide::view(&self.sim.flow.flow, &self.sim.work.records);
+                let at = format!("{:?}", view.decision);
                 at.chars().take(160).collect::<String>().hash(&mut hasher);
-                AT_REST.to_string()
+                (AT_REST.to_string(), view.blocks)
             }
         };
-        let versions = decide::versions(&self.sim.work.records);
         for (block, declared) in &self.sim.flow.blocks {
             if declared.values.is_none() {
                 continue;
