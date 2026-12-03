@@ -3076,6 +3076,43 @@ cd "$dir" && exec "$@"
         builds_again("two", w205, &refused);
     }
 
+    // Reference: the script's header and `lock_of`: the jobs of the two roles, `test` and `lint`, go on at once, each in a
+    // directory with a lock of its own. So after a merge main's lint directory becomes the work's lint directory, not the
+    // work's tests' one, even while a job holds the work's tests' directory; that job stops only main's tests' directory
+    // from taking it. Clippy builds in cargo's profile `debug`, which holds `.fingerprint` like every profile, so main
+    // keeps it.
+    #[test]
+    fn each_role_of_main_takes_the_merged_works_directory_of_its_own_role() {
+        let machine = Machine::new();
+        let first = machine.commit(&[("source", "one")]);
+        machine.git(&machine.repository(), &["checkout", "-q", "-b", "work"]);
+        let checked = machine.commit(&[("source", "two")]);
+        machine.git(&machine.repository(), &["checkout", "-q", "-"]);
+        let mark = "target/debug/.fingerprint/all-2/invoked.timestamp";
+        for role in ["test", "lint"] {
+            machine.run("main", &["take", "main", role, &first]);
+            machine.run("main", &["release", role]);
+            machine.run("check", &["take", "205", role, &checked]);
+            let work = machine.builds().join("205").join(role);
+            machine.put(&work, mark, &format!("the work's {role}"), SystemTime::now());
+            machine.run("check", &["release", role]);
+        }
+        machine.run("holder", &["take", "205", "test", &checked]);
+        let merge = machine.commit_saying(&[("source", "two")], "Do a thing\n\nItem: 10\nWork: W205");
+        let main = machine.builds().join("main");
+
+        let said = machine.run("main", &["take", "main", "lint", &merge]);
+        assert!(said.contains("Took W205's directory"), "{said}");
+        assert_eq!(read(&main.join("lint").join(mark)), "the work's lint", "{said}");
+        machine.run("main", &["release", "lint"]);
+
+        let said = machine.run("main", &["take", "main", "test", &merge]);
+        assert!(said.contains("Builds again: a job holds W205's directory"), "{said}");
+        assert!(!main.join("test").join(mark).exists(), "{said}");
+        machine.run("main", &["release", "test"]);
+        machine.run("holder", &["release", "test"]);
+    }
+
     // Each step of a job runs in the box where the directory taken stands at one path, $HOME/work-builds/box, the same
     // for every directory, starting in the same place under it as the step starts under the directory (a step that starts
     // elsewhere starts where it is), with bash's settings for a step of GitHub's. Where no directory was taken, as in a
