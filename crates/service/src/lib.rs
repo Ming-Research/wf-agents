@@ -137,7 +137,7 @@ pub enum Message {
     Happened { work: WorkNumber, event: Event },
     /// A fork of the round of this number of the run, the fork of this number of that round, begins: the loop records
     /// it before the fork's program is started and says so in the reply, or refuses it, saying why, while the engine is
-    /// to stop.
+    /// to stop and where the work does not take it or the store does not keep it.
     ForkBegins {
         work: WorkNumber,
         run: RunId,
@@ -609,9 +609,18 @@ impl Service {
                     return Ok(());
                 }
                 let now = self.now()?;
+                // The work refuses a beginning of a round it never had, and the store may not keep one: the carrier is
+                // told only what the work holds, so that no program starts whose cost no record would hold.
+                let begun = |driver: &Driver| driver.work(work).map_or(0, |kept| kept.work.fork_began.len());
+                let before = begun(&self.driver);
                 let todos = self.give_event(now, work, Event::ForkBegan { run, round, n })?;
+                let said = if begun(&self.driver) > before {
+                    Ok(())
+                } else {
+                    Err("The engine did not keep that the fork begins.".to_string())
+                };
                 // default: the asker of the reply has stopped waiting, so there is no one to give it to.
-                let _ = reply.send(Ok(()));
+                let _ = reply.send(said);
                 self.hand(now, todos)?;
             }
             Message::Outside {
