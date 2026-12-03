@@ -547,7 +547,7 @@ impl Service {
                 let mut todos = self.give_event(now, work, event)?;
                 if steps {
                     let said = (self.driver)
-                        .note_slow_steps(now, &self.carriers.engine_project)
+                        .note_slow_steps(now, &self.carriers.engine_project, work)
                         .map_err(Fault::Driver)?;
                     // The observations changed, which whoever listens is told as with any the engine adds.
                     self.observed |= said > 0;

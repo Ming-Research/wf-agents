@@ -25,7 +25,7 @@
 //!
 //! Nothing is judged where the history has fewer values than [`crate::history::HISTORY_SAMPLES`].
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Arc;
 
 use flow::Texts;
@@ -612,11 +612,33 @@ pub struct StepSlower {
 /// has been slower. A step is not judged where fewer than [`HISTORY_SAMPLES`] groups are before the run, and the line it
 /// is given is that of those groups. A run that stood on no known commit of main, and a step with no machine, are not
 /// judged. Each reading comes with the project of its work, since the steps of one project's runs say nothing of
-/// another's. In the order of the projects, machines, commands, names and units.
-pub fn steps_slower<'a>(readings: impl Iterator<Item = (Option<&'a str>, &'a Reading)>) -> Vec<StepSlower> {
+/// another's. Where `only` is a reading, with its project, only the steps it has are judged: what a run adds to the
+/// history can change nothing else. In the order of the projects, machines, commands, names and units.
+pub fn steps_slower<'a>(
+    readings: impl Iterator<Item = (Option<&'a str>, &'a Reading)>,
+    only: Option<(Option<&str>, &Reading)>,
+) -> Vec<StepSlower> {
     type Key = (Option<String>, String, String, String, String);
-    // For each step and machine, each commit of main with its time and work, and what the step took in the runs on it.
-    let mut found: BTreeMap<Key, BTreeMap<(u64, String), (Option<u64>, Vec<f64>)>> = BTreeMap::new();
+    // What a step took in each run on a commit of main: the commit's work, and the seconds.
+    type Group = (Option<u64>, Vec<f64>);
+    // The steps looked at, as the project and the machine, command, step and unit of the steps of the reading it is
+    // asked of, so that what is not looked at is not grouped.
+    let wanted: Option<HashSet<(Option<&str>, &str, &str, &str, &str)>> = only.map(|(project, reading)| {
+        (reading.steps.iter())
+            .filter_map(|step| {
+                let machine = step.machine.as_deref()?;
+                Some((
+                    project,
+                    machine,
+                    step.command.as_str(),
+                    step.step.as_str(),
+                    step.unit.as_str(),
+                ))
+            })
+            .collect()
+    });
+    // For each step and machine, each commit of main with its time, and what the step took in the runs on it.
+    let mut found: BTreeMap<Key, BTreeMap<(u64, String), Group>> = BTreeMap::new();
     for (project, reading) in readings.filter(|(_, r)| r.source == Source::Fast) {
         let Some(base) = &reading.base else {
             continue;
@@ -625,6 +647,16 @@ pub fn steps_slower<'a>(readings: impl Iterator<Item = (Option<&'a str>, &'a Rea
             let Some(machine) = &step.machine else {
                 continue;
             };
+            let looked = (
+                project,
+                machine.as_str(),
+                step.command.as_str(),
+                step.step.as_str(),
+                step.unit.as_str(),
+            );
+            if wanted.as_ref().is_some_and(|wanted| !wanted.contains(&looked)) {
+                continue;
+            }
             let key = (
                 project.map(str::to_string),
                 machine.clone(),
@@ -641,7 +673,7 @@ pub fn steps_slower<'a>(readings: impl Iterator<Item = (Option<&'a str>, &'a Rea
     }
     let mut slower = Vec::new();
     for ((project, machine, command, step, unit), groups) in found {
-        let ordered: Vec<(&(u64, String), &(Option<u64>, Vec<f64>))> = groups.iter().collect();
+        let ordered: Vec<(&(u64, String), &Group)> = groups.iter().collect();
         let values: Vec<f64> = ordered.iter().filter_map(|(_, (_, took))| median(took)).collect();
         if values.len() < HISTORY_SAMPLES + STEP_RUN_OF {
             continue;
@@ -1739,7 +1771,7 @@ mod tests {
     #[test]
     fn a_step_that_rose_from_a_commit_and_stayed_is_slower_from_that_commit() {
         let readings = history("carry", 25, 1_000, 3, 4_000);
-        let slower = steps_slower(readings.iter().map(|r| (Some("p"), r)));
+        let slower = steps_slower(readings.iter().map(|r| (Some("p"), r)), None);
         assert_eq!(slower.len(), 1, "{slower:?}");
         let one = &slower[0];
         assert_eq!((one.base.as_str(), one.work), ("c025", Some(900)));
@@ -1774,7 +1806,7 @@ mod tests {
     #[test]
     fn a_step_slower_for_many_groups_is_slower_from_the_commit_it_began_at() {
         let readings = history("carry", 25, 1_000, 12, 4_000);
-        let slower = steps_slower(readings.iter().map(|r| (Some("p"), r)));
+        let slower = steps_slower(readings.iter().map(|r| (Some("p"), r)), None);
         assert_eq!(slower.len(), 1, "{slower:?}");
         assert_eq!((slower[0].base.as_str(), slower[0].work), ("c025", Some(900)));
         assert!((slower[0].before - 1_001.0).abs() < 1.0, "{}", slower[0].before);
@@ -1792,9 +1824,28 @@ mod tests {
         {
             reading.steps[0].millis = 1_500;
         }
-        let slower = steps_slower(readings.iter().map(|r| (Some("p"), r)));
+        let slower = steps_slower(readings.iter().map(|r| (Some("p"), r)), None);
         assert_eq!(slower.len(), 1, "{slower:?}");
         assert_eq!(slower[0].base, "c024");
+    }
+
+    // A judgment asked of one reading says only the steps that reading has, as what a run adds to the history can change
+    // nothing else; a reading of another project has none of this project's.
+    #[test]
+    fn a_judgment_asked_of_one_reading_says_only_the_steps_that_reading_has() {
+        let mut readings = history("a", 25, 1_000, 3, 4_000);
+        for (reading, other) in readings.iter_mut().zip(history("b", 25, 1_000, 3, 4_000)) {
+            reading.steps.extend(other.steps);
+        }
+        let all = steps_slower(readings.iter().map(|r| (Some("p"), r)), None);
+        assert_eq!(all.len(), 2, "{all:?}");
+        let mut last = readings.last().expect("a reading").clone();
+        last.steps.retain(|step| step.unit == "b");
+        let only = steps_slower(readings.iter().map(|r| (Some("p"), r)), Some((Some("p"), &last)));
+        let units: Vec<&str> = only.iter().map(|slower| slower.unit.as_str()).collect();
+        assert_eq!(units, ["b"]);
+        let other = steps_slower(readings.iter().map(|r| (Some("p"), r)), Some((Some("q"), &last)));
+        assert_eq!(other, Vec::new());
     }
 
     // One group past the line is one group: a step is slower only where the latest groups, as many as a run of them
@@ -1802,7 +1853,7 @@ mod tests {
     #[test]
     fn a_step_past_the_line_in_one_group_only_is_not_slower() {
         let readings = history("carry", 25, 1_000, 1, 4_000);
-        assert_eq!(steps_slower(readings.iter().map(|r| (Some("p"), r))), Vec::new());
+        assert_eq!(steps_slower(readings.iter().map(|r| (Some("p"), r)), None), Vec::new());
     }
 
     // The same rise on another unit or machine is another step: each step is judged by its own history, and what it names
@@ -1822,7 +1873,7 @@ mod tests {
             reading.steps.extend(steady.steps);
             reading.steps.extend(other.steps);
         }
-        let slower = steps_slower(readings.iter().map(|r| (Some("p"), r)));
+        let slower = steps_slower(readings.iter().map(|r| (Some("p"), r)), None);
         let said: Vec<(&str, &str)> = slower.iter().map(|s| (s.machine.as_str(), s.unit.as_str())).collect();
         assert_eq!(said, [("m", "slow unit")]);
     }
@@ -1832,19 +1883,19 @@ mod tests {
     #[test]
     fn a_step_with_too_short_a_history_or_a_run_with_no_commit_or_machine_is_not_judged() {
         let few = history("carry", HISTORY_SAMPLES as u64 - 1, 1_000, 3, 4_000);
-        assert_eq!(steps_slower(few.iter().map(|r| (Some("p"), r))), Vec::new());
+        assert_eq!(steps_slower(few.iter().map(|r| (Some("p"), r)), None), Vec::new());
         let mut readings = history("carry", 25, 1_000, 3, 4_000);
         for reading in &mut readings {
             reading.base = None;
         }
-        assert_eq!(steps_slower(readings.iter().map(|r| (Some("p"), r))), Vec::new());
+        assert_eq!(steps_slower(readings.iter().map(|r| (Some("p"), r)), None), Vec::new());
         let mut readings = history("carry", 25, 1_000, 3, 4_000);
         for reading in &mut readings {
             for step in &mut reading.steps {
                 step.machine = None;
             }
         }
-        assert_eq!(steps_slower(readings.iter().map(|r| (Some("p"), r))), Vec::new());
+        assert_eq!(steps_slower(readings.iter().map(|r| (Some("p"), r)), None), Vec::new());
     }
 
     // A run that took no such step has no value in its group, never none seconds: a step that only half of the runs of
@@ -1860,7 +1911,7 @@ mod tests {
             })
             .collect();
         readings.extend(others);
-        let slower = steps_slower(readings.iter().map(|r| (Some("p"), r)));
+        let slower = steps_slower(readings.iter().map(|r| (Some("p"), r)), None);
         assert_eq!(slower.len(), 1, "{slower:?}");
         assert!((slower[0].before - 1_001.0).abs() < 1.0, "{}", slower[0].before);
     }
@@ -1874,7 +1925,7 @@ mod tests {
                 base.work = None;
             }
         }
-        let slower = steps_slower(readings.iter().map(|r| (Some("p"), r)));
+        let slower = steps_slower(readings.iter().map(|r| (Some("p"), r)), None);
         assert_eq!((slower[0].base.as_str(), slower[0].work), ("c025", None));
     }
 
@@ -1891,11 +1942,15 @@ mod tests {
                 readings.push(stepped((&format!("c{n:05}"), n, Some(n)), &steps));
             }
         }
+        let last = readings.last().expect("a reading");
         let mut took = Vec::new();
         for _ in 0..3 {
             let started = std::time::Instant::now();
-            let found = steps_slower(readings.iter().map(|r| (Some("p"), r)));
-            took.push((started.elapsed(), found.len()));
+            let all = steps_slower(readings.iter().map(|r| (Some("p"), r)), None);
+            let every = started.elapsed();
+            let started = std::time::Instant::now();
+            let one = steps_slower(readings.iter().map(|r| (Some("p"), r)), Some((Some("p"), last)));
+            took.push((every, all.len(), started.elapsed(), one.len()));
         }
         panic!("readings {}: {took:?}", readings.len());
     }

@@ -4,6 +4,7 @@
 use decide::BlockId;
 use engine::Ask;
 use flow::{Compiled, Has, Source, compile};
+use store::Storage;
 use work::timed::{Reading, Test};
 
 use super::*;
@@ -245,13 +246,17 @@ fn a_step_that_became_slower_is_said_once_in_an_observation_of_the_work_that_mer
     let mut n = 0;
     give_groups(&mut h, work, &mut n, 24, None, &[("carry", 1_000)]);
     let now = h.now();
-    assert_eq!(h.dm().note_slow_steps(now, ENGINE), Ok(0), "nothing is slower yet");
+    assert_eq!(
+        h.dm().note_slow_steps(now, ENGINE, work),
+        Ok(0),
+        "nothing is slower yet"
+    );
     // The commit that made the step slower names the work `merged`; the runs of the work `work` that stand on it and
     // after it were read last.
     give_groups(&mut h, work, &mut n, 1, Some(merged.0), &[("carry", 4_000)]);
     give_groups(&mut h, work, &mut n, 2, None, &[("carry", 4_000)]);
     let now = h.now();
-    assert_eq!(h.dm().note_slow_steps(now, ENGINE), Ok(1));
+    assert_eq!(h.dm().note_slow_steps(now, ENGINE, work), Ok(1));
     let kept = h.reader.engine_observations().expect("the observations are read");
     assert_eq!(kept.len(), 1);
     let o = &kept[0];
@@ -265,7 +270,7 @@ fn a_step_that_became_slower_is_said_once_in_an_observation_of_the_work_that_mer
     // More runs on the slow commits say it no more.
     give_groups(&mut h, work, &mut n, 2, None, &[("carry", 4_000)]);
     let now = h.now();
-    assert_eq!(h.dm().note_slow_steps(now, ENGINE), Ok(0));
+    assert_eq!(h.dm().note_slow_steps(now, ENGINE, work), Ok(0));
     assert_eq!(h.reader.engine_observations().expect("read").len(), 1);
 }
 
@@ -291,7 +296,7 @@ fn a_step_slower_from_a_commit_of_no_known_work_is_said_with_none_and_no_step_is
     give_groups(&mut h, work, &mut n, 1, Some(9_999), &carry);
     give_groups(&mut h, work, &mut n, 2, None, &carry);
     let now = h.now();
-    assert_eq!(h.dm().note_slow_steps(now, ENGINE), Ok(2));
+    assert_eq!(h.dm().note_slow_steps(now, ENGINE, work), Ok(2));
     let said = h.reader.slow_steps_said().expect("the steps said are read");
     let said: Vec<(&str, &str)> = said.iter().map(|s| (s.base.as_str(), s.unit.as_str())).collect();
     assert_eq!(said, [("c024", "store"), ("c027", "carry")]);
@@ -303,6 +308,6 @@ fn a_step_slower_from_a_commit_of_no_known_work_is_said_with_none_and_no_step_is
     // The engine starts again: the runs it loads show the same, and nothing is said of it again.
     h.restart();
     let now = h.now();
-    assert_eq!(h.dm().note_slow_steps(now, ENGINE), Ok(0));
+    assert_eq!(h.dm().note_slow_steps(now, ENGINE, work), Ok(0));
     assert_eq!(h.reader.slow_steps_said().expect("read").len(), 2);
 }

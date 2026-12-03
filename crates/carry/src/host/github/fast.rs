@@ -1158,7 +1158,7 @@ impl<A: Api> GitHub<A> {
     /// named by the `Work: W<n>` line of its message, as git in the project's clone says, main being as it was last
     /// fetched. None where git says no commit of main is in it, or cannot be asked.
     pub(super) async fn base_of(&self, commit: &str) -> Option<Base> {
-        let main = self.kept_main();
+        let main = super::kept_main(&self.config.remote, &self.project.main);
         let found = git::said(&self.project.repo, &["merge-base", commit, &main]).await;
         // default: a commit that has no merge base with main, or a clone git cannot be asked in, stands on no known
         // commit of main, and its run is not judged by the commit it stood on.

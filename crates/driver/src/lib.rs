@@ -3470,16 +3470,27 @@ impl Driver {
         Ok(noted)
     }
 
-    /// Says, in one observation of the engine's own project for each, every step of the fast runs that became slower and
-    /// was not said before ([`timed::steps_slower`]), and gives how many it said. The observation is of the work whose
-    /// merge made the commit the step became slower from, where the commit names one the engine has; else it is shaped
-    /// as an architect's, with no work. What it said is kept with it, in the same transaction, so that it is not said
-    /// again. Where the store fails, the driver stops.
-    pub fn note_slow_steps(&mut self, now: Time, engine_project: &str) -> Result<usize, Fault> {
-        let slower = timed::steps_slower(self.works.values().flat_map(|held| {
-            let project = held.item.project.as_deref();
-            held.work.timed.iter().map(move |t| (project, &t.reading))
-        }));
+    /// Says, in one observation of the engine's own project for each, every step of the work's last fast run that became
+    /// slower and was not said before ([`timed::steps_slower`]), and gives how many it said: what a run adds to the
+    /// history can change what is said of its own steps alone. The observation is of the work whose merge made the commit
+    /// the step became slower from, where the commit names one the engine has; else it is shaped as an architect's, with
+    /// no work. What it said is kept with it, in the same transaction, so that it is not said again. Where the store
+    /// fails, the driver stops.
+    pub fn note_slow_steps(&mut self, now: Time, engine_project: &str, work: WorkNumber) -> Result<usize, Fault> {
+        let Some(held) = self.works.get(&work) else {
+            return Ok(0);
+        };
+        let Some(last) = held.work.timed.last() else {
+            return Ok(0);
+        };
+        let only = (held.item.project.as_deref(), &last.reading);
+        let slower = timed::steps_slower(
+            self.works.values().flat_map(|held| {
+                let project = held.item.project.as_deref();
+                held.work.timed.iter().map(move |t| (project, &t.reading))
+            }),
+            Some(only),
+        );
         if slower.is_empty() {
             return Ok(0);
         }

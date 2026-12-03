@@ -707,10 +707,10 @@ fn the_commit_a_run_stood_on_and_the_seconds_of_its_steps_load_back_as_they_were
     d.on(Event::Timed {
         reading: reading("call/3", None, Vec::new()),
     });
-    let kept: Vec<(
-        Option<(String, u64, Option<u64>)>,
-        Vec<(String, String, Option<String>, u64)>,
-    )> = (d.work.timed.iter())
+    // The commit, its time and its work; and the step, the unit, the machine and the milliseconds of each step.
+    type Stood = (String, u64, Option<u64>);
+    type Took = (String, String, Option<String>, u64);
+    let kept: Vec<(Option<Stood>, Vec<Took>)> = (d.work.timed.iter())
         .map(|t| {
             let r = &t.reading;
             (
