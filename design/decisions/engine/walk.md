@@ -36,6 +36,10 @@ A cell's runs in a row that only ask for calls are limited by the line of the hi
 The walk learns whether the items a work depends on have merged or been cancelled only from versions of `dependencies`, which the engine writes from outside; no test of the flow reads another work.
 - rejected: an agent proposed a named test that reads in memory whether the items the work depends on merged; the owner rejected it, because then a replay of the work's records could not reach the same decision.
 
+### decision the-deciding-code-reads-the-whole-records
+The deciding code reads a work's whole records each time it decides, and keeps no reading of them beside the records.
+- rejected: an agent proposed a reading of the records kept and added to as each record comes; the owner rejected it, because the deciding code stays a function of flow, configuration and records alone, and a kept reading is a second state that must agree with them.
+
 ### decision a-work-is-ended-only-when-no-round-of-it-is-under-way
 A cancelled work, or one merged outside the engine, has ended only once no run of it is open and no round of it is under way; until then it is shown as moving, and no pause is added to it.
 - replaced: Ending a cancelled work at once, the round being stopped finishing after, was on main; the owner changed it, because ended should mean that nothing of the work is running, in the walk, the reading and the release of the workspace alike.

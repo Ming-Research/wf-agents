@@ -2899,7 +2899,9 @@ impl HeldAll {
 enum TimeOf<'a> {
     /// What it kept as it last ended, where it has not been reopened since.
     Kept(&'a [Stretch]),
-    /// For a work the flow installed decides, what it waited for as that flow reads it now, asked at each time.
+    /// For a work the flow installed decides, what it waited for as that flow reads it now, looked at in the middle of
+    /// each cell of the bar by the reading a work that ended keeps its stretches by ([`driver::time::Waits::wents`]), so
+    /// that a work going on and the same work ended draw the same bar where no wait came and went between two looks.
     Decided(Box<driver::time::Waits<'a>>),
     /// Else what ran alone, read from its records, a round a model's where it had a try: what it waited for is not
     /// known.
@@ -2949,17 +2951,22 @@ impl<'a> TimeOf<'a> {
         }
     }
 
-    /// The character of what the work waited for at this time, `.` where nothing says, and `?` where it is not known.
-    fn waited_at(&mut self, at: Time) -> char {
-        let went = match self {
-            TimeOf::Kept(stretches) => (stretches.iter())
-                .find(|s| !matches!(s.went, Went::Model | Went::Tools) && s.from <= at && at < s.until)
-                .map(|s| s.went),
-            TimeOf::Decided(waits) => waits.at(at),
-            TimeOf::Ran(_) => return '?',
+    /// The character of what the work waited for at each of these times, in order: `.` where nothing says, and `?`
+    /// where it is not known.
+    fn waited_at(&mut self, times: &[Time]) -> Vec<char> {
+        let wents: Vec<Option<Went>> = match self {
+            TimeOf::Kept(stretches) => (times.iter())
+                .map(|at| {
+                    (stretches.iter())
+                        .find(|s| !matches!(s.went, Went::Model | Went::Tools) && s.from <= *at && *at < s.until)
+                        .map(|s| s.went)
+                })
+                .collect(),
+            TimeOf::Decided(waits) => waits.wents(times),
+            TimeOf::Ran(_) => return vec!['?'; times.len()],
         };
         // default: `.` is what the bar says where nothing is waited for, and `?` says what is not known.
-        went.map_or('.', mark)
+        wents.into_iter().map(|went| went.map_or('.', mark)).collect()
     }
 }
 
@@ -3029,20 +3036,31 @@ fn bar(kept: Kept<'_>, all: &HeldAll, now: Time) -> String {
             }
         }
     }
-    // What the work waited for in a cell: the wait that held at the cell's middle, decided there for a work going on as
-    // it was decided at the start of the stretch that holds it for what a work kept as it ended.
-    let mut waited_in = |i: u64| went.waited_at(Time(from + (span * (2 * i + 1)) / (2 * BAR_CELLS)));
-    (in_cell.iter().zip(0..))
-        .map(|(&(model, tool), i)| {
+    // A cell less than half of which ran is what the work waited for at its middle. The cells are asked for together, so
+    // that the reading of a work going on looks at the ends of a run of them and decides at most once for each wait, as
+    // the reading a work that ended keeps its stretches by does.
+    let mut cells: Vec<char> = (in_cell.iter())
+        .map(|&(model, tool)| {
             if (model + tool) * 2 < span {
-                waited_in(i)
+                '.'
             } else if model >= tool {
                 'm'
             } else {
                 't'
             }
         })
-        .collect()
+        .collect();
+    let waiting: Vec<usize> = (in_cell.iter().enumerate())
+        .filter(|&(_, &(model, tool))| (model + tool) * 2 < span)
+        .map(|(i, _)| i)
+        .collect();
+    let middles: Vec<Time> = (waiting.iter())
+        .map(|&i| Time(from + (span * (2 * i as u64 + 1)) / (2 * BAR_CELLS)))
+        .collect();
+    for (&i, mark) in waiting.iter().zip(went.waited_at(&middles)) {
+        cells[i] = mark;
+    }
+    cells.into_iter().collect()
 }
 
 /// What other works decide for a work, which holds it back or says what it waits for: the items its item depends on
