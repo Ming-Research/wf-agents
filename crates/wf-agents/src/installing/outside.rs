@@ -71,7 +71,7 @@ impl Outside for Real {
     }
 
     fn flows(&self) -> Result<Vec<String>, String> {
-        let listed: Flows =
+        let listed: Names =
             self.runtime
                 .block_on(talk::send(self.address, Method::GET, "/api/v1/flows", None::<&()>))?;
         Ok(listed.flows.into_iter().map(|flow| flow.name).collect())
