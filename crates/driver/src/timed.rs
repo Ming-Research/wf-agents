@@ -34,7 +34,7 @@ use store::WorkNumber;
 use work::timed::{Reading, Source};
 use work::{Ask, Call, Time, Work};
 
-use crate::history::{HISTORY_SAMPLES, line, line_of_sorted, median};
+use crate::history::{HISTORY_SAMPLES, Sorted, line, line_of_sorted, median};
 
 /// The tool whose calls the work's times are told after.
 pub const RUN_TESTS: &str = "run_tests";
@@ -618,12 +618,12 @@ pub fn steps_slower<'a>(
     readings: impl Iterator<Item = (Option<&'a str>, &'a Reading)>,
     only: Option<(Option<&str>, &Reading)>,
 ) -> Vec<StepSlower> {
-    type Key = (Option<String>, String, String, String, String);
+    // The project, machine, command, step and unit of a step.
+    type Key<'k> = (Option<&'k str>, &'k str, &'k str, &'k str, &'k str);
     // What a step took in each run on a commit of main: the commit's work, and the seconds.
     type Group = (Option<u64>, Vec<f64>);
-    // The steps looked at, as the project and the machine, command, step and unit of the steps of the reading it is
-    // asked of, so that what is not looked at is not grouped.
-    let wanted: Option<HashSet<(Option<&str>, &str, &str, &str, &str)>> = only.map(|(project, reading)| {
+    // The steps looked at, as those of the reading it is asked of, so that what is not looked at is not grouped.
+    let wanted: Option<HashSet<Key>> = only.map(|(project, reading)| {
         (reading.steps.iter())
             .filter_map(|step| {
                 let machine = step.machine.as_deref()?;
@@ -637,43 +637,36 @@ pub fn steps_slower<'a>(
             })
             .collect()
     });
-    // For each step and machine, each commit of main with its time, and what the step took in the runs on it.
-    let mut found: BTreeMap<Key, BTreeMap<(u64, String), Group>> = BTreeMap::new();
+    // For each step, each commit of main with its time, and what the step took in the runs on it.
+    let mut found: BTreeMap<Key, BTreeMap<(u64, &str), Group>> = BTreeMap::new();
     for (project, reading) in readings.filter(|(_, r)| r.source == Source::Fast) {
         let Some(base) = &reading.base else {
             continue;
         };
         for step in &reading.steps {
-            let Some(machine) = &step.machine else {
+            let Some(machine) = step.machine.as_deref() else {
                 continue;
             };
-            let looked = (
+            let key = (
                 project,
-                machine.as_str(),
+                machine,
                 step.command.as_str(),
                 step.step.as_str(),
                 step.unit.as_str(),
             );
-            if wanted.as_ref().is_some_and(|wanted| !wanted.contains(&looked)) {
+            if wanted.as_ref().is_some_and(|wanted| !wanted.contains(&key)) {
                 continue;
             }
-            let key = (
-                project.map(str::to_string),
-                machine.clone(),
-                step.command.clone(),
-                step.step.clone(),
-                step.unit.clone(),
-            );
             let group = found.entry(key).or_default();
             let (_, took) = group
-                .entry((base.time, base.commit.clone()))
+                .entry((base.time, base.commit.as_str()))
                 .or_insert((base.work, Vec::new()));
             took.push(step.millis as f64);
         }
     }
     let mut slower = Vec::new();
     for ((project, machine, command, step, unit), groups) in found {
-        let ordered: Vec<(&(u64, String), &Group)> = groups.iter().collect();
+        let ordered: Vec<(&(u64, &str), &Group)> = groups.iter().collect();
         let values: Vec<f64> = ordered.iter().filter_map(|(_, (_, took))| median(took)).collect();
         if values.len() < HISTORY_SAMPLES + STEP_RUN_OF {
             continue;
@@ -683,19 +676,18 @@ pub fn steps_slower<'a>(
         for at in (0..values.len()).rev() {
             least_from[at] = least_from[at + 1].min(values[at]);
         }
-        // The groups before the one looked at, in order of size, as the line is drawn from them.
-        let mut before: Vec<f64> = values[..HISTORY_SAMPLES].to_vec();
-        before.sort_by(f64::total_cmp);
+        // The groups before the one looked at, as the line is drawn from them.
+        let mut before = Counted::new(&values);
+        values[..HISTORY_SAMPLES].iter().for_each(|value| before.add(*value));
         let mut start = None;
         for at in HISTORY_SAMPLES..=values.len() - STEP_RUN_OF {
-            // default: groups before the first look at are not empty, so that they have a line.
-            let line = line_of_sorted(before.as_slice()).unwrap_or(f64::INFINITY);
+            // default: groups before the first one looked at are not empty, so that they have a line.
+            let line = line_of_sorted(&before).unwrap_or(f64::INFINITY);
             if least_from[at] > line {
                 start = Some((at, line));
                 break;
             }
-            let place = before.partition_point(|value| *value < values[at]);
-            before.insert(place, values[at]);
+            before.add(values[at]);
         }
         let Some((at, past)) = start else {
             continue;
@@ -712,13 +704,13 @@ pub fn steps_slower<'a>(
         let at = run;
         let ((_, base), (work, _)) = ordered[at];
         slower.push(StepSlower {
-            project,
-            base: base.clone(),
+            project: project.map(str::to_string),
+            base: base.to_string(),
             work: *work,
-            command,
-            step,
-            unit,
-            machine,
+            command: command.to_string(),
+            step: step.to_string(),
+            unit: unit.to_string(),
+            machine: machine.to_string(),
             // default: the groups before the start are not empty, as the start is past the first groups.
             before: median(&values[..at]).unwrap_or_default(),
             // default: the groups from the start are not empty, as the latest groups are among them.
@@ -727,6 +719,67 @@ pub fn steps_slower<'a>(
         });
     }
     slower
+}
+
+/// The values of a series that are added one at a time, kept as a count of each distinct value in a tree, so that a line
+/// is drawn from the values so far in a time of the logarithm of how many there are, and each prefix of a series has its
+/// own in time of the series' length, not of its square.
+struct Counted {
+    /// Each distinct value of the whole series, the smallest first.
+    distinct: Vec<f64>,
+    /// How many of the values added are each of them, as a tree indexed from one, each place holding the sum of the
+    /// places below it that its lowest set bit says.
+    tree: Vec<usize>,
+    /// How many values are added.
+    count: usize,
+}
+
+impl Counted {
+    /// A count of none of the values of a series.
+    fn new(series: &[f64]) -> Counted {
+        let mut distinct = series.to_vec();
+        distinct.sort_by(f64::total_cmp);
+        distinct.dedup();
+        let tree = vec![0; distinct.len() + 1];
+        Counted {
+            distinct,
+            tree,
+            count: 0,
+        }
+    }
+
+    /// Adds a value of the series.
+    fn add(&mut self, value: f64) {
+        self.count += 1;
+        let mut place = self
+            .distinct
+            .partition_point(|distinct| distinct.total_cmp(&value).is_lt())
+            + 1;
+        while place < self.tree.len() {
+            self.tree[place] += 1;
+            place += place & place.wrapping_neg();
+        }
+    }
+}
+
+impl Sorted for Counted {
+    fn count(&self) -> usize {
+        self.count
+    }
+
+    fn nth(&self, place: usize) -> f64 {
+        // The distinct values whose counts, with those before them, do not pass the place, which are before the one at it.
+        let (mut found, mut left) = (0, place);
+        let mut step = (self.tree.len() - 1).checked_ilog2().map_or(0, |bits| 1 << bits);
+        while step > 0 {
+            if found + step < self.tree.len() && self.tree[found + step] <= left {
+                found += step;
+                left -= self.tree[found];
+            }
+            step >>= 1;
+        }
+        self.distinct[found]
+    }
 }
 
 /// What the engine says to the architect of a step that became slower, as the title and the text of an observation, in
@@ -1846,6 +1899,18 @@ mod tests {
         assert_eq!(units, ["b"]);
         let other = steps_slower(readings.iter().map(|r| (Some("p"), r)), Some((Some("q"), &last)));
         assert_eq!(other, Vec::new());
+    }
+
+    // The line a series has as its values are added one at a time, duplicates among them, is the line the history module
+    // draws from the values so far: the tree's count of values is what that line is made from, never another.
+    #[test]
+    fn a_series_counted_as_it_grows_has_at_each_step_the_line_of_the_values_so_far() {
+        let series: Vec<f64> = (0..200u64).map(|i| ((i * 37 + i / 3) % 23) as f64 * 10.0).collect();
+        let mut counted = Counted::new(&series);
+        for (n, value) in series.iter().enumerate() {
+            counted.add(*value);
+            assert_eq!(line_of_sorted(&counted), line(&series[..=n]), "after {} values", n + 1);
+        }
     }
 
     // One group past the line is one group: a step is slower only where the latest groups, as many as a run of them
