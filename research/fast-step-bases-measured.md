@@ -1,8 +1,10 @@
-# What it costs to work out the commit of main a fast run stood on, and what judging the steps costs
+# What it costs to work out the commit of main a fast run stood on, what judging the steps costs, and what one more job costs a request
 
 Whom it serves: decision `the-seconds-of-each-step-of-a-fast-run-are-judged-by-the-history-of-the-same-step-and-unit`,
-whose first line says the engine keeps the commit of main a run stood on, and whoever next changes where that commit is
-kept or how the steps are judged. It is kept until that decision changes.
+whose first line says the engine keeps the commit of main a run stood on; decision
+`every-project-meets-one-contract-for-its-tests`, whose `rejected` line about a job that merges the artifacts rests on
+the section on what one more job costs; and whoever next changes where that commit is kept, how the steps are judged or
+how the lint's seconds reach the engine. It is kept until those decisions change.
 
 Each claim says how it is known: (read) from the engine's own records by `query`, on 2026-12-03; (measured) by hand on
 this repository, on 2026-12-03.
@@ -53,11 +55,33 @@ What is not measured: whether 200 commits of main are enough for a step that few
 once in ten runs has about 20 groups of values in them, which is what a line needs); that is judged on the records of the
 first weeks, as is the number of groups that say a step is slower.
 
+## What one more job costs a request that lints
+
+The lint's seconds reach the engine by an upload step in the lint job. The other way considered is a job that merges the
+artifacts of the jobs into one, as the full workflow does. It does not replace the upload: each job would still upload its
+own artifact, and one job more would merge them. The upload step's cost is in both, so the choice rests on what one more
+job costs a request. It would have been rejected if one more job started in under a second at the median. What the engine's
+records give, from `timed_jobs` (read, on 2026-12-03; the jobs of fast workflows that have both a start and a wait):
+
+| What | Value |
+|---|---|
+| Time a job waited for a runner, from when the host created it to when it started: every project, 2,961 jobs | median 2 s, least 1 s, ninetieth percentile 236 s |
+| The same for this project's `lint` (827 jobs) and `test` (1,819 jobs) | median 2 s and 2 s; ninetieth percentile 248 s and 277 s |
+| A job named `results` in the fast workflows of two other projects (85 and 61 jobs) | waited a median of 3 s, ran a median of 6 s and of 7 s |
+| This project's `lint` job, from start to end | median 58 s |
+
+So one more job costs a request about 2 s to start at the median, and minutes one time in ten, besides its own run. What the
+`results` jobs of the other projects do I have not read, as their workflows are not in this repository: the row is what a
+job of that name took, and it is no measure of a merge as such.
+
 ## What is not known
 
 - Whether the groups of runs on one commit of main hold enough runs for their median to be steady, and whether two groups
   past the line are too few or too many for a step to be called slower. Both are to be judged on the records of the first
   weeks; the first version only reports.
-- What the upload of the lint job's seconds costs the job: no tool an agent has reads the start and the end of a step of
-  a run, so it was not measured. The lint job's own time is in `timed_jobs` (6,075 fast jobs; the lint job a mean of 68 s
-  in 1,198 runs, 6 to 297 s).
+- What the upload of the lint job's seconds costs the job. A request of `run_tests` cannot time it: the engine asks for the
+  fast workflow as main holds it, never a work's copy (the head of `.github/workflows/fast.yml`), so a commit of the work
+  that repeats the step to time the repeats runs without them. A request on a commit whose lint step began with `exit 1`
+  passed the lint in 8 s (run 47074099629), which shows it. No tool an agent has reads the start and the end of a step
+  either. It can first be read after this work merges, as the change of the lint job's median (58 s above; a mean of 68 s
+  in 1,198 runs, 6 to 297 s, in the first read) in `timed_jobs`.
