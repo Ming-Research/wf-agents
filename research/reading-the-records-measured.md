@@ -116,8 +116,9 @@ The kept deciding code is not changed: the owner rejected a reading kept beside 
 in one pass, and said the bar is only for a rough look at where the time went and needs no exactness (decision
 `the-time-bar-looks-at-the-ends-of-a-run`). So the bar decides less often. `stretches_to` lists the times at which what
 holds the work may change, as before. Whether something of the work ran at a time, whether the time is inside the work's
-span, what the engine held back for the host, the pause of everything, a stop, what held a service's rounds and the
-turn are still worked out at every time, exactly, since they cost little. What the records decide, which is the dear
+span, what the engine held back for the host, the work's own pause (the latest of its pauses and lettings on before the
+time, read from the few pauses and not from the records), the pause of everything, a stop, what held a service's rounds
+and the turn are still worked out at every time, exactly, since they cost little. What the records decide, which is the dear
 part, is looked at for a run of times in a row that are all waits and are alike but for the records before them: at the
 run's two ends only; where the two ends are the same wait the times between take it; where they differ the run is cut
 at its middle and each half is looked at in the same way, down to two neighbours (`Waits::wents`). A work that ended keeps

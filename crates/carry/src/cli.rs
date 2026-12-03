@@ -510,6 +510,7 @@ impl Priced {
         }
         for gone in self.calls.drain(from..) {
             let span = &mut self.spans[gone.span];
+            // default: a call with no price added nothing to the span's sum, so taking it away takes nothing away.
             span.usd -= gone.price.unwrap_or(0);
             span.calls -= 1;
             span.unknown -= usize::from(gone.unknown);
@@ -521,6 +522,7 @@ impl Priced {
                 self.spans.resize(call.span + 1, Span::default());
             }
             let span = &mut self.spans[call.span];
+            // default: a call with no price adds nothing to the sum; `unknown` above says it has none.
             span.usd += price.unwrap_or(0);
             span.calls += 1;
             span.unknown += usize::from(unknown);
@@ -534,6 +536,7 @@ impl Priced {
 
     /// What the calls of the span cost; nothing where it has none.
     fn span(&self, span: usize) -> Span {
+        // default: a span none of whose calls were read costs nothing and holds no call of unknown price.
         self.spans.get(span).copied().unwrap_or_default()
     }
 }

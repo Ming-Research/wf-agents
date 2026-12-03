@@ -300,11 +300,13 @@ impl Tally {
 
     /// How many rounds of the run began.
     fn began(&self, run: RunId) -> usize {
+        // default: a run no round of which began has begun none.
         self.began.get(&run).copied().unwrap_or(0)
     }
 
     /// How many rounds of the run ended.
     fn ended(&self, run: RunId) -> usize {
+        // default: a run no round of which ended has ended none.
         self.ended.get(&run).copied().unwrap_or(0)
     }
 

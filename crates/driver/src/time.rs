@@ -356,12 +356,13 @@ pub struct Waits<'a> {
     scratch: Option<Work>,
 }
 
-/// What a wait is decided by: the place of the first entry after the time, whether the retired pause of everything
-/// stood then, whether a stop stood, what held the rounds of the agents' service and of the acts' host, and what kept
+/// What a wait is decided by: the place of the first entry after the time, whether the work's own pause held it then,
+/// whether the retired pause of everything stood, whether a stop stood, what held the rounds of the agents' service and of the acts' host, and what kept
 /// the work from the turn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Then {
     place: Option<Seq>,
+    paused: bool,
     retired: bool,
     stopping: bool,
     agents: Option<Went>,
@@ -493,6 +494,12 @@ impl<'a> Waits<'a> {
         } else {
             (work.moments.iter()).find(|m| m.at > at).map(|m| m.from)
         };
+        // Whether the work's own pause held it: the latest of its pauses and lettings on before the place is a pause,
+        // as `decide::paused` reads it on the records before the place, read from the few pauses and not from them all.
+        let paused = (work.records.pauses.iter())
+            .filter(|pause| place.is_none_or(|place| pause.at < place))
+            .max_by_key(|pause| pause.at)
+            .is_some_and(|pause| pause.paused);
         let retired = (self.spans.iter()).any(|span| span.from <= at && span.until.is_none_or(|until| at < until));
         let outside_spans: &'a [OutsideSpan] = self.outside;
         let cause_of = |service: Service| {
@@ -514,6 +521,7 @@ impl<'a> Waits<'a> {
         Some(Standing::Waiting {
             key: Then {
                 place,
+                paused,
                 retired,
                 stopping,
                 agents: agents.map(|(failure, _)| went_of_failure(failure)),

@@ -432,6 +432,7 @@ impl Read {
 
     /// Notes that the call at this place was added or changed by the line being read.
     fn touch(&mut self, n: usize) {
+        // default: where no call was touched yet by this line, this one is the first.
         self.touched = Some(self.touched.map_or(n, |first| first.min(n)));
     }
 
