@@ -188,3 +188,36 @@ same lines. `round`'s whole test program, 10,064 lines, compiles in 0.352, so it
 the 0.03 for each 1,000 lines that `docs/fast-checks.md` gives a library, about 0.12, which carry's library saves
 again. The whole rebuild after a change of `decide`, 16.9 when it was last measured, then rises by 0.2 to 0.3, under
 2 in a hundred of it.
+
+### Measured on the split as merged
+
+The split as it is merged names the crate `carry_base`, not `round`, for its rule: each module of the carriers that,
+with its tests, uses nothing of the carriers outside it. Beside the trial it makes the test modules of `settings` and
+`returns` private again, removes `returns::tests::words`, and writes the six links of its documentation that named
+items of carry as plain names.
+
+It was measured twice, each scenario once, each run 695 to 761 seconds of its job. M is the commit 5a68a0e8, against
+main at 6030a869. Main's #643 then added a test of the keychain that needs `rustix`, which `carry_base`'s tests did
+not have; the commit that gave it to them changed a manifest, so the split was measured again at d0e6abd9, against main
+at 5c2ebcf9. That second run is the one the merge rests on.
+
+| | At 5a68a0e8: base, candidate, change | At d0e6abd9: base, candidate, change | The noise at each |
+|---|---|---|---|
+| (i) `request-total` | 3.988, 3.607, 0.381 less (9.5 in a hundred) | 3.971, 3.609, 0.362 less (9.1 in a hundred) | 0.006; 0.001 |
+| (i) `whole-total` | 10.793, 10.927, 0.134 more (1.2 in a hundred) | 10.812, 10.952, 0.139 more (1.3 in a hundred) | 0.012; 0.020 |
+| (iii) `request-total` | 3.802, 3.344, 0.458 less (12.1 in a hundred) | 3.815, 3.346, 0.469 less (12.3 in a hundred) | 0.011; 0.012 |
+| (iii) `whole-total` | 10.751, 10.872, 0.122 more (1.1 in a hundred) | 10.783, 10.903, 0.120 more (1.1 in a hundred) | 0.004; 0.041 |
+| (iv) `request-total` | 2.673, 0.764, 1.909 less (71 in a hundred) | 2.659, 0.763, 1.896 less (71 in a hundred) | 0.019; 0.014 |
+| (iv) `whole-total` | 10.765, 10.920, 0.155 more (1.4 in a hundred) | 10.792, 10.950, 0.158 more (1.5 in a hundred) | 0.022; 0.015 |
+
+All three conditions hold again at both commits:
+
+1. In (i), `request-total` falls by 9.1 in a hundred, where 5 are asked, and by 0.362, where the noise is 0.001. The
+   fall is in `request-compiling` (3.343 to 2.984).
+2. `whole-total` rises by 1.1 to 1.5 in a hundred, where at most 2 are allowed. The rise is again the link of one more
+   test program (`whole-links` 0.114 to 0.132 more). It is 0.03 to 0.05 less than on the trial; what made it less was
+   not looked for.
+3. In (iii), `request-total` does not rise: it falls by 0.469.
+
+The two tests that draw 400 returns each, named alone by the fast workflow at the two commits, read 0.089 to 0.098 and
+0.070 to 0.081 in six readings each, under the 200 ms limit of a test new to the project.
