@@ -538,7 +538,10 @@ fn compiled(on: On) -> Compiled {
         let words = "file = \"{path} (+{added} -{removed} words): {why}\"\nnone = \"none\"\n";
         source.files.insert(
             "blocks/expected_files.toml".to_string(),
-            format!("from = \"{}\"\nshown = true\n\n[writes]\n{words}", driver::EXPECTED_FILES),
+            format!(
+                "from = \"{}\"\nshown = true\n\n[writes]\n{words}",
+                driver::EXPECTED_FILES
+            ),
         );
     }
     if let On::Entries = on {

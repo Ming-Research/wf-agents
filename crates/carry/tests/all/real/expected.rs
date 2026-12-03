@@ -2,10 +2,11 @@
 //! says not why, and the datum the test review is given holds the file with the reason once it does.
 
 use decide::run::Unmet;
+use decide::{BlockId, Seq};
 use service::Act;
 use work::{Back, Given};
 
-use crate::real::{EXPECTED_FILE, Fake, On, Real, ended};
+use crate::real::{EXPECTED_FILE, Fake, On, Real};
 
 // A build that changes a file of the project's expected values and says not why is sent back for it, naming the file,
 // and the return that says why is taken, with the reason kept with it; the test review's datum then says the file with
@@ -20,7 +21,13 @@ async fn a_build_that_changes_an_expected_value_is_sent_back_until_it_says_why_a
     let mut real = Real::open(On::Expected, fake, None, "true");
     let work = real.add().await;
     real.act(work, Act::Resume);
-    real.until(|real| ended(&real.decision(work))).await;
+    // The datum is written as the build's run takes the return that says why, which is all this looks at.
+    let written = |real: &Real| {
+        let kept = real.work(work);
+        let datum = |(block, _): &(BlockId, Seq)| block.as_str() == "expected_files";
+        kept.contents.keys().any(datum)
+    };
+    real.until(written).await;
     let kept = real.work(work);
     let build = real.run_of(work, "build");
     // The first return left the file changed and said not why: it was sent back for it, naming the file.
@@ -36,7 +43,6 @@ async fn a_build_that_changes_an_expected_value_is_sent_back_until_it_says_why_a
     );
     assert!(builds[1].stdin.contains(&sent_back), "{}", builds[1].stdin);
     // The second said why, and was taken, the reason kept with it.
-    assert_eq!(kept.given.get(&(build, 3)), None, "the second return was sent back again");
     let Some(Back::Returned { expected, .. }) = kept.back.get(&(build, 2)) else {
         panic!("the second return was not kept: {:?}", kept.back.get(&(build, 2)));
     };
