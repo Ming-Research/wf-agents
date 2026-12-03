@@ -286,9 +286,23 @@ fn entered(
                     (Stands::HoldsLast, vec![change(since)])
                 }
                 // Where the change is not sent, the latest is sent whole, as where the session lacks what the cell
-                // last worked from; of a datum the carrier compares, saying so where the session holds none of it.
+                // last worked from; of a datum the carrier compares, saying so where the session holds none of it,
+                // and then what the carrier says changed since the version the cell last worked from, where it lacks
+                // that too.
                 None if given.kind == InputKind::LastAndLatest && compared && lacking.len() == all.len() => {
-                    (Stands::Unread, whole(latest.at))
+                    let diff = match lacked {
+                        Some(since) => changed(work, carried, block, compared, since, &datum.latest.content)?,
+                        None => None,
+                    };
+                    match lacked.zip(diff) {
+                        Some((since, diff)) => {
+                            (datum.lacks_last, datum.diff) = (true, Some(diff));
+                            let mut fills = whole(latest.at);
+                            fills.push(change(since));
+                            (Stands::UnreadLacksLast, fills)
+                        }
+                        None => (Stands::Unread, whole(latest.at)),
+                    }
                 }
                 // Where the session lacks the version the cell last worked from, the latest whole says which that was,
                 // and what changed since it follows where it is no longer than the latest.

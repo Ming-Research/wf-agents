@@ -1258,6 +1258,57 @@ fn a_round_whose_session_holds_the_latest_and_not_the_version_last_worked_from_i
     shown_as_sent(&sim, &round, &entered);
 }
 
+// A round in a session begun anew, which holds none of a datum the carrier compares itself, of a cell that last worked
+// from an earlier version of it, is given its latest whole, saying the session has read none of it, and then what the
+// carrier says changed since that version: here the design tree, as a review of the head would be given the commits
+// since the one it last reviewed. Fails where it is given the latest alone.
+#[test]
+fn a_round_in_a_new_session_holding_none_of_a_compared_datum_is_given_its_latest_and_what_changed_since_last_worked() {
+    let mut sim = support::small();
+    sim.writes("tree", "c1 t1");
+    sim.writes("request", "Greet the user.");
+    carry(&mut sim, &[("plan", "Greet by name.", None)]);
+    carry(&mut sim, &[("code", CODE, None)]);
+    let first = Seq(sim.version("tree"));
+    carry(
+        &mut sim,
+        &[("opinions", "Name the error.", None), ("verdict", "no", Some("no"))],
+    );
+    sim.writes("tree", "c2 t2");
+    carry(&mut sim, &[("plan", "Greet by name, and say why.", None)]);
+    // The engineer's line begins a new session as the build's round begins: the session holds none of the tree.
+    sim.anew_before_the_next_round("engineer", Why::Owner);
+    let round = sim.round().expect("the build is entered again");
+    assert_eq!(round.cell.as_str(), "build");
+    let entered = sim.enter(&round, sim.begins(&round));
+    let latest = Seq(sim.version("tree"));
+    assert_eq!(
+        entered.situation.data["tree"],
+        Stands::UnreadLacksLast,
+        "{}",
+        entered.text
+    );
+    let given = format!(
+        "## `tree`, version 2, written by the owner: this session has read none of it\n\n{}\n\n\
+         ## `tree`, what changed from version 1 to version 2, written by the owner\n\n{}",
+        fence("c2 t2"),
+        fence(&changed(first, latest))
+    );
+    assert!(
+        entered.text.contains(&given),
+        "{}",
+        test_support::cut(&entered.text, 3_000)
+    );
+    let of_tree: Vec<&Fill> = entered.fills.iter().filter(|f| of_block(f, "tree")).collect();
+    let change = Fill::Change {
+        block: BlockId::from("tree"),
+        version: latest,
+        since: first,
+    };
+    assert_eq!(of_tree, [&whole("tree", latest.0), &change]);
+    shown_as_sent(&sim, &round, &entered);
+}
+
 // Where what changed since the version the cell last worked from would be longer than the latest, a session that lacks
 // both is given the latest whole, its heading saying which version the cell last worked from by that block's own
 // number, though the cell is run by a group whose numbers are others. Fails where the heading does not say it, or says

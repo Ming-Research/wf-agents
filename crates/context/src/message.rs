@@ -46,6 +46,10 @@ pub enum Stands {
     /// The session holds no version of a datum whose versions the carrier compares itself, as the design tree, given
     /// `last_and_latest`: its latest is sent whole, saying so (design document `data-and-context`, 23).
     Unread,
+    /// The session holds no version of a datum the carrier compares itself, given `last_and_latest`, nor what changed
+    /// to its latest from the version the cell last worked from, an earlier one: its latest is sent whole, saying so,
+    /// and then what changed since that version, as the carrier says it.
+    UnreadLacksLast,
 }
 
 impl Stands {
@@ -61,6 +65,7 @@ impl Stands {
             Stands::HoldsNew => "holds_new",
             Stands::Holds => "holds",
             Stands::Unread => "unread",
+            Stands::UnreadLacksLast => "unread_lacks_last",
         }
     }
 }
@@ -1186,26 +1191,31 @@ impl Build<'_> {
     fn datum_as(&self, block: &BlockId, kind: InputKind, stands: Stands) -> Option<(Form, Vec<Piece>)> {
         let forms = self.datum(block, kind);
         let whole = !forms.whole.is_empty();
+        // The latest whole in these words, and after it what changed since the version last worked from, one datum's
+        // part.
+        let then_change = |mut pieces: Vec<Piece>, text: Vec<Piece>| {
+            pieces.push(Piece::Text {
+                text: "\n\n".to_string(),
+            });
+            pieces.extend(text);
+            Some((Form::Whole, join(pieces)))
+        };
         match stands {
             Stands::Unwritten | Stands::Holds => None,
             Stands::HoldsLatest => Some((Form::Held, forms.held)),
             Stands::HoldsNew => Some((Form::Held, forms.held_new)),
             Stands::Lacks if whole => Some((Form::Whole, forms.whole)),
-            // The latest whole, and after it what changed since the version last worked from, one datum's part.
-            Stands::LacksLast if whole => {
-                let mut pieces = forms.whole;
-                pieces.push(Piece::Text {
-                    text: "\n\n".to_string(),
-                });
-                pieces.extend(forms.text);
-                Some((Form::Whole, join(pieces)))
-            }
+            Stands::LacksLast if whole => then_change(forms.whole, forms.text),
             Stands::Unread if !forms.unread.is_empty() => Some((Form::Whole, forms.unread)),
             Stands::Unread if whole => Some((Form::Whole, forms.whole)),
+            Stands::UnreadLacksLast if !forms.unread.is_empty() => then_change(forms.unread, forms.text),
+            Stands::UnreadLacksLast if whole => then_change(forms.whole, forms.text),
             Stands::Unread => Some((Form::Text, forms.text)),
-            Stands::Lacks | Stands::LacksLast | Stands::HoldsLast | Stands::HoldsLatestLacksLast => {
-                Some((Form::Text, forms.text))
-            }
+            Stands::Lacks
+            | Stands::LacksLast
+            | Stands::UnreadLacksLast
+            | Stands::HoldsLast
+            | Stands::HoldsLatestLacksLast => Some((Form::Text, forms.text)),
         }
     }
 

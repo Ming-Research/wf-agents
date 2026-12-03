@@ -162,7 +162,8 @@ new session lacks it.
     the code, is in the context of the session that read it and nowhere else, and the context manager cannot fill it
     in. Of the tree it fills in the version, the commit and the id of the tree, and what changed since the version the
     session read, as the files that changed, so that the agent reads those again; where the session has read none of
-    it, it says so. The entries of the tree that a datum names are data, and are filled in as any datum is (25).
+    it, it says so, and where the cell last worked from an earlier version, gives the files changed since that one
+    too (17). The entries of the tree that a datum names are data, and are filled in as any datum is (25).
 
 24. `AGENTS.md` is not data. It is in the system prompt of every session (decision
     the-projects-files-as-the-work-has-them): no cell watches or reads it, and none runs because of it. A session that

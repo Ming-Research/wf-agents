@@ -56,7 +56,7 @@ text = "## `{block}`, version {number}{choice}{by}\n\n{content}"
 text = "## `{block}`, what changed from version {last_number} to version {number}{by}\n\n{diff}"
 whole = "## `{block}`, version {number}{choice}{by}{since}\n\n{content}"
 # Of a datum whose versions the engine compares itself, as the design tree, where the session holds none of them: its
-# latest whole, saying so.
+# latest whole, saying so, and after it `text` where the cell last worked from an earlier version.
 unread = "## `{block}`, version {number}{choice}{by}: this session has read none of it\n\n{content}"
 
 [all]
