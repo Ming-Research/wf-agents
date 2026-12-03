@@ -687,8 +687,9 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     let mut tests: BTreeMap<Seq, Vec<Test>> = BTreeMap::new();
     for (at, test) in rows(
         db,
-        "SELECT t.at, n.unit, n.name, t.passed, t.millis, t.over_line FROM timed_tests t \
-         JOIN test_names n ON n.test = t.test WHERE t.work = ?1 ORDER BY t.at, n.unit, n.name",
+        "SELECT t.at, n.unit, n.name, t.passed, t.millis, m.name, t.over_line FROM timed_tests t \
+         JOIN test_names n ON n.test = t.test LEFT JOIN machines m ON m.machine = t.machine \
+         WHERE t.work = ?1 ORDER BY t.at, n.unit, n.name",
         w,
         |row| {
             Ok((
@@ -698,6 +699,7 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
                     name: row.get(2)?,
                     passed: row.get(3)?,
                     millis: row.get(4)?,
+                    machine: row.get(5)?,
                     over_line: row.get(5)?,
                 },
             ))
@@ -1417,11 +1419,19 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
                 "INSERT OR IGNORE INTO test_names (unit, name) VALUES (?1, ?2)",
                 params![test.unit, test.name],
             )?;
+            if let Some(machine) = &test.machine {
+                execute(
+                    db,
+                    "INSERT OR IGNORE INTO machines (name) VALUES (?1)",
+                    params![machine],
+                )?;
+            }
             // A test that a run reports twice (as a run that ran it again) keeps its first reading.
             execute(
                 db,
-                "INSERT OR IGNORE INTO timed_tests (work, at, test, passed, millis, over_line) \
-                 VALUES (?1, ?2, (SELECT test FROM test_names WHERE unit = ?3 AND name = ?4), ?5, ?6, ?7)",
+                "INSERT OR IGNORE INTO timed_tests (work, at, test, passed, millis, machine, over_line) \
+                 VALUES (?1, ?2, (SELECT test FROM test_names WHERE unit = ?3 AND name = ?4), ?5, ?6, \
+                         (SELECT machine FROM machines WHERE name = ?7), ?8)",
                 params![
                     w,
                     t.at.0,
@@ -1429,6 +1439,7 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
                     test.name,
                     test.passed,
                     test.millis,
+                    test.machine,
                     test.over_line
                 ],
             )?;

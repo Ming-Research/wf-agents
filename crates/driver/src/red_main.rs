@@ -707,6 +707,7 @@ mod tests {
                     passed: *passed,
                     millis: Some(10),
                     over_line: false,
+                    machine: None,
                 })
                 .collect(),
         }

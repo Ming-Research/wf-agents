@@ -156,6 +156,7 @@ async fn the_agents_run_says_how_long_its_jobs_and_tests_took_as_the_fast_workfl
         passed,
         millis,
         over_line: false,
+        machine: None,
     };
     assert_eq!(
         super::ends::timed(&mut said),

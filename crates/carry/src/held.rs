@@ -15,6 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use driver::red_main::{Known, RedCheck, RedTest};
+use driver::timed::Suites;
 use service::{Along, Hosting, Saying};
 use tokio::sync::watch;
 use work::Left;
@@ -58,6 +59,8 @@ pub(crate) struct Stop {
     /// How long one test of the project's CI may run before it is stopped, in milliseconds, as the history of the
     /// project's merged checks says it; none where that history is too short.
     test_time: Option<f64>,
+    /// The merged checks of the work's project by machine, which the check before a merge judges what its tests took by.
+    suites: Suites,
     /// The median of each test's times in the project's earlier fast runs, in milliseconds, by its name; empty where
     /// none was given.
     fast_medians: Arc<BTreeMap<String, f64>>,
@@ -99,6 +102,7 @@ impl Stop {
             says: Mutex::new(Says::default()),
             hosting: None,
             test_time: None,
+            suites: Suites::default(),
             fast_medians: Arc::default(),
             known_tests: Arc::default(),
             red_on_main: Vec::new(),
@@ -124,6 +128,17 @@ impl Stop {
     pub(crate) fn test_time(mut self, test_time: Option<f64>) -> Stop {
         self.test_time = test_time;
         self
+    }
+
+    /// The stop, which gives the host the merged checks of the work's project by machine.
+    pub(crate) fn suites(mut self, suites: Suites) -> Stop {
+        self.suites = suites;
+        self
+    }
+
+    /// The merged checks of the work's project by machine.
+    pub(crate) fn merged_suites(&self) -> &Suites {
+        &self.suites
     }
 
     /// The stop, which gives the host the median of each test's times in the project's earlier fast runs.

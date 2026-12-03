@@ -161,3 +161,75 @@ async fn a_new_test_that_failed_and_took_long_is_judged_as_a_failed_test_only() 
         "one run again, and none for the time it took"
     );
 }
+
+/// The full workflows of a commit whose job `test` says the machine `m`, where `tools::tests::a`, a test the project's
+/// merged checks have, took 500 ms and the new test `SLOW` took 300 ms; the merged checks of `m` have `a` at 100 ms, so
+/// that the commit is past 1.7 times their median.
+fn on_the_machine_m(hub: &Hub, commit: &str) {
+    let xml = r#"<testsuites><properties><property name="machine" value="m"/></properties><testsuite name="carry"><testcase name="tools::tests::a" time="0.500"/><testcase name="tools::tests::slow_one" time="0.300"/></testsuite></testsuites>"#;
+    let files = vec![("test.xml".to_string(), xml.as_bytes().to_vec())];
+    let jobs = vec![passed("lint"), passed("test")];
+    hub.github()
+        .of_workflow("ci.yml", commit, jobs, Some(("test-results", files)));
+}
+
+// The tests main already has took longer together than the history of their machine says, and a test new to the project
+// took longer than the line in all three readings, and on main's head as well, which holds a commit alone: the commit
+// fails, since its own change is what slowed the first, and says both, the held words with the failed ones.
+#[tokio::test]
+async fn a_commit_slower_than_its_machines_history_with_a_new_test_too_slow_on_main_too_fails_saying_both() {
+    let hub = Hub::limited();
+    let head = hub.committed().await;
+    let main = hub.main_on_github();
+    on_the_machine_m(&hub, &head);
+    fast_in_turn(
+        &hub,
+        &head,
+        &[&[("carry", SLOW, true, 280)], &[("carry", SLOW, true, 250)]],
+    );
+    fast_in_turn(&hub, &main, &[&[("carry", SLOW, true, 260)]]);
+    let suites = driver::timed::suites(&super::ends::history_of_m(20), 19);
+    let known = [("carry", "tools::tests::a")];
+    let (verdict, _) = hub.judged_by_history(&head, &known, suites).await;
+    assert_eq!(verdict.held, None, "{verdict:?}");
+    let failed = verdict.failed.expect("the commit fails");
+    assert!(
+        failed.contains("The tests that ran on the machine m took longer than that machine's own history says"),
+        "{failed}"
+    );
+    assert!(
+        failed.contains(&format!(
+            "These took longer than the limit on the commit, and on the head of main, {main}, as well: `{SLOW}`."
+        )),
+        "{failed}"
+    );
+    assert!(failed.contains("took 0.3, 0.28, 0.25 seconds"), "{failed}");
+}
+
+// The same commit, whose new test took the line or less the first time it was run again: the new test is not too slow,
+// and the commit fails by the history of its machine alone, though the new test was read again to see.
+#[tokio::test]
+async fn a_commit_slower_than_its_machines_history_whose_new_test_is_not_too_slow_fails_by_the_history_alone() {
+    let hub = Hub::limited();
+    let head = hub.committed().await;
+    on_the_machine_m(&hub, &head);
+    fast_in_turn(&hub, &head, &[&[("carry", SLOW, true, 100)]]);
+    let suites = driver::timed::suites(&super::ends::history_of_m(20), 19);
+    let known = [("carry", "tools::tests::a")];
+    let (verdict, _) = hub.judged_by_history(&head, &known, suites).await;
+    assert_eq!(verdict.held, None, "{verdict:?}");
+    let failed = verdict.failed.expect("the commit fails");
+    assert!(
+        failed.contains("The tests that ran on the machine m took longer than that machine's own history says"),
+        "{failed}"
+    );
+    assert!(!failed.contains("too slow") && !failed.contains(SLOW), "{failed}");
+    assert_eq!(
+        asked(&hub),
+        [
+            run_of("ci.yml", &head, ""),
+            run_of("fast.yml", &head, &format!("{SLOW}\n"))
+        ],
+        "the new test is read again though the commit fails already"
+    );
+}

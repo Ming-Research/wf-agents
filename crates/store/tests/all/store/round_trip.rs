@@ -744,6 +744,7 @@ fn a_run_again_of_a_commit_and_a_test_judged_over_the_line_load_back_as_kept() {
             passed: true,
             millis: Some(300),
             over_line,
+            machine: None,
         }],
     };
     d.on(Event::Timed {
@@ -785,6 +786,7 @@ fn a_jobs_conclusion_a_test_with_no_time_and_a_merge_load_back_as_they_were() {
         passed,
         millis,
         over_line: false,
+        machine: None,
     };
     let reading = work::Reading {
         asking: "run/1/round/1".to_string(),

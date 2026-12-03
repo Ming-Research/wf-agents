@@ -264,6 +264,7 @@ impl<H: Host> Rounds for Acts<H> {
         let mut stop = (stop.saying(saying).hosting(hosting))
             .test_time(round.lines.test_time)
             .known_tests(round.known_tests.clone())
+            .suites(round.lines.suites.clone())
             .known_on_main(round.lines.on_main.clone())
             .began(began(&round));
         let inner = self.inner.clone();

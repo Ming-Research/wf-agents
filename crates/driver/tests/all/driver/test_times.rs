@@ -87,6 +87,7 @@ fn reading(asking: &str) -> Reading {
             passed: true,
             millis: Some(120),
             over_line: false,
+            machine: None,
         }],
     }
 }

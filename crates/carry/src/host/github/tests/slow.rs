@@ -78,12 +78,25 @@ impl Hub {
     /// The verdict of the check on the commit, given the tests the project's merged checks have, and the readings of how
     /// long the runs took that the check said, in the order it said them.
     pub(super) async fn judged_with(&self, commit: &str, known: &[(&str, &str)]) -> (Verdict, Vec<work::Reading>) {
+        self.judged_by_history(commit, known, driver::timed::Suites::default()).await
+    }
+
+    /// As [`Hub::judged_with`], with the merged checks of each machine that the tests' time is judged by.
+    pub(super) async fn judged_by_history(
+        &self,
+        commit: &str,
+        known: &[(&str, &str)],
+        suites: driver::timed::Suites,
+    ) -> (Verdict, Vec<work::Reading>) {
         let (to, mut said) = tokio::sync::mpsc::unbounded_channel();
         let reply = service::RoundReply::new(WORK, RunId(1), to);
         let known: BTreeSet<(String, String)> = (known.iter())
             .map(|(unit, name)| (unit.to_string(), name.to_string()))
             .collect();
-        let mut stop = Stop::never().hosting(reply.hosting()).known_tests(Arc::new(known));
+        let mut stop = Stop::never()
+            .hosting(reply.hosting())
+            .known_tests(Arc::new(known))
+            .suites(suites);
         let (place, main) = (self.place(), self.main_on_github());
         let verdict = (self.host)
             .verdict(&branch(&place), commit, &main, self.round(), &Mutex::new(()), &mut stop)

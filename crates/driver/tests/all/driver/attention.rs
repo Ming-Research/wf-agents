@@ -775,6 +775,7 @@ fn read_test(h: &mut H, work: WorkNumber, asking: &str, source: work::Source, co
             passed,
             millis: Some(10),
             over_line: false,
+            machine: None,
         }],
     };
     h.on(work, Event::Timed { reading });
@@ -1286,6 +1287,7 @@ fn read_tests(h: &mut H, work: WorkNumber, asking: &str, source: work::Source, c
                 passed: *passed,
                 millis: Some(10),
                 over_line: false,
+                machine: None,
             })
             .collect(),
     };

@@ -9,6 +9,7 @@ mod diverged;
 mod everything;
 mod incremental;
 mod items;
+mod machines;
 mod mains;
 mod migrate;
 mod migrated_constraints;
@@ -639,6 +640,7 @@ fn history(d: &mut Driver) {
                 passed: false,
                 millis: Some(2_500),
                 over_line: false,
+                machine: None,
             },
             work::timed::Test {
                 unit: "carry".to_string(),
@@ -646,6 +648,7 @@ fn history(d: &mut Driver) {
                 passed: true,
                 millis: Some(120),
                 over_line: false,
+                machine: None,
             },
         ],
     };

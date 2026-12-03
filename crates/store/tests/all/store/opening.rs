@@ -528,10 +528,10 @@ fn a_file_before_pause_all_was_a_pause_of_each_work_is_migrated_keeping_each_pau
 }
 
 // A file made before the conclusion of a job was kept is migrated: each test of a run it kept stays as it was, with its
-// time, each job stays with its time and reads as one with no conclusion that is no named check, and the table of the
-// merges is added, empty. Fails where the rebuild of the tables of a run's jobs and tests loses a row or a time, where a
-// job kept before reads as one that passed or failed or as a named check, or where the table of the merges is left out.
-// Milliseconds.
+// time and with no machine (the machines are kept by a later migration, which adds the column), each job stays with its
+// time and reads as one with no conclusion that is no named check, and the table of the merges is added, empty. Fails
+// where the rebuild of the tables of a run's jobs and tests loses a row or a time, where a job kept before reads as one
+// that passed or failed or as a named check, or where the table of the merges is left out. Milliseconds.
 #[test]
 fn a_file_before_the_conclusion_of_a_job_was_kept_is_migrated_keeping_its_tests_and_jobs_and_reading_each_job_as_without_a_conclusion()
  {
@@ -554,11 +554,19 @@ fn a_file_before_the_conclusion_of_a_job_was_kept_is_migrated_keeping_its_tests_
     let store = old.open();
     assert_eq!(done(&old.path), all_migrations());
     let after = dump(&old.path);
-    // The test of a run is kept as it was, and the column the check before a merge judges it by, which a file kept before
-    // it did not have, holds 0: no test was judged.
+    // A test kept before the machines were kept has no machine, and one kept before the check judged tests by the
+    // line was judged by none: the columns added after the others are none and 0, in the order they were added.
+    let mut with_no_machine: Vec<Vec<String>> = (before["timed_tests"].iter())
+        .map(|row| {
+            let mut row = row.clone();
+            row.push("Null".to_string());
+            row
+        })
+        .collect();
+    with_no_machine.sort();
     assert_eq!(
         after["timed_tests"],
-        with_a_zero_added(&before["timed_tests"]),
+        with_a_zero_added(&with_no_machine),
         "no test lost or changed"
     );
     assert_eq!(after["timed_jobs"].len(), before["timed_jobs"].len(), "no job lost");

@@ -13,14 +13,16 @@ of each part.
    judged otherwise: a cell's words on real works (10), the page by the owner (16 to 21), what rounds cost in trials
    (22 to 32). A look guards nothing until what it found is a test.
 
-   How long each test and job of a merged check took is kept with its work. A test's time against its own earlier
-   times, and the CI's growth, are judged by that history. A test new to the project (one no merged check has, by its
-   unit and its name, so a renamed or moved test is new) is judged by the limit the declaration writes for one test
-   (`test_too_long` of `[ci]`, 200 ms here): where the full workflows read it over the limit, the check before the
-   merge runs it again by name twice, and sends the work back where all three readings are over (decision
-   a-new-test-over-the-line-in-three-readings-fails-the-merge-check). Where it is over on main's head too, the work
-   waits for main instead, and main is reported red. The answer is to make the test faster, do its work in memory, or
-   move it to a nightly group.
+   How long each test and job of a merged check took is kept with its work, each test with the machine it ran on. A
+   test's longest time, and whether the tests main already has took longer together than the history of their own
+   machine says, which sends the work back at the check before a merge, are judged by that history, not by a number set
+   by hand (decision a-check-is-sent-back-where-the-tests-main-has-took-longer-on-their-machine). A test new to the
+   project (one no merged check has, by its unit and its name, so a renamed or moved test is new) is judged by the
+   limit the declaration writes for one test (`test_too_long` of `[ci]`, 200 ms here): where the full workflows read
+   it over the limit, the check before the merge runs it again by name twice, and sends the work back where all three
+   readings are over (decision a-new-test-over-the-line-in-three-readings-fails-the-merge-check). Where it is over on
+   main's head too, the work waits for main instead, and main is reported red. The answer is to make the test
+   faster, do its work in memory, or move it to a nightly group.
 
    The tests are compiled and run on the owner's machine, in a checkout and a build it keeps for the work, begun as a
    copy of main's whole build and seen at one path in a box (`.github/work-build.sh`, decision

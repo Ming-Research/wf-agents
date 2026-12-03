@@ -60,8 +60,8 @@ pub struct Job {
 }
 
 /// What a test came to in a run, in the run's own results: the unit it is in (a test binary, a test file), its name,
-/// whether it passed, and its time in milliseconds where the results give one. A test the run did not run has no
-/// reading and is not here.
+/// whether it passed, its time in milliseconds where the results give one, and the machine it ran on. A test the run
+/// did not run has no reading and is not here.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Test {
     pub unit: String,
@@ -73,6 +73,11 @@ pub struct Test {
     /// limit for one test in this run; false for every test it did not judge, and for a reading kept before it did.
     #[serde(default)]
     pub over_line: bool,
+    /// The machine the job that ran it ran on, as its name: the declared runner name of a self-hosted runner, or what
+    /// a job on a machine of the host's says of itself; none where the run did not say and for a test read before this
+    /// was kept.
+    #[serde(default)]
+    pub machine: Option<String>,
 }
 
 /// A call of `run_tests` that the budget of the project's fast workflow kept tests of from running to their end: the
@@ -208,6 +213,7 @@ mod tests {
             passed: true,
             millis: Some(millis),
             over_line: false,
+            machine: None,
         };
         let reading = Reading {
             asking: "call/1".to_string(),

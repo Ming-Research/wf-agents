@@ -61,3 +61,10 @@ A measurement on a self-hosted machine takes the machine's gate and waits for th
 The engine reads each `[ci.nightly]` workflow's latest runs on main as it starts and once an hour, one request each, and runs none; what it reads is kept in the installation's records, not a work's.
 - rejected: an agent proposed dispatching the nightly workflow once after each merge to main while it is red, so that a red goes sooner; the owner rejected it, because the engine would need a dispatch, a read of that run and a time limit for it, and every merge while red would cost a full run.
 - rejected: an agent proposed dispatching the nightly workflow after every merge to main; the owner rejected it, because the checks the project moved to the night would then run on every merge, against why they were moved, at the highest cost.
+
+### decision a-check-is-sent-back-where-the-tests-main-has-took-longer-on-their-machine
+The check before a merge sends a work back where its tests that main has took past 1.7 times the median of the same machine's last merged checks; a machine with fewer than 19 is not judged.
+- replaced: Judging that a test got slower by the line twice its largest time minus its median was on main; the owner changed it, because an extreme value lifts that line: on the sum of the tests' times it is 3.1 times the median (data: `research/merge-check-time-by-machine.md`).
+- replaced: Only reporting the tests that got slower and the series of the CI's times that grew, holding no work, was on main; the owner changed it, because the tests main already has slower as a whole should hold the work that makes them so.
+- rejected: an agent proposed running the full workflows again where the first check is past the line, and holding the work only where both are; the owner rejected it, because a check judged once costs no further run (data: `research/merge-check-time-by-machine.md`).
+- rejected: an agent proposed judging by processor time and instruction counts and by another run of the full workflows on main's head; the owner rejected it, because it is too complex, and the machine is stable: what is slow is the eight runners competing for the processor.
