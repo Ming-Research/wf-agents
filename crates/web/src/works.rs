@@ -839,6 +839,9 @@ pub enum Waited {
     /// The items the work's item depends on that have neither merged nor been cancelled, by their numbers: a
     /// precondition only they make hold, as each merges or is cancelled.
     Items { items: Vec<u64> },
+    /// A new version of this block, which runs the work's last cell, nothing new running it: each who can write one,
+    /// by the flow's declaration of the block.
+    New { block: String, by: Vec<Maker> },
 }
 
 /// A person who can give what a work waits for.
@@ -3243,6 +3246,10 @@ impl Now {
                                     by: by.iter().map(Maker::of).collect(),
                                 }
                             }
+                            WaitedOf::New { block, by } => Waited::New {
+                                block: block.to_string(),
+                                by: by.iter().map(Maker::of).collect(),
+                            },
                             WaitedOf::Limit { runs } => Waited::Limit { runs: *runs },
                             WaitedOf::Calls { runs } => Waited::Calls { runs: *runs },
                             WaitedOf::Slot => Waited::Slot {},

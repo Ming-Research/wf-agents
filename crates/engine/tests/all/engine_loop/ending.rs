@@ -92,6 +92,32 @@ fn a_work_paused_as_it_was_cancelled_lets_go_all_the_same() {
 }
 
 #[test]
+fn what_holds_back_nothing_of_a_work_whose_round_is_being_stopped_is_not_added_and_it_lets_go_once_the_round_ended() {
+    let (mut w, write, _) = W::requested();
+    assert_eq!(w.on(Event::Cancelled { why: None }), vec![Effect::Stop { run: write }]);
+    let before = w.work.clone();
+    // The engine's pause adds nothing, so that it is not read, once the work has ended, as its letting go failing.
+    let engine = Event::Paused {
+        by: Pauser::Engine,
+        why: Some("A round failed.".to_string()),
+        waits_for: Vec::new(),
+        batch: None,
+    };
+    assert_eq!(w.on(engine), vec![]);
+    assert_eq!(w.work, before);
+    // The owner's pause of it is refused, as of a work that has ended.
+    let owner = Event::Paused {
+        by: Pauser::Owner,
+        why: None,
+        waits_for: Vec::new(),
+        batch: None,
+    };
+    assert_eq!(w.refused(owner), Refused::HasEnded(decide::End::Cancelled));
+    assert_eq!(w.returns(write, hands_in(&[("text", None)])), vec![CANCELLED]);
+    assert!(decide::pause(&w.work.records).is_none());
+}
+
+#[test]
 fn a_cancel_after_the_merge_gives_nothing_and_the_work_has_merged() {
     let mut w = merged();
     assert_eq!(w.on(Event::Cancelled { why: None }), vec![]);
