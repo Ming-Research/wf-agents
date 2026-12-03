@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use decide::{Cell, CellId, Condition, Decision, Test, TestKind, TestName, Who};
 use reading::{Reading, Rest};
-use support::Says::{Matters, Value};
+use support::Says::{Matters, Nothing, Value};
 use support::{World, cell};
 
 /// The cell requires the named test.
@@ -343,6 +343,34 @@ fn a_work_at_its_last_cell_waits_for_a_block_a_person_or_a_source_writes_and_is_
         }
     );
     assert!(matches!(w.decide(), Decision::Stalled { .. }));
+}
+
+#[test]
+fn a_work_held_by_a_test_of_all_content_is_stalled_until_every_block_it_reads_holds_something() {
+    // The merge requires that both blocks the cell before writes hold something, which only that cell writes.
+    let both = Test {
+        kind: TestKind::AllContent,
+        reads: vec!["a".into(), "b".into()],
+        is: None,
+    };
+    let merge = requiring("handed_in", cell("merge", &["a", "b"], &[]));
+    let mut w = World::with_tests(
+        vec![cell("first", &["brief"], &["a", "b"]), merge],
+        BTreeMap::from([("handed_in".into(), both)]),
+    );
+    w.person_writes("brief");
+    // One of them written: the other has nothing, so the test does not hold and nothing will run to write it.
+    w.run("first", &[("a", Matters)]);
+    assert_eq!(rest(&w), stalled_at("merge", &["handed_in"]));
+    // Both written, the second holding nothing: it holds nothing still.
+    w.person_writes("brief");
+    w.run("first", &[("a", Matters), ("b", Nothing)]);
+    assert_eq!(rest(&w), stalled_at("merge", &["handed_in"]));
+    // Both holding something: the merge has something new to run on and nothing holds it.
+    w.person_writes("brief");
+    w.run("first", &[("a", Matters), ("b", Matters)]);
+    assert_eq!(rest(&w), Rest::Moving { at: id("merge") });
+    assert!(matches!(w.decide(), Decision::Run { .. }));
 }
 
 #[test]

@@ -76,9 +76,10 @@ impl<'a> Reading<'a> {
     /// a person's prose always changes the meaning; what the outside writes does unless it was approved as not
     /// mattering; a cell's write does when the cell says so, and when it says not, it is taken at its word only if the
     /// version it was last told of, the one it started from or one put in to its round, has the meaning of the version
-    /// it writes over: a cell that did not see what it writes over is not taken at its word. A first version the outside or a cell hands in as changing nothing says nothing,
-    /// and is new to no cell (design document `data-and-context`, 9). A judge's point the owner ruled on is new to no
-    /// cell from the ruling on (39): the flow says which verdict is whose, and of which dialogue.
+    /// it writes over: a cell that did not see what it writes over is not taken at its word. A first version the
+    /// outside or a cell hands in as changing nothing says nothing, and is new to no cell (design document
+    /// `data-and-context`, 9). A judge's point the owner ruled on is new to no cell from the ruling on (39): the flow
+    /// says which verdict is whose, and of which dialogue.
     pub fn new(flow: &Flow, records: &'a Records) -> Self {
         let started: BTreeMap<RunId, &Started> = records.started.iter().map(|s| (s.run, s)).collect();
         let finished: BTreeMap<RunId, &Finished> = records.finished.iter().map(|f| (f.run, f)).collect();

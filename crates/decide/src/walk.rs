@@ -416,9 +416,9 @@ pub fn decide_in(flow: &Flow, records: &Records, room: Room) -> Decision {
 /// cell's dialogues, none that runs the cell itself, not written by this finish and with no version that holds something
 /// is tried: written in turn alone, and, of a choice, with each of its values in turn. Those after which the work is no
 /// longer so held are the answer, any one of which will do. Where none does alone, because the work needs several of
-/// them, the blocks
-/// that are no choice are written all at once, and, where the work then goes on, each is taken away in the order the
-/// cell lists them and kept away where the work still goes on: what is left is the answer, all of which are needed.
+/// them, the blocks that are no choice are written all at once, and, where the work then goes on, each is taken away in
+/// the order the cell lists them and kept away where the work still goes on: what is left is the answer, all of which
+/// are needed.
 /// None where the work is not held so, or where no block of the cell would let it go on: that stall is the flow's,
 /// which a return of this cell cannot mend. `choices` are the blocks that are choices with their values.
 pub fn stuck_blocks(

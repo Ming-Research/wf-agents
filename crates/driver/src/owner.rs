@@ -650,6 +650,18 @@ mod tests {
     }
 
     #[test]
+    fn a_new_version_of_a_block_the_last_cell_waits_for_is_no_ruling_with_a_control_of_its_own() {
+        // The owner can write the block, and nothing says what value would end the wait, as a precondition's key does:
+        // the wait is shown, naming the block, and gives the owner no control.
+        let work = Work::default();
+        let new = Waited::New {
+            block: "words".into(),
+            by: vec![Maker::Owner, Maker::Cell { cell: "write".into() }],
+        };
+        assert_eq!(of(&work, &at("last", vec![new])), Vec::<Waiting>::new());
+    }
+
+    #[test]
     fn a_cell_and_a_run_at_their_limits_are_the_owners_with_what_lets_them_go_on() {
         let mut work = Work::default();
         work.calls

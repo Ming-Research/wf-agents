@@ -526,19 +526,31 @@ fn the_check_waits_for_the_reviews_yes_whatever_main_does() {
     w.hands_in("R2", &[], Vec::new());
     w.hands_in("P1", &[("plan_ok", Some("yes"))], Vec::new());
     w.on(wrote("plan_ok", Outsider::Person, Some("no")));
+    // While the tree's review judges, the work is busy with its round and waits for no one.
+    assert!(
+        matches!(w.decision(), Decision::Busy { .. }),
+        "{:?}",
+        w.decision()
+    );
     w.hands_in("P2", &[("tree_ok", Some("yes"))], Vec::new());
     for _ in 0..3 {
         let Decision::Wait { at, on } = w.decision() else {
             panic!("the work does not wait: {:?}", w.decision());
         };
         assert_eq!(at.as_str(), "Q1");
+        // The design review has nothing new to judge again, so the owner's no stands and the owner, who wrote it, can
+        // write it again: the wait names both who can make the plan's verdict yes.
+        let plan_is_yes = decide::Condition::Is {
+            block: "plan_ok".into(),
+            value: "yes".into(),
+        };
         assert!(
             on.iter().any(|waited| matches!(
                 waited,
-                Waited::Precondition { on, .. } if *on == decide::Condition::Is {
-                    block: "plan_ok".into(),
-                    value: "yes".into(),
-                }
+                Waited::Precondition { on, by }
+                    if *on == plan_is_yes
+                        && by.contains(&decide::Maker::Owner)
+                        && by.contains(&decide::Maker::Cell { cell: "P1".into() })
             )),
             "{on:?}"
         );
