@@ -373,9 +373,11 @@ fn check_lists_the_jobs_that_did_not_pass_and_leaves_out_those_not_run_for_a_cha
     );
 }
 
-// The full workflow runs when the engine asks for it by hand, and on each pull request into `main` that is neither a
-// work's nor a fork's, and on no push: the engine reads only the runs it asked for, which the pull request of a work's
-// branch would only repeat; a fork's code must not run on the owner's machine; and nothing reads a push to `main`.
+// The full workflow runs when the engine asks for it by hand, and once for a pull request into `main` that is neither a
+// work's nor a fork's: when it is opened as ready for review, or made ready for review. A draft runs nothing, and nor
+// does a push to a pull request or to `main`: the engine reads only the runs it asked for, which the pull request of a
+// work's branch would only repeat; a fork's code must not run on the owner's machine; nothing reads a push to `main`;
+// and a pull request checked at each push runs rounds that the next push makes useless.
 #[test]
 fn the_full_workflow_runs_by_hand_and_on_the_pull_requests_of_neither_a_work_nor_a_fork() {
     let text = workflow("ci.yml");
@@ -385,6 +387,14 @@ fn the_full_workflow_runs_by_hand_and_on_the_pull_requests_of_neither_a_work_nor
         .filter_map(|l| l.trim().strip_prefix("- "))
         .collect();
     assert_eq!(branches, ["main"], "the branches of pull_request");
+    // Only these two events of a pull request: a push (`synchronize`) or a reopening starts no run. Written on one line,
+    // so that the lines above, which read the list of branches, see none of them.
+    assert!(
+        under(&on, "pull_request")
+            .iter()
+            .any(|l| l.trim() == "types: [opened, ready_for_review]"),
+        "the types of pull_request"
+    );
     assert!(
         !text.contains("refs/heads/next") && !text.lines().any(|l| l.trim() == "- next"),
         "the branch `next` is no part of the workflow"
@@ -396,19 +406,22 @@ fn the_full_workflow_runs_by_hand_and_on_the_pull_requests_of_neither_a_work_nor
     let work = format!("!startsWith(github.head_ref, '{}')", carry::git::BRANCH_PREFIX);
     // What each job's own `if` says is checked whole, not by its parts: the same parts joined by other operators run a
     // fork's code on the owner's machine or red a work's pull request, and nothing before the merge evaluates them.
-    // The jobs of the code also stay out of a run where only the design tree changed, as `scope` says.
+    // The jobs of the code also stay out of a run where only the design tree changed, as `scope` says. They need
+    // `scope`, which is skipped for a draft, so they carry no term for it.
     let guard = format!(
         "if: ${{{{ needs.scope.outputs.tree_only != 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && {work})) }}}}"
     );
     // `scope` and `tree` build nothing and run on GitHub's machines, so a fork's pull request gets them; a work's of this
-    // repository does not, as with `check`.
+    // repository does not, as with `check`. A draft pull request is opened without a run: it runs when it is made ready
+    // for review.
+    let ready = "(github.event_name != 'pull_request' || !github.event.pull_request.draft)";
     let light = format!(
-        "if: ${{{{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || {work} }}}}"
+        "if: ${{{{ {ready} && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || {work}) }}}}"
     );
     // `check` is skipped with the rest on a work's pull request of this repository, so that the run is not red there; on a
     // fork's, whatever its branch is called, it stays, red, since its jobs are skipped.
     let check = format!(
-        "if: ${{{{ always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || {work}) }}}}"
+        "if: ${{{{ always() && {ready} && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || {work}) }}}}"
     );
     for (job, want) in [
         ("scope", &light),
