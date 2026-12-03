@@ -153,7 +153,10 @@ struct Rng(u64);
 
 impl Rng {
     fn below(&mut self, n: u64) -> u64 {
-        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        self.0 = self
+            .0
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         (self.0 >> 33) % n
     }
 
@@ -238,7 +241,8 @@ impl Case {
         }
         if rng.chance(2) {
             let (from, until) = rng.stretch();
-            case.held.push((Time(from), Time(until.unwrap_or(from + 700)), Went::HostLimit));
+            case.held
+                .push((Time(from), Time(until.unwrap_or(from + 700)), Went::HostLimit));
         }
         if rng.chance(2) {
             let (from, until) = rng.stretch();
@@ -293,7 +297,11 @@ fn what_holds_a_work_inside_a_long_wait_is_what_deciding_each_time_gives_whateve
             let waiting: Vec<Time> = every.iter().copied().filter(|at| exact.at(*at).is_some()).collect();
             let by_waiting: Vec<Option<Went>> = waiting.iter().map(|at| exact.at(*at)).collect();
             let mut again = case.waits(*kept);
-            assert_eq!(again.wents(&waiting), by_waiting, "case {case_number}, the times that wait");
+            assert_eq!(
+                again.wents(&waiting),
+                by_waiting,
+                "case {case_number}, the times that wait"
+            );
         });
     }
     // The cases hold the work in many ways, not one.
