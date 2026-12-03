@@ -1103,21 +1103,6 @@ impl Driver {
             let installed = versions::keep(store.as_mut(), flow).map_err(Fault::Store)?;
             by_name.insert(name, installed);
         }
-        // The launch is kept before anything else is written, so that every moment of this run names it.
-        let record = store::LaunchRecord {
-            at: now,
-            program: launch.program.clone(),
-            settings: launch.settings,
-            flows: (by_name.iter())
-                .map(|(name, installed)| (name.clone(), installed.version.clone()))
-                .collect(),
-        };
-        let id = store.keep_launch(&record).map_err(Fault::Store)?;
-        let launched = Launched {
-            id,
-            at: now,
-            program: launch.program,
-        };
         let keep_warm = store.keeping_warm().map_err(Fault::Store)?;
         let moving_on = store.moving_on().map_err(Fault::Store)?;
         let accounts = Accounts::new(store.accounts().map_err(Fault::Store)?);
@@ -1147,6 +1132,22 @@ impl Driver {
             slots_set.push(record);
         }
         let nightly = nightly::Nightly::new(store.nightly_reads().map_err(Fault::Store)?);
+        // The launch is kept as the last step that can fail before the driver is made, and before any moment of the
+        // works is taken, so that every moment of this run names it and a launch kept is one the driver can end below.
+        let record = store::LaunchRecord {
+            at: now,
+            program: launch.program.clone(),
+            settings: launch.settings,
+            flows: (by_name.iter())
+                .map(|(name, installed)| (name.clone(), installed.version.clone()))
+                .collect(),
+        };
+        let id = store.keep_launch(&record).map_err(Fault::Store)?;
+        let launched = Launched {
+            id,
+            at: now,
+            program: launch.program,
+        };
         let mut driver = Driver {
             launched,
             store,

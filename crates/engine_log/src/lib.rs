@@ -9,7 +9,7 @@
 #[macro_use]
 extern crate test_support;
 
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Write;
 use std::sync::Mutex;
@@ -19,11 +19,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// so that a text that changes at every line (a number in it) cannot make the log grow without end.
 pub const REMEMBERED: usize = 4096;
 
-/// What the log remembers of what it said: each text by its hash, with how many times it was left out since.
+/// What the log remembers of what it said: the hash of each text, and how many lines were left out since.
 #[derive(Debug, Default)]
 pub struct Said {
-    texts: BTreeMap<u64, u64>,
-    /// How many lines were left out since the last [`Said::left_out`], those of texts let go of among them.
+    texts: BTreeSet<u64>,
+    /// How many lines were left out since the last [`Said::left_out`].
     left_out: u64,
 }
 
@@ -41,7 +41,7 @@ pub enum Say {
 impl Said {
     pub const fn new() -> Said {
         Said {
-            texts: BTreeMap::new(),
+            texts: BTreeSet::new(),
             left_out: 0,
         }
     }
@@ -51,8 +51,7 @@ impl Said {
         let mut hasher = DefaultHasher::new();
         text.hash(&mut hasher);
         let key = hasher.finish();
-        if let Some(times) = self.texts.get_mut(&key) {
-            *times += 1;
+        if self.texts.contains(&key) {
             self.left_out += 1;
             return Say::NotAgain;
         }
@@ -60,7 +59,7 @@ impl Said {
         if forgetting {
             self.texts.clear();
         }
-        self.texts.insert(key, 0);
+        self.texts.insert(key);
         if forgetting { Say::ItAfterForgetting } else { Say::It }
     }
 
@@ -161,12 +160,18 @@ macro_rules! say {
 }
 
 /// Has a panic of any thread said through the log, with its time, as the standard library's own hook does not: it writes
-/// without one.
+/// without one. The stack of the panic follows where the environment asks for it (`RUST_BACKTRACE`), as the standard
+/// library's hook gives it, since where the engine panicked is what says why it did.
 pub fn say_panics() {
     std::panic::set_hook(Box::new(|info| {
         let thread = std::thread::current();
+        let backtrace = std::backtrace::Backtrace::capture();
         // default: a thread with no name is said as one, which is what it is.
-        say(format!("thread '{}' {info}", thread.name().unwrap_or("<unnamed>")));
+        let mut text = format!("thread '{}' {info}", thread.name().unwrap_or("<unnamed>"));
+        if backtrace.status() == std::backtrace::BacktraceStatus::Captured {
+            text = format!("{text}\nstack backtrace:\n{backtrace}");
+        }
+        say(text);
     }));
 }
 
@@ -204,8 +209,10 @@ mod tests {
     }
 
     // A panic is said through the log, so that each line of it has its time, as the standard library's own hook writes
-    // none. The test runs itself again in a process of its own, where the hook is set and the panic made, and reads what
-    // that process wrote to its standard error. Fails where a line of the panic has no time or the panic is not said.
+    // none, and its stack follows where the environment asks for it, each line with its time too. The test runs itself
+    // again in a process of its own, where the hook is set and the panic made, and reads what that process wrote to its
+    // standard error. Fails where a line of the panic has no time, the panic is not said, or the stack the environment
+    // asked for is not.
     #[test]
     fn a_panic_is_said_with_its_time_on_each_line() {
         const CHILD: &str = "ENGINE_LOG_TEST_PANICS";
@@ -216,10 +223,16 @@ mod tests {
         let out = std::process::Command::new(std::env::current_exe().expect("the test's own program"))
             .args(["--exact", "tests::a_panic_is_said_with_its_time_on_each_line"])
             .env(CHILD, "1")
+            .env("RUST_BACKTRACE", "1")
             .output()
             .expect("the test runs again");
         let said = String::from_utf8(out.stderr).expect("the log is text");
         assert!(said.contains("the panic of the test"), "{said:?}");
+        assert!(
+            said.contains("stack backtrace:")
+                && said.contains("engine_log::tests::a_panic_is_said_with_its_time_on_each_line"),
+            "the stack the environment asked for is not said: {said:?}"
+        );
         for line in said.lines() {
             let (time, _) = line.split_once(' ').unwrap_or((line, ""));
             let digits = time.bytes().enumerate().all(|(at, b)| match at {

@@ -575,3 +575,30 @@ async fn an_observation_of_the_engine_the_store_fails_to_keep_stops_the_engine()
     let taken = service.take(Message::Happened { work, event: late });
     assert_eq!(taken, Err(service::Fault::Driver(Fault::Store(full()))));
 }
+
+// The opening of the loop fails after the driver has opened (here the observation of a work the engine cannot hold is
+// not kept): the launch the driver kept ends as a fault, and is not left as one that ended without saying how. Fails
+// where such a failure leaves the launch with no end.
+#[tokio::test(start_paused = true)]
+async fn an_opening_of_the_loop_that_fails_after_the_driver_opened_ends_its_launch_as_a_fault() {
+    let (mut service, rigs, dir) = rigged();
+    let (_, work) = add_to(&mut service, new_item("Greet the user", &[]));
+    assert!(act_on(&mut service, work, Act::Resume).0.is_ok());
+    drop(service);
+    *rigs.untimed.lock().unwrap() = Some(work);
+    rigs.observations.store(true, Ordering::SeqCst);
+    let opened = opened_on(&dir, &rigs);
+    assert_eq!(opened.err(), Some(service::Fault::Driver(Fault::Store(full()))));
+    let db = rusqlite::Connection::open(dir.path().join("store.sqlite")).expect("the database opens");
+    let mut query = db
+        .prepare("SELECT launch, how, why FROM launch_ends ORDER BY launch")
+        .expect("the query is made");
+    let ends: Vec<(i64, String, String)> = query
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .expect("the rows are read")
+        .collect::<Result<_, _>>()
+        .expect("the rows are read");
+    assert_eq!(ends.len(), 1, "{ends:?}");
+    assert_eq!((ends[0].0, ends[0].1.as_str()), (2, "Fault"), "{ends:?}");
+    assert!(ends[0].2.contains("the disk is full"), "{ends:?}");
+}

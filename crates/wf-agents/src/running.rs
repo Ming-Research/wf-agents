@@ -256,7 +256,8 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
         let installed: Vec<(String, String)> = (flows.iter())
             .map(|flow| (flow.name.clone(), web::installed_version(flow)))
             .collect();
-        let (service, inbox) = match Service::open(Box::new(store), flows, carriers, Arc::new(SystemClock), launch) {
+        let (mut service, inbox) = match Service::open(Box::new(store), flows, carriers, Arc::new(SystemClock), launch)
+        {
             Ok(opened) => opened,
             Err(fault) => {
                 engine_log::say!("The engine cannot start: {fault}.");
@@ -321,10 +322,9 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
         let talks = match web::talks::Talks::open(data.join(store::FILE)) {
             Ok(talks) => talks,
             Err(fault) => {
-                engine_log::say!(
-                    "The talks of the items cannot be read: {}.",
-                    service::store_fault_words(&fault)
-                );
+                let words = service::store_fault_words(&fault);
+                engine_log::say!("The talks of the items cannot be read: {words}.");
+                service.fail_launch(format!("the talks of the items cannot be read: {words}"));
                 return ExitCode::FAILURE;
             }
         };
@@ -349,14 +349,26 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
             Ok(signals) => signals,
             Err(why) => {
                 engine_log::say!("The engine cannot take the signals that end it: {why}");
+                service.fail_launch(format!("the engine cannot take the signals that end it: {why}"));
                 return ExitCode::FAILURE;
             }
         };
         let signalled = service.handle();
-        tokio::spawn(async move {
-            let name = signals.first().await;
-            signalled.ending(store::EndHow::Signal, format!("the program was sent {name}"));
-        });
+        tokio::spawn(end_on_signals(
+            signals,
+            move |name| {
+                engine_log::say!("The program was sent {name}: the engine stops.");
+                signalled.ending(store::EndHow::Signal, format!("the program was sent {name}"));
+            },
+            |name, status| {
+                engine_log::say!(
+                    "The program was sent {name} again before the engine had stopped: it ends now, and the launch \
+                     keeps no end if the loop did not keep it."
+                );
+                engine_log::left_out();
+                std::process::exit(status)
+            },
+        ));
         engine_log::say!("The owner's pages are at {}", works_page(address));
         let launched = service.driver().launched().clone();
         engine_log::say!("wf-agents {} launch {} began", launched.program, launched.id.0);
@@ -373,9 +385,20 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
         .await;
         engine_log::left_out();
         match ended {
-            Ended::Loop(Ok(())) => {
+            Ended::Loop(Ok(store::EndHow::Stopped)) => {
                 engine_log::say!("The engine stopped, as it was asked to. Started again, it goes on from the store.");
                 return ExitCode::SUCCESS;
+            }
+            Ended::Loop(Ok(store::EndHow::Signal)) => {
+                engine_log::say!(
+                    "The engine stopped, on the signal it was sent. Started again, it goes on from the store."
+                );
+                return ExitCode::SUCCESS;
+            }
+            Ended::Loop(Ok(how)) => {
+                engine_log::say!(
+                    "The engine stopped, its launch ended as {how:?}. Started again, it goes on from the store."
+                );
             }
             Ended::Loop(Err(fault)) => {
                 engine_log::say!("The engine stopped: {fault}. Started again, it goes on from the store.");
@@ -444,14 +467,27 @@ impl Signals {
         })
     }
 
-    /// The name of the first of them that comes.
-    async fn first(&mut self) -> &'static str {
-        tokio::select! {
-            _term = self.terminate.recv() => "TERM",
-            _int = self.interrupt.recv() => "INT",
-            _hup = self.hang_up.recv() => "HUP",
-        }
+    /// The name of the first of them that comes, and the status a program that a signal ended has.
+    async fn first(&mut self) -> (&'static str, i32) {
+        use tokio::signal::unix::SignalKind;
+        let (name, kind) = tokio::select! {
+            _term = self.terminate.recv() => ("TERM", SignalKind::terminate()),
+            _int = self.interrupt.recv() => ("INT", SignalKind::interrupt()),
+            _hup = self.hang_up.recv() => ("HUP", SignalKind::hangup()),
+        };
+        (name, 128 + kind.as_raw_value())
     }
+}
+
+/// Takes the signals that end the program. The first is given to `first`, which is to end the launch through the loop;
+/// that works only where the loop takes the message. Where it does not (it is held in one long call, or it has failed
+/// and not returned), a second signal is given to `again` with the status a program ended by it has, which ends the
+/// program, as the signal would have before the engine took them.
+async fn end_on_signals(mut signals: Signals, first: impl FnOnce(&'static str), again: impl FnOnce(&'static str, i32)) {
+    let (name, _) = signals.first().await;
+    first(name);
+    let (name, status) = signals.first().await;
+    again(name, status);
 }
 
 /// The settings as the page shows them: their file, read as the engine reads it, beside those the engine runs with. The
@@ -1196,6 +1232,39 @@ mod tests {
             matches!(ended, Ended::Loop(true)),
             "the server did not run while the loop held its thread: {ended:?}"
         );
+    }
+
+    // The first signal is given to the engine's way of ending the launch, and a second, which comes where the loop has not
+    // stopped, ends the program with the status a program ended by it has: the loop may be held in one long call or have
+    // failed and not returned, and takes no message then. Fails where the second is not taken, which leaves a program
+    // whose loop takes nothing with nothing that ends it, or where the first is taken for the second.
+    #[test]
+    fn a_second_signal_ends_the_program_where_the_loop_did_not_stop_for_the_first() {
+        use rustix::process::{Signal, getpid, kill_process};
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let (first, first_said) = std::sync::mpsc::channel();
+        let (again, again_said) = std::sync::mpsc::channel();
+        let signals = {
+            let _entered = runtime.enter();
+            Signals::new().unwrap()
+        };
+        runtime.spawn(end_on_signals(
+            signals,
+            move |name| first.send(name).unwrap(),
+            move |name, status| again.send((name, status)).unwrap(),
+        ));
+        let wait = std::time::Duration::from_secs(10);
+        kill_process(getpid(), Signal::TERM).unwrap();
+        assert_eq!(first_said.recv_timeout(wait), Ok("TERM"));
+        assert!(
+            again_said.try_recv().is_err(),
+            "the first signal was taken for the second"
+        );
+        kill_process(getpid(), Signal::INT).unwrap();
+        assert_eq!(again_said.recv_timeout(wait), Ok(("INT", 130)));
     }
 
     /// The directory that holds the repository's flows.

@@ -39,8 +39,9 @@ fn ends(dir: &tempfile::TempDir) -> Vec<(i64, Option<String>, Option<String>)> {
         .expect("the rows are read")
 }
 
-// A signal the program was sent ends the loop at once, with the end kept as it was said; the loop that is still going
-// has no end kept. Fails where the loop ends without keeping how, or keeps an end for a loop that goes on.
+// A signal the program was sent ends the loop at once, with the end kept as it was said and given as how the loop
+// ended; the loop that is still going has no end kept. Fails where the loop ends without keeping how, says another end
+// than the one it kept, or keeps an end for a loop that goes on.
 #[tokio::test(start_paused = true)]
 async fn a_signal_ends_the_loop_and_keeps_the_end_of_its_launch_as_a_signal() {
     let (dir, service, inbox) = opened();
@@ -48,9 +49,11 @@ async fn a_signal_ends_the_loop_and_keeps_the_end_of_its_launch_as_a_signal() {
     let handle = service.handle();
     let ran = tokio::spawn(service.run(inbox));
     handle.ending(EndHow::Signal, "the program was sent TERM".to_string());
-    ran.await
+    let how = ran
+        .await
         .expect("the loop ends")
         .expect("the loop ends without a fault");
+    assert_eq!(how, EndHow::Signal, "the loop says how it ended");
     assert_eq!(
         ends(&dir),
         [(
@@ -61,22 +64,41 @@ async fn a_signal_ends_the_loop_and_keeps_the_end_of_its_launch_as_a_signal() {
     );
 }
 
-// The stop the owner asked for ends the loop once nothing is under way, and the launch's end is kept as that stop, not
-// as a signal. Fails where a stop ends the launch with no end, or as another kind.
+// The stop the owner asked for ends the loop once nothing is under way, and the launch's end is kept and given as that
+// stop, not as a signal. Fails where a stop ends the launch with no end, or as another kind.
 #[tokio::test(start_paused = true)]
 async fn the_stop_the_owner_asked_for_ends_the_loop_and_keeps_the_end_of_its_launch_as_stopped() {
     let (dir, service, inbox) = opened();
     let handle = service.handle();
     let ran = tokio::spawn(service.run(inbox));
     handle.stop(false).await.expect("the stop is taken");
-    ran.await
+    let how = ran
+        .await
         .expect("the loop ends")
         .expect("the loop ends without a fault");
+    assert_eq!(how, EndHow::Stopped, "the loop says how it ended");
     let ended = ends(&dir);
     assert_eq!(ended.len(), 1, "{ended:?}");
     assert_eq!(ended[0].1.as_deref(), Some("Stopped"), "{ended:?}");
     assert!(
         ended[0].2.as_deref().is_some_and(|why| why.contains("owner")),
         "{ended:?}"
+    );
+}
+
+// A process that fails after the loop was opened and before it was run ends the launch as a fault by the loop it holds,
+// as the loop does for its own fault. Fails where such a launch is left with no end, which reads as one that ended
+// without saying how.
+#[tokio::test(start_paused = true)]
+async fn a_launch_the_process_fails_before_running_the_loop_ends_as_a_fault() {
+    let (dir, mut service, _inbox) = opened();
+    service.fail_launch("the talks of the items cannot be read".to_string());
+    assert_eq!(
+        ends(&dir),
+        [(
+            1,
+            Some("Fault".to_string()),
+            Some("the talks of the items cannot be read".to_string())
+        )]
     );
 }

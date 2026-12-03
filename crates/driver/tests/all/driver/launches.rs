@@ -173,3 +173,30 @@ fn an_opening_that_fails_after_its_launch_was_kept_ends_it_as_a_fault() {
     let why = rows(&h, "SELECT why FROM launch_ends");
     assert!(why[0][0].contains("could not open"), "{why:?}");
 }
+
+// An opening that fails before the driver is made, here as it keeps the slots it opens with, keeps no launch: the launch
+// is kept once nothing that can fail stands between it and the driver that can end it. Fails where a launch is kept
+// before a step of the opening that fails after it, which leaves a launch with no end, read as one that ended without
+// saying how.
+#[test]
+fn an_opening_that_fails_before_the_driver_is_made_keeps_no_launch() {
+    let h = H::new();
+    let (store, calls) = Failing::new(h.db.open());
+    calls.lock().expect("the calls are noted").plan = Plan::SlotsFail;
+    let opened = Driver::open(
+        Box::new(store),
+        [flows(), vec![deliver()]].concat(),
+        SLOTS + 1,
+        None,
+        None,
+        Time(h.clock + 1000),
+        Launch::new("test"),
+    );
+    assert_eq!(opened.err(), Some(Fault::Store(failure())));
+    assert_eq!(
+        rows(&h, "SELECT n FROM launches"),
+        [["Integer(1)"]].map(|row| row.map(str::to_string).to_vec()),
+        "the launch of the first opening is the only one"
+    );
+    assert_eq!(rows(&h, "SELECT launch FROM launch_ends"), Vec::<Vec<String>>::new());
+}

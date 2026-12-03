@@ -471,6 +471,9 @@ pub enum Plan {
     /// Every call is done, and the work of this number is read from the store without the times of what happened to it,
     /// as no store that checks what it keeps gives it: the engine cannot place its rounds.
     Untimed { work: WorkNumber },
+    /// Every call is done but the keeping of the slots the driver opens with, which fails. It is not counted among the
+    /// calls the other plans count.
+    SlotsFail,
 }
 
 /// What the store of the tests was asked, and what it is to do.
@@ -555,7 +558,7 @@ impl Failing {
                 }
                 Ok(())
             }
-            Plan::Untimed { .. } => Ok(()),
+            Plan::Untimed { .. } | Plan::SlotsFail => Ok(()),
         }
     }
 }
@@ -676,6 +679,13 @@ impl Storage for Failing {
     }
 
     fn keep_slots(&mut self, record: &store::SlotsRecord) -> Result<(), store::Fault> {
+        {
+            let mut calls = self.calls.lock().expect("the calls are noted");
+            if calls.plan == Plan::SlotsFail {
+                calls.failed = true;
+                return Err(failure());
+            }
+        }
         self.store.keep_slots(record)
     }
 

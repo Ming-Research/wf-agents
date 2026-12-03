@@ -67,14 +67,16 @@ was; each distinct text once), and the version of each flow it runs. `launches`,
 the settings hold paths of the machine, so whoever reads it reads the store's file. Each thing the engine takes for a work
 (each round, try, return, cost and merge) names the launch that took it, so that a row is read to the engine that wrote
 it. A launch ends with its `how` and `why` kept where the engine can: the stop the owner asked for, a signal (`TERM`,
-`INT`, `HUP`, as `launchctl kickstart -k` sends), a fault of the loop and an end of the page's server. A launch that has no
-end, and is followed by a later launch, ended unseen: the program was killed or the machine lost power. The latest launch
-may be running.
+`INT`, `HUP`, as `launchctl kickstart -k` sends), a fault of the loop or of the start after the launch was kept, and an
+end of the page's server. A second signal that comes before the engine has stopped (the loop may be held in one long
+call) ends the program at once, with the status 128 plus the signal's number and no end kept if the loop did not keep
+one. A launch that has no end, and is followed by a later launch, ended unseen: the program was killed or the machine
+lost power. The latest launch may be running.
 
 A start the engine refuses, for a fault of the settings or a data directory another engine holds, ends before the store is
 opened and keeps no launch: it is only in the log. The log is the engine's standard error: each line begins with its time
 in UTC, a line said once in a run is not said again, and as the engine ends in order it says how many lines it left out
-as repeats. `wf-agents list` says the program the engine runs and since when, and so does the owner's page, in the bar's
+as repeats. A panic is said the same way, its stack after it where `RUST_BACKTRACE` asks for it. `wf-agents list` says the program the engine runs and since when, and so does the owner's page, in the bar's
 engine part.
 
 What stays by hand, and is the installation's own: starting the engine where the system does not (the command then says
