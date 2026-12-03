@@ -3,10 +3,10 @@
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::Arc;
 
 use carry::building::{Build, Github, TAR};
+use carry::programs::{Purpose, command_std};
 use hyper::Method;
 use tokio::runtime::Runtime;
 use web::build::Built;
@@ -120,7 +120,7 @@ impl Outside for Real {
 pub(super) fn unpack(tar: &[u8], into: &Path) -> Result<PathBuf, String> {
     let file = into.join(TAR);
     std::fs::write(&file, tar).map_err(|e| format!("{}: {e}", file.display()))?;
-    let ran = Command::new("tar")
+    let ran = command_std(Purpose::Unpack)
         .arg("-xf")
         .arg(&file)
         .arg("-C")
@@ -140,7 +140,7 @@ pub(super) fn unpack(tar: &[u8], into: &Path) -> Result<PathBuf, String> {
 
 /// What the program says to `--version`.
 pub(super) fn version_of(program: &Path) -> Result<String, String> {
-    let ran = (Command::new(program).arg("--version").output())
+    let ran = (command_std(Purpose::Installed(program)).arg("--version").output())
         .map_err(|e| format!("{}: the program cannot be run: {e}", program.display()))?;
     if !ran.status.success() {
         return Err(format!(
@@ -155,7 +155,7 @@ pub(super) fn version_of(program: &Path) -> Result<String, String> {
 /// Has the program check the installation, as the engine reads it as it starts, for these flows. Where it found a
 /// fault, the faults it said, each in a line; where it could not be run, why.
 pub(super) fn check_with(program: &Path, data: &Path, settings: &Path, flows: &[String]) -> Result<(), Vec<String>> {
-    let mut command = Command::new(program);
+    let mut command = command_std(Purpose::Installed(program));
     command
         .args(["settings", "check", "--data"])
         .arg(data)

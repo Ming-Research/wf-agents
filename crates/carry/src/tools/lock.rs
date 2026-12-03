@@ -23,6 +23,7 @@ use crate::git::{self, With};
 use crate::held::Stop;
 use crate::host::{Asking, Branch, Failed, Named};
 use crate::process::{self, Ran};
+use crate::programs::Git;
 use crate::settings::{Project, Settings};
 
 /// What a project's request for the lock files runs, and with what: its commands, the variables they are given, and the
@@ -140,7 +141,7 @@ pub(crate) async fn update(
     }
     let place = request.branch.place;
     let dir = git::worktree(place)?;
-    let head = git::git(&dir, &["rev-parse", "HEAD"]).await?;
+    let head = git::git(Git::Read, &dir, &["rev-parse", "HEAD"]).await?;
     let files = declared_files(&locking.entries);
     let checkout = {
         let _held = locking.repository.lock().await;
@@ -164,7 +165,7 @@ pub(crate) async fn update(
             // The commit the worktree took by a fast-forward is its head; with none taken, its head is read.
             let commit = match landed {
                 Some(commit) => commit,
-                None => git::git(&dir, &["rev-parse", "HEAD"]).await?,
+                None => git::git(Git::Read, &dir, &["rev-parse", "HEAD"]).await?,
             };
             let mut said = fill(&words.standing, &[("commit", &commit)]);
             let untracked = git::untracked(&dir).await?;
@@ -226,7 +227,7 @@ fn declared_files(entries: &[Lock]) -> Vec<String> {
 async fn status_of(dir: &Path, files: &[String]) -> Result<String, String> {
     let mut args = vec!["status", "--porcelain", "--untracked-files=all", "--"];
     args.extend(files.iter().map(String::as_str));
-    git::git(dir, &args).await
+    git::git(Git::Read, dir, &args).await
 }
 
 /// How the commands and the commit ended, with the checkout still made.
@@ -263,7 +264,7 @@ async fn make(
         Prepared::Withdrawn => Made::Withdrawn,
         Prepared::Nothing => Made::Landed(None),
         Prepared::Commit(commit) => {
-            git::git(worktree, &["merge", "--ff-only", &commit]).await?;
+            git::git(Git::Change, worktree, &["merge", "--ff-only", &commit]).await?;
             Made::Landed(Some(commit))
         }
     })
@@ -313,10 +314,10 @@ async fn prepare(
     }
     let mut add = vec!["add", "-A", "--"];
     add.extend(present.iter().map(String::as_str));
-    git::git(checkout, &add).await?;
+    git::git(Git::Change, checkout, &add).await?;
     let mut changed = vec!["diff", "--cached", "--name-only", "--"];
     changed.extend(present.iter().map(String::as_str));
-    if git::git(checkout, &changed).await?.trim().is_empty() {
+    if git::git(Git::Read, checkout, &changed).await?.trim().is_empty() {
         return Ok(Prepared::Nothing);
     }
     let commits = &request.project.commits;
@@ -332,8 +333,10 @@ async fn prepare(
         ],
         env: Vec::new(),
     };
-    git::git_with(checkout, &with, &["commit", "-m", &message]).await?;
-    Ok(Prepared::Commit(git::git(checkout, &["rev-parse", "HEAD"]).await?))
+    git::git_with(Git::Change, checkout, &with, &["commit", "-m", &message]).await?;
+    Ok(Prepared::Commit(
+        git::git(Git::Read, checkout, &["rev-parse", "HEAD"]).await?,
+    ))
 }
 
 /// Those of the files that stand in the checkout, or are tracked there, so that a path git has nothing for is not given
@@ -341,7 +344,7 @@ async fn prepare(
 async fn present(checkout: &Path, files: &[String]) -> Result<Vec<String>, String> {
     let mut args = vec!["ls-files", "--"];
     args.extend(files.iter().map(String::as_str));
-    let tracked = git::git(checkout, &args).await?;
+    let tracked = git::git(Git::Read, checkout, &args).await?;
     let tracked: Vec<&str> = tracked.lines().collect();
     Ok(files
         .iter()
@@ -530,7 +533,10 @@ mod tests {
             crate::git::tests::starts::counted(&repo, updated(&repo, &place, &commands, &asking_for_the_lock(), true))
                 .await;
         assert!(matches!(said, Ok(Updated::Standing(_))), "{said:?}");
-        crate::git::tests::starts::made(&starts, 21);
+        crate::git::tests::starts::made(
+            &starts,
+            &[("git read", 16), ("git change", 5), ("declared", 1), ("overseer", 1)],
+        );
     }
 
     // The commands of two entries each write their own declared file, and one commit holds both: the engine's identity,

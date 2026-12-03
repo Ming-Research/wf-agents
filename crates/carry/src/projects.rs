@@ -29,6 +29,7 @@ use service::{
 use store::Item;
 use work::Spent;
 
+use crate::programs::Git;
 use crate::settings::{Project, Settings};
 use crate::tools;
 
@@ -149,7 +150,7 @@ pub fn declared(
 /// why it cannot be read.
 fn declaration(project: &Project, beside: &flow::agents::Agents) -> Result<(Declaration, DeclarationText), String> {
     let at = format!("{}:{}", crate::host::kept_main(project), flow::agents::DECLARATION);
-    let read = crate::git::blocking(&project.repo, &["cat-file", "blob", &at])
+    let read = crate::git::blocking(Git::Read, &project.repo, &["cat-file", "blob", &at])
         .map_err(|e| format!("git could not be run to read {at}: {e}"))?;
     if !read.status.success() {
         let said = String::from_utf8_lossy(&read.stderr).trim().to_string();
