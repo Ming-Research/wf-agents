@@ -56,11 +56,28 @@ use flow::agents::{AskProtected, fill};
 /// The acts' words, and those of the check, as `flow::agents` reads them.
 pub use flow::agents::{Acts as Words, Check as CheckWords, CheckValues, Deliver};
 
-/// What the engine writes as the flows of this repository say it, for the tests.
+/// What the engine writes as the flows of this repository say it, for the tests: read once in a test's process, as no
+/// test changes those files.
 #[cfg(test)]
 pub(crate) fn writes() -> flow::agents::Writes {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
-    flow::agents::writes(&root).expect("what the engine writes is read")
+    static READ: std::sync::OnceLock<flow::agents::Writes> = std::sync::OnceLock::new();
+    let read = READ.get_or_init(|| {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
+        flow::agents::writes(&root).expect("what the engine writes is read")
+    });
+    read.clone()
+}
+
+/// What is written beside the flows of this repository, for the tests: read once in a test's process, as no test
+/// changes those files.
+#[cfg(test)]
+pub(crate) fn beside() -> flow::agents::Agents {
+    static READ: std::sync::OnceLock<flow::agents::Agents> = std::sync::OnceLock::new();
+    let read = READ.get_or_init(|| {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
+        flow::agents::read(&root).expect("what is written beside the flows is read")
+    });
+    read.clone()
 }
 
 /// The acts' words as the flows of this repository write them, for the tests.
@@ -1250,7 +1267,7 @@ async fn looked_at(host: Arc<dyn service::Network>) -> Result<bool, String> {
 mod tests {
     use super::*;
     use crate::git::Place;
-    use crate::git::tests::{Repo, commit, marking, run};
+    use crate::git::tests::{Repo, appears, commit, marking, run};
     use crate::host::fake::{Asked, Fake};
     use crate::host::{Local, Named, Verdict};
 
@@ -2826,14 +2843,14 @@ mod tests {
     }
 
     /// A work with one commit in a repository whose check command writes `started` in its data directory, waits for
-    /// `release` there and writes `ended`, so that a test can act while the command runs; with the host that runs it,
-    /// the commit, and the three files.
+    /// `release` there, looking every millisecond, and writes `ended`, so that a test can act while the command runs;
+    /// with the host that runs it, the commit, and the three files.
     async fn waiting_check() -> (Repo, Local, Place, String, [PathBuf; 3]) {
         let mut repo = Repo::new("true");
         let files = ["started", "release", "ended"].map(|name| repo.data.join(name));
         let [started, release, ended] = &files;
         repo.check = format!(
-            "touch '{}'; while [ ! -f '{}' ]; do sleep 0.02; done; touch '{}'",
+            "touch '{}'; while [ ! -f '{}' ]; do sleep 0.001; done; touch '{}'",
             started.display(),
             release.display(),
             ended.display()
@@ -2842,17 +2859,6 @@ mod tests {
         let work = start_with(&repo, &host).await.unwrap();
         let commit = commit(&work.place.dir, "farewell.txt", "Bye.\n");
         (repo, host, work.place, commit, files)
-    }
-
-    /// Waits until the file is there, for ten seconds at the most.
-    async fn appears(file: &std::path::Path) {
-        for _ in 0..200 {
-            if file.exists() {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-        panic!("{} did not appear", file.display());
     }
 
     // What the project's check leaves running as it ends is stopped, and said through the way of saying what the host
@@ -2946,7 +2952,7 @@ mod tests {
     }
 
     // The checkout registers a worktree in the repository, as the acts' own worktrees are, so it is made holding the
-    // repository: nothing of it begins while another act holds the lock.
+    // repository: nothing of it begins while another act holds the lock, until the check waits for the lock.
     #[tokio::test]
     async fn the_local_check_makes_its_checkout_holding_the_repository() {
         let (repo, host, place, commit, [started, release, _]) = waiting_check().await;
@@ -2956,13 +2962,14 @@ mod tests {
         let (branched, mut stop) = (branch(&place), Stop::never());
         let verdict = host.verdict(&branched, &commit, &main, ROUND, &lock, &mut stop);
         let driver = async {
-            tokio::time::sleep(Duration::from_millis(300)).await;
-            assert!(
-                !git::checking(&place).exists(),
-                "the checkout was made while the repository was held"
-            );
-            assert!(!started.exists(), "the command ran while the repository was held");
-            drop(held);
+            crate::git::tests::held_until_waited_for(&lock, held, || {
+                assert!(
+                    !git::checking(&place).exists(),
+                    "the checkout was made while the repository was held"
+                );
+                assert!(!started.exists(), "the command ran while the repository was held");
+            })
+            .await;
             std::fs::write(release, "").unwrap();
         };
         let (verdict, ()) = tokio::join!(verdict, driver);
@@ -2988,7 +2995,7 @@ mod tests {
     }
 
     // The checkout is dropped from the repository's worktrees holding it too: it is not taken away while another act
-    // holds the repository.
+    // holds the repository, until the check waits for the lock.
     #[tokio::test]
     async fn the_local_check_takes_its_checkout_away_holding_the_repository() {
         let (repo, host, place, commit, [started, release, ended]) = waiting_check().await;
@@ -3001,12 +3008,13 @@ mod tests {
             let held = lock.lock().await;
             std::fs::write(release, "").unwrap();
             appears(&ended).await;
-            tokio::time::sleep(Duration::from_millis(300)).await;
-            assert!(
-                git::checking(&place).exists(),
-                "the checkout was taken away while the repository was held"
-            );
-            drop(held);
+            crate::git::tests::held_until_waited_for(&lock, held, || {
+                assert!(
+                    git::checking(&place).exists(),
+                    "the checkout was taken away while the repository was held"
+                );
+            })
+            .await;
         };
         let (verdict, ()) = tokio::join!(verdict, driver);
         assert_eq!(verdict.unwrap().expect("judged").failed, None);
@@ -3077,14 +3085,17 @@ mod tests {
 
     #[tokio::test]
     async fn a_stopped_local_check_gives_nothing() {
-        let repo = Repo::new("sleep 30");
+        let mut repo = Repo::new("true");
+        // The check is stopped once its command runs, which the command says by a file.
+        let runs = repo.data.join("runs");
+        repo.check = format!("touch '{}'; exec sleep 30", runs.display());
         let host = Local::new(repo.project.clone(), repo.check.clone());
         let started = start_with(&repo, &host).await.unwrap();
         commit(&started.place.dir, "farewell.txt", "Bye.\n");
         let held: Held<u8, ()> = Held::new();
         let mut stop = held.hold(1, ()).expect("held");
         let stopping = async {
-            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            appears(&runs).await;
             held.stop(1, ());
         };
         let (checked, ()) = tokio::join!(check_with(&repo, &host, &mut stop), stopping);

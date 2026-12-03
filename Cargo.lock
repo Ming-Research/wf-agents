@@ -124,6 +124,7 @@ dependencies = [
  "store",
  "tempfile",
  "test_support",
+ "third-party",
  "tokio",
  "work",
 ]
@@ -168,6 +169,7 @@ dependencies = [
  "store",
  "tempfile",
  "test_support",
+ "third-party",
  "tokio",
  "toml",
  "uuid",
@@ -241,6 +243,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "test_support",
+ "third-party",
 ]
 
 [[package]]
@@ -253,6 +256,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "test_support",
+ "third-party",
  "toml",
 ]
 
@@ -271,6 +275,7 @@ dependencies = [
  "flow",
  "serde",
  "test_support",
+ "third-party",
  "work",
 ]
 
@@ -290,6 +295,7 @@ dependencies = [
  "reading",
  "serde",
  "test_support",
+ "third-party",
 ]
 
 [[package]]
@@ -303,6 +309,7 @@ dependencies = [
  "store",
  "tempfile",
  "test_support",
+ "third-party",
  "toml",
  "work",
 ]
@@ -314,6 +321,7 @@ dependencies = [
  "decide",
  "flow",
  "test_support",
+ "third-party",
  "work",
 ]
 
@@ -373,10 +381,10 @@ name = "flow"
 version = "0.1.0"
 dependencies = [
  "decide",
- "reading",
  "serde",
  "serde_json",
  "test_support",
+ "third-party",
  "toml",
 ]
 
@@ -642,6 +650,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
+name = "page"
+version = "0.1.0"
+dependencies = [
+ "tempfile",
+ "test_support",
+ "third-party",
+]
+
+[[package]]
 name = "percent-encoding"
 version = "2.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -676,6 +693,7 @@ dependencies = [
  "flow",
  "serde",
  "serde_json",
+ "third-party",
 ]
 
 [[package]]
@@ -699,6 +717,7 @@ version = "0.1.0"
 dependencies = [
  "decide",
  "test_support",
+ "third-party",
 ]
 
 [[package]]
@@ -846,6 +865,7 @@ dependencies = [
  "store",
  "tempfile",
  "test_support",
+ "third-party",
  "tokio",
  "toml",
  "unicode-width",
@@ -924,6 +944,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "test_support",
+ "third-party",
  "work",
 ]
 
@@ -966,6 +987,36 @@ dependencies = [
 [[package]]
 name = "test_support"
 version = "0.1.0"
+dependencies = [
+ "third-party",
+]
+
+[[package]]
+name = "third-party"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "clap",
+ "flate2",
+ "futures-util",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "proc-macro2",
+ "roxmltree",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha1_smol",
+ "syn",
+ "tempfile",
+ "tokio",
+ "toml",
+ "toml_edit",
+ "tower",
+ "unicode-width",
+ "uuid",
+]
 
 [[package]]
 name = "thiserror"
@@ -1214,6 +1265,7 @@ dependencies = [
  "store",
  "tempfile",
  "test_support",
+ "third-party",
  "tokio",
  "toml",
  "toml_edit",
@@ -1236,6 +1288,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "page",
  "proc-macro2",
  "program",
  "serde",
@@ -1245,6 +1298,7 @@ dependencies = [
  "syn",
  "tempfile",
  "test_support",
+ "third-party",
  "tokio",
  "toml",
  "web",
@@ -1282,6 +1336,7 @@ dependencies = [
  "serde",
  "sha1_smol",
  "test_support",
+ "third-party",
 ]
 
 [[package]]

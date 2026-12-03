@@ -839,14 +839,18 @@ async fn tests_named_after_the_lock_files_run_on_the_commit_the_lock_step_made()
 }
 
 // With no runner of its kind online, the run is listed at once, queued: once the start is waited for it is cancelled,
-// and what asked is held, not failed, the timeout of a run not being waited for.
+// and what asked is held, not failed, the timeout of a run not being waited for. The window passes on the stopped
+// clock.
 #[tokio::test]
 async fn a_run_no_runner_took_is_cancelled_and_holds_what_asked() {
     let hub = super::queued::on_14900k(Hub::new());
     let head = hub.committed().await;
     hub.github().queue_runs();
     let began = std::time::Instant::now();
-    let failed = hub.named_failed(&named(&["a"], &[])).await.expect_err("not run");
+    let asked = named(&["a"], &[]);
+    let (failed, ()) = tokio::join!(hub.named_failed(&asked), stopped_once_asked(&hub, 1));
+    tokio::time::resume();
+    let failed = failed.expect_err("not run");
     assert!(
         failed.why.starts_with(&format!(
             "the run of fast.yml asked for on {head} never started: no runner took it after "
@@ -875,14 +879,18 @@ async fn a_run_no_runner_took_is_cancelled_and_holds_what_asked() {
 }
 
 // A run GitHub never lists, in the time the CI may take to start, is a fault of GitHub's for now: what asked is held, the
-// run is not cancelled (there is none to cancel) and the timeout of a run is not waited for.
+// run is not cancelled (there is none to cancel) and the timeout of a run is not waited for. The time passes on the
+// stopped clock.
 #[tokio::test]
 async fn a_run_github_never_lists_holds_what_asked_as_a_fault_of_its_own() {
     let hub = super::queued::on_14900k(Hub::new());
     let head = hub.committed().await;
     hub.github().hide_runs();
     let began = std::time::Instant::now();
-    let failed = hub.named_failed(&named(&["a"], &[])).await.expect_err("not run");
+    let asked = named(&["a"], &[]);
+    let (failed, ()) = tokio::join!(hub.named_failed(&asked), stopped_once_asked(&hub, 1));
+    tokio::time::resume();
+    let failed = failed.expect_err("not run");
     assert!(
         failed.why.starts_with(&format!(
             "the run of fast.yml asked for on {head} never started: GitHub listed none after "
@@ -1038,7 +1046,7 @@ async fn a_log_the_network_keeps_from_being_read_holds_what_asked_and_is_read_by
 }
 
 // A run not complete in the time a run may take is cancelled, and said as what it found once GitHub has ended it: each
-// job as it ended, the one it cancelled said so, and no test's result known.
+// job as it ended, the one it cancelled said so, and no test's result known. The time passes on the stopped clock.
 #[tokio::test]
 async fn a_run_past_its_time_is_cancelled_and_said_with_its_jobs_as_they_ended() {
     let hub = Hub::new().with(|config| config.ci.as_mut().expect("a declaration").fast.too_long = "1s".to_string());
@@ -1046,11 +1054,10 @@ async fn a_run_past_its_time_is_cancelled_and_said_with_its_jobs_as_they_ended()
     hub.github().runs_go_on();
     let jobs = vec![check("lint", Outcome::Pending)];
     hub.github().fast(&head, jobs, Some(("test-results", junit())));
-    let said = hub
-        .named_check(&named(&["a"], &["lint"]))
-        .await
-        .expect("said")
-        .expect("run");
+    let asked = named(&["a"], &["lint"]);
+    let (said, ()) = tokio::join!(hub.named_check(&asked), stopped_once_asked(&hub, 1));
+    tokio::time::resume();
+    let said = said.expect("said").expect("run");
     assert!(
         said.contains("the run did not complete within 1 second, the time it may take, and the engine cancelled it"),
         "{said}"
@@ -1067,8 +1074,8 @@ async fn a_run_past_its_time_is_cancelled_and_said_with_its_jobs_as_they_ended()
 
 // A job in progress at the limit may finish before the cancel takes effect, as one did in 18 seconds: the run is waited
 // for once it is cancelled, and the job is said as it ended, passed, not as it stood when the cancel was asked. The run
-// ended by itself, so its results are read. About a second alone, the wait for the time a run may take; the one test of
-// a cancel that takes effect late.
+// ended by itself, so its results are read. The time a run may take passes on the stopped clock; the one test of a
+// cancel that takes effect late.
 #[tokio::test]
 async fn a_job_that_passes_after_the_cancel_was_asked_is_said_passed() {
     let hub = Hub::new().with(|config| config.ci.as_mut().expect("a declaration").fast.too_long = "1s".to_string());
@@ -1082,6 +1089,7 @@ async fn a_job_that_passes_after_the_cancel_was_asked_is_said_passed() {
     );
     let asked = named(&["tools::tests::a"], &["lint"]);
     let (said, ()) = tokio::join!(hub.named_check(&asked), async {
+        stopped_once_asked(&hub, 1).await;
         // The job passes once the cancel was asked, not before.
         until("the cancel asked", || {
             hub.github().asked().contains(&Asked::Cancel(1000))
@@ -1091,6 +1099,7 @@ async fn a_job_that_passes_after_the_cancel_was_asked_is_said_passed() {
             .fast(&head, vec![passed("lint")], Some(("test-results", junit_green())));
         hub.github().finish_runs();
     });
+    tokio::time::resume();
     let said = said.expect("said").expect("run");
     assert!(said.contains("- lint: passed"), "{said}");
     assert!(
@@ -1133,9 +1142,9 @@ async fn a_completed_run_whose_jobs_still_read_in_progress_is_read_again_until_t
 }
 
 // Where a cancel never takes effect, a job stays in progress and GitHub does not end the run: the run is given back
-// after the time it may take, with its job as it stands, and says that GitHub had not ended it. About two seconds
-// alone, the waits themselves: the time the run may take, then the same again for the cancel; the one test of the bound
-// of the wait for a run cancelled and not ended.
+// after the time it may take, with its job as it stands, and says that GitHub had not ended it. The waits, the time the
+// run may take and then the same again for the cancel, pass on the stopped clock; the one test of the bound of the wait
+// for a run cancelled and not ended.
 #[tokio::test]
 async fn a_run_whose_cancel_never_takes_effect_is_given_back_after_the_time_it_may_take_with_its_jobs_as_they_stand() {
     let began = tokio::time::Instant::now();
@@ -1148,11 +1157,10 @@ async fn a_run_whose_cancel_never_takes_effect_is_given_back_after_the_time_it_m
         vec![check("lint", Outcome::Pending)],
         Some(("test-results", junit_green())),
     );
-    let said = hub
-        .named_check(&named(&["tools::tests::a"], &["lint"]))
-        .await
-        .expect("said")
-        .expect("run");
+    let asked = named(&["tools::tests::a"], &["lint"]);
+    let (said, ()) = tokio::join!(hub.named_check(&asked), stopped_once_asked(&hub, 1));
+    tokio::time::resume();
+    let said = said.expect("said").expect("run");
     assert!(
         said.contains(
             "the run did not complete within 1 second, the time it may take, and the engine cancelled it, but GitHub \
@@ -1472,8 +1480,8 @@ async fn a_measurement_the_project_cannot_run_is_refused_before_anything_is_push
 }
 
 // A measurement's run is waited for as long as its own declaration says, not as long as the fast workflow's: one that
-// goes on past it is cancelled, and said so, with no metric given, and so is one a person cancels. About a second
-// alone, which is the wait itself; the one test of the limit of a measurement's run and of one cancelled.
+// goes on past it is cancelled, and said so, with no metric given, and so is one a person cancels. The wait passes on
+// the stopped clock; the one test of the limit of a measurement's run and of one cancelled.
 #[tokio::test]
 async fn a_measurement_cancelled_by_its_limit_or_by_a_person_is_said_so_and_gives_no_metric() {
     let hub = Hub::new().with(measuring).with(|config| {
@@ -1489,11 +1497,10 @@ async fn a_measurement_cancelled_by_its_limit_or_by_a_person_is_said_so_and_give
         vec![check("bench", Outcome::Pending)],
         Some(("measurement", timings())),
     );
-    let said = hub
-        .named_check(&measured(&["compare"]))
-        .await
-        .expect("said")
-        .expect("run");
+    let asked = measured(&["compare"]);
+    let (said, ()) = tokio::join!(hub.named_check(&asked), stopped_once_asked(&hub, 1));
+    tokio::time::resume();
+    let said = said.expect("said").expect("run");
     assert!(said.contains("not every job of it passed"), "{said}");
     assert!(
         said.contains(
@@ -1571,8 +1578,8 @@ async fn a_failed_measurement_is_said_with_its_step_and_a_file_not_as_declared_i
 
 // Two projects that measure on one machine take turns: while one's run goes on there, the other's request asks GitHub
 // for no run and says that it waits for the machine; once that run has ended and been read, the other's run is asked
-// for. A run on GitHub's own machines waits for none. About a fifth of a second alone, which is the wait the test gives
-// the second request to ask for a run it must not ask for; the one test of the turns across projects.
+// for. The second request is let go on once it says it waits for the machine, which it says before it would ask for a
+// run; the one test of the turns across projects.
 #[tokio::test]
 async fn a_measurement_waits_while_another_project_measures_on_the_same_machine_and_runs_once_that_ends() {
     let machines = super::machines();
@@ -1602,12 +1609,25 @@ async fn a_measurement_waits_while_another_project_measures_on_the_same_machine_
     let whitefoot_asks = whitefoot
         .host
         .run_tests(&on, &asked, whitefoot.call(), &repository, &mut stop);
+    let mut said = Vec::new();
     let (firn_said, whitefoot_said) = tokio::join!(firn.named_check(&asked), async {
         until("firn's run", || !firn.dispatched().is_empty()).await;
         tokio::pin!(whitefoot_asks);
+        let waits = async {
+            while !matches!(said.last(), Some(Some(service::Along::WaitsForMachine { .. }))) {
+                match came.recv().await {
+                    Some(service::Message::Along { along, .. }) => said.push(along),
+                    Some(_) => {}
+                    None => panic!("whitefoot's request said nothing more"),
+                }
+            }
+        };
         tokio::select! {
             _ = &mut whitefoot_asks => panic!("whitefoot measured beside firn"),
-            () = tokio::time::sleep(Duration::from_millis(200)) => {}
+            () = until("a run of whitefoot's", || !whitefoot.dispatched().is_empty()) => {
+                panic!("whitefoot asked for a run while firn's went on")
+            }
+            () = waits => {}
         }
         assert!(
             whitefoot.dispatched().is_empty(),
@@ -1624,7 +1644,6 @@ async fn a_measurement_waits_while_another_project_measures_on_the_same_machine_
             .contains("It wrote 2 rows to bench.csv")
     );
     assert_eq!(whitefoot.dispatched().len(), 1);
-    let mut said = Vec::new();
     while let Ok(message) = came.try_recv() {
         if let service::Message::Along { along, .. } = message {
             said.push(along);
@@ -1638,7 +1657,15 @@ async fn a_measurement_waits_while_another_project_measures_on_the_same_machine_
         matches!(said.last(), Some(Some(service::Along::Runs { .. }))),
         "it runs once its turn came: {said:?}"
     );
-    // On GitHub's own machines a measurement waits for no other.
+}
+
+// A measurement on GitHub's own machines waits for no other: its run is asked for, run and read while the run of
+// another project's measurement goes on.
+#[tokio::test]
+async fn a_measurement_on_githubs_own_machines_waits_for_no_other() {
+    let machines = super::machines();
+    let shared = |config: &mut Config| config.machines = machines.clone();
+    let asked = measured(&["compare"]);
     let on_github = |config: &mut Config| {
         measuring(config);
         let ci = config.ci.as_mut().expect("a declaration");
@@ -1656,33 +1683,24 @@ async fn a_measurement_waits_while_another_project_measures_on_the_same_machine_
         );
     }
     one.github().runs_go_on();
-    let (_, other_said) = tokio::join!(
-        async {
-            let one_asks = one.named_check(&asked);
-            tokio::pin!(one_asks);
-            // Its run is asked for first, and then it goes on for a while: the window in which it must not end begins
-            // once it is asked for, however long that takes.
-            tokio::select! {
-                _ = &mut one_asks => panic!("its run goes on"),
-                () = until("one's run", || !one.dispatched().is_empty()) => {}
-            }
-            tokio::select! {
-                _ = &mut one_asks => panic!("its run goes on"),
-                () = tokio::time::sleep(Duration::from_millis(300)) => {}
-            }
-        },
-        async {
-            until("one's run", || !one.dispatched().is_empty()).await;
-            other.named_check(&asked).await
-        }
-    );
+    let one_asks = one.named_check(&asked);
+    tokio::pin!(one_asks);
+    // Its run is asked for first, and goes on until the other's has been asked for, run and read.
+    tokio::select! {
+        _ = &mut one_asks => panic!("its run goes on"),
+        () = until("one's run", || !one.dispatched().is_empty()) => {}
+    }
+    let other_said = tokio::select! {
+        _ = &mut one_asks => panic!("its run goes on"),
+        said = other.named_check(&asked) => said,
+    };
     assert!(other_said.unwrap().expect("read").contains("every job of it passed"));
 }
 
 // A fast run on a machine a measurement holds may wait in the machine's gate, and that wait is the measurement's: it is
 // not timed against the run's limit, as a wait for a runner is not, and the run is cancelled for its limit only once the
-// measurement has let the machine go. About two seconds alone, the waits themselves; the one test of a run's time while
-// a measurement holds its machine.
+// measurement has let the machine go. The waits pass on the stopped clock; the one test of a run's time while a
+// measurement holds its machine.
 #[tokio::test]
 async fn a_run_is_not_timed_while_a_measurement_holds_its_machine() {
     let hub = Hub::new().with(measuring).with(|config| {
@@ -1706,7 +1724,7 @@ async fn a_run_is_not_timed_while_a_measurement_holds_its_machine() {
     let (said, ()) = tokio::join!(hub.named_check(&asked), async {
         // The run is asked for, and more than the time it may take passes while the machine is held, the engine looking
         // at it after that time.
-        until("the run asked for", || !hub.dispatched().is_empty()).await;
+        stopped_once_asked(&hub, 1).await;
         passed_and_looked_again(&hub, Duration::from_millis(1500)).await;
         let asked = hub.github().asked();
         assert_eq!(hub.dispatched().len(), 1, "{asked:?}");
@@ -1716,6 +1734,7 @@ async fn a_run_is_not_timed_while_a_measurement_holds_its_machine() {
         );
         drop(turn);
     });
+    tokio::time::resume();
     let said = said.unwrap().expect("run");
     assert!(said.contains("did not complete within 1 second"), "{said}");
     assert!(hub.github().asked().contains(&Asked::Cancel(1000)));
@@ -1760,6 +1779,26 @@ async fn a_call_gives_the_fast_workflow_its_budget_and_the_works_number_where_th
     let mut want = inputs(&head, "tools::tests::a\n", None);
     want.push(("budget_seconds".to_string(), "600".to_string()));
     want.push(("work".to_string(), WORK.0.to_string()));
+    let asked = hub.dispatched_as_said();
+    assert!(
+        matches!(asked.as_slice(), [Asked::Dispatch { inputs, .. }] if *inputs == want),
+        "{asked:?}"
+    );
+}
+
+// The check before a merge gives the project's full workflows the work's number as the input the declaration names;
+// where it names none they are given none, as the test that they are run once on the commit checked shows.
+#[tokio::test]
+async fn the_check_gives_the_full_workflows_the_works_number_where_the_declaration_names_its_input() {
+    let hub = Hub::new().with(|config| config.ci.as_mut().expect("a declaration").full.work_input = "work".to_string());
+    let head = hub.committed().await;
+    hub.green(&head);
+    hub.verdict(&head).await.unwrap().unwrap();
+    let want = [
+        ("commit".to_string(), head),
+        ("call".to_string(), "<call>".to_string()),
+        ("work".to_string(), WORK.0.to_string()),
+    ];
     let asked = hub.dispatched_as_said();
     assert!(
         matches!(asked.as_slice(), [Asked::Dispatch { inputs, .. }] if *inputs == want),

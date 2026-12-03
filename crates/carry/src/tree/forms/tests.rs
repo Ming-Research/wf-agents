@@ -58,8 +58,7 @@ const REPLACED: &str = "- replaced: A log for each round was on main; the owner 
 
 /// The format and the words of the tree's rules as this repository gives them.
 fn rules() -> flow::agents::Tree {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
-    flow::agents::acts(&root).expect("the tree's rules are read").tree
+    crate::acts::writes().acts.tree
 }
 
 fn principle(name: &str, rule: &str, why: &str) -> Vec<String> {

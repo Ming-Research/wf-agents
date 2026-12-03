@@ -16,44 +16,48 @@ unsafe_code = "forbid"
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
 
-# Versions of the dependencies more than one crate may use, set once.
+# The version of every third-party crate the workspace uses, set once; each crate takes it with `workspace = true`.
+# Where the crates turn off a crate's default features, this table turns them off once, for every crate. The crate
+# `third-party` names the features all the crates ask for together, and every crate has it as a dev-dependency, so
+# that every build of tests asks for the same features and a build of the binary alone asks only for its own
+# (crates/third-party/Cargo.toml says why).
 [workspace.dependencies]
+axum = { version = "0.8.9", default-features = false }
+clap = "4.6.7"
+flate2 = "1.1.9"
+futures-util = { version = "0.3.34", default-features = false }
+http-body-util = "0.1.3"
+hyper = "1.12.0"
+hyper-util = "0.1.21"
+proc-macro2 = "1.0.107"
+roxmltree = "0.21.1"
 rusqlite = { version = "0.41.1", features = ["bundled", "fallible_uint"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 sha1_smol = "1.0.1"
+syn = "3.0.10"
 tempfile = "3.27.0"
+tokio = "1.53.1"
 toml = "1.1.8"
+toml_edit = "0.25.17"
+tower = "0.5.3"
+unicode-width = "0.2.3"
 uuid = { version = "1.26.1", features = ["v4", "v5"] }
 
 # The profile CI builds the tests with (`cargo nextest run --cargo-profile ci`); no local build uses it. The
 # dependencies are optimized fully, because unoptimized they run the tests many times slower (SQLite, built from
 # source, above all), and the owner's machine keeps them built. The workspace's own crates, rebuilt on every change,
-# are not optimized: most of their compile is LLVM's. Two are not left at that. The crates `context`, `engine`,
-# `decide` and `work` are at level 3: the situations search of `wf-agents flow situations` and its tests run
-# the engine's loop and the context manager tens of thousands of times, which takes 330 s unoptimized and 63 s at level
-# 3, and compiling those four crates at level 3 takes 5 s longer (research/situations-search-measured.md). The flow
-# crate stays at level 1: compiling a flow, which many tests do, is several times slower unoptimized. Line tables are
-# enough for a failing test's backtrace. Brought over from main, where it was measured.
+# are not optimized, none of them: most of their compile is LLVM's, and no test needs optimized code to finish in time
+# (docs/fast-checks.md, principles 6 and 10, with the numbers). The tests carry no debug information and no symbol
+# names: a failing test still prints its message and the file and line of its panic, which the program holds as data,
+# and CI asks for no backtrace. A backtrace asked for by hand from such a program names no function. With line tables,
+# linking every test program after a change of the lowest crate took 6.7 s of one core, and without them 3.7 s; without
+# symbol names the test programs of a whole build hold 397 MB where they held 630 MB (docs/fast-checks.md).
 [profile.ci]
 inherits = "test"
 opt-level = 0
-debug = "line-tables-only"
+debug = false
+strip = "symbols"
 
 [profile.ci.package."*"]
-opt-level = 3
-
-[profile.ci.package.flow]
-opt-level = 1
-
-[profile.ci.package.context]
-opt-level = 3
-
-[profile.ci.package.engine]
-opt-level = 3
-
-[profile.ci.package.decide]
-opt-level = 3
-
-[profile.ci.package.work]
 opt-level = 3

@@ -1,0 +1,178 @@
+//! The engine stopped by its store as the owner acts: the refusal says whether what was asked was kept.
+
+use std::sync::{Arc, Mutex};
+
+use axum::http::StatusCode;
+use serde_json::json;
+use store::{Item, ItemChange, ItemNumber, Storage, Store, WorkHead, WorkNumber};
+use work::{Time, Work};
+
+use crate::routes::{post, running_on};
+
+/// A store on a file whose saves fail once `failing` is set.
+struct Failing {
+    store: Store,
+    failing: Arc<Mutex<bool>>,
+}
+
+impl Storage for Failing {
+    fn add(
+        &mut self,
+        item: &store::First,
+        flow: &str,
+        at: Time,
+        first: &Work,
+    ) -> Result<(ItemNumber, WorkNumber), store::Fault> {
+        self.store.add(item, flow, at, first)
+    }
+
+    fn change(
+        &mut self,
+        at: Time,
+        why: Option<&str>,
+        changes: &[(ItemNumber, ItemChange)],
+        works: &[(WorkNumber, &Work)],
+    ) -> Result<(), store::Fault> {
+        self.store.change(at, why, changes, works)
+    }
+
+    fn items(&self) -> Result<Vec<Item>, store::Fault> {
+        self.store.items()
+    }
+
+    fn mains(&self) -> Result<store::Mains, store::Fault> {
+        self.store.mains()
+    }
+
+    fn works(&self) -> Result<Vec<WorkHead>, store::Fault> {
+        self.store.works()
+    }
+
+    fn load(&self, work: WorkNumber) -> Result<Work, store::Fault> {
+        self.store.load(work)
+    }
+
+    fn save(&mut self, work: WorkNumber, given: &Work) -> Result<(), store::Fault> {
+        if *self.failing.lock().unwrap() {
+            return Err(store::Fault::Database("the disk is full".to_string()));
+        }
+        self.store.save(work, given)
+    }
+
+    fn keep_pause_batch(&mut self, at: Time) -> Result<u64, store::Fault> {
+        self.store.keep_pause_batch(at)
+    }
+
+    fn pause_batches(&self) -> Result<Vec<store::PauseBatch>, store::Fault> {
+        self.store.pause_batches()
+    }
+
+    fn retired_pauses(&self) -> Result<Vec<store::RetiredPause>, store::Fault> {
+        self.store.retired_pauses()
+    }
+
+    fn end_retired_pause(&mut self, at: Time) -> Result<(), store::Fault> {
+        self.store.end_retired_pause(at)
+    }
+
+    fn keeping_warm(&self) -> Result<bool, store::Fault> {
+        self.store.keeping_warm()
+    }
+
+    fn keep_warm(&mut self, warm: bool, at: Time) -> Result<(), store::Fault> {
+        self.store.keep_warm(warm, at)
+    }
+
+    fn moving_on(&self) -> Result<bool, store::Fault> {
+        self.store.moving_on()
+    }
+
+    fn set_moving_on(&mut self, moving: bool, at: Time) -> Result<(), store::Fault> {
+        self.store.set_moving_on(moving, at)
+    }
+
+    fn accounts(&self) -> Result<Vec<store::AccountRecord>, store::Fault> {
+        self.store.accounts()
+    }
+
+    fn keep_account(&mut self, record: &store::AccountRecord) -> Result<(), store::Fault> {
+        self.store.keep_account(record)
+    }
+
+    fn stops(&self) -> Result<Vec<store::StopRecord>, store::Fault> {
+        self.store.stops()
+    }
+
+    fn keep_stop(&mut self, record: &store::StopRecord) -> Result<(), store::Fault> {
+        self.store.keep_stop(record)
+    }
+
+    fn add_observation(&mut self, new: &store::NewObservation, at: Time) -> Result<u64, store::Fault> {
+        self.store.add_observation(new, at)
+    }
+
+    fn engine_observations(&self) -> Result<Vec<store::Observation>, store::Fault> {
+        self.store.engine_observations()
+    }
+
+    fn slots_set(&self) -> Result<Vec<store::SlotsRecord>, store::Fault> {
+        self.store.slots_set()
+    }
+
+    fn keep_slots(&mut self, record: &store::SlotsRecord) -> Result<(), store::Fault> {
+        self.store.keep_slots(record)
+    }
+
+    fn nightly_reads(&self) -> Result<Vec<store::NightlyRead>, store::Fault> {
+        self.store.nightly_reads()
+    }
+
+    fn keep_nightly(&mut self, read: &store::NightlyRead) -> Result<(), store::Fault> {
+        self.store.keep_nightly(read)
+    }
+
+    fn keep_flow(&mut self, kept: &store::KeptFlow) -> Result<(), store::Fault> {
+        self.store.keep_flow(kept)
+    }
+
+    fn outlines(&self) -> Result<Vec<store::KeptOutline>, store::Fault> {
+        self.store.outlines()
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_act_the_engine_stopped_before_keeping_says_it_was_not_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let failing = Arc::new(Mutex::new(false));
+    let store = Failing {
+        store: Store::open(dir.path().join("store.sqlite")).unwrap(),
+        failing: failing.clone(),
+    };
+    let running = running_on(Box::new(store), dir);
+    let item = json!({
+        "title": "Greet the user",
+        "dependsOn": [],
+        "project": "trial",
+        "flow": "trial",
+        "writes": [{ "block": "request", "content": "Please.", "value": null }],
+    });
+    assert_eq!(post(&running.router, "/api/v1/items", &item).await.0, StatusCode::OK);
+    *failing.lock().unwrap() = true;
+    assert_eq!(
+        post(&running.router, "/api/v1/works/1/acts", &json!({ "kind": "resume" })).await,
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({
+                "error": "The engine stopped: the store failed: the database failed: the disk is full. What you asked \
+                          was not kept: give it again once the engine runs.",
+                "kept": false,
+            })
+        )
+    );
+    // The loop has stopped.
+    let (status, words) = crate::routes::refused(&running.router, "/api/v1/items").await;
+    assert_eq!(
+        (status, words.as_str()),
+        (StatusCode::SERVICE_UNAVAILABLE, "The engine is not running.")
+    );
+}
