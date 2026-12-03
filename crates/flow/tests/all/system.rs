@@ -177,6 +177,27 @@ fn a_lines_system_prompt_holds_the_parts_session_toml_names_in_its_order() {
     assert!(!sent.contains("{your_line}") && !sent.contains("{store}"), "{sent}");
 }
 
+// A version a session holds is found where its text is, and a version a return handed in carries no number in its text:
+// the prompt says where the text is, and that the tool `version` gives it again, and does not say a version is found
+// by its number. Fails on the sentence that said every version was found by its block's name and its number.
+#[test]
+fn the_prompt_says_where_the_text_of_a_version_the_session_holds_is() {
+    let (flow, agents) = (engineer(), beside());
+    let parts = system::parts(
+        &agents,
+        Some(&declaration(&agents)),
+        &flow,
+        cells(&flow, "engineer")[0],
+        project,
+    )
+    .unwrap();
+    let sent = sent(&parts, &agents).split_whitespace().collect::<Vec<_>>().join(" ");
+    let told = "its text, which carries no number, is in the message that gave it or your return that handed it in. \
+                The tool `version` gives it again.";
+    assert!(sent.contains(told), "{sent}");
+    assert!(!sent.contains("by its block's name and its number"), "{sent}");
+}
+
 // How a cell returns holds the words of every field of the engine's and of every tool the flow names, each as its file
 // writes it.
 #[test]
