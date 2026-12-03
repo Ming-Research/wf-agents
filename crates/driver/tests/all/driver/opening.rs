@@ -157,16 +157,16 @@ fn a_store_holding_works_gives_exactly_what_was_to_be_done_and_is_not_known_as_d
     let todos = h.reopen();
     assert_eq!(todos, pending);
     // Works were going on: the driver paused each as it opened, in one batch, and holds otherwise nothing: of the
-    // works, the four going on grew by their pauses, and the file by those, the batch and the moments of the works. The
-    // cancelled work is one of them: it has not ended while the round it is being stopped of has not.
-    assert_eq!(h.d().paused_together().by_engine, 4);
+    // works, the three going on grew by their pauses, and the file by those, the batch and the moments of the works. The
+    // cancelled work, whose round is being stopped, has nothing to hold back and is not paused.
+    assert_eq!(h.d().paused_together().by_engine, 3);
     assert_eq!(h.d().paused_together().engine_since, Some(Time(h.clock)));
     let after = h.state();
     assert_eq!(after.items, before.items);
     assert_eq!(after.pending, before.pending);
     assert_eq!(after.fault, before.fault);
     for ((head, was), (_, now)) in before.works.iter().zip(&after.works) {
-        let paused = [a, b, c, d].contains(&head.number);
+        let paused = [a, b, d].contains(&head.number);
         let pauses = was.records.pauses.len() + usize::from(paused);
         assert_eq!(
             now.records.pauses.len(),
@@ -186,13 +186,14 @@ fn a_store_holding_works_gives_exactly_what_was_to_be_done_and_is_not_known_as_d
         1,
         "one batch for the works paused together"
     );
-    assert_eq!(more["pauses"].len(), 4, "one pause for each work going on");
+    assert_eq!(more["pauses"].len(), 3, "one pause for each work going on");
     // Never started by the owner, it has nothing new to run its first cell.
     assert!(matches!(h.decision(e), Decision::Stalled { .. }), "{:?}", h.decision(e));
     assert_eq!(h.decision(f), Decision::Ended(End::Merged));
-    // Once the round of the cancelled work has stopped it has ended, and no longer stands paused with the others.
+    // Once the round of the cancelled work has stopped it has ended, and what it held is let go.
     assert!(matches!(h.decision(c), Decision::Busy { .. }), "{:?}", h.decision(c));
     let todos = h.stops(c);
+    assert!(todos.iter().any(|t| matches!(t.effect, Effect::Release { .. })), "{todos:?}");
     h.released(todos);
     assert_eq!(h.decision(c), Decision::Ended(End::Cancelled));
     assert_eq!(h.d().paused_together().by_engine, 3);

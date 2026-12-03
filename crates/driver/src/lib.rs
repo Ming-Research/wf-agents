@@ -2032,13 +2032,15 @@ impl Driver {
         }
     }
 
-    /// Pauses each work that is going on (not ended, not paused), in the order of their numbers, in a new batch pressed
-    /// at `at` by `by`, each by its own pause that says in the words beside its flow who pressed it and which batch; the
-    /// pauses are kept at `now`, and what is to be done for them is added to `todos`. Where no work is going on no batch
-    /// is written.
+    /// Pauses each work that is going on (not ended, not being stopped, not paused), in the order of their numbers, in
+    /// a new batch pressed at `at` by `by`, each by its own pause that says in the words beside its flow who pressed
+    /// it and which batch; the pauses are kept at `now`, and what is to be done for them is added to `todos`. Where no
+    /// work is going on no batch is written.
     fn pause_going(&mut self, now: Time, at: Time, by: Pauser, todos: &mut Vec<Todo>) -> Result<(), Fault> {
         let numbers: Vec<WorkNumber> = (self.works.iter())
             .filter(|(_, held)| held.standing == Standing::Going && !decide::paused(&held.work.records))
+            // A work whose round is being stopped has nothing to hold back, as one that has ended has none.
+            .filter(|(_, held)| decide::stopping(&held.work.records).is_none())
             .map(|(number, _)| *number)
             .collect();
         if numbers.is_empty() {

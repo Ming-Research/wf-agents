@@ -424,9 +424,12 @@ fn changes_asked_together_that_a_stop_cuts_short_are_kept_all_or_none_as_the_dri
             }
         });
         let now = h.now();
-        let kept = match h.dm().change(now, Some("why"), asked.clone()) {
-            Err(Failed::Stopped { kept, .. }) => kept,
-            other => panic!("the driver did not stop: {other:?}"),
+        // The cancel leaves its round to be stopped, which is not a call of the store, so the change is the driver's
+        // only call. A process that stops right after it is not seen by the driver, which has nothing more to ask.
+        let kept = match (dies, h.dm().change(now, Some("why"), asked.clone())) {
+            (false, Err(Failed::Stopped { kept, .. })) => kept,
+            (true, Ok(_)) => true,
+            (_, other) => panic!("the driver did not do as the plan of the store said: {other:?}"),
         };
         assert_eq!(
             h.ops().first(),

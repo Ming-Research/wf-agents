@@ -231,15 +231,26 @@ pub fn ended(last: &CellId, records: &Records) -> Option<End> {
     if open {
         return None;
     }
-    // A cancel stands only where no merge outside the engine came after it, and none is made after one.
-    let end = match (records.cancelled(), records.merged_outside()) {
+    // Only a work that was stopped is asked whether a round of it is still under way: it has ended once the round
+    // being stopped has.
+    stopped_as(records).filter(|_| !round_under_way(records))
+}
+
+/// How a work on these records that a person stopped from outside, and a round of which is still under way, ends once
+/// that round has come back; none where it was not stopped, or no round of it is under way. Until then it has not ended
+/// ([`ended`]), and what would hold back nothing of an ended work holds back nothing of it.
+pub fn stopping(records: &Records) -> Option<End> {
+    stopped_as(records).filter(|_| round_under_way(records))
+}
+
+/// How the work ends where it was stopped from outside: by its cancel or by its merge outside the engine, whichever
+/// stands. A cancel stands only where no merge outside the engine came after it, and none is made after one.
+fn stopped_as(records: &Records) -> Option<End> {
+    match (records.cancelled(), records.merged_outside()) {
         (_, Some(outside)) if records.cancelled().is_none_or(|cancel| cancel < outside.at) => Some(End::MergedOutside),
         (Some(_), _) => Some(End::Cancelled),
         _ => None,
-    };
-    // Only a work that was stopped is asked whether a round of it is still under way: it has ended once the round
-    // being stopped has.
-    end.filter(|_| !round_under_way(records))
+    }
 }
 
 /// Whether a round of any run of the records began and has not ended, in one pass over the rounds.
