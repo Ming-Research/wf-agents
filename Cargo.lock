@@ -152,6 +152,7 @@ name = "carry"
 version = "0.1.0"
 dependencies = [
  "backup",
+ "carry_base",
  "claude",
  "codex",
  "context",
@@ -161,10 +162,33 @@ dependencies = [
  "flow",
  "futures-util",
  "program",
- "round",
  "roxmltree",
  "rusqlite",
  "rustix",
+ "serde",
+ "serde_json",
+ "service",
+ "store",
+ "tempfile",
+ "test_support",
+ "third-party",
+ "tokio",
+ "toml",
+ "uuid",
+ "work",
+]
+
+[[package]]
+name = "carry_base"
+version = "0.1.0"
+dependencies = [
+ "claude",
+ "codex",
+ "decide",
+ "driver",
+ "engine",
+ "flow",
+ "program",
  "serde",
  "serde_json",
  "service",
@@ -721,30 +745,6 @@ dependencies = [
  "decide",
  "test_support",
  "third-party",
-]
-
-[[package]]
-name = "round"
-version = "0.1.0"
-dependencies = [
- "claude",
- "codex",
- "decide",
- "driver",
- "engine",
- "flow",
- "program",
- "serde",
- "serde_json",
- "service",
- "store",
- "tempfile",
- "test_support",
- "third-party",
- "tokio",
- "toml",
- "uuid",
- "work",
 ]
 
 [[package]]
