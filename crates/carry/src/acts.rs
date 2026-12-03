@@ -52,6 +52,7 @@ use crate::file_changes;
 use crate::git::{self, Started};
 use crate::held::{Failing, Held, Stop};
 use crate::host::{Asking, Branch, Failed, Host, NotMerged};
+use crate::programs::Git;
 use crate::protected;
 use crate::settings::Project;
 
@@ -656,7 +657,7 @@ impl<H: Host> Inner<H> {
 /// Whether two commits of the repository have the same tree; why where that cannot be told.
 async fn same_tree(repo: &std::path::Path, one: &str, other: &str) -> Result<bool, String> {
     let (one, other) = (format!("{one}^{{tree}}"), format!("{other}^{{tree}}"));
-    let said = git::said(repo, &["rev-parse", &one, &other]).await?;
+    let said = git::said(Git::Read, repo, &["rev-parse", &one, &other]).await?;
     if !said.ok {
         let why = if said.err.trim().is_empty() {
             &said.out
@@ -795,7 +796,7 @@ pub(crate) async fn check(
         // a merge, which runs the merge drivers and the filters the configuration names, and another work's agent may
         // have written it while the host was read.
         git::configuration(project, place).await?;
-        let commit = git::git(&project.repo, &["rev-parse", &place.reference()]).await?;
+        let commit = git::git(Git::Read, &project.repo, &["rev-parse", &place.reference()]).await?;
         let found = |failed: String| Checked {
             commit: commit.clone(),
             main: main.clone(),
@@ -964,7 +965,7 @@ pub(crate) async fn mergeable(
             ],
         ))),
         git::Merged::Clean(merged) => {
-            let base = git::git(&place.dir, &["merge-base", &main, &place.reference()]).await?;
+            let base = git::git(Git::Read, &place.dir, &["merge-base", &main, &place.reference()]).await?;
             let unformed = crate::tree::unformed(place, &base, &project.tree, rules, &merged).await?;
             Ok((!unformed.is_empty()).then(|| {
                 let faults = unformed.join("\n");

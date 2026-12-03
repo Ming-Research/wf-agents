@@ -25,10 +25,8 @@ use tokio::io::AsyncWriteExt;
 
 use super::gh::{Answer, LIMIT, epoch, included, read_json, refused};
 use crate::host::Failed;
+use crate::programs::Purpose;
 use crate::settings;
-
-/// The program that signs with the App's private key.
-const OPENSSL: &str = "openssl";
 
 /// The program that asks GitHub for a token of the App's installation, given the token for the App on its standard
 /// input.
@@ -208,7 +206,7 @@ impl App {
     /// given up as a call of `gh` is ([`LIMIT`]).
     async fn asked(&self, signed: &str) -> Result<Answer, Failed> {
         let url = format!("{}/app/installations/{}/access_tokens", self.api, self.installation);
-        let mut child = crate::programs::command(&self.curl)
+        let mut child = crate::programs::command(Purpose::AppToken(&self.curl))
             // `--disable` comes first, so that no `.curlrc` of the home directory is read.
             .args([
                 "--disable",
@@ -271,12 +269,12 @@ impl App {
     async fn sign(&self, bytes: &[u8]) -> Result<Vec<u8>, Failed> {
         let cannot = |why: String| {
             Failed::refused(format!(
-                "{OPENSSL} could not sign with the private key of the engine's GitHub App, {} (github_app.private_key): \
-                 {why}",
+                "{} could not sign with the private key of the engine's GitHub App, {} (github_app.private_key): {why}",
+                Purpose::AppSigning.name(),
                 self.key.display()
             ))
         };
-        let mut child = crate::programs::command(OPENSSL)
+        let mut child = crate::programs::command(Purpose::AppSigning)
             .args(["dgst", "-sha256", "-passin", "pass:", "-sign"])
             .arg(&self.key)
             .env_clear()

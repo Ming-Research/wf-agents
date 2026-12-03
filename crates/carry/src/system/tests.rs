@@ -804,6 +804,23 @@ fn the_project_files_are_looked_for_where_works_branch_from() {
     assert_eq!(project_files(&project, &beside, &declaration), Vec::<String>::new());
 }
 
+// The look at the project's files on main, as the engine reads the projects as it starts: main's head, then each step
+// of each file's path, as `crate::git::tests::starts` counts the starts.
+#[tokio::test]
+async fn the_look_at_the_project_files_on_main_starts_git_this_often() {
+    let repo = crate::git::tests::Repo::new("true");
+    let project = repo.project.clone();
+    let (beside, declaration) = (beside(), declaration());
+    std::fs::create_dir_all(project.repo.join("design")).unwrap();
+    for path in ["AGENTS.md", "design/constitution.md"] {
+        crate::git::tests::commit(&project.repo, path, "Some text.\n");
+    }
+    let look = async { project_files(&project, &beside, &declaration) };
+    let (wrong, starts) = crate::git::tests::starts::counted(&repo, look).await;
+    assert_eq!(wrong, Vec::<String>::new());
+    crate::git::tests::starts::made(&starts, &[("git read", 4)]);
+}
+
 // The place `{store}` in the words of `query` is filled by `crate::store`, which lists the store's tables with their
 // columns as the schema does: what the filling holds reaches the prompt in that place, and no setting leaves the place
 // unfilled.

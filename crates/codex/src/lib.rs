@@ -8,6 +8,10 @@
 //! (`exec resume`). The program reports no cost: its calls are priced at what the installation's settings give its
 //! models ([`program::Program::reports_cost`]).
 
+#![cfg_attr(
+    test,
+    allow(clippy::disallowed_methods, reason = "the tests start programs of their own")
+)]
 #[cfg(test)]
 #[macro_use]
 extern crate test_support;

@@ -97,7 +97,7 @@ paths = [
 rust = ["package(driver) and test(=driver::stops::a_history_stopped_at_any_call_of_the_store_ends_as_it_does_with_no_stop)"]
 
 [group.sources]
-why = "The four guards that read every source of the workspace and of the page to hold a rule of the sources: no default taken for a failed or missing value without its reason, no name of a flow's cell, line, group or block in a source, no number of a work or an item written into a sentence by a place holder, and git started from one place. Each reads and parses some 200 to 280 files, 0.45 to 0.8 s of one core, and nothing smaller holds a rule of every source. `paths` holds what they read: the crates, the page's sources, the flows and the two manifests the rules take their lists from; a merge that changes none of them cannot break a rule."
+why = "The three guards that read every source of the workspace and of the page to hold a rule of the sources: no default taken for a failed or missing value without its reason, no name of a flow's cell, line, group or block in a source, and no number of a work or an item written into a sentence by a place holder. Each reads and parses some 200 to 280 files, 0.45 to 0.8 s of one core, and nothing smaller holds a rule of every source. `paths` holds what they read: the crates, the page's sources, the flows and the two manifests the rules take their lists from; a merge that changes none of them cannot break a rule."
 paths = [
   "Cargo.toml",
   "client/src/",
@@ -109,7 +109,6 @@ rust = [
   "binary_id(=wf-agents::bin/wf-agents) & test(=silent::no_source_takes_a_failed_or_missing_value_for_a_default_without_saying_why)",
   "binary_id(=wf-agents::bin/wf-agents) & test(=names::no_source_names_a_cell_line_group_or_block_of_a_flow)",
   "binary_id(=wf-agents::bin/wf-agents) & test(=names::no_source_writes_the_number_of_a_work_or_an_item_into_a_sentence_by_a_place_that_names_nothing)",
-  "binary_id(=wf-agents::bin/wf-agents) & test(=git_sites::git_is_started_from_one_place_which_gives_every_command_its_settings)",
 ]
 
 [group.carriers]

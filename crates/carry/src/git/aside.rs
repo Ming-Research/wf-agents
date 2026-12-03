@@ -8,6 +8,7 @@
 use std::path::{Path, PathBuf};
 
 use super::{said, text};
+use crate::programs::Git;
 
 /// The directory beside the worktree that holds what the engine set aside from it.
 pub(crate) fn aside_of(dir: &Path) -> PathBuf {
@@ -119,7 +120,7 @@ pub(crate) fn set_aside_for(dir: &Path, main: &str) -> Result<Vec<String>, Strin
 /// Where the worktree holds no such file the merge is not worked out.
 async fn in_the_way(dir: &Path, main: &str) -> Result<Vec<String>, String> {
     // The cheap question first: most worktrees hold no such file, and then nothing else is worked out.
-    let untracked = said(dir, &["ls-files", "--others", "--exclude-standard", "-z"]).await?;
+    let untracked = said(Git::Read, dir, &["ls-files", "--others", "--exclude-standard", "-z"]).await?;
     if !untracked.ok {
         return Err(format!("git ls-files in {} failed: {}", dir.display(), untracked.err));
     }
@@ -127,7 +128,12 @@ async fn in_the_way(dir: &Path, main: &str) -> Result<Vec<String>, String> {
         return Ok(Vec::new());
     }
     let attributes = super::attributes_of(main);
-    let merged = said(dir, &[attributes.as_str(), "merge-tree", "--write-tree", main, "HEAD"]).await?;
+    let merged = said(
+        Git::Read,
+        dir,
+        &[attributes.as_str(), "merge-tree", "--write-tree", main, "HEAD"],
+    )
+    .await?;
     // A merge with a conflict has no tree to read; git says why it refuses, and the caller says it as it is.
     if merged.code != Some(0) {
         return Ok(Vec::new());
@@ -136,6 +142,7 @@ async fn in_the_way(dir: &Path, main: &str) -> Result<Vec<String>, String> {
         return Ok(Vec::new());
     };
     let added = said(
+        Git::Read,
         dir,
         &[
             "diff",
@@ -155,7 +162,7 @@ async fn in_the_way(dir: &Path, main: &str) -> Result<Vec<String>, String> {
     if added.is_empty() {
         return Ok(Vec::new());
     }
-    let folded = said(dir, &["config", "--type=bool", "--get", "core.ignorecase"]).await?;
+    let folded = said(Git::Read, dir, &["config", "--type=bool", "--get", "core.ignorecase"]).await?;
     let fold = folded.ok && folded.out == "true";
     let key = |path: &str| if fold { path.to_lowercase() } else { path.to_string() };
     let added: Vec<String> = added.iter().map(|path| key(path)).collect();

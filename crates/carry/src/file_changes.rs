@@ -18,6 +18,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::git::{self, Place};
+use crate::programs::Git;
 
 /// The options every diff of the look is given, so that it says the same whatever the repository's configuration and
 /// attributes say: no program the configuration names, no conversion an attribute names, every file shown as text, no
@@ -141,7 +142,7 @@ pub(crate) async fn change(place: &Place, base: &str, head: &str, paths: &[Strin
     args.extend(SAFE_DIFF);
     args.extend(["--raw", "-z", "--no-abbrev", base, head, "--"]);
     args.extend(paths.iter().map(String::as_str));
-    let raw = git::git(&place.dir, &args).await?;
+    let raw = git::git(Git::Read, &place.dir, &args).await?;
     let mut files = Vec::new();
     for (blobs, path) in raw_files(&raw)? {
         let literal = format!(":(literal){path}");

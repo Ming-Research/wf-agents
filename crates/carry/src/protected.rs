@@ -300,6 +300,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::git;
     use crate::git::tests::{Repo, commit, marking, run};
+    use crate::programs::Git;
 
     const WORK: WorkNumber = WorkNumber(1);
 
@@ -308,7 +309,7 @@ pub(crate) mod tests {
         if paths.is_empty() {
             return Ok(Change::default());
         }
-        let base = git::git(&place.dir, &["merge-base", main, head]).await?;
+        let base = git::git(Git::Read, &place.dir, &["merge-base", main, head]).await?;
         change(place, &base, head, paths).await
     }
 
@@ -387,7 +388,12 @@ pub(crate) mod tests {
         work: &Work,
         given: Option<&BTreeMap<String, String>>,
     ) -> Result<Looked, String> {
-        let base = git::git(&repo.project.repo, &["merge-base", "main", &place.reference()]).await?;
+        let base = git::git(
+            Git::Read,
+            &repo.project.repo,
+            &["merge-base", "main", &place.reference()],
+        )
+        .await?;
         look(place, Some(&base), &paths(), &words(), work, given).await
     }
 

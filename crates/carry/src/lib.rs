@@ -5,7 +5,8 @@
 //!
 //! The modules of the carriers that, with their tests, use nothing of the carriers outside them are the crate
 //! `carry_base` beneath this one, and its public modules are named again here as this crate's own: [`settings`],
-//! [`returns`], [`cli`], [`permissions`], [`failure`], [`session`], [`account`], [`keychain`] and [`guard`].
+//! [`returns`], [`cli`], [`permissions`], [`failure`], [`session`], [`account`], [`keychain`], [`guard`] and
+//! [`programs`].
 //!
 //! - [`settings`]: the installation's settings, read from `install.toml`, and the settings a text names given with
 //!   their values.
@@ -38,6 +39,10 @@
 //!   or the login directory of the account in use, the program's directory, and the usage its stream says.
 //! - [`keychain`]: the tokens of the accounts, kept in the login keychain.
 
+#![cfg_attr(
+    test,
+    allow(clippy::disallowed_methods, reason = "the tests start programs of their own")
+)]
 #[cfg(test)]
 #[macro_use]
 extern crate test_support;
@@ -70,8 +75,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use acts::Acts;
-use carry_base::programs;
-pub use carry_base::{account, cli, failure, guard, keychain, permissions, returns, session, settings};
+pub use carry_base::{account, cli, failure, guard, keychain, permissions, programs, returns, session, settings};
 use host::Host;
 pub use program::Registry;
 use projects::ByProject;

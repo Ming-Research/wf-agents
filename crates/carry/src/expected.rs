@@ -126,6 +126,7 @@ mod tests {
     use super::*;
     use crate::git;
     use crate::git::tests::{Repo, commit, run};
+    use crate::programs::Git;
 
     const WORK: WorkNumber = WorkNumber(1);
 
@@ -178,7 +179,12 @@ mod tests {
         work: &Work,
         given: Option<&BTreeMap<String, String>>,
     ) -> Result<Looked, String> {
-        let base = git::git(&repo.project.repo, &["merge-base", "main", &place.reference()]).await?;
+        let base = git::git(
+            Git::Read,
+            &repo.project.repo,
+            &["merge-base", "main", &place.reference()],
+        )
+        .await?;
         look(place, &base, &paths(), work, given, Some(&texts())).await
     }
 

@@ -77,6 +77,7 @@ pub use nightly::{NIGHTLY_EVERY, Nightly};
 use super::{Asking, Branch, Failed, Host, Named, NotMerged, ToRun, Verdict, commit_to_run, continuing};
 use crate::git::{self, With};
 use crate::held::Stop;
+use crate::programs::Git;
 use crate::settings::{self, Project};
 
 /// How often GitHub is asked how the runs of a workflow go near the time a run is expected to end, and throughout where
@@ -285,7 +286,12 @@ impl<A: Api> GitHub<A> {
     /// and why is said. The configuration is read here at each use of the token, and not taken from the act's own
     /// read of it: this is the check nearest to the token.
     async fn network(&self) -> Result<With, Failed> {
-        let listed = git::git(&self.project.repo, &["config", "--list", "--show-scope", "--includes"]).await?;
+        let listed = git::git(
+            Git::Read,
+            &self.project.repo,
+            &["config", "--list", "--show-scope", "--includes"],
+        )
+        .await?;
         let found: Vec<String> = (listed.lines())
             .filter_map(|line| line.split_once('\t'))
             .filter(|(scope, _)| *scope == "local" || *scope == "worktree")
@@ -331,7 +337,7 @@ impl<A: Api> GitHub<A> {
             &self.config.url,
             &target,
         ];
-        let pushed = git::said_with(&self.project.repo, &self.network().await?, &args).await?;
+        let pushed = git::said_with(Git::Remote, &self.project.repo, &self.network().await?, &args).await?;
         if pushed.ok {
             return Ok(());
         }
@@ -397,7 +403,7 @@ impl<A: Api> GitHub<A> {
         let repo = &self.project.repo;
         let with = self.network().await?;
         let url = &self.config.url;
-        let listed = git::said_with(repo, &with, &["ls-remote", "--exit-code", url, reference]).await?;
+        let listed = git::said_with(Git::Remote, repo, &with, &["ls-remote", "--exit-code", url, reference]).await?;
         match listed.code {
             Some(2) => return Ok(None),
             Some(0) => {}
@@ -416,7 +422,7 @@ impl<A: Api> GitHub<A> {
             url,
             reference,
         ];
-        let fetched = git::said_with(repo, &with, &args).await?;
+        let fetched = git::said_with(Git::Remote, repo, &with, &args).await?;
         if !fetched.ok {
             return Err(format!(
                 "{reference} could not be fetched from GitHub: {}",
@@ -497,7 +503,7 @@ impl<A: Api> GitHub<A> {
     async fn trials(&self, branch: &Branch<'_>) -> Result<Vec<String>, String> {
         let pattern = format!("refs/heads/{}", trial_pattern(branch));
         let args = ["ls-remote", "--heads", &self.config.url, &pattern];
-        let listed = git::said_with(&self.project.repo, &self.network().await?, &args).await?;
+        let listed = git::said_with(Git::Remote, &self.project.repo, &self.network().await?, &args).await?;
         if !listed.ok {
             return Err(format!(
                 "the branches of the work's calls of run_tests could not be listed on GitHub: {}",
@@ -572,7 +578,7 @@ impl<A: Api> Host for GitHub<A> {
             &self.config.url,
             &spec,
         ];
-        let fetched = git::said_with(&self.project.repo, &self.network().await?, &args).await?;
+        let fetched = git::said_with(Git::Remote, &self.project.repo, &self.network().await?, &args).await?;
         if !fetched.ok {
             return Err(format!(
                 "{main} could not be fetched from GitHub: {}",
@@ -649,7 +655,12 @@ impl<A: Api> Host for GitHub<A> {
             )));
         }
         let now = self.main().await?;
-        let holds = git::said(&self.project.repo, &["merge-base", "--is-ancestor", &now, checked]).await?;
+        let holds = git::said(
+            Git::Read,
+            &self.project.repo,
+            &["merge-base", "--is-ancestor", &now, checked],
+        )
+        .await?;
         if !holds.ok {
             return Err(NotMerged::Moved {
                 main: now,
@@ -1011,7 +1022,7 @@ impl<A: Api> GitHub<A> {
                 }
             }
             if !measure.is_empty() {
-                let base = git::git(repo, &["merge-base", &self.kept_main(), &commit]).await?;
+                let base = git::git(Git::Read, repo, &["merge-base", &self.kept_main(), &commit]).await?;
                 for measuring in &measure {
                     match self.run_measurement(measuring, &base, request, stop).await? {
                         Some(one) => said.push(one),
