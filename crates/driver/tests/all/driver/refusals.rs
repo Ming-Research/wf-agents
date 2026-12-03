@@ -294,15 +294,16 @@ fn what_a_source_outside_the_works_says_that_a_work_refuses_pauses_that_work_and
         runs = 3
         returns = 2
         calls = 3
-        [lines.main]
-        [blocks.main]
-        values = ["red", "green"]
-        default = "green"
-        outside = "main"
-        [blocks.seen]
-        [blocks.merged]
-        shown = true
     "#;
+    let parts = [
+        ("lines/main.toml", ""),
+        (
+            "blocks/main.toml",
+            "values = [\"red\", \"green\"]\ndefault = \"green\"\nfrom = \"main\"\n",
+        ),
+        ("blocks/seen.toml", ""),
+        ("blocks/merged.toml", "shown = true\n"),
+    ];
     let look = r#"
         title = "Look"
         kind = "agent"
@@ -324,7 +325,10 @@ fn what_a_source_outside_the_works_says_that_a_work_refuses_pauses_that_work_and
     "#;
     // What a source outside says is written with no value, which a block that is a choice refuses, in every work of its
     // flow: the flow is compiled without the checks the engine runs, which a block of this kind does not pass.
-    let mut h = H::with(vec![compiled(flow, &[("look", look), ("merge", merge)]), short()]);
+    let mut h = H::with(vec![
+        compiled(flow, &parts, &[("look", look), ("merge", merge)]),
+        short(),
+    ]);
     let (_, a) = h.add(new_item("a", &[], "heading"));
     let (_, b) = h.add(new_item("b", &[], "heading"));
     let (_, other) = h.add(new_item("c", &[], "short"));

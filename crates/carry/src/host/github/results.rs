@@ -13,10 +13,11 @@
 //!   `error` element, whose text (or, when it has none, its `message`) says why.
 //! - A test's name is the `name` its results give it, and the one string an agent asks for it by and the project's fast
 //!   workflow takes to run it: the engine treats it as it is, and decides nothing by its parts.
-//! - A file of the full workflows is named by the job that ran its tests, `<job>.xml`, the job's name as GitHub gives
-//!   it, so that what each job reported is told apart; a job that runs tests writes its file whatever became of them,
-//!   and says a step of its own that failed beside its tests as a testsuite of the job's name with an error naming the
-//!   step, as a unit not built is said.
+//! - The files of a job are told apart from those of another by the job's name, as GitHub gives it: a file at the top
+//!   of the artifact is named `<job>.xml`, and a job that writes more than one file puts them in a directory named by
+//!   the job. The full workflows and the fast workflow alike hold to it. A job that runs tests writes its files whatever
+//!   became of them, and says a step of its own that failed beside its tests as a testsuite of the job's name with an
+//!   error naming the step, as a unit not built is said.
 //! - A job on a machine of the host's, not a self-hosted runner the project's declaration names, says what machine it
 //!   ran on in its file: the root element holds `<properties><property name="machine" value="..."/></properties>`, the
 //!   value naming the machine's model and its image, so that a change of either is a machine of another name. Every
@@ -116,7 +117,7 @@ impl Outcome {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Case {
     pub test: Reported,
-    /// The job that reported it, as the name of its file gives it ([`job_of`]).
+    /// The job that reported it, as the path of its file gives it ([`job_of`]).
     pub job: String,
     pub outcome: Outcome,
     /// The element that says it did not pass (`failure` or `error`), for a test that failed.
@@ -136,15 +137,17 @@ pub struct Case {
     pub machine: Option<String>,
 }
 
-/// A unit a run did not build, so that none of its tests ran: its name, and the first line of why.
+/// A unit a run did not build, so that none of its tests ran: its name, the job that reported it as its file gives it
+/// ([`job_of`]), and the first line of why.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unbuilt {
     pub unit: String,
+    pub job: String,
     pub why: String,
 }
 
 /// What a run reported: every test, in the order its files hold them, every unit it did not build, and each job that
-/// reported a file of its own, as the names of its files give them ([`job_of`]).
+/// reported a file of its own, as the paths of its files give them ([`job_of`]).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Run {
     pub cases: Vec<Case>,
@@ -154,12 +157,14 @@ pub struct Run {
     pub night: Night,
 }
 
-/// The job that reported a file: its name, of the path's last part, without `.xml`.
+/// The job that reported a file, by its path in the artifact: where the file is in a directory, the directory's name, the first part of its path;
+/// else the file's name without `.xml`.
 pub fn job_of(path: &str) -> &str {
-    // default: the last part of a path always exists, and a name with no `.xml` is kept whole.
-    let name = path.rsplit('/').next().unwrap_or(path);
-    // default: the last part of a path always exists, and a name with no `.xml` is kept whole.
-    name.strip_suffix(".xml").unwrap_or(name)
+    match path.split_once('/') {
+        Some((directory, _)) => directory,
+        // default: a name with no `.xml` is kept whole.
+        None => path.strip_suffix(".xml").unwrap_or(path),
+    }
 }
 
 /// Reads the files of a run's artifact, each as its path in the artifact and its bytes: every file whose path ends in
@@ -286,6 +291,7 @@ pub fn read(files: &[(String, Vec<u8>)]) -> Result<Run, String> {
             run.unbuilt.push(Unbuilt {
                 // default: a suite with no name is told with an empty unit, and the suite is still said not built.
                 unit: suite.attribute("name").unwrap_or_default().to_string(),
+                job: job.to_string(),
                 why: why.to_string(),
             });
         }
@@ -454,6 +460,7 @@ error[E0599]: no method named `rounds_mark` found
             run.unbuilt,
             [Unbuilt {
                 unit: "db::rounds".to_string(),
+                job: "page".to_string(),
                 why: "error[E0599]: no method named `rounds_mark` found".to_string(),
             }]
         );
@@ -479,8 +486,6 @@ error[E0599]: no method named `rounds_mark` found
         );
     }
 
-    // Each test is of the job its file is named by, the file's name without its directories and `.xml`, and each job
-    // that reported a file is said once, in the order of the files.
     // A testcase that names no test, or that no named testsuite holds, is no test read as passed: the file is refused,
     // saying which.
     #[test]
@@ -501,22 +506,45 @@ error[E0599]: no method named `rounds_mark` found
         );
     }
 
+    // A file is of the job its name or its directory's name gives: a file at the top of the artifact by its name without
+    // `.xml`, and a file in a directory by the directory's name, whatever the file is called.
     #[test]
-    fn each_test_is_of_the_job_its_file_is_named_by() {
+    fn a_file_is_of_the_job_its_name_or_its_directorys_name_gives() {
+        assert_eq!(job_of("page tests.xml"), "page tests");
+        assert_eq!(job_of("test.xml"), "test");
+        assert_eq!(job_of("test/rust-1.xml"), "test");
+        assert_eq!(job_of("test/more/rust.xml"), "test");
+        assert_eq!(job_of("page tests/page.xml"), "page tests");
+    }
+
+    // Each test is of the job its file is of, and each job that reported a file is said once, in the order of the
+    // files; a unit not built is of the job its file is of as well.
+    #[test]
+    fn each_test_and_each_unit_not_built_is_of_the_job_its_file_is_of() {
         let xml = |name: &str| {
             format!(r#"<testsuites><testsuite name="u"><testcase name="{name}"/></testsuite></testsuites>"#)
         };
+        let gone = r#"<testsuites><testsuite name="g"><error message="could not compile"/></testsuite></testsuites>"#;
         let files = [
             file("page.xml", &xml("a")),
             file("test 1 of 3.xml", &xml("b")),
-            file("more/test 1 of 3.xml", &xml("c")),
+            file("test/rust-1.xml", &xml("c")),
+            file("test/rust-2.xml", &xml("d")),
+            file("test/rust-unbuilt.xml", gone),
         ];
         let run = read(&files).unwrap();
         let jobs: Vec<(&str, &str)> = (run.cases.iter())
             .map(|c| (c.test.name.as_str(), c.job.as_str()))
             .collect();
-        assert_eq!(jobs, [("a", "page"), ("b", "test 1 of 3"), ("c", "test 1 of 3")]);
-        assert_eq!(run.reported, ["page", "test 1 of 3"]);
+        assert_eq!(
+            jobs,
+            [("a", "page"), ("b", "test 1 of 3"), ("c", "test"), ("d", "test")]
+        );
+        assert_eq!(run.reported, ["page", "test 1 of 3", "test"]);
+        let unbuilt: Vec<(&str, &str)> = (run.unbuilt.iter())
+            .map(|u| (u.unit.as_str(), u.job.as_str()))
+            .collect();
+        assert_eq!(unbuilt, [("g", "test")]);
     }
 
     // A testcase is of the innermost testsuite it is in, and an outer testsuite that holds testcases only in inner
@@ -535,6 +563,7 @@ error[E0599]: no method named `rounds_mark` found
             run.unbuilt,
             [Unbuilt {
                 unit: "gone".to_string(),
+                job: "a".to_string(),
                 why: "could not compile".to_string(),
             }]
         );
@@ -862,20 +891,18 @@ AssertionError: expected 1 to be 2 // Object.is equality
         assert_eq!(run.unbuilt[0].unit, "config::probe_broken");
     }
 
-    // A name timed in several testsuites, one of them named twice: a testcase for each timing in a testsuite named for
-    // what was timed, and a median of each in a testsuite of its own. Each is read with its unit and its time, in the
-    // order of the file, and a name asked for has every one of them. Milliseconds alone. A measurement's CSV is read by
-    // `metrics.rs`, not here.
+    // A test that the units of a run each report, in a testsuite of its own: each is read with its unit and its time, in
+    // the order of the file, and a name asked for has every one of them. Milliseconds alone.
     #[test]
-    fn the_timings_of_a_measurement_are_read_with_what_was_timed_and_in_the_order_written() {
+    fn a_test_reported_by_several_units_is_read_with_each_unit_and_in_the_order_written() {
         let xml = r#"<testsuites>
-  <testsuite name="base"><testcase name="design-lint" time="0.50"/><testcase name="design-lint" time="0.52"/></testsuite>
-  <testsuite name="candidate"><testcase name="design-lint" time="0.40"/></testsuite>
-  <testsuite name="median base"><testcase name="design-lint" time="0.51"/></testsuite>
-  <testsuite name="base"><testcase name="other" time="1.00"/></testsuite>
+  <testsuite name="one"><testcase name="a_row" time="0.50"/><testcase name="a_row" time="0.52"/></testsuite>
+  <testsuite name="two"><testcase name="a_row" time="0.40"/></testsuite>
+  <testsuite name="three"><testcase name="a_row" time="0.51"/></testsuite>
+  <testsuite name="one"><testcase name="other" time="1.00"/></testsuite>
 </testsuites>"#;
-        let run = read(&[file("measure.xml", xml)]).unwrap();
-        let named = names(&["design-lint", "missing"]);
+        let run = read(&[file("tests.xml", xml)]).unwrap();
+        let named = names(&["a_row", "missing"]);
         let got = rows(&named, &run);
         let timed: Vec<(&str, Option<&str>)> = got[0]
             .matched
@@ -885,15 +912,15 @@ AssertionError: expected 1 to be 2 // Object.is equality
         assert_eq!(
             timed,
             [
-                ("base", Some("0.50")),
-                ("base", Some("0.52")),
-                ("candidate", Some("0.40")),
-                ("median base", Some("0.51")),
+                ("one", Some("0.50")),
+                ("one", Some("0.52")),
+                ("two", Some("0.40")),
+                ("three", Some("0.51")),
             ]
         );
         assert_eq!(got[0].became, Became::Passed);
         assert_eq!(got[1].became, Became::NotRun);
-        assert_eq!(run.reported, ["measure"]);
+        assert_eq!(run.reported, ["tests"]);
     }
 
     // A fast run's budget says what it stopped and what it did not start by the messages the interface fixes: an

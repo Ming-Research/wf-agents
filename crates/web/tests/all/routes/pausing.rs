@@ -4,9 +4,10 @@
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 
-use crate::routes::{get_json, pass, post, running};
+use crate::routes::{add_item, get_json, pass, post, running};
 
-/// An item of the trial flow, added paused, depending on none.
+/// An item of the trial flow, added paused, depending on none. Added with [`add_item`], it stands under a home of its own,
+/// which has the number before it: the first item is #2, the second #4.
 fn item(title: &str) -> Value {
     json!({
         "title": title,
@@ -44,40 +45,44 @@ fn over(answer: &Value) -> Vec<(u64, Vec<u64>)> {
 async fn a_pause_that_waits_for_an_item_says_so_is_no_candidate_until_it_is_cancelled_and_is_a_line_then() {
     let running = running();
     let router = &running.router;
-    post(router, "/api/v1/items", &item("Base")).await;
-    post(router, "/api/v1/items", &item("After the base")).await;
-    let pause = json!({ "kind": "pause", "why": "After the base is in.", "waitsFor": [1, 1] });
+    add_item(router, &item("Base")).await;
+    add_item(router, &item("After the base")).await;
+    let pause = json!({ "kind": "pause", "why": "After the base is in.", "waitsFor": [2, 2] });
     assert_eq!(
-        post(router, "/api/v1/works/2/acts", &pause).await,
+        post(router, "/api/v1/works/4/acts", &pause).await,
         (StatusCode::NO_CONTENT, Value::Null)
     );
-    let now = get_json(router, "/api/v1/works/2").await["summary"]["now"].clone();
+    let now = get_json(router, "/api/v1/works/4").await["summary"]["now"].clone();
     assert_eq!(
         (&now["kind"], &now["by"], &now["why"], &now["waitsFor"], &now["open"]),
         (
             &json!("paused"),
             &json!("owner"),
             &json!("After the base is in."),
-            &json!([1]),
-            &json!([1])
+            &json!([2]),
+            &json!([2])
         )
     );
     // It is no candidate while the base has not ended, and the count says so.
     let before = get_json(router, "/api/v1/plan/candidates").await;
     assert_eq!(
         (candidates(&before), &before["total"], &before["waiting"]),
-        (vec![json!(1)], &json!(1), &json!(1))
+        (vec![json!(2)], &json!(1), &json!(1))
     );
     assert_eq!(over(&get_json(router, "/api/v1/attention").await), vec![]);
-    // Once the base is cancelled, the work's pause says what it waited for is over, it is a candidate, and a line.
-    let cancel = json!({ "why": "Not needed", "changes": [{ "kind": "cancel", "item": 1 }] });
+    // Once the base is cancelled, the work's pause says what it waited for is over, it is a candidate, and a line. So is
+    // the home of the base, which waited for nothing else.
+    let cancel = json!({ "why": "Not needed", "changes": [{ "kind": "cancel", "item": 2 }] });
     assert_eq!(post(router, "/api/v1/items/changes", &cancel).await.0, StatusCode::OK);
-    let now = get_json(router, "/api/v1/works/2").await["summary"]["now"].clone();
-    assert_eq!((&now["waitsFor"], now.get("open")), (&json!([1]), None));
+    let now = get_json(router, "/api/v1/works/4").await["summary"]["now"].clone();
+    assert_eq!((&now["waitsFor"], now.get("open")), (&json!([2]), None));
     let after = get_json(router, "/api/v1/plan/candidates").await;
-    assert_eq!((candidates(&after), &after["waiting"]), (vec![json!(2)], &json!(0)));
+    assert_eq!(
+        (candidates(&after), &after["waiting"]),
+        (vec![json!(4), json!(1)], &json!(0))
+    );
     let line = get_json(router, "/api/v1/attention").await;
-    assert_eq!(over(&line), vec![(2, vec![1])]);
+    assert_eq!(over(&line), vec![(4, vec![2])]);
     // The line carries the pause, with the reason it was made for, so that whoever lets the work on reads it first.
     let pause = (line["lines"].as_array().unwrap().iter())
         .find(|line| line["kind"] == "pauseOver")
@@ -90,10 +95,10 @@ async fn a_pause_that_waits_for_an_item_says_so_is_no_candidate_until_it_is_canc
     // A pause with no reason and no item is as it was: it says neither.
     let plain = json!({ "kind": "pause" });
     assert_eq!(
-        post(router, "/api/v1/works/2/acts", &plain).await.0,
+        post(router, "/api/v1/works/4/acts", &plain).await.0,
         StatusCode::NO_CONTENT
     );
-    let now = get_json(router, "/api/v1/works/2").await["summary"]["now"].clone();
+    let now = get_json(router, "/api/v1/works/4").await["summary"]["now"].clone();
     assert_eq!((now.get("waitsFor"), &now["why"]), (None, &Value::Null));
 }
 
@@ -103,22 +108,22 @@ async fn a_pause_that_waits_for_an_item_says_so_is_no_candidate_until_it_is_canc
 async fn a_pause_cannot_wait_for_an_item_there_is_none_of_or_for_its_own_work_and_changes_nothing() {
     let running = running();
     let router = &running.router;
-    post(router, "/api/v1/items", &item("Base")).await;
+    add_item(router, &item("Base")).await;
     let unprocessable = StatusCode::UNPROCESSABLE_ENTITY;
     let nowhere = json!({ "kind": "pause", "waitsFor": [9] });
     assert_eq!(
-        post(router, "/api/v1/works/1/acts", &nowhere).await,
+        post(router, "/api/v1/works/2/acts", &nowhere).await,
         (unprocessable, json!({ "error": "There is no item #9." }))
     );
-    let itself = json!({ "kind": "pause", "waitsFor": [1] });
+    let itself = json!({ "kind": "pause", "waitsFor": [2] });
     assert_eq!(
-        post(router, "/api/v1/works/1/acts", &itself).await,
+        post(router, "/api/v1/works/2/acts", &itself).await,
         (
             unprocessable,
-            json!({ "error": "A pause cannot wait for item #1 of its own work, which would wait for ever." })
+            json!({ "error": "A pause cannot wait for item #2 of its own work, which would wait for ever." })
         )
     );
-    let now = get_json(router, "/api/v1/works/1").await["summary"]["now"].clone();
+    let now = get_json(router, "/api/v1/works/2").await["summary"]["now"].clone();
     assert_eq!(now.get("waitsFor"), None);
 }
 
@@ -128,22 +133,22 @@ async fn a_pause_cannot_wait_for_an_item_there_is_none_of_or_for_its_own_work_an
 async fn an_item_is_added_paused_with_its_reason_and_the_items_its_pause_waits_for() {
     let running = running();
     let router = &running.router;
-    post(router, "/api/v1/items", &item("Base")).await;
+    add_item(router, &item("Base")).await;
     let mut after = item("After the base");
     after["why"] = json!("After the base is in.");
-    after["waitsFor"] = json!([1]);
+    after["waitsFor"] = json!([2]);
     assert_eq!(
-        post(router, "/api/v1/items", &after).await,
-        (StatusCode::OK, json!({ "item": 2, "work": 2 }))
+        add_item(router, &after).await,
+        (StatusCode::OK, json!({ "item": 4, "work": 4 }))
     );
-    let now = get_json(router, "/api/v1/works/2").await["summary"]["now"].clone();
+    let now = get_json(router, "/api/v1/works/4").await["summary"]["now"].clone();
     assert_eq!(
         (&now["why"], &now["waitsFor"], &now["open"]),
-        (&json!("After the base is in."), &json!([1]), &json!([1]))
+        (&json!("After the base is in."), &json!([2]), &json!([2]))
     );
     after["waitsFor"] = json!([9]);
     assert_eq!(
-        post(router, "/api/v1/items", &after).await,
+        add_item(router, &after).await,
         (
             StatusCode::UNPROCESSABLE_ENTITY,
             json!({ "error": "There is no item #9." })
@@ -157,20 +162,20 @@ async fn an_item_is_added_paused_with_its_reason_and_the_items_its_pause_waits_f
 async fn a_pause_waits_again_for_an_item_that_was_cancelled_and_reopened() {
     let running = running();
     let router = &running.router;
-    post(router, "/api/v1/items", &item("Base")).await;
-    post(router, "/api/v1/items", &item("After the base")).await;
-    let pause = json!({ "kind": "pause", "why": "After the base is in.", "waitsFor": [1] });
-    post(router, "/api/v1/works/2/acts", &pause).await;
-    let cancel = json!({ "why": "Not needed", "changes": [{ "kind": "cancel", "item": 1 }] });
+    add_item(router, &item("Base")).await;
+    add_item(router, &item("After the base")).await;
+    let pause = json!({ "kind": "pause", "why": "After the base is in.", "waitsFor": [2] });
+    post(router, "/api/v1/works/4/acts", &pause).await;
+    let cancel = json!({ "why": "Not needed", "changes": [{ "kind": "cancel", "item": 2 }] });
     assert_eq!(post(router, "/api/v1/items/changes", &cancel).await.0, StatusCode::OK);
-    let now = get_json(router, "/api/v1/works/2").await["summary"]["now"].clone();
+    let now = get_json(router, "/api/v1/works/4").await["summary"]["now"].clone();
     assert_eq!(now.get("open"), None, "{now}");
-    let reopen = json!({ "why": "Needed after all", "changes": [{ "kind": "reopen", "item": 1 }] });
+    let reopen = json!({ "why": "Needed after all", "changes": [{ "kind": "reopen", "item": 2 }] });
     assert_eq!(post(router, "/api/v1/items/changes", &reopen).await.0, StatusCode::OK);
-    let now = get_json(router, "/api/v1/works/2").await["summary"]["now"].clone();
-    assert_eq!((&now["waitsFor"], &now["open"]), (&json!([1]), &json!([1])), "{now}");
+    let now = get_json(router, "/api/v1/works/4").await["summary"]["now"].clone();
+    assert_eq!((&now["waitsFor"], &now["open"]), (&json!([2]), &json!([2])), "{now}");
     let after = get_json(router, "/api/v1/plan/candidates").await;
-    assert!(!candidates(&after).contains(&json!(2)), "{after}");
+    assert!(!candidates(&after).contains(&json!(4)), "{after}");
     assert_eq!(after["waiting"], json!(1));
 }
 
@@ -181,17 +186,17 @@ async fn a_pause_waits_again_for_an_item_that_was_cancelled_and_reopened() {
 async fn a_pause_that_is_lifted_says_no_items_and_is_no_line_when_they_end_after() {
     let running = running();
     let router = &running.router;
-    post(router, "/api/v1/items", &item("Base")).await;
-    post(router, "/api/v1/items", &item("After the base")).await;
-    let pause = json!({ "kind": "pause", "why": "After the base is in.", "waitsFor": [1] });
-    post(router, "/api/v1/works/2/acts", &pause).await;
+    add_item(router, &item("Base")).await;
+    add_item(router, &item("After the base")).await;
+    let pause = json!({ "kind": "pause", "why": "After the base is in.", "waitsFor": [2] });
+    post(router, "/api/v1/works/4/acts", &pause).await;
     assert_eq!(
-        post(router, "/api/v1/works/2/acts", &json!({ "kind": "resume" }))
+        post(router, "/api/v1/works/4/acts", &json!({ "kind": "resume" }))
             .await
             .0,
         StatusCode::NO_CONTENT
     );
-    let cancel = json!({ "why": "Not needed", "changes": [{ "kind": "cancel", "item": 1 }] });
+    let cancel = json!({ "why": "Not needed", "changes": [{ "kind": "cancel", "item": 2 }] });
     post(router, "/api/v1/items/changes", &cancel).await;
     assert_eq!(over(&get_json(router, "/api/v1/attention").await), vec![]);
 }
@@ -202,8 +207,8 @@ async fn a_pause_that_is_lifted_says_no_items_and_is_no_line_when_they_end_after
 async fn a_pause_says_whether_a_round_of_the_work_has_begun() {
     let running = running();
     let router = &running.router;
-    post(router, "/api/v1/items", &item("Greet")).await;
-    let page = get_json(router, "/api/v1/works/1").await;
+    add_item(router, &item("Greet")).await;
+    let page = get_json(router, "/api/v1/works/2").await;
     assert_eq!(
         (&page["summary"]["now"]["kind"], &page["summary"]["now"]["ran"]),
         (&json!("paused"), &json!(false))
@@ -211,16 +216,16 @@ async fn a_pause_says_whether_a_round_of_the_work_has_begun() {
     assert_eq!(page["summary"]["from"], Value::Null);
     // Let on, its first round runs for a second and a half; the owner pauses it while it does.
     assert_eq!(
-        post(router, "/api/v1/works/1/acts", &json!({ "kind": "resume" })).await,
+        post(router, "/api/v1/works/2/acts", &json!({ "kind": "resume" })).await,
         (StatusCode::NO_CONTENT, Value::Null)
     );
     pass(500).await;
     assert_eq!(
-        post(router, "/api/v1/works/1/acts", &json!({ "kind": "pause" })).await,
+        post(router, "/api/v1/works/2/acts", &json!({ "kind": "pause" })).await,
         (StatusCode::NO_CONTENT, Value::Null)
     );
     pass(3000).await;
-    let page = get_json(router, "/api/v1/works/1").await;
+    let page = get_json(router, "/api/v1/works/2").await;
     let now = &page["summary"]["now"];
     assert_eq!(
         (&now["kind"], &now["by"], &now["ran"]),
@@ -239,22 +244,22 @@ async fn a_pause_says_whether_a_round_of_the_work_has_begun() {
 async fn a_return_the_engine_sends_back_that_a_pause_holds_is_a_cell_to_be_given_again() {
     let running = running();
     let router = &running.router;
-    post(router, "/api/v1/items", &item("Greet")).await;
-    post(router, "/api/v1/works/1/acts", &json!({ "kind": "resume" })).await;
+    add_item(router, &item("Greet")).await;
+    post(router, "/api/v1/works/2/acts", &json!({ "kind": "resume" })).await;
     pass(500).await;
-    let page = get_json(router, "/api/v1/works/1").await;
+    let page = get_json(router, "/api/v1/works/2").await;
     assert_eq!(page["summary"]["cells"][0]["state"], "running");
-    post(router, "/api/v1/works/1/acts", &json!({ "kind": "pause" })).await;
+    post(router, "/api/v1/works/2/acts", &json!({ "kind": "pause" })).await;
     // The plan's first round returns nothing, which the engine sends back; the pause holds the round it is given again.
     pass(3000).await;
-    let page = get_json(router, "/api/v1/works/1").await;
+    let page = get_json(router, "/api/v1/works/2").await;
     assert_eq!(page["summary"]["now"]["kind"], "paused");
     assert_eq!(
         page["summary"]["cells"][0],
         json!({ "cell": "plan", "state": "failed", "finished": 0, "record": null, "open": 1 })
     );
     // Let on, it is given the round again: it runs.
-    post(router, "/api/v1/works/1/acts", &json!({ "kind": "resume" })).await;
-    let page = get_json(router, "/api/v1/works/1").await;
+    post(router, "/api/v1/works/2/acts", &json!({ "kind": "resume" })).await;
+    let page = get_json(router, "/api/v1/works/2").await;
     assert_eq!(page["summary"]["cells"][0]["state"], "running");
 }

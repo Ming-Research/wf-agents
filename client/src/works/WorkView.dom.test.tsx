@@ -3,9 +3,10 @@ import '../dom-setup';
 
 import { type ReactNode, act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { age } from '../console/items';
+import { CHOICE_KEYS } from '../kept';
 import { levelWords } from '../marks';
 import { keyed } from '../testing';
 import type { Act, Changed, Items, Now, Pauser, Wait, WorkPage } from '../works-api';
@@ -202,6 +203,9 @@ const part = (root: ParentNode, label: string) =>
   ) as HTMLElement;
 
 describe('the list of works', () => {
+  // Every state shown, so that each work of the fixtures is listed: the filter by state is tried on its own, below.
+  beforeEach(() => localStorage.setItem(CHOICE_KEYS.worksHidden, ''));
+
   it('lists the work of every item, what happened last first, those waiting for the owner edged, and a row opens its work', async () => {
     const page = draw(<WorksTable items={ofOneProject(fixtureItems())} />, fixtureSource());
     const rows = [...page.querySelectorAll('tbody tr.work-row')] as HTMLElement[];
@@ -441,6 +445,89 @@ describe('the list of works', () => {
     await settle();
     expect(source.reads.items).toBe(before + 1);
     expect(page.querySelector('.read-failed')).toBeNull();
+  });
+});
+
+describe('the filter of the list of works by state', () => {
+  /// The buttons of states, each as its count, whether it is pressed (its state shown) and what it says on pointing
+  /// at it.
+  const buttons = (page: ParentNode) =>
+    [...page.querySelectorAll<HTMLButtonElement>('.state-choices button')].map((b) => [
+      b.textContent,
+      b.getAttribute('aria-pressed'),
+      b.title,
+    ]);
+  const pressing = (page: ParentNode, says: string) =>
+    [...page.querySelectorAll<HTMLButtonElement>('.state-choices button')].find((b) => b.title.startsWith(says));
+
+  it('hides the works merged, cancelled and not started until the owner chooses, and says how many it hides', () => {
+    const page = draw(<WorksTable items={ofOneProject(fixtureItems())} />, fixtureSource());
+    // 47 merged and 48 cancelled are left out; the rest stand in the list's order.
+    expect(listed(page)).toEqual([42, 50, 43, 44, 45, 46, 49, 41]);
+    expect(page.querySelector('.view-facts')?.textContent).toBe('10 works, 2 hidden by state, 5 things wait for you');
+    // A button for each state a work is in, in the order of states, and for not started, hidden though no work is
+    // in it, so that it can be shown again; none for waiting, which no work is in and which is not hidden.
+    expect(buttons(page)).toEqual([
+      ['5', 'true', 'Waiting for you: 5 works. Press to hide them'],
+      ['1', 'true', 'Halted: 1 work. Press to hide it'],
+      ['1', 'true', 'Running: 1 work. Press to hide it'],
+      ['1', 'true', 'Paused: 1 work. Press to hide it'],
+      ['0', 'false', 'Not started: 0 works, hidden. Press to show them'],
+      ['1', 'false', 'Merged: 1 work, hidden. Press to show it'],
+      ['1', 'false', 'Cancelled: 1 work, hidden. Press to show it'],
+    ]);
+    // Each button's sign is the dot of its state, in the tone the state lines of its works take.
+    const dots = [...page.querySelectorAll('.state-choices button .now')].map((d) => d.className);
+    expect(dots).toEqual(['now now-owner', 'now now-failed', 'now now-running', 'now now-quiet', 'now now-quiet', 'now now-done', 'now now-quiet']);
+  });
+
+  it('shows a state again at a press, hides one at a press, and keeps in the browser the states hidden', async () => {
+    const page = draw(<WorksTable items={ofOneProject(fixtureItems())} />, fixtureSource());
+    await click(pressing(page, 'Merged'));
+    expect(listed(page)).toEqual([42, 50, 43, 44, 45, 46, 49, 41, 47]);
+    expect(localStorage.getItem(CHOICE_KEYS.worksHidden)).toBe('notStarted,cancelled');
+    await click(pressing(page, 'Running'));
+    expect(listed(page)).toEqual([50, 43, 44, 45, 46, 49, 41, 47]);
+    expect(page.querySelector('.view-facts')?.textContent).toBe('10 works, 2 hidden by state, 5 things wait for you');
+    expect(localStorage.getItem(CHOICE_KEYS.worksHidden)).toBe('running,notStarted,cancelled');
+    // Drawn anew, as after a reload, the list hides what the owner last chose.
+    expect(listed(draw(<WorksTable items={ofOneProject(fixtureItems())} />, fixtureSource()))).toEqual([
+      50, 43, 44, 45, 46, 49, 41, 47,
+    ]);
+    // Every state shown, it says nothing of hidden works.
+    for (const state of ['Not started', 'Cancelled', 'Running']) await click(pressing(page, state));
+    expect(listed(page)).toHaveLength(10);
+    expect(page.querySelector('.view-facts')?.textContent).toBe('10 works, 5 things wait for you');
+    expect(localStorage.getItem(CHOICE_KEYS.worksHidden)).toBe('');
+  });
+
+  it('keeps the states hidden, not those shown, so that a state it does not know is shown', () => {
+    // Kept by a page that knew a state this one does not: only merged is hidden, and cancelled is shown.
+    localStorage.setItem(CHOICE_KEYS.worksHidden, 'merged,gone');
+    const page = draw(<WorksTable items={ofOneProject(fixtureItems())} />, fixtureSource());
+    expect(listed(page)).toEqual([42, 50, 43, 44, 45, 46, 49, 41, 48]);
+  });
+
+  it("says in each group's head how many of its works are shown and how many hidden, and in a group whose works are all hidden, that they are", async () => {
+    const items = fixtureItems();
+    const page = draw(<WorksTable items={items} projects={fixtureProjects().names} />, fixtureSource());
+    await click(pressing(page, 'Halted'));
+    const groups = groupsOf(page);
+    expect(groups.map((g) => [headOf(g).name, headOf(g).count, headOf(g).note])).toEqual([
+      ['Whitefoot', '2 (2 works shown, 1 hidden by state)', costOf(items, 'Whitefoot')],
+      ['example', '3 (3 works)', costOf(items, 'example')],
+      ['wf-agents', '2 (2 works shown, 1 hidden by state)', costOf(items, 'wf-agents')],
+      ['no project', '0 (0 works shown, 1 hidden by state)', costOf(items, null)],
+    ]);
+    // What a group's works cost counts those hidden too, and says so where it hides any.
+    expect(groups.map((g) => g.querySelector('.project-note')?.getAttribute('title'))).toEqual([
+      'What all its works cost, those hidden too',
+      'What its works cost',
+      'What all its works cost, those hidden too',
+      'What all its works cost, those hidden too',
+    ]);
+    expect(groups[3].querySelector('table')).toBeNull();
+    expect(groups[3].querySelector('.message')?.textContent).toBe('Its one work is hidden by state');
   });
 });
 

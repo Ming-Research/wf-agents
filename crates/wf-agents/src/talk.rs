@@ -523,6 +523,8 @@ pub fn new_item(
         why: paused.why,
         waits_for: paused.waits_for,
         follow: true,
+        under: Vec::new(),
+        root: false,
     })
 }
 
@@ -830,7 +832,6 @@ fn done(work: u64, act: &Act, said: Option<&Said>) -> String {
         Act::Pause { .. } => format!("Work {work} is paused."),
         Act::Resume {} => format!("Work {work} goes on."),
         Act::Cancel { .. } => format!("Work {work} is cancelled."),
-        Act::Result { call, .. } => format!("Call {call} of work {work} has its result."),
         Act::Answer {
             question,
             version,
@@ -2797,13 +2798,41 @@ fn heed(line: &Line, now: u64) -> String {
                 duration(now.saturating_sub(*since))
             );
         }
-        Line::Root { of, since } => (
-            of,
-            format!(
-                "stands at a root and is no deliverable: no item that has not ended depends on it, for {}",
-                duration(now.saturating_sub(*since))
-            ),
-        ),
+        Line::Roots {
+            items, more, others, ..
+        } => {
+            let said: Vec<String> = (items.iter())
+                .map(|root| {
+                    format!(
+                        "item {item} \"{title}\"{ended} for {since}",
+                        item = item_number(root.of.item),
+                        title = cut_title(&root.of.title),
+                        ended = if root.ended { " (ended)" } else { "" },
+                        since = duration(now.saturating_sub(root.since))
+                    )
+                })
+                .collect();
+            // The items past those said whole are named by their numbers, as many as the line holds; the rest come as
+            // these are given a parent.
+            let more = match *more {
+                0 => String::new(),
+                n => {
+                    let named: Vec<String> = others.iter().map(|item| item_number(*item)).collect();
+                    let past = n.saturating_sub(named.len() as u64);
+                    let past = match past {
+                        0 => String::new(),
+                        past => format!(", and {past} more, which come as these are given a parent"),
+                    };
+                    format!(" {n} more are not said whole: {}{past}.", named.join(", "))
+                }
+            };
+            return format!(
+                "Items stand at a root of the tree, no deliverable and with no parent of their own project: {}.{more} \
+                 An item that has not ended needs a parent of its own project that has not ended; give each a parent \
+                 with `wf-agents change PARENT:depends-on=N`, PARENT an item of the same project.",
+                said.join("; ")
+            );
+        }
         // What it waits on the owner for, at the cell it stands at, each by why, a question by the first line of what
         // it asks, each a sentence. What the owner does about the agents' command line is said on the line of the wait
         // every work shares.
@@ -5633,11 +5662,42 @@ mod tests {
             "11 of 16 slots are free while 121 items could be let on, the first of them for 1h 00m (`wf-agents \
              candidates` lists them)."
         );
-        let root = Line::Root { of: of(5), since: hour };
+        let root = Line::Roots {
+            since: hour,
+            items: vec![
+                web::attention::Rooted {
+                    of: of(5),
+                    ended: false,
+                    since: hour,
+                },
+                web::attention::Rooted {
+                    of: of(6),
+                    ended: true,
+                    since: 2 * hour,
+                },
+            ],
+            more: 3,
+            others: vec![7, 8, 9],
+        };
         assert_eq!(
             heed(&root, 26 * hour),
-            "Item #5 \"item 5\", work W5: stands at a root and is no deliverable: no item that has not ended depends on \
-             it, for 1d 01h."
+            "Items stand at a root of the tree, no deliverable and with no parent of their own project: item #5 \"item \
+             5\" for 1d 01h; item #6 \"item 6\" (ended) for 1d 00h. 3 more are not said whole: #7, #8, #9. An item \
+             that has not ended needs a parent of its own project that has not ended; give each a parent with \
+             `wf-agents change PARENT:depends-on=N`, PARENT an item of the same project."
+        );
+        // Past the numbers the line names, it says how many there are, and that they come as these are given a parent.
+        let many = Line::Roots {
+            since: hour,
+            items: vec![],
+            more: 130,
+            others: (7..107).collect(),
+        };
+        let said = heed(&many, 2 * hour);
+        assert!(
+            said.contains(" 130 more are not said whole: #7, #8, ")
+                && said.contains(", #105, #106, and 30 more, which come as these are given a parent."),
+            "{said}"
         );
         let answer = Attention {
             whole: true,

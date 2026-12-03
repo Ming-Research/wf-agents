@@ -1,11 +1,11 @@
 //! The tools of the engine's a cell may ask for in its return: each a tool the engine has, named once, and only by an
-//! agent cell; compiled in the order written. A flow laid out one thing to a file may name them once for every agent
-//! cell of it, since the form of a return is the same for the whole flow; a cell of it then names none of its own.
+//! agent cell; compiled in the order written. A flow may name them once for every agent cell of it, since the form of
+//! a return is the same for the whole flow; a cell of it then names none of its own.
 
 use flow::FaultKind::*;
 use flow::{FLOW_FILE, Has};
 
-use crate::support::{at, compiled, edit, faults, faults_with, has, laid_out, valid};
+use crate::support::{at, compiled, edit, faults, faults_with, has, valid};
 
 const JUDGE_INPUTS: &str = r#"watches = ["plan"]"#;
 
@@ -13,7 +13,7 @@ const JUDGE_INPUTS: &str = r#"watches = ["plan"]"#;
 fn judge_tools(list: &str) -> flow::Source {
     edit(
         valid(),
-        "judge.toml",
+        "cells/judge.toml",
         JUDGE_INPUTS,
         &format!("{JUDGE_INPUTS}\ntools = {list}"),
     )
@@ -38,14 +38,14 @@ fn a_tool_the_engine_does_not_have_or_one_named_twice_is_refused() {
         faults(&source),
         [
             at(
-                "judge.toml",
+                "cells/judge.toml",
                 "tools[1]",
                 UnknownTool {
                     tool: "deploy".to_string(),
                 },
             ),
             at(
-                "judge.toml",
+                "cells/judge.toml",
                 "tools[2]",
                 Twice {
                     name: "query".to_string(),
@@ -61,7 +61,7 @@ fn a_tool_the_engine_does_not_have_or_one_named_twice_is_refused() {
     let unknown = |tool: &str| UnknownTool { tool: tool.to_string() };
     assert_eq!(
         faults_with(&judge_tools(r#"["query"]"#), &no_tools),
-        [at("judge.toml", "tools[0]", unknown("query"))]
+        [at("cells/judge.toml", "tools[0]", unknown("query"))]
     );
 }
 
@@ -69,17 +69,17 @@ fn a_tool_the_engine_does_not_have_or_one_named_twice_is_refused() {
 fn an_engine_cell_asks_for_no_tool() {
     let source = edit(
         valid(),
-        "check.toml",
+        "cells/check.toml",
         "act = \"check\"",
         "act = \"check\"\ntools = [\"query\"]",
     );
-    assert_eq!(faults(&source), [at("check.toml", "tools", EngineHasTools)]);
+    assert_eq!(faults(&source), [at("cells/check.toml", "tools", EngineHasTools)]);
 }
 
-/// The small flow laid out one thing to a file, its `flow.toml` naming the tools of this list for every agent cell.
+/// The small flow, its `flow.toml` naming the tools of this list for every agent cell.
 fn flow_tools(list: &str) -> flow::Source {
     edit(
-        laid_out(),
+        valid(),
         FLOW_FILE,
         "data = [\"request\", \"main\"]",
         &format!("data = [\"request\", \"main\"]\ntools = {list}"),

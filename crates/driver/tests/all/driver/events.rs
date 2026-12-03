@@ -212,7 +212,7 @@ fn a_refusal_that_leaves_the_work_as_it_was_reads_nothing_of_the_store() {
 #[test]
 fn what_happened_to_a_work_that_is_not_there_is_refused_and_changes_nothing() {
     let (mut h, _) = started();
-    let none = WorkNumber(2);
+    let none = WorkNumber(9);
     let got = h.refused(|d, now| d.happened(now, none, Event::Look).map(drop));
     assert_eq!(got, Failed::NoSuchWork(none));
     let got = h.refused(|d, now| d.happened(now, none, Event::Cancelled { why: None }).map(drop));

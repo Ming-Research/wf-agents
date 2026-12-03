@@ -165,8 +165,8 @@ fn scope_says_only_the_design_tree_changed_only_where_every_file_listed_is_in_it
     let cases: [(&str, Option<String>, &str); 14] = [
         ("one file of the tree", Some(files(&["design/decisions/a.md"])), "true"),
         (
-            "several, one the check's own",
-            Some(files(&["design/README.md", "design/lint.py"])),
+            "several, in both directories of the tree",
+            Some(files(&["design/principles/a.md", "design/decisions/b.md"])),
             "true",
         ),
         (
@@ -373,9 +373,11 @@ fn check_lists_the_jobs_that_did_not_pass_and_leaves_out_those_not_run_for_a_cha
     );
 }
 
-// The full workflow runs when the engine asks for it by hand, and on each pull request into `main` that is neither a
-// work's nor a fork's, and on no push: the engine reads only the runs it asked for, which the pull request of a work's
-// branch would only repeat; a fork's code must not run on the owner's machine; and nothing reads a push to `main`.
+// The full workflow runs when the engine asks for it by hand, and once for a pull request into `main` that is neither a
+// work's nor a fork's: when it is opened as ready for review, or made ready for review. A draft runs nothing, and nor
+// does a push to a pull request or to `main`: the engine reads only the runs it asked for, which the pull request of a
+// work's branch would only repeat; a fork's code must not run on the owner's machine; nothing reads a push to `main`;
+// and a pull request checked at each push runs rounds that the next push makes useless.
 #[test]
 fn the_full_workflow_runs_by_hand_and_on_the_pull_requests_of_neither_a_work_nor_a_fork() {
     let text = workflow("ci.yml");
@@ -385,6 +387,14 @@ fn the_full_workflow_runs_by_hand_and_on_the_pull_requests_of_neither_a_work_nor
         .filter_map(|l| l.trim().strip_prefix("- "))
         .collect();
     assert_eq!(branches, ["main"], "the branches of pull_request");
+    // Only these two events of a pull request: a push (`synchronize`) or a reopening starts no run. Written on one line,
+    // so that the lines above, which read the list of branches, see none of them.
+    assert!(
+        under(&on, "pull_request")
+            .iter()
+            .any(|l| l.trim() == "types: [opened, ready_for_review]"),
+        "the types of pull_request"
+    );
     assert!(
         !text.contains("refs/heads/next") && !text.lines().any(|l| l.trim() == "- next"),
         "the branch `next` is no part of the workflow"
@@ -396,19 +406,22 @@ fn the_full_workflow_runs_by_hand_and_on_the_pull_requests_of_neither_a_work_nor
     let work = format!("!startsWith(github.head_ref, '{}')", carry::git::BRANCH_PREFIX);
     // What each job's own `if` says is checked whole, not by its parts: the same parts joined by other operators run a
     // fork's code on the owner's machine or red a work's pull request, and nothing before the merge evaluates them.
-    // The jobs of the code also stay out of a run where only the design tree changed, as `scope` says.
+    // The jobs of the code also stay out of a run where only the design tree changed, as `scope` says. They need
+    // `scope`, which is skipped for a draft, so they carry no term for it.
     let guard = format!(
         "if: ${{{{ needs.scope.outputs.tree_only != 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && {work})) }}}}"
     );
     // `scope` and `tree` build nothing and run on GitHub's machines, so a fork's pull request gets them; a work's of this
-    // repository does not, as with `check`.
+    // repository does not, as with `check`. A draft pull request is opened without a run: it runs when it is made ready
+    // for review.
+    let ready = "(github.event_name != 'pull_request' || !github.event.pull_request.draft)";
     let light = format!(
-        "if: ${{{{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || {work} }}}}"
+        "if: ${{{{ {ready} && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || {work}) }}}}"
     );
     // `check` is skipped with the rest on a work's pull request of this repository, so that the run is not red there; on a
     // fork's, whatever its branch is called, it stays, red, since its jobs are skipped.
     let check = format!(
-        "if: ${{{{ always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || {work}) }}}}"
+        "if: ${{{{ always() && {ready} && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || {work}) }}}}"
     );
     for (job, want) in [
         ("scope", &light),
@@ -703,8 +716,9 @@ fn the_stop_the_engine_gives_goes_into_a_copy_of_nextests_file_and_with_none_the
 
 // What a run uploads for the engine is JUnit, all of it in the one artifact `test-results`: the full workflow's jobs
 // each upload theirs in a file named by the job, nextest's of the Rust tests and vitest's of the page's tests, and the
-// job `check` makes them one; the fast workflow uploads its own. The job `tree` always uploads a file, so
-// that a run of only the design tree has results the engine reads.
+// job `check` makes them one; the fast workflow uploads its own, in a directory named by its job `test`, so that the
+// engine reads each file in it as the job's. The job `tree` always uploads a file, so that a run of only the design
+// tree has results the engine reads.
 #[test]
 fn every_test_of_a_run_is_reported_as_junit_in_the_artifact_test_results() {
     let text = workflow("ci.yml");
@@ -745,11 +759,17 @@ fn every_test_of_a_run_is_reported_as_junit_in_the_artifact_test_results() {
     );
     let fast = workflow("fast.yml");
     assert!(fast.contains("name: test-results"), "fast.yml uploads no test-results");
+    assert!(
+        fast.lines()
+            .any(|l| l.trim() == "path: ${{ runner.temp }}/test-results"),
+        "fast.yml uploads the directory of the results, which holds the directory of the job `test`"
+    );
     for command in ["ci/fast_rust_tests.py", "ci/fast_page_tests.py"] {
         let script = script_of("fast.yml", command);
         assert!(
-            script.contains("--results \"$RUNNER_TEMP/test-results\""),
-            "{command} does not write the results fast.yml uploads: {script}"
+            script.contains("--results \"$RUNNER_TEMP/test-results/test\""),
+            "{command} does not write the results in the directory of the job `test`, which the engine reads as the \
+             job's: {script}"
         );
     }
 }
@@ -941,8 +961,8 @@ fn the_names_given_are_written_one_a_line_for_the_command_that_runs_the_rust_tes
     assert_eq!(read(&given), "works\nmod::a_row\nsome describe > its title\n");
     assert_eq!(read(&out), "named=true\n");
     assert!(said.contains("Named: some describe > its title\n"), "{said}");
-    assert!(!temp.join("test-results/none.xml").exists());
-    assert_eq!(std::fs::read_dir(temp.join("test-results")).unwrap().count(), 0);
+    assert!(!temp.join("test-results/test/none.xml").exists());
+    assert_eq!(std::fs::read_dir(temp.join("test-results/test")).unwrap().count(), 0);
 
     // With no line break, the names are split at white space.
     run("works mod::a_row");
@@ -951,7 +971,7 @@ fn the_names_given_are_written_one_a_line_for_the_command_that_runs_the_rust_tes
     // A run that names nothing reports no test, and says so.
     run(" \n");
     assert_eq!(read(&out), "named=false\n");
-    assert_eq!(read(&temp.join("test-results/none.xml")), "<testsuites/>\n");
+    assert_eq!(read(&temp.join("test-results/test/none.xml")), "<testsuites/>\n");
 }
 
 // The step of the Rust tests gives the command the names, the directory of the results, the file of the other names,
@@ -1001,7 +1021,7 @@ fn the_rust_step_gives_the_command_the_names_and_the_stop_and_says_whether_names
     };
     let t = temp.display();
     let asked = format!(
-        "-I ci/fast_rust_tests.py --tests {t}/names/given --results {t}/test-results --others {t}/names/others \
+        "-I ci/fast_rust_tests.py --tests {t}/names/given --results {t}/test-results/test --others {t}/names/others \
          --cargo-profile ci --profile ci --prepare python3 -I ci/fast_lint.py --page-for"
     );
 
@@ -1062,7 +1082,7 @@ fn the_page_step_runs_the_page_command_on_the_names_the_rust_command_left() {
     let t = temp.display();
     assert_eq!(
         read(&calls),
-        format!("-I ci/fast_page_tests.py --tests {t}/names/others --results {t}/test-results --root client\n")
+        format!("-I ci/fast_page_tests.py --tests {t}/names/others --results {t}/test-results/test --root client\n")
     );
 }
 

@@ -16,13 +16,13 @@ fn watched() -> Compiled {
         runs = 3
         returns = 2
         calls = 3
-        [lines.main]
-        [blocks.main]
-        outside = "main"
-        [blocks.seen]
-        [blocks.merged]
-        shown = true
     "#;
+    let parts = [
+        ("lines/main.toml", ""),
+        ("blocks/main.toml", "from = \"main\"\n"),
+        ("blocks/seen.toml", ""),
+        ("blocks/merged.toml", "shown = true\n"),
+    ];
     let look = r#"
         title = "Look"
         kind = "agent"
@@ -48,7 +48,7 @@ fn watched() -> Compiled {
             .iter()
             .map(|(id, text)| (id.to_string(), text.to_string()))
             .collect(),
-        ..Default::default()
+        files: test_support::texts(&parts),
     };
     let has = Has {
         sources: ["dependencies".to_string(), "main".to_string()].into(),

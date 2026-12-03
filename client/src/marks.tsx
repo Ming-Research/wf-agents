@@ -147,11 +147,12 @@ function LitSample({ whole }: { whole: boolean }) {
   );
 }
 
-/// The title of a cancelled item's card, as a sample: grey and struck through.
+/// The title of a cancelled item's card, as a sample: grey and struck through, as the page writes a cancelled item's
+/// title wherever it shows one (`.title-cancelled`).
 function CancelledSample() {
   return (
     <span aria-hidden="true">
-      <span className="legend-title cancelled">title</span>
+      <span className="title-cancelled">title</span>
     </span>
   );
 }

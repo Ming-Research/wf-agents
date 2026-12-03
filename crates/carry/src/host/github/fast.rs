@@ -143,7 +143,7 @@ enum Seeking {
 }
 
 /// Whether a runner of a kind is online.
-enum Online {
+pub(super) enum Online {
     Yes,
     No,
     /// It could not be told: no layer of runners lists one, and GitHub's words for why a layer could not be read.
@@ -285,9 +285,10 @@ pub(super) struct StepEnd {
 }
 
 /// The jobs of a run that failed with nothing in its results to say why: each that judged the code and found it
-/// wanting and reported no failed test of its own, in results of its own as the names of their files tell
-/// ([`results::job_of`]), as a lint that reports no test, or a job whose own step failed before its tests; and each
-/// that failed, where the results could not be read.
+/// wanting and reported no failed test of its own, in results of its own as the paths of their files tell
+/// ([`results::job_of`]), as a lint that reports no test, or a job whose own step failed before its tests; each that
+/// failed with a unit of its own not built, whose results hold only the first line of the compiler's error and whose
+/// log holds the rest; and each that failed, where the results could not be read.
 pub(super) fn unexplained<'a>(
     jobs: &'a [Check],
     read: &'a Result<results::Run, String>,
@@ -299,10 +300,13 @@ pub(super) fn unexplained<'a>(
             results::Outcome::Failed | results::Outcome::Stopped | results::Outcome::NotStarted
         )
     };
-    let own_failed = move |job: &Check| {
-        (read.as_ref()).is_ok_and(|run| (run.cases.iter()).any(|c| c.job == job.name && ended(c.outcome)))
+    let explained = move |job: &Check| {
+        (read.as_ref()).is_ok_and(|run| {
+            (run.cases.iter()).any(|c| c.job == job.name && ended(c.outcome))
+                && !(run.unbuilt.iter()).any(|u| u.job == job.name)
+        })
     };
-    (jobs.iter()).filter(move |&job| matches!(job.outcome, Outcome::Failed(_)) && !own_failed(job))
+    (jobs.iter()).filter(move |&job| matches!(job.outcome, Outcome::Failed(_)) && !explained(job))
 }
 
 /// The full workflows red with failed tests and failed checks the fast workflow runs by name alone: what they found,
@@ -2030,7 +2034,7 @@ impl<A: Api> GitHub<A> {
     /// machines always are; any other is, where a layer lists an online runner, busy or not, with a label equal to it,
     /// ignoring the case; it cannot be told where no layer lists one and a layer could not be read, as a token that may
     /// not read runners is refused.
-    async fn online(&self, runner: &str) -> Online {
+    pub(super) async fn online(&self, runner: &str) -> Online {
         if runner == HOSTED {
             return Online::Yes;
         }

@@ -8,8 +8,9 @@ of each part.
 
 ## The layers of the suite
 
-1. A test guards: it runs in CI at every change, the suite at the check before each merge and on each pull
-   request that is not a work's, and fails on a fault of its kind from then on. What no test of the suite judges is
+1. A test guards: it runs in CI at every change, the suite at the check before each merge and once for each pull
+   request that is not a work's, when it is opened as ready for review or made ready for review, and fails on a
+   fault of its kind from then on. What no test of the suite judges is
    judged otherwise: a cell's words on real works (10), the page by the owner (16 to 21), what rounds cost in trials
    (22 to 32). A look guards nothing until what it found is a test.
 
@@ -115,9 +116,7 @@ of each part.
    no rule of what a cell can be entered in is kept in step by hand (decision
    the-situations-tool-writes-the-situations-a-search-reached). The search's own tests run scripts on the small flow
    of the context crate's tests: a script run again enters the same rounds in the same situations, alone or beside
-   others. How long the tool takes on the engineer's flow is timed by the measurements `situations-build` and
-   `situations-search` of `measure/`, the tool's own time being the second less the first; `situations-search-cell`
-   times one cell of it. A fault of a flow's routing, wherever it was seen, is written as a test of the case that shows
+   others. A fault of a flow's routing, wherever it was seen, is written as a test of the case that shows
    it (4).
 
 6. **The edge with the outside.** The carriers are run against what the engine does not control: git, in a

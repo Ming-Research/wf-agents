@@ -114,7 +114,14 @@ fn what_is_unanswered_is_what_a_model_that_asks_each_message_whether_the_other_s
     first_work(&mut store);
     for n in 2..=3u64 {
         store
-            .add(&first("another", "2", &[]), "judged", Time(START + n), &Work::default())
+            .add(
+                &first("another", "2", &[]),
+                "judged",
+                Time(START + n),
+                &Work::default(),
+                &[],
+                None,
+            )
             .expect("the item is added");
     }
     let talks = Talks::open(&db.path).expect("the talks open");
@@ -207,6 +214,8 @@ fn the_talks_are_read_while_the_store_adds_items_and_keeps_messages() {
                         "judged",
                         Time(START + 10 + n),
                         &Work::default(),
+                        &[],
+                        None,
                     )
                     .expect("an item is added while the talks are read");
                 let who = if n.is_multiple_of(2) {

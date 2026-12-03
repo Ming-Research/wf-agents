@@ -112,7 +112,14 @@ reports (`wf-agents wait`):
 ## 3. Before every change of the items
 
 - Every parent and child pass the test of a dependency (section 5).
-- The roots are only the few things the project delivers.
+- The roots are only the few things the project delivers. The engine refuses what leaves any other item at a root, one
+  that has ended too, and only the items of its own project are its parents: an item that only items of other projects
+  depend on stands at a root of its own project. An item is added under the item of its own project that waits for it
+  (`wf-agents add --under <item>`, which makes that item depend on it), a change that takes away the last parent of an
+  item is asked with the change that gives it another of its project (`<parent>:depends-on=<item>`), and a cancel that
+  leaves an item that has not ended with no parent of its project that has not ended is asked after those items are
+  moved. A new root is `wf-agents add --root`, a deliver item the owner named, and nothing else; an item of another
+  project may depend on it.
 - No item has more than `items.children_warn` open items side by side under it, and items on one level do not wait for
   each other.
 - Items on one topic, one thing or things close and alike, are one item; no item joins unrelated things.
@@ -138,9 +145,12 @@ reports (`wf-agents wait`):
    architect keeps it as it keeps a work item.
 3. From the top down the relation is dependency, never classification: a parent waits for its children, so every
    parent delivers one thing of its own, never a class of things.
-4. The roots are the few things the project delivers, named with the owner, and each project has its own. An item that
-   fits under no deliver item shows a deliver item not yet named: name it first. Nothing goes to a root, or into an item
-   that holds whatever fits nowhere, because it is urgent, small, or seems to belong nowhere.
+4. The roots are the few things the project delivers, named with the owner, and each project has its own: the parents of
+   an item are the items of its own project, so an item that only items of another project depend on is at a root of
+   its own. An item that fits under no deliver item shows a deliver item not yet named: name it first
+   (`wf-agents add --root`, with the owner).
+   Nothing goes to a root, or into an item that holds whatever fits nowhere, because it is urgent, small, or seems to
+   belong nowhere: the engine refuses the act that leaves an item at a root (section 3).
 5. Items are grouped by what is delivered, never by topic, by who asked, by where it came from, or by the kind of work.
 6. Split layer by layer, each part something the whole is not delivered without. More than `items.children_warn` open
    side by side, not counting those merged or cancelled, means the arrangement is wrong: the few of them that make one
@@ -259,16 +269,13 @@ reports (`wf-agents wait`):
 
 ## 10. What the session builds or measures
 
-Where the architect has something changed or measured in the session, itself or by subagents:
+Where the architect has something changed or measured in the session, itself or by subagents, the agents' general rules
+say when a cause is confirmed and what a change that gained nothing shows. In addition:
 
-1. A cause is stated only with the measurement or the run that showed it; anything else is called a guess. Two
-   measured facts do not make one the cause of the other: the link is shown by taking the suspected thing out, in the
-   cheapest way, and measuring again.
-2. No change is started, and no subagent is asked for one, on a cause not shown that way. Until then a brief asks only
-   for a measurement.
-3. Before a change meant to move a number is built, its item holds the command that measures it, the number now and
-   the number expected. After it, the same command is run. Where the number misses, the cause was wrong: a change
-   that gained nothing is taken back, and the next step is a measurement that explains the miss, not another change.
-   Until one does, the item says the cause is not found.
-4. A number told to the owner says where it is from: measured by the architect, with the command; a subagent's, not
+1. No change is started, and no subagent is asked for one, on a cause not confirmed that way. Until then a brief asks
+   only for a measurement.
+2. Before a change meant to move a number is built, its item holds the command that measures it, the number now and
+   the number expected. After it, the same command is run. Until a measurement explains a miss, the item says the
+   cause is not found.
+3. A number told to the owner says where it is from: measured by the architect, with the command; a subagent's, not
    checked; or worked out.
