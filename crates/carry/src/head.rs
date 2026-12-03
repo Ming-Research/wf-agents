@@ -18,11 +18,9 @@ pub const HEAD: &str = "head";
 /// The work's head on the branch of the place, main being where the reference `main` holds it: the branch's head, and
 /// below it, through each merge on top of it that brings only main's code ([`brings_only_mains`]), the parent on the
 /// work's side; or the first commit on main it comes to, a branch that holds no change of its own. Said with whether it
-/// is such a commit.
-pub(crate) async fn at(place: &Place, main: &str) -> Result<(String, bool), String> {
-    let dir = &place.dir;
-    let branch = format!("{}^{{commit}}", place.reference());
-    let mut at = git::git(dir, &["rev-parse", "--verify", &branch]).await?;
+/// is such a commit. The branch's head is `head`, as the read of the branch found it in the worktree `dir`.
+pub(crate) async fn at(dir: &Path, head: String, main: &str) -> Result<(String, bool), String> {
+    let mut at = head;
     loop {
         if under(dir, &at, main).await? {
             return Ok((at, true));
@@ -36,9 +34,9 @@ pub(crate) async fn at(place: &Place, main: &str) -> Result<(String, bool), Stri
 
 /// The content of the work's new version of its head after `last`, the latest there is: the work's head, where it is not
 /// what `last` says; none where it is, or where there is no version yet and the branch holds no change of its own, the
-/// head being a commit on main, as a work's branch is as it starts.
-pub(crate) async fn read(place: &Place, main: &str, last: Option<&str>) -> Result<Option<String>, String> {
-    let (head, on_main) = at(place, main).await?;
+/// head being a commit on main, as a work's branch is as it starts. The branch's head is `head`, as [`at`] takes it.
+pub(crate) async fn read(dir: &Path, head: String, main: &str, last: Option<&str>) -> Result<Option<String>, String> {
+    let (head, on_main) = at(dir, head, main).await?;
     let new = match last {
         Some(last) => last != head,
         None => !on_main,

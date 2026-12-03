@@ -181,6 +181,9 @@ impl Host for Local {
         if !named.measure.is_empty() {
             return Ok(Some(words.no_measure.clone()));
         }
+        // What the worktree holds uncommitted is looked at first, which runs the filters the configuration names on a
+        // file whose time changed: the configuration is refused before it.
+        git::configuration(&self.project, branch.place).await?;
         let ToRun { commit, untracked } =
             match commit_to_run(&self.project, branch.place, named.commit.as_deref()).await? {
                 Ok(to_run) => to_run,
