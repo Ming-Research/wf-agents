@@ -93,9 +93,10 @@ copy_build() {
             cp -al "$from/$profile/$made" "$to/$profile/"
         done
     done
-    rsync -a --ignore-times --exclude=/.git/objects --exclude=/client/node_modules --include='*/' \
+    rsync -a --ignore-times --exclude=/.git/objects --exclude=/client/node_modules \
+        --exclude='/target/*/deps/**' --exclude='/target/*/incremental/**' --include='*/' \
         --include='*.d' --include='*.lock' --include='*.bc' --include='thin-lto-past-keys.bin' \
-        --include='metadata.rmeta' --exclude='/target/*/deps/**' --exclude='/target/*/incremental/**' \
+        --include='metadata.rmeta' \
         "$from/" "$to/"
 }
 
