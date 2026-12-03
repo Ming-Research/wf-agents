@@ -513,21 +513,26 @@ printf '{{"return":{{"reply":{{"outcome":{{"dealt_with":[%s],"meaning_unchanged"
 }
 
 // Starts of the script that run at once each take a number of their own, and keep what they are given under it: a
-// round of one line beside a fork of another starts as they do. Fails where two starts take one number, as the
-// script's `mkdir` let them on the CI machines, whose `mkdir` is the Rust coreutils', which a second `mkdir` of a
-// name made at the same moment may also succeed (`research/fork-test-flake.md`). Four starts, a hundred times:
-// under a second.
+// round of one line beside a fork of another starts as they do. Eight starts are held at a gate and let go together,
+// two hundred times. Fails where two starts take one number, as the script's `mkdir` let them on the CI machines,
+// whose `mkdir` is the Rust coreutils', which may succeed for a name another `mkdir` made at the same moment
+// (`research/fork-test-flake.md`). Under a second.
 #[test]
 fn starts_that_run_at_once_each_take_a_number_of_their_own() {
-    for round in 0..100 {
+    const STARTS: usize = 8;
+    for round in 0..200 {
         let dir = tempfile::tempdir().expect("a directory");
         let calls = dir.path().join(CALLS);
         std::fs::create_dir_all(&calls).expect("the directory of the calls is made");
         let program = script(dir.path(), &calls);
-        let hook = dir.path().join("hook");
-        let starts: Vec<_> = (0..4)
+        let (gate, hook) = (dir.path().join("gate"), dir.path().join("hook"));
+        let starts: Vec<_> = (0..STARTS)
             .map(|_| {
-                std::process::Command::new(&program)
+                std::process::Command::new("sh")
+                    .args(["-c", "while [ ! -e \"$1\" ]; do :; done; shift; exec \"$@\""])
+                    .arg("sh")
+                    .arg(&gate)
+                    .arg(&program)
                     .args(["--model", "m", "--calls"])
                     .arg(&hook)
                     .current_dir(dir.path())
@@ -538,11 +543,12 @@ fn starts_that_run_at_once_each_take_a_number_of_their_own() {
                     .expect("the script starts")
             })
             .collect();
+        std::fs::write(&gate, "").expect("the gate is opened");
         for mut start in starts {
             start.wait().expect("the script ends");
         }
         let taken = (1..).take_while(|n| calls.join(format!("{n}.args")).exists()).count();
-        assert_eq!(taken, 4, "round {round}: four starts took {taken} numbers");
+        assert_eq!(taken, STARTS, "round {round}: {STARTS} starts took {taken} numbers");
     }
 }
 
