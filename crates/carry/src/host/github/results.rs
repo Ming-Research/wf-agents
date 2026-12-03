@@ -13,10 +13,11 @@
 //!   `error` element, whose text (or, when it has none, its `message`) says why.
 //! - A test's name is the `name` its results give it, and the one string an agent asks for it by and the project's fast
 //!   workflow takes to run it: the engine treats it as it is, and decides nothing by its parts.
-//! - A file of the full workflows is named by the job that ran its tests, `<job>.xml`, the job's name as GitHub gives
-//!   it, so that what each job reported is told apart; a job that runs tests writes its file whatever became of them,
-//!   and says a step of its own that failed beside its tests as a testsuite of the job's name with an error naming the
-//!   step, as a unit not built is said.
+//! - The files of a job are told apart from those of another by the job's name, as GitHub gives it: a file at the top
+//!   of the artifact is named `<job>.xml`, and a job that writes more than one file puts them in a directory named by
+//!   the job. The full workflows and the fast workflow alike hold to it. A job that runs tests writes its files whatever
+//!   became of them, and says a step of its own that failed beside its tests as a testsuite of the job's name with an
+//!   error naming the step, as a unit not built is said.
 //! - A job on a machine of the host's, not a self-hosted runner the project's declaration names, says what machine it
 //!   ran on in its file: the root element holds `<properties><property name="machine" value="..."/></properties>`, the
 //!   value naming the machine's model and its image, so that a change of either is a machine of another name. Every
@@ -77,7 +78,7 @@ impl Outcome {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Case {
     pub test: Reported,
-    /// The job that reported it, as the name of its file gives it ([`job_of`]).
+    /// The job that reported it, as the path of its file gives it ([`job_of`]).
     pub job: String,
     pub outcome: Outcome,
     /// The element that says it did not pass (`failure` or `error`), for a test that failed.
@@ -97,15 +98,17 @@ pub struct Case {
     pub machine: Option<String>,
 }
 
-/// A unit a run did not build, so that none of its tests ran: its name, and the first line of why.
+/// A unit a run did not build, so that none of its tests ran: its name, the job that reported it as its file gives it
+/// ([`job_of`]), and the first line of why.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unbuilt {
     pub unit: String,
+    pub job: String,
     pub why: String,
 }
 
 /// What a run reported: every test, in the order its files hold them, every unit it did not build, and each job that
-/// reported a file of its own, as the names of its files give them ([`job_of`]).
+/// reported a file of its own, as the paths of its files give them ([`job_of`]).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Run {
     pub cases: Vec<Case>,
@@ -113,12 +116,14 @@ pub struct Run {
     pub reported: Vec<String>,
 }
 
-/// The job that reported a file: its name, of the path's last part, without `.xml`.
+/// The job that reported a file, by its path in the artifact: where the file is in a directory, the directory's name, the first part of its path;
+/// else the file's name without `.xml`.
 pub fn job_of(path: &str) -> &str {
-    // default: the last part of a path always exists, and a name with no `.xml` is kept whole.
-    let name = path.rsplit('/').next().unwrap_or(path);
-    // default: the last part of a path always exists, and a name with no `.xml` is kept whole.
-    name.strip_suffix(".xml").unwrap_or(name)
+    match path.split_once('/') {
+        Some((directory, _)) => directory,
+        // default: a name with no `.xml` is kept whole.
+        None => path.strip_suffix(".xml").unwrap_or(path),
+    }
 }
 
 /// Reads the files of a run's artifact, each as its path in the artifact and its bytes: every file whose path ends in
@@ -240,6 +245,7 @@ pub fn read(files: &[(String, Vec<u8>)]) -> Result<Run, String> {
             run.unbuilt.push(Unbuilt {
                 // default: a suite with no name is told with an empty unit, and the suite is still said not built.
                 unit: suite.attribute("name").unwrap_or_default().to_string(),
+                job: job.to_string(),
                 why: why.to_string(),
             });
         }
@@ -408,6 +414,7 @@ error[E0599]: no method named `rounds_mark` found
             run.unbuilt,
             [Unbuilt {
                 unit: "db::rounds".to_string(),
+                job: "page".to_string(),
                 why: "error[E0599]: no method named `rounds_mark` found".to_string(),
             }]
         );
@@ -488,7 +495,10 @@ error[E0599]: no method named `rounds_mark` found
             [("a", "page"), ("b", "test 1 of 3"), ("c", "test"), ("d", "test")]
         );
         assert_eq!(run.reported, ["page", "test 1 of 3", "test"]);
-        assert_eq!(run.unbuilt.len(), 1);
+        let unbuilt: Vec<(&str, &str)> = (run.unbuilt.iter())
+            .map(|u| (u.unit.as_str(), u.job.as_str()))
+            .collect();
+        assert_eq!(unbuilt, [("g", "test")]);
     }
 
     // A testcase is of the innermost testsuite it is in, and an outer testsuite that holds testcases only in inner
@@ -507,6 +517,7 @@ error[E0599]: no method named `rounds_mark` found
             run.unbuilt,
             [Unbuilt {
                 unit: "gone".to_string(),
+                job: "a".to_string(),
                 why: "could not compile".to_string(),
             }]
         );
