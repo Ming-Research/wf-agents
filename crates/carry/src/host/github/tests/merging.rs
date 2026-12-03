@@ -7,8 +7,13 @@ use super::*;
 type Told = Vec<engine::Event>;
 
 /// The loop a round's stop tells: it answers each request it is asked to keep as `keeps` says, and gathers what it is
-/// told, which it gives once every sender of its channel is gone.
-fn loop_that(keeps: bool) -> (service::RoundReply, tokio::task::JoinHandle<Told>) {
+/// told, which it gives once every sender of its channel is gone. A request put to it must be asked before the host
+/// has been asked to merge more than `asked_before` times: a request is kept before it is sent.
+fn loop_that(
+    keeps: bool,
+    host: Arc<GitHub<Fake>>,
+    asked_before: usize,
+) -> (service::RoundReply, tokio::task::JoinHandle<Told>) {
     let (to, mut said) = tokio::sync::mpsc::unbounded_channel();
     let reply = service::RoundReply::new(WORK, RunId(1), to);
     let told = tokio::spawn(async move {
@@ -16,6 +21,11 @@ fn loop_that(keeps: bool) -> (service::RoundReply, tokio::task::JoinHandle<Told>
         while let Some(message) = said.recv().await {
             match message {
                 service::Message::HappenedAndKept { event, kept, .. } => {
+                    assert_eq!(
+                        merges_asked_of(&host),
+                        asked_before,
+                        "a request was sent before it was kept"
+                    );
                     told.push(event);
                     // default: a stop that no longer waits has nothing to be told.
                     let _ = kept.send(keeps);
@@ -32,7 +42,7 @@ fn loop_that(keeps: bool) -> (service::RoundReply, tokio::task::JoinHandle<Told>
 /// Merges the commit the check passed, as a round of the engine's act does, its stop telling a loop that keeps every
 /// request or none: what the merge came to, and what the loop was told.
 async fn merged_told(hub: &Hub, checked: &str, keeps: bool) -> (Result<String, NotMerged>, Told) {
-    let (reply, told) = loop_that(keeps);
+    let (reply, told) = loop_that(keeps, hub.host.clone(), merges_asked(hub));
     let mut stop = Stop::never().hosting(reply.hosting());
     let place = hub.place();
     let merged = hub.host.merge(&branch(&place), Some(checked), &mut stop).await;
@@ -67,7 +77,11 @@ fn settled(pull: u64, checked: Option<&str>, landed: bool) -> engine::Event {
 }
 
 fn merges_asked(hub: &Hub) -> usize {
-    (hub.github().asked().into_iter())
+    merges_asked_of(&hub.host)
+}
+
+fn merges_asked_of(host: &GitHub<Fake>) -> usize {
+    (host.api.asked().into_iter())
         .filter(|a| matches!(a, Asked::Merge { .. }))
         .count()
 }
