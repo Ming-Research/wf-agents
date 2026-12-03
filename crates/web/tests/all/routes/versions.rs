@@ -117,7 +117,7 @@ async fn the_page_of_a_work_that_ended_reads_the_version_it_ended_on_and_of_one_
     // The review is called otherwise in the version installed since.
     let source = edit(
         trial_flow(),
-        Some("review"),
+        "cells/review.toml",
         "title = \"Review\"",
         "title = \"Judge the build\"",
     );

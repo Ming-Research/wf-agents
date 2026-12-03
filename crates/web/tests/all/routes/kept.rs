@@ -566,7 +566,7 @@ async fn the_items_a_page_holds_are_what_a_working_out_of_every_item_gives_while
  {
     let taking = edit(
         trial_flow(),
-        Some("merge"),
+        "cells/merge.toml",
         "outputs = [\"merged\"]",
         "outputs = [\"merged\"]\ntakes_turn = true",
     );
@@ -637,10 +637,10 @@ async fn the_items_a_page_holds_are_what_a_working_out_of_every_item_gives_while
     );
 }
 
-// A work with a round under way changes with time and its worktree with no record: its summary is worked out again, and
-// git asked again, once the bound has passed and not before; a work with nothing under way is not.
+// A work with a round under way changes with time with no record: its summary is worked out again once the bound has
+// passed and not before, a work with nothing under way is not, and git is never asked again for time passing alone.
 #[tokio::test(start_paused = true)]
-async fn a_work_under_way_is_worked_out_again_after_the_bound_and_not_before() {
+async fn a_work_under_way_is_worked_out_again_after_the_bound_and_git_is_not_asked_again() {
     let script = trial_script_text().replacen("ms = 1500", "ms = 600000", 1);
     let (running, cache, _, looking) = kept(service::Script::read(&script).unwrap(), 10_000);
     let router = &running.router;
@@ -666,7 +666,7 @@ async fn a_work_under_way_is_worked_out_again_after_the_bound_and_not_before() {
     assert_eq!(numbers(&before), Vec::<u64>::new());
     assert_eq!((cache.built(), looking.asked()), (built, asked), "not before the bound");
 
-    // What its worktree holds changes at any moment: the look after the bound finds more lines.
+    // What git would say changes at any moment, but nothing says so by a record: no look is made after the bound.
     looking.lines.store(9, Ordering::SeqCst);
     pass(10_000).await;
     read(router, Some(&cursor(&first))).await;
@@ -676,18 +676,21 @@ async fn a_work_under_way_is_worked_out_again_after_the_bound_and_not_before() {
         built + 1,
         "the work under way was worked out again, the other was not"
     );
-    assert_eq!(looking.asked(), asked + 1, "and git was asked of it");
-    // Whether the look ended before that read gave its answer or after it, what changed since the first read is the
-    // work under way, with the lines the look found.
+    assert_eq!(looking.asked(), asked, "and git was not asked of it");
+    // Nothing of the work's summary changed with the time bar, and the lines are those the last look found.
     let found = read(router, Some(&cursor(&first))).await;
-    assert_eq!(numbers(&found), vec![2]);
-    assert_eq!(found["items"][0]["work"]["changed"]["added"], 9);
+    assert_eq!(numbers(&found), Vec::<u64>::new());
+    let whole = read(router, None).await;
+    assert_eq!(
+        whole["items"][1]["work"]["changed"]["added"], 3,
+        "the lines the last look found"
+    );
 }
 
-// The page reads again as the bound passes, each time after the response it was last given, and a look takes some time:
-// what git said is as old as the read that asked it, so each read starts a look, not every other one.
+// The page reads again as the bound passes, each time after the response it was last given: none of those reads starts
+// a look, and a new record of the work starts one, which finds what git says of the work as it then stands.
 #[tokio::test(start_paused = true)]
-async fn a_work_under_way_is_looked_at_again_at_every_read_a_bound_apart_however_long_a_look_takes() {
+async fn a_work_under_way_is_looked_at_for_each_new_record_and_never_for_time_passing() {
     let script = trial_script_text().replacen("ms = 1500", "ms = 600000", 1);
     let (running, _, _, looking) = kept(service::Script::read(&script).unwrap(), 10_000);
     let router = &running.router;
@@ -702,22 +705,31 @@ async fn a_work_under_way_is_looked_at_again_at_every_read_a_bound_apart_however
         StatusCode::NO_CONTENT
     );
     pass(1000).await;
-    looking.delay.store(400, Ordering::SeqCst);
     let first = read(router, None).await;
     assert_eq!(first["items"][1]["work"]["now"]["kind"], "round", "{first}");
-    let mut last = cursor(&first);
+    let (mut last, asked) = (cursor(&first), looking.asked());
     for time in 1..=3 {
-        let asked = looking.asked();
         pass(10_000).await;
         let read = read(router, Some(&last)).await;
         last = cursor(&read);
         pass(10).await;
-        assert_eq!(
-            looking.asked(),
-            asked + 1,
-            "the look of the read {time} after the first"
-        );
+        assert_eq!(looking.asked(), asked, "the read {time} after the first started a look");
     }
+    // The work has a new record, and git says more of it now.
+    looking.lines.store(9, Ordering::SeqCst);
+    let pause = json!({ "kind": "pause" });
+    assert_eq!(
+        post(router, "/api/v1/works/2/acts", &pause).await.0,
+        StatusCode::NO_CONTENT
+    );
+    read(router, Some(&last)).await;
+    pass(100).await;
+    assert_eq!(looking.asked(), asked + 1, "one new record, one look");
+    // Whether the look ended before the read that started it gave its answer or after it, the item changed since the
+    // read before the record is the work, with the lines the look found.
+    let found = read(router, Some(&last)).await;
+    assert_eq!(found["items"][0]["work"]["changed"]["added"], 9);
+    assert_eq!(looking.asked(), asked + 1, "and no second look was made");
 }
 
 // A page that gives up a read after the loop checked the items, and before the looks it started were taken in hand, leaves
@@ -825,9 +837,9 @@ async fn a_read_waits_for_the_first_look_at_a_work_and_for_no_other() {
 }
 
 // A look that could not be made gives no lines, from the read on that follows it, and not those of what the work was:
-// it is made again once the bound has passed and not at every read.
+// it is made again when the work has a new record, and neither at every read nor once the bound has passed.
 #[tokio::test(start_paused = true)]
-async fn a_look_that_failed_gives_no_lines_and_is_made_again_after_the_bound() {
+async fn a_look_that_failed_gives_no_lines_and_is_made_again_when_the_work_moves() {
     let (running, _, _, looking) = kept(trial_script(), 10_000);
     let router = &running.router;
     greeted(router).await;
@@ -862,14 +874,23 @@ async fn a_look_that_failed_gives_no_lines_and_is_made_again_after_the_bound() {
         "the lines of what the work was are gone"
     );
 
-    // Not made again at every read, but once the bound has passed.
+    // Not made again at every read, nor once the bound has passed, but when the work moves.
     for _ in 0..3 {
-        pass(1000).await;
+        pass(10_000).await;
         read(router, Some(&cursor(&failed))).await;
     }
-    assert_eq!(looking.asked(), asked, "until the work moves again or the bound passes");
+    assert_eq!(looking.asked(), asked, "until the work moves again");
+    // Meanwhile the page still says it could not look, and why.
+    let still = read(router, None).await;
+    assert_eq!(still["items"][1]["work"]["changed"], Value::Null);
+    assert_eq!(still["items"][1]["work"]["lookFailed"], "git is not there");
     looking.fails.store(false, Ordering::SeqCst);
-    pass(10_000).await;
+    assert_eq!(
+        post(router, "/api/v1/works/2/acts", &json!({ "kind": "resume" }))
+            .await
+            .0,
+        StatusCode::NO_CONTENT
+    );
     read(router, None).await;
     pass(100).await;
     let mended = read(router, None).await;
@@ -936,7 +957,7 @@ async fn a_look_that_ends_after_the_work_moved_again_leaves_no_old_lines_until_s
         .is_ok()
     {}
 
-    // The held look ends with the lines the item has, and the worktree holds more afterwards.
+    // The held look ends with the lines the item has, and git says more afterwards.
     looking.let_end.add_permits(1);
     pass(50).await;
     looking.lines.store(9, Ordering::SeqCst);
@@ -952,7 +973,8 @@ async fn a_look_that_ends_after_the_work_moved_again_leaves_no_old_lines_until_s
 }
 
 // What git says of a work cannot make every later read of the items wait for ever: a look whose carrier broke, as a
-// task that ended with a panic, is a look that failed, which gives the work no lines and is made again after the bound.
+// task that ended with a panic, is a look that failed, which gives the work no lines and is made again when the work
+// moves.
 #[tokio::test(start_paused = true)]
 async fn a_look_whose_carrier_broke_is_a_look_that_failed_and_no_read_waits_for_it_for_ever() {
     let (running, _, _, looking) = kept(trial_script(), 10_000);
@@ -967,9 +989,15 @@ async fn a_look_whose_carrier_broke_is_a_look_that_failed_and_no_read_waits_for_
         .expect("the read is given though the look broke");
     assert_eq!(numbers(&read), vec![1, 2]);
     assert_eq!(read["items"][1]["work"]["changed"], Value::Null);
-    // Made again once the bound has passed, and then it gives the lines.
+    // Made again once the work has moved, and then it gives the lines.
     looking.panics.store(false, Ordering::SeqCst);
     pass(10_000).await;
+    assert_eq!(
+        post(router, "/api/v1/works/2/acts", &json!({ "kind": "resume" }))
+            .await
+            .0,
+        StatusCode::NO_CONTENT
+    );
     tokio::time::timeout(Duration::from_secs(5), self::read(router, None))
         .await
         .expect("the next read is given");

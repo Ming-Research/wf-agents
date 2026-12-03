@@ -14,7 +14,6 @@
 // - `GET  /api/v1/items/{item}/talk`: the item's talk between the owner and the architect, whole (`TalkPage`).
 // - `POST /api/v1/items/{item}/talk`: says something in the item's talk (`NewTalkMessage`), and gives the number it was
 //   given there (`TalkAdded`); what the owner says follows the item.
-// - `GET  /api/v1/levels`: the levels an item may be given, with what each is for (`Levels`).
 // - `GET  /api/v1/projects`: the projects the installation names, in order of their names (`Projects`).
 // - `GET  /api/v1/works/{work}`: one work, as it is now and step by step from its start (`WorkPage`).
 // - `GET  /api/v1/works/{work}/versions/{block}/{version}`: the content of a version of a block, by its number
@@ -402,7 +401,7 @@ export interface Summary {
   /// has none, as on a host with no pull requests. Absent from made-up data, as none.
   pull?: Pull | null;
   /// What it changed: the files touched and the lines added and removed between where its branch left main and its
-  /// latest head, together with what its worktree holds not yet committed while the worktree is there. None where
+  /// latest head the engine looked at, which the engine looks at again when the work has a new record. None where
   /// nothing of it is there to tell, as before its branch is made, and where git could not say. Absent from made-up
   /// data, as none.
   changed?: Diffstat | null;
@@ -432,23 +431,19 @@ export interface Diffstat {
 }
 
 /// Each file a work changed, as its summary counts them, in the order of their paths, with the commit where its branch
-/// left main and its latest head they are between, and whether what its worktree holds not yet committed was counted,
-/// the worktree being there.
+/// left main and the head they are between.
 export interface ChangesPage {
   base: string;
   head: string;
-  worktree: boolean;
   files: FileChange[];
 }
 
-/// A file a work changed: its path; the lines added and removed, none of a binary file; and whether its latest head
-/// holds a change of it, or only its worktree does.
+/// A file a work changed: its path, and the lines added and removed, none of a binary file.
 export interface FileChange {
   path: string;
   added: number;
   removed: number;
   binary: boolean;
-  committed: boolean;
 }
 
 /// The unified diff of one file a work changed, up to where it was cut, with its whole length in bytes where it was.
@@ -576,7 +571,6 @@ export type Cause =
 export interface Input {
   block: string;
   current: number | null;
-  known: number | null;
   changed: boolean;
 }
 
@@ -1003,14 +997,6 @@ export interface RanOn {
   effort: string | null;
 }
 
-/// The levels an item may be given, lowest first, with what work each is for, the one an item is given where it is
-/// given none, and the highest an item may be at.
-export interface Levels {
-  levels: { name: string; desc: string }[];
-  default: string;
-  highest: string;
-}
-
 /// The projects the installation names, in order of their names.
 export interface Projects {
   names: string[];
@@ -1094,8 +1080,6 @@ export type Act =
   | { kind: 'resume' }
   /// Cancels the work's item, saying why where a reason is given, such as the item it was joined into.
   | { kind: 'cancel'; why?: string | null }
-  /// Gives a call that waits for a person its result: the answer to a question put to them.
-  | { kind: 'result'; call: number; result: string }
   /// Answers a version of a question, by its number, taking an option counted from one, and nothing else.
   | { kind: 'answer'; question: string; version: number; option: number }
   /// Follows the work's item: what is written to it from now on is new to the owner.
@@ -1326,7 +1310,6 @@ export const loadDiff = (work: number, path: string) =>
 export const loadSystem = (work: number, line: string, session: number) =>
   read<SystemPage>(`/api/v1/works/${work}/lines/${encodeURIComponent(line)}/sessions/${session}/system`);
 export const loadCall = (work: number, call: number) => read<CallPage>(`/api/v1/works/${work}/calls/${call}`);
-export const loadLevels = () => read<Levels>('/api/v1/levels');
 export const loadProjects = () => read<Projects>('/api/v1/projects');
 export const act = (work: number, what: Act) => send<Said>(`/api/v1/works/${work}/acts`, what);
 export const loadTalk = (item: number) => read<TalkPage>(`/api/v1/items/${item}/talk`);

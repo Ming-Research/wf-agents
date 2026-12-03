@@ -3,8 +3,6 @@
 //! - `reference`: `wf-agents help`, the whole reference of the command line.
 //! - `running`: `wf-agents run`, the engine as a process.
 //! - `carried`: the flows the program carries, which `wf-agents run` takes out to run.
-//! - `repair`: `wf-agents repair-costs`, the one-off correction of costs recorded before a round's cost was what its
-//!   results say it spent.
 //! - `talk`: the commands that talk to a running engine.
 //! - `situations`: `wf-agents flow situations`, what each agent's cell is sent in every situation a search of works of
 //!   the flow found it in.
@@ -25,7 +23,6 @@ mod git_sites;
 #[cfg(test)]
 mod names;
 mod reference;
-mod repair;
 mod running;
 #[cfg(test)]
 mod silent;
@@ -75,6 +72,9 @@ enum Command {
     /// A flow's definition: a directory holding `flow.toml` and one file for each cell.
     #[command(subcommand)]
     Flow(FlowCommand),
+    /// The installation's settings, which the engine reads as it starts.
+    #[command(subcommand)]
+    Settings(SettingsCommand),
     /// Runs the engine: drives every work of the store in the data directory on the flows given, and serves the
     /// owner's pages on the loopback address. Its agents run with the command line, its acts with git in the project's
     /// repository, as the installation's settings say; or, with a script, the agents, the acts and the tools follow
@@ -611,16 +611,6 @@ enum Command {
         #[command(flatten)]
         at: At,
     },
-    /// Gives a call that waits for a person its result: a person's answer to a question put to them. A run at its
-    /// limit is let go on with `wf-agents let-go --call`, and words to a cell are said with `wf-agents say`, which the
-    /// conversation keeps.
-    Result {
-        work: u64,
-        call: u64,
-        result: String,
-        #[command(flatten)]
-        at: At,
-    },
     /// Says something to a work: to a cell of its flow, or to a line of it. The engine chooses the cell it reaches, the
     /// cell itself or the one the line has reached, and refuses it, saying why, where no cell can take it.
     Say {
@@ -737,22 +727,6 @@ enum Command {
         #[command(flatten)]
         at: At,
     },
-    /// Corrects, once, the cost recorded of each round and fork whose cost was recorded as the session's total less
-    /// what the session cost before: from the streams kept of them it sets each to what its results say it spent, and
-    /// a round that printed no result, which its engine's restart cut off, to what the totals around it leave, where
-    /// nothing else was done in its session between them. It takes a copy of the database first, writes nothing where
-    /// that fails, and refuses to run while an engine runs on the data directory. It lists what it could not tell,
-    /// leaving it as it was, and says how many rounds still record another cost than their results say. It rewrites
-    /// records in place, the one exception to rows only being added to, and is removed once the owner has run it on the
-    /// installation's data directory.
-    RepairCosts {
-        /// The data directory, which holds the store and the rounds' streams.
-        #[arg(long)]
-        data: PathBuf,
-        /// The most changes and the most that could not be told that are listed.
-        #[arg(long, default_value_t = 20)]
-        limit: usize,
-    },
 }
 
 /// Why a change is made, kept with it.
@@ -769,6 +743,44 @@ struct At {
     /// The port the engine serves on, on the loopback address.
     #[arg(long, default_value_t = PORT)]
     port: u16,
+}
+
+#[derive(Subcommand)]
+enum SettingsCommand {
+    /// Checks, without starting the engine, what the engine would find wrong as it starts, and what it would read of
+    /// the outside with this program: the settings file, the flows, each project's declaration (`wf-agents.toml` on its
+    /// main) and the files outside the flows that the carriers need, every fault said at once; then, of each project
+    /// on GitHub that is not held, the reads the engine makes of GitHub, how many requests the GitHub App may still
+    /// make, and whether the agents' program starts and its service answers under an account, with the account's
+    /// usage. It fails where it found a fault or a project would be held. It only reads: nothing is written to the
+    /// data directory, GitHub or a project's repository, and the program's own flows are taken out into a temporary
+    /// directory. The agents' service answers one short request, which a little of the account's usage pays for.
+    Check {
+        /// The data directory the engine runs on, whose installation id, store and the agents' program's directory are
+        /// read.
+        #[arg(long)]
+        data: PathBuf,
+        /// The directory of a flow's definition; given once for each flow, in the order the flow page lists them.
+        /// Where the program's own flows are checked, `--program-flow` is given instead.
+        #[arg(
+            long = "flow",
+            required_unless_present = "program_flows",
+            conflicts_with = "program_flows"
+        )]
+        flows: Vec<PathBuf>,
+        /// The name of a flow the program carries, checked as `wf-agents run --program-flow` would run it; given once
+        /// for each flow, in the order the flow page lists them. The flows are those of the source the program was built
+        /// from.
+        #[arg(long = "program-flow", value_name = "NAME")]
+        program_flows: Vec<String>,
+        /// The installation's settings; `install.toml` in the data directory where none is given.
+        #[arg(long)]
+        settings: Option<PathBuf>,
+        /// The account the agents' program is asked under; the account the data directory's store says is in use where
+        /// none is given.
+        #[arg(long)]
+        account: Option<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -855,6 +867,22 @@ fn main() -> ExitCode {
                     ExitCode::FAILURE
                 }
             }
+        }
+        Command::Settings(SettingsCommand::Check {
+            data,
+            flows,
+            program_flows,
+            settings,
+            account,
+        }) => {
+            let flows = if program_flows.is_empty() {
+                running::Flows::Directories(flows)
+            } else {
+                running::Flows::Program(program_flows)
+            };
+            // default: an omitted `--settings` is the `install.toml` of the data directory, as the option documents.
+            let settings = settings.unwrap_or_else(|| data.join(carry::settings::FILE));
+            running::check(&data, &flows, &settings, account.as_deref())
         }
         Command::Run {
             data,
@@ -1108,9 +1136,6 @@ fn main() -> ExitCode {
             };
             talk::ask(at.port, Asked::Act(work, Act::Write { block, content, value }))
         }
-        Command::Result { work, call, result, at } => {
-            talk::ask(at.port, Asked::Act(work, Act::Result { call, result }))
-        }
         Command::Fork {
             work,
             run,
@@ -1191,7 +1216,6 @@ fn main() -> ExitCode {
             talk::ask(at.port, Asked::Act(work, act))
         }
         Command::System { days, limit, at } => talk::ask(at.port, Asked::System { days, limit }),
-        Command::RepairCosts { data, limit } => repair::run(&data, limit),
     }
 }
 
@@ -1346,7 +1370,7 @@ fn words(what: &FaultKind, field: &str) -> String {
         }
         F::NoLine => "an agent's cell names no line to run in".to_string(),
         F::EngineHasLine { line } => format!("an engine's cell runs in no session, but names the line {line}"),
-        F::NoSuchLine { line } => format!("the line {line} is not declared in flow.toml"),
+        F::NoSuchLine { line } => format!("the line {line} has no file lines/{line}.toml"),
         F::NoTask => {
             "an agent's cell has no task, or one of no words: its agent would be told nothing to do".to_string()
         }
@@ -1361,14 +1385,12 @@ fn words(what: &FaultKind, field: &str) -> String {
         F::EngineHasTools => "an engine's cell names tools, which no agent asks for".to_string(),
         F::UnknownAct { act } => format!("the engine has no act named \"{act}\""),
         F::UnknownTool { tool } => format!("the engine has no tool named \"{tool}\""),
-        F::NoSuchRules { name } => format!("the line names the rules {name}, but the flow has no rules/{name}.md"),
+        F::NoSuchRules { name } => {
+            format!("the line names the rules {name}, but rules.toml beside the flows has no set {name}")
+        }
         F::EnginePart { name } => {
             format!("the engine places {name} in every system prompt itself: a line names only its own sets of rules")
         }
-        F::RulesNamedAsEnginePart { name } => {
-            format!("a set of rules is named {name}, which is a part the engine places in every system prompt itself")
-        }
-        F::UnusedRules { name } => format!("no line names the rules {name}, so no agent would be given them"),
         F::ReadsOnlyAndTestsOnly => {
             "the line says its agents change only the project's tests, and that they only read, which changes no file"
                 .to_string()
@@ -1379,7 +1401,9 @@ fn words(what: &FaultKind, field: &str) -> String {
         F::ChangedByWithoutSource { block } => {
             format!("{block} says who changes what its source writes, but no source outside the work writes it")
         }
-        F::NoSuchBlock { block } => format!("the block {block} is not declared in flow.toml"),
+        F::NoSuchBlock { block } => format!(
+            "the block {block} is defined by no file of the flow: it has no blocks/{block}.toml and is not among the engine's data the flow names"
+        ),
         F::NotAnOutput { block } => {
             format!("the cell must write {block} every time, but {block} is not among the blocks it may write")
         }
@@ -1489,7 +1513,7 @@ fn words(what: &FaultKind, field: &str) -> String {
             "the last cell has a condition, but a work ends when its last cell has a record, so it always runs"
                 .to_string()
         }
-        F::UndeclaredTest { test } => format!("the test {test} is not declared in flow.toml"),
+        F::UndeclaredTest { test } => format!("the test {test} has no file tests/{test}.toml"),
         F::ReadsEmpty { test } => format!("the test {test} reads no block"),
         F::TestNamesNoValue { test } => format!("the test {test} names no value to look for: it has no is"),
         F::ContentTestNamesValue { test } => {

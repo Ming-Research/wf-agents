@@ -363,26 +363,17 @@ fn started() -> flow::Compiled {
         runs = 2
         returns = 2
         calls = 3
-        [lines.main]
-        [blocks.request]
-        people = true
-        [blocks.place]
-        [blocks.text]
-        [blocks.merged]
-        shown = true
-        [blocks.deps]
-        values = ["waiting", "merged"]
-        outside = "dependencies"
-        writes = { merged = "Every item this one depends on has merged.", waiting = "Waits for the items {items} to merge.", between = ", " }
-        [blocks.start]
-        outside = "start"
-        writes = { text = "The owner started the work." }
-        [tests.ready]
-        says = "Every item this one depends on has merged"
-        kind = "all"
-        reads = ["deps"]
-        is = "merged"
     "#;
+    let parts = [
+        ("lines/main.toml", ""),
+        ("blocks/request.toml", "from = \"owner\"\n"),
+        ("blocks/place.toml", ""),
+        ("blocks/text.toml", ""),
+        ("blocks/merged.toml", "shown = true\n"),
+        DEPENDENCIES_BLOCK,
+        START_BLOCK,
+        READY_TEST,
+    ];
     let start = r#"
         title = "Start"
         kind = "engine"
@@ -411,7 +402,7 @@ fn started() -> flow::Compiled {
         watches = ["text"]
         outputs = ["merged"]
     "#;
-    compiled(flow, &[("start", start), ("write", write), ("merge", merge)])
+    compiled(flow, &parts, &[("start", start), ("write", write), ("merge", merge)])
 }
 
 /// The work's act that makes its place hands it in.

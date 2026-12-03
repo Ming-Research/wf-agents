@@ -3,12 +3,12 @@
 
 use flow::{FLOW_FILE, FaultKind::*, Listed, Source, Watched};
 
-use crate::support::{at, compiled, edit, faults, laid_out};
+use crate::support::{at, compiled, edit, faults, valid};
 
-/// The small flow laid out one thing to a file with this group declared.
+/// The small flow with this group declared.
 fn grouped(group: &str) -> Source {
     edit(
-        laid_out(),
+        valid(),
         FLOW_FILE,
         "[limits]",
         &format!("[groups]\n{group}\n\n[limits]"),

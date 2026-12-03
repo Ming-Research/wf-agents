@@ -55,13 +55,13 @@ mod held;
 mod host;
 mod kept;
 pub mod keychain;
+pub mod look;
 pub mod outside;
 pub mod permissions;
 mod process;
 mod programs;
 pub mod projects;
 mod protected;
-pub mod repair;
 pub mod returns;
 pub mod session;
 pub mod settings;
@@ -146,6 +146,24 @@ pub fn carry(
     carry_keeping(settings, programs, data, beside, flows, None)
 }
 
+/// What keeps the carriers from being made that is in files outside the flows and the declarations, which the settings
+/// name, found without making anything in the data directory: the GitHub App's private key, where a project or the
+/// copies are on GitHub, which is no file that opens; and the agents' program's directory, `profile` in the data
+/// directory, whose settings files the program in use finds a fault with. The carriers say the same of both as they are
+/// made, and the engine does not start for them; this says them before, with the rest of what is wrong with the
+/// settings.
+pub fn unmade(settings: &Settings, programs: &Registry, data: &Path) -> Vec<String> {
+    let mut faults = Vec::new();
+    let on_github = settings.projects.values().any(|project| project.github.is_some()) || settings.backup.is_some();
+    if on_github && let Some(fault) = settings.github_app.as_ref().and_then(settings::GitHubApp::key_fault) {
+        faults.push(fault);
+    }
+    if let Some(program) = programs.get(&settings.agents.program) {
+        faults.extend(program.directory_faults(&account::profile(data)));
+    }
+    faults
+}
+
 /// The engine's GitHub App the settings name, for a project on GitHub: the one made for the first such project, which
 /// every other shares, so that the installation's token, the same for each, is got once with `openssl` and `curl`, not
 /// once for each project; none where the settings name none. Why, where its private key cannot be read.
@@ -163,6 +181,29 @@ fn shared_app(
     let app = Arc::new(host::github::App::new(named, clock.clone())?);
     *made = Some(app.clone());
     Ok(Some(app))
+}
+
+/// The login keychain of the installation of this id, which keeps the tokens of the accounts, and the login directories
+/// of the accounts whose credential is one, in the data directory `data`, for the program in use, which `command`
+/// starts. The carriers and the check of the settings ([`look`]) make it the one way.
+fn login_keychain(
+    installation: &uuid::Uuid,
+    data: &Path,
+    program: &Arc<dyn program::Program>,
+    command: &str,
+) -> Arc<dyn service::Tokens> {
+    let keychain = keychain::Keychain::new(
+        Path::new(keychain::SECURITY),
+        installation,
+        program.adding(command),
+        program.token_life_ms(),
+    )
+    .with_logins(account::Logins::new(data, program, command));
+    Arc::new(if program.reports_usage() {
+        keychain
+    } else {
+        keychain.without_usage()
+    })
 }
 
 /// The carriers, the watches and the declarations [`carry`] gives, the tokens of the accounts kept by what is given,
@@ -183,23 +224,11 @@ fn carry_keeping(
     // relative.
     let data = std::path::absolute(data).map_err(|e| format!("{}: {e}", data.display()))?;
     let installation = session::installation(&data)?;
-    // default: no tokens given means use the login keychain, which the doc says, and an unset `HOME` means there is no
-    // home directory to withhold from the agents' view.
-    let tokens: Arc<dyn service::Tokens> = tokens.unwrap_or_else(|| {
-        let adding = program.adding(&settings.program().command);
-        let keychain = keychain::Keychain::new(
-            Path::new(keychain::SECURITY),
-            &installation,
-            adding,
-            program.token_life_ms(),
-        )
-        .with_logins(account::Logins::new(&data, &program, &settings.program().command));
-        Arc::new(if program.reports_usage() {
-            keychain
-        } else {
-            keychain.without_usage()
-        })
-    });
+    // No tokens given means the login keychain, which the doc says.
+    let tokens: Arc<dyn service::Tokens> = match tokens {
+        Some(tokens) => tokens,
+        None => login_keychain(&installation, &data, &program, &settings.program().command),
+    };
     let profile = account::profile(&data);
     std::fs::create_dir_all(&profile).map_err(|e| format!("{}: {e}", profile.display()))?;
     // The home the program is given in place of the owner's, empty (decision agents-have-a-home-of-their-own).
@@ -275,19 +304,12 @@ fn carry_keeping(
                 (rounds, answers, watch, main, None)
             }
             Some(github) => {
-                // default: no tokens given means use the login keychain, which the doc says, and an unset `HOME` means
-                // there is no home directory to withhold from the agents' view.
-                let env = |name: &str| std::env::var(name).ok();
-                let ci = declaration.ci.clone();
-                let merging = (declaration.pull_request.as_ref())
-                    .ok_or_else(|| format!("projects.{name}: {} has no [pull_request]", flow::agents::DECLARATION))?;
-                let hosting = (tool.clone(), Some(words.check.clone()), beside.pull_request.clone());
+                let gh_dir = data.join("gh");
                 let ids = (installation, machines.clone());
+                let at = (&project, &declaration, &beside);
                 let app = (shared_app(&mut github_app, settings.github_app.as_ref(), &clock))
                     .map_err(|why| format!("projects.{name}: {why}"))?;
-                let host =
-                    host::GitHub::from_settings((github, app), &project, &data, ids, env, (ci, merging), hosting)
-                        .map_err(|why| format!("projects.{name}: {why}"))?;
+                let host = github_host(&name, (github, app), at, &words.check, (&data, &gh_dir), ids)?;
                 let host = Arc::new(host);
                 host::GitHub::share_machines(&host);
                 let look = (host_look.get_or_insert_with(|| Arc::new(failure::LookAt(host::github::LOOK.to_string()))))
@@ -347,6 +369,29 @@ fn carry_keeping(
         tests_tool: beside.tools.get(tools::RUN_TESTS).cloned(),
     };
     Ok((carriers, watches, declarations))
+}
+
+/// The host on GitHub of the project of this name, as the settings (`github`, and the App they name) and the project's
+/// declaration and the words beside the flows say, reached with `gh` as the App, whose configuration is kept in
+/// `gh_dir`, which is made where it is not there. The carriers and the check of the settings ([`look`]) make it the one
+/// way.
+fn github_host(
+    name: &str,
+    (github, app): (&settings::GitHub, Option<Arc<host::github::App>>),
+    (project, declaration, beside): (&Project, &flow::agents::Declaration, &flow::agents::Agents),
+    check: &flow::agents::Check,
+    (data, gh_dir): (&Path, &Path),
+    ids: (uuid::Uuid, Arc<host::github::Machines>),
+) -> Result<host::GitHub<host::github::Gh>, String> {
+    // default: an unset `HOME` means there is no home directory to withhold from the agents' view.
+    let env = |name: &str| std::env::var(name).ok();
+    let merging = (declaration.pull_request.as_ref())
+        .ok_or_else(|| format!("projects.{name}: {} has no [pull_request]", flow::agents::DECLARATION))?;
+    let tool = beside.tools.get(tools::RUN_TESTS).cloned();
+    let hosting = (tool, Some(check.clone()), beside.pull_request.clone());
+    let ci = declaration.ci.clone();
+    host::GitHub::from_settings((github, app), project, (data, gh_dir), ids, env, (ci, merging), hosting)
+        .map_err(|why| format!("projects.{name}: {why}"))
 }
 
 /// The tool `query` as the files beside the flows say, on the store in `data`: always open, held to the bounds every
@@ -450,6 +495,57 @@ mod tests {
         assert!(super::shared_app(&mut none, None, &clock).unwrap().is_none());
         let refused = super::shared_app(&mut none, Some(&named), &clock).expect_err("no key");
         assert!(refused.starts_with("github_app.private_key: "), "{refused}");
+    }
+
+    use crate::{account, settings};
+
+    // What keeps the carriers from being made that is in files outside the flows is said without making anything: the
+    // App's key only where a project or the copies are on GitHub, and the program's directory where it is there. Fails
+    // where the key of an installation with no project on GitHub is asked for, where a missing key or a settings file
+    // that gives the program a credential is not said, or where the data directory gains a file.
+    #[test]
+    fn the_files_outside_the_flows_that_keep_the_carriers_from_being_made_are_said_and_nothing_is_made() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let programs = crate::Registry::new(vec![std::sync::Arc::new(claude::Claude)], "claude").expect("one program");
+        let mut settings =
+            crate::Settings::read(include_str!("../install.sample.toml"), &programs).expect("the sample reads");
+        let key = dir.path().join("app.pem");
+        settings.github_app = Some(settings::GitHubApp {
+            app_id: 1,
+            installation_id: 2,
+            private_key: key.clone(),
+        });
+        // No project is on GitHub: the key is not asked for.
+        assert_eq!(super::unmade(&settings, &programs, dir.path()), Vec::<String>::new());
+        let project = settings.projects.get_mut("example").expect("the sample's project");
+        project.github = Some(settings::GitHub {
+            repository: "owner/name".to_string(),
+            remote: "origin".to_string(),
+            start_minutes: 5,
+            gh: "gh".to_string(),
+            runners: vec!["github".to_string()],
+        });
+        let said = super::unmade(&settings, &programs, dir.path());
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(
+            said[0].starts_with("github_app.private_key: ") && said[0].contains("app.pem"),
+            "{said:?}"
+        );
+        std::fs::write(&key, "key").unwrap();
+        assert_eq!(super::unmade(&settings, &programs, dir.path()), Vec::<String>::new());
+        // A settings file of the program's that gives it a key to run a command for is the program's fault to say.
+        let profile = account::profile(dir.path());
+        std::fs::create_dir(&profile).unwrap();
+        std::fs::write(profile.join("settings.json"), r#"{"apiKeyHelper": "echo key"}"#).unwrap();
+        let said = super::unmade(&settings, &programs, dir.path());
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(said[0].contains("settings.json"), "{said:?}");
+        let mut files: Vec<String> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        files.sort();
+        assert_eq!(files, ["app.pem", "profile"], "nothing was made in the directory");
     }
 
     #[test]

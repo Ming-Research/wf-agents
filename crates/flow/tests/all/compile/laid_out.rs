@@ -1,13 +1,12 @@
-//! A flow laid out one thing to a file: read with what it may use beside the flows, it compiles to what its twin
-//! written before compiles to. A thing is named by its file, and a second file of one name is refused; the engine's own
-//! data a flow names are its blocks; a line names only its sets of rules; and each fault is in the file of the thing it
-//! is about.
+//! A flow laid out one thing to a file, read with what it may use beside the flows. A thing is named by its file, and a
+//! second file of one name is refused; the engine's own data a flow names are its blocks; a line names only its sets of
+//! rules; and each fault is in the file of the thing it is about.
 
 use decide::BlockId;
 use flow::FaultKind::*;
-use flow::{FLOW_FILE, Fault, FaultKind, Texts};
+use flow::{FLOW_FILE, Fault, FaultKind, Has, Texts};
 
-use crate::support::{at, compiled, edit, faults, laid_out, set, unreadable, valid};
+use crate::support::{at, compiled, edit, faults, faults_with, has, set, unknown_key, unreadable, valid};
 
 fn twice(name: &str) -> FaultKind {
     Twice { name: name.to_string() }
@@ -21,38 +20,9 @@ fn defined_twice(name: &str, also: &str) -> FaultKind {
 }
 
 #[test]
-fn a_flow_laid_out_one_thing_to_a_file_compiles_to_what_its_twin_written_before_compiles_to() {
-    let before = compiled(&valid());
-    let mut twin = compiled(&laid_out());
-    // Each thing of the twin is in a file of its own, where the flow written before has them all in `flow.toml`; and
-    // a line laid out so names its `rules` where one written before names its `system`.
-    for block in twin.blocks.values_mut() {
-        block.file = FLOW_FILE.to_string();
-    }
-    for file in twin.test_files.values_mut() {
-        *file = FLOW_FILE.to_string();
-    }
-    for line in twin.lines.values_mut() {
-        line.file = FLOW_FILE.to_string();
-        line.system = std::mem::take(&mut line.rules);
-    }
-    // The words the engine says to the owner are beside the flows, which a flow written before reads none of.
-    assert_ne!(
-        twin.waits,
-        flow::agents::Waits::default(),
-        "the words beside the flows are read"
-    );
-    twin.waits = flow::agents::Waits::default();
-    // Each is kept as the files it was compiled from, which are laid out otherwise.
-    assert_ne!(twin.files, before.files);
-    twin.files = before.files.clone();
-    assert_eq!(twin, before);
-}
-
-#[test]
 fn the_engine_s_own_data_a_flow_names_are_its_blocks_as_defined_beside_the_flows() {
     let source = edit(
-        laid_out(),
+        valid(),
         FLOW_FILE,
         "data = [\"request\", \"main\"]",
         "data = [\"request\", \"main\", \"notes\"]",
@@ -65,7 +35,7 @@ fn the_engine_s_own_data_a_flow_names_are_its_blocks_as_defined_beside_the_flows
     assert!(notes.writers.people && notes.readers.shown);
     // A datum beside the flows that a flow does not name is none of its blocks.
     assert!(
-        !crate::support::compiled(&laid_out())
+        !crate::support::compiled(&valid())
             .blocks
             .contains_key(&BlockId::from("notes"))
     );
@@ -74,7 +44,7 @@ fn the_engine_s_own_data_a_flow_names_are_its_blocks_as_defined_beside_the_flows
 #[test]
 fn a_datum_the_flow_names_that_is_not_beside_the_flows_named_twice_or_defined_by_the_flow_as_well_is_refused() {
     let source = edit(
-        laid_out(),
+        valid(),
         FLOW_FILE,
         "data = [\"request\", \"main\"]",
         "data = [\"request\", \"ghost\", \"request\", \"main\"]",
@@ -86,7 +56,7 @@ fn a_datum_the_flow_names_that_is_not_beside_the_flows_named_twice_or_defined_by
             at(FLOW_FILE, "data[2]", twice("request")),
         ]
     );
-    let source = set(laid_out(), "blocks/request.toml", "from = \"owner\"");
+    let source = set(valid(), "blocks/request.toml", "from = \"owner\"");
     assert_eq!(
         faults(&source),
         [at(
@@ -100,7 +70,7 @@ fn a_datum_the_flow_names_that_is_not_beside_the_flows_named_twice_or_defined_by
 #[test]
 fn whether_a_datum_of_the_engine_s_is_written_and_read_is_the_flow_s_and_its_shape_is_its_own_file_s() {
     let source = edit(
-        laid_out(),
+        valid(),
         FLOW_FILE,
         "data = [\"request\", \"main\"]",
         "data = [\"request\", \"main\", \"unused\"]",
@@ -117,32 +87,29 @@ fn whether_a_datum_of_the_engine_s_is_written_and_read_is_the_flow_s_and_its_sha
 
 #[test]
 fn who_writes_a_block_from_outside_the_cells_is_said_by_from_the_owner_or_a_source_the_engine_has() {
-    let compiled = compiled(&laid_out());
+    let compiled = compiled(&valid());
     let opinions = &compiled.blocks[&BlockId::from("opinions")];
     assert!(opinions.writers.people && opinions.writers.outside.is_none());
     let main = &compiled.blocks[&BlockId::from("main")];
     assert!(!main.writers.people);
     assert_eq!(main.writers.outside.as_deref(), Some("main"));
     // A source the engine does not have is refused where `from` names it.
-    let source = edit(
-        laid_out(),
-        "blocks/check/ci.toml",
-        "values",
-        "from = \"mirror\"\nvalues",
-    );
+    let source = edit(valid(), "blocks/check/ci.toml", "values", "from = \"mirror\"\nvalues");
     let what = UnknownSource {
         block: "ci".into(),
         source: "mirror".into(),
     };
     assert_eq!(faults(&source), [at("blocks/check/ci.toml", "from", what)]);
-    // `people` and `outside` are said in a flow written before it was laid out one thing to a file only.
-    unreadable(
-        &edit(laid_out(), "blocks/comments.toml", "from = \"owner\"", "people = true"),
+    // `people` and `outside` are no fields of a block: who writes it is said by `from` alone.
+    unknown_key(
+        &edit(valid(), "blocks/comments.toml", "from = \"owner\"", "people = true"),
         "blocks/comments.toml",
+        "people",
     );
-    unreadable(
-        &set(laid_out(), "../data/main.toml", "outside = \"main\""),
+    unknown_key(
+        &set(valid(), "../data/main.toml", "outside = \"main\""),
         "../data/main.toml",
+        "outside",
     );
 }
 
@@ -150,7 +117,7 @@ fn who_writes_a_block_from_outside_the_cells_is_said_by_from_the_owner_or_a_sour
 #[test]
 fn a_datum_of_the_engine_s_has_the_shape_its_file_gives_it() {
     let source = edit(
-        laid_out(),
+        valid(),
         FLOW_FILE,
         "data = [\"request\", \"main\"]",
         "data = [\"request\", \"main\", \"tally\"]",
@@ -166,7 +133,7 @@ fn a_datum_of_the_engine_s_has_the_shape_its_file_gives_it() {
 #[test]
 fn a_second_file_of_one_name_is_refused_on_the_second_naming_the_first() {
     // A block, wherever in `blocks/` it is.
-    let source = set(laid_out(), "blocks/other/plan.toml", "");
+    let source = set(valid(), "blocks/other/plan.toml", "");
     assert_eq!(
         faults(&source),
         [at(
@@ -176,7 +143,7 @@ fn a_second_file_of_one_name_is_refused_on_the_second_naming_the_first() {
         )]
     );
     // A datum of the engine's.
-    let source = set(laid_out(), "../data/more/request.toml", "from = \"owner\"");
+    let source = set(valid(), "../data/more/request.toml", "from = \"owner\"");
     assert_eq!(
         faults(&source),
         [at(
@@ -189,11 +156,7 @@ fn a_second_file_of_one_name_is_refused_on_the_second_naming_the_first() {
 
 #[test]
 fn a_line_names_only_the_sets_of_rules_beside_the_flows_each_once_and_none_of_the_engine_s_parts() {
-    let source = set(
-        laid_out(),
-        "lines/engineer.toml",
-        "rules = [\"engineering\", \"general\"]",
-    );
+    let source = set(valid(), "lines/engineer.toml", "rules = [\"engineering\", \"general\"]");
     let compiled = compiled(&source);
     let system = |id: &str| {
         let cell = compiled.cells.iter().find(|c| c.id.as_str() == id).expect("the cell");
@@ -203,11 +166,9 @@ fn a_line_names_only_the_sets_of_rules_beside_the_flows_each_once_and_none_of_th
         assert_eq!(system(id), ["engineering", "general"], "{id}");
     }
     assert_eq!(system("judge"), Vec::<String>::new());
-    // The texts are what the engine says to every agent, not the flow's.
-    assert!(compiled.rules.is_empty());
 
     let source = set(
-        laid_out(),
+        valid(),
         "lines/review.toml",
         "rules = [\"style\", \"guide\", \"general\", \"general\"]",
     );
@@ -220,11 +181,18 @@ fn a_line_names_only_the_sets_of_rules_beside_the_flows_each_once_and_none_of_th
             at_rules(3, twice("general")),
         ]
     );
+    // Which parts are the engine's is the engine's to say: where it places none, `guide` is a set the flow lacks.
+    let places_none = Has {
+        system: Default::default(),
+        ..has()
+    };
+    let at_guide = at("lines/review.toml", "rules[1]", NoSuchRules { name: "guide".into() });
+    assert!(faults_with(&source, &places_none).contains(&at_guide));
 }
 
 #[test]
 fn each_fault_is_in_the_file_of_the_thing_it_is_about_flow_toml_first_then_the_cells_in_order_then_the_rest() {
-    let source = edit(laid_out(), "tests/may_merge.toml", "reads = [\"ci\"]", "reads = []");
+    let source = edit(valid(), "tests/may_merge.toml", "reads = [\"ci\"]", "reads = []");
     let source = edit(
         source,
         "cells/judge.toml",
@@ -268,48 +236,40 @@ fn each_fault_is_in_the_file_of_the_thing_it_is_about_flow_toml_first_then_the_c
 }
 
 #[test]
-fn a_file_laid_out_one_thing_to_a_file_that_cannot_be_read_is_reported_by_its_path() {
-    unreadable(&set(laid_out(), "cells/judge.toml", "title = "), "cells/judge.toml");
-    let message = unreadable(
-        &edit(laid_out(), "blocks/check/ci.toml", "values", "look = \"prose\"\nvalues"),
+fn a_file_that_cannot_be_read_is_reported_by_its_path() {
+    unreadable(&set(valid(), "cells/judge.toml", "title = "), "cells/judge.toml");
+    unknown_key(
+        &edit(valid(), "blocks/check/ci.toml", "values", "look = \"prose\"\nvalues"),
         "blocks/check/ci.toml",
+        "look",
     );
-    assert!(message.contains("look"), "{message}");
     // A block's own shape is a table of the form's, never a word.
     let message = unreadable(
-        &edit(
-            laid_out(),
-            "blocks/check/ci.toml",
-            "values",
-            "shape = \"prose\"\nvalues",
-        ),
+        &edit(valid(), "blocks/check/ci.toml", "values", "shape = \"prose\"\nvalues"),
         "blocks/check/ci.toml",
     );
     assert!(message.contains("shape"), "{message}");
-    unreadable(
-        &set(laid_out(), "../data/main.toml", "from = \"main\"\nwhen = \"now\""),
+    unknown_key(
+        &set(valid(), "../data/main.toml", "from = \"main\"\nwhen = \"now\""),
         "../data/main.toml",
+        "when",
     );
-    // A line laid out so names its rules, not the parts of its system prompt.
-    unreadable(
-        &set(laid_out(), "lines/review.toml", "system = [\"general\"]"),
+    // A line names its rules, not the parts of its system prompt.
+    unknown_key(
+        &set(valid(), "lines/review.toml", "system = [\"general\"]"),
         "lines/review.toml",
+        "system",
     );
-    // The `flow.toml` of a flow laid out so holds no line, block or test, and that of one written before names no data
-    // of the engine's, which it cannot use.
-    unreadable(
-        &edit(laid_out(), FLOW_FILE, "[limits]", "[blocks.plan]\n\n[limits]"),
-        FLOW_FILE,
-    );
-    unreadable(
-        &edit(valid(), FLOW_FILE, "[limits]", "data = [\"request\"]\n\n[limits]"),
-        FLOW_FILE,
-    );
+    // The `flow.toml` holds no line, block or test.
+    for table in ["blocks.plan", "lines.engineer", "tests.may_merge"] {
+        let source = edit(valid(), FLOW_FILE, "[limits]", &format!("[{table}]\n\n[limits]"));
+        unknown_key(&source, FLOW_FILE, table.split('.').next().unwrap());
+    }
 }
 
 #[test]
 fn only_the_files_that_cannot_be_read_are_reported_when_one_cannot() {
-    let source = set(laid_out(), "tests/may_merge.toml", "says = ");
+    let source = set(valid(), "tests/may_merge.toml", "says = ");
     let source = edit(
         source,
         "cells/judge.toml",
@@ -323,7 +283,7 @@ fn only_the_files_that_cannot_be_read_are_reported_when_one_cannot() {
 #[test]
 fn what_a_source_of_the_engine_s_writes_into_a_block_is_compiled_text_by_text_in_the_order_written() {
     let main = "from = \"main\"\n\n[writes]\ntext = \"Main is at {head}.\"\nafter = \"then\"\n";
-    let source = set(laid_out(), "../data/main.toml", main);
+    let source = set(valid(), "../data/main.toml", main);
     let request = "from = \"owner\"\n\n[writes]\nz = \"last\"\na = \"first\"\n";
     let source = set(source, "../data/request.toml", request);
     let compiled = compiled(&source);
