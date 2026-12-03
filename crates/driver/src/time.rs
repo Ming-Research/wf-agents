@@ -2291,6 +2291,8 @@ mod tests {
                 commit: "c".to_string(),
                 workflow: "w.yml".to_string(),
                 again: 0,
+                base: None,
+                steps: Vec::new(),
                 jobs: Vec::new(),
                 tests: Vec::new(),
             },

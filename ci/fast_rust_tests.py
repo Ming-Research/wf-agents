@@ -74,6 +74,14 @@ linker it gives rustc changes, but not when the compiler wrapper or the PATH doe
 directory, however it was built. Where the linker is configured by a path, it cannot be wrapped this way, and its
 links are counted with compiling. The wrappers are kept in `<target directory>/fast-rust-tests/`.
 
+The seconds file. Besides the JUnit files the tool writes `DIR/rust.seconds.csv`, which the engine reads to judge each
+step by the history of the same step: the header `command,step,unit,seconds`, then a row for each step that a request
+can be compared by with another that named other tests: `finding`, `preparing`, `cargo`, `compiling` (a row for each
+crate compiled, as the table names it, its seconds less the links rustc started for it), `linking` (a row for each
+file linked, by its package and its name without Cargo's hash) and `own`; a step with no unit has one row, with the
+unit empty; a step that did not run has no row. The rows of a step add up to the seconds the table gives it. The piece `tests` is not in it: what the tests
+take depends on which were named, and each test's own time is in the JUnit.
+
 Why not Cargo and nextest alone: nextest finds a test by building and listing every program of the packages it is
 given, which principle 8 rules out, and Cargo's `--timings` gives each unit's wall-clock time, not its processor time,
 and does not part a link from its compile.
@@ -637,7 +645,10 @@ def main():
         else:
             record["role"] = "query"
     elif ROLE == "linker":
-        record["role"] = "link"
+        # rustc starts the linker for one crate and gives it the file to write after `-o`; Cargo's variables are still
+        # set.
+        record.update(role="link", package=env.get("CARGO_PKG_NAME"), crate=env.get("CARGO_CRATE_NAME"),
+                      output=args[args.index("-o") + 1] if "-o" in args[:-1] else None)
         command = [env.get(LINKER_VAR)] + args
     else:
         command = [env.get(CARGO_VAR)] + args
@@ -707,6 +718,7 @@ def account(records: list, own: float, children: float, finding: float, queries:
         "cargo_runs": [r["command"] for r in by_role.get("cargo", [])],
         "compiles": by_role.get("compile", []),
         "links": len(by_role.get("link", [])),
+        "link_records": by_role.get("link", []),
     }
 
 
@@ -761,6 +773,96 @@ def time_json(result: dict) -> dict:
         ],
         "links": result["links"],
     }
+
+
+# The name of the file in the results directory that holds the seconds of the steps, and its header.
+SECONDS_FILE = "rust.seconds.csv"
+SECONDS_HEADER = "command,step,unit,seconds"
+# The pieces of the time that are the same kind of work whatever tests a request names, in the order the file lists
+# them. The piece `tests` is left out: what the tests take depends on which were named, and each test's own time is in
+# the JUnit file.
+SECONDS_PIECES = ("finding", "preparing", "cargo", "compiling", "linking", "own")
+# The hash Cargo puts after a file's name in `deps/`, which changes with each build.
+FILE_HASH = re.compile(r"-[0-9a-f]{16}$")
+
+
+def compile_unit(record: dict) -> str:
+    """The name of what a compile built: its package, its crate, and `(tests)` where it is the crate's test build."""
+    return f"{record.get('package') or ''} {record['crate']}{' (tests)' if record['test'] else ''}".strip()
+
+
+def link_unit(record: dict) -> str:
+    """The name of what a link wrote: its package and the file it wrote, without the hash Cargo adds to it."""
+    output = record.get("output")
+    stem = FILE_HASH.sub("", Path(output).name) if output else (record.get("crate") or "")
+    return f"{record.get('package') or ''} {stem}".strip()
+
+
+def compiling_by_unit(result: dict) -> dict:
+    """The seconds of the compiling piece for each crate compiled: what each compile took with everything it waited
+    for, less the links rustc started for it. A link is the crate's by the package and crate Cargo names in the linker's
+    environment; it is taken from the crate's test build first, then from its other builds, and one no compile claims is
+    taken from the largest. The seconds add up to the piece."""
+    units = {}
+    for record in result["compiles"]:
+        units[compile_unit(record)] = units.get(compile_unit(record), 0.0) + record["child"]
+    compiled = {}
+    for record in result["compiles"]:
+        compiled.setdefault((record.get("package"), record["crate"]), []).append(compile_unit(record))
+    for link in result["link_records"]:
+        owed = link["child"] + link["wrapper"]
+        own = compiled.get((link.get("package"), link.get("crate")), [])
+        for name in sorted(set(own), key=lambda unit: (not unit.endswith("(tests)"), unit)) + sorted(
+            units, key=lambda unit: -units[unit]
+        ):
+            taken = min(owed, units[name])
+            units[name] -= taken
+            owed -= taken
+            if owed <= 0:
+                break
+    return units
+
+
+def seconds_rows(result: dict) -> list:
+    """The rows of the seconds file: the step, the unit it worked on (none for a step that has none) and the
+    single-thread seconds, from the pieces the table prints. A step with units has one row for each, and they add up to
+    the step's seconds. A step that did not run, whose seconds are none, has no row, so that it is not read as a step that
+    took no time. A piece got by taking records away from another can come out a little under nothing, as processor time
+    is counted in ticks of the kernel: it is written as nothing, since the engine's reader refuses a file with a number
+    under nothing as a whole, and a step that ran is not left out for it."""
+    pieces = result["pieces"]
+    rows = []
+    for step in SECONDS_PIECES:
+        if step == "compiling":
+            units = compiling_by_unit(result)
+            rows += [(step, name, seconds) for name, seconds in sorted(units.items())]
+            rest = pieces[step] - sum(units.values())
+            if rest > 1e-9:
+                rows.append((step, "", rest))
+        elif step == "linking":
+            units = {}
+            for link in result["link_records"]:
+                units[link_unit(link)] = units.get(link_unit(link), 0.0) + link["child"]
+            rows += [(step, name, seconds) for name, seconds in sorted(units.items())]
+            rest = pieces[step] - sum(units.values())
+            if rest > 1e-9:
+                rows.append((step, "", rest))
+        elif pieces[step] != 0.0:
+            rows.append((step, "", max(0.0, pieces[step])))
+    return rows
+
+
+def seconds_csv(result: dict) -> str:
+    """The text of the seconds file."""
+    lines = [SECONDS_HEADER]
+    for step, unit, seconds in seconds_rows(result):
+        lines.append(",".join(csv_field(value) for value in ("rust", step, unit)) + f",{seconds:.4f}")
+    return "\n".join(lines) + "\n"
+
+
+def csv_field(text: str) -> str:
+    """A value of a CSV line, quoted where it holds a comma, a quote or a line break."""
+    return '"' + text.replace('"', '""') + '"' if any(c in text for c in ',"\n') else text
 
 
 # ---- What became of the tests ----------------------------------------------------------------------------------------
@@ -1037,6 +1139,10 @@ def answer(options, root: Path, names: list, results: Path, logs: Path) -> int:
     queries = session.queries if session else 0.0
     spent = account(records, own_seconds(), children_seconds(), finding, queries, prepared)
     print(time_table(spent, root))
+    try:
+        (results / SECONDS_FILE).write_text(seconds_csv(spent), encoding="utf-8")
+    except OSError as why:
+        raise Failure(f"the seconds of the steps cannot be written to {results / SECONDS_FILE}: {why}")
     if options.json:
         try:
             Path(options.json).write_text(json.dumps(time_json(spent), indent=1) + "\n", encoding="utf-8")

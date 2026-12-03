@@ -408,3 +408,32 @@ What each principle rests on today:
 | 12 | Measured on Whitefoot, where three things each took the cache's use away and none was seen from the settings: `CI` turned it off, the crate's own ThinLTO generated most units again, and each work's own path made a new work's first request compile everything. Here the path is one for every work, and the trial on the runners showed a new work's first request compile only what it changed. A standing check that reads the units used again is not built. |
 | 13 | Measured on Firn and Halo, in copies of the compiler; nothing of it is changed in that compiler yet. |
 | 14 | Measured in copies of the compiler, with the built programs the same byte for byte: 79.5 to 59.7 seconds for one, 66.1 to 23.5 for the other. Not changed in that compiler yet. |
+
+## What the engine compares of real requests
+
+Principle 9 compares recorded requests made in fixed conditions. Beside it the engine compares the requests agents really
+make, for the cases a fixed request cannot show: a step that a merge made slower in the requests of every work after it.
+Each command of a request writes the single-thread seconds of its steps into a file, `<command>.seconds.csv`, in the
+directory of its job (`ci/fast_rust_tests.py`, `ci/fast_page_tests.py` and `ci/fast_lint.py` say which steps), and the
+engine keeps them with the run, with the machine the run's job ran on and the commit of main the run's commit stood on,
+as git gives it in the engine's clone. They are kept with the run, not worked out at each judgment: working them out for
+every run kept took 95.7 s against the 0.5 s a hundredth of a fast job allows (`research/fast-step-bases-measured.md`).
+A step that the commands got by taking one count of processor time from another can come out a little under nothing, as
+the kernel counts in ticks; it is written as nothing, because the engine refuses a file with a number under nothing as a
+whole, and a step that ran is not left out for it.
+
+Requests differ in what they change and which tests they name, so a request's total is never compared. Only a step whose
+seconds do not depend on the tests named is written (the run of the tests themselves is each test's own time, in the
+JUnit), and it is compared with the same step of the same project on the same machine, for the compiling and the linking
+the same crate or file. The runs are grouped by the commit of main they stood on, in the order the commits were made; a
+step is slower from the earliest group from which every group, two at least, is past the line of the history of the
+groups before it (decision `a-line-comes-from-the-history-of-its-kind`), and it is said with the merge that made that
+commit, however long the step has been slower when the runs are looked at. A step with fewer than 19 groups before that
+commit is not judged, and the groups are those of the newest 200 commits of main a project's runs stood on, so that what a
+judgment costs does not grow with the runs kept (`research/fast-step-bases-measured.md`). The engine says it once, in
+an observation for the architect; it holds no work for it, since what a request costs follows what the work changed
+(decision `the-seconds-of-each-step-of-a-fast-run-are-judged-by-the-history-of-the-same-step-and-unit`).
+
+This is not measured yet: no request has been read in this way. The groups may hold too few requests for their median to
+be steady, and two groups may be too few or too many for a run of slow groups; both are judged on the records of the
+first weeks.

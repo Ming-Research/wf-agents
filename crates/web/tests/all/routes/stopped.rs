@@ -125,6 +125,19 @@ impl Storage for Failing {
         self.store.keep_slots(record)
     }
 
+    fn add_slow_step_observation(
+        &mut self,
+        new: &store::NewObservation,
+        at: Time,
+        said: &store::SlowStep,
+    ) -> Result<u64, store::Fault> {
+        self.store.add_slow_step_observation(new, at, said)
+    }
+
+    fn slow_steps_said(&self) -> Result<std::collections::BTreeSet<store::SlowStep>, store::Fault> {
+        self.store.slow_steps_said()
+    }
+
     fn nightly_reads(&self) -> Result<Vec<store::NightlyRead>, store::Fault> {
         self.store.nightly_reads()
     }
