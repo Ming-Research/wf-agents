@@ -14,3 +14,7 @@ The engine has no kinds of item: an item is added on a flow, and one that only d
 An act that newly leaves an item with no parent of its own project, or an unended one with none unended, is refused on any flow; a new root is only added with `--root`, on a flow with no agent's cell.
 - rejected: the owner proposed leaving the items on the flow that only delivers out of the check of a change; the owner rejected it, because a new root is named only with the owner, and a nested deliver item left at a root by a change would be one no one named.
 - replaced: An item of any project counted as a parent, in the line of `wait` that names the items at a root, was on main; the owner changed it, because a project's own page draws an item that only items of other projects depend on at a root, and nothing stopped such roots or named them.
+
+### decision a-cancel-meeting-a-merge-under-way-is-refused
+A cancel of a work whose last cell has a round under way is refused, saying that the merge counts if it lands; once that round has ended, a cancel is judged as any other.
+- rejected: an agent proposed taking the cancel and keeping the last cell's round until it ends; the owner rejected it, because the walk would need an exception for the last cell, a failed round would pause the work, and whoever cancelled learns the result only when the round ends.

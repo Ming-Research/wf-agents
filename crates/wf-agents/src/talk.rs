@@ -18,6 +18,7 @@ use web::observations::{
     NewObservation, Observation, ObservationAdded, ObservationChangeAsked, ObservationChanges, ObservationsChanged,
     ObservationsPage, TagsPage,
 };
+use web::outside::{By, Cannot};
 use web::plan::{Candidates, Field, Graph, Hits, Node, PlanChange, PlanChanges, Row, Standing, Tags};
 use web::pulls::{OpenPull, Pulls};
 use web::system::{
@@ -3953,6 +3954,91 @@ fn waited_said(waited: &WaitedFor) -> Vec<String> {
     lines
 }
 
+/// What the system says of the main branch of each project it reads the commits of: how many commits did not come in
+/// through the flow and how many merges it records that main does not hold, from when it counts, each listed, at most
+/// `limit` of each, the latest first; or why it cannot say. `more` says how many are left out and how to see them.
+fn outside_said(system: &System, limit: usize, more: &dyn Fn(usize) -> String) -> Vec<String> {
+    let mut lines = Vec::new();
+    for main in &system.outside_main {
+        let project = &main.project;
+        match &main.cannot {
+            Some(Cannot::Unread { since, why }) => {
+                lines.push(format!(
+                    "The commits of the main branch of {project} could not be read since {}: {why}",
+                    utc(*since)
+                ));
+                continue;
+            }
+            Some(Cannot::Without) => {
+                lines.push(format!(
+                    "{project} has no pull requests: the engine cannot say which commits of its main came in through the flow."
+                ));
+                continue;
+            }
+            None => {}
+        }
+        // default: a project with no work has no time to count from, and is said so in words, not given a time.
+        let from = main.since.map_or_else(|| "no time".to_string(), utc);
+        lines.push(format!(
+            "The main branch of {project}, counted from {from}: {} commits did not come in through the flow, and {} merges \
+             are recorded that main does not hold.",
+            main.commits.len(),
+            main.unreachable.len()
+        ));
+        for untold in main.untold.iter().take(limit) {
+            lines.push(format!(
+                "  {} of {} merged {} with no pull request kept: no commit of main is counted before it.",
+                work_number(untold.work),
+                item_number(untold.item),
+                utc(untold.at)
+            ));
+        }
+        if main.untold.len() > limit {
+            lines.push(more(main.untold.len() - limit));
+        }
+        for commit in main.commits.iter().take(limit) {
+            let pulls = match commit.pulls.as_slice() {
+                [] => "no pull request".to_string(),
+                [one] => format!("pull request {one}"),
+                many => format!(
+                    "pull requests {}",
+                    many.iter().map(u64::to_string).collect::<Vec<_>>().join(", ")
+                ),
+            };
+            lines.push(format!(
+                "  {} {} {}: {} ({pulls})",
+                &commit.sha[..commit.sha.len().min(9)],
+                utc(commit.time),
+                commit.author,
+                commit.subject
+            ));
+        }
+        if main.commits.len() > limit {
+            lines.push(more(main.commits.len() - limit));
+        }
+        for merge in main.unreachable.iter().take(limit) {
+            let how = match merge.by {
+                By::Engine => "merged by the engine",
+                By::Outside => "ended as merged outside the engine",
+            };
+            // default: a merge the engine made has no word of whoever recorded it, and one ended outside the engine may
+            // have none: the line then says nothing more, as there is nothing more to say.
+            let why = merge.why.as_deref().map_or_else(String::new, |why| format!(" ({why})"));
+            lines.push(format!(
+                "  {} of {}, {how} {}: pull request {} is the pull request of no commit of main{why}",
+                work_number(merge.work),
+                item_number(merge.item),
+                utc(merge.at),
+                merge.pull
+            ));
+        }
+        if main.unreachable.len() > limit {
+            lines.push(more(main.unreachable.len() - limit));
+        }
+    }
+    lines
+}
+
 /// How the system ran over the last `days`: what its rounds took, what ended past the lines of its history, the latest
 /// first, and what is under way against its own, the oldest first, each agent's round with what its calls have come to
 /// so far as `going` says it, at most `limit` of each, with how many more there are and how to see them.
@@ -4046,6 +4132,7 @@ fn system_said(system: &System, going: &[Going], days: u64, limit: usize) -> Str
             unread.why
         ));
     }
+    lines.extend(outside_said(system, limit, &more));
     if system.under_way.is_empty() {
         lines.push("Nothing is under way.".to_string());
     } else {
@@ -5017,6 +5104,7 @@ mod tests {
             red_main: Vec::new(),
             nightly_unknown: Vec::new(),
             unread_main: Vec::new(),
+            outside_main: Vec::new(),
             waited: WaitedFor::default(),
         };
         let said = system_said(&system, &[], 7, 2);
@@ -5067,6 +5155,7 @@ mod tests {
             red_main: Vec::new(),
             nightly_unknown: Vec::new(),
             unread_main: Vec::new(),
+            outside_main: Vec::new(),
             waited: WaitedFor {
                 by: vec![
                     by(
@@ -5207,6 +5296,7 @@ mod tests {
             red_main: Vec::new(),
             nightly_unknown: Vec::new(),
             unread_main: Vec::new(),
+            outside_main: Vec::new(),
             waited: WaitedFor::default(),
         };
         let said = system_said(&system, &[], 7, 10);
@@ -6910,6 +7000,7 @@ mod tests {
             red_main: Vec::new(),
             nightly_unknown: Vec::new(),
             unread_main: Vec::new(),
+            outside_main: Vec::new(),
             waited: WaitedFor::default(),
         };
         let said = system_said(&system, &[], 7, 10);
@@ -6953,6 +7044,7 @@ mod tests {
             red_main: Vec::new(),
             nightly_unknown: Vec::new(),
             unread_main,
+            outside_main: Vec::new(),
             waited: WaitedFor::default(),
         };
         let unread = web::system::UnreadMain {
@@ -6969,6 +7061,137 @@ mod tests {
         );
         let said = system_said(&system(Vec::new()), &[], 7, 10);
         assert!(!said.contains("could not be read"), "{said}");
+    }
+
+    // The commits of a project's main that did not come in through the flow and the merges main does not hold are said
+    // as the page says them, each list at most the limit with how many more there are and how to see them, so that a
+    // long history is a short report; a project the engine cannot say them of is said with why and no count. Fails where
+    // a list is not cut at the limit, or a project that cannot say is read as having none.
+    #[test]
+    fn the_commits_outside_the_flow_are_said_bounded_and_a_project_that_cannot_say_is_said_why() {
+        use web::outside::{OutsideCommit, OutsideMain, UnreachableMerge, Untold};
+        let system = |outside_main: Vec<OutsideMain>| System {
+            now: 0,
+            from: Some(0),
+            spent: Spent::default(),
+            pinged: Spent::default(),
+            weeks: Vec::new(),
+            by_project: Vec::new(),
+            by_cell: Vec::new(),
+            by_model: Vec::new(),
+            by_work: Vec::new(),
+            merged: Vec::new(),
+            cancelled: Vec::new(),
+            added: Vec::new(),
+            sent_back: Vec::new(),
+            failed: Vec::new(),
+            past: Vec::new(),
+            under_way: Vec::new(),
+            tests: Vec::new(),
+            left_behind: Vec::new(),
+            short_of_time: Vec::new(),
+            stopping: None,
+            red_main: Vec::new(),
+            nightly_unknown: Vec::new(),
+            unread_main: Vec::new(),
+            outside_main,
+            waited: WaitedFor::default(),
+        };
+        let commit = |n: u64| OutsideCommit {
+            sha: format!("{n}{}", "0".repeat(39)),
+            time: n * 60_000,
+            author: "Ada".to_string(),
+            subject: format!("Fix {n}"),
+            pulls: if n == 1 { vec![4] } else { Vec::new() },
+        };
+        let merge = |n: u64| UnreachableMerge {
+            work: n,
+            item: n + 100,
+            at: n * 60_000,
+            pull: 500 + n,
+            by: By::Outside,
+            why: Some("in a session".to_string()),
+        };
+        let main = OutsideMain {
+            project: "Firn-wf".to_string(),
+            cannot: None,
+            since: Some(60_000),
+            untold: (3..=5)
+                .map(|n| Untold {
+                    work: n,
+                    item: n + 100,
+                    at: 60_000,
+                })
+                .collect(),
+            commits: (1..=5).rev().map(commit).collect(),
+            unreachable: (1..=3).rev().map(merge).collect(),
+        };
+        let said = system_said(&system(vec![main]), &[], 7, 2);
+        let lines: Vec<&str> = said.lines().collect();
+        let at = lines
+            .iter()
+            .position(|l| l.starts_with("The main branch of Firn-wf"))
+            .expect("the project is said");
+        assert_eq!(
+            lines[at],
+            "The main branch of Firn-wf, counted from 1970-01-01 00:01 UTC: 5 commits did not come in through the flow, \
+             and 3 merges are recorded that main does not hold."
+        );
+        assert_eq!(
+            lines[at + 1],
+            "  W3 of #103 merged 1970-01-01 00:01 UTC with no pull request kept: no commit of main is counted before it."
+        );
+        assert!(lines[at + 2].starts_with("  W4 of #104 merged "), "{said}");
+        assert_eq!(lines[at + 3], "  And 1 more: wf-agents system --days 7 --limit 3");
+        assert_eq!(
+            lines[at + 4],
+            "  500000000 1970-01-01 00:05 UTC Ada: Fix 5 (no pull request)"
+        );
+        assert!(lines[at + 5].starts_with("  400000000 "), "{said}");
+        assert_eq!(lines[at + 6], "  And 3 more: wf-agents system --days 7 --limit 5");
+        assert_eq!(
+            lines[at + 7],
+            "  W3 of #103, ended as merged outside the engine 1970-01-01 00:03 UTC: pull request 503 is the pull request \
+             of no commit of main (in a session)"
+        );
+        assert!(lines[at + 8].starts_with("  W2 of #102, "), "{said}");
+        assert_eq!(lines[at + 9], "  And 1 more: wf-agents system --days 7 --limit 3");
+        // One that cannot be said is said with why, and no count.
+        let unread = OutsideMain {
+            project: "Firn-wf".to_string(),
+            cannot: Some(Cannot::Unread {
+                since: 3_600_000,
+                why: "git failed".to_string(),
+            }),
+            since: None,
+            untold: Vec::new(),
+            commits: Vec::new(),
+            unreachable: Vec::new(),
+        };
+        let said = system_said(&system(vec![unread]), &[], 7, 2);
+        assert!(
+            said.contains(
+                "The commits of the main branch of Firn-wf could not be read since 1970-01-01 01:00 UTC: git failed\n"
+            ),
+            "{said}"
+        );
+        assert!(!said.contains("did not come in through the flow"), "{said}");
+        let without = OutsideMain {
+            cannot: Some(Cannot::Without),
+            ..OutsideMain {
+                project: "Local".to_string(),
+                cannot: None,
+                since: None,
+                untold: Vec::new(),
+                commits: Vec::new(),
+                unreachable: Vec::new(),
+            }
+        };
+        let said = system_said(&system(vec![without]), &[], 7, 2);
+        assert!(
+            said.contains("Local has no pull requests: the engine cannot say"),
+            "{said}"
+        );
     }
 
     // What a project's merged checks say of time is bounded as every list of the report is: the machines and the latest
@@ -7120,6 +7343,7 @@ mod tests {
             red_main: Vec::new(),
             nightly_unknown: Vec::new(),
             unread_main: Vec::new(),
+            outside_main: Vec::new(),
             waited: WaitedFor::default(),
         };
         let going = [Going {
@@ -7193,6 +7417,7 @@ mod tests {
             red_main: Vec::new(),
             nightly_unknown: Vec::new(),
             unread_main: Vec::new(),
+            outside_main: Vec::new(),
             waited: WaitedFor::default(),
         };
         let listed =
@@ -7298,6 +7523,7 @@ mod tests {
             red_main: Vec::new(),
             nightly_unknown: Vec::new(),
             unread_main: Vec::new(),
+            outside_main: Vec::new(),
             waited: WaitedFor::default(),
         };
         let said = system_said(&system, &[], 7, 10);

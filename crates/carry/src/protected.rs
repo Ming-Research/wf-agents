@@ -512,7 +512,7 @@ pub(crate) mod tests {
 
     /// The question's words, as the repository's flow files write them.
     fn words() -> AskProtected {
-        crate::returns::tests::words().asks.protected
+        crate::acts::beside().asks.protected
     }
 
     /// What the question says of a file before its change, by the words: the part of `file` up to `{diff}`, filled with

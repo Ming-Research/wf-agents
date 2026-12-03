@@ -5,7 +5,10 @@ use axum::http::StatusCode;
 use serde_json::{Value, json};
 use store::Store;
 
-use crate::routes::{START, add_item, get_json, greeted, pass, post, refused, running_scripted, trial_script};
+use crate::routes::{
+    START, add_item, get_json, greeted, levels, pass, post, refused, running_kept, running_scripted, trial_flow,
+    trial_script,
+};
 
 const DAY: u64 = 24 * 60 * 60 * 1000;
 
@@ -121,14 +124,233 @@ async fn all_time_gives_the_merge_and_what_was_spent_on_each_cell_and_model() {
         json!([
             {
                 "start": week, "spent": spent, "pinged": nothing, "merged": 1, "cancelled": 0, "added": 2, "sentBack": 0,
-                "failed": 0
+                "failed": 0, "outsideMain": 0, "unreachable": 0
             },
             {
                 "start": before, "spent": nothing, "pinged": nothing, "merged": 0, "cancelled": 0, "added": 0,
-                "sentBack": 0, "failed": 0
+                "sentBack": 0, "failed": 0, "outsideMain": 0, "unreachable": 0
             },
         ])
     );
+}
+
+// What the engine says of main's commits: the commits that came in by no pull request of a work it merged, from after
+// the latest work it merged and kept no pull request for (here the one work, which the script's carriers merged without
+// one), and the merges recorded that main does not hold. The loop is told the commits main has, as its watch says them;
+// before it is told any, nothing is said of the project, and a read that failed is said with why and counts none. Seconds
+// of paused time, in one run of the engine.
+#[tokio::test(start_paused = true)]
+async fn the_system_says_which_commits_of_main_came_in_outside_the_flow() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path().join("store.sqlite")).unwrap();
+    let carriers = service::Scripted::new({
+        let mut script = trial_script();
+        script.flows.get_mut("trial").unwrap().rounds[0].asks = None;
+        script
+    })
+    .carriers();
+    let (running, _, handle) = running_kept(
+        Box::new(store),
+        dir,
+        carriers,
+        &trial_flow(),
+        levels(),
+        web::items_cache::BOUND_MS,
+    );
+    let router = &running.router;
+    let item = json!({
+        "title": "Greet the user",
+        "dependsOn": [],
+        "project": "trial",
+        "flow": "trial",
+        "writes": [{ "block": "request", "content": "Greet the user, please.", "value": null }],
+    });
+    assert_eq!(add_item(router, &item).await.0, StatusCode::OK);
+    post(router, "/api/v1/works/2/acts", &json!({ "kind": "resume" })).await;
+    pass(60_000).await;
+    let page = get_json(router, "/api/v1/works/2").await;
+    let merged = page["summary"]["now"]["time"].as_u64().expect("it merged");
+    let system = get_json(router, "/api/v1/system").await;
+    assert_eq!(
+        system["outsideMain"],
+        json!([]),
+        "nothing is said before the watch says the commits"
+    );
+    let commit = |sha: &str, time: u64, pulls: Vec<u64>| driver::main_line::MainCommit {
+        sha: sha.to_string(),
+        time,
+        author: "Ada".to_string(),
+        subject: format!("Commit {sha}"),
+        pulls,
+    };
+    handle.main_line(
+        "trial",
+        Ok(Some(vec![
+            commit("before", merged - 1, vec![]),
+            commit("by-hand", merged + 1, vec![40]),
+            commit("pushed", merged + 2, vec![]),
+        ])),
+    );
+    pass(1).await;
+    let system = get_json(router, "/api/v1/system").await;
+    let main = &system["outsideMain"];
+    assert_eq!(main.as_array().unwrap().len(), 1, "{system}");
+    assert_eq!(main[0]["project"], "trial");
+    assert_eq!(
+        main[0]["since"], merged,
+        "commits are counted from the merge the engine kept no pull request for"
+    );
+    assert_eq!(main[0]["untold"], json!([{ "work": 2, "item": 2, "at": merged }]));
+    let shas: Vec<&str> = (main[0]["commits"].as_array().unwrap().iter())
+        .map(|c| c["sha"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        shas,
+        ["pushed", "by-hand"],
+        "the latest first, the one before the merge not counted: {system}"
+    );
+    assert_eq!(main[0]["unreachable"], json!([]));
+    // Each week counts them where they were committed.
+    let week = START - DAY;
+    let weeks = get_json(router, &format!("/api/v1/system?weeks={week}")).await;
+    assert_eq!(weeks["weeks"][0]["outsideMain"], 2, "{weeks}");
+    assert_eq!(weeks["weeks"][0]["unreachable"], 0);
+    // A look that failed is said with why, and counts no commit and no merge.
+    handle.main_line("trial", Err("git failed".to_string()));
+    pass(1).await;
+    let failed = get_json(router, "/api/v1/system").await;
+    assert_eq!(failed["outsideMain"][0]["cannot"]["kind"], "unread", "{failed}");
+    assert_eq!(failed["outsideMain"][0]["cannot"]["why"], "git failed");
+    assert_eq!(failed["outsideMain"][0]["commits"], json!([]));
+    // A host with no pull requests is said so.
+    handle.main_line("trial", Ok(None));
+    pass(1).await;
+    let without = get_json(router, "/api/v1/system").await;
+    assert_eq!(
+        without["outsideMain"][0]["cannot"],
+        json!({ "kind": "without" }),
+        "{without}"
+    );
+}
+
+/// The trial's agents, whose first round of the work W2 says the pull request #10 it is checked through, and whose later
+/// rounds say #11 in its place.
+struct Repulling {
+    agents: std::sync::Arc<dyn service::Rounds>,
+    said: std::sync::atomic::AtomicUsize,
+}
+
+impl service::Rounds for Repulling {
+    fn give(&self, round: service::Round, reply: service::RoundReply) {
+        if round.work.0 == 2 {
+            let n = self.said.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let number = if n == 0 { 10 } else { 11 };
+            reply
+                .hosting()
+                .pulled(number, format!("https://github.com/o/r/pull/{number}"));
+        }
+        self.agents.give(round, reply);
+    }
+
+    fn stop(&self, round: service::Round, reply: service::RoundReply) {
+        self.agents.stop(round, reply);
+    }
+}
+
+// A work that was checked through two pull requests is the work of the latest alone, as the engine keeps them: a commit
+// of the first, left and not merged by the engine, is outside the flow where someone merges it into main, and the first
+// is no merge main fails to hold; the latest is a merge main fails to hold where no commit came in by it. The span cuts
+// both lists and each week counts the ones that happened in it. Seconds of paused time, in one run of the engine.
+#[tokio::test(start_paused = true)]
+async fn a_work_with_two_pull_requests_is_the_work_of_the_latest_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path().join("store.sqlite")).unwrap();
+    let mut script = trial_script();
+    script.flows.get_mut("trial").unwrap().rounds[0].asks = None;
+    let mut carriers = service::Scripted::new(script).carriers();
+    carriers.agents = std::sync::Arc::new(Repulling {
+        agents: carriers.agents.clone(),
+        said: std::sync::atomic::AtomicUsize::new(0),
+    });
+    let (running, _, handle) = running_kept(
+        Box::new(store),
+        dir,
+        carriers,
+        &trial_flow(),
+        levels(),
+        web::items_cache::BOUND_MS,
+    );
+    let router = &running.router;
+    let item = json!({
+        "title": "Greet the user",
+        "dependsOn": [],
+        "project": "trial",
+        "flow": "trial",
+        "writes": [{ "block": "request", "content": "Greet the user, please.", "value": null }],
+    });
+    assert_eq!(add_item(router, &item).await.0, StatusCode::OK);
+    post(router, "/api/v1/works/2/acts", &json!({ "kind": "resume" })).await;
+    pass(60_000).await;
+    let page = get_json(router, "/api/v1/works/2").await;
+    let merged = page["summary"]["now"]["time"].as_u64().expect("it merged");
+    let commit = |sha: &str, pulls: Vec<u64>| driver::main_line::MainCommit {
+        sha: sha.to_string(),
+        time: merged + 1,
+        author: "Ada".to_string(),
+        subject: format!("Commit {sha}"),
+        pulls,
+    };
+    // Main holds the latest pull request and not the first: the first is no merge main fails to hold.
+    handle.main_line("trial", Ok(Some(vec![commit("latest", vec![11])])));
+    pass(1).await;
+    let system = get_json(router, "/api/v1/system").await;
+    let main = &system["outsideMain"][0];
+    assert_eq!(main["untold"], json!([]), "the work kept its pull requests: {system}");
+    assert_eq!(main["commits"], json!([]), "{system}");
+    assert_eq!(main["unreachable"], json!([]), "{system}");
+    // Main holds the first and not the latest: the first is no pull request of the work, so that its commit is outside
+    // the flow, and the latest is the merge main fails to hold.
+    handle.main_line("trial", Ok(Some(vec![commit("first", vec![10])])));
+    pass(1).await;
+    let system = get_json(router, "/api/v1/system").await;
+    let main = &system["outsideMain"][0];
+    let shas: Vec<&str> = (main["commits"].as_array().unwrap().iter())
+        .map(|c| c["sha"].as_str().unwrap())
+        .collect();
+    assert_eq!(shas, ["first"], "{system}");
+    let pulls: Vec<u64> = (main["unreachable"].as_array().unwrap().iter())
+        .map(|m| m["pull"].as_u64().unwrap())
+        .collect();
+    assert_eq!(pulls, [11], "{system}");
+    // A span of two weeks that holds both lists counts each in the week it happened in: the commit and the merge fell in
+    // the later week, none in the earlier.
+    let (week, before) = (START - DAY, START - 8 * DAY);
+    let weeks = get_json(router, &format!("/api/v1/system?weeks={before},{week}")).await;
+    let counts = |week: &Value| {
+        (
+            week["outsideMain"].as_u64().unwrap(),
+            week["unreachable"].as_u64().unwrap(),
+        )
+    };
+    assert_eq!(weeks["weeks"][0]["start"], week, "{weeks}");
+    assert_eq!(counts(&weeks["weeks"][0]), (1, 1), "{weeks}");
+    assert_eq!(counts(&weeks["weeks"][1]), (0, 0), "{weeks}");
+    assert_eq!(
+        weeks["outsideMain"][0]["commits"].as_array().unwrap().len(),
+        1,
+        "{weeks}"
+    );
+    assert_eq!(
+        weeks["outsideMain"][0]["unreachable"].as_array().unwrap().len(),
+        1,
+        "{weeks}"
+    );
+    // A span that begins after both cuts both lists, and no week counts what it cut.
+    let after = merged + 2;
+    let cut = get_json(router, &format!("/api/v1/system?weeks={after}")).await;
+    assert_eq!(cut["outsideMain"][0]["commits"], json!([]), "{cut}");
+    assert_eq!(cut["outsideMain"][0]["unreachable"], json!([]), "{cut}");
+    assert_eq!(counts(&cut["weeks"][0]), (0, 0), "{cut}");
 }
 
 // What the works waited for, over the span and in each week: each cause in its order with how often, how long and the
@@ -1328,6 +1550,168 @@ fn an_item_merged_outside_the_engine_is_counted_as_neither_a_merge_nor_a_cancel_
         (&json!(0), &json!(0), &json!(2)),
         "{weekly}"
     );
+}
+
+/// A driver of the trial flow with the policy the System view reads costs by, as the tests of works ended outside the
+/// engine open it.
+fn driver_of_the_trial() -> (driver::Driver, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path().join("store.sqlite")).unwrap();
+    let flow = flow::compile(
+        &flow::read(&crate::routes::trial_dir().join("flow")).unwrap(),
+        &crate::routes::trial_has(&flow::Source::default()),
+    )
+    .unwrap();
+    let policy = driver::Policy {
+        samples: 2,
+        program: "claude".to_string(),
+        model_of: Box::new(|_, model| model.to_string()),
+        model: Box::new(|_, _| Some(opus().model)),
+        changed: None,
+        warm: None,
+    };
+    let (driver, _) = driver::Driver::open(
+        Box::new(store),
+        vec![flow, crate::routes::deliver_flow()],
+        10,
+        Some(policy),
+        None,
+        work::Time(START),
+    )
+    .unwrap();
+    (driver, dir)
+}
+
+/// Ends the item of the work as merged outside the engine by this pull request at `at`, and lets the round under way
+/// return, so that the work has ended.
+fn ended_outside(driver: &mut driver::Driver, work: store::WorkNumber, pull: u64, at: u64) {
+    let item = driver.work(work).unwrap().item.number;
+    let run = driver.work(work).unwrap().work.records.rounds.last().unwrap().run;
+    let ended = vec![(item, driver::Asked::MergedOutside(pull))];
+    (driver.change(work::Time(at), Some("Done in a session."), ended)).unwrap();
+    let returned = engine::Event::Returned {
+        run,
+        came: engine::Came::default(),
+        spent: engine::Spent::NOTHING,
+    };
+    happened(driver, at + 10_000, work, returned);
+}
+
+fn main_commit(sha: &str, time: u64, pulls: Vec<u64>) -> driver::main_line::MainCommit {
+    driver::main_line::MainCommit {
+        sha: sha.to_string(),
+        time,
+        author: "Ada".to_string(),
+        subject: format!("Commit {sha}"),
+        pulls,
+    }
+}
+
+// The merge of a work whose item was ended as merged outside the engine is read from the records, by its pull request:
+// where main holds no commit that came in by it, it is listed with the work, the item, the pull request, when it was
+// recorded and that its item was ended as merged outside; where a commit came in by it, it is not, but the commit is
+// still outside the flow, for the engine did not merge it. The week the merge was recorded in counts it. Reference:
+// acceptance 5 and 6 of the work (a work that ended `MergedOutside` is no work of the flow; a merge whose pull request
+// is the pull request of no commit of main is unreachable).
+#[test]
+fn a_merge_recorded_outside_the_engine_is_unreachable_until_a_commit_came_in_by_its_pull_request() {
+    const S: u64 = 1000;
+    let (mut driver, _dir) = driver_of_the_trial();
+    let work = planned(&mut driver, START, 10 * S, 1_000);
+    let item = driver.work(work).unwrap().item.number;
+    ended_outside(&mut driver, work, 559, START + 100 * S);
+    let over = |driver: &driver::Driver, span: &[u64]| {
+        serde_json::to_value(web::system::System::of(driver, work::Time(START + 200 * S), span).unwrap()).unwrap()
+    };
+
+    driver.main_line(
+        work::Time(START + 150 * S),
+        "trial",
+        Ok(Some(vec![main_commit("pushed", START + 150 * S, vec![])])),
+    );
+    let system = over(&driver, &[]);
+    let main = &system["outsideMain"][0];
+    assert_eq!(main["cannot"], Value::Null, "{system}");
+    assert_eq!(
+        main["unreachable"],
+        json!([{
+            "work": work.0, "item": item.0, "at": START + 100 * S, "pull": 559, "by": "outside",
+            "why": "Done in a session."
+        }]),
+        "{system}"
+    );
+    assert_eq!(main["commits"].as_array().map(Vec::len), Some(1), "{system}");
+    let weekly = over(&driver, &[START - DAY]);
+    assert_eq!(weekly["weeks"][0]["unreachable"], 1, "{weekly}");
+    assert_eq!(weekly["weeks"][0]["outsideMain"], 1, "{weekly}");
+
+    // A commit came in by the pull request: the merge is on main. The commit is outside the flow all the same.
+    driver.main_line(
+        work::Time(START + 160 * S),
+        "trial",
+        Ok(Some(vec![main_commit("by-hand", START + 150 * S, vec![559])])),
+    );
+    let system = over(&driver, &[]);
+    let main = &system["outsideMain"][0];
+    assert_eq!(main["unreachable"], json!([]), "{system}");
+    assert_eq!(main["commits"][0]["sha"], "by-hand", "{system}");
+    assert_eq!(main["commits"][0]["pulls"], json!([559]), "{system}");
+    let weekly = over(&driver, &[START - DAY]);
+    assert_eq!(weekly["weeks"][0]["unreachable"], 0, "{weekly}");
+    assert_eq!(weekly["weeks"][0]["outsideMain"], 1, "{weekly}");
+}
+
+// Each project's main is read against that project's works alone: a merge another project's main holds, or fails to
+// hold, is no merge of this one, and a project whose main is read before any work of it is added counts no commit and
+// has no time to count from, whatever the others have. Two projects each end a work as merged outside by a pull request
+// of its own; the main of one holds the other's pull request, and holds none of its own; a third project has a main and
+// no work. Fails where a project's main is read against every project's works (the first project would list the
+// second's merge too, and the third count its commit from the others' first work), or where a project with no work is
+// left out. Reference: acceptance 5 (a project with no work has no time to count from), 6 and 8.
+#[test]
+fn a_projects_main_is_read_against_the_works_of_that_project_alone() {
+    const S: u64 = 1000;
+    let (mut driver, _dir) = driver_of_the_trial();
+    let trial = planned_in(&mut driver, "trial", START, 10 * S, 1_000);
+    let other = planned_in(&mut driver, "other", START + 60 * S, 10 * S, 1_000);
+    ended_outside(&mut driver, trial, 559, START + 100 * S);
+    ended_outside(&mut driver, other, 560, START + 120 * S);
+    driver.main_line(work::Time(START + 150 * S), "trial", Ok(Some(vec![])));
+    driver.main_line(
+        work::Time(START + 150 * S),
+        "other",
+        Ok(Some(vec![main_commit("held", START + 140 * S, vec![559])])),
+    );
+    driver.main_line(
+        work::Time(START + 150 * S),
+        "bare",
+        Ok(Some(vec![main_commit("pushed", START + 140 * S, vec![])])),
+    );
+    let system =
+        serde_json::to_value(web::system::System::of(&driver, work::Time(START + 200 * S), &[]).unwrap()).unwrap();
+    let projects: Vec<&str> = (system["outsideMain"].as_array().unwrap().iter())
+        .map(|main| main["project"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        projects,
+        ["bare", "other", "trial"],
+        "in the order of the projects' names: {system}"
+    );
+    let pulls = |project: usize| -> Vec<u64> {
+        (system["outsideMain"][project]["unreachable"].as_array().unwrap().iter())
+            .map(|merge| merge["pull"].as_u64().unwrap())
+            .collect()
+    };
+    assert_eq!(
+        pulls(1),
+        [560],
+        "the other project's own merge, whatever the first holds: {system}"
+    );
+    assert_eq!(pulls(2), [559], "the first project's own merge alone: {system}");
+    let bare = &system["outsideMain"][0];
+    assert_eq!(bare["commits"], json!([]), "{system}");
+    assert_eq!(bare["unreachable"], json!([]), "{system}");
+    assert_eq!(bare["since"], Value::Null, "{system}");
 }
 
 // How often the budget of a project's fast workflow kept the tests of a call of run_tests from their end is given by
