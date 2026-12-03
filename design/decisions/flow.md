@@ -7,6 +7,10 @@ A flow is data in files of wf-agents' own format: the engine's compiler checks t
 - rejected: an agent proposed writing the flow with XState; the owner rejected it, because the flow's own table was enough, and the flow needed no nested states or parallel regions.
 - rejected: an agent proposed drawing the changed chart from the Chinese source with the old generator, and copying each change into the repository's English definition; the owner rejected it, because the chart is to be drawn from the repository's definition, the one source.
 
+### decision a-flow-is-laid-out-one-thing-to-a-file
+A flow's `flow.toml` holds only what is the flow's as a whole; each line, block, named test and cell is in a file of its own, and the compiler reads no other layout.
+- replaced: A flow written before it was laid out, every thing in its `flow.toml`, still read beside the laid-out one, was on main; the owner changed it, because only tests wrote one and the compiler kept a second reading for it.
+
 ### decision what-agents-are-sent-is-in-the-flows-files
 Everything the engine sends agents, writes on GitHub and says on the owner's cards is in the flow's files, not in the code or the installation's settings; a project's own paths are in its declaration.
 - rejected: an agent proposed keeping the paths of the project's guide, constitution and tree rules, and the owner's language, in the installation's settings; the owner rejected it, because he checks the flow's files for repetition, copies and hard-coding, and the page for what the files lack.

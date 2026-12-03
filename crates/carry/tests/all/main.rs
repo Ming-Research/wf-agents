@@ -9,6 +9,5 @@ mod cost;
 mod gate;
 mod logins;
 mod real;
-mod repair;
 mod settings_reading;
 mod workflows;

@@ -54,7 +54,6 @@ mod mains;
 mod migrate;
 mod nightly;
 mod observations;
-pub mod repair;
 mod tables;
 mod talks;
 

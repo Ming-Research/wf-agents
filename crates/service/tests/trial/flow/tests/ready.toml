@@ -1,0 +1,4 @@
+says = "Every item this one depends on has merged"
+kind = "all"
+reads = ["dependencies"]
+is = "merged"

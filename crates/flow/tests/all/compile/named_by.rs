@@ -12,7 +12,7 @@ const MERGE_INPUTS: &str = r#"watches = ["ci"]"#;
 fn merge_named_by(block: &str) -> flow::Source {
     edit(
         valid(),
-        "merge.toml",
+        "cells/merge.toml",
         MERGE_INPUTS,
         &format!("{MERGE_INPUTS}\nnamed_by = \"{block}\""),
     )
@@ -34,7 +34,7 @@ fn a_merge_is_named_by_a_block_the_flow_declares() {
     assert_eq!(
         faults(&merge_named_by("title")),
         [at(
-            "merge.toml",
+            "cells/merge.toml",
             "named_by",
             NoSuchBlock {
                 block: "title".to_string()
