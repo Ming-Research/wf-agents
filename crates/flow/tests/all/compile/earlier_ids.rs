@@ -7,12 +7,12 @@ use decide::CellId;
 use flow::FaultKind::*;
 use flow::{FLOW_FILE, Renumbering, Source};
 
-use crate::support::{at, compiled, edit, faults, laid_out};
+use crate::support::{at, compiled, edit, faults, valid};
 
-/// The small flow laid out one thing to a file, its `flow.toml` holding this table of earlier ids.
+/// The small flow, its `flow.toml` holding this table of earlier ids.
 fn with_table(table: &str) -> Source {
     edit(
-        laid_out(),
+        valid(),
         FLOW_FILE,
         "data = [\"request\", \"main\"]",
         &format!("data = [\"request\", \"main\"]\nearlier_ids = {table}"),
@@ -43,7 +43,7 @@ fn a_renumbering_that_moves_a_cell_past_its_stage_or_takes_out_the_cell_whose_id
     let taken = compiled(&with_table(r#"[{ ids = { T4 = "T3" }, taken_out = ["T3"] }]"#));
     assert_eq!(taken.earlier_ids[0].taken_out, vec![CellId::from("T3")]);
     // A flow that writes no table has none.
-    assert_eq!(compiled(&laid_out()).earlier_ids, Vec::new());
+    assert_eq!(compiled(&valid()).earlier_ids, Vec::new());
 }
 
 #[test]

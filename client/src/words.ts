@@ -62,7 +62,6 @@ export function lineKeys(line: Line): [string, string][] {
   const keys: [string, string][] = [];
   if (line.levelsAbove !== 0) keys.push(['levels_above', `${line.levelsAbove}`]);
   if (line.readsOnly) keys.push(['reads_only', 'true']);
-  if (line.system.length > 0) keys.push(['system', listed(line.system)]);
   if (line.rules.length > 0) keys.push(['rules', listed(line.rules)]);
   return keys;
 }
@@ -131,7 +130,7 @@ export function faultWords(fault: Fault): string {
     case 'engineHasLine':
       return `An engine's cell runs in no session, but names the line ${w.line}.`;
     case 'noSuchLine':
-      return `The line ${w.line} is not declared in flow.toml.`;
+      return `The line ${w.line} has no file lines/${w.line}.toml.`;
     case 'noTask':
       return "An agent's cell has no task, or one of no words: its agent would be told nothing to do.";
     case 'noTaskFile':
@@ -157,13 +156,9 @@ export function faultWords(fault: Fault): string {
     case 'unknownTool':
       return `The engine has no tool named "${w.tool}".`;
     case 'noSuchRules':
-      return `The line names the rules ${w.name}, but the flow has no rules/${w.name}.md.`;
+      return `The line names the rules ${w.name}, but rules.toml beside the flows has no set ${w.name}.`;
     case 'enginePart':
       return `The engine places ${w.name} in every system prompt itself: a line names only its own sets of rules.`;
-    case 'rulesNamedAsEnginePart':
-      return `A set of rules is named ${w.name}, which is a part the engine places in every system prompt itself.`;
-    case 'unusedRules':
-      return `No line names the rules ${w.name}, so no agent would be given them.`;
     case 'readsOnlyAndTestsOnly':
       return "The line says its agents change only the project's tests, and that they only read, which changes no file.";
     case 'valuesEmpty':
@@ -191,7 +186,7 @@ export function faultWords(fault: Fault): string {
     case 'noteIsAChoice':
       return `${w.block} is a note, but it is a choice, and a note is words to a cell.`;
     case 'noSuchBlock':
-      return `The block ${w.block} is not declared in flow.toml.`;
+      return `The block ${w.block} is defined by no file of the flow: it has no blocks/${w.block}.toml and is not among the engine's data the flow names.`;
     case 'notAnOutput':
       return `The cell must write ${w.block} every time, but ${w.block} is not among the blocks it may write.`;
     case 'noSuchData':
@@ -253,7 +248,7 @@ export function faultWords(fault: Fault): string {
     case 'lastHasCondition':
       return 'The last cell has a condition, but a work ends when its last cell has a record, so it always runs.';
     case 'undeclaredTest':
-      return `The test ${w.test} is not declared in flow.toml.`;
+      return `The test ${w.test} has no file tests/${w.test}.toml.`;
     case 'readsEmpty':
       return `The test ${w.test} reads no block.`;
     case 'testNamesNoValue':

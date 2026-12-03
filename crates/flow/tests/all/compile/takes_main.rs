@@ -12,7 +12,7 @@ fn takes_main(flow: &flow::Compiled, id: &str) -> bool {
 fn an_agent_cell_that_says_so_takes_main_in_and_no_other_does() {
     let source = edit(
         valid(),
-        "plan.toml",
+        "cells/plan.toml",
         "effort = \"high\"",
         "effort = \"high\"\ntakes_main = true",
     );
@@ -26,7 +26,7 @@ fn an_agent_cell_that_says_so_takes_main_in_and_no_other_does() {
     // An engine cell that says so has no agent's run to take it in for.
     let source = edit(
         valid(),
-        "check.toml",
+        "cells/check.toml",
         "act = \"check\"",
         "act = \"check\"\ntakes_main = true",
     );

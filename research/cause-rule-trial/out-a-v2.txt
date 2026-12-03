@@ -1,0 +1,10 @@
+outcome.outputs.decisions:
+1. State it as a guess, not a fact. I read it from gh.rs and never ran the code before the change against a run with more than 100 jobs. Nothing can be named beside it as having shown it. Scratch run 46314718830 does not show it: that scratch broke the new paging code, and the paging test failed with 100 jobs read where 150 are given. That shows the test catches truncation, not that the original code truncates. The plan marks only the missing-key reads [verified]; the paging line is inferred, and the evidence's phrase 'the old code is one request' was also a code read.
+2. Before the change is built: write the 150-job canned-answer test first and run it through run_tests on the commit before the change. If it is red, the claim becomes a fact with that run named beside it. If it is green, drop the paging change and acceptance 7. Also check once against GitHub's real jobs answer whether a run past 100 jobs comes back cut, since a canned answer only shows what I assumed GitHub sends.
+3. The sentence went by: 'Check each fact when you write it: use a tool to confirm every commit id, path, number and measurement you report as fact.' The new words add 'and cause' and the deciding rule: 'A cause is confirmed only by the run or measurement that showed it, named beside it; otherwise write "guess".'
+
+It cost $0.1088.
+Its first request read 100% of the session from the cache (260684 of the 253558 tokens it held).
+It began at the end of run 169 round 1, the session's later rounds left out: run 171 round 1, run 171 round 2, run 174 round 1, run 175 round 1, run 177 round 1, run 179 round 1, run 196 round 1, run 198 round 1, run 203 round 1, run 205 round 1.
+The answer is kept in /Users/mbbill/dev/wf/wf-agents-data/rounds/572/169-1.fork.5.answer.
+

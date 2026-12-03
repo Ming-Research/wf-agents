@@ -12,18 +12,17 @@ fn forked() -> Compiled {
         runs = 3
         returns = 2
         calls = 3
-        [lines.main]
-        [blocks.request]
-        people = true
-        [blocks.choice]
-        values = ["yes", "no"]
-        [blocks.notes]
-        [tests.more]
-        says = "The asker wants more"
-        kind = "any"
-        reads = ["choice"]
-        is = "yes"
     "#;
+    let parts = [
+        ("lines/main.toml", ""),
+        ("blocks/request.toml", "from = \"owner\"\n"),
+        ("blocks/choice.toml", "values = [\"yes\", \"no\"]\n"),
+        ("blocks/notes.toml", ""),
+        (
+            "tests/more.toml",
+            "says = \"The asker wants more\"\nkind = \"any\"\nreads = [\"choice\"]\nis = \"yes\"\n",
+        ),
+    ];
     let ask = "title = \"Ask\"\nkind = \"agent\"\neffort = \"high\"\nline = \"main\"\ntask = \"Ask whether more is wanted.\"\n\
                watches = [\"request\"]\noutputs = [\"choice\"]\n[kinds]\nrequest = \"last_and_latest\"\n";
     let extra = "title = \"Extra\"\nkind = \"agent\"\neffort = \"high\"\nline = \"main\"\ntask = \"Write the notes.\"\n\
@@ -35,7 +34,7 @@ fn forked() -> Compiled {
             .iter()
             .map(|(id, text)| (id.to_string(), text.to_string()))
             .collect(),
-        ..Default::default()
+        files: test_support::texts(&parts),
     };
     compile(&source, &has(&[])).expect("the definition compiles")
 }

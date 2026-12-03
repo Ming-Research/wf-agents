@@ -111,7 +111,6 @@ function flowOf(
     levelsAbove: 0,
     file: `lines/${l}.toml`,
     readsOnly: false,
-    system: [],
     rules: [],
   }));
   return {
@@ -1117,7 +1116,7 @@ function pageOf(
   const cells: CellDetail[] = FLOW.cells.map((c) => ({
     cell: c.id,
     needs: [],
-    inputs: c.watches.flatMap((w) => w.blocks).map((block) => ({ block, current: null, known: null, changed: false })),
+    inputs: c.watches.flatMap((w) => w.blocks).map((block) => ({ block, current: null, changed: false })),
   }));
   return {
     summary,

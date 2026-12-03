@@ -161,13 +161,14 @@ fn a_valid_flow_compiles_to_what_the_engine_needs_of_its_cells_blocks_tests_and_
     );
 
     let ids = |cells: &[&str]| cells.iter().map(|&c| c.into()).collect();
-    let block = |values: Option<&[&str]>,
+    let block = |file: &str,
+                 values: Option<&[&str]>,
                  writers: &[&str],
                  who: (bool, Option<&str>),
                  readers: &[&str],
                  conditions: &[&str]| {
         Block {
-            file: FLOW_FILE.to_string(),
+            file: file.to_string(),
             values: values.map(|v| v.iter().map(|s| s.to_string()).collect()),
             default: None,
             what: None,
@@ -197,25 +198,51 @@ fn a_valid_flow_compiles_to_what_the_engine_needs_of_its_cells_blocks_tests_and_
     let none = (false, None);
     let people = (true, None);
     let yes_no: Option<&[&str]> = Some(&["yes", "no"]);
-    let mut reply = block(None, &["answer"], none, &[], &[]);
+    let mut reply = block("blocks/reply.toml", None, &["answer"], none, &[], &[]);
     reply.readers.shown = true;
     let tested = |mut block: Block, test: &str| {
         block.readers.tests = vec![test.into()];
         block
     };
     let expected: BTreeMap<BlockId, Block> = [
-        ("request", block(None, &[], people, &["plan"], &[])),
+        (
+            "request",
+            block("../data/request.toml", None, &[], people, &["plan"], &[]),
+        ),
         (
             "plan",
-            block(None, &["plan"], none, &["judge", "design", "answer"], &[]),
+            block(
+                "blocks/plan.toml",
+                None,
+                &["plan"],
+                none,
+                &["judge", "design", "answer"],
+                &[],
+            ),
         ),
-        ("opinions", block(None, &["judge"], people, &["plan"], &[])),
+        (
+            "opinions",
+            block("blocks/judging/opinions.toml", None, &["judge"], people, &["plan"], &[]),
+        ),
         (
             "needs_design",
-            block(Some(&["yes", "no"]), &["judge"], none, &[], &["design"]),
+            block(
+                "blocks/judging/needs_design.toml",
+                Some(&["yes", "no"]),
+                &["judge"],
+                none,
+                &[],
+                &["design"],
+            ),
         ),
-        ("design", block(None, &["design"], none, &["check"], &[])),
-        ("comments", block(None, &[], people, &["answer"], &[])),
+        (
+            "design",
+            block("blocks/design.toml", None, &["design"], none, &["check"], &[]),
+        ),
+        (
+            "comments",
+            block("blocks/comments.toml", None, &[], people, &["answer"], &[]),
+        ),
         ("reply", reply),
         (
             "main",
@@ -224,20 +251,36 @@ fn a_valid_flow_compiles_to_what_the_engine_needs_of_its_cells_blocks_tests_and_
                     "text".to_string(),
                     "The main branch {main} is at {head}.".to_string(),
                 )]),
-                ..block(None, &[], (false, Some("main")), &["check"], &[])
+                ..block("../data/main.toml", None, &[], (false, Some("main")), &["check"], &[])
             },
         ),
         (
             "ci",
             tested(
-                block(Some(&["green", "red"]), &["check"], none, &["merge"], &[]),
+                block(
+                    "blocks/check/ci.toml",
+                    Some(&["green", "red"]),
+                    &["check"],
+                    none,
+                    &["merge"],
+                    &[],
+                ),
                 "may_merge",
             ),
         ),
-        ("commented", tested(block(yes_no, &[], people, &[], &[]), "has_comment")),
+        (
+            "commented",
+            tested(
+                block("blocks/owner/commented.toml", yes_no, &[], people, &[], &[]),
+                "has_comment",
+            ),
+        ),
         (
             "confirmed",
-            tested(block(yes_no, &[], people, &[], &[]), "plan_confirmed"),
+            tested(
+                block("blocks/owner/confirmed.toml", yes_no, &[], people, &[], &[]),
+                "plan_confirmed",
+            ),
         ),
     ]
     .into_iter()
@@ -274,11 +317,11 @@ fn a_valid_flow_compiles_to_what_the_engine_needs_of_its_cells_blocks_tests_and_
 fn faults_in_several_files_are_all_reported_flow_toml_first_then_the_cells_in_the_order_of_the_walk() {
     let source = edit(
         valid(),
-        "check.toml",
+        "cells/check.toml",
         "kind = \"engine\"",
         "kind = \"engine\"\nline = \"engineer\"",
     );
-    let source = edit(source, "plan.toml", "line = \"engineer\"", "line = \"designer\"");
+    let source = edit(source, "cells/plan.toml", "line = \"engineer\"", "line = \"designer\"");
     let source = edit(source, FLOW_FILE, "calls = 40", "calls = 0");
     let no_line = NoSuchLine {
         line: "designer".to_string(),
@@ -290,8 +333,8 @@ fn faults_in_several_files_are_all_reported_flow_toml_first_then_the_cells_in_th
         faults(&source),
         [
             at(FLOW_FILE, "limits.calls", LimitOutOfRange { value: 0 }),
-            at("plan.toml", "line", no_line),
-            at("check.toml", "line", engine),
+            at("cells/plan.toml", "line", no_line),
+            at("cells/check.toml", "line", engine),
         ]
     );
 }
