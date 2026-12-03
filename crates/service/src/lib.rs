@@ -153,6 +153,12 @@ pub enum Message {
     },
     /// What the engine read of a nightly workflow of a project on main.
     Nightly { read: store::NightlyRead },
+    /// What the watch of a project's main read of its first-parent commits, with the pull requests the host says they came
+    /// in by; none where the host has no pull requests; or why it could not.
+    MainLine {
+        project: String,
+        read: Result<Option<Vec<driver::main_line::MainCommit>>, String>,
+    },
     /// The nightly workflows a project's declaration names, as the engine starts.
     NightlyDeclared { project: String, workflows: Vec<String> },
     /// The owner pauses every work going on in one batch (`pause`), or lets on every work paused in a batch.
@@ -655,6 +661,10 @@ impl Service {
             Message::MainUnread { project, why } => {
                 let now = self.now()?;
                 self.driver.main_unread(now, &project, &why);
+            }
+            Message::MainLine { project, read } => {
+                let now = self.now()?;
+                self.driver.main_line(now, &project, read);
             }
             Message::Due { work, call } => {
                 // A wait withdrawn with its run has its result already, and the timer that went on is told nothing.
@@ -1750,6 +1760,17 @@ impl Handle {
         // default: new in this work, and the send fails only where the loop has ended, as its doc says; the unread head
         // itself is kept by the loop (test:
         // a_head_the_watch_could_not_read_is_kept_since_its_first_look_and_a_head_said_ends_it).
+        let _ = self.to.send(message);
+    }
+
+    /// Says what the watch of the main branch of the project of this name read of its first-parent commits, or why it
+    /// could not, for the loop to keep; nothing where the loop has ended.
+    pub fn main_line(&self, project: &str, read: Result<Option<Vec<driver::main_line::MainCommit>>, String>) {
+        let message = Message::MainLine {
+            project: project.to_string(),
+            read,
+        };
+        // default: the send fails only where the loop has ended, as the doc says.
         let _ = self.to.send(message);
     }
 

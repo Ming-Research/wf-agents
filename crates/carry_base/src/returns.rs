@@ -9,7 +9,7 @@
 //! tools it asks for, each request of a tool one call; what it says beside its work, its observations, which are kept
 //! with it; and why it says the work changes each file the project protects, which the engine's look at the work's
 //! branch takes as the round ends and asks the owner with, and which is not kept with the return
-//! ([`crate::protected`]). What only its reading can see wrong with it against the cell is found as it is read and kept
+//! (`carry::protected`). What only its reading can see wrong with it against the cell is found as it is read and kept
 //! with it: a return of both kinds, a name in `dealt_with` that is none of what the cell is given, a tool the cell may
 //! not ask for, a name in `meaning_unchanged` that is none of the cell's blocks, a block it writes in `outputs` that is
 //! not among the cell's outputs or in a shape it does not take, and a question that recommends none of its options or
@@ -66,7 +66,7 @@ struct Outcome {
 
 /// What came back, as its reading finds it: what the engine takes of it, and, of a return that does the cell's work,
 /// why it says the work changes each file the project protects, by the file's path, which the engine's look at the
-/// work's branch as the round ends takes ([`crate::protected`]); none of a return that only asks for tools, which
+/// work's branch as the round ends takes (`carry::protected`); none of a return that only asks for tools, which
 /// cannot say it.
 #[derive(Debug)]
 pub struct Reading {
@@ -451,4 +451,4 @@ fn question(q: QuestionIn) -> Question {
 }
 
 #[cfg(test)]
-pub(crate) mod tests;
+mod tests;

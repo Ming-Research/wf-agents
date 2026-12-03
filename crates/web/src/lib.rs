@@ -29,6 +29,10 @@
 //! Wherever they are served, a request that could come from a page of another site is refused before it reaches a
 //! route, by the module `guard`.
 
+#![cfg_attr(
+    test,
+    allow(clippy::disallowed_methods, reason = "the tests start programs of their own")
+)]
 #[cfg(test)]
 #[macro_use]
 extern crate test_support;
@@ -41,6 +45,7 @@ mod guard;
 pub mod interface;
 pub mod items_cache;
 pub mod observations;
+pub mod outside;
 pub mod page;
 pub mod plan;
 pub mod pulls;

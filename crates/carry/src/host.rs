@@ -35,6 +35,7 @@ use tokio::sync::Mutex;
 use crate::commit_lines::Whose;
 use crate::git::Place;
 use crate::held::Stop;
+use crate::programs::Git;
 
 pub use github::GitHub;
 pub use local::Local;
@@ -301,6 +302,16 @@ pub trait Host: Send + Sync + 'static {
     /// The pull requests open on the host, whatever their branch; none where the host has no pull requests, as the
     /// local repository. An `Err` is why the host could not say, which says nothing of there being none.
     fn open_pulls(&self) -> impl Future<Output = Result<Option<Vec<OpenPull>>, String>> + Send;
+
+    /// For each of these commits of main, the numbers of the pull requests merged into main that it is part of, as the
+    /// host says them: none for a commit that was not merged by one (pushed to main alone). None where the host has no
+    /// pull requests, as the local repository. An `Err` is why the host could not say, which says nothing of a commit
+    /// being in none; a commit the host does not know is one it could not say of. A commit named is answered, whatever
+    /// the number of commits.
+    fn main_pulls(
+        &self,
+        commits: &[String],
+    ) -> impl Future<Output = Result<Option<std::collections::BTreeMap<String, Vec<u64>>>, String>> + Send;
 }
 
 /// The commit a call of `run_tests` runs, and what the worktree holds that is not in it.
@@ -355,7 +366,7 @@ pub(crate) async fn commit_to_run(
             return Ok(Err(Refusal::Uncommitted(changes)));
         }
         let untracked = git::untracked(&dir).await?;
-        let commit = git::git(&project.repo, &["rev-parse", &place.reference()]).await?;
+        let commit = git::git(Git::Read, &project.repo, &["rev-parse", &place.reference()]).await?;
         return Ok(Ok(ToRun { commit, untracked }));
     };
     // A name that begins with a dash would be read as an option by git, whatever follows it.
@@ -365,7 +376,12 @@ pub(crate) async fn commit_to_run(
         ))));
     }
     let spec = format!("{name}^{{commit}}");
-    let found = git::said(&dir, &["rev-parse", "--verify", "--quiet", "--end-of-options", &spec]).await?;
+    let found = git::said(
+        Git::Read,
+        &dir,
+        &["rev-parse", "--verify", "--quiet", "--end-of-options", &spec],
+    )
+    .await?;
     if found.ok && !found.out.is_empty() {
         return Ok(Ok(ToRun {
             commit: found.out,
@@ -481,5 +497,12 @@ impl<H: Host> Host for Arc<H> {
 
     async fn open_pulls(&self) -> Result<Option<Vec<OpenPull>>, String> {
         (**self).open_pulls().await
+    }
+
+    async fn main_pulls(
+        &self,
+        commits: &[String],
+    ) -> Result<Option<std::collections::BTreeMap<String, Vec<u64>>>, String> {
+        (**self).main_pulls(commits).await
     }
 }

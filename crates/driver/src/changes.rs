@@ -13,7 +13,9 @@
 //! item, and an item may come to depend on a cancelled one: a dependency on a cancelled item holds as one on a merged
 //! item does. One relation between items holds whatever is changed: an item that has merged depends on no item that has
 //! not ended. A work whose last cell has a run open, which merges as it finishes, is held to it as if it had merged: it
-//! is not made to depend on an item that has not ended, and an item it depends on is not reopened.
+//! is not made to depend on an item that has not ended, and an item it depends on is not reopened. A work with a round
+//! of its last cell under way, whose merge is being made, is not cancelled: the merge counts if it lands, and a cancel
+//! is judged again once the round has ended.
 //!
 //! An item's dependency on another may be made that other's main one ([`ItemChange::Main`]): the store keeps which one
 //! is main, and moves it as the dependencies and the cancels move it (crate `store`, [`store::Mains`]). An act is
@@ -68,6 +70,8 @@ pub struct Planned {
     /// Whether its work has a run of the last cell of its flow that is open: neither finished nor abandoned, so that the
     /// work merges as the run finishes.
     pub merging: bool,
+    /// Whether a round of that run is under way: the work's merge is being made, and what it comes to is not known.
+    pub merge_under_way: bool,
     /// How its work ended, where it has.
     pub ended: Option<End>,
     /// Whether its work's end is letting go of what it held, which a reopen would leave half done.
@@ -91,6 +95,10 @@ pub enum Unchangeable {
     /// Its work has a run of its last cell that is not abandoned: it merges as that run finishes, and a merge outside
     /// the engine would end it twice.
     MergingItself,
+    /// Its work has a round of its last cell under way, which merges it as it ends: a cancel is not taken while the
+    /// merge may land, since a work that has merged on main is not cancelled. Once the round has ended, a cancel is
+    /// judged as any.
+    MergeUnderWay,
     /// Its work has made its branch: what an item continues is what its branch was made from.
     Placed,
     /// It would depend on an item that depends on it already, by this way: from the item it was to depend on,
@@ -392,6 +400,14 @@ pub fn merging(flow: &Compiled, work: &Work) -> bool {
     })
 }
 
+/// Whether a round of the flow's last cell is under way: the work's merge is being made, and a cancel that came now
+/// would meet it ([`Unchangeable::MergeUnderWay`]).
+pub fn merge_under_way(flow: &Compiled, work: &Work) -> bool {
+    flow.cells
+        .last()
+        .is_some_and(|last| work.run_under_way(&last.id).is_some())
+}
+
 /// Whether the work has made its branch: a run of a cell whose act starts a work has handed in its return. A run that
 /// failed, or was refused, has not.
 pub fn placed(flow: &Compiled, work: &Work) -> bool {
@@ -446,6 +462,7 @@ fn judge_one(items: &BTreeMap<ItemNumber, Planned>, number: ItemNumber, asked: &
         return refused(Unchangeable::Ended(end));
     }
     match asked {
+        Asked::Cancel if planned.merge_under_way => refused(Unchangeable::MergeUnderWay),
         Asked::Reopen | Asked::Cancel => Ok(true),
         Asked::MergedOutside(pull) if *pull == 0 => Err(Refused::BadPull),
         Asked::MergedOutside(_) if planned.merging => refused(Unchangeable::MergingItself),

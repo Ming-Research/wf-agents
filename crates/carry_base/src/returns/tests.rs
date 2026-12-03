@@ -14,6 +14,8 @@ use serde_json::json;
 
 use super::*;
 
+use crate::beside;
+
 const FLOW: &str = r#"
 name = "returning"
 order = ["write", "merge"]
@@ -51,14 +53,14 @@ watches = ["ok"]
 
 /// The small flow, compiled against what it names. It is made of the same text every time, so a process compiles it
 /// once, at its first use, and every later use takes a copy.
-pub(crate) fn flow() -> Compiled {
+fn flow() -> Compiled {
     static ONCE: std::sync::OnceLock<Compiled> = std::sync::OnceLock::new();
     ONCE.get_or_init(|| compiled(FLOW, WRITE, &[])).clone()
 }
 
 /// A small flow of these definitions of the flow and of `write`, with the merge after it, the files of the small flow
 /// and these beside them, compiled against what the small flow names.
-pub(crate) fn compiled(flow: &str, write: &str, more: &[(&str, &str)]) -> Compiled {
+fn compiled(flow: &str, write: &str, more: &[(&str, &str)]) -> Compiled {
     let files = [
         ("lines/engineer.toml", ""),
         ("blocks/plan.toml", "shown = true\n"),
@@ -110,27 +112,16 @@ pub(crate) fn compiled(flow: &str, write: &str, more: &[(&str, &str)]) -> Compil
 }
 
 /// The cell `write`.
-pub(crate) fn cell(flow: &Compiled) -> &CellSpec {
+fn cell(flow: &Compiled) -> &CellSpec {
     (flow.cells.iter())
         .find(|c| c.id.as_str() == "write")
         .expect("the cell")
 }
 
-/// What is written beside the repository's flows. No test changes those files, so a process reads them once, at its
-/// first use, and every later use takes a copy.
-pub(crate) fn words() -> flow::agents::Agents {
-    static ONCE: std::sync::OnceLock<flow::agents::Agents> = std::sync::OnceLock::new();
-    let read = || {
-        let beside = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
-        flow::agents::read(&beside).expect("the words beside the repository's flows are read")
-    };
-    ONCE.get_or_init(read).clone()
-}
-
 /// What came back, read against the cell `write`.
 fn read(r: &Value) -> Result<Came, String> {
     let flow = flow();
-    came(r, &flow, cell(&flow), &words()).map(|reading| reading.came)
+    came(r, &flow, cell(&flow), &beside()).map(|reading| reading.came)
 }
 
 fn handed(block: &str, content: &str, matters: bool, value: Option<&str>) -> Handed {
@@ -191,7 +182,7 @@ fn a_block_named_as_written_with_its_meaning_unchanged_runs_no_cell() {
 #[test]
 fn a_return_that_names_the_owners_words_is_read_as_naming_them_and_leaves_their_answer_to_the_run_s_check() {
     let flow = flow();
-    let read = |r: &Value| came(r, &flow, cell(&flow), &words()).expect("it is read").came;
+    let read = |r: &Value| came(r, &flow, cell(&flow), &beside()).expect("it is read").came;
     let mut r = work();
     r["outcome"]["dealt_with"] = json!(["request", "write_words"]);
     let came = read(&r);
@@ -238,7 +229,7 @@ fn a_block_that_is_not_among_the_cell_s_outputs_is_found_the_questions_and_the_r
             "options": [{"does": "first name", "follows": "warmer"}]},
     ]);
     r["outcome"]["outputs"]["nowhere"] = json!("x");
-    let came = came(&r, &narrow, cell(&narrow), &words()).expect("it is read").came;
+    let came = came(&r, &narrow, cell(&narrow), &beside()).expect("it is read").came;
     let not = |block: &str| Unmet::NotAnOutput { block: block.into() };
     assert_eq!(came.found, [not("nowhere"), not("write_questions"), not("write_words")]);
     assert_eq!(came.writes, worked().writes);
@@ -375,7 +366,7 @@ fn a_question_that_recommends_none_of_its_options_or_has_the_name_of_the_engine_
 #[test]
 fn why_a_return_changes_each_protected_file_is_read_for_the_look_at_the_branch() {
     let flow = flow();
-    let reading = |r: &Value| came(r, &flow, cell(&flow), &words()).expect("it is read");
+    let reading = |r: &Value| came(r, &flow, cell(&flow), &beside()).expect("it is read");
     let mut r = work();
     r["outcome"]["protected_changes"] = json!({"AGENTS.md": "The guide must say it.", "flow/cell.toml": " Needed. "});
     let said = reading(&r);
@@ -402,7 +393,7 @@ fn why_a_return_changes_each_protected_file_is_read_for_the_look_at_the_branch()
     );
     // A reason that is no text is not of the form.
     r["outcome"]["protected_changes"] = json!({"AGENTS.md": 3});
-    assert!(came(&r, &flow, cell(&flow), &words()).is_err());
+    assert!(came(&r, &flow, cell(&flow), &beside()).is_err());
     let tools = json!({"tools": {"query": [{"sql": "select 1"}]}});
     assert_eq!(reading(&tools).protected, None);
 }
@@ -415,7 +406,7 @@ fn a_return_of_both_kinds_is_found_so_whatever_each_holds() {
 
 #[test]
 fn why_what_came_back_cannot_be_read_is_said_in_the_words_of_the_files() {
-    let unread = words().sent_back.unread;
+    let unread = beside().sent_back.unread;
     let why = read(&json!("does the work")).unwrap_err();
     let (opening, _) = unread
         .not_of_its_form
