@@ -1653,9 +1653,12 @@ fn a_merge_recorded_outside_the_engine_is_unreachable_until_a_commit_came_in_by_
 }
 
 // Each project's main is read against that project's works alone: a merge another project's main holds, or fails to
-// hold, is no merge of this one. Two projects each end a work as merged outside by a pull request of its own; the main
-// of one holds the other's pull request, and holds none of its own. Fails where a project's main is read against every
-// project's works: the first project would then list the second's merge too. Reference: acceptance 6 and 8.
+// hold, is no merge of this one, and a project whose main is read before any work of it is added counts no commit and
+// has no time to count from, whatever the others have. Two projects each end a work as merged outside by a pull request
+// of its own; the main of one holds the other's pull request, and holds none of its own; a third project has a main and
+// no work. Fails where a project's main is read against every project's works (the first project would list the
+// second's merge too, and the third count its commit from the others' first work), or where a project with no work is
+// left out. Reference: acceptance 5 (a project with no work has no time to count from), 6 and 8.
 #[test]
 fn a_projects_main_is_read_against_the_works_of_that_project_alone() {
     const S: u64 = 1000;
@@ -1670,6 +1673,11 @@ fn a_projects_main_is_read_against_the_works_of_that_project_alone() {
         "other",
         Ok(Some(vec![main_commit("held", START + 140 * S, vec![559])])),
     );
+    driver.main_line(
+        work::Time(START + 150 * S),
+        "bare",
+        Ok(Some(vec![main_commit("pushed", START + 140 * S, vec![])])),
+    );
     let system =
         serde_json::to_value(web::system::System::of(&driver, work::Time(START + 200 * S), &[]).unwrap()).unwrap();
     let projects: Vec<&str> = (system["outsideMain"].as_array().unwrap().iter())
@@ -1677,7 +1685,7 @@ fn a_projects_main_is_read_against_the_works_of_that_project_alone() {
         .collect();
     assert_eq!(
         projects,
-        ["other", "trial"],
+        ["bare", "other", "trial"],
         "in the order of the projects' names: {system}"
     );
     let pulls = |project: usize| -> Vec<u64> {
@@ -1686,34 +1694,15 @@ fn a_projects_main_is_read_against_the_works_of_that_project_alone() {
             .collect()
     };
     assert_eq!(
-        pulls(0),
+        pulls(1),
         [560],
         "the other project's own merge, whatever the first holds: {system}"
     );
-    assert_eq!(pulls(1), [559], "the first project's own merge alone: {system}");
-}
-
-// A project whose main is read before any of its works is added counts no commit and no merge, and says so by having no
-// `since`: the commits are not counted against another project's works. Reference: acceptance 5 (a project with no work
-// has no time to count from).
-#[test]
-fn a_project_with_a_main_and_no_work_counts_no_commit_whatever_other_projects_have() {
-    const S: u64 = 1000;
-    let (mut driver, _dir) = driver_of_the_trial();
-    let work = planned(&mut driver, START, 10 * S, 1_000);
-    ended_outside(&mut driver, work, 559, START + 100 * S);
-    driver.main_line(
-        work::Time(START + 150 * S),
-        "bare",
-        Ok(Some(vec![main_commit("pushed", START + 140 * S, vec![])])),
-    );
-    let system =
-        serde_json::to_value(web::system::System::of(&driver, work::Time(START + 200 * S), &[]).unwrap()).unwrap();
-    let main = &system["outsideMain"][0];
-    assert_eq!(main["project"], "bare", "{system}");
-    assert_eq!(main["commits"], json!([]), "{system}");
-    assert_eq!(main["unreachable"], json!([]), "{system}");
-    assert_eq!(main["since"], Value::Null, "{system}");
+    assert_eq!(pulls(2), [559], "the first project's own merge alone: {system}");
+    let bare = &system["outsideMain"][0];
+    assert_eq!(bare["commits"], json!([]), "{system}");
+    assert_eq!(bare["unreachable"], json!([]), "{system}");
+    assert_eq!(bare["since"], Value::Null, "{system}");
 }
 
 // How often the budget of a project's fast workflow kept the tests of a call of run_tests from their end is given by
