@@ -1,8 +1,8 @@
 //! The repository's CI workflows as the engine relies on them. The engine runs the workflows the project declares
 //! (`ci` in wf-agents.toml) by hand on the commit it gives, finds its own run by the value it gives (`call`) in the
-//! run's name, and judges a run by the conclusions of its jobs and by the JUnit of its tests, or of its timings, in the
-//! artifact `test-results`; so a job renamed, or added to the wrong workflow, or a trigger changed, or JUnit left out,
-//! changes what a green run means. GitHub is the reference for the workflow syntax; the comments at the head of each
+//! run's name, and judges a run by the conclusions of its jobs and by the JUnit of its tests in the artifact
+//! `test-results`, or by the CSV file of a measurement; so a job renamed, or added to the wrong workflow, or a trigger
+//! changed, or JUnit left out, changes what a green run means. GitHub is the reference for the workflow syntax; the comments at the head of each
 //! workflow say what it must and must not hold.
 
 use std::io::Write;
@@ -1569,18 +1569,23 @@ fn every_script_of_the_workflows_parses() {
     }
 }
 
-/// A repository of two commits, as the measure workflow's job has it checked out at the commit it times: the commit the
-/// work began from, with the measurement `seen`, and the work's, which changes the file `version` the measurements write
-/// and adds the measurement `added`. Both write the `version` of the checkout they run in to a file of the runner's
-/// temporary directory named as they are, so that what is written says in which checkout each timing ran.
-fn two_commits(dir: &Path) -> (PathBuf, String, String) {
-    std::fs::create_dir_all(dir.join("measure")).expect("a directory");
+/// A workspace as the measure workflow's job has it: `candidate/`, a repository of two commits checked out at the
+/// second, and `harness/ci/measure.py`, this repository's harness. The commit the work began from has the measurement
+/// `seen`; the work's commit changes the file `version` the measurements read and adds the measurement `added`. Each
+/// measurement writes, to a file of the runner's temporary directory named as it is, a line for each run: its phase,
+/// its side and the `version` of the checkout it runs in, so that what is written says where and when each ran.
+fn measure_workspace(dir: &Path) -> (PathBuf, String, String) {
+    let candidate = dir.join("candidate");
+    std::fs::create_dir_all(candidate.join("measure")).expect("a directory");
+    std::fs::create_dir_all(dir.join("harness/ci")).expect("a directory");
+    let harness = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../ci/measure.py");
+    std::fs::copy(&harness, dir.join("harness/ci/measure.py")).expect("the harness");
     let git = |args: &[&str]| {
         let ended = Command::new("git")
             .args(["-c", "user.name=Someone", "-c", "user.email=someone@example.com"])
             .args(["-c", "commit.gpgsign=false"])
             .args(args)
-            .current_dir(dir)
+            .current_dir(&candidate)
             .output()
             .expect("git starts");
         let said = String::from_utf8_lossy(&ended.stderr);
@@ -1588,184 +1593,310 @@ fn two_commits(dir: &Path) -> (PathBuf, String, String) {
         String::from_utf8_lossy(&ended.stdout).trim().to_string()
     };
     git(&["init", "-q", "-b", "main"]);
-    let writes = |name: &str| format!("cat version >> \"$RUNNER_TEMP/{name}\"\n");
-    std::fs::write(dir.join("measure/seen"), writes("seen")).expect("a measurement");
-    std::fs::write(dir.join("version"), "base\n").expect("the version");
+    let writes =
+        |name: &str| format!("echo \"$MEASURE_PHASE $MEASURE_SIDE $(cat version)\" >> \"$RUNNER_TEMP/{name}\"\n");
+    std::fs::write(candidate.join("measure/seen"), writes("seen")).expect("a measurement");
+    std::fs::write(candidate.join("version"), "base\n").expect("the version");
     git(&["add", "."]);
     git(&["commit", "-q", "-m", "Base"]);
     let base = git(&["rev-parse", "HEAD"]);
-    std::fs::write(dir.join("measure/added"), writes("added")).expect("a measurement");
-    std::fs::write(dir.join("version"), "candidate\n").expect("the version");
+    std::fs::write(candidate.join("measure/added"), writes("added")).expect("a measurement");
+    std::fs::write(candidate.join("version"), "candidate\n").expect("the version");
     git(&["add", "."]);
     git(&["commit", "-q", "-m", "Candidate"]);
-    let candidate = git(&["rev-parse", "HEAD"]);
-    (dir.to_path_buf(), base, candidate)
+    let commit = git(&["rev-parse", "HEAD"]);
+    (dir.to_path_buf(), base, commit)
 }
 
-// The step that times the measurements, run as GitHub runs it on a repository of two commits, with the clock as a
-// function that gives every timing a duration of the test's choosing. Each name is timed in the three checkouts, in
-// pairs whose order rotates, by the work's own file of that name in each checkout, so that a measurement the work adds is
-// timed in the checkout that lacks it; and it writes the suites the engine reads, each side's timings in the order they
-// were made and each side's median, which is computed here again from the durations and the order, apart from the shell,
-// for an even number of pairs and an odd one, the workflow's own. The step that checks the results are whole passes on
-// them, and is red for a timing lost and for one that is not above zero. Two pairs and three, the fewest that give a
-// median of an even number of timings and of an odd one, with each order of the three sides: twelve and eighteen
-// timings of a script that does nothing, two checkouts, and a lock, and a clock that reads the shell's own builtins,
-// so that a timing starts no program but the script and `awk`. The only run of the workflow's shell before it is on
-// main, where the first run of a script that no test has run would otherwise be an agent's.
+// The measure workflow's steps, run one after another as GitHub runs them, on a workspace of two commits, with the
+// harness this repository has and a gate of the test's own that only says it was taken. The step that makes the
+// checkouts removes a scratch directory an earlier run left; the prepare step runs each measurement once in each
+// checkout, before the gate; the step that times refuses where the machine has no gate, and otherwise takes it and
+// times each measurement in pairs in the three checkouts, by the work's own file of that name in each, so that a
+// measurement the work adds is timed in the checkout that lacks it; it writes `measurement.csv` with the medians first.
+// The last step takes the checkouts and the scratch directory away. What the harness does with the times is the harness's
+// own tests' (`ci/measure_test.py`); this is the one run of the workflow's shell before main runs it. Two pairs of two
+// measurements that do nothing: about a second.
 #[test]
-fn the_measure_workflow_times_each_name_in_three_checkouts_and_reports_the_suites_the_engine_reads() {
-    let timing = script_of("measure.yml", "flock 9");
-    let whole = script_of("measure.yml", "timings for");
+fn the_measure_workflow_prepares_then_times_each_measurement_in_three_checkouts_under_the_gate() {
     let dir = tempfile::tempdir().expect("a directory");
-    let (work, base, candidate) = two_commits(&dir.path().join("work"));
-    let home = dir.path().join("home");
-    std::fs::create_dir_all(&home).expect("a directory");
-    // The time of day, as a function that bash reads before the script (`BASH_ENV`): each timing begins a hundred
-    // seconds after the one before it, and ends the number of seconds that the file `durations` has on its line. It
-    // reads and writes its files with the shell's builtins, which start no program.
-    let clock = dir.path().join("clock.sh");
-    std::fs::write(
-        &clock,
-        r#"date() {
-  local n j d
-  { read -r n < "$RUNNER_TEMP/clock"; } 2>/dev/null || n=0
-  echo $((n + 1)) > "$RUNNER_TEMP/clock"
-  j=$((n / 2))
-  if [ $((n % 2)) -eq 0 ]; then
-    echo "$((j * 100)).000000000"
-  else
-    mapfile -t -s "$j" -n 1 d < "$RUNNER_TEMP/durations"
-    echo "$((j * 100 + d)).000000000"
-  fi
-}
-"#,
-    )
-    .expect("the clock");
-    // The first of the two names is a measurement the work's base has too, the second one the work adds.
-    let names = ["seen", "added"];
-    // Which side each timing of a name was, counting from the first: the sides rotate by a place each pair.
-    let sides = ["base", "twin", "candidate"];
-    let side_of = |p: usize| sides[(p / 3 + p % 3) % 3];
-    for pairs in [2usize, 3] {
-        let temp = dir.path().join(format!("temp-{pairs}"));
-        let count = pairs.to_string();
-        std::fs::create_dir_all(&temp).expect("a directory");
-        let durations: Vec<usize> = (0..names.len() * pairs * 3).map(|j| (j * 7) % 11 + 1).collect();
-        let lines: String = durations.iter().map(|d| format!("{d}\n")).collect();
-        std::fs::write(temp.join("durations"), lines).expect("the durations");
-        let env = [
-            ("RUNNER_TEMP", temp.to_str().expect("a path")),
-            ("GITHUB_WORKSPACE", work.to_str().expect("a path")),
-            ("HOME", home.to_str().expect("a path")),
-            ("PAIRS", count.as_str()),
-            ("COMMIT", candidate.as_str()),
-            ("BASE", base.as_str()),
-            ("MEASURE", "seen\nadded\n"),
-            ("BASH_ENV", clock.to_str().expect("a path")),
-        ];
-        run_script(&timing, &work, &env);
-
-        let mut expected = String::from("<testsuites>\n");
-        let mut medians = String::new();
-        for side in sides {
-            expected += &format!("  <testsuite name=\"{side}\">\n");
-            medians += &format!("  <testsuite name=\"median {side}\">\n");
-            for (n, name) in names.iter().enumerate() {
-                let mut of_side: Vec<usize> = Vec::new();
-                for p in (0..pairs * 3).filter(|p| side_of(*p) == side) {
-                    let d = durations[n * pairs * 3 + p];
-                    expected += &format!("    <testcase name=\"{name}\" time=\"{d}.000000\"/>\n");
-                    of_side.push(d);
-                }
-                of_side.sort();
-                let middle = of_side.len() / 2;
-                let median = if of_side.len() % 2 == 1 {
-                    of_side[middle] as f64
-                } else {
-                    (of_side[middle - 1] + of_side[middle]) as f64 / 2.0
-                };
-                medians += &format!("    <testcase name=\"{name}\" time=\"{median:.6}\"/>\n");
-            }
-            expected += "  </testsuite>\n";
-            medians += "  </testsuite>\n";
-        }
-        expected += &medians;
-        expected += "</testsuites>\n";
-        let results = temp.join("measurement/xml/measure.xml");
-        assert_eq!(read(&results), expected, "{pairs} pairs");
-
-        // The checkout each timing ran in: the base's and its twin's hold the version of the commit the work began from.
-        let ran_in: String = (0..pairs * 3)
-            .map(|p| {
-                if side_of(p) == "candidate" {
-                    "candidate\n"
-                } else {
-                    "base\n"
-                }
-            })
-            .collect();
-        for name in names {
-            assert_eq!(read(&temp.join(name)), ran_in, "{name}, {pairs} pairs");
-        }
-
-        // The results are whole; one timing lost, or one that is not above zero, is not.
-        let env = [
-            ("RUNNER_TEMP", temp.to_str().expect("a path")),
-            ("PAIRS", count.as_str()),
-        ];
-        run_script(&whole, &work, &env);
-        let kept: Vec<&str> = expected.lines().collect();
-        let timing_of = |name: &str| {
-            kept.iter()
-                .position(|l| l.contains(&format!("<testcase name=\"{name}\"")))
-        };
-        let mut lost = kept.clone();
-        lost.remove(timing_of("added").expect("a timing of the second name"));
-        std::fs::write(&results, lost.join("\n") + "\n").expect("the results");
-        let (ok, said) = try_script(&whole, &work, &env);
-        let total = names.len() * (3 * pairs + 3);
-        let wrong = format!("{} timings for {} measurements, not {total}", total - 1, names.len());
-        assert!(!ok && said.contains(&wrong), "{said}");
-        let mut zero = kept.clone();
-        zero[timing_of("seen").expect("a timing of the first name")] =
-            "    <testcase name=\"seen\" time=\"0.000000\"/>";
-        std::fs::write(&results, zero.join("\n") + "\n").expect("the results");
-        let (ok, said) = try_script(&whole, &work, &env);
-        assert!(!ok && said.contains("a timing is not above zero"), "{said}");
+    let (workspace, base, commit) = measure_workspace(&dir.path().join("work"));
+    let candidate = workspace.join("candidate");
+    let (temp, home, shm) = (dir.path().join("temp"), dir.path().join("home"), dir.path().join("shm"));
+    for made in [&temp, &home, &shm.join("wf-agents-measure-1-1")] {
+        std::fs::create_dir_all(made).expect("a directory");
     }
+    let github_env = temp.join("github-env");
+    let path = |p: &Path| p.to_str().expect("a path").to_string();
+    let mut env: Vec<(&str, String)> = vec![
+        ("RUNNER_TEMP", path(&temp)),
+        ("HOME", path(&home)),
+        ("SCRATCH_ROOT", path(&shm)),
+        ("GITHUB_ENV", path(&github_env)),
+        ("GITHUB_RUN_ID", "7".into()),
+        ("GITHUB_RUN_ATTEMPT", "1".into()),
+        ("PAIRS", "2".into()),
+        ("COMMIT", commit.clone()),
+        ("BASE", base.clone()),
+        ("MEASURE", "seen\nadded\n".into()),
+        ("ARGUMENTS", String::new()),
+    ];
+    let run = |marker: &str, dir: &Path, env: &[(&str, String)]| {
+        let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        try_script(&script_of("measure.yml", marker), dir, &env)
+    };
+
+    let (ok, said) = run("git worktree add", &candidate, &env);
+    assert!(ok, "{said}");
+    assert!(
+        said.contains("which an earlier run left") && !shm.join("wf-agents-measure-1-1").exists(),
+        "{said}"
+    );
+    let scratch = shm.join("wf-agents-measure-7-1");
+    assert!(scratch.is_dir() && temp.join("base").is_dir() && temp.join("twin").is_dir());
+    assert_eq!(read(&github_env), format!("SCRATCH={}\n", path(&scratch)));
+    env.push(("SCRATCH", path(&scratch)));
+
+    let (ok, said) = run("measure.py prepare", &workspace, &env);
+    assert!(ok, "{said}");
+    let prepared = "prepare base base\nprepare twin base\nprepare candidate candidate\n";
+    assert_eq!(read(&temp.join("seen")), prepared);
+    assert_eq!(read(&temp.join("added")), prepared);
+
+    // No gate on the machine: nothing is timed.
+    let csv = temp.join("measurement/measurement.csv");
+    let (ok, said) = run("wait_for_a_quiet_machine", &workspace, &env);
+    assert!(
+        !ok && said.contains("the machine has no measurement gate: docs/installing.md"),
+        "{said}"
+    );
+    assert_eq!(read(&temp.join("seen")), prepared);
+    assert!(!csv.exists());
+
+    std::fs::create_dir_all(home.join(".wf-agents-runner")).expect("a directory");
+    std::fs::write(
+        home.join(".wf-agents-runner/measure-gate.sh"),
+        "wait_for_a_quiet_machine() { echo taken >> \"$RUNNER_TEMP/gate\"; }\n",
+    )
+    .expect("the gate");
+    let (ok, said) = run("wait_for_a_quiet_machine", &workspace, &env);
+    assert!(ok, "{said}");
+    assert_eq!(read(&temp.join("gate")), "taken\n");
+    let timed = "time base base\ntime twin base\ntime candidate candidate\n\
+                 time twin base\ntime candidate candidate\ntime base base\n";
+    assert_eq!(read(&temp.join("seen")), format!("{prepared}{timed}"));
+    assert_eq!(read(&temp.join("added")), format!("{prepared}{timed}"));
+    let table = read(&csv);
+    let lines: Vec<&str> = table.lines().collect();
+    assert_eq!(lines[0], "measure,side,pair,piece,seconds");
+    let heads: Vec<String> = lines[1..11]
+        .iter()
+        .map(|l| l.rsplit_once(',').expect("a row").0.to_string())
+        .collect();
+    let mut medians = Vec::new();
+    for name in ["seen", "added"] {
+        for side in ["base", "twin", "candidate", "twin-base", "candidate-base"] {
+            medians.push(format!("{name},{side},median,wall"));
+        }
+    }
+    assert_eq!(heads, medians, "{table}");
+    assert_eq!(lines.len(), 1 + 10 + 2 * 2 * 3, "{table}");
+    assert!(lines[11].starts_with("seen,base,1,wall,"), "{table}");
+
+    let (ok, said) = run("git worktree remove", &candidate, &env);
+    assert!(ok, "{said}");
+    assert!(!temp.join("base").exists() && !temp.join("twin").exists() && !scratch.exists());
 }
 
-// What the step that times the measurements refuses before it times anything: a name that is no measurement of the
-// commit, one the shell would read as more than a name, no name at all, and a base that is no commit. Each says why in
-// its own words, and none leaves a checkout of the base behind. Milliseconds alone; the refusals of the one script,
-// which the test above does not reach.
+// What the measure workflow refuses before it runs a measurement: a base that is no commit, when it makes the
+// checkouts, which leaves none behind; and a name that is no measurement of the commit, or one the shell would read as
+// more than a name, when it prepares. Each says why in its own words. Milliseconds of bash and the harness.
 #[test]
-fn the_measure_workflow_times_nothing_for_a_name_that_is_no_measurement_or_a_base_that_is_no_commit() {
-    let timing = script_of("measure.yml", "flock 9");
+fn the_measure_workflow_runs_nothing_for_a_base_that_is_no_commit_or_a_name_that_is_no_measurement() {
     let dir = tempfile::tempdir().expect("a directory");
-    let (work, base, candidate) = two_commits(&dir.path().join("work"));
-    let temp = dir.path().join("temp");
-    std::fs::create_dir_all(&temp).expect("a directory");
-    let refused = |measure: &str, base: &str| {
-        let env = [
-            ("RUNNER_TEMP", temp.to_str().expect("a path")),
-            ("GITHUB_WORKSPACE", work.to_str().expect("a path")),
-            ("HOME", dir.path().to_str().expect("a path")),
-            ("PAIRS", "1"),
-            ("COMMIT", candidate.as_str()),
-            ("BASE", base),
-            ("MEASURE", measure),
-        ];
-        let (ok, said) = try_script(&timing, &work, &env);
-        assert!(!ok, "{measure:?}: {said}");
+    let (workspace, base, commit) = measure_workspace(&dir.path().join("work"));
+    let candidate = workspace.join("candidate");
+    let (temp, shm) = (dir.path().join("temp"), dir.path().join("shm"));
+    for made in [&temp, &shm] {
+        std::fs::create_dir_all(made).expect("a directory");
+    }
+    let path = |p: &Path| p.to_str().expect("a path").to_string();
+    let env = |base: &str, measure: &str| -> Vec<(&'static str, String)> {
+        vec![
+            ("RUNNER_TEMP", path(&temp)),
+            ("SCRATCH_ROOT", path(&shm)),
+            ("SCRATCH", path(&shm.join("scratch"))),
+            ("GITHUB_ENV", path(&temp.join("github-env"))),
+            ("GITHUB_RUN_ID", "7".into()),
+            ("GITHUB_RUN_ATTEMPT", "1".into()),
+            ("PAIRS", "1".into()),
+            ("COMMIT", commit.clone()),
+            ("BASE", base.into()),
+            ("MEASURE", measure.into()),
+            ("ARGUMENTS", String::new()),
+        ]
+    };
+    let refused = |marker: &str, dir: &Path, env: Vec<(&'static str, String)>| {
+        let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        let (ok, said) = try_script(&script_of("measure.yml", marker), dir, &env);
+        assert!(!ok, "{said}");
         said
     };
-    assert!(refused("nothere\n", &base).contains("no measurement is named nothere"));
-    assert!(refused("a;b\n", &base).contains("a;b is not the name of a measurement"));
-    assert!(refused("\n  \n", &base).contains("no measurement is named"));
-    assert!(refused("seen\n", "0123abc").contains("0123abc is no commit of this repository"));
+    let said = refused("git worktree add", &candidate, env("0123abc", "seen"));
+    assert!(said.contains("0123abc is no commit of this repository"), "{said}");
     assert!(!temp.join("base").exists() && !temp.join("twin").exists());
+    // With the base's checkouts made, as the workflow makes them before it prepares.
+    let made: Vec<(&str, String)> = env(&base, "seen");
+    let made: Vec<(&str, &str)> = made.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    run_script(&script_of("measure.yml", "git worktree add"), &candidate, &made);
+    let said = refused("measure.py prepare", &workspace, env(&base, "nothere"));
+    assert!(said.contains("no measurement is named nothere"), "{said}");
+    let said = refused("measure.py prepare", &workspace, env(&base, "a;b"));
+    assert!(said.contains("a;b is not the name of a measurement"), "{said}");
+    assert!(!temp.join("seen").exists(), "a measurement ran");
+}
+
+// Each measurement the declaration gives (`[ci.measure.<name>]` of wf-agents.toml) is run by the engine on main's file of
+// its workflow, by hand, with the inputs the declaration gives and those an agent sets, and is read from the file of the
+// artifact it names; so the declaration and the workflow must say the same, which no run before the merge can show. The
+// references: GitHub's `workflow_dispatch` refuses a dispatch that leaves out a required input or gives one the workflow
+// does not take; `actions/upload-artifact` puts a single file it is given at the root of the artifact under its own name;
+// and the declaration's comment says what each key means (the input that holds `{call}` is the one the run's name
+// holds, that of `{commit}` the commit checked out, `too_long` the time a run may take, which the job's limit equals,
+// as measure.yml says). The measure workflow's harness refuses a name with no file `measure/<name>`. Reading two
+// files: under a millisecond.
+#[test]
+fn each_declared_measurement_is_given_and_read_as_its_workflow_takes_and_uploads_it() {
+    let declaration: toml::Table = read(&root().join("wf-agents.toml"))
+        .parse()
+        .expect("the declaration is TOML");
+    let measure = declaration["ci"]
+        .get("measure")
+        .and_then(toml::Value::as_table)
+        .expect("the declaration declares measurements");
+    assert!(
+        measure.contains_key("rust-build"),
+        "rust-build is not declared: {:?}",
+        measure.keys().collect::<Vec<_>>()
+    );
+    let minutes = |limit: &str| -> u64 {
+        let (number, unit) = limit.split_at(limit.len() - 1);
+        let number: u64 = number.parse().unwrap_or_else(|_| panic!("{limit:?} is no time"));
+        match unit {
+            "h" => number * 60,
+            "m" => number,
+            _ => panic!("{limit:?} is no time in hours or minutes"),
+        }
+    };
+    let mut longest: std::collections::BTreeMap<String, u64> = Default::default();
+    for (name, declared) in measure {
+        let text_of = |key: &str| -> String {
+            (declared.get(key).and_then(toml::Value::as_str))
+                .unwrap_or_else(|| panic!("{name}: no {key}"))
+                .to_string()
+        };
+        let file = text_of("workflow");
+        let text = workflow(&file);
+        let given: Vec<(String, String)> = (declared["inputs"].as_table().expect("inputs").iter())
+            .map(|(k, v)| (k.clone(), v.as_str().expect("a text").to_string()))
+            .collect();
+        let open: Vec<String> = (declared.get("open").and_then(toml::Value::as_array))
+            .map(|open| open.iter().map(|i| i.as_str().expect("a name").to_string()).collect())
+            .unwrap_or_default();
+
+        let dispatch = under(&block(&text, "on"), "workflow_dispatch");
+        let taken_block = under(&dispatch, "inputs");
+        let taken = children(&taken_block[1..]);
+        for input in given.iter().map(|(k, _)| k).chain(&open) {
+            assert!(
+                taken.contains(input),
+                "{name}: {file} takes no input {input}: {taken:?}"
+            );
+        }
+        for input in &taken {
+            let required = under(&taken_block[1..], input)
+                .iter()
+                .any(|l| l.trim() == "required: true");
+            assert!(
+                !required || given.iter().any(|(k, _)| k == input),
+                "{name}: {file} requires the input {input}, which the declaration does not give"
+            );
+        }
+        let holding = |value: &str| -> String {
+            (given.iter().find(|(_, v)| v == value))
+                .unwrap_or_else(|| panic!("{name}: no input holds {value}"))
+                .0
+                .clone()
+        };
+        let run_name = text.lines().find(|l| l.starts_with("run-name:")).unwrap_or_default();
+        let call = format!("inputs.{}", holding("{call}"));
+        assert!(
+            run_name.contains(&call),
+            "{name}: {file}'s {run_name:?} holds no {call}"
+        );
+        let checkout = format!("ref: ${{{{ inputs.{} }}}}", holding("{commit}"));
+        assert!(
+            text.lines().any(|l| l.trim() == checkout),
+            "{name}: {file} checks out no {checkout:?}"
+        );
+        if let Some((_, script)) = given.iter().find(|(k, _)| k == "measure") {
+            assert!(
+                root().join("measure").join(script).is_file(),
+                "{name}: no file measure/{script}, which the harness would refuse"
+            );
+        }
+
+        let jobs = block(&text, "jobs");
+        let runs_on: Vec<&str> = (jobs.iter().copied())
+            .filter(|l| l.trim().starts_with("runs-on:"))
+            .collect();
+        let runner = text_of("runner");
+        assert!(
+            !runs_on.is_empty() && runs_on.iter().all(|l| l.contains(&runner)),
+            "{name}: {file} runs on {runs_on:?}, not on {runner}"
+        );
+        // The step that uploads, up to the next step.
+        let at = (jobs.iter())
+            .position(|l| l.contains("actions/upload-artifact@"))
+            .unwrap_or_else(|| panic!("{name}: {file} uploads no artifact"));
+        let step: Vec<&str> = (jobs[at + 1..].iter().copied())
+            .take_while(|l| !l.trim_start().starts_with("- "))
+            .collect();
+        let value = |key: &str| -> String {
+            (step.iter())
+                .find_map(|l| l.trim().strip_prefix(key))
+                .unwrap_or_else(|| panic!("{name}: the upload of {file} has no {key}"))
+                .trim()
+                .to_string()
+        };
+        assert_eq!(value("name:"), text_of("artifact"), "{name}: the artifact");
+        let path = value("path:");
+        let csv = text_of("file");
+        assert!(
+            path.ends_with(&format!("/{csv}")),
+            "{name}: {file} uploads {path}, whose file is not {csv}"
+        );
+        let written = path.replace("${{ runner.temp }}", "$RUNNER_TEMP");
+        let times = script_of(&file, "--out");
+        assert!(
+            times.contains(&format!("--out \"{written}\"")),
+            "{name}: the harness does not write {written}: {times}"
+        );
+        let limit = longest.entry(file).or_default();
+        *limit = (*limit).max(minutes(&text_of("too_long")));
+    }
+    for (file, limit) in longest {
+        let text = workflow(&file);
+        let timeout: Vec<&str> = (block(&text, "jobs").into_iter())
+            .filter_map(|l| l.trim().strip_prefix("timeout-minutes:"))
+            .map(str::trim)
+            .collect();
+        assert_eq!(
+            timeout,
+            [limit.to_string()],
+            "{file}: the job's limit is not the longest too_long of its measurements"
+        );
+    }
 }
 
 // ---- The groups of the nightly tests (`.config/nightly.toml`, read by `.config/nightly_groups.py`) ----
