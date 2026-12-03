@@ -10,13 +10,16 @@ use crate::real::{BIG_LINES, Fake, LONG_LINES, On, Real, ended, long_said, tests
 // reads it, is given the test that said much as its beginning and its end with what was left out said, and the other
 // test whole. The work keeps what the plan wrote as it wrote it, and the line after the fence, though no bound of the
 // version cut it, says how many bytes the records hold and the number of the version, by which the tool `version`
-// gives the whole that holds what the cut of the test left out. The one test of the wiring of what a round is given of
-// such a block, through a real carrier and a fake command line, and of its number being that of the version the work
-// keeps whole.
+// gives the whole that holds what the cut of the test left out. The plan also writes a version longer than a round is
+// given of one, which the review is given as its beginning and its end, the line after it naming the version. The one
+// test of the wiring of what a round is given of such blocks, through a real carrier and a fake command line, and of
+// the number each line names being that of the version the work keeps whole; one work serves both, as each is a cut
+// of a version the review reads.
 #[tokio::test]
 async fn a_reader_of_a_block_that_holds_test_results_is_given_what_each_test_said_cut_and_told_where_the_whole_is() {
     let fake = Fake {
         says_tests: true,
+        says_long: true,
         ..Fake::default()
     };
     let mut real = Real::open(On::Entries, fake, None, "true");
@@ -88,6 +91,26 @@ async fn a_reader_of_a_block_that_holds_test_results_is_given_what_each_test_sai
         whole.contains(&left_out),
         "the whole holds what the cut left out: {left_out}"
     );
+    let (number, _) = number_named(&review.stdin, "long");
+    let left_out = first_line_left_out(&review.stdin, " bytes left out]");
+    assert!(
+        review.stdin.contains("line 00000") && review.stdin.contains(&format!("line {:05}", LONG_LINES - 1)),
+        "the beginning and the end of the long version are given"
+    );
+    assert!(
+        !review.stdin.contains(&left_out),
+        "the first line left out of the long version is not given: {left_out}"
+    );
+    let long = long_said();
+    assert_eq!(
+        whole_numbered(&kept.records, &kept.contents, "long", number),
+        Some(&long),
+        "the version the number names is the one the work keeps whole"
+    );
+    assert!(
+        long.contains(&left_out),
+        "the whole holds what the message left out: {left_out}"
+    );
 }
 
 /// The number of the version of `block` that the message `stdin` names in the line that says what was left out of it,
@@ -136,42 +159,4 @@ fn whole_numbered<'a>(
     let block = decide::BlockId::from(block);
     let at = records.place([&block], number)?;
     contents.get(&(block, at))
-}
-
-// A version longer than a round is given of one is given as its beginning and its end, and a line after it names the
-// version, which the tool `version` gives whole. The one test that the number the message names, through a real
-// carrier, is that of the version the work keeps whole, which holds what the message left out.
-#[tokio::test]
-async fn the_number_a_cut_version_names_is_that_of_the_version_the_work_keeps_whole() {
-    let fake = Fake {
-        says_long: true,
-        ..Fake::default()
-    };
-    let mut real = Real::open(On::Entries, fake, None, "true");
-    let work = real.add().await;
-    real.act(work, Act::Resume);
-    real.until(|real| ended(&real.decision(work))).await;
-    let calls = real.calls();
-    let review = (calls.iter()).find(|c| c.of("Review")).expect("the review ran");
-    let (number, _) = number_named(&review.stdin, "long");
-    let left_out = first_line_left_out(&review.stdin, " bytes left out]");
-    assert!(
-        review.stdin.contains("line 00000") && review.stdin.contains(&format!("line {:05}", LONG_LINES - 1)),
-        "the beginning and the end of the version are given"
-    );
-    assert!(
-        !review.stdin.contains(&left_out),
-        "the first line left out is not given: {left_out}"
-    );
-    let kept = real.work(work);
-    let whole = long_said();
-    assert_eq!(
-        whole_numbered(&kept.records, &kept.contents, "long", number),
-        Some(&whole),
-        "the version the number names is the one the work keeps whole"
-    );
-    assert!(
-        whole.contains(&left_out),
-        "the whole holds what the message left out: {left_out}"
-    );
 }
