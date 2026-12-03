@@ -465,6 +465,193 @@ async fn the_read_of_a_works_design_tree_and_head() {
     made(&starts, &[("git read", 3), ("git change", 1)]);
 }
 
+/// The look at what the branch holds new of the blocks an act reads, which a round makes while another cell waits for
+/// results and the branch may not be read, where the head is a plain commit of the work's own: the same starts of git as
+/// the read of the head makes, but for keeping it, which a look does not do; none where no block of the branch's data is
+/// named.
+#[tokio::test]
+async fn the_look_at_what_the_branch_holds_while_another_cell_waits() {
+    let repo = Repo::new("true");
+    begun(&repo).await;
+    let place = repo.place(WORK);
+    let reading = crate::branch::Reading {
+        tree: "design/".to_string(),
+        main: "refs/heads/main".to_string(),
+    };
+    let looking = crate::branch::Looking::head_only(reading, None);
+    let head = decide::BlockId::from("head");
+    let (seen, starts) = counted(&repo, looking.seen(&place, std::slice::from_ref(&head))).await;
+    assert_eq!(seen.expect("the branch is looked at").len(), 1, "the head is new");
+    made(&starts, &[("git read", 3)]);
+    let (seen, starts) = counted(&repo, looking.seen(&place, &[])).await;
+    assert!(seen.expect("nothing is looked at").is_empty());
+    made(&starts, &[]);
+}
+
+/// The same look where the branch's head is a merge on top of the work's last commit that brings only main's code: the
+/// merge is walked through to the commit under it, which the look at a plain commit does not.
+#[tokio::test]
+async fn the_look_at_what_the_branch_holds_through_a_merge_of_main() {
+    let repo = Repo::new("true");
+    begun(&repo).await;
+    let place = repo.place(WORK);
+    run(&place.dir, &["merge", "--no-ff", "-q", "-m", "Take main in", "main"]);
+    let reading = crate::branch::Reading {
+        tree: "design/".to_string(),
+        main: "refs/heads/main".to_string(),
+    };
+    let looking = crate::branch::Looking::head_only(reading, None);
+    let head = decide::BlockId::from("head");
+    let (seen, starts) = counted(&repo, looking.seen(&place, std::slice::from_ref(&head))).await;
+    assert_eq!(
+        seen.expect("the branch is looked at").len(),
+        1,
+        "the commit under the merge is new"
+    );
+    made(&starts, &[("git read", 8)]);
+}
+
+/// The reading the looks of a held round's end are made with.
+fn reading_of_the_tests() -> crate::branch::Reading {
+    crate::branch::Reading {
+        tree: "design/".to_string(),
+        main: "refs/heads/main".to_string(),
+    }
+}
+
+/// What a round's end sees of the branch while another cell waits for results, as `see_what_a_held_read_leaves` does it
+/// for a return that deals with what it names and, completing the returns before it, with what they dealt with
+/// (`carried`), `answered` being the blocks the acts after its cell read for those, with the names the closure was asked
+/// for.
+async fn seen_at_the_end(
+    repo: &Repo,
+    looking: &crate::branch::Looking,
+    (reads_only, mut came): (bool, engine::Came),
+    (carried, answered): (&[&str], &[&str]),
+) -> (Result<(), String>, engine::Came, Vec<Made>, Vec<String>) {
+    let place = repo.place(WORK);
+    let asked = Mutex::new(Vec::new());
+    let carried: Vec<decide::BlockId> = carried.iter().map(|&b| b.into()).collect();
+    let answered: Vec<decide::BlockId> = answered.iter().map(|&b| b.into()).collect();
+    let end = crate::agents::see_what_a_held_read_leaves(&place, looking, reads_only, &mut came, &carried, |named| {
+        *asked.lock().unwrap_or_else(PoisonError::into_inner) = named.iter().map(ToString::to_string).collect();
+        answered
+    });
+    let (ended, starts) = counted(repo, end).await;
+    let asked = asked.into_inner().unwrap_or_else(PoisonError::into_inner);
+    (ended, came, starts, asked)
+}
+
+/// The end of a round that deals with `check`, which the act after its cell wrote.
+fn dealing_with_the_check() -> (bool, engine::Came) {
+    (false, engine::Came::works(vec!["check".into()], Vec::new()))
+}
+
+/// A return that deals with what an act of the engine's wrote, the round's line may change the work, no other cell is
+/// the one that waits for the results the round was entered for, and the branch holds a commit past the head: the round
+/// sees the head, with the starts of a read of it but for keeping it, which a look does not do.
+#[tokio::test]
+async fn the_look_at_a_held_rounds_end() {
+    let repo = Repo::new("true");
+    begun(&repo).await;
+    let looking = crate::branch::Looking::head_only_held(reading_of_the_tests());
+    let (ended, came, starts, asked) =
+        seen_at_the_end(&repo, &looking, dealing_with_the_check(), (&[], &["head"])).await;
+    ended.expect("the branch is looked at");
+    assert_eq!(asked, ["check"], "the act is asked of the blocks the return deals with");
+    assert_eq!(came.seen.len(), 1, "the head is new: {came:?}");
+    assert_eq!(came.seen[0].block.as_str(), "head");
+    assert!(came.read.is_empty(), "nothing is read");
+    made(&starts, &[("git read", 3)]);
+}
+
+/// A return that commits after one sent back for another cause, and deals with nothing again, still completes what the
+/// run dealt with: the look is for the names of the returns before it and its own together, each once, as the deciding
+/// code takes them. Where the check is named by both, the act is asked of it once.
+#[tokio::test]
+async fn the_look_at_a_held_rounds_end_is_for_what_the_run_dealt_with_and_not_what_the_return_names_again() {
+    let repo = Repo::new("true");
+    begun(&repo).await;
+    let looking = crate::branch::Looking::head_only_held(reading_of_the_tests());
+    let nothing_again = (false, engine::Came::works(Vec::new(), Vec::new()));
+    let (ended, came, starts, asked) = seen_at_the_end(&repo, &looking, nothing_again, (&["check"], &["head"])).await;
+    ended.expect("the branch is looked at");
+    assert_eq!(asked, ["check"]);
+    assert_eq!(came.seen.len(), 1, "the head is new: {came:?}");
+    assert_eq!(came.seen[0].block.as_str(), "head");
+    made(&starts, &[("git read", 3)]);
+    let (_, _, _, asked) = seen_at_the_end(
+        &repo,
+        &looking,
+        (
+            false,
+            engine::Came::works(vec!["check".into(), "other".into()], Vec::new()),
+        ),
+        (&["check", "again"], &["head"]),
+    )
+    .await;
+    assert_eq!(
+        asked,
+        ["check", "again", "other"],
+        "what the run dealt with, each name once, the earlier first"
+    );
+}
+
+/// Each condition of the look alone: where another cell does not hold the read, the round's line only reads, the return
+/// asks for calls, or what it deals with is answered by no act, nothing is seen and no program is started.
+#[tokio::test]
+async fn no_look_is_made_at_a_round_end_unless_each_condition_of_it_holds() {
+    let repo = Repo::new("true");
+    begun(&repo).await;
+    let held = crate::branch::Looking::head_only_held(reading_of_the_tests());
+    let free = crate::branch::Looking::head_only(reading_of_the_tests(), None);
+    let ask = work::Ask::Tool {
+        name: "query".to_string(),
+        input: "{}".to_string(),
+    };
+    let asking = (false, engine::Came::asks(vec![ask]));
+    let cases = [
+        (
+            "no other cell holds the read",
+            &free,
+            dealing_with_the_check(),
+            &["head"][..],
+        ),
+        (
+            "the line only reads",
+            &held,
+            (true, dealing_with_the_check().1),
+            &["head"][..],
+        ),
+        ("the return asks for calls", &held, asking, &["head"][..]),
+        (
+            "no act answers what it deals with",
+            &held,
+            dealing_with_the_check(),
+            &[][..],
+        ),
+    ];
+    for (why, looking, round, answered) in cases {
+        let (ended, came, starts, _) = seen_at_the_end(&repo, looking, round, (&[], answered)).await;
+        ended.expect("nothing is looked at");
+        assert!(came.seen.is_empty(), "{why}: {came:?}");
+        made(&starts, &[]);
+    }
+}
+
+/// A branch that cannot be read where the look is made is the round's failure to say, not a look that saw nothing: the
+/// worktree is taken away, which no git command run in it can read.
+#[tokio::test]
+async fn a_look_at_a_held_rounds_end_that_cannot_read_the_branch_is_an_error() {
+    let repo = Repo::new("true");
+    begun(&repo).await;
+    let looking = crate::branch::Looking::head_only_held(reading_of_the_tests());
+    std::fs::remove_dir_all(repo.place(WORK).dir).expect("the worktree is taken away");
+    let (ended, came, _, _) = seen_at_the_end(&repo, &looking, dealing_with_the_check(), (&[], &["head"])).await;
+    assert!(!ended.expect_err("the look fails").is_empty());
+    assert!(came.seen.is_empty());
+}
+
 /// What of the work the worktree holds uncommitted, as the round of an agent ends.
 #[tokio::test]
 async fn the_look_at_a_worktree_as_a_round_ends() {

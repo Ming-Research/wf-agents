@@ -520,6 +520,11 @@ pub enum Back {
         waits_for: Option<BlockId>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         read: Vec<Handed>,
+        /// What the carrier saw the branch hold new, and did not read, as the round ended, because another cell that
+        /// may change the work waited for the results of calls: it answers the act the return dealt with, and is
+        /// written as no version. Returns kept before it was kept have none.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        seen: Vec<Handed>,
         /// Why the return says the work changes each file the project protects, by the file's path, where it says; a
         /// return sent back is completed by the returns after it, which need not say it again. Returns kept before it
         /// was kept have none.
