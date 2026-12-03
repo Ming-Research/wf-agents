@@ -29,6 +29,10 @@ struct Kept {
     pulls: Vec<(String, Pull)>,
     /// Why a merge is refused, where it is.
     refuses: Option<String>,
+    /// Why the deletion of a branch is refused, where it is.
+    refuses_delete: Option<String>,
+    /// Whether a merge request, once asked, is never answered.
+    hangs_merge: bool,
     /// Why the list of every open pull request is refused, where it is.
     refuses_listing: Option<String>,
     /// How many of the next lists of pull requests leave out those opened already, as a list read just before another
@@ -512,6 +516,16 @@ impl Fake {
         self.kept().refuses = Some(why.to_string());
     }
 
+    /// Refuses every deletion of a branch, with these words.
+    pub(crate) fn refuse_deletes(&self, why: &str) {
+        self.kept().refuses_delete = Some(why.to_string());
+    }
+
+    /// Leaves every merge request unanswered, as one whose answer never comes.
+    pub(crate) fn hang_merges(&self) {
+        self.kept().hangs_merge = true;
+    }
+
     /// Leaves the pull requests opened already out of the next list of them, as one read just before another check
     /// opened its pull request would.
     pub(crate) fn hide_pulls_once(&self) {
@@ -818,14 +832,21 @@ impl Api for Fake {
 
     async fn merge(&self, number: u64, head: &str, method: &str, title: &str, message: &str) -> Result<String, Failed> {
         self.kept().calls.push("merge");
+        let hangs = {
+            let mut kept = self.kept();
+            kept.asked.push(Asked::Merge {
+                number,
+                head: head.to_string(),
+                method: method.to_string(),
+                title: title.to_string(),
+                message: message.to_string(),
+            });
+            kept.hangs_merge
+        };
+        if hangs {
+            std::future::pending::<()>().await;
+        }
         let mut kept = self.kept();
-        kept.asked.push(Asked::Merge {
-            number,
-            head: head.to_string(),
-            method: method.to_string(),
-            title: title.to_string(),
-            message: message.to_string(),
-        });
         if let Some(why) = &kept.refuses {
             return Err(answered(why));
         }
@@ -849,6 +870,9 @@ impl Api for Fake {
     async fn delete(&self, branch: &str) -> Result<(), Failed> {
         self.kept().calls.push("delete");
         self.kept().asked.push(Asked::Delete(branch.to_string()));
+        if let Some(why) = &self.kept().refuses_delete {
+            return Err(answered(why));
+        }
         // GitHub's deletion leaves no branch of that name, as a branch it has none of is answered as deleted.
         let reference = format!("refs/heads/{branch}");
         let dropped = std::process::Command::new("git")

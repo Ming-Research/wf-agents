@@ -161,7 +161,7 @@ impl Host for Local {
         }))
     }
 
-    async fn merge(&self, branch: &Branch<'_>, checked: Option<&str>) -> Result<String, NotMerged> {
+    async fn merge(&self, branch: &Branch<'_>, checked: Option<&str>, _: &mut Stop) -> Result<String, NotMerged> {
         git::merge(&self.project, branch.place, branch.title, branch.whose(), checked).await
     }
 
