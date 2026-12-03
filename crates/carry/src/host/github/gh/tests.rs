@@ -2019,3 +2019,102 @@ async fn a_run_is_read_by_its_number_and_a_304_to_its_tag_is_unchanged() {
     let refused = gh.one_run(11, None).await.expect_err("a run with no time it was made");
     assert!(refused.why.contains("time to read the run by"), "{}", refused.why);
 }
+
+// The question of which pull requests commits are part of is one GraphQL request, with an aliased lookup of each commit
+// and the commits as variables, never in the text of the query; more commits than a request holds, and a repository that
+// is not `owner/name`, are refused, saying so.
+#[test]
+fn the_request_that_asks_which_pull_requests_commits_are_part_of_names_them_as_variables() {
+    let commits = vec!["a".repeat(40), "b".repeat(40)];
+    let (method, path, body) = pulling("o/r", &commits).expect("a request");
+    assert_eq!((method, path.as_str()), ("POST", "graphql"));
+    assert_eq!(
+        body["variables"],
+        json!({ "owner": "o", "name": "r", "c0": "a".repeat(40), "c1": "b".repeat(40) })
+    );
+    let query = body["query"].as_str().unwrap();
+    for part in [
+        "query($owner: String!, $name: String!, $c0: GitObjectID!, $c1: GitObjectID!)",
+        "c0: object(oid: $c0)",
+        "c1: object(oid: $c1)",
+        "associatedPullRequests(first: 10)",
+        "pageInfo { hasNextPage }",
+        "nodes { number merged baseRefName }",
+    ] {
+        assert!(query.contains(part), "{part} is in {query}");
+    }
+    assert!(
+        !query.contains(&commits[0]),
+        "a commit's name is a variable, not text of the query"
+    );
+    let many: Vec<String> = (0..=COMMITS).map(|n| format!("{n:040x}")).collect();
+    assert!(pulling("o/r", &many).expect_err("too many").why.contains("at once"));
+    assert!(
+        pulling("orphan", &commits)
+            .expect_err("no owner")
+            .why
+            .contains("owner/name")
+    );
+}
+
+/// An answer of GitHub's GraphQL for the commits `commits`, each with these nodes, as GitHub gives it.
+fn pulls_answer(nodes: &[Value]) -> Value {
+    let mut repository = serde_json::Map::new();
+    for (i, one) in nodes.iter().enumerate() {
+        repository.insert(format!("c{i}"), one.clone());
+    }
+    json!({ "data": { "repository": repository } })
+}
+
+fn commit_of(nodes: Value, more: bool) -> Value {
+    json!({ "associatedPullRequests": { "pageInfo": { "hasNextPage": more }, "nodes": nodes } })
+}
+
+// The answer is read as the numbers of the pull requests that are merged and into the branch asked for, the smallest
+// first, none for a commit with none: a pull request not merged, one into another branch, and one twice listed, are
+// each handled; an answer that lacks what it should hold, a commit GitHub has not and a list cut short are each a
+// failure that says which, never a commit with no pull request. (The shape is GitHub's documented one: the real
+// answers for the same commits by the REST API are in `research/commit-pulls-read.md`.)
+#[test]
+fn the_answer_is_read_as_the_merged_pull_requests_into_the_branch_and_what_it_lacks_is_a_failure() {
+    let commits: Vec<String> = ["a", "b", "c"].iter().map(|c| c.repeat(40)).collect();
+    let answer = pulls_answer(&[
+        commit_of(
+            json!([
+                { "number": 9, "merged": true, "baseRefName": "main" },
+                { "number": 4, "merged": true, "baseRefName": "main" },
+                { "number": 9, "merged": true, "baseRefName": "main" },
+                { "number": 5, "merged": false, "baseRefName": "main" },
+                { "number": 6, "merged": true, "baseRefName": "release" },
+            ]),
+            false,
+        ),
+        commit_of(json!([]), false),
+        commit_of(json!([{ "number": 12, "merged": true, "baseRefName": "main" }]), false),
+    ]);
+    let read = read_pulls(&answer, "main", &commits).expect("read");
+    assert_eq!(read[&commits[0]], [4, 9]);
+    assert_eq!(read[&commits[1]], Vec::<u64>::new());
+    assert_eq!(read[&commits[2]], [12]);
+
+    let failure = |answer: Value| read_pulls(&answer, "main", &commits[..1]).expect_err("a failure").why;
+    let refused = json!({ "errors": [{ "message": "Could not resolve to a Repository" }] });
+    assert!(failure(refused).contains("Could not resolve to a Repository"));
+    assert!(failure(json!({ "data": {} })).contains("data.repository"));
+    assert!(
+        failure(pulls_answer(&[Value::Null])).contains(&commits[0]),
+        "a commit GitHub has not"
+    );
+    assert!(
+        failure(pulls_answer(&[json!({})])).contains("no commit"),
+        "an object that is no commit"
+    );
+    assert!(failure(pulls_answer(&[commit_of(json!([]), true)])).contains("only some"));
+    let cut = json!({ "associatedPullRequests": { "nodes": [] } });
+    assert!(
+        failure(pulls_answer(&[cut])).contains("only some"),
+        "no word of whether it is the whole"
+    );
+    let lacking = commit_of(json!([{ "number": 3, "baseRefName": "main" }]), false);
+    assert!(failure(pulls_answer(&[lacking])).contains("`merged`"));
+}

@@ -82,7 +82,7 @@ use service::{Carriers, Rounds, Tools as ToolsTrait};
 use settings::Project;
 use tools::Tools;
 
-pub use acts::{Head, MAIN, WATCH, Watch, Words, faults, main_faults, word_faults};
+pub use acts::{Head, Line, LineWatch, MAIN, RECENT, WATCH, Watch, Words, faults, main_faults, word_faults};
 pub use agents::{Agents, Of, ROUNDS};
 pub use branch::compared;
 pub use host::github::{GhOffsite, NIGHTLY_EVERY, Nightly, UPLOAD_RATE};
@@ -123,12 +123,14 @@ pub fn carriers_keeping(
     carry_keeping(settings, programs, data, beside, flows, Some(tokens)).map(|(carriers, _, _)| carriers)
 }
 
-/// The watch of main of a project's acts, with the project's name and the name of its main branch, and the watch of the
-/// nightly workflows its declaration names, where it names any.
+/// The watch of main of a project's acts, with the project's name and the name of its main branch, the watch of its
+/// first-parent commits, and the watch of the nightly workflows its declaration names, where it names any.
 pub struct ProjectWatch {
     pub project: String,
     pub main: String,
     pub watch: Watch,
+    /// The watch of main's first-parent commits, with the pull requests the host says each came in by.
+    pub line: LineWatch,
     pub nightly: Option<Nightly>,
 }
 
@@ -328,10 +330,12 @@ fn carry_keeping(
         };
         acts.insert(name.clone(), Ok(rounds));
         tools.insert(name.clone(), Ok(answers));
+        let (watch, line) = watch;
         watches.push(ProjectWatch {
             project: name.clone(),
             main: project.main.clone(),
             watch,
+            line,
             nightly,
         });
         of.insert(name, Ok(agents::Of::new(&settings, project, beside, declaration, main)));
@@ -416,7 +420,7 @@ fn on<H: Host>(
     tag: &str,
     given: (Words, acts::Protecting, Option<Arc<dyn service::Network>>),
     with: (Querying, tools::Said, tools::Locking),
-) -> (Arc<dyn Rounds>, Arc<dyn ToolsTrait>, Watch, String) {
+) -> (Arc<dyn Rounds>, Arc<dyn ToolsTrait>, (Watch, LineWatch), String) {
     let (acts, tools, watch, main) = parts(host, project, data, tag, given, with);
     (Arc::new(acts), Arc::new(tools), watch, main)
 }
@@ -430,7 +434,7 @@ fn parts<H: Host>(
     tag: &str,
     (words, protecting, look): (Words, acts::Protecting, Option<Arc<dyn service::Network>>),
     (query, said, lock): (Querying, tools::Said, tools::Locking),
-) -> (Acts<H>, Tools<Arc<H>>, Watch, String) {
+) -> (Acts<H>, Tools<Arc<H>>, (Watch, LineWatch), String) {
     let main = host.kept_main();
     let host = Arc::new(host);
     let acts = Acts::new(
@@ -445,7 +449,7 @@ fn parts<H: Host>(
         Some(look) => acts.looking(look),
         None => acts,
     };
-    let watch = acts.watch(WATCH);
+    let watch = (acts.watch(WATCH), acts.line_watch(WATCH));
     let locking = lock.holding(acts.repository());
     let tools = Tools::new(
         host,

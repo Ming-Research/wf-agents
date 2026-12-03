@@ -39,6 +39,7 @@ use store::WorkNumber;
 use work::Time;
 
 use crate::interface::{fail, refused};
+use crate::outside::{self, MergedBy, OutsideMain};
 use crate::works::HeldAll;
 use crate::works::{
     Against, Back, Beside, Broken, Call, Failure, Given, Judged, Line, Run, Spent, Unmet, runs, time, viewed_at,
@@ -140,6 +141,11 @@ pub struct System {
     /// What the works waited for over the span, how long CI took them, and how many slots they held.
     #[serde(default)]
     pub waited: WaitedFor,
+    /// For each project whose main the watch of main reads, in the order of the projects' names: the commits of its main
+    /// from the span that did not come in through the flow, and the merges of the span that its main does not hold, or
+    /// why the engine cannot say ([`crate::outside`]).
+    #[serde(default)]
+    pub outside_main: Vec<OutsideMain>,
 }
 
 /// The head of a project's main branch could not be read: since when the looks at it have failed, and why the latest
@@ -583,6 +589,12 @@ pub struct Week {
     pub added: usize,
     pub sent_back: usize,
     pub failed: usize,
+    /// The commits of main committed in it that did not come in through the flow, of the projects the engine can say it of.
+    #[serde(default)]
+    pub outside_main: usize,
+    /// The merges recorded in it that main does not hold, of the projects the engine can say it of.
+    #[serde(default)]
+    pub unreachable: usize,
     /// What the works waited for in it, how long CI took them, and how many slots they held.
     #[serde(default)]
     pub waited: WeekWaited,
@@ -1041,6 +1053,11 @@ struct Part {
     runs: Vec<PartRun>,
     /// How it ended, where it has.
     ending: Option<Ended>,
+    /// The pull requests the engine kept for it, which it was checked through.
+    pulls: Vec<u64>,
+    /// How its item was ended as merged outside the engine, where it was: the pull request said, when it was ended, and
+    /// what whoever ended it said.
+    merged_outside: Option<(u64, u64, Option<String>)>,
     /// What it stopped for, in order; none where that is not known ([`stops_of`]).
     stops: Option<Vec<WaitSpan>>,
     /// Whether `stops` are read from the flow its work is on and what holds every work at once, rather than from what the
@@ -1232,6 +1249,29 @@ fn short_of_time_of(kept: Kept<'_>) -> Result<Vec<(u64, [usize; 3])>, Broken> {
 }
 
 impl Part {
+    /// What the work is to the reading of its project's main ([`outside::read`]): its pull requests, and how and when it
+    /// was merged, where it was.
+    fn for_outside(&self) -> outside::Work {
+        let merged = match (&self.ending, &self.merged_outside) {
+            (Some(Ended::Merged { at, .. }), _) => Some((MergedBy::Engine, *at)),
+            (_, Some((pull, at, why))) => Some((
+                MergedBy::Outside {
+                    pull: *pull,
+                    why: why.clone(),
+                },
+                *at,
+            )),
+            _ => None,
+        };
+        outside::Work {
+            work: self.work,
+            item: self.item,
+            added: self.added,
+            pulls: self.pulls.clone(),
+            merged,
+        }
+    }
+
     /// What the work adds to the System view, as the driver holds it, in the room what holds every work at once leaves
     /// it.
     fn of(
@@ -1246,7 +1286,8 @@ impl Part {
         let models = models(kept);
         let left_behind = left_behind_of(kept, &runs)?;
         let short_of_time = short_of_time_of(kept)?;
-        let ending = match ended(driver, kept, at_once)? {
+        let how = ended(driver, kept, at_once)?;
+        let ending = match how {
             Some(Ending::Merged(at)) => Some(Ended::Merged {
                 at,
                 from: runs.iter().flat_map(|run| &run.rounds).map(|round| round.began).min(),
@@ -1256,7 +1297,14 @@ impl Part {
                 at,
                 why: (kept.work.records.cancelled()).and_then(|at| kept.work.why_cancelled.get(&at).cloned()),
             }),
-            None => None,
+            // The work produced no merge and was not cancelled: it is counted in neither.
+            Some(Ending::MergedOutside(_)) | None => None,
+        };
+        let merged_outside = match how {
+            Some(Ending::MergedOutside(at)) => {
+                (kept.work.records.merged_outside()).map(|outside| (outside.pull, at, outside.why.clone()))
+            }
+            _ => None,
         };
         let (stops, live) = stops_of(kept, held, ending.is_none(), now, &mut decided);
         let (taking, running) = held_slots(kept, &runs);
@@ -1323,6 +1371,8 @@ impl Part {
             short_of_time,
             runs,
             ending,
+            pulls: kept.work.pulls.iter().map(|pulled| pulled.number).collect(),
+            merged_outside,
             stops,
             live,
             decided: if live { decided } else { Default::default() },
@@ -1578,6 +1628,7 @@ impl System {
             nightly_unknown: driver.nightly_unknown().iter().map(NightlyUnknown::of).collect(),
             unread_main: driver.unread_main().iter().map(UnreadMain::of).collect(),
             waited: WaitedFor::default(),
+            outside_main: Vec::new(),
         };
         let judged = driver.judged(None, now);
         let mut short_days: BTreeMap<(u64, Option<String>), ShortDay> = BTreeMap::new();
@@ -1798,6 +1849,36 @@ impl System {
                 }
                 _ => {}
             }
+        }
+        // Which commits of each project's main did not come in through the flow, and which merges it does not hold, from
+        // what the watch of main last read: each cut to the span and counted in its week.
+        for (project, line) in driver.main_lines() {
+            let works: Vec<outside::Work> = (parts.kept.values())
+                .map(|(_, _, part)| part)
+                .filter(|part| part.project.as_deref() == Some(project.as_str()))
+                .map(Part::for_outside)
+                .collect();
+            let mut reading = outside::read(line, &works);
+            reading.commits.retain(|commit| within(commit.time));
+            reading.unreachable.retain(|merge| within(merge.at));
+            for commit in &reading.commits {
+                if let Some(week) = week_of(&mut counted, commit.time) {
+                    week.outside_main += 1;
+                }
+            }
+            for merge in &reading.unreachable {
+                if let Some(week) = week_of(&mut counted, merge.at) {
+                    week.unreachable += 1;
+                }
+            }
+            system.outside_main.push(OutsideMain {
+                project: project.clone(),
+                cannot: reading.cannot,
+                since: reading.since,
+                untold: reading.untold,
+                commits: reading.commits,
+                unreachable: reading.unreachable,
+            });
         }
         system.weeks = counted.into_values().rev().collect();
         // What the works waited for, over the span and in each week: each week from when it begins to when the next does,
@@ -2096,14 +2177,17 @@ fn week_of(weeks: &mut BTreeMap<u64, Week>, at: u64) -> Option<&mut Week> {
 }
 
 /// How a work ended, and when.
+#[derive(Clone, Copy)]
 enum Ending {
     Merged(u64),
     Cancelled(u64),
+    /// Its item was ended as merged outside the engine, at this time.
+    MergedOutside(u64),
 }
 
 /// How the work ended, where it has, and when, as the work's summary says it ([`decide::ended_at`]): merged when its
-/// last cell, the merge, finished, the latest finish of all; or cancelled when its item was. An item merged outside the
-/// engine is neither.
+/// last cell, the merge, finished, the latest finish of all; or cancelled when its item was; or merged outside the engine
+/// when its item was ended as so merged, which the engine did not merge and is counted as no merge of its own.
 fn ended(driver: &Driver, kept: Kept<'_>, at_once: &driver::AtOnce) -> Result<Option<Ending>, Broken> {
     let view = viewed_at(driver, kept.head.number, at_once)?;
     let Decision::Ended(end) = view.decision else {
@@ -2112,8 +2196,7 @@ fn ended(driver: &Driver, kept: Kept<'_>, at_once: &driver::AtOnce) -> Result<Op
     let ending: fn(u64) -> Ending = match end {
         End::Merged => Ending::Merged,
         End::Cancelled => Ending::Cancelled,
-        // Merged outside the engine, the work produced no merge and was not cancelled: it is counted in neither.
-        End::MergedOutside => return Ok(None),
+        End::MergedOutside => Ending::MergedOutside,
     };
     let Some(at) = decide::ended_at(end, &kept.work.records) else {
         return Ok(None);

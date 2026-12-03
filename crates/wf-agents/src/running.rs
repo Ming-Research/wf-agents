@@ -254,6 +254,7 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
             project,
             main,
             watch,
+            line,
             nightly,
         } in watches
         {
@@ -265,6 +266,11 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
                 let handle = handle.clone();
                 tokio::spawn(nightly.run(move |read| handle.nightly(read)));
             }
+            // The first-parent commits of main, with the pull requests each came in by, are kept in memory for the owner's
+            // page: what the engine merged is told from what it did not by them.
+            let lines = handle.clone();
+            let named = project.clone();
+            tokio::spawn(line.run(move |read| lines.main_line(&named, read)));
             tokio::spawn(watch.run(move |head| match head {
                 Ok(head) => {
                     let says = match &main_says {
