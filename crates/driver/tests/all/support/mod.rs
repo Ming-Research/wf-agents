@@ -46,6 +46,9 @@ use tempfile::TempDir;
 /// The time of the first thing a test does.
 pub const START: u64 = 1_800_000_000_000;
 
+/// What a home added for an item a test adds with no place says of itself.
+const HOME_WHY: &str = "the home of an item a test adds with no place";
+
 /// What the engine has: the driver's own sources outside a work, and the act `merge`.
 pub fn has() -> Has {
     Has {
@@ -555,9 +558,11 @@ impl Storage for Failing {
         flow: &str,
         at: Time,
         first: &Work,
+        under: &[ItemNumber],
+        why: Option<&str>,
     ) -> Result<(ItemNumber, WorkNumber), store::Fault> {
         self.call(Op::Add)?;
-        self.store.add(item, flow, at, first)
+        self.store.add(item, flow, at, first, under, why)
     }
 
     fn change(
@@ -739,6 +744,11 @@ pub fn open_with_policy(
 ) -> (Opened, Arc<Mutex<Calls>>) {
     let (store, calls) = Failing::new(db.open());
     calls.lock().expect("the calls are noted").plan = plan;
+    // The flow of the homes the items of a store stand under, where the test brings none.
+    let mut flows = flows;
+    if !flows.iter().any(|flow| flow.name == "deliver") {
+        flows.push(deliver());
+    }
     (
         Driver::open(Box::new(store), flows, slots, policy, tests_tool, now),
         calls,
@@ -786,6 +796,8 @@ pub fn new_item(title: &str, depends_on: &[ItemNumber], flow: &str) -> NewItem {
         why: None,
         waits_for: Vec::new(),
         follow: false,
+        under: Vec::new(),
+        root: false,
     }
 }
 
@@ -848,6 +860,13 @@ pub struct H {
     /// The main dependencies that go round, by the item depended on and its main dependent, as the last check found
     /// them: no call of the driver adds one ([`going_round`]).
     pub going_round: std::cell::RefCell<BTreeSet<(ItemNumber, ItemNumber)>>,
+    /// The home of each item a test adds with no place, by the item: a root of its own that only it stands under, paused
+    /// for good with a reason so that its work, which waits for the item, never ends. Its own, so that no item stands
+    /// under a home that another item of the test reaches it through, and no home is given more children than the
+    /// driver allows.
+    pub homes: BTreeMap<ItemNumber, ItemNumber>,
+    /// The works of those homes, which wait for the item each stands over like any work that waits for items.
+    pub home_works: BTreeSet<WorkNumber>,
 }
 
 /// Each main dependency that goes round, by the item depended on and its main dependent: the main dependent is of the
@@ -912,7 +931,11 @@ impl H {
 
     /// The driver opened on an empty store, with these flows, this many slots and the policy this makes, each time it
     /// is opened: it has nothing to do.
-    pub fn with_policy(flows: Vec<Compiled>, slots: usize, policy: Option<fn() -> driver::Policy>) -> Self {
+    pub fn with_policy(mut flows: Vec<Compiled>, slots: usize, policy: Option<fn() -> driver::Policy>) -> Self {
+        // The flow of the item every other stands under, where a test brings none.
+        if !flows.iter().any(|flow| flow.name == "deliver") {
+            flows.push(deliver());
+        }
         let db = Db::new();
         let made = policy.map(|make| make());
         let (opened, calls) = open_with_policy(&db, Plan::Never, flows.clone(), slots, made, None, Time(START));
@@ -939,6 +962,8 @@ impl H {
             policy,
             tests_tool: None,
             going_round: std::cell::RefCell::new(BTreeSet::new()),
+            homes: BTreeMap::new(),
+            home_works: BTreeSet::new(),
         }
     }
 
@@ -999,13 +1024,68 @@ impl H {
         (item, work)
     }
 
+    /// A root of its own for an item of this project that a test adds with no place to stand under: a root of the tree,
+    /// of the item's project, which is where its parents are, paused for good with a reason.
+    pub fn home_new(project: &str) -> NewItem {
+        NewItem {
+            root: true,
+            why: Some(HOME_WHY.to_string()),
+            project: project.to_string(),
+            ..new_item("home", &[], "deliver")
+        }
+    }
+
+    /// The last item added, with its work.
+    pub fn latest(&self) -> (ItemNumber, WorkNumber) {
+        (self.d().works())
+            .map(|kept| (kept.head.item, kept.head.number))
+            .max()
+            .expect("an item was added")
+    }
+
+    /// Adds a home for an item that a test adds with no place to stand under.
+    fn home(&mut self, now: Time, project: &str) -> ItemNumber {
+        let new = Self::home_new(project);
+        let (home, work, todos, _) = self.dm().add(now, new).expect("the home of the item is added");
+        self.home_works.insert(work);
+        self.given(&todos);
+        home
+    }
+
+    /// The item as it is added, with the home it stands under where the test gives it no place, under an item or as a root.
+    fn placed(&mut self, now: Time, new: NewItem) -> (NewItem, Option<ItemNumber>) {
+        if new.root || !new.under.is_empty() {
+            return (new, None);
+        }
+        let home = self.home(now, &new.project);
+        (
+            NewItem {
+                under: vec![home],
+                ..new
+            },
+            Some(home),
+        )
+    }
+
+    /// The item as a test gives it to the driver itself, with the place [`H::add`] gives it where it has none.
+    pub fn in_place(&mut self, new: NewItem) -> NewItem {
+        let now = self.now();
+        self.placed(now, new).0
+    }
+
     /// Adds an item at this time, which the driver must take unless its store stops it.
     pub fn try_add(&mut self, now: Time, new: NewItem) -> Outcome<(ItemNumber, WorkNumber)> {
+        let (new, home) = self.placed(now, new);
         let before = self.reader.items().expect("the items are read").len();
+        // A home is added only to be stood under by the item added next, whose check holds the home to the same.
+        let is_home = new.root && new.why.as_deref() == Some(HOME_WHY);
         match self.dm().add(now, new) {
             Ok((item, work, todos, _)) => {
+                if let Some(home) = home {
+                    self.homes.insert(item, home);
+                }
                 self.given(&todos);
-                if self.checking {
+                if self.checking && !is_home {
                     self.check();
                 }
                 Outcome::Done((item, work))
@@ -1013,8 +1093,14 @@ impl H {
             Err(Failed::Stopped { fault, kept }) => {
                 self.stopped(&fault);
                 let after = self.reader.items().expect("the items are read").len();
-                assert!(!kept, "an add said it was kept as it stopped");
-                assert_eq!(after, before, "an add that was not kept left an item in the store");
+                // An add is kept whole, after which the items it stands under are brought to say what they wait for, or
+                // not at all.
+                assert_eq!(
+                    after,
+                    before + usize::from(kept),
+                    "an add that said it was {}kept, as it stopped, left {after} items where there were {before}",
+                    if kept { "" } else { "not " }
+                );
                 Outcome::Stopped { kept }
             }
             Err(other) => panic!("the add was refused: {other:?}"),
@@ -1238,7 +1324,10 @@ impl H {
     /// file with them. What it gives as it opens is what is outstanding from then on: a round under way is given again
     /// as its work reads on the version it is on now (decision a-move-is-read-through-the-renumberings). Gives what
     /// opening gave.
-    pub fn install(&mut self, flows: Vec<Compiled>) -> Vec<Todo> {
+    pub fn install(&mut self, mut flows: Vec<Compiled>) -> Vec<Todo> {
+        if !flows.iter().any(|flow| flow.name == "deliver") {
+            flows.push(deliver());
+        }
         self.flows = flows;
         self.driver = None;
         let policy = self.policy.map(|make| make());
@@ -2154,7 +2243,11 @@ impl H {
     /// warning of open children.
     pub fn add_crowding(&mut self, new: NewItem) -> (ItemNumber, WorkNumber, Vec<Crowded>) {
         let now = self.now();
+        let (new, home) = self.placed(now, new);
         let (item, work, todos, crowded) = self.dm().add(now, new).expect("the item is added");
+        if let Some(home) = home {
+            self.homes.insert(item, home);
+        }
         self.given(&todos);
         if self.checking {
             self.check();
@@ -2252,6 +2345,28 @@ pub struct Stops {
 /// fails the test, with the act, the time, the plan the store failed by and why each stop was, rather than being told
 /// again without end.
 pub fn perform(h: &mut H, now: Time, act: &Act, stops: &mut Stops) -> Option<Vec<Todo>> {
+    // An item added with no place stands under a home of its own, added first as an act of its own: a stop of the store
+    // may come in either of them.
+    if let Act::Add(new) = act
+        && !new.root
+        && new.under.is_empty()
+    {
+        perform(h, now, &Act::Add(H::home_new(&new.project)), stops);
+        let (home, home_work) = h.latest();
+        h.home_works.insert(home_work);
+        let todos = perform(
+            h,
+            now,
+            &Act::Add(NewItem {
+                under: vec![home],
+                ..new.clone()
+            }),
+            stops,
+        );
+        let (item, _) = h.latest();
+        h.homes.insert(item, home);
+        return todos;
+    }
     h.clock = now.0;
     let plan = h.plan();
     // Why the driver stopped, each time it did not keep the act.

@@ -14,7 +14,7 @@ use store::{Item, ItemChange, ItemNumber, Observations, Storage, Store, WorkHead
 use tokio::sync::oneshot;
 use work::{Time, Work};
 
-use crate::works::{START, act_on, add_to, new_item, trial_flow};
+use crate::works::{START, act_on, add_to, deliver_flow, new_item, trial_flow};
 
 /// The store of these tests: a store on a file, whose saves fail once a set number of them have been made.
 struct Failing {
@@ -62,8 +62,10 @@ impl Storage for Failing {
         flow: &str,
         at: Time,
         first: &Work,
+        under: &[ItemNumber],
+        why: Option<&str>,
     ) -> Result<(ItemNumber, WorkNumber), store::Fault> {
-        self.store.add(item, flow, at, first)
+        self.store.add(item, flow, at, first, under, why)
     }
 
     fn change(
@@ -243,7 +245,7 @@ fn opened_on(dir: &tempfile::TempDir, rigs: &Rigs) -> Result<(Service, Inbox), s
     };
     let carriers = Scripted::new(crate::works::trial_script()).carriers();
     let clock = Arc::new(TokioClock::new(START));
-    Service::open(Box::new(store), vec![trial_flow()], carriers, clock)
+    Service::open(Box::new(store), vec![trial_flow(), deliver_flow()], carriers, clock)
 }
 
 /// The loop on a store whose saves fail once `saves` holds a number, and the way to set it.
@@ -303,7 +305,7 @@ async fn the_time_is_asked_of_the_loop_and_is_its_clocks() {
     let carriers = Scripted::new(crate::works::trial_script()).carriers();
     let clock = Arc::new(TokioClock::new(START));
     let (mut service, mut inbox) =
-        Service::open(Box::new(store), vec![trial_flow()], carriers, clock).expect("the loop opens");
+        Service::open(Box::new(store), vec![trial_flow(), deliver_flow()], carriers, clock).expect("the loop opens");
     let handle = service.handle();
     let asked = tokio::spawn(async move { handle.now().await });
     let message = inbox.recv().await.expect("the loop is asked");

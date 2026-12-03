@@ -7,7 +7,7 @@ use serde_json::json;
 use store::{Item, ItemChange, ItemNumber, Storage, Store, WorkHead, WorkNumber};
 use work::{Time, Work};
 
-use crate::routes::{post, running_on};
+use crate::routes::{add_item, post, running_on};
 
 /// A store on a file whose saves fail once `failing` is set.
 struct Failing {
@@ -22,8 +22,10 @@ impl Storage for Failing {
         flow: &str,
         at: Time,
         first: &Work,
+        under: &[ItemNumber],
+        why: Option<&str>,
     ) -> Result<(ItemNumber, WorkNumber), store::Fault> {
-        self.store.add(item, flow, at, first)
+        self.store.add(item, flow, at, first, under, why)
     }
 
     fn change(
@@ -169,10 +171,10 @@ async fn an_act_the_engine_stopped_before_keeping_says_it_was_not_kept() {
         "flow": "trial",
         "writes": [{ "block": "request", "content": "Please.", "value": null }],
     });
-    assert_eq!(post(&running.router, "/api/v1/items", &item).await.0, StatusCode::OK);
+    assert_eq!(add_item(&running.router, &item).await.0, StatusCode::OK);
     *failing.lock().unwrap() = true;
     assert_eq!(
-        post(&running.router, "/api/v1/works/1/acts", &json!({ "kind": "resume" })).await,
+        post(&running.router, "/api/v1/works/2/acts", &json!({ "kind": "resume" })).await,
         (
             StatusCode::SERVICE_UNAVAILABLE,
             json!({

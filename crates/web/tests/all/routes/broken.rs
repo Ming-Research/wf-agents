@@ -27,8 +27,16 @@ struct Unreadable {
 }
 
 impl Storage for Unreadable {
-    fn add(&mut self, item: &First, flow: &str, at: Time, first: &Work) -> Result<(ItemNumber, WorkNumber), Fault> {
-        self.store.add(item, flow, at, first)
+    fn add(
+        &mut self,
+        item: &First,
+        flow: &str,
+        at: Time,
+        first: &Work,
+        under: &[ItemNumber],
+        why: Option<&str>,
+    ) -> Result<(ItemNumber, WorkNumber), Fault> {
+        self.store.add(item, flow, at, first, under, why)
     }
 
     fn keep_flow(&mut self, kept: &KeptFlow) -> Result<(), Fault> {
@@ -63,7 +71,7 @@ impl Storage for Unreadable {
 
     fn load(&self, work: WorkNumber) -> Result<Work, Fault> {
         let mut loaded = self.store.load(work)?;
-        if work == WorkNumber(1) {
+        if work == WorkNumber(2) {
             loaded.given.clear();
         }
         Ok(loaded)
@@ -159,13 +167,22 @@ impl Storage for Unreadable {
     }
 }
 
-/// Keeps in the store at this path two works on the trial flow before the loop's clock starts: the first ran its plan
-/// as the owner paused it, and stands paused at the next cell; the second was added and not let on.
+/// Keeps in the store at this path two works on the trial flow before the loop's clock starts, each under a home of its
+/// own: the first, W2, ran its plan as the owner paused it, and stands paused at the next cell; the second, W4, was added
+/// and not let on.
 fn kept(path: &Path) {
     let at = |ms: u64| Time(START - 10_000 + ms);
     let flow = flow::compile(&trial_flow(), &trial_has(&flow::Source::default())).unwrap();
     let store = Store::open(path).unwrap();
-    let (mut driver, _) = driver::Driver::open(Box::new(store), vec![flow], 2, None, None, at(0)).unwrap();
+    let (mut driver, _) = driver::Driver::open(
+        Box::new(store),
+        vec![flow, crate::routes::deliver_flow()],
+        2,
+        None,
+        None,
+        at(0),
+    )
+    .unwrap();
     for title in ["First", "Second"] {
         let new = driver::NewItem {
             title: title.to_string(),
@@ -183,10 +200,12 @@ fn kept(path: &Path) {
             why: None,
             waits_for: Vec::new(),
             follow: false,
+            under: Vec::new(),
+            root: false,
         };
-        driver.add(at(0), new).unwrap();
+        crate::routes::add_under_home(&mut driver, at(0), new).unwrap();
     }
-    let first = WorkNumber(1);
+    let first = WorkNumber(2);
     let todos = driver.happened(at(1000), first, Event::Resumed).unwrap();
     let plan = (todos.iter())
         .find_map(|todo| match todo.effect {
@@ -247,16 +266,16 @@ async fn a_work_whose_rounds_cannot_be_read_is_given_broken_and_unread_and_the_o
     let whole = items_of(false).await;
     let broken = items_of(true).await;
     let (before, after) = (&whole["items"], &broken["items"]);
-    assert_eq!(after.as_array().map(Vec::len), Some(2), "{broken}");
+    assert_eq!(after.as_array().map(Vec::len), Some(4), "{broken}");
     // The work as it was read, paused by the engine at the cell after the plan, with the cost and the cells it has and
     // the pause it asks the owner to end.
-    assert_eq!(before[0]["work"]["now"]["kind"], "paused", "{whole}");
-    assert!(before[0]["work"].get("unread").is_none(), "{whole}");
-    assert!(!before[0]["work"]["cells"].as_array().unwrap().is_empty());
-    assert!(!before[0]["work"]["waits"].as_array().unwrap().is_empty(), "{whole}");
+    assert_eq!(before[1]["work"]["now"]["kind"], "paused", "{whole}");
+    assert!(before[1]["work"].get("unread").is_none(), "{whole}");
+    assert!(!before[1]["work"]["cells"].as_array().unwrap().is_empty());
+    assert!(!before[1]["work"]["waits"].as_array().unwrap().is_empty(), "{whole}");
     // As it is given where its rounds cannot be read: what is certain of it and what waits on the owner, which its view
     // says, and nothing made up.
-    let work = &after[0]["work"];
+    let work = &after[1]["work"];
     assert_eq!(work["now"]["kind"], "broken", "{work}");
     let words = work["now"]["words"].as_str().expect("the words say why");
     assert!(words.contains("was given nothing"), "{words}");
@@ -265,17 +284,19 @@ async fn a_work_whose_rounds_cannot_be_read_is_given_broken_and_unread_and_the_o
     for certain in [
         "number", "item", "flow", "added", "paused", "last", "level", "pull", "waits",
     ] {
-        assert_eq!(work[certain], before[0]["work"][certain], "{certain}: {work}");
+        assert_eq!(work[certain], before[1]["work"][certain], "{certain}: {work}");
     }
     assert_eq!(work["pull"]["number"], 12, "{work}");
     // Its item is as it was, and so is every other item.
-    let mut item = after[0].clone();
-    item["work"] = before[0]["work"].clone();
-    assert_eq!(item, before[0]);
-    assert_eq!(
-        after[1], before[1],
-        "the other item is as it is where no work is broken"
-    );
+    let mut item = after[1].clone();
+    item["work"] = before[1]["work"].clone();
+    assert_eq!(item, before[1]);
+    for other in [0, 2, 3] {
+        assert_eq!(
+            after[other], before[other],
+            "the other item, or its home, is as it is where no work is broken"
+        );
+    }
 }
 
 /// A host that says the pull request #12 is open on the repository of the first work's project.
@@ -328,11 +349,11 @@ async fn pulls_of(unreadable: bool) -> Value {
 async fn the_pull_request_a_work_that_cannot_be_read_keeps_is_given_as_its_own() {
     let whole = pulls_of(false).await;
     let broken = pulls_of(true).await;
-    assert_eq!(whole["pulls"][0]["work"]["work"], 1, "{whole}");
+    assert_eq!(whole["pulls"][0]["work"]["work"], 2, "{whole}");
     assert_eq!(broken["pulls"].as_array().map(Vec::len), Some(1), "{broken}");
     let (before, after) = (&whole["pulls"][0], &broken["pulls"][0]);
     assert_eq!(after["number"], 12, "{broken}");
-    assert_eq!(after["work"]["work"], 1, "{broken}");
+    assert_eq!(after["work"]["work"], 2, "{broken}");
     assert_eq!(
         (
             after["work"]["now"]["kind"].as_str(),
@@ -369,10 +390,10 @@ async fn a_broken_work_is_worked_out_once_until_what_it_is_made_from_changes() {
     );
     let router = &running.router;
     let first = get_json(router, "/api/v1/items").await;
-    assert_eq!(first["items"][0]["work"]["now"]["kind"], "broken", "{first}");
-    assert_eq!(cache.built(), 2, "each item was worked out once");
+    assert_eq!(first["items"][1]["work"]["now"]["kind"], "broken", "{first}");
+    assert_eq!(cache.built(), 4, "each item was worked out once");
     let cursor = first["cursor"].as_str().unwrap();
     let again = get_json(router, &format!("/api/v1/items?since={cursor}")).await;
     assert_eq!(again["items"], json!([]), "{again}");
-    assert_eq!(cache.built(), 2, "nothing changed, so nothing was worked out again");
+    assert_eq!(cache.built(), 4, "nothing changed, so nothing was worked out again");
 }
