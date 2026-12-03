@@ -1702,7 +1702,7 @@ impl<'a> Definition<'a> {
             if declared.reads.is_empty() {
                 faults.push(at("reads", FaultKind::ReadsEmpty { test: test.clone() }));
             }
-            let content = declared.kind == TestKind::AnyContent;
+            let content = matches!(declared.kind, TestKind::AnyContent | TestKind::AllContent);
             match (content, &declared.is) {
                 (false, None) => faults.push(at("is", FaultKind::TestNamesNoValue { test: test.clone() })),
                 (true, Some(_)) => faults.push(at("is", FaultKind::ContentTestNamesValue { test: test.clone() })),

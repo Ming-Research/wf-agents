@@ -82,7 +82,7 @@ fn the_plan_s_second_look_run_by_the_plan_s_group_deals_with_it_by_its_name_once
     w.hands_in("P1", &[("plan_ok", Some("yes"))], Vec::new());
     w.hands_in("P2", &[("tree_ok", Some("yes"))], Vec::new());
     w.hands_in("Q1", &[], Vec::new());
-    w.hands_in("I1", &[("code", None), ("evidence", None)], Vec::new());
+    w.hands_in("I1", &[("code", None), ("title", None), ("evidence", None)], Vec::new());
     w.reviews_pass();
     merges(&mut w);
     assert_eq!(runs(&w, "R2"), [run]);
@@ -95,14 +95,14 @@ fn the_review_run_by_the_change_s_group_deals_with_it_by_its_name_once() {
     w.hands_in("P1", &[("plan_ok", Some("yes"))], Vec::new());
     w.hands_in("P2", &[("tree_ok", Some("yes"))], Vec::new());
     w.hands_in("Q1", &[], Vec::new());
-    w.hands_in("I1", &[("code", None), ("evidence", None)], Vec::new());
+    w.hands_in("I1", &[("code", None), ("title", None), ("evidence", None)], Vec::new());
     let (run, cell) = w.round();
     assert_eq!(cell, "T1");
     assert_eq!(w.told(run, "T1"), ["change"]);
     let effects = w.returns("T1", &["change"], &[("review_ok", Some("yes"))]);
     assert!(!sent_back(&effects, run), "the return is sent back: {effects:?}");
     // Each block of the change the implementation wrote ran the round, and is dealt with.
-    assert_eq!(dealt_with(&w, run), blocks(&["code", "evidence"]));
+    assert_eq!(dealt_with(&w, run), blocks(&["code", "title", "evidence"]));
     // The other reviews of the change run next, then the check and the merge; the review never again.
     w.hands_in(
         "T2",
@@ -222,7 +222,16 @@ fn a_return_of_the_implementation_that_writes_the_acceptance_is_sent_back() {
     assert_eq!(cell, "I1");
     let told = w.told(run, "I1");
     let told: Vec<&str> = told.iter().map(String::as_str).collect();
-    let effects = w.returns("I1", &told, &[("code", None), ("evidence", None), ("acceptance", None)]);
+    let effects = w.returns(
+        "I1",
+        &told,
+        &[
+            ("code", None),
+            ("title", None),
+            ("evidence", None),
+            ("acceptance", None),
+        ],
+    );
     let unmet = unmet_of(&effects, run).expect("the return is sent back");
     assert!(
         unmet.contains(&Unmet::NotAnOutput {
@@ -231,7 +240,7 @@ fn a_return_of_the_implementation_that_writes_the_acceptance_is_sent_back() {
         "{unmet:?}"
     );
     // The same return without the acceptance is taken.
-    let effects = w.returns("I1", &told, &[("code", None), ("evidence", None)]);
+    let effects = w.returns("I1", &told, &[("code", None), ("title", None), ("evidence", None)]);
     assert_eq!(unmet_of(&effects, run), None, "{effects:?}");
 }
 
