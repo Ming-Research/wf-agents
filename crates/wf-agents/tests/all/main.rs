@@ -12,6 +12,7 @@ mod engine;
 mod engineer;
 mod installing;
 mod settings;
+mod settings_account;
 mod settings_across;
 mod settings_faults;
 mod situations;
