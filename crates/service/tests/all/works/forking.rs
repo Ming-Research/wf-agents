@@ -397,7 +397,10 @@ async fn a_beginning_the_work_does_not_take_is_refused_in_the_reply_and_kept_now
         reply,
     });
     let said = answer.try_recv().expect("the loop answered at once");
-    assert!(said.is_err(), "no beginning was recorded, and the reply says it was: {said:?}");
+    assert!(
+        said.is_err(),
+        "no beginning was recorded, and the reply says it was: {said:?}"
+    );
     assert!(trial.work(work).fork_began.is_empty());
 }
 
@@ -456,7 +459,11 @@ async fn forks_the_engine_ended_on_are_recorded_for_a_work_that_ended_and_for_on
     trial.service.recover_forks().await.expect("recovered");
     for work in [ended, going] {
         let kept = trial.work(work);
-        assert!(work::unended_forks(&kept).is_empty(), "work {} is left with one", work.0);
+        assert!(
+            work::unended_forks(&kept).is_empty(),
+            "work {} is left with one",
+            work.0
+        );
         assert_eq!(kept.forked.len(), 1, "work {}", work.0);
         assert_eq!(kept.forked[0].usd_micros, super::what_a_left_fork_took().usd_micros);
     }
