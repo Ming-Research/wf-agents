@@ -153,8 +153,9 @@ y AS (
 SELECT model, a, b, count(*) AS n, sum(u) AS u, sum(fr) AS fr, sum(w) AS w, sum(rd) AS rd, sum(o) AS o
 FROM y GROUP BY model, a, b;
 
--- 9. What the rule built removes, for the way the owner took: the end of a log beneath this project's `test` job, in a
--- result that lists a test as failed or stopped and none as not built; and the tests that passed.
+-- 9. What the rule built removes: the end of a log beneath this project's `test` job, in a result that lists a test as
+-- failed or stopped and none as not built. `passed` is the characters of the tests that passed, which are given whole
+-- and so not part of what is removed.
 WITH g AS (
   SELECT f.work, CAST(json_extract(j.value, '$.Whole.version') AS INTEGER) AS version
   FROM filled f JOIN started s ON s.work = f.work AND s.run = f.run, json_each(f.filled) j
