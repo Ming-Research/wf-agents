@@ -5030,7 +5030,8 @@ mod tests {
         // The program's first partial message of a call of its own agent, which tells the call's prompt.
         const CALL: &str = r#"{"type":"stream_event","event":{"type":"message_start","message":{"usage":{"input_tokens":2,"cache_read_input_tokens":90,"cache_creation_input_tokens":8}}},"parent_tool_use_id":null}"#;
         let before_of = |init: serde_json::Value| {
-            let mut stream = cli::Stream::default();
+            let claude: Arc<dyn program::Program> = Arc::new(claude::Claude);
+            let mut stream = cli::Stream::of(&claude);
             stream.line(init.to_string().as_bytes());
             stream.line(CALL.as_bytes());
             measures(&stream, 10, BTreeMap::new(), false, false)
