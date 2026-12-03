@@ -1374,12 +1374,15 @@ async fn the_login_directory_a_round_runs_in_is_held_until_the_round_ends() {
     let work = real.add().await;
     real.act(work, Act::Resume);
     real.until(|real| !real.calls().is_empty()).await;
+    let removed = logins.remove("plan");
+    let stays = logins.dir("plan").join("auth.json").exists();
+    // The plan's call is let go before the answers are judged, so that a wrong one does not leave it held.
+    real.let_the_plan_go();
     assert_eq!(
-        logins.remove("plan"),
+        removed,
         Err("the login directory of plan is in use by a round".to_string())
     );
-    assert!(logins.dir("plan").join("auth.json").exists(), "the directory stays");
-    real.let_the_plan_go();
+    assert!(stays, "the directory stays");
     real.until(|real| ended(&real.decision(work))).await;
     assert_eq!(logins.remove("plan"), Ok(()));
     assert!(!logins.dir("plan").exists());

@@ -115,7 +115,10 @@ fn a_settings_file_of_the_program_that_gives_it_a_credential_fails_the_check_and
     let out = run(&[Path::new("--data"), &data, Path::new("--settings"), &file]);
     assert!(!out.status.success(), "{out:?}");
     let said = stderr(&out);
-    assert!(said.contains("settings.json") && said.contains("apiKeyHelper"), "{said}");
+    assert!(
+        said.contains("settings.json") && said.contains("apiKeyHelper"),
+        "{said}"
+    );
     assert!(!said.contains("panicked"), "{said}");
     assert_eq!(names(&data), vec!["profile".to_string()]);
     assert_eq!(names(&profile), vec!["settings.json".to_string()]);

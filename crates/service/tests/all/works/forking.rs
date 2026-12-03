@@ -108,8 +108,15 @@ async fn a_fork_is_given_the_accounts_as_they_stand_when_it_is_asked() {
     assert!(matches!(asked, Ok(Some(Ok(_)))), "{asked:?}");
     let given = trial.forks.asked.lock().expect("the forks asked").clone();
     assert_eq!(given.len(), 1);
-    assert_eq!(given[0].accounts.in_use(), Some("second"), "the one in use as it is asked");
-    assert!(given[0].accounts.is_live(ACCOUNT), "the account the round ran under is still live");
+    assert_eq!(
+        given[0].accounts.in_use(),
+        Some("second"),
+        "the one in use as it is asked"
+    );
+    assert!(
+        given[0].accounts.is_live(ACCOUNT),
+        "the account the round ran under is still live"
+    );
     assert!(given[0].limits.is_empty(), "no usage limit stands");
 }
 

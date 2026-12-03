@@ -536,8 +536,8 @@ esac
         let script = format!("#!/bin/sh\necho $$ > '{}/pid'\nexec sleep 30\n", dir.path().display());
         std::fs::write(&program, script).unwrap();
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let keychain = Keychain::new(&program, &uuid::Uuid::nil(), "make".into(), None)
-            .with_wait(Duration::from_millis(50));
+        let keychain =
+            Keychain::new(&program, &uuid::Uuid::nil(), "make".into(), None).with_wait(Duration::from_millis(50));
         let why = keychain.token("work").unwrap_err();
         assert!(why.contains("did not answer within 50ms"), "{why}");
         assert!(why.contains("the login keychain may be locked"), "{why}");

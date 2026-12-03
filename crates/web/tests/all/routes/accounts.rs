@@ -336,7 +336,9 @@ async fn a_login_whose_name_is_a_path_is_refused_and_nothing_is_recorded() {
         let (status, said) = post(&router, PATH, &json!({ "kind": "addLogin", "name": name })).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{name:?}");
         assert!(
-            said["error"].as_str().is_some_and(|e| e.contains("is no account's name")),
+            said["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("is no account's name")),
             "{name:?}: {said}"
         );
     }

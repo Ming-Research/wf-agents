@@ -161,7 +161,7 @@ const OTHER: &str = "sk-ant-oat01-the-second-account";
 // The account is taken while the work waits for the owner's answer: the build entered again for the answer goes on in
 // the session its first run began, with the stand-in given the second account's token and not the first's, and each try
 // records the account it ran under. Fails where a line begins a new session for another account, or its round is given
-// the token of the account in use when the line began. Three calls of the stand-in, with git: about a second.
+// the token of the account in use when the line began. Three calls of the stand-in, with git.
 #[tokio::test]
 async fn a_line_goes_on_in_its_session_under_the_account_taken_while_the_work_waited() {
     let fake = Fake {
@@ -177,7 +177,12 @@ async fn a_line_goes_on_in_its_session_under_the_account_taken_while_the_work_wa
     assert_eq!(real.service.driver().accounts().in_use(), Some(ACCOUNT));
     done(&mut real, "second", AccountAct::Taken);
     real.answer(work);
-    real.until(|real| ended(&real.decision(work))).await;
+    // Until the run for the answer has begun under the account taken: what follows of the work shows nothing more.
+    real.until(|real| {
+        let builds = (real.calls().iter()).filter(|call| call.of("Build")).count();
+        builds >= 2 && (real.work(work).ran.iter()).any(|ran| ran.on.account.as_deref() == Some("second"))
+    })
+    .await;
     let calls = real.calls();
     let builds: Vec<(usize, &crate::real::Call)> = (1..).zip(&calls).filter(|(_, call)| call.of("Build")).collect();
     let &[(first, before), (second, after)] = &builds[..2] else {
@@ -199,9 +204,8 @@ async fn a_line_goes_on_in_its_session_under_the_account_taken_while_the_work_wa
         "the run for the answer is under the one taken"
     );
     let kept = real.work(work);
-    let accounts: std::collections::BTreeSet<&str> = (kept.ran.iter())
-        .filter_map(|ran| ran.on.account.as_deref())
-        .collect();
+    let accounts: std::collections::BTreeSet<&str> =
+        (kept.ran.iter()).filter_map(|ran| ran.on.account.as_deref()).collect();
     let expected: std::collections::BTreeSet<&str> = [ACCOUNT, "second"].into();
     assert_eq!(accounts, expected, "each try records its account");
 }
