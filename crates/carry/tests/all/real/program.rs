@@ -904,6 +904,8 @@ fn fork_request(real: &Real, work: WorkNumber, run: RunId, question: &str) -> se
         ended: false,
         accounts: driver.accounts().clone(),
         limits: driver.limits(),
+        began: service::ForkBegins::to_none(work),
+        cut: tokio::sync::watch::channel(false).1,
     }
 }
 
@@ -1277,6 +1279,8 @@ async fn a_line_whose_session_claude_made_begins_a_new_one_under_the_program_tak
             ended: false,
             accounts: driver.accounts().clone(),
             limits: driver.limits(),
+            began: service::ForkBegins::to_none(work),
+            cut: tokio::sync::watch::channel(false).1,
         }
     };
     let refused = carriers.agents.fork(fork).await.expect_err("refused");

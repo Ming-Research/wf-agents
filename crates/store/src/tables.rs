@@ -13,8 +13,8 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use work::timed::{Job, Reading, Short, ShortHow, ShortOfTime, Source, Test};
 use work::{
-    Filled, Forked, KeptTime, LeftBehind, Measured, Measures, Merged, Moment, Observed, OnFlow, Pinged, Pulled, Ran,
-    RanOn, Remark, SaidSession, Session, Spent, Talked, Time, Timed, Work,
+    Filled, ForkBegan, Forked, KeptTime, LeftBehind, Measured, Measures, MergeSent, MergeSettled, Merged, Moment,
+    Observed, OnFlow, Pinged, Pulled, Ran, RanOn, Remark, SaidSession, Session, Spent, Talked, Time, Timed, Work,
 };
 
 use crate::{Divergence, Entry, Fault, WorkNumber, cached, execute};
@@ -605,6 +605,19 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
             })
         },
     )?;
+    out.fork_began = rows(
+        db,
+        "SELECT at, run, round, n FROM fork_began WHERE work = ?1 ORDER BY at",
+        w,
+        |row| {
+            Ok(ForkBegan {
+                at: Seq(row.get(0)?),
+                run: RunId(row.get(1)?),
+                round: row.get(2)?,
+                n: row.get(3)?,
+            })
+        },
+    )?;
     out.forked = rows(
         db,
         "SELECT at, run, round, usd_micros, uncached_tokens, cache_written_tokens, cached_tokens, output_tokens, \
@@ -633,6 +646,30 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
                 at: Seq(row.get(0)?),
                 checked: row.get(1)?,
                 commit: row.get(2)?,
+            })
+        },
+    )?;
+    out.merge_sent = rows(
+        db,
+        "SELECT at, pull, checked FROM merge_sent WHERE work = ?1 ORDER BY at",
+        w,
+        |row| {
+            Ok(MergeSent {
+                at: Seq(row.get(0)?),
+                pull: row.get(1)?,
+                checked: row.get(2)?,
+            })
+        },
+    )?;
+    out.merge_settled = rows(
+        db,
+        "SELECT at, sent, landed FROM merge_settled WHERE work = ?1 ORDER BY at",
+        w,
+        |row| {
+            Ok(MergeSettled {
+                at: Seq(row.get(0)?),
+                sent: Seq(row.get(1)?),
+                landed: row.get(2)?,
             })
         },
     )?;
@@ -942,9 +979,14 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
         Entry::At(s.at)
     })?;
     let pinged = grown("pinged", &held.pinged, &given.pinged, |p| Entry::At(p.at))?;
+    let fork_began = grown("fork_began", &held.fork_began, &given.fork_began, |f| Entry::At(f.at))?;
     let forked = grown("forked", &held.forked, &given.forked, |f| Entry::At(f.at))?;
     let pulls = grown("pulls", &held.pulls, &given.pulls, |p| Entry::At(p.at))?;
     let merges = grown("merges", &held.merges, &given.merges, |m| Entry::At(m.at))?;
+    let merge_sent = grown("merge_sent", &held.merge_sent, &given.merge_sent, |m| Entry::At(m.at))?;
+    let merge_settled = grown("merge_settled", &held.merge_settled, &given.merge_settled, |m| {
+        Entry::At(m.at)
+    })?;
     let timed = grown("timed", &held.timed, &given.timed, |t| Entry::At(t.at))?;
     let short_of_time = grown("short_of_time", &held.short_of_time, &given.short_of_time, |s| {
         Entry::At(s.at)
@@ -1356,6 +1398,13 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
             ],
         )?;
     }
+    for f in fork_began {
+        execute(
+            db,
+            "INSERT INTO fork_began (work, at, run, round, n) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![w, f.at.0, f.run.0, f.round, f.n],
+        )?;
+    }
     for f in forked {
         execute(
             db,
@@ -1387,6 +1436,20 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
             db,
             "INSERT INTO merges (work, at, checked, commit_id) VALUES (?1, ?2, ?3, ?4)",
             params![w, m.at.0, m.checked, m.commit],
+        )?;
+    }
+    for m in merge_sent {
+        execute(
+            db,
+            "INSERT INTO merge_sent (work, at, pull, checked) VALUES (?1, ?2, ?3, ?4)",
+            params![w, m.at.0, m.pull, m.checked],
+        )?;
+    }
+    for m in merge_settled {
+        execute(
+            db,
+            "INSERT INTO merge_settled (work, at, sent, landed) VALUES (?1, ?2, ?3, ?4)",
+            params![w, m.at.0, m.sent.0, m.landed],
         )?;
     }
     for t in timed {
