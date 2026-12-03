@@ -1,35 +1,43 @@
 // The list of works: the record of every work, ended or not, one to a row, for the owner to look back at; what needs
 // the owner now is the console's. The works stand in a group for each project, in the order the owner gave the
 // projects in the console and then in order of their names (projects.ts), read again at each drawing, each work in its
-// own project's group, one that waits for the owner as well. A group's head stands
-// outside its table: the project's name, which folds the group away and opens it again, with how many works it holds and
-// what they cost (parts.tsx, `ProjectGroup`); which groups are folded is kept in the browser. A row says the item's
-// number and title, the work's state and the cell it stands at, how each cell of its flow stands, the level its rounds
-// run at and the level of its cell, as the engine gives them, what it cost, how long its rounds took and when something
-// last happened; it opens the work. Each group is ordered by when something last happened, the latest first, until the
-// owner presses the head of another column in any group's table, each but the strip's having an order, a second press
-// turning it; nothing of a work's state orders it but its own column. The order is kept in the browser. The groups'
-// tables have one set of columns: the owner drags the width of each by its head's right edge, kept in the browser, and
-// one he has not dragged is as wide as the widest of what it holds in any group (`useOneSetOfColumns`). The count of
-// the works, and the one count of what waits for the owner, the bar's, are of every work. The list is read again on
-// each change of an item or a work, and whenever the stream of changes opens again, the projects with it; a read that
-// fails keeps the list as it was and says so. With several hundred works, a change of one draws its row again and
-// leaves the others as they are: the items are read once for the list and the bar, each that did not change kept as
-// it was (source.ts), and a row is drawn again only when its item is another.
+// own project's group, one that waits for the owner as well. The buttons of states in the view's line filter the whole
+// list by the state of each work (parts.tsx, `StateButtons`): until the owner chooses, the works merged, cancelled and
+// not started are hidden, and a press hides a state or shows it again; which states are hidden is kept in the browser,
+// and the view's line says how many works they hide. A group's head stands outside its table: the project's name, which
+// folds the group away and opens it again, with how many of its works are shown, saying on pointing at it how many are
+// hidden, and what all of them cost (parts.tsx, `ProjectGroup`); which groups are folded is kept in the browser. A row
+// says the item's number and title, the work's state and the cell it stands at, how each cell of its flow stands, the
+// level its rounds run at and the level of its cell, as the engine gives them, what it cost, how long its rounds took
+// and when something last happened; it opens the work. Each group is ordered by when something last happened, the
+// latest first, until the owner presses the head of another column in any group's table, each but the strip's having
+// an order, a second press turning it; nothing of a work's state orders it but its own column. The order is kept in
+// the browser. The groups' tables have one set of columns: the owner drags the width of each by its head's right edge,
+// kept in the browser, and one he has not dragged is as wide as the widest of what it holds in any group
+// (`useOneSetOfColumns`). The count of the works, and the one count of what waits for the owner, the bar's, are of
+// every work, hidden or not. The list is read again on each change of an item or a work, and whenever the stream of
+// changes opens again, the projects with it; a read that fails keeps the list as it was and says so. With several
+// hundred works, a change of one draws its row again and leaves the others as they are: the items are read once for
+// the list and the bar, each that did not change kept as it was (source.ts), and a row is drawn again only when its
+// item is another.
 
 import { type CSSProperties, type RefObject, memo, useLayoutEffect, useMemo, useRef } from 'react';
 
-import { CHOICE_KEYS, useKept, useKeptFoldedGroups, useKeptProjectOrder } from '../kept';
+import { CHOICE_KEYS, useKept, useKeptFoldedGroups, useKeptProjectOrder, useKeptTicks } from '../kept';
 import { Legend } from '../marks';
-import { Arrow, Edge, ProjectGroup } from '../parts';
+import { Arrow, Edge, ProjectGroup, StateButtons } from '../parts';
 import { groupByProject } from '../projects';
 import { WIDTH_KEYS, useKeptWidths } from '../sizes';
 import type { Item, Items } from '../works-api';
-import { NowLine, STRIP_MARKS, Strip } from './marks';
+import { NowLine, STRIP_MARKS, StateDot, Strip } from './marks';
 import { FIRST_WAY, LAST_FIRST, type ListedWork, type Order, type OrderBy, orderWorks, wayOf } from './placing';
 import { useItems, useProjects } from './source';
 import { waitingCount, waitsOnOwner } from './waiting';
 import {
+  HIDDEN_WORDS,
+  LISTED_STATES,
+  LISTED_TONES,
+  type ListedState,
   NO_LEVEL,
   ORDER_WORDS,
   UNREAD,
@@ -38,8 +46,10 @@ import {
   duration,
   fullTime,
   itemName,
+  listedState,
   projectsUnread,
   waitCount,
+  worksCounted,
 } from './words';
 
 /// An order as it is kept: its column, and `turned` after it where it runs the other way.
@@ -202,8 +212,16 @@ function Level({ level, none }: { level: string | null | undefined; none: string
   );
 }
 
-/// How many works, in words.
-const worksCounted = (n: number) => `${n} ${n === 1 ? 'work' : 'works'}`;
+/// The states the list hides until the owner shows them: the works that merged, were cancelled or have not started,
+/// which the owner seldom looks back at and which would otherwise fill most of the list.
+const HIDDEN_FIRST: ListedState[] = ['notStarted', 'merged', 'cancelled'];
+
+/// How many works are in each state the list tells apart.
+function countStates(works: ListedWork[]): Record<ListedState, number> {
+  const counts = Object.fromEntries(LISTED_STATES.map((s) => [s, 0])) as Record<ListedState, number>;
+  for (const w of works) counts[listedState(w.work)] += 1;
+  return counts;
+}
 
 /// No project named, the same list at every drawing, so that the groups are not worked out again for nothing.
 const NO_PROJECTS: string[] = [];
@@ -222,6 +240,8 @@ export function WorksTable({ items, projects = NO_PROJECTS, projectsFailed = nul
   const setOrder = (o: Order) => keepOrder(orderKey(o));
   const [widths, setWidth] = useKeptWidths(WIDTH_KEYS.worksColumns, WIDTHS.least, WIDTHS.most);
   const [folded, turn] = useKeptFoldedGroups(CHOICE_KEYS.worksFolded);
+  // The states whose works the list hides, kept in this browser as those hidden.
+  const [hidden, hide] = useKeptTicks(CHOICE_KEYS.worksHidden, HIDDEN_FIRST, LISTED_STATES);
   // The widths the owner dragged, each at least its column's least, set on every group's table for every row's cells;
   // while the title's is set, a table is as wide as its columns, and else as the window, the title taking what is left.
   const style: Record<string, string> = Object.fromEntries(
@@ -233,10 +253,17 @@ export function WorksTable({ items, projects = NO_PROJECTS, projectsFailed = nul
   if (widths.title !== undefined) style.width = 'auto';
   const all = useMemo(() => orderWorks(items.items, order), [items, order]);
   const projectOrder = useKeptProjectOrder();
+  // Each project's group, with its works of the states the list shows.
   const groups = useMemo(
-    () => groupByProject(projects, all, (w) => w.item.project, projectOrder),
-    [projects, all, projectOrder],
+    () =>
+      groupByProject(projects, all, (w) => w.item.project, projectOrder).map((g) => ({
+        ...g,
+        shown: g.rows.filter((w) => !hidden.has(listedState(w.work))),
+      })),
+    [projects, all, projectOrder, hidden],
   );
+  const counts = useMemo(() => countStates(all), [all]);
+  const hiddenCount = LISTED_STATES.reduce((n, s) => n + (hidden.has(s) ? counts[s] : 0), 0);
   const waiting = waitingCount(all.map((w) => w.work));
   // The columns are fitted again when the groups or what of them is open change, and when the owner drags a column or
   // gives one back its own width; not at each step of a drag, which changes no other column's width.
@@ -264,10 +291,24 @@ export function WorksTable({ items, projects = NO_PROJECTS, projectsFailed = nul
       <div className="view-line">
         <span className="view-name">Works</span>
         <span className="view-facts">
-          {all.length} works, {waitCount(waiting)}
+          {all.length} works, {hiddenCount > 0 && `${HIDDEN_WORDS.count(hiddenCount)}, `}
+          {waitCount(waiting)}
         </span>
-        <span className="view-end works-legend">
-          <Legend marks={STRIP_MARKS} />
+        <span className="view-end">
+          <StateButtons
+            label={HIDDEN_WORDS.label}
+            states={LISTED_STATES.map((s) => ({
+              value: s,
+              sign: <StateDot tone={LISTED_TONES[s]} />,
+              count: counts[s],
+              says: HIDDEN_WORDS.button(s, counts[s], hidden.has(s)),
+            }))}
+            hidden={hidden}
+            onTurn={hide}
+          />
+          <span className="works-legend">
+            <Legend marks={STRIP_MARKS} />
+          </span>
         </span>
       </div>
       {projectsFailed !== null && (
@@ -284,25 +325,31 @@ export function WorksTable({ items, projects = NO_PROJECTS, projectsFailed = nul
         {groups.length === 0 ? (
           <p className="message muted">No item has a work yet</p>
         ) : (
-          groups.map(({ project, rows }) => (
+          groups.map(({ project, rows, shown }) => (
             <ProjectGroup
               key={JSON.stringify(project)}
               project={project}
               what="works"
-              count={rows.length}
-              countTitle={worksCounted(rows.length)}
+              count={shown.length}
+              countTitle={
+                shown.length === rows.length
+                  ? worksCounted(rows.length)
+                  : HIDDEN_WORDS.groupCount(shown.length, rows.length - shown.length)
+              }
               note={dollars(spentOf(rows))}
-              noteTitle="What its works cost"
+              noteTitle={shown.length === rows.length ? 'What its works cost' : HIDDEN_WORDS.groupCost}
               open={!folded.has(project)}
               onToggle={() => turn(project)}
             >
               {rows.length === 0 ? (
                 <p className="message muted">No item of project {project} has a work yet</p>
+              ) : shown.length === 0 ? (
+                <p className="message muted">{HIDDEN_WORDS.all(rows.length)}</p>
               ) : (
                 <table className="works" style={style as CSSProperties}>
                   {heads}
                   <tbody>
-                    {rows.map(({ item }) => (
+                    {shown.map(({ item }) => (
                       <WorkRow key={item.work.number} item={item} />
                     ))}
                   </tbody>
