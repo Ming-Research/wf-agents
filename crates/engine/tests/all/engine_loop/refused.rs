@@ -160,6 +160,45 @@ fn a_return_that_read_a_block_no_source_outside_writes_is_refused() {
     w.on(returning("main"));
 }
 
+// What a carrier says it saw the branch hold new, and did not read, is held to what a read is: a block a source outside
+// the work writes, none a choice; one only people write, only cells write or the flow does not have is refused, and the
+// work is left as it was. Reference: the same rule for `read` above, which the decision on what a round reads of the
+// branch states for both (decision a-version-read-at-a-rounds-end-is-that-rounds).
+#[test]
+fn a_return_that_saw_a_block_no_source_outside_writes_is_refused() {
+    let (mut w, write, _) = W::requested();
+    let returning = |block: &str| {
+        let mut came = hands_in(&[("text", None)]);
+        came.seen = vec![handed(block, None)];
+        Event::Returned {
+            run: write,
+            came,
+            spent: Spent::NOTHING,
+        }
+    };
+    for (block, why) in [
+        (
+            "request",
+            Refused::NotTheirs {
+                block: "request".into(),
+                by: Outsider::Outside,
+            },
+        ),
+        (
+            "text",
+            Refused::NotTheirs {
+                block: "text".into(),
+                by: Outsider::Outside,
+            },
+        ),
+        ("elsewhere", Refused::NoSuchBlock("elsewhere".into())),
+    ] {
+        assert_eq!(w.refused(returning(block)), why, "a sight of {block}");
+    }
+    // One the outside writes is taken: the return stands.
+    w.on(returning("main"));
+}
+
 #[test]
 fn a_result_of_a_call_the_work_does_not_have_is_refused() {
     let (mut w, ..) = W::requested();

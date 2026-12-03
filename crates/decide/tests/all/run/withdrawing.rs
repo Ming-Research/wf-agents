@@ -18,6 +18,7 @@ fn withdrawing(name: &str) -> Round {
                 waits: false,
             }],
             read: Vec::new(),
+            seen: Vec::new(),
             protected: Default::default(),
         }),
         sent_back: Vec::new(),
