@@ -229,3 +229,23 @@ fn a_commit_answers_the_check_whatever_the_blocks_the_return_wrote_say_of_their_
         finish_with(&["request", "check"], writes)
     );
 }
+
+// What stood of a return sent back for something else is carried into the return that completes it (`dealt_with`, and
+// what the return saw of the branch with it): the run dealt with the check, and the branch held what runs it as that
+// return was given, which a later return that deals with nothing of its own does not undo. Reference: the doc of
+// `fold` in `decide::run` ("what stood of a return sent back is carried into the next") and the same test for what a
+// return committed, which the carrier reads at every round's end whatever the return deals with.
+#[test]
+fn a_head_seen_by_a_return_sent_back_for_another_cause_still_answers_the_check_for_the_return_that_completes_it() {
+    let sent_back_for_the_form = Round {
+        sent_back: vec![Unmet::TreeForm {
+            lines: vec!["a line is not in the form".to_string()],
+        }],
+        ..answer_seen(&["check"], &["head"])
+    };
+    let completes = answer(&[], vec![], &[], vec![]);
+    assert_eq!(
+        step(vec![sent_back_for_the_form, completes], &answering(true)),
+        finish_with(&["check"], vec![])
+    );
+}

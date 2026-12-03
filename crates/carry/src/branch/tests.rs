@@ -590,3 +590,50 @@ async fn a_merge_driver_named_before_a_round_refuses_the_look_at_what_the_head_c
     let refused = looked.expect_err("the look is refused");
     assert!(refused.contains("merge.x.driver"), "{refused}");
 }
+
+// What the work's branch holds before any commit of its own is no head, seen or read: a branch that starts from main's
+// tip holds nothing new, and what is only in the worktree uncommitted is no commit. Reference: the doc of `head::read`
+// ("none where there is no version yet and the branch holds no change of its own") and git's own account of a commit.
+#[tokio::test]
+async fn nothing_is_seen_of_a_branch_with_no_commit_of_its_own_and_none_of_what_is_not_committed() {
+    let (_repo, place) = started().await;
+    let looking = Looking::of(&reading_the_branch(), &Work::default(), reading(), None);
+    let both = [BlockId::from("head"), BlockId::from("tree")];
+    assert_eq!(looking.seen(&place, &both).await.unwrap(), Vec::new());
+    std::fs::create_dir_all(place.dir.join("design")).unwrap();
+    std::fs::write(place.dir.join("design/a.md"), "One.\n").unwrap();
+    std::fs::write(place.dir.join("loose.txt"), "Not committed.\n").unwrap();
+    assert_eq!(looking.seen(&place, &both).await.unwrap(), Vec::new());
+}
+
+// The merge of main that W397's implementer made resolved two conflicts, so it is a commit of the work's own: the tree
+// of a clean merge of its parents is not its tree. It is what the look sees as the head, not the commit under it.
+// Reference: git itself: `git merge` stops at a conflict, and what the person commits to resolve it is a merge whose
+// tree differs from the clean one (decision the-works-head-leaves-out-merges-of-mains-code).
+#[tokio::test]
+async fn a_merge_of_main_that_resolved_a_conflict_is_seen_as_the_works_own_commit() {
+    let (repo, place) = started().await;
+    let under = write(&place.dir, "shared.txt", "work\n");
+    let mut looking = Looking::of(&reading_the_branch(), &Work::default(), reading(), None);
+    assert_eq!(blocks(&looking.read(&place).await.unwrap()), ["head"]);
+    commit(&repo.project.repo, "shared.txt", "main\n");
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .arg("-C")
+            .arg(&place.dir)
+            .args(args)
+            .output()
+            .expect("git runs")
+    };
+    let merging = git(&["merge", "--no-ff", "-q", "-m", "Take main in", "main"]);
+    assert!(!merging.status.success(), "the two sides changed one file: it stops at a conflict");
+    std::fs::write(place.dir.join("shared.txt"), "both\n").unwrap();
+    run(&place.dir, &["add", "shared.txt"]);
+    run(&place.dir, &["commit", "-q", "--no-edit"]);
+    let merged = run(&place.dir, &["rev-parse", "HEAD"]);
+    assert_ne!(merged, under);
+    let head = [BlockId::from("head")];
+    let seen = looking.seen(&place, &head).await.unwrap();
+    assert_eq!(seen.len(), 1, "the resolved merge is new");
+    assert_eq!(seen[0].content, merged);
+}
