@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use service::{Round, RoundReply, Rounds, Scripted};
 use store::Store;
 
+use crate::routes::acts::trial_with_words;
 use crate::routes::{Running, START, add_item, get_json, levels, pass, post, running_compiled};
 
 const ACTS: &str = "/api/v1/works/2/acts";

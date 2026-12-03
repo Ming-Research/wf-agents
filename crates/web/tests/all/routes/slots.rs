@@ -13,6 +13,7 @@ use store::Store;
 use web::Flows;
 use web::settings::Install;
 
+use crate::routes::engine::add_let_on;
 use crate::routes::{
     START, deliver_flow, get_json, levels, post, projects, trial_dir, trial_flow, trial_has, trial_script,
 };

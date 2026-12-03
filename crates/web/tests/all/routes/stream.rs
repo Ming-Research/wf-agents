@@ -5,6 +5,7 @@ use axum::http::{Request, StatusCode, header};
 use serde_json::json;
 use tower::ServiceExt;
 
+use crate::routes::copies::serving_with_handle;
 use crate::routes::{add_item, home, next, post, running};
 
 #[tokio::test(start_paused = true)]
