@@ -1,22 +1,30 @@
 name: measure
 
-# The project's measure workflow (`ci.measure` of wf-agents.toml): what an agent's `run_tests` waits for when it names
-# measurements. It times each measurement named in three checkouts within one run: the code the work's change began from
-# (`base`), a second checkout of the same commit (`twin`, the control: its time over the base's is this run's own noise)
-# and the code measured (`candidate`, the commit the engine gives). A pair is one timing of each of the three, in an
-# order that rotates from pair to pair, so that no side always runs first. A measurement is the file `measure/<name>` of
-# the candidate, run with bash in the root of each of the three checkouts, so that the same script times each side.
+# The project's measure workflow, which every measurement `[ci.measure.<name>]` of wf-agents.toml names: what an
+# agent's `run_tests` waits for when it names a measurement. The declaration gives it the measurement's name
+# (`measure`), and the agent may give it a text (`arguments`), which the measurement reads and refuses as it must. It
+# times the measurement in three checkouts within one run: the code the work's change began from (`base`), a second
+# checkout of the same commit (`twin`, the control: its time over the base's is this run's own noise) and the code
+# measured (`candidate`, the commit the engine gives). A measurement is the file `measure/<name>` of the candidate, run
+# with bash in the root of each checkout, so that the same script times each side. `ci/measure.py` does the timing,
+# taken from main's commit of this file, so that a work does not change how its own change is measured: it says what a
+# measurement is given and what it may write, and what it refuses.
 #
-# It reports, as JUnit XML in the artifact `test-results`, which the engine reads (crates/carry/src/host/github/
-# results.rs): a testsuite for each side (`base`, `twin`, `candidate`) with a testcase named as the measurement for each
-# timing, its `time` the wall-clock seconds; and a testsuite `median base`, `median twin` and `median candidate` with
-# the median of each side's timings. The engine gives each as a line, and draws no conclusion: the engineer does, by the
-# rules it works under. A `time` holds seconds and nothing else.
+# It runs in two steps. The prepare step runs each measurement once in each checkout, untimed, for what it must have
+# before it times, such as a build from nothing, while the machine's other jobs go on. The step that times takes the
+# machine's gate first (`runner/measure-gate.sh`, installed as `docs/installing.md` says): no job starts on the
+# machine, and the jobs running there end, before the first timing, and the gate is let go when the step ends. It times
+# the measurement in pairs, one run in each checkout, in an order that rotates from pair to pair, so that no side
+# always runs first. The engine runs one measurement at a time on the machine, so measurements do not wait for each
+# other.
 #
-# One measurement runs on the machine at a time: the runners of the machine share a home, and each run holds a lock
-# in it while it times, so that two measurements never disturb each other. Any other job of the machine's runners can
-# still overlap one, which the twin's time over the base's shows. The wait for the lock counts in the job's time limit,
-# which is `ci.measure.too_long`.
+# It uploads what it measured as `measurement.csv` in the artifact `measurement`, which the engine reads and gives as
+# it is (crates/carry/src/host/github/metrics.rs): the columns `measure,side,pair,piece,seconds`. The medians come
+# first: for each piece, the median of each side over the pairs (`pair` is `median`), then the twin's and the
+# candidate's differences from the base's (`side` is `twin-base`, the noise, and `candidate-base`, what the change
+# did). The rows of every run follow. The piece `wall` is each run's time by the clock; a measurement may add pieces
+# of its own, such as single-thread seconds. A run that a measurement or the harness refuses fails, saying why, and
+# uploads nothing.
 #
 # It runs only by hand, which only someone who may write to the repository can ask for, and always on the main branch's
 # file, never on a work's own copy, as the fast workflow does. The run's name holds the value only the request that
@@ -36,123 +44,102 @@ on:
         description: A value only the request that asks for this run knows, which the run's name holds
         required: true
       measure:
-        description: The measurements to time, each name followed by a line break
+        description: The measurement to time, by its name, which its declaration gives
         required: true
+      arguments:
+        description: What the request asks of the measurement, which the measurement reads; empty for nothing
+        required: false
+        default: ''
 
 permissions:
   contents: read
 
-# No concurrency group: each run is a request an agent waits for, which another request must not cancel; the lock below
-# makes them take turns.
+# No concurrency group: each run is a request an agent waits for, which another request must not cancel; the engine
+# runs one at a time on the machine.
 
 jobs:
   measure:
     runs-on: [self-hosted, 14900k]
-    # Equal to ci.measure.too_long (wf-agents.toml); the wait for the lock counts in it.
-    timeout-minutes: 30
+    # Equal to the longest `too_long` of the measurements in wf-agents.toml; the wait for the gate counts in it.
+    timeout-minutes: 60
     env:
       # How many pairs of timings of each measurement.
       PAIRS: '5'
+      # The processor a measurement holds what it times to: one of the first performance core's two threads, which the
+      # machine's interrupts do not favour as they do processor 0.
+      MEASURE_CORE: '2'
+      # Where the scratch directories are made: in memory, so that what a measurement writes there, such as its builds,
+      # costs the disk nothing and is gone after the run.
+      SCRATCH_ROOT: /dev/shm
       COMMIT: ${{ inputs.commit }}
       BASE: ${{ inputs.base }}
       MEASURE: ${{ inputs.measure }}
+      ARGUMENTS: ${{ inputs.arguments }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.commit }}
+          path: candidate
           # The base is a commit of main, and the commit a branch of its own.
           fetch-depth: 0
           # No later step pushes, so the token is not left in the checkout, which the runner keeps.
           persist-credentials: false
-      - name: Time the measurements
+      # Only the harness, at the commit of this file.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: harness
+          sparse-checkout: ci/measure.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      # The two checkouts of the base, and the scratch directory each measurement keeps its files under. A scratch
+      # directory an earlier run left, when it was stopped before it could remove it, is removed: the engine runs one
+      # measurement at a time on the machine, so none is in use.
+      - name: Make the checkouts of the base and the scratch directory
+        working-directory: candidate
         run: |
           set -euo pipefail
-          out="$RUNNER_TEMP/measurement"
-          rm -rf "$out"
-          mkdir -p "$out/times" "$out/xml"
-          candidate="$GITHUB_WORKSPACE"
-          # The names, one a line: each a file of the candidate's `measure/`, named by letters, digits, `_` and `-`.
-          names=()
-          while IFS= read -r line; do
-            n=$(sed 's/^[[:space:]]*//; s/[[:space:]]*$//' <<< "$line")
-            [ -n "$n" ] || continue
-            [[ $n =~ ^[A-Za-z0-9_-]+$ ]] || { echo "::error::$n is not the name of a measurement: letters, digits, _ and - only"; exit 1; }
-            [ -f "$candidate/measure/$n" ] || { echo "::error::no measurement is named $n: the commit has no file measure/$n"; exit 1; }
-            names+=("$n")
-          done <<< "$MEASURE"
-          [ ${#names[@]} -gt 0 ] || { echo "::error::no measurement is named"; exit 1; }
-          echo "${#names[@]}" > "$out/count"
           git rev-parse --verify --quiet "$BASE^{commit}" > /dev/null || { echo "::error::$BASE is no commit of this repository"; exit 1; }
           git worktree add --detach -q "$RUNNER_TEMP/base" "$BASE"
           git worktree add --detach -q "$RUNNER_TEMP/twin" "$BASE"
-          printf 'base %s\ncandidate %s\npairs %s\nrunner %s, %s processors\n' "$BASE" "$COMMIT" "$PAIRS" "$(uname -srm)" "$(nproc)"
-          # One measurement at a time on the machine, held to the end of this step.
-          exec 9> "$HOME/.wf-agents-measure.lock"
-          flock 9
-          dir_of() { case "$1" in base) echo "$RUNNER_TEMP/base" ;; twin) echo "$RUNNER_TEMP/twin" ;; *) echo "$candidate" ;; esac; }
-          # Runs a measurement in the checkout of a side, and leaves its wall-clock seconds in $elapsed.
-          elapsed=0
-          time_in() {
-            local start end
-            start=$(date +%s.%N)
-            if ! (cd "$(dir_of "$2")" && bash "$candidate/measure/$1") > "$out/command.log" 2>&1; then
-              echo "::error::the measurement $1 failed in the $2 checkout; the end of its output follows"
-              tail -n 50 "$out/command.log"
-              return 1
-            fi
-            end=$(date +%s.%N)
-            elapsed=$(awk -v a="$start" -v b="$end" 'BEGIN { printf "%.6f", b - a }')
-          }
-          sides=(base twin candidate)
-          for n in "${names[@]}"; do
-            for side in "${sides[@]}"; do : > "$out/times/$n.$side"; done
-            for ((i = 1; i <= PAIRS; i++)); do
-              for ((k = 0; k < 3; k++)); do
-                side=${sides[$(((i - 1 + k) % 3))]}
-                time_in "$n" "$side"
-                echo "$elapsed" >> "$out/times/$n.$side"
-              done
-            done
+          for left in "$SCRATCH_ROOT"/wf-agents-measure-*; do
+            [ -e "$left" ] || continue
+            echo "Removing $left, which an earlier run left."
+            rm -rf "$left"
           done
-          median() { sort -g "$1" | awk '{ a[NR] = $1 } END { if (NR % 2) printf "%.6f\n", a[(NR + 1) / 2]; else printf "%.6f\n", (a[NR / 2] + a[NR / 2 + 1]) / 2 }'; }
-          {
-            echo '<testsuites>'
-            for side in "${sides[@]}"; do
-              echo "  <testsuite name=\"$side\">"
-              for n in "${names[@]}"; do
-                while read -r t; do echo "    <testcase name=\"$n\" time=\"$t\"/>"; done < "$out/times/$n.$side"
-              done
-              echo '  </testsuite>'
-            done
-            for side in "${sides[@]}"; do
-              echo "  <testsuite name=\"median $side\">"
-              for n in "${names[@]}"; do echo "    <testcase name=\"$n\" time=\"$(median "$out/times/$n.$side")\"/>"; done
-              echo '  </testsuite>'
-            done
-            echo '</testsuites>'
-          } > "$out/xml/measure.xml"
-          cat "$out/xml/measure.xml"
-      - name: The results are whole
+          scratch="$SCRATCH_ROOT/wf-agents-measure-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          mkdir -p "$scratch"
+          echo "SCRATCH=$scratch" >> "$GITHUB_ENV"
+          printf 'base %s\ncandidate %s\npairs %s\nrunner %s, %s processors\n' "$BASE" "$COMMIT" "$PAIRS" "$(uname -srm)" "$(nproc)"
+      - name: Prepare the measurements
         run: |
-          set -euo pipefail
-          out="$RUNNER_TEMP/measurement"
-          file="$out/xml/measure.xml"
-          # A testcase for each timing of each name on each side, and one median for each; every time above zero.
-          names=$(cat "$out/count")
-          expected=$((names * (3 * PAIRS + 3)))
-          found=$(grep -c '<testcase ' "$file")
-          [ "$found" -eq "$expected" ] || { echo "::error::$found timings for $names measurements, not $expected"; exit 1; }
-          ! grep -E 'time="(0\.0+|-[0-9.]+|)"' "$file" || { echo "::error::a timing is not above zero"; exit 1; }
-      - name: Take the checkouts of the base away
+          set -euo pipefail -f
+          python3 -I harness/ci/measure.py prepare $MEASURE --base "$RUNNER_TEMP/base" --twin "$RUNNER_TEMP/twin" \
+            --candidate candidate --scratch "$SCRATCH" --arguments="$ARGUMENTS"
+      - name: Time the measurements
+        run: |
+          set -euo pipefail -f
+          gate="$HOME/.wf-agents-runner/measure-gate.sh"
+          [ -f "$gate" ] || { echo "::error::the machine has no measurement gate: docs/installing.md says how to install it, under 'The gate on a machine that measurements run on'"; exit 1; }
+          # The gate is held to the end of this step.
+          source "$gate"
+          wait_for_a_quiet_machine
+          mkdir -p "$RUNNER_TEMP/measurement"
+          rm -f "$RUNNER_TEMP/measurement/measurement.csv"
+          python3 -I harness/ci/measure.py time $MEASURE --base "$RUNNER_TEMP/base" --twin "$RUNNER_TEMP/twin" \
+            --candidate candidate --scratch "$SCRATCH" --arguments="$ARGUMENTS" --pairs "$PAIRS" \
+            --out "$RUNNER_TEMP/measurement/measurement.csv"
+      - name: Take the checkouts of the base and the scratch directory away
         if: ${{ always() }}
+        working-directory: candidate
         run: |
           git worktree remove --force "$RUNNER_TEMP/base" || true
           git worktree remove --force "$RUNNER_TEMP/twin" || true
           git worktree prune
-      # What became of the timings, for the engine to read, whatever became of the steps before.
+          if [ -n "${SCRATCH:-}" ]; then rm -rf "$SCRATCH"; fi
+      # What it measured, for the engine to read; nothing where the step that times failed.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
-          name: test-results
-          path: ${{ runner.temp }}/measurement/xml
+          name: measurement
+          path: ${{ runner.temp }}/measurement/measurement.csv
           if-no-files-found: ignore
