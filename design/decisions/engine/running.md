@@ -46,7 +46,7 @@ The engine sends a signal to a process group it runs, and looks whether a group 
 - replaced: Starting the system's `kill` program for each signal and each look was on main; the owner changed it, because a start of an outside program must be shown needed, and a signal is one system call.
 
 ### decision programs-are-started-from-one-entry-for-a-named-purpose
-The engine makes every command of a program by one entry, for a purpose of a fixed list grouped by reason, and clippy refuses `Command::new` anywhere else but in tests.
+`wf-agents`, the engine and its commands, makes every command of a program by one entry, for a purpose of a fixed list grouped by reason, and clippy refuses `Command::new` elsewhere but in tests.
 - rejected: an agent proposed a guard that reads the sources, with a reason written beside each place that starts a program; the owner rejected it, because a script reading the sources is slow and inexact.
 - rejected: an agent proposed one purpose for each place that starts a program, about 80; the owner rejected it, because nothing keeps a purpose to one place, so it closes no gap and repeats each reason in many entries.
 - replaced: A test reading the sources to hold that git is started from one place, which gives it its settings, was on main; the owner changed it, because the entry gives every start of git its settings however the code names it, and the test knew only the literal word git.
