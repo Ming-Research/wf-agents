@@ -487,7 +487,7 @@ fn compiled(on: On) -> Compiled {
             "order = [\"start\", \"build\", \"look\", \"check\", \"merge\"]",
             1,
         );
-        source.flow.push_str("\n[blocks.mergeable_found]\n");
+        source.files.insert("blocks/mergeable_found.toml".to_string(), String::new());
         // The build mends what the look finds: it watches it, as a block with no reader is refused.
         let build = source.cells.get_mut("build").expect("the flow here has a build");
         let watches = "watches = [\"request\", \"place\", \"failures\"]";
@@ -506,21 +506,28 @@ fn compiled(on: On) -> Compiled {
         );
     }
     if let On::Testing = on {
-        let line = "[lines.engineer]\n";
-        assert!(source.flow.contains(line), "the trial flow has the engineer's line");
-        source.flow = source.flow.replacen(line, "[lines.engineer]\ntests_only = true\n", 1);
+        let line = "lines/engineer.toml";
+        assert!(source.files.contains_key(line), "the trial flow has the engineer's line");
+        source.files.insert(line.to_string(), "tests_only = true\n".to_string());
     }
     if let On::Testing | On::Head = on {
-        source.flow.push_str(&format!(
-            "\n[blocks.head]\noutside = \"{}\"\nshown = true\n",
-            carry::head::HEAD
-        ));
+        source.files.insert(
+            "blocks/head.toml".to_string(),
+            format!("from = \"{}\"\nshown = true\n", carry::head::HEAD),
+        );
     }
     if let On::Entries = on {
-        source.flow.push_str(&format!(
-            "\n[blocks.tree]\noutside = \"{}\"\nshown = true\n\n[blocks.entries]\nnames_tree_entries = true\n\n[blocks.found]\nholds_test_results = true\n\n[blocks.long]\n",
-            carry::tree::TREE
-        ));
+        source.files.insert(
+            "blocks/tree.toml".to_string(),
+            format!("from = \"{}\"\nshown = true\n", carry::tree::TREE),
+        );
+        for (block, text) in [
+            ("entries", "names_tree_entries = true\n"),
+            ("found", "holds_test_results = true\n"),
+            ("long", ""),
+        ] {
+            source.files.insert(format!("blocks/{block}.toml"), text.to_string());
+        }
         let plan = source.cells.get_mut("plan").expect("the trial flow has a plan");
         let outputs = "outputs = [\"plan\"]";
         assert!(plan.contains(outputs), "the plan writes the plan");
@@ -570,22 +577,13 @@ fn compiled(on: On) -> Compiled {
             table.remove("words");
             table
         };
-        let mut blocks = toml::Table::new();
-        let mut questions = own("questions.toml");
-        let from = questions.remove("from").expect("its source");
-        questions.insert("outside".to_string(), from);
-        let mut words = own("words.toml");
-        let from = words.remove("from").expect("its source");
-        words.insert("outside".to_string(), from);
-        blocks.insert("build_questions".to_string(), questions.into());
-        blocks.insert("build_words".to_string(), words.into());
-        let mut whole = toml::Table::new();
-        whole.insert("blocks".to_string(), blocks.into());
+        for (block, file) in [("build_questions", "questions.toml"), ("build_words", "words.toml")] {
+            source.files.insert(
+                format!("blocks/{block}.toml"),
+                toml::to_string(&own(file)).expect("the block is TOML"),
+            );
+        }
         source.flow = (source.flow).replacen("\n[limits]", "\nengine_asks_in = \"build\"\n\n[limits]", 1);
-        source.flow.push('\n');
-        source
-            .flow
-            .push_str(&toml::to_string(&whole).expect("the blocks are TOML"));
     }
     let names = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<BTreeSet<_>>();
     let has = Has {

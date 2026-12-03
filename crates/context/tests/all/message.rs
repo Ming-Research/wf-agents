@@ -1423,9 +1423,18 @@ fn a_datum_written_after_a_move_under_a_name_the_move_took_from_another_is_given
 /// judge's points are its dialogue with the maker, and the owner may rule in the judge's place.
 fn judged() -> flow::Compiled {
     let flow = "name = \"judged\"\norder = [\"make\", \"judge\", \"close\"]\n\n[limits]\nruns = 1000\nreturns = 1000\n\
-                calls = 1000\n\n[lines.one]\n\n[blocks.request]\npeople = true\n\n[blocks.work]\n\n[blocks.talk]\n\n\
-                [blocks.ok]\nvalues = [\"yes\", \"no\"]\npeople = true\n\n[tests.settled]\n\
-                says = \"The judge is content\"\nkind = \"none_standing\"\nreads = [\"ok\"]\nis = \"no\"\n";
+                calls = 1000\n";
+    let parts = [
+        ("lines/one.toml", ""),
+        ("blocks/request.toml", "from = \"owner\"\n"),
+        ("blocks/work.toml", ""),
+        ("blocks/talk.toml", ""),
+        ("blocks/ok.toml", "values = [\"yes\", \"no\"]\nfrom = \"owner\"\n"),
+        (
+            "tests/settled.toml",
+            "says = \"The judge is content\"\nkind = \"none_standing\"\nreads = [\"ok\"]\nis = \"no\"\n",
+        ),
+    ];
     let cell = |task: &str, rest: &str| {
         format!("title = \"{task}\"\nkind = \"agent\"\neffort = \"high\"\nline = \"one\"\ntask = \"{task}\"\n{rest}")
     };
@@ -1455,6 +1464,7 @@ fn judged() -> flow::Compiled {
     let source = flow::Source {
         flow: flow.to_string(),
         cells: cells.into_iter().map(|(id, text)| (id.to_string(), text)).collect(),
+        files: test_support::texts(&parts),
         ..Default::default()
     };
     flow::compile(&source, &flow::Has::default()).expect("the judged flow compiles")

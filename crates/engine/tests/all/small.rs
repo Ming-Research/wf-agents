@@ -14,27 +14,21 @@ fn small() -> Compiled {
         runs = 3
         returns = 2
         calls = 3
-        [lines.main]
-        [lines.other]
-        [tests.may_merge]
-        says = "The owner let the work merge"
-        kind = "all"
-        reads = ["go"]
-        is = "yes"
-        [blocks.go]
-        values = ["yes", "no"]
-        people = true
-        [blocks.request]
-        people = true
-        [blocks.opinions]
-        people = true
-        [blocks.text]
-        [blocks.content]
-        values = ["yes", "no"]
-        shown = true
-        [blocks.merged]
-        shown = true
     "#;
+    let parts = [
+        ("lines/main.toml", ""),
+        ("lines/other.toml", ""),
+        (
+            "tests/may_merge.toml",
+            "says = \"The owner let the work merge\"\nkind = \"all\"\nreads = [\"go\"]\nis = \"yes\"\n",
+        ),
+        ("blocks/go.toml", "values = [\"yes\", \"no\"]\nfrom = \"owner\"\n"),
+        ("blocks/request.toml", "from = \"owner\"\n"),
+        ("blocks/opinions.toml", "from = \"owner\"\n"),
+        ("blocks/text.toml", ""),
+        ("blocks/content.toml", "values = [\"yes\", \"no\"]\nshown = true\n"),
+        ("blocks/merged.toml", "shown = true\n"),
+    ];
     let write = r#"
         title = "Write"
         kind = "agent"
@@ -75,6 +69,7 @@ fn small() -> Compiled {
             .iter()
             .map(|(id, text)| (id.to_string(), text.to_string()))
             .collect(),
+        files: test_support::texts(&parts),
         ..Default::default()
     };
     let has = Has {

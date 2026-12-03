@@ -1,13 +1,13 @@
-//! Reading a flow's directory into the text of its files: laid out one thing to a file, with what it may use beside
-//! the flows, or as it was written before.
+//! Reading a flow's directory into the text of its files, laid out one thing to a file, with what it may use beside the
+//! flows.
 
 use std::fs;
 use std::path::Path;
 
-use flow::{Source, read};
+use flow::read;
 
 #[test]
-fn a_directory_with_cells_is_read_laid_out_one_thing_to_a_file_with_what_it_may_use_beside_the_flows() {
+fn a_directory_with_cells_is_read_one_file_to_a_thing_with_what_it_may_use_beside_the_flows() {
     let base = std::env::temp_dir().join(format!("flow-read-laid-out-{}", std::process::id()));
     let dir = base.join("one");
     let write = |path: &str, text: &str| {
@@ -19,8 +19,7 @@ fn a_directory_with_cells_is_read_laid_out_one_thing_to_a_file_with_what_it_may_
     write("cells/plan.toml", "title = \"Plan\"");
     write("cells/deep/not.toml", "not directly in cells");
     write("cells/notes.md", "not a cell");
-    write("stray.toml", "not a cell, laid out so");
-    write("rules/general.md", "no set of rules, laid out so");
+    write("stray.toml", "not a part of a flow");
     write("lines/engineer.toml", "rules = []");
     write("lines/deep/not.toml", "not directly in lines");
     write("blocks/plan.toml", "");
@@ -42,13 +41,11 @@ fn a_directory_with_cells_is_read_laid_out_one_thing_to_a_file_with_what_it_may_
     fs::remove_dir_all(&base).unwrap();
 
     let source = source.unwrap();
-    assert!(source.laid_out);
     assert_eq!(source.flow, "name = \"one\"");
     assert_eq!(
         source.cells.into_iter().collect::<Vec<_>>(),
         [("plan".to_string(), "title = \"Plan\"".to_string())]
     );
-    assert!(source.rules.is_empty());
     assert_eq!(
         source.files.keys().map(String::as_str).collect::<Vec<_>>(),
         [
@@ -61,7 +58,6 @@ fn a_directory_with_cells_is_read_laid_out_one_thing_to_a_file_with_what_it_may_
             "blocks/plan.toml",
             "cells/notes.md",
             "lines/engineer.toml",
-            "rules/general.md",
             "tasks/better_way.md",
             "tests/settled.toml",
         ]
@@ -70,90 +66,30 @@ fn a_directory_with_cells_is_read_laid_out_one_thing_to_a_file_with_what_it_may_
 }
 
 #[test]
-fn files_by_their_paths_make_a_flow_laid_out_one_thing_to_a_file_as_a_directory_of_them_would() {
+fn the_files_of_a_flow_are_given_each_by_its_path_in_the_order_of_the_paths() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/project/small");
-    let read = read(&dir).unwrap();
-    let files = (read.cells.iter())
-        .map(|(id, text)| (format!("cells/{id}.toml"), text.clone()))
-        .chain(read.files.clone())
-        .chain([
-            ("flow.toml".to_string(), read.flow.clone()),
-            ("stray.toml".to_string(), "not a cell, laid out so".to_string()),
-            ("cells/deep/not.toml".to_string(), "not directly in cells".to_string()),
-            (
-                "../agents/session.toml".to_string(),
-                "not read with the flow".to_string(),
-            ),
-        ]);
-    assert_eq!(Source::of_files(files), Some(read));
+    let source = read(&dir).unwrap();
+    let files = source.files();
+    let paths: Vec<&str> = files.iter().map(|(path, _)| path.as_str()).collect();
+    let mut sorted = paths.clone();
+    sorted.sort();
+    assert_eq!(paths, sorted);
+    assert_eq!(paths.len(), 1 + source.cells.len() + source.files.len());
+    let text = |path: &str| (files.iter()).find(|(p, _)| p == path).map(|(_, text)| text.as_str());
+    assert_eq!(text("flow.toml"), Some(source.flow.as_str()));
+    assert_eq!(text("cells/plan.toml"), Some(source.cells["plan"].as_str()));
+    assert_eq!(text("blocks/plan.toml"), Some(source.files["blocks/plan.toml"].as_str()));
+    assert_eq!(text("plan.toml"), None);
 }
 
 #[test]
-fn a_directory_is_read_as_flow_toml_one_file_for_each_cell_and_one_for_each_set_of_rules_named_by_the_file() {
-    let dir = std::env::temp_dir().join(format!("flow-read-{}", std::process::id()));
-    fs::create_dir_all(dir.join("nested")).unwrap();
-    fs::create_dir_all(dir.join("rules").join("old")).unwrap();
-    fs::write(dir.join("flow.toml"), "name = \"small\"").unwrap();
-    fs::write(dir.join("plan.toml"), "title = \"Plan\"").unwrap();
-    fs::write(dir.join("notes.md"), "not a cell").unwrap();
-    fs::write(dir.join("nested").join("deep.toml"), "not a cell either").unwrap();
-    fs::write(dir.join("rules").join("general.md"), "Say one thing per sentence.").unwrap();
-    fs::write(dir.join("rules").join("general.toml"), "not a set of rules").unwrap();
-    fs::write(
-        dir.join("rules").join("old").join("general.md"),
-        "not directly in rules",
-    )
-    .unwrap();
+fn a_directory_without_flow_toml_is_no_flow() {
+    let dir = std::env::temp_dir().join(format!("flow-read-no-flow-{}", std::process::id()));
+    fs::create_dir_all(dir.join("cells")).unwrap();
+    fs::write(dir.join("cells").join("plan.toml"), "title = \"Plan\"").unwrap();
 
     let source = read(&dir);
     fs::remove_dir_all(&dir).unwrap();
 
-    let mut expected = Source {
-        flow: "name = \"small\"".to_string(),
-        ..Source::default()
-    };
-    expected
-        .cells
-        .insert("plan".to_string(), "title = \"Plan\"".to_string());
-    expected
-        .rules
-        .insert("general".to_string(), "Say one thing per sentence.".to_string());
-    assert_eq!(source.unwrap(), expected);
-}
-
-#[test]
-fn a_directory_without_rules_has_no_sets_of_rules() {
-    let dir = std::env::temp_dir().join(format!("flow-read-no-rules-{}", std::process::id()));
-    fs::create_dir_all(&dir).unwrap();
-    fs::write(dir.join("flow.toml"), "name = \"small\"").unwrap();
-
-    let source = read(&dir);
-    fs::remove_dir_all(&dir).unwrap();
-
-    assert!(source.unwrap().rules.is_empty());
-}
-
-#[test]
-fn files_by_their_paths_make_the_flow_as_a_directory_of_them_would() {
-    let files = [
-        ("flow.toml", "name = \"small\""),
-        ("plan.toml", "title = \"Plan\""),
-        ("notes.md", "not a cell"),
-        ("nested/deep.toml", "not a cell either"),
-        ("rules/general.md", "Say one thing per sentence."),
-        ("rules/general.toml", "not a set of rules"),
-        ("rules/old/general.md", "not directly in rules"),
-    ];
-    let source = Source::of_files(files.map(|(path, text)| (path.to_string(), text.to_string()))).unwrap();
-    assert_eq!(source.flow, "name = \"small\"");
-    assert_eq!(
-        source.cells.into_iter().collect::<Vec<_>>(),
-        [("plan".to_string(), "title = \"Plan\"".to_string())]
-    );
-    assert_eq!(
-        source.rules.into_iter().collect::<Vec<_>>(),
-        [("general".to_string(), "Say one thing per sentence.".to_string())]
-    );
-    // Without flow.toml there is no flow.
-    assert_eq!(Source::of_files([("plan.toml".to_string(), String::new())]), None);
+    assert!(source.is_err());
 }

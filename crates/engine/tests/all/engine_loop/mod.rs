@@ -58,30 +58,24 @@ fn judged_source() -> Source {
         runs = 3
         returns = 2
         calls = 3
-        [lines.main]
-        [lines.other]
-        [tests.may_merge]
-        says = "The owner let the work merge"
-        kind = "all"
-        reads = ["go"]
-        is = "yes"
-        [blocks.request]
-        people = true
-        [blocks.main]
-        outside = "main"
-        [blocks.go]
-        values = ["yes", "no"]
-        people = true
-        [blocks.opinions]
-        people = true
-        note = true
-        [blocks.text]
-        [blocks.verdict]
-        values = ["yes", "no"]
-        people = true
-        [blocks.merged]
-        shown = true
     "#;
+    let waits = flow::waits_file();
+    let parts = [
+        (waits.as_str(), include_str!("../../../../../flow/agents/waits.toml")),
+        ("lines/main.toml", ""),
+        ("lines/other.toml", ""),
+        (
+            "tests/may_merge.toml",
+            "says = \"The owner let the work merge\"\nkind = \"all\"\nreads = [\"go\"]\nis = \"yes\"\n",
+        ),
+        ("blocks/request.toml", "from = \"owner\"\n"),
+        ("blocks/main.toml", "from = \"main\"\n"),
+        ("blocks/go.toml", "values = [\"yes\", \"no\"]\nfrom = \"owner\"\n"),
+        ("blocks/opinions.toml", "from = \"owner\"\nnote = true\n"),
+        ("blocks/text.toml", ""),
+        ("blocks/verdict.toml", "values = [\"yes\", \"no\"]\nfrom = \"owner\"\n"),
+        ("blocks/merged.toml", "shown = true\n"),
+    ];
     let write = r#"
         title = "Write"
         kind = "agent"
@@ -123,11 +117,7 @@ fn judged_source() -> Source {
             .iter()
             .map(|(id, text)| (id.to_string(), text.to_string()))
             .collect(),
-        files: [(
-            flow::waits_file(),
-            include_str!("../../../../../flow/agents/waits.toml").to_string(),
-        )]
-        .into(),
+        files: test_support::texts(&parts),
         ..Default::default()
     }
 }

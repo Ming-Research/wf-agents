@@ -272,12 +272,6 @@ mod tests {
             runs = 3
             returns = 2
             calls = 3
-            [lines.main]
-            [blocks.request]
-            people = true
-            [blocks.text]
-            [blocks.merged]
-            shown = true
         "#;
         let write = "title = \"Write\"\nkind = \"agent\"\neffort = \"high\"\nline = \"main\"\ntask = \"Write.\"\n\
                      takes_turn = true\nwatches = [\"request\"]\noutputs = [\"text\"]\n[kinds]\nrequest = \"last_and_latest\"\n";
@@ -289,11 +283,13 @@ mod tests {
                 .iter()
                 .map(|(id, text)| (id.to_string(), text.to_string()))
                 .collect(),
-            files: [(
-                flow::waits_file(),
-                include_str!("../../../flow/agents/waits.toml").to_string(),
-            )]
-            .into(),
+            files: test_support::texts(&[
+                (&flow::waits_file(), include_str!("../../../flow/agents/waits.toml")),
+                ("lines/main.toml", ""),
+                ("blocks/request.toml", "from = \"owner\"\n"),
+                ("blocks/text.toml", ""),
+                ("blocks/merged.toml", "shown = true\n"),
+            ]),
             ..Source::default()
         };
         let has = Has {

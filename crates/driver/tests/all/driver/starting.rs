@@ -21,16 +21,14 @@ fn noted() -> flow::Compiled {
         runs = 2
         returns = 2
         calls = 3
-        [lines.main]
-        [blocks.request]
-        people = true
-        [blocks.words]
-        people = true
-        note = true
-        [blocks.text]
-        [blocks.merged]
-        shown = true
     "#;
+    let parts = [
+        ("lines/main.toml", ""),
+        ("blocks/request.toml", "from = \"owner\"\n"),
+        ("blocks/words.toml", "from = \"owner\"\nnote = true\n"),
+        ("blocks/text.toml", ""),
+        ("blocks/merged.toml", "shown = true\n"),
+    ];
     let write = r#"
         title = "Write"
         kind = "agent"
@@ -51,7 +49,7 @@ fn noted() -> flow::Compiled {
         watches = ["text"]
         outputs = ["merged"]
     "#;
-    compiled(flow, &[("write", write), ("merge", merge)])
+    compiled(flow, &parts, &[("write", write), ("merge", merge)])
 }
 
 /// What the driver's pause of the works going on as it opened is, made at the harness's clock: this many works paused by

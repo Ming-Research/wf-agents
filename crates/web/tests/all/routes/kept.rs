@@ -567,7 +567,7 @@ async fn the_items_a_page_holds_are_what_a_working_out_of_every_item_gives_while
  {
     let taking = edit(
         trial_flow(),
-        Some("merge"),
+        "cells/merge.toml",
         "outputs = [\"merged\"]",
         "outputs = [\"merged\"]\ntakes_turn = true",
     );

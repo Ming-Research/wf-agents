@@ -886,7 +886,7 @@ pub enum Fault {
     /// Two of the flows the driver was given have this name.
     FlowTwice(String),
     /// The block of the flow that names [`DEPENDENCIES`] as its source is not what the driver writes: a choice that
-    /// has the values [`WAITING`] and [`MERGED`], which neither people nor a cell write.
+    /// has the values [`WAITING`] and [`MERGED`], which no cell writes.
     NotDependencies { flow: String, block: BlockId },
     /// More than one block of the flow names [`DEPENDENCIES`] as its source: the driver writes one.
     DependenciesTwice { flow: String },
@@ -1005,7 +1005,7 @@ impl Driver {
                 // kept has no table to check, so it is skipped.
                 let values = declared.values.as_deref().unwrap_or_default();
                 let both = values.iter().any(|v| v == WAITING) && values.iter().any(|v| v == MERGED);
-                if !both || declared.writers.people || !declared.writers.cells.is_empty() {
+                if !both || !declared.writers.cells.is_empty() {
                     return Err(Fault::NotDependencies {
                         flow: flow.name.clone(),
                         block: block.clone(),
@@ -4360,13 +4360,6 @@ mod tests {
             runs = 2
             returns = 2
             calls = 3
-            [lines.main]
-            [blocks.text]
-            [blocks.merged]
-            shown = true
-            [blocks.start]
-            outside = "start"
-            writes = { text = "The owner started the work." }
         "#;
         let write = "title = \"Write\"\nkind = \"agent\"\neffort = \"high\"\nline = \"main\"\ntask = \"Write.\"\n\
                      watches = [\"start\"]\noutputs = [\"text\"]\n[kinds]\nstart = \"last_and_latest\"\n";
@@ -4378,11 +4371,16 @@ mod tests {
                 .iter()
                 .map(|(id, text)| (id.to_string(), text.to_string()))
                 .collect(),
-            files: [(
-                flow::waits_file(),
-                include_str!("../../../flow/agents/waits.toml").to_string(),
-            )]
-            .into(),
+            files: test_support::texts(&[
+                (&flow::waits_file(), include_str!("../../../flow/agents/waits.toml")),
+                ("lines/main.toml", ""),
+                ("blocks/text.toml", ""),
+                ("blocks/merged.toml", "shown = true\n"),
+                (
+                    "blocks/start.toml",
+                    "from = \"start\"\nwrites = { text = \"The owner started the work.\" }\n",
+                ),
+            ]),
             ..Source::default()
         };
         let has = Has {
@@ -4605,16 +4603,6 @@ mod tests {
             runs = 2
             returns = 2
             calls = 3
-            [lines.main]
-            [blocks.request]
-            people = true
-            [blocks.deps]
-            values = ["waiting", "merged"]
-            outside = "dependencies"
-            writes = { merged = "They merged.", waiting = "Waits for {items}.", between = ", " }
-            [blocks.text]
-            [blocks.merged]
-            shown = true
         "#;
         let write = "title = \"Write\"\nkind = \"agent\"\neffort = \"high\"\nline = \"main\"\ntask = \"Write.\"\n\
                      requires = { deps = \"merged\" }\nwatches = [\"request\"]\noutputs = [\"text\"]\n\
@@ -4627,11 +4615,18 @@ mod tests {
                 .iter()
                 .map(|(id, text)| (id.to_string(), text.to_string()))
                 .collect(),
-            files: [(
-                flow::waits_file(),
-                include_str!("../../../flow/agents/waits.toml").to_string(),
-            )]
-            .into(),
+            files: test_support::texts(&[
+                (&flow::waits_file(), include_str!("../../../flow/agents/waits.toml")),
+                ("lines/main.toml", ""),
+                ("blocks/request.toml", "from = \"owner\"\n"),
+                (
+                    "blocks/deps.toml",
+                    "values = [\"waiting\", \"merged\"]\nfrom = \"dependencies\"\n\
+                     writes = { merged = \"They merged.\", waiting = \"Waits for {items}.\", between = \", \" }\n",
+                ),
+                ("blocks/text.toml", ""),
+                ("blocks/merged.toml", "shown = true\n"),
+            ]),
             ..Source::default()
         };
         let has = Has {

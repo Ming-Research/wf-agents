@@ -3,12 +3,12 @@
 use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 
-use flow::Source;
 use service::Scripted;
 use store::Store;
 
 use crate::routes::{
-    START, ask, get_json, greeted, pass, post, post_text, running, running_flow_on_levels, trial_flow, trial_script,
+    START, ask, edit, get_json, greeted, pass, post, post_text, running, running_flow_on_levels, trial_flow,
+    trial_script,
 };
 
 #[tokio::test(start_paused = true)]
@@ -339,12 +339,12 @@ async fn raised_at(level: &str) -> crate::routes::Running {
 
 /// [`raised_at`], on these levels.
 async fn raised_at_on(level: &str, levels: service::Levels) -> crate::routes::Running {
-    let trial = trial_flow();
-    let raised = trial
-        .flow
-        .replacen("[lines.reviewer]\n", "[lines.reviewer]\nlevels_above = 1\n", 1);
-    assert_ne!(raised, trial.flow, "the trial flow has the reviewer's line");
-    let source = Source { flow: raised, ..trial };
+    let source = edit(
+        trial_flow(),
+        "lines/reviewer.toml",
+        "reads_only = true",
+        "reads_only = true\nlevels_above = 1",
+    );
     let mut script = trial_script();
     let rounds = &mut script.flows.get_mut("trial").unwrap().rounds;
     rounds.iter_mut().find(|r| r.cell == "merge").unwrap().took.ms = Some(4000);

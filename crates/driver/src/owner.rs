@@ -363,20 +363,6 @@ mod tests {
             runs = 3
             returns = 2
             calls = 3
-            [lines.main]
-            [blocks.request]
-            people = true
-            [blocks.text]
-            [blocks.verdict]
-            values = ["yes", "no"]
-            people = true
-            [blocks.asked]
-            values = ["waiting", "answered"]
-            default = "answered"
-            outside = "asked"
-            changed_by = "owner"
-            [blocks.merged]
-            shown = true
         "#;
         let write = r#"
             title = "Write"
@@ -404,11 +390,19 @@ mod tests {
                 .iter()
                 .map(|(id, text)| (id.to_string(), text.to_string()))
                 .collect(),
-            files: [(
-                flow::waits_file(),
-                include_str!("../../../flow/agents/waits.toml").to_string(),
-            )]
-            .into(),
+            files: test_support::texts(&[
+                (&flow::waits_file(), include_str!("../../../flow/agents/waits.toml")),
+                ("lines/main.toml", ""),
+                ("blocks/request.toml", "from = \"owner\"\n"),
+                ("blocks/text.toml", ""),
+                ("blocks/verdict.toml", "values = [\"yes\", \"no\"]\nfrom = \"owner\"\n"),
+                (
+                    "blocks/asked.toml",
+                    "values = [\"waiting\", \"answered\"]\ndefault = \"answered\"\nfrom = \"asked\"\n\
+                     changed_by = \"owner\"\n",
+                ),
+                ("blocks/merged.toml", "shown = true\n"),
+            ]),
             ..Source::default()
         };
         let has = Has {

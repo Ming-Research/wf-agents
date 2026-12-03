@@ -5,21 +5,16 @@
 use std::collections::BTreeMap;
 
 use decide::BlockId;
-use flow::FLOW_FILE;
 use flow::FaultKind::*;
 
-use crate::support::{at, compiled, edit, faults, laid_out, valid};
+use crate::support::{at, compiled, edit, faults, set, valid};
 
-const NEEDS_DESIGN: &str = "[blocks.needs_design]\nvalues = [\"yes\", \"no\"]";
+const NEEDS_DESIGN: &str = "blocks/judging/needs_design.toml";
+const VALUES: &str = "values = [\"yes\", \"no\"]";
 
 /// The small flow whose judge's choice says this of what a return with a value holds besides it.
 fn declared(table: &str) -> flow::Source {
-    edit(
-        valid(),
-        FLOW_FILE,
-        NEEDS_DESIGN,
-        &format!("{NEEDS_DESIGN}\nwith_nothing_but = {table}"),
-    )
+    edit(valid(), NEEDS_DESIGN, VALUES, &format!("{VALUES}\nwith_nothing_but = {table}"))
 }
 
 #[test]
@@ -41,25 +36,14 @@ fn a_value_the_choice_does_not_have_is_refused() {
         block: "needs_design".to_string(),
         value: "maybe".to_string(),
     };
-    assert_eq!(
-        faults(&source),
-        [at(FLOW_FILE, "blocks.needs_design.with_nothing_but.maybe", what)]
-    );
+    assert_eq!(faults(&source), [at(NEEDS_DESIGN, "with_nothing_but.maybe", what)]);
     // A block that is no choice has no value to say it of.
-    let source = edit(
-        valid(),
-        FLOW_FILE,
-        "[blocks.design]",
-        "[blocks.design]\nwith_nothing_but = { yes = [] }",
-    );
+    let source = set(valid(), "blocks/design.toml", "with_nothing_but = { yes = [] }\n");
     let what = NothingButNotAValue {
         block: "design".to_string(),
         value: "yes".to_string(),
     };
-    assert_eq!(
-        faults(&source),
-        [at(FLOW_FILE, "blocks.design.with_nothing_but.yes", what)]
-    );
+    assert_eq!(faults(&source), [at("blocks/design.toml", "with_nothing_but.yes", what)]);
 }
 
 #[test]
@@ -74,44 +58,8 @@ fn a_block_no_cell_that_writes_the_choice_may_write_is_refused_at_its_place() {
     assert_eq!(
         faults(&source),
         [
-            at(
-                FLOW_FILE,
-                "blocks.needs_design.with_nothing_but.yes[1]",
-                not_an_output("plan")
-            ),
-            at(
-                FLOW_FILE,
-                "blocks.needs_design.with_nothing_but.yes[2]",
-                not_an_output("nowhere")
-            ),
+            at(NEEDS_DESIGN, "with_nothing_but.yes[1]", not_an_output("plan")),
+            at(NEEDS_DESIGN, "with_nothing_but.yes[2]", not_an_output("nowhere")),
         ]
     );
-}
-
-#[test]
-fn a_choice_laid_out_in_a_file_of_its_own_says_it_there_and_is_refused_there() {
-    const FILE: &str = "blocks/judging/needs_design.toml";
-    let values = "values = [\"yes\", \"no\"]";
-    let source = edit(
-        laid_out(),
-        FILE,
-        values,
-        &format!("{values}\nwith_nothing_but = {{ yes = [\"opinions\"] }}"),
-    );
-    let expected = BTreeMap::from([("yes".to_string(), vec![BlockId::from("opinions")])]);
-    assert_eq!(
-        compiled(&source).blocks[&"needs_design".into()].with_nothing_but,
-        expected
-    );
-    let source = edit(
-        laid_out(),
-        FILE,
-        values,
-        &format!("{values}\nwith_nothing_but = {{ maybe = [] }}"),
-    );
-    let what = NothingButNotAValue {
-        block: "needs_design".to_string(),
-        value: "maybe".to_string(),
-    };
-    assert_eq!(faults(&source), [at(FILE, "with_nothing_but.maybe", what)]);
 }

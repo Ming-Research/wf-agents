@@ -630,15 +630,6 @@ mod tests {
             runs = 2
             returns = 2
             calls = 3
-            [lines.main]
-            [blocks.request]
-            people = true
-            [blocks.deps]
-            values = ["waiting", "merged"]
-            outside = "dependencies"
-            [blocks.text]
-            [blocks.merged]
-            shown = true
             "#
         );
         let write = r#"
@@ -667,11 +658,17 @@ mod tests {
                 .iter()
                 .map(|(id, text)| (id.to_string(), text.to_string()))
                 .collect(),
-            files: [(
-                flow::waits_file(),
-                include_str!("../../../flow/agents/waits.toml").to_string(),
-            )]
-            .into(),
+            files: test_support::texts(&[
+                (&flow::waits_file(), include_str!("../../../flow/agents/waits.toml")),
+                ("lines/main.toml", ""),
+                ("blocks/request.toml", "from = \"owner\"\n"),
+                (
+                    "blocks/deps.toml",
+                    "values = [\"waiting\", \"merged\"]\nfrom = \"dependencies\"\n",
+                ),
+                ("blocks/text.toml", ""),
+                ("blocks/merged.toml", "shown = true\n"),
+            ]),
             ..Source::default()
         };
         let has = Has {

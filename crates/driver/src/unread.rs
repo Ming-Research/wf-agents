@@ -696,22 +696,9 @@ mod tests {
             runs = 3
             returns = 2
             calls = 3
-            [lines.main]
-            [blocks.request]
-            people = true
-            [blocks.main]
-            outside = "main"
-            [blocks.text]
-            [blocks.notes]
-            [blocks.write_questions]
-            outside = "answer"
-            [blocks.write_words]
-            outside = "words"
             [blocks.write_words.writes]
             owner = "The owner:\n\n{words}"
             reply = "An agent:\n\n{reply}"
-            [blocks.merged]
-            shown = true
         "#;
         let write = r#"
             title = "Write"
@@ -739,11 +726,17 @@ mod tests {
                 .iter()
                 .map(|(id, text)| (id.to_string(), text.to_string()))
                 .collect(),
-            files: [(
-                flow::waits_file(),
-                include_str!("../../../flow/agents/waits.toml").to_string(),
-            )]
-            .into(),
+            files: test_support::texts(&[
+                (&flow::waits_file(), include_str!("../../../flow/agents/waits.toml")),
+                ("lines/main.toml", ""),
+                ("blocks/request.toml", "from = \"owner\"\n"),
+                ("blocks/main.toml", "from = \"main\"\n"),
+                ("blocks/text.toml", ""),
+                ("blocks/notes.toml", ""),
+                ("blocks/write_questions.toml", "from = \"answer\"\n"),
+                ("blocks/write_words.toml", "from = \"words\"\n"),
+                ("blocks/merged.toml", "shown = true\n"),
+            ]),
             ..Source::default()
         };
         let has = Has {

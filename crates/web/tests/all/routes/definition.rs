@@ -7,7 +7,7 @@ use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::routes::given::the_engineer_s_flow;
-use crate::routes::{SHOWN, Shared, ask, edit, get_json, has, serve, tiny};
+use crate::routes::{SHOWN, Shared, ask, edit, get_json, has, serve, set, tiny};
 
 #[tokio::test]
 async fn a_definition_that_compiles_is_given_whole_as_the_page_reads_it() {
@@ -16,7 +16,7 @@ async fn a_definition_that_compiles_is_given_whole_as_the_page_reads_it() {
     let may_merge = json!({
         "name": "may_merge",
         "words": "The owner let the work merge",
-        "file": "flow.toml",
+        "file": "tests/may_merge.toml",
         "kind": "all",
         "reads": ["go"],
         "is": "yes",
@@ -37,10 +37,9 @@ async fn a_definition_that_compiles_is_given_whole_as_the_page_reads_it() {
                     "name": "engineer",
                     "cells": ["plan", "review"],
                     "levelsAbove": 0,
-                    "file": "flow.toml",
+                    "file": "lines/engineer.toml",
                     "readsOnly": false,
                     "testsOnly": false,
-                    "system": [],
                     "rules": [],
                 }],
                 "tests": [may_merge],
@@ -169,7 +168,7 @@ async fn a_definition_that_compiles_is_given_whole_as_the_page_reads_it() {
 // a line that says neither kind.
 #[tokio::test]
 async fn a_line_that_changes_only_the_tests_is_given_so() {
-    let source = edit(tiny(), None, "[lines.engineer]", "[lines.engineer]\ntests_only = true");
+    let source = set(tiny(), "lines/engineer.toml", "tests_only = true\n");
     let router = serve(&Shared::new(Ok(source)));
     let answer = get_json(&router, "/api/v1/flows/shown").await;
     let line = &answer["flow"]["lines"][0];
@@ -181,16 +180,16 @@ async fn a_line_that_changes_only_the_tests_is_given_so() {
 
 #[tokio::test]
 async fn a_condition_is_given_with_its_block_and_value_or_with_its_test_as_declared() {
-    let source = edit(tiny(), None, "[blocks.content]", "[blocks.content]\nshown = true");
+    let source = set(tiny(), "blocks/content.toml", "values = [\"yes\", \"no\"]\nshown = true\n");
     let source = edit(
         source,
-        Some("review"),
+        "cells/review.toml",
         "limit = 5",
         "limit = 5\nwhen = { test = \"may_merge\" }",
     );
     let mut source = edit(
         source,
-        None,
+        "flow.toml",
         r#"order = ["plan", "review", "merge"]"#,
         r#"order = ["plan", "review", "redo", "merge"]"#,
     );
@@ -205,7 +204,7 @@ async fn a_condition_is_given_with_its_block_and_value_or_with_its_test_as_decla
             "test": {
                 "name": "may_merge",
                 "words": "The owner let the work merge",
-                "file": "flow.toml",
+                "file": "tests/may_merge.toml",
                 "kind": "all",
                 "reads": ["go"],
                 "is": "yes",
@@ -224,21 +223,16 @@ async fn a_condition_is_given_with_its_block_and_value_or_with_its_test_as_decla
 
 #[tokio::test]
 async fn how_a_cell_takes_a_block_and_what_a_block_is_are_given_as_written() {
-    let source = edit(
-        tiny(),
-        None,
-        "[blocks.plan]",
-        "[blocks.plan]\nwhat = \"What will be done.\"",
-    );
+    let source = set(tiny(), "blocks/plan.toml", "what = \"What will be done.\"\n");
     let source = edit(
         source,
-        Some("review"),
+        "cells/review.toml",
         "must_write = [\"content\"]",
         "must_write = [\"content\"]\n\n[do]\nplan = \"Review what changed in it.\"",
     );
     let source = edit(
         source,
-        Some("plan"),
+        "cells/plan.toml",
         "request = \"last_and_latest\"",
         "request = \"all\"",
     );
@@ -270,7 +264,7 @@ async fn how_a_cell_takes_a_block_and_what_a_block_is_are_given_as_written() {
 async fn what_a_cell_does_for_a_datum_it_does_not_watch_is_a_fault_named_by_watching() {
     let source = edit(
         tiny(),
-        Some("review"),
+        "cells/review.toml",
         "must_write = [\"content\"]",
         "must_write = [\"content\"]\n\n[do]\nopinions = \"Answer them.\"",
     );
@@ -280,7 +274,11 @@ async fn what_a_cell_does_for_a_datum_it_does_not_watch_is_a_fault_named_by_watc
         json!({
             "state": "faults",
             "faults": [
-                { "file": "review.toml", "field": "do.opinions", "what": { "kind": "notWatched", "block": "opinions" } },
+                {
+                    "file": "cells/review.toml",
+                    "field": "do.opinions",
+                    "what": { "kind": "notWatched", "block": "opinions" },
+                },
             ],
         })
     );
@@ -288,13 +286,13 @@ async fn what_a_cell_does_for_a_datum_it_does_not_watch_is_a_fault_named_by_watc
 
 #[tokio::test]
 async fn a_block_the_outside_writes_is_given_with_the_name_of_its_source_and_a_block_a_test_reads_with_the_test() {
+    let source = set(tiny(), "blocks/request.toml", "from = \"main\"\n");
     let source = edit(
-        tiny(),
-        None,
-        "[blocks.request]\npeople = true",
-        "[blocks.request]\noutside = \"main\"",
+        source,
+        "tests/may_merge.toml",
+        "reads = [\"go\"]",
+        "reads = [\"go\", \"content\"]",
     );
-    let source = edit(source, None, "reads = [\"go\"]", "reads = [\"go\", \"content\"]");
     let router = serve(&Shared::new(Ok(source)));
     let answer = get_json(&router, "/api/v1/flows/shown").await;
     let blocks = &answer["flow"]["blocks"];
@@ -308,22 +306,17 @@ async fn a_block_the_outside_writes_is_given_with_the_name_of_its_source_and_a_b
 
 #[tokio::test]
 async fn the_faults_of_named_tests_and_of_sources_are_given_with_their_blocks() {
-    let source = edit(
-        tiny(),
-        None,
-        "[blocks.request]\npeople = true",
-        "[blocks.request]\noutside = \"mirror\"",
-    );
-    let source = edit(source, None, "reads = [\"go\"]", "reads = [\"content\"]");
+    let source = set(tiny(), "blocks/request.toml", "from = \"mirror\"\n");
+    let source = edit(source, "tests/may_merge.toml", "reads = [\"go\"]", "reads = [\"content\"]");
     let source = edit(
         source,
-        Some("plan"),
+        "cells/plan.toml",
         "kind = \"agent\"",
         "kind = \"agent\"\nrequires = { test = \"may_merge\" }",
     );
     let source = edit(
         source,
-        Some("review"),
+        "cells/review.toml",
         "kind = \"agent\"",
         "kind = \"agent\"\nrequires = { test = \"may_merge\" }",
     );
@@ -338,27 +331,27 @@ async fn the_faults_of_named_tests_and_of_sources_are_given_with_their_blocks() 
         json!({
             "state": "faults",
             "faults": [
-                { "file": "flow.toml", "field": "blocks.go", "what": { "kind": "noReader", "block": "go" } },
+                { "file": "cells/plan.toml", "field": "requires.test", "what": not_before },
+                { "file": "cells/review.toml", "field": "requires.test", "what": own },
+                { "file": "blocks/go.toml", "field": "", "what": { "kind": "noReader", "block": "go" } },
                 {
-                    "file": "flow.toml",
-                    "field": "blocks.request.outside",
+                    "file": "blocks/request.toml",
+                    "field": "from",
                     "what": { "kind": "unknownSource", "block": "request", "source": "mirror" },
                 },
-                { "file": "plan.toml", "field": "requires.test", "what": not_before },
-                { "file": "review.toml", "field": "requires.test", "what": own },
             ],
         })
     );
 
     let source = edit(
         tiny(),
-        None,
+        "tests/may_merge.toml",
         "kind = \"all\"\nreads = [\"go\"]\nis = \"yes\"",
         "kind = \"none_standing\"\nreads = [\"content\"]\nis = \"no\"",
     );
     let source = edit(
         source,
-        Some("plan"),
+        "cells/plan.toml",
         "outputs = [\"plan\"]",
         "outputs = [\"plan\", \"content\"]",
     );
@@ -367,18 +360,22 @@ async fn the_faults_of_named_tests_and_of_sources_are_given_with_their_blocks() 
     assert_eq!(
         faults[1],
         json!({
-            "file": "flow.toml",
-            "field": "tests.may_merge.reads[0]",
+            "file": "tests/may_merge.toml",
+            "field": "reads[0]",
             "what": { "kind": "standingWrittenByTwo", "test": "may_merge", "block": "content", "cell": "review" },
         })
     );
 
-    let source = edit(tiny(), None, "reads = [\"go\"]", "reads = []");
+    let source = edit(tiny(), "tests/may_merge.toml", "reads = [\"go\"]", "reads = []");
     let router = serve(&Shared::new(Ok(source)));
     let faults = &get_json(&router, "/api/v1/flows/shown").await["faults"];
     assert_eq!(
         faults[1],
-        json!({ "file": "flow.toml", "field": "tests.may_merge.reads", "what": { "kind": "readsEmpty", "test": "may_merge" } })
+        json!({
+            "file": "tests/may_merge.toml",
+            "field": "reads",
+            "what": { "kind": "readsEmpty", "test": "may_merge" },
+        })
     );
 }
 
@@ -386,7 +383,7 @@ async fn the_faults_of_named_tests_and_of_sources_are_given_with_their_blocks() 
 async fn a_block_a_cell_must_write_that_is_not_among_its_outputs_is_a_fault_given_with_the_block() {
     let source = edit(
         tiny(),
-        Some("review"),
+        "cells/review.toml",
         "must_write = [\"content\"]",
         "must_write = [\"content\", \"plan\"]",
     );
@@ -396,7 +393,11 @@ async fn a_block_a_cell_must_write_that_is_not_among_its_outputs_is_a_fault_give
         json!({
             "state": "faults",
             "faults": [
-                { "file": "review.toml", "field": "must_write[1]", "what": { "kind": "notAnOutput", "block": "plan" } },
+                {
+                    "file": "cells/review.toml",
+                    "field": "must_write[1]",
+                    "what": { "kind": "notAnOutput", "block": "plan" },
+                },
             ],
         })
     );
@@ -406,19 +407,19 @@ async fn a_block_a_cell_must_write_that_is_not_among_its_outputs_is_a_fault_give
 async fn the_faults_of_a_cell_s_task_and_act_are_given_with_the_act_it_names() {
     let source = edit(
         tiny(),
-        Some("plan"),
+        "cells/plan.toml",
         "task = \"Write the plan from the request.\"\n",
         "",
     );
     let source = edit(
         source,
-        Some("review"),
+        "cells/review.toml",
         "kind = \"agent\"",
         "kind = \"agent\"\nact = \"merge\"",
     );
     let source = edit(
         source,
-        Some("merge"),
+        "cells/merge.toml",
         "act = \"merge\"",
         "act = \"deploy\"\ntask = \"Merge it.\"",
     );
@@ -428,19 +429,19 @@ async fn the_faults_of_a_cell_s_task_and_act_are_given_with_the_act_it_names() {
         json!({
             "state": "faults",
             "faults": [
-                { "file": "plan.toml", "field": "task", "what": { "kind": "noTask" } },
-                { "file": "review.toml", "field": "act", "what": { "kind": "agentHasAct", "act": "merge" } },
-                { "file": "merge.toml", "field": "task", "what": { "kind": "engineHasTask" } },
-                { "file": "merge.toml", "field": "act", "what": { "kind": "unknownAct", "act": "deploy" } },
+                { "file": "cells/plan.toml", "field": "task", "what": { "kind": "noTask" } },
+                { "file": "cells/review.toml", "field": "act", "what": { "kind": "agentHasAct", "act": "merge" } },
+                { "file": "cells/merge.toml", "field": "task", "what": { "kind": "engineHasTask" } },
+                { "file": "cells/merge.toml", "field": "act", "what": { "kind": "unknownAct", "act": "deploy" } },
             ],
         })
     );
 
-    let source = edit(tiny(), Some("merge"), "act = \"merge\"\n", "");
+    let source = edit(tiny(), "cells/merge.toml", "act = \"merge\"\n", "");
     let router = serve(&Shared::new(Ok(source)));
     assert_eq!(
         get_json(&router, "/api/v1/flows/shown").await["faults"],
-        json!([{ "file": "merge.toml", "field": "act", "what": { "kind": "noAct" } }])
+        json!([{ "file": "cells/merge.toml", "field": "act", "what": { "kind": "noAct" } }])
     );
 }
 
@@ -448,27 +449,27 @@ async fn the_faults_of_a_cell_s_task_and_act_are_given_with_the_act_it_names() {
 async fn a_test_of_what_stands_is_given_with_its_kind() {
     let source = edit(
         tiny(),
-        None,
+        "tests/may_merge.toml",
         "kind = \"all\"\nreads = [\"go\"]",
         "kind = \"none_standing\"\nreads = [\"go\", \"content\"]",
     );
-    let source = edit(source, None, "is = \"yes\"", "is = \"no\"");
+    let source = edit(source, "tests/may_merge.toml", "is = \"yes\"", "is = \"no\"");
     // The review, whose content the test reads, is a judge: it holds its dialogue with the plan in the opinions.
     let source = edit(
         source,
-        Some("review"),
+        "cells/review.toml",
         "watches = [\"plan\"]",
         "watches = [\"plan\", \"opinions\"]",
     );
     let source = edit(
         source,
-        Some("review"),
+        "cells/review.toml",
         "plan = \"last_and_latest\"",
         "plan = \"last_and_latest\"\nopinions = \"all\"",
     );
     let source = edit(
         source,
-        Some("plan"),
+        "cells/plan.toml",
         "outputs = [\"plan\"]",
         "outputs = [\"plan\", \"opinions\"]",
     );
@@ -479,7 +480,7 @@ async fn a_test_of_what_stands_is_given_with_its_kind() {
         json!({
             "name": "may_merge",
             "words": "The owner let the work merge",
-            "file": "flow.toml",
+            "file": "tests/may_merge.toml",
             "kind": "noneStanding",
             "reads": ["go", "content"],
             "is": "no",
@@ -491,7 +492,7 @@ async fn a_test_of_what_stands_is_given_with_its_kind() {
 async fn a_test_of_content_is_given_with_its_kind_and_no_value() {
     let source = edit(
         tiny(),
-        None,
+        "tests/may_merge.toml",
         "kind = \"all\"\nreads = [\"go\"]\nis = \"yes\"",
         "kind = \"any_content\"\nreads = [\"go\", \"plan\"]",
     );
@@ -502,7 +503,7 @@ async fn a_test_of_content_is_given_with_its_kind_and_no_value() {
         json!({
             "name": "may_merge",
             "words": "The owner let the work merge",
-            "file": "flow.toml",
+            "file": "tests/may_merge.toml",
             "kind": "anyContent",
             "reads": ["go", "plan"],
             "is": null,
@@ -514,11 +515,11 @@ async fn a_test_of_content_is_given_with_its_kind_and_no_value() {
 async fn a_definition_that_does_not_compile_is_given_as_its_faults_each_with_its_file_and_field() {
     let source = edit(
         tiny(),
-        Some("plan"),
+        "cells/plan.toml",
         "[\"request\", \"opinions\"]",
         "[\"request\", \"opinions\", \"ghost\"]",
     );
-    let source = edit(source, None, "calls = 40", "calls = 0");
+    let source = edit(source, "flow.toml", "calls = 40", "calls = 0");
     let router = serve(&Shared::new(Ok(source)));
     assert_eq!(
         get_json(&router, "/api/v1/flows/shown").await,
@@ -531,7 +532,7 @@ async fn a_definition_that_does_not_compile_is_given_as_its_faults_each_with_its
                     "what": { "kind": "limitOutOfRange", "value": 0 },
                 },
                 {
-                    "file": "plan.toml",
+                    "file": "cells/plan.toml",
                     "field": "watches[2]",
                     "what": { "kind": "noSuchBlock", "block": "ghost" },
                 },
@@ -547,7 +548,7 @@ async fn a_file_that_cannot_be_read_is_a_fault_of_the_whole_file_with_the_parser
     let router = serve(&Shared::new(Ok(source)));
     let answer = get_json(&router, "/api/v1/flows/shown").await;
     let fault = &answer["faults"][0];
-    assert_eq!((&fault["file"], &fault["field"]), (&json!("review.toml"), &json!("")));
+    assert_eq!((&fault["file"], &fault["field"]), (&json!("cells/review.toml"), &json!("")));
     assert_eq!(fault["what"]["kind"], "unreadable");
     assert!(
         fault["what"]["message"].as_str().is_some_and(|m| !m.is_empty()),
@@ -571,16 +572,17 @@ async fn a_directory_is_read_again_for_each_request_so_that_an_edit_shows() {
     let dir = std::env::temp_dir().join(format!("web-flow-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let write = |source: &flow::Source| {
-        std::fs::write(dir.join("flow.toml"), &source.flow).unwrap();
-        for (id, text) in &source.cells {
-            std::fs::write(dir.join(format!("{id}.toml")), text).unwrap();
+        for (path, text) in source.files() {
+            let path = dir.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
         }
     };
     write(&tiny());
     let router = web::router(web::Flows::dirs(PathBuf::from(&dir), Box::new(has)));
     let path = format!("/api/v1/flows/{}", dir.file_name().unwrap().to_string_lossy());
     assert_eq!(get_json(&router, &path).await["flow"]["name"], "tiny");
-    write(&edit(tiny(), None, "name = \"tiny\"", "name = \"small\""));
+    write(&edit(tiny(), "flow.toml", "name = \"tiny\"", "name = \"small\""));
     let answer = get_json(&router, &path).await;
     std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(answer["flow"]["name"], "small");
@@ -631,7 +633,7 @@ async fn files_that_make_the_version_the_engine_runs_are_said_to_be_the_same() {
 
 #[tokio::test]
 async fn files_edited_since_the_engine_started_are_said_to_differ_and_still_shown() {
-    let edited = edit(tiny(), None, "runs = 3", "runs = 4");
+    let edited = edit(tiny(), "flow.toml", "runs = 3", "runs = 4");
     let router = serve_beside_an_engine(&Shared::new(Ok(edited)), Some(tiny_s_version()));
     let answer = get_json(&router, "/api/v1/flows/shown").await;
     assert_eq!(
@@ -681,7 +683,7 @@ async fn where_no_engine_runs_beside_the_page_no_version_is_said() {
 #[test]
 fn the_version_of_a_flow_is_that_of_its_own_files() {
     let compile = |name: &str| {
-        let source = edit(tiny(), None, "name = \"tiny\"", &format!("name = \"{name}\""));
+        let source = edit(tiny(), "flow.toml", "name = \"tiny\"", &format!("name = \"{name}\""));
         flow::compile(&source, &has(&source)).unwrap()
     };
     let (tiny_flow, another) = (compile("tiny"), compile("another"));

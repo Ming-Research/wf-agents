@@ -14,17 +14,15 @@ fn checked() -> Compiled {
         runs = 3
         returns = 2
         calls = 3
-        [lines.main]
-        [blocks.request]
-        people = true
-        [blocks.main]
-        outside = "main"
-        [blocks.text]
-        [blocks.checked]
-        values = ["yes", "no"]
-        [blocks.merged]
-        shown = true
     "#;
+    let parts = [
+        ("lines/main.toml", ""),
+        ("blocks/request.toml", "from = \"owner\"\n"),
+        ("blocks/main.toml", "from = \"main\"\n"),
+        ("blocks/text.toml", ""),
+        ("blocks/checked.toml", "values = [\"yes\", \"no\"]\n"),
+        ("blocks/merged.toml", "shown = true\n"),
+    ];
     let write = r#"
         title = "Write"
         kind = "agent"
@@ -64,6 +62,7 @@ fn checked() -> Compiled {
             .iter()
             .map(|(id, text)| (id.to_string(), text.to_string()))
             .collect(),
+        files: test_support::texts(&parts),
         ..Default::default()
     };
     compile(&source, &has(&["main"])).expect("the definition compiles")

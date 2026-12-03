@@ -11,32 +11,48 @@ use engine::{Question, Way};
 
 use super::*;
 
-/// The blocks of the questions and of the words a cell has its own of, each written by the engine's source, the
-/// questions in these words for each entry.
-pub(super) fn own(cell: &str) -> String {
-    format!(
-        r#"
-        [blocks.{cell}_questions]
-        outside = "answer"
-        shown = true
-        [blocks.{cell}_questions.writes]
-        text = "{{question}}, {{version}}: {{option}}, {{does}}."
-        asked = "{{question}}, {{version}}: {{ask}}{{options}}{{recommends}}{{waits}}"
-        asked_anew = "{{question}}, {{version}} for {{was}}: {{ask}}{{options}}{{recommends}}{{waits}}"
-        option = " [{{option}}. {{does}}]"
-        recommends = " Recommends {{option}}."
-        waits = " Waits."
-        goes_on = " Goes on."
-        withdrawn = "{{question}}, {{version}}: {{was}} withdrawn.{{reason}}"
-        why = " Why: {{why}}"
-        [blocks.{cell}_words]
-        outside = "words"
-        [blocks.{cell}_words.writes]
-        owner = "The owner: {{words}}"
-        reply = "{{reply}}"
-        "#
-    )
+/// The questions block a cell has its own of, written by the engine's source of answers, in these words for each entry.
+const QUESTIONS: &str = r#"
+from = "answer"
+shown = true
+
+[writes]
+text = "{question}, {version}: {option}, {does}."
+asked = "{question}, {version}: {ask}{options}{recommends}{waits}"
+asked_anew = "{question}, {version} for {was}: {ask}{options}{recommends}{waits}"
+option = " [{option}. {does}]"
+recommends = " Recommends {option}."
+waits = " Waits."
+goes_on = " Goes on."
+withdrawn = "{question}, {version}: {was} withdrawn.{reason}"
+why = " Why: {why}"
+"#;
+
+/// The words block a cell has its own of, written by the engine's source of the owner's words.
+const WORDS: &str = r#"
+from = "words"
+
+[writes]
+owner = "The owner: {words}"
+reply = "{reply}"
+"#;
+
+/// The files of the blocks of the questions and of the words a cell has its own of, each written by the engine's
+/// source.
+pub(super) fn own(cell: &str) -> [(String, String); 2] {
+    [
+        (format!("blocks/{cell}_questions.toml"), QUESTIONS.to_string()),
+        (format!("blocks/{cell}_words.toml"), WORDS.to_string()),
+    ]
 }
+
+/// The block that says whether every question that stands has the owner's answer, written by the engine.
+const ASKED: (&str, &str) = (
+    "blocks/asked.toml",
+    "values = [\"waiting\", \"answered\"]\ndefault = \"answered\"\nfrom = \"asked\"\nshown = true\n\n\
+     [writes]\nanswered = \"Every question has the owner's answer.\"\n\
+     waiting = \"Waits for the owner's answer to {questions}.\"\nbetween = \" and \"\n",
+);
 
 /// A cell of an agent on the line `main` that watches what it is given besides its own questions and words, and writes
 /// what it writes besides them.
@@ -68,11 +84,6 @@ fn asking_with(asks_in: &str) -> Compiled {
 /// The flow of [`asking_with`], whose research, where `skippable` holds, runs only while the owner's choice `deep`,
 /// which stands at yes before it is written, is yes.
 fn asking_of(asks_in: &str, skippable: bool) -> Compiled {
-    let deep = if skippable {
-        "[blocks.deep]\nvalues = [\"yes\", \"no\"]\ndefault = \"yes\"\npeople = true"
-    } else {
-        ""
-    };
     let flow = format!(
         r#"
         name = "asking"
@@ -82,27 +93,22 @@ fn asking_of(asks_in: &str, skippable: bool) -> Compiled {
         runs = 3
         returns = 2
         calls = 3
-        [lines.main]
-        [blocks.request]
-        people = true
-        {deep}
-        [blocks.asked]
-        values = ["waiting", "answered"]
-        default = "answered"
-        outside = "asked"
-        shown = true
-        [blocks.asked.writes]
-        answered = "Every question has the owner's answer."
-        waiting = "Waits for the owner's answer to {{questions}}."
-        between = " and "
-        [blocks.plan]
-        [blocks.code]
-        [blocks.merged]
-        shown = true
-        {}{}"#,
-        own("research"),
-        own("implement")
+        "#
     );
+    let mut files = test_support::texts(&[
+        ("lines/main.toml", ""),
+        ("blocks/request.toml", "from = \"owner\"\n"),
+        ASKED,
+        ("blocks/plan.toml", ""),
+        ("blocks/code.toml", ""),
+        ("blocks/merged.toml", "shown = true\n"),
+    ]);
+    if skippable {
+        let deep = "values = [\"yes\", \"no\"]\ndefault = \"yes\"\nfrom = \"owner\"\n";
+        files.insert("blocks/deep.toml".to_string(), deep.to_string());
+    }
+    files.extend(own("research"));
+    files.extend(own("implement"));
     let mut research = asking_cell(
         "Research",
         "Write the plan the request asks for.",
@@ -132,6 +138,7 @@ fn asking_of(asks_in: &str, skippable: bool) -> Compiled {
         .iter()
         .map(|(id, text)| (id.to_string(), text.to_string()))
         .collect(),
+        files,
         ..Default::default()
     };
     compile(&source, &has(&["answer", "asked", "words"]))
@@ -1030,8 +1037,7 @@ fn each_question_and_each_answer_is_a_version_of_the_asking_cell_s_questions_in_
 /// questions' standing run, that alone says whether the work passed, and that is skipped where a person turns
 /// `checking` off; and a merge that waits for its yes.
 fn asking_then_checked() -> Compiled {
-    let flow = format!(
-        r#"
+    let flow = r#"
         name = "asking_then_checked"
         order = ["research", "implement", "check", "merge"]
         engine_asks_in = "implement"
@@ -1039,38 +1045,25 @@ fn asking_then_checked() -> Compiled {
         runs = 3
         returns = 2
         calls = 3
-        [lines.main]
-        [blocks.request]
-        people = true
-        [blocks.asked]
-        values = ["waiting", "answered"]
-        default = "answered"
-        outside = "asked"
-        shown = true
-        [blocks.asked.writes]
-        answered = "Every question has the owner's answer."
-        waiting = "Waits for the owner's answer to {{questions}}."
-        between = " and "
-        [blocks.head]
-        outside = "head"
-        [blocks.main]
-        outside = "main"
-        [blocks.checking]
-        people = true
-        values = ["on", "off"]
-        default = "on"
-        [blocks.plan]
-        [blocks.code]
-        shown = true
-        [blocks.passed]
-        values = ["yes", "no"]
-        [blocks.failures]
-        [blocks.merged]
-        shown = true
-        {}{}"#,
-        own("research"),
-        own("implement")
-    );
+        "#;
+    let mut files = test_support::texts(&[
+        ("lines/main.toml", ""),
+        ("blocks/request.toml", "from = \"owner\"\n"),
+        ASKED,
+        ("blocks/head.toml", "from = \"head\"\n"),
+        ("blocks/main.toml", "from = \"main\"\n"),
+        (
+            "blocks/checking.toml",
+            "from = \"owner\"\nvalues = [\"on\", \"off\"]\ndefault = \"on\"\n",
+        ),
+        ("blocks/plan.toml", ""),
+        ("blocks/code.toml", "shown = true\n"),
+        ("blocks/passed.toml", "values = [\"yes\", \"no\"]\n"),
+        ("blocks/failures.toml", ""),
+        ("blocks/merged.toml", "shown = true\n"),
+    ]);
+    files.extend(own("research"));
+    files.extend(own("implement"));
     let research = asking_cell(
         "Research",
         "Write the plan the request asks for.",
@@ -1103,7 +1096,7 @@ fn asking_then_checked() -> Compiled {
         outputs = ["merged"]
     "#;
     let source = Source {
-        flow,
+        flow: flow.to_string(),
         cells: [
             ("research", research.as_str()),
             ("implement", implement.as_str()),
@@ -1113,6 +1106,7 @@ fn asking_then_checked() -> Compiled {
         .iter()
         .map(|(id, text)| (id.to_string(), text.to_string()))
         .collect(),
+        files,
         ..Default::default()
     };
     let has = Has {

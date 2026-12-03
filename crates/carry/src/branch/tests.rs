@@ -17,10 +17,10 @@ const WORK: WorkNumber = WorkNumber(1);
 
 /// A flow of one cell, given the design tree and the work's head and run by a request.
 fn reading_the_branch() -> Compiled {
-    reading_the_branch_on("[lines.engineer]")
+    reading_the_branch_on("")
 }
 
-/// The same flow, its cell's line declared as this.
+/// The same flow, its cell's line written in a file of this text.
 fn reading_the_branch_on(line: &str) -> Compiled {
     reading_cells(line, &["read"])
 }
@@ -37,19 +37,14 @@ order = [{order}]
 runs = 10
 returns = 10
 calls = 10
-
-{line}
-
-[blocks.tree]
-outside = "tree"
-
-[blocks.head]
-outside = "head"
-
-[blocks.request]
-people = true
 "#
     );
+    let files = [
+        ("lines/engineer.toml", line),
+        ("blocks/tree.toml", "from = \"tree\"\n"),
+        ("blocks/head.toml", "from = \"head\"\n"),
+        ("blocks/request.toml", "from = \"owner\"\n"),
+    ];
     let cell = r#"
 title = "Read"
 kind = "agent"
@@ -68,6 +63,7 @@ head = "last_and_latest"
     let source = flow::Source {
         flow,
         cells: cells.iter().map(|c| (c.to_string(), cell.to_string())).collect(),
+        files: test_support::texts(&files),
         ..Default::default()
     };
     let has = flow::Has {
@@ -460,7 +456,7 @@ async fn a_tree_change_committed_before_the_call_is_not_told_as_the_outsides_mea
 async fn where_two_cells_wait_the_first_run_to_end_hands_in_nothing_and_the_last_hands_in_the_head() {
     let (_repo, place) = started().await;
     let committed = write(&place.dir, "design/a.md", "One.\n");
-    let flow = reading_cells("[lines.engineer]", &["read", "other"]);
+    let flow = reading_cells("", &["read", "other"]);
     let both = asked_by(asked_for_a_call(false), 5, "other", 8);
     let first = entered(both.clone(), 6, "read", &[CallId(7)]);
     let mut looking = Looking::of(&flow, &first, reading(), Some(RunId(6)));
@@ -489,7 +485,7 @@ async fn where_two_cells_wait_the_first_run_to_end_hands_in_nothing_and_the_last
 // A cell on a line that only reads commits nothing, so what its calls leave open holds nothing back.
 #[tokio::test]
 async fn a_cell_that_only_reads_holds_nothing_back_while_it_waits_for_its_calls() {
-    let reading_only = reading_the_branch_on("[lines.engineer]\nreads_only = true");
+    let reading_only = reading_the_branch_on("reads_only = true\n");
     let looking = Looking::of(&reading_only, &asked_for_a_call(false), reading(), None);
     assert!(!looking.awaiting && !looking.held);
 }

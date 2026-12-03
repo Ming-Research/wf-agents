@@ -345,7 +345,8 @@ fn driver_fault(fault: &driver::Fault) -> String {
         F::Store(fault) => format!("the store failed: {}", store_fault_words(fault)),
         F::FlowTwice(flow) => format!("two of the flows are named {flow}"),
         F::NotDependencies { flow, block } => format!(
-            "the block {block} of the flow {flow} is written by the source {}, but is no choice of {} and {} that neither people nor a cell write",
+            "the block {block} of the flow {flow} is written by the source {}, but is no choice of {} and {} that no cell \
+             writes",
             driver::DEPENDENCIES,
             driver::WAITING,
             driver::MERGED,

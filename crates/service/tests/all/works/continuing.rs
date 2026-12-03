@@ -23,15 +23,16 @@ fn placing() -> Compiled {
         runs = 2
         returns = 2
         calls = 3
-        [lines.main]
-        [blocks.place]
-        shown = true
-        [blocks.merged]
-        shown = true
-        [blocks.start]
-        outside = "start"
-        writes = { text = "The owner started the work." }
     "#;
+    let parts = [
+        ("lines/main.toml", ""),
+        ("blocks/place.toml", "shown = true\n"),
+        ("blocks/merged.toml", "shown = true\n"),
+        (
+            "blocks/start.toml",
+            "from = \"start\"\nwrites = { text = \"The owner started the work.\" }\n",
+        ),
+    ];
     let place = r#"
         title = "Place"
         kind = "engine"
@@ -52,6 +53,7 @@ fn placing() -> Compiled {
             ("place".to_string(), place.to_string()),
             ("merge".to_string(), merge.to_string()),
         ]),
+        files: test_support::texts(&parts),
         ..Source::default()
     };
     let has = Has {

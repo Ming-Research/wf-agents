@@ -105,15 +105,21 @@ const REVIEW_ONCE: &str = r#"
 /// start and what merged, each shown, so that one no cell reads has a reader, and these cells in this order.
 fn staged(table: &str, lines: &[&str], blocks: &[&str], cells: &[(&str, &str)]) -> Compiled {
     let order: Vec<String> = cells.iter().map(|(id, _)| format!("\"{id}\"")).collect();
-    let lines: String = lines.iter().map(|l| format!("[lines.{l}]\n")).collect();
-    let blocks: String = blocks.iter().map(|b| format!("[blocks.{b}]\nshown = true\n")).collect();
     let flow = format!(
-        "name = \"staged\"\norder = [{}]\nearlier_ids = {table}\n[limits]\nruns = 3\nreturns = 2\ncalls = 3\n{lines}\
-         [blocks.request]\npeople = true\n[blocks.merged]\nshown = true\n[blocks.start]\noutside = \"start\"\n\
-         writes = {{ text = \"The owner started the work.\" }}\n{blocks}",
+        "name = \"staged\"\norder = [{}]\nearlier_ids = {table}\n[limits]\nruns = 3\nreturns = 2\ncalls = 3\n",
         order.join(", ")
     );
-    compiled(&flow, cells)
+    let lines: Vec<(String, &str)> = lines.iter().map(|l| (format!("lines/{l}.toml"), "")).collect();
+    let blocks: Vec<(String, &str)> = (blocks.iter())
+        .map(|b| (format!("blocks/{b}.toml"), "shown = true\n"))
+        .collect();
+    let mut parts = vec![
+        ("blocks/request.toml", "from = \"owner\"\n"),
+        ("blocks/merged.toml", "shown = true\n"),
+        START_BLOCK,
+    ];
+    parts.extend(lines.iter().chain(&blocks).map(|(path, text)| (path.as_str(), *text)));
+    compiled(&flow, &parts, cells)
 }
 
 /// The first version: a writer, its review and the merge.

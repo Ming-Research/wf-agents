@@ -1354,19 +1354,22 @@ pub(crate) mod tests {
         }
     }
 
-    /// A flow that watches main, its block of main given as the TOML after `[blocks.main]`'s own line, compiled against
-    /// what the engine has, or why it is refused.
+    /// A flow that watches main, its block of main given as the TOML after the `from` line of its file, compiled
+    /// against what the engine has, or why it is refused.
     fn compiling(main: &str) -> Result<Compiled, Vec<flow::Fault>> {
         let source = flow::Source {
-            flow: format!(
-                "name = \"watched\"\norder = [\"merge\"]\n[limits]\nruns = 1\nreturns = 1\ncalls = 1\n\
-                 [blocks.main]\noutside = \"main\"\n{main}[blocks.merged]\nshown = true\n"
-            ),
+            flow: "name = \"watched\"\norder = [\"merge\"]\n[limits]\nruns = 1\nreturns = 1\ncalls = 1\n"
+                .to_string(),
             cells: [(
                 "merge".to_string(),
                 "title = \"Merge\"\nkind = \"engine\"\nact = \"merge\"\nwatches = [\"main\"]\noutputs = [\"merged\"]\n"
                     .to_string(),
             )]
+            .into(),
+            files: [
+                ("blocks/main.toml".to_string(), format!("from = \"main\"\n{main}")),
+                ("blocks/merged.toml".to_string(), "shown = true\n".to_string()),
+            ]
             .into(),
             ..Default::default()
         };

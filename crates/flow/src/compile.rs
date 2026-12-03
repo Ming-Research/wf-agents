@@ -1146,9 +1146,10 @@ impl Files {
     }
 
     /// Gathers the lines, blocks and named tests into the flow, each by the name of its file, with the data of the
-    /// engine's the flow names among `data`; and gives the names of the sets of rules a line may take. A fault is each second file of one name, on it, naming the first; a datum the flow
-    /// names that `../data/` does not define, or that the flow defines as well; and a datum each cell has its own of
-    /// whose name does not hold `{cell}`, or is the name of another.
+    /// engine's the flow names among `data`; and gives the names of the sets of rules a line may take. A fault is each
+    /// second file of one name, on it, naming the first; a datum the flow names that `../data/` does not define, or
+    /// that the flow defines as well; and a datum each cell has its own of whose name does not hold `{cell}`, or is
+    /// the name of another.
     fn gather(
         &self,
         flow: &mut FlowDef,

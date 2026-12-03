@@ -13,7 +13,7 @@ const CHECK_OUTPUTS: &str = r#"outputs = ["ci"]"#;
 fn check_describes(list: &str) -> flow::Source {
     edit(
         valid(),
-        "check.toml",
+        "cells/check.toml",
         CHECK_OUTPUTS,
         &format!("{CHECK_OUTPUTS}\ndescribes = {list}"),
     )
@@ -43,14 +43,14 @@ fn a_block_a_cell_describes_the_work_by_is_one_of_the_flows_named_once_whether_o
         faults(&source),
         [
             at(
-                "check.toml",
+                "cells/check.toml",
                 "describes[2]",
                 Twice {
                     name: "design".to_string()
                 }
             ),
             at(
-                "check.toml",
+                "cells/check.toml",
                 "describes[3]",
                 NoSuchBlock {
                     block: "nowhere".to_string()
@@ -64,7 +64,7 @@ fn a_block_a_cell_describes_the_work_by_is_one_of_the_flows_named_once_whether_o
 fn a_cell_describes_the_work_by_a_block_it_only_reads_or_writes_as_by_one_it_watches() {
     let source = edit(
         valid(),
-        "answer.toml",
+        "cells/answer.toml",
         "watches = [\"comments\", \"plan\"]",
         "watches = [\"comments\"]\nreads = [\"plan\"]\ndescribes = [\"plan\", \"comments\", \"reply\"]",
     );

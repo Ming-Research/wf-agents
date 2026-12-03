@@ -40,27 +40,25 @@ fn turning_built(written: bool, task: &str, noted: bool, prepared: bool) -> Comp
         runs = 3
         returns = 2
         calls = 3
-        [lines.main]
-        [blocks.main]
-        outside = "main"
-        {text}
-        [blocks.verdict]
-        [blocks.merged]
-        shown = true
-        {words}
     "#,
         order = if written {
             r#""write", "check", "land""#
         } else {
             r#""check", "land""#
         },
-        text = if written { "[blocks.text]" } else { "" },
-        words = if noted {
-            "[blocks.words]\npeople = true\nnote = true"
-        } else {
-            ""
-        }
     );
+    let mut parts = vec![
+        ("lines/main.toml", ""),
+        ("blocks/main.toml", "from = \"main\"\n"),
+        ("blocks/verdict.toml", ""),
+        ("blocks/merged.toml", "shown = true\n"),
+    ];
+    if written {
+        parts.push(("blocks/text.toml", ""));
+    }
+    if noted {
+        parts.push(("blocks/words.toml", "from = \"owner\"\nnote = true\n"));
+    }
     let write = if prepared {
         r#"
         title = "Write"
@@ -128,6 +126,7 @@ fn turning_built(written: bool, task: &str, noted: bool, prepared: bool) -> Comp
         cells: (cells.iter())
             .map(|(id, text)| (id.to_string(), text.to_string()))
             .collect(),
+        files: test_support::texts(&parts),
         ..Default::default()
     };
     let has = Has {

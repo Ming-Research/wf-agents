@@ -1084,7 +1084,11 @@ fn a_regular_expression_in_the_pages_code_opens_no_text_and_a_division_is_none()
 #[test]
 fn a_flow_gives_its_own_name_beside_those_of_its_cells_lines_groups_and_blocks() {
     let source = flow::Source {
-        flow: "name = \"greeting\"\norder = [\"say\"]\n\n[limits]\nruns = 1\nreturns = 1\ncalls = 1\n\n[blocks.request]\npeople = true\n\n[blocks.said]\npeople = true\n".to_string(),
+        flow: "name = \"greeting\"\norder = [\"say\"]\n\n[limits]\nruns = 1\nreturns = 1\ncalls = 1\n".to_string(),
+        files: test_support::texts(&[
+            ("blocks/request.toml", "from = \"owner\"\n"),
+            ("blocks/said.toml", "from = \"owner\"\n"),
+        ]),
         cells: [(
             "say".to_string(),
             "title = \"Say\"\nkind = \"engine\"\nact = \"merge\"\nwatches = [\"request\", \"said\"]\n".to_string(),

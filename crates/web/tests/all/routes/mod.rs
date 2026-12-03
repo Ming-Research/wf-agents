@@ -66,29 +66,21 @@ runs = 3
 returns = 2
 calls = 40
 
-[lines.engineer]
-
-[blocks.request]
-people = true
-
-[blocks.plan]
-
-[blocks.opinions]
-people = true
-
-[blocks.content]
-values = ["yes", "no"]
-
-[blocks.go]
-values = ["yes", "no"]
-people = true
-
-[tests.may_merge]
-says = "The owner let the work merge"
-kind = "all"
-reads = ["go"]
-is = "yes"
 "#;
+
+/// The small flow's lines, blocks and named tests, each in a file of its own.
+pub const FILES: [(&str, &str); 7] = [
+    ("lines/engineer.toml", ""),
+    ("blocks/request.toml", "from = \"owner\"\n"),
+    ("blocks/plan.toml", ""),
+    ("blocks/opinions.toml", "from = \"owner\"\n"),
+    ("blocks/content.toml", "values = [\"yes\", \"no\"]\n"),
+    ("blocks/go.toml", "values = [\"yes\", \"no\"]\nfrom = \"owner\"\n"),
+    (
+        "tests/may_merge.toml",
+        "says = \"The owner let the work merge\"\nkind = \"all\"\nreads = [\"go\"]\nis = \"yes\"\n",
+    ),
+];
 
 pub const PLAN: &str = r#"
 title = "Plan"
@@ -133,6 +125,7 @@ watches = ["content"]
 pub fn tiny() -> Source {
     let mut source = Source {
         flow: FLOW.to_string(),
+        files: test_support::texts(&FILES),
         ..Source::default()
     };
     for (id, text) in [("plan", PLAN), ("review", REVIEW), ("merge", MERGE)] {
@@ -141,15 +134,33 @@ pub fn tiny() -> Source {
     source
 }
 
-/// The small flow with `from` replaced by `to` in the file of this cell, or in `flow.toml` for `None`.
-pub fn edit(source: Source, cell: Option<&str>, from: &str, to: &str) -> Source {
+/// The flow with `from` replaced by `to` in one of its files, by its path from the flow's directory: `flow.toml`, a
+/// cell's file `cells/<id>.toml`, or any other file it has.
+pub fn edit(source: Source, file: &str, from: &str, to: &str) -> Source {
     let mut source = source;
+    let cell = file.strip_prefix("cells/").and_then(|name| name.strip_suffix(".toml"));
     let text = match cell {
-        None => &mut source.flow,
-        Some(id) => source.cells.get_mut(id).expect("the small flow has the cell"),
+        _ if file == flow::FLOW_FILE => &mut source.flow,
+        Some(id) => source.cells.get_mut(id).expect("the flow has the cell"),
+        None => source.files.get_mut(file).expect("the flow has the file"),
     };
-    assert!(text.contains(from), "{cell:?} has no {from:?}");
+    assert!(text.contains(from), "{file} has no {from:?}");
     *text = text.replacen(from, to, 1);
+    source
+}
+
+/// The flow with this file's text set, by its path from the flow's directory; the file is added if it was not there.
+pub fn set(source: Source, file: &str, to: &str) -> Source {
+    let mut source = source;
+    match file.strip_prefix("cells/").and_then(|name| name.strip_suffix(".toml")) {
+        _ if file == flow::FLOW_FILE => source.flow = to.to_string(),
+        Some(id) => {
+            source.cells.insert(id.to_string(), to.to_string());
+        }
+        None => {
+            source.files.insert(file.to_string(), to.to_string());
+        }
+    }
     source
 }
 
@@ -262,15 +273,16 @@ pub fn placing_flow() -> Source {
         runs = 2
         returns = 2
         calls = 3
-        [lines.main]
-        [blocks.place]
-        shown = true
-        [blocks.merged]
-        shown = true
-        [blocks.start]
-        outside = "start"
-        writes = { text = "The owner started the work." }
     "#;
+    let parts = [
+        ("lines/main.toml", ""),
+        ("blocks/place.toml", "shown = true\n"),
+        ("blocks/merged.toml", "shown = true\n"),
+        (
+            "blocks/start.toml",
+            "from = \"start\"\nwrites = { text = \"The owner started the work.\" }\n",
+        ),
+    ];
     let place = r#"
         title = "Place"
         kind = "engine"
@@ -287,6 +299,7 @@ pub fn placing_flow() -> Source {
     "#;
     let mut source = Source {
         flow: flow.to_string(),
+        files: test_support::texts(&parts),
         ..Source::default()
     };
     for (id, text) in [("place", place), ("merge", merge)] {

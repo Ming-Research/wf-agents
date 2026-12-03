@@ -6,7 +6,7 @@ use service::Scripted;
 use store::Store;
 
 use crate::routes::{
-    edit, get_json, greeted, pass, post, post_text, running, running_compiled, running_scripted, trial_flow,
+    edit, get_json, greeted, pass, post, post_text, running, running_compiled, running_scripted, set, trial_flow,
     trial_has_with_words, trial_script,
 };
 
@@ -295,37 +295,42 @@ async fn a_follow_an_unfollow_and_a_clear_are_taken_and_the_page_marks_what_is_n
 /// a reply, and the item's card shows the plan.
 pub(crate) fn trial_with_words() -> (flow::Compiled, service::Script) {
     // A cell that can be spoken to may ask, so the plan has its questions beside its words.
-    let own = "[blocks.plan]\n\n[blocks.plan_questions]\noutside = \"answer\"\nshown = true\n\
-        [blocks.plan_questions.writes]\n\
+    let questions = "from = \"answer\"\nshown = true\n\n[writes]\n\
         text = \"{question}, {version}: {option}, {does}.\"\n\
         asked = \"{question}, {version}: {ask}{options}{recommends}{waits}\"\n\
         asked_anew = \"{question}, {version} for {was}: {ask}{options}{recommends}{waits}\"\n\
         option = \" [{option}. {does}]\"\nrecommends = \" Recommends {option}.\"\nwaits = \" Waits.\"\n\
         goes_on = \" Goes on.\"\nwithdrawn = \"{question}, {version}: {was} withdrawn.{reason}\"\n\
-        why = \" Why: {why}\"\n\
-        [blocks.plan_words]\noutside = \"words\"\n[blocks.plan_words.writes]\n\
-        owner = \"The owner: {words}\"\nreply = \"{reply}\"\n";
-    let source = edit(trial_flow(), None, "[blocks.plan]\n", own);
+        why = \" Why: {why}\"\n";
+    let words = "from = \"words\"\n\n[writes]\nowner = \"The owner: {words}\"\nreply = \"{reply}\"\n";
+    let source = set(trial_flow(), "blocks/plan_questions.toml", questions);
+    let source = set(source, "blocks/plan_words.toml", words);
+    // The item's card shows the plan.
     let source = edit(
         source,
-        Some("plan"),
+        "flow.toml",
+        "order = [\"plan\", \"build\", \"review\", \"merge\"]",
+        "order = [\"plan\", \"build\", \"review\", \"merge\"]\ncard = [\"plan\"]",
+    );
+    let source = edit(
+        source,
+        "cells/plan.toml",
         "watches = [\"request\"]",
         "watches = [\"request\", \"plan_questions\", \"plan_words\"]",
     );
     let source = edit(
         source,
-        Some("plan"),
+        "cells/plan.toml",
         "outputs = [\"plan\"]",
         "outputs = [\"plan\", \"plan_questions\", \"plan_words\"]",
     );
     let source = edit(
         source,
-        Some("plan"),
+        "cells/plan.toml",
         "request = \"last_and_latest\"",
         "request = \"last_and_latest\"\nplan_questions = \"all\"\nplan_words = \"all\"",
     );
-    let mut flow = flow::compile(&source, &trial_has_with_words(&source)).unwrap();
-    flow.card = vec!["plan".into()];
+    let flow = flow::compile(&source, &trial_has_with_words(&source)).unwrap();
     let script = service::Script::read(
         r#"
         [[flows.trial.rounds]]

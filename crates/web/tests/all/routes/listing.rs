@@ -23,7 +23,7 @@ fn offered(name: &str, shown: &Shared, installed: Option<String>) -> Offered {
 
 /// The small flow with its runs limit written as this number.
 fn with_runs(runs: u32) -> flow::Source {
-    edit(tiny(), None, "runs = 3", &format!("runs = {runs}"))
+    edit(tiny(), "flow.toml", "runs = 3", &format!("runs = {runs}"))
 }
 
 #[tokio::test]
