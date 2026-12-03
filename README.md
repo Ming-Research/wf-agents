@@ -29,12 +29,15 @@ wf-agents runs coding agents through a defined flow.
   `wf-agents settings check --data <directory> --program-flow <name>...` (or `--flow <directory>...`) checks the
   installation without starting the engine: it reads the settings, the flows and each project's declaration as `run`
   does, says every fault at once, including each project the engine would hold, and then reads what the engine reads of
-  the outside with this program: of each project on GitHub that is not held, the runs and jobs of its workflows, its
-  nightly runs, its pull requests and its runners, and how many requests the GitHub App may still make; and whether the
-  agents' program starts and its service answers under the account in use (or `--account`), with that account's usage.
-  It fails where it finds a fault. It only reads: it writes nothing to the data directory, GitHub or a project, takes
-  no hold of the data directory, and so runs beside a running engine; the one short request to the agents' service
-  spends a little of the account's usage. It does not open the store to write, bind a port or serve a page.
+  the outside with this program: of each project on GitHub that is not held, the latest runs of its workflows (and,
+  where they are not every run, the runs made since the oldest of them, page after page, up to ten pages), the newest
+  run by its number and its jobs, its nightly runs, its pull requests and its runners, and how many requests the
+  GitHub App may still make; and whether the agents' program starts and its service answers under the account in use
+  (or `--account`), with that account's usage. It fails where it finds a fault. It only reads: it writes nothing to the
+  data directory, GitHub or a project, takes no hold of the data directory, and so runs beside a running engine; the
+  one short request to the agents' service spends a little of the account's usage, and the runs made since a time cost
+  up to ten more requests for each workflow whose latest runs are not every run. It does not open the store to write,
+  bind a port or serve a page.
   To try it on the trial flow with a script, in `crates/service/tests/trial`:
   `wf-agents run --data <an empty directory> --new --flow flow --script script.toml` (`--new` makes the
   directory's store, and is given only where it holds none); then
