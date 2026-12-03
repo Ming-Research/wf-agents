@@ -355,11 +355,16 @@ fn entered(flow: &Compiled, spoken: bool) -> (Work, RunId) {
     (work, run)
 }
 
-/// What comes of a return drawn: it is read against the cell, and the loop takes it.
-fn returned(flow: &Compiled, work: &mut Work, run: RunId, drawn: &Drawn) -> Vec<Effect> {
-    let words = super::words();
+/// What comes of a return drawn: it is read against the cell, by the words beside the flows, and the loop takes it.
+fn returned(
+    flow: &Compiled,
+    words: &flow::agents::Agents,
+    work: &mut Work,
+    run: RunId,
+    drawn: &Drawn,
+) -> Vec<Effect> {
     let reading =
-        came(&drawn.r, flow, cell(flow), &words).unwrap_or_else(|why| panic!("{} is not read: {why}", drawn.r));
+        came(&drawn.r, flow, cell(flow), words).unwrap_or_else(|why| panic!("{} is not read: {why}", drawn.r));
     let came = reading.came;
     let event = Event::Returned {
         run,
@@ -379,12 +384,15 @@ fn sorted(unmet: &[Unmet]) -> Vec<String> {
 #[test]
 fn a_return_the_form_and_its_cell_allow_is_never_sent_back_and_its_run_finishes_with_what_it_said() {
     let flow = flow();
+    let words = super::words();
+    // The work as it is entered, made once without the owner's words and once with them: each draw begins from a copy.
+    let begun = [entered(&flow, false), entered(&flow, true)];
     let mut rng = Rng(0x5EED_0001);
     for i in 0..DRAWS {
         let spoken = rng.chance(50);
         let drawn = draw(&mut rng, spoken, true);
-        let (mut work, run) = entered(&flow, spoken);
-        let effects = returned(&flow, &mut work, run, &drawn);
+        let (mut work, run) = begun[usize::from(spoken)].clone();
+        let effects = returned(&flow, &words, &mut work, run, &drawn);
         let sent_back = effects
             .iter()
             .any(|e| matches!(e, Effect::Round { run: r, given: Given::SentBack(_), .. } if *r == run));
@@ -437,13 +445,16 @@ fn a_return_the_form_and_its_cell_allow_is_never_sent_back_and_its_run_finishes_
 #[test]
 fn a_return_with_faults_is_sent_back_at_once_naming_each_of_them_and_nothing_else() {
     let flow = flow();
+    let words = super::words();
+    // The work as it is entered, made once without the owner's words and once with them: each draw begins from a copy.
+    let begun = [entered(&flow, false), entered(&flow, true)];
     let mut rng = Rng(0x5EED_0002);
     let mut sent_back = 0;
     for i in 0..DRAWS {
         let spoken = rng.chance(50);
         let drawn = draw(&mut rng, spoken, false);
-        let (mut work, run) = entered(&flow, spoken);
-        let effects = returned(&flow, &mut work, run, &drawn);
+        let (mut work, run) = begun[usize::from(spoken)].clone();
+        let effects = returned(&flow, &words, &mut work, run, &drawn);
         let unmet = effects.iter().find_map(|e| match e {
             Effect::Round {
                 run: r,
