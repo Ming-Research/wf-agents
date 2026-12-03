@@ -35,6 +35,14 @@ A small test of the primitives, four shells claiming one name at once, 300 times
 
 A run of four shells taking numbers by the script's own loop gave all four the number 1 in its first round.
 
+## After the fix
+
+The script takes a number by `( set -C; : > "$log/$n.start" )`, which fails where the file is there. The test
+`starts_that_run_at_once_each_take_a_number_of_their_own` (eight starts let go together, 200 rounds) failed in its first
+round on the old script (8 starts took 6 numbers) and passed on the new one. The test's body, run 3,600 times (six tests
+of 600 rounds, at once), passed every time; the same test run in three at once, before the fix, failed in two of the
+three tests within 31 seconds.
+
 ## Not tried
 
 The same claims on macOS, where the owner's machine runs the test: the failure was seen only in CI.
