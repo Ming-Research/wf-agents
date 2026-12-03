@@ -8,6 +8,10 @@ touches what they read. The full workflow (`.github/workflows/ci.yml`) runs it; 
                                                for the change (its `compare` answer, in FILE)
     nightly_groups.py skip --all               the same for the nightly run, which leaves none out
     nightly_groups.py selectors                each nextest filterset of the file, one a line
+    nightly_groups.py page-files               each page test file of the file, one a line
+    nightly_groups.py matched                  the tests `cargo nextest list --message-format json` (read from the
+                                               standard input) says its filterset matches, a line each: the test
+                                               binary's id, a tab and the test's name
 
 `--root DIR` names the repository's root, which is the directory above this file where it is not given.
 
@@ -19,6 +23,12 @@ change that touches `.config/` or `.github/workflows/` touches every group. Wher
 no file, or lists 300 files, which is as many as it lists, what the change touches is not known, and it touches every
 group, as the workflow's `scope` job runs every job where it cannot tell. A file that cannot be read, or is wrong in
 form, is an error: it exits with 1 and says why.
+
+`page-files` and `matched` give the workflow the tests of the groups, which it uploads in the files `*nightly-tests.txt`
+beside the JUnit of the run, so that the check before a merge, which reads them, judges the time of a test new to the
+project that is of a group not as it judges any other (`crates/carry/src/host/github/results.rs`). A test is told there
+as the unit the JUnit names it in, here the binary's id for a Rust test and the file for a page test, and its name; a
+page file is a unit alone, since all its tests are in the group.
 """
 
 import argparse
@@ -131,12 +141,28 @@ def left_out(groups: dict, files) -> tuple:
     return " | ".join(f"({r})" for r in rust), page
 
 
+def matched(listing: dict) -> list:
+    """The tests a `cargo nextest list --message-format json` answer says match the filterset it was given: each as the
+    binary's id, a tab and the test's name, in the order of the answer. A `ValueError` where the answer is not that."""
+    suites = listing.get("rust-suites")
+    if not isinstance(suites, dict):
+        raise ValueError("no `rust-suites` in the answer")
+    lines = []
+    for suite in suites.values():
+        for name, test in suite["testcases"].items():
+            if test["filter-match"]["status"] == "matches":
+                lines.append(f"{suite['binary-id']}\t{name}")
+    return lines
+
+
 def main(argv: list) -> int:
     parser = argparse.ArgumentParser(prog="nightly_groups.py")
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parent.parent)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("check")
     commands.add_parser("selectors")
+    commands.add_parser("page-files")
+    commands.add_parser("matched")
     skip = commands.add_parser("skip")
     where = skip.add_mutually_exclusive_group(required=True)
     where.add_argument("--compare", type=Path)
@@ -149,6 +175,17 @@ def main(argv: list) -> int:
             for group in load(args.root).values():
                 for selector in group.get("rust", []):
                     print(selector)
+        elif args.command == "page-files":
+            for group in load(args.root).values():
+                for file in group.get("page", []):
+                    print(file)
+        elif args.command == "matched":
+            try:
+                lines = matched(json.load(sys.stdin))
+            except (ValueError, KeyError, TypeError, AttributeError) as why:
+                raise Fault(f"the answer of `cargo nextest list` is not the JSON listing it is read as: {why!r}")
+            for line in lines:
+                print(line)
         else:
             groups = load(args.root)
             rust, page = left_out(groups, None if args.all else changed(args.compare))

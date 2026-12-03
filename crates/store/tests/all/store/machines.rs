@@ -12,6 +12,7 @@ fn test(name: &str, machine: Option<&str>) -> Test {
         name: name.to_string(),
         passed: true,
         millis: Some(120),
+        over_line: false,
         machine: machine.map(str::to_string),
     }
 }
@@ -23,6 +24,7 @@ fn run() -> Reading {
         source: Source::Full,
         commit: "0123abc".to_string(),
         workflow: "ci.yml".to_string(),
+        again: 0,
         jobs: Vec::new(),
         tests: vec![
             test("a", Some("14900k")),
