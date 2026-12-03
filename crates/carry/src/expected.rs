@@ -43,6 +43,10 @@ fn standing(work: &Work, file: &File) -> Option<String> {
     told.is(&file.told).then(|| latest.why.clone())
 }
 
+/// The files of a change that something says why of, each with what is kept of it, and the paths of those that nothing
+/// does.
+type Explaining<'c> = (Vec<(&'c File, Explained)>, Vec<String>);
+
 /// The explained files of a change and the paths of those that are not, as the return `given` says why of each file
 /// where it does the cell's work, none where it only asks for calls, and the work's earlier returns say it. Fails where
 /// the change of a file cannot be kept in the form the engine reads it back in.
@@ -50,7 +54,7 @@ fn explaining<'c>(
     work: &Work,
     change: &'c Change,
     given: Option<&BTreeMap<String, String>>,
-) -> Result<(Vec<(&'c File, Explained)>, Vec<String>), String> {
+) -> Result<Explaining<'c>, String> {
     let (mut explained, mut unexplained) = (Vec::new(), Vec::new());
     for file in &change.files {
         let said = given.and_then(|given| given.get(&file.path)).map(|why| why.trim());
