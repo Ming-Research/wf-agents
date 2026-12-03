@@ -3488,6 +3488,10 @@ fn waited(waited: &Waited, fit: Fit) -> String {
             format!("the outside ({source}), before {cell} runs again: {}", fit.text(why))
         }
         Waited::Items { items } => format!("the items it depends on to merge: {}", numbers(items)),
+        Waited::New { block, by } => {
+            let by: Vec<String> = by.iter().map(maker).collect();
+            format!("{}: a new version of {block}", by.join(" or "))
+        }
     }
 }
 

@@ -71,6 +71,7 @@ fn spec() -> Spec {
     let standing = |at: u64, value: Option<&str>| Standing {
         told: Some(Seq(at)),
         latest: Some(Seq(at)),
+        saw: true,
         value: value.map(str::to_string),
         empty: false,
         added: false,

@@ -38,5 +38,5 @@ pub use view::{CellView, InputView, OpenRun, VersionView, View, Writer, ruled_ve
 pub use walk::{
     Abandoning, Decision, End, Judge, Maker, Stalling, Streak, Unrun, Waited, applies, calls_line, decide, decide_in,
     ended, ended_at, hold, hold_in, judges, keeping, lettings_on, new_to, owed, pause, paused, reached, skipped,
-    streaks, stuck_blocks, told,
+    stopping, streaks, stuck_blocks, told,
 };

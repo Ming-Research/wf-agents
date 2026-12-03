@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use decide::{Cell, CellId, Condition, Decision, Test, TestKind, TestName, Who};
 use reading::{Reading, Rest};
-use support::Says::{Matters, Value};
+use support::Says::{Matters, Nothing, Value};
 use support::{World, cell};
 
 /// The cell requires the named test.
@@ -303,6 +303,79 @@ fn a_round_under_way_is_moving_at_the_cell_of_its_run() {
 }
 
 #[test]
+fn a_cancelled_work_whose_stopped_round_has_not_returned_is_moving_until_it_has() {
+    let mut w = World::with_gate(vec![cell("first", &["brief"], &["b0"])]);
+    w.person_writes("brief");
+    let run = w.start("first");
+    w.cancel();
+    w.abandon();
+    // The run is abandoned, and its round is still being stopped: nothing of the work is yet at rest.
+    assert_eq!(rest(&w), Rest::Moving { at: id("first") });
+    assert!(matches!(w.decide(), Decision::Busy { .. }));
+    w.stopped(run);
+    assert_eq!(rest(&w), Rest::Ended);
+    assert!(matches!(w.decide(), Decision::Ended(_)));
+}
+
+#[test]
+fn a_work_at_its_last_cell_waits_for_a_block_a_person_or_a_source_writes_and_is_stalled_only_for_cells() {
+    let last = || cell("last", &["words"], &[]);
+    // A person writes the block that runs the last cell, and no version of it is new.
+    let mut w = World::new(vec![cell("first", &["brief"], &["b0"]), last()]);
+    w.written_outside_by_owner("words", "words");
+    w.person_writes("brief");
+    w.run("first", &[("b0", Matters)]);
+    assert_eq!(rest(&w), Rest::Waiting { at: id("last") });
+    assert!(matches!(w.decide(), Decision::Wait { .. }));
+    // A source outside the work writes it.
+    w.written_outside("words", "dependencies");
+    assert_eq!(rest(&w), Rest::Waiting { at: id("last") });
+    assert!(matches!(w.decide(), Decision::Wait { .. }));
+    // Only the cell before writes it, and it ran and wrote nothing.
+    let mut w = World::new(vec![cell("first", &["brief"], &["words"]), last()]);
+    w.person_writes("brief");
+    w.run("first", &[]);
+    assert_eq!(
+        rest(&w),
+        Rest::Stalled {
+            at: id("last"),
+            on: vec![]
+        }
+    );
+    assert!(matches!(w.decide(), Decision::Stalled { .. }));
+}
+
+#[test]
+fn a_work_held_by_a_test_of_all_content_is_stalled_until_every_block_it_reads_holds_something() {
+    // The merge requires that both blocks the cell before writes hold something, which only that cell writes.
+    let both = Test {
+        kind: TestKind::AllContent,
+        reads: vec!["a".into(), "b".into()],
+        is: None,
+    };
+    let merge = requiring("handed_in", cell("merge", &["a", "b"], &[]));
+    let mut w = World::with_tests(
+        vec![cell("first", &["brief"], &["a", "b"]), merge],
+        BTreeMap::from([("handed_in".into(), both)]),
+    );
+    w.written_by_cells("a");
+    w.written_by_cells("b");
+    w.person_writes("brief");
+    // One of them written: the other has nothing, so the test does not hold and nothing will run to write it.
+    w.run("first", &[("a", Matters)]);
+    assert_eq!(rest(&w), stalled_at("merge", &["handed_in"]));
+    // Both written, the second holding nothing: it holds nothing still.
+    w.person_writes("brief");
+    w.run("first", &[("a", Matters), ("b", Nothing)]);
+    assert_eq!(rest(&w), stalled_at("merge", &["handed_in"]));
+    // Both holding something: the merge has something new to run on and nothing holds it.
+    w.person_writes("brief");
+    w.run("first", &[("a", Matters), ("b", Matters)]);
+    assert_eq!(rest(&w), Rest::Moving { at: id("merge") });
+    assert!(matches!(w.decide(), Decision::Run { .. }));
+}
+
+#[test]
 fn a_cancelled_work_with_nothing_open_has_ended() {
     let mut w = World::with_gate(vec![cell("first", &["brief"], &["b0"])]);
     w.person_writes("brief");
@@ -418,4 +491,38 @@ fn a_first_cell_that_has_not_finished_a_run_holds_the_work_at_itself_for_the_ite
     w.returns("start");
     w.outside_sets("dependencies", "no");
     assert_eq!(rest(&w), Rest::Waiting { at: id("start") });
+}
+
+// Reference for the two tests below: design decision `a-work-is-ended-only-when-no-round-of-it-is-under-way`, which
+// the walk's own tests state too: the reading must say moving while a round of a stopped work is under way, and ended
+// after.
+
+#[test]
+fn a_work_merged_outside_the_engine_with_a_round_under_way_is_moving_until_the_round_has_returned() {
+    let mut w = World::with_gate(vec![cell("first", &["brief"], &["b0"])]);
+    w.person_writes("brief");
+    let run = w.start("first");
+    w.merge_outside(559);
+    w.abandon();
+    assert_eq!(rest(&w), Rest::Moving { at: id("first") });
+    assert!(matches!(w.decide(), Decision::Busy { .. }));
+    w.stopped(run);
+    assert_eq!(rest(&w), Rest::Ended);
+    assert!(matches!(w.decide(), Decision::Ended(_)));
+}
+
+#[test]
+fn a_cancelled_work_whose_run_has_a_later_round_under_way_is_moving_though_an_earlier_round_returned() {
+    let mut w = World::with_gate(vec![cell("first", &["brief"], &["b0"])]);
+    w.person_writes("brief");
+    let run = w.start("first");
+    let call = w.calls("first", None);
+    w.done(call);
+    w.go_on("first");
+    w.cancel();
+    w.abandon();
+    assert_eq!(rest(&w), Rest::Moving { at: id("first") });
+    assert!(matches!(w.decide(), Decision::Busy { .. }));
+    w.stopped(run);
+    assert_eq!(rest(&w), Rest::Ended);
 }

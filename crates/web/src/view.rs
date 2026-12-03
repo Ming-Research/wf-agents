@@ -172,7 +172,7 @@ pub struct Test {
 
 /// How the blocks a named test reads make it hold: when every one, at least one, or none has the value it looks for;
 /// `noneStanding`, when none has it as written by a person, the outside or a cell that is not skipped now; or,
-/// `anyContent`, when at least one holds anything.
+/// `anyContent`, when at least one holds anything; or `allContent`, when every one does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum TestKind {
@@ -181,6 +181,7 @@ pub enum TestKind {
     None,
     NoneStanding,
     AnyContent,
+    AllContent,
 }
 
 /// A cell.
@@ -1019,6 +1020,7 @@ impl Test {
                 KindOfTest::None => TestKind::None,
                 KindOfTest::NoneStanding => TestKind::NoneStanding,
                 KindOfTest::AnyContent => TestKind::AnyContent,
+                KindOfTest::AllContent => TestKind::AllContent,
             },
             reads: names(&test.reads),
             is: test.is.clone(),

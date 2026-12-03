@@ -46,12 +46,13 @@ fn two_open() -> (W, CallId, RunId) {
 #[test]
 fn a_merge_outside_the_engine_ends_every_open_run_withdraws_the_calls_and_lets_go_once_nothing_is_under_way() {
     let (mut w, call, again) = two_open();
+    // The work has not ended while its round is being stopped: the call is withdrawn as it ends.
+    assert_eq!(w.on(outside()), vec![Effect::Stop { run: again }]);
+    // The round stopped has returned, and the call has no result yet: it is withdrawn, and still to be.
     assert_eq!(
-        w.on(outside()),
-        vec![Effect::Stop { run: again }, Effect::Withdraw { call }]
+        w.returns(again, hands_in(&[("text", None)])),
+        vec![Effect::Withdraw { call }]
     );
-    // The round stopped has returned, and the call has no result yet: it is still to be withdrawn.
-    assert_eq!(w.returns(again, hands_in(&[("text", None)])), vec![]);
     assert_eq!(pending(&w.flow, &w.work), vec![Effect::Withdraw { call }]);
     // Nothing is under way then, and what the work holds is let go as one that did not merge.
     assert_eq!(w.done(call), vec![MERGED_OUTSIDE]);

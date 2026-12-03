@@ -188,7 +188,12 @@ fn a_remark_on_no_question_on_one_withdrawn_or_answered_or_that_says_nothing_is_
 fn a_work_that_has_ended_takes_no_remark() {
     let mut w = asking("which", false);
     let version = w.version("which");
-    w.on(Event::Cancelled { why: None });
+    // It has ended once the rounds it is being stopped of have come back.
+    for effect in w.on(Event::Cancelled { why: None }) {
+        if let Effect::Stop { run } = effect {
+            w.returns(run, Came::asks(vec![]));
+        }
+    }
     let ended = Refused::NoRemark(NoRemark::Ended);
     assert_eq!(w.refused(remarks("which", version, "Take 1.")), ended);
     assert_eq!(w.refused(remarks("other", 9, "")), ended);

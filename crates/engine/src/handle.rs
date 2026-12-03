@@ -345,7 +345,10 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
         | Event::ShortOfTime { .. }
         | Event::NotReleased { .. }
         | Event::Released) => {
-            take_kept(&|work| end_of(flow, work), &flow.waits.paused.let_go, work, event)?;
+            // A work whose round is still being stopped is taken as one that has ended: what holds back nothing of it
+            // is not added, as is so of one that has.
+            let end = |work: &Work| end_of(flow, work).or_else(|| decide::stopping(&work.records));
+            take_kept(&end, &flow.waits.paused.let_go, work, event)?;
         }
         Event::Held { call, obstacle, retry } => hold_call(flow, work, now, (call, obstacle, retry), effects)?,
         Event::Wrote {

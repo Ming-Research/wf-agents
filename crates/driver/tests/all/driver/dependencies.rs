@@ -161,12 +161,9 @@ fn a_waiting_work_not_yet_let_on_has_its_block_written_at_the_merge_and_begins_w
     let todos = h.through(wa);
     assert_eq!(todos, vec![], "a paused work was given something to do");
     assert_eq!(h.dependencies(wb).as_deref(), Some(MERGED));
-    // Not started by the owner, it has nothing new to run its first cell.
-    assert!(
-        matches!(h.decision(wb), Decision::Stalled { .. }),
-        "{:?}",
-        h.decision(wb)
-    );
+    // Not started by the owner, it has nothing new to run its first cell, and waits at the merge for a new version of
+    // what runs it.
+    assert_eq!(h.decision(wb), waits_for_what_runs_the_merge());
     let todos = h.let_on(wb);
     assert_eq!(rounds(&todos), [(wb, "write".to_string(), 1)]);
 }
@@ -211,7 +208,7 @@ fn an_item_depending_on_two_starts_only_once_both_have_merged() {
 }
 
 #[test]
-fn a_cancelled_dependency_lets_the_item_start_in_the_very_call_in_which_it_is_cancelled() {
+fn a_cancelled_dependency_lets_the_item_start_once_the_round_being_stopped_has_come_back() {
     let mut h = H::new();
     let (a, wa) = h.add(new_item("a", &[], "short"));
     let (_, wb) = h.add(new_item("b", &[a], "judged"));
@@ -220,25 +217,31 @@ fn a_cancelled_dependency_lets_the_item_start_in_the_very_call_in_which_it_is_ca
     assert_eq!(h.decision(wb), waits_for_dependencies("write"));
     let (run, ..) = h.round(wa);
     let todos = h.on(wa, Event::Cancelled { why: None });
-    // The round of the cancelled work is stopped, and the work that depends on it begins.
+    // The round of the cancelled work is stopped, and the work that depends on it waits: the cancelled work has not
+    // ended while its round has not.
     let stop = Todo {
         work: wa,
         effect: Effect::Stop { run },
     };
-    let (stops, begun): (Vec<Todo>, Vec<Todo>) = todos.into_iter().partition(|todo| *todo == stop);
-    assert_eq!(stops, [stop]);
+    assert_eq!(todos, [stop]);
+    assert_eq!(h.decision(wb), waits_for_dependencies("write"));
+    assert_eq!(h.dependencies(wb).as_deref(), Some(WAITING));
+    // The round has come back: the cancelled work has ended, what it held is let go, and the work that depends on it
+    // begins.
+    let spent = h.spent();
+    let came = hands_in(&[("plan", None)]);
+    let release = Todo {
+        work: wa,
+        effect: Effect::Release { end: End::Cancelled },
+    };
+    let todos = h.on(wa, Event::Returned { run, came, spent });
+    let (released, begun): (Vec<Todo>, Vec<Todo>) = todos.into_iter().partition(|todo| *todo == release);
+    assert_eq!(released, [release]);
     assert_eq!(rounds(&begun), [(wb, "write".to_string(), 1)]);
     assert_eq!(h.dependencies(wb).as_deref(), Some(MERGED));
     assert_eq!(h.d().items_waited_for(wb), Vec::<ItemNumber>::new());
     // The cancel took no dependency away.
     assert_eq!(h.d().work(wb).expect("the work is there").item.depends_on, [a]);
-    let spent = h.spent();
-    let came = hands_in(&[("plan", None)]);
-    let release = vec![Todo {
-        work: wa,
-        effect: Effect::Release { end: End::Cancelled },
-    }];
-    assert_eq!(h.on(wa, Event::Returned { run, came, spent }), release);
     assert_eq!(h.on(wa, Event::Released), vec![]);
     assert_eq!(h.decision(wa), Decision::Ended(End::Cancelled));
 }
@@ -383,15 +386,22 @@ fn the_blocks_text_says_which_items_are_still_waited_for_and_a_cancelled_one_is_
     assert_eq!(todos, vec![]);
     assert_eq!(h.decision(wc), waits_for_dependencies("write"));
     assert_eq!(h.d().items_waited_for(wc), [b]);
-    // The other is cancelled: the block says it waits for nothing, and the work starts.
+    // The other is cancelled: the block says it waits for nothing, and the work starts, once the round of the cancelled
+    // work has stopped and it has ended.
     let (run, ..) = h.round(wb);
     let todos = h.on(wb, Event::Cancelled { why: None });
     let stop = Todo {
         work: wb,
         effect: Effect::Stop { run },
     };
-    let (stops, begun): (Vec<Todo>, Vec<Todo>) = todos.into_iter().partition(|todo| *todo == stop);
-    assert_eq!(stops, [stop]);
+    assert_eq!(todos, [stop]);
+    assert_eq!(h.decision(wc), waits_for_dependencies("write"));
+    let release = Todo {
+        work: wb,
+        effect: Effect::Release { end: End::Cancelled },
+    };
+    let todos = h.stops(wb);
+    let (_, begun): (Vec<Todo>, Vec<Todo>) = todos.into_iter().partition(|todo| *todo == release);
     assert_eq!(rounds(&begun), [(wc, "write".to_string(), 1)]);
     assert_eq!(
         versions_of(&h, wc),
