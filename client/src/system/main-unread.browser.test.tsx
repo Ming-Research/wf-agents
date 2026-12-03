@@ -2,6 +2,9 @@
 // the title `Main of <project>` in the red of a failure, one entry with the red main of the same project, and is seen
 // in the view: it has a size, is not hidden by the style, and lies inside the window across. A stand-in for the browser
 // has no layout, so only here can an entry left out of what is drawn, or cut at the window's edge, be seen.
+//
+// And the two tiles of the commits that came into main outside the flow and of the merges main does not hold: each is
+// seen, and the list it unfolds, with a subject far longer than the window, lies inside the window across.
 
 import '../styles/tokens.css';
 import '../styles/parts.css';
@@ -87,5 +90,56 @@ describe('the System view, where the head of the main of a project could not be 
     expect(both?.said).toContain('firn_runs_scripts fails on its head f4e3d6c01234');
     expect(both?.said).toContain('GitHub answered 502');
     expect([...host.querySelectorAll('dt')].filter((dt) => dt.textContent === 'Main of Firn-wf')).toHaveLength(1);
+  });
+});
+
+describe('the System view, where main holds commits that came in outside the flow', () => {
+  it('shows the tiles of the commits and of the merges main does not hold, and the list each unfolds inside the window across', async () => {
+    const long = 'Fix the thing that was broken by the change before it, and say it at length so that it is cut at the edge of its column. '.repeat(8);
+    const outside: SystemSource = {
+      ...FIXTURES,
+      loadSystem: async (weeks) => ({
+        ...fixtureSystem(weeks),
+        outsideMain: [
+          {
+            project: 'Firn-wf',
+            since: Date.now() - 86_400_000,
+            untold: [],
+            commits: [
+              { sha: 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678', time: Date.now() - 60_000, author: 'Ada', subject: long, pulls: [] },
+            ],
+            unreachable: [{ work: 5, item: 105, at: Date.now() - 120_000, pull: 44, by: 'outside', why: 'done in a session' }],
+          },
+        ],
+      }),
+    };
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    flushSync(() =>
+      root.render(
+        <SourceContext.Provider value={WORKS}>
+          <SystemSourceContext.Provider value={outside}>
+            <SystemView period="week" />
+          </SystemSourceContext.Provider>
+        </SourceContext.Provider>,
+      ),
+    );
+    unmount = () => flushSync(() => root.unmount());
+    const seen = (e: Element | null | undefined) => {
+      if (!(e instanceof HTMLElement)) return false;
+      const at = e.getBoundingClientRect();
+      return at.width > 0 && at.height > 0 && e.checkVisibility({ checkVisibilityCSS: true }) && at.left >= 0 && at.right <= window.innerWidth;
+    };
+    const tile = (label: string) =>
+      [...host.querySelectorAll('.tile')].find((t) => t.querySelector('.label')?.textContent === label);
+    await expect.poll(() => seen(tile('Commits outside the flow'))).toBe(true);
+    expect(seen(tile('Merges not on main'))).toBe(true);
+    flushSync(() => (tile('Commits outside the flow') as HTMLElement).click());
+    await expect.poll(() => seen(host.querySelector('table.view-table'))).toBe(true);
+    expect(host.querySelector('table.view-table')?.textContent).toContain('Ada');
+    flushSync(() => (tile('Merges not on main') as HTMLElement).click());
+    await expect.poll(() => host.querySelector('table.view-table')?.textContent?.includes('W5')).toBe(true);
+    expect(seen(host.querySelector('table.view-table'))).toBe(true);
   });
 });
