@@ -832,19 +832,21 @@ impl Api for Fake {
 
     async fn merge(&self, number: u64, head: &str, method: &str, title: &str, message: &str) -> Result<String, Failed> {
         self.kept().calls.push("merge");
-        let mut kept = self.kept();
-        kept.asked.push(Asked::Merge {
-            number,
-            head: head.to_string(),
-            method: method.to_string(),
-            title: title.to_string(),
-            message: message.to_string(),
-        });
-        if kept.hangs_merge {
-            drop(kept);
+        let hangs = {
+            let mut kept = self.kept();
+            kept.asked.push(Asked::Merge {
+                number,
+                head: head.to_string(),
+                method: method.to_string(),
+                title: title.to_string(),
+                message: message.to_string(),
+            });
+            kept.hangs_merge
+        };
+        if hangs {
             std::future::pending::<()>().await;
-            unreachable!("a merge request left unanswered has no answer");
         }
+        let mut kept = self.kept();
         if let Some(why) = &kept.refuses {
             return Err(answered(why));
         }
