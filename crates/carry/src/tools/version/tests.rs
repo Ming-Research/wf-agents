@@ -92,7 +92,10 @@ fn sim() -> Sim {
 
 /// Carries the round under way out: it is tried, and hands these blocks in. Gives the round.
 fn carry(sim: &mut Sim, blocks: &[(&str, &str, Option<&str>)]) -> Given {
-    let round = sim.round().expect("a round is under way");
+    let round = (sim.round()).unwrap_or_else(|| {
+        let decided = decide::decide(&sim.flow.flow, &sim.work.records);
+        panic!("no round is under way: the walk decides {decided:?}")
+    });
     sim.tries(&round, 1, Vec::new());
     sim.hands_in(&round, blocks);
     round
