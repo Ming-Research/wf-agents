@@ -1033,12 +1033,12 @@ fn the_sources_the_guard_reads_are_the_crates_less_what_the_declaration_names_as
     for read in [
         "crates/wf-agents/src/main.rs",
         "crates/wf-agents/build.rs",
-        "crates/web/build_support/tree.rs",
+        "crates/page/build_support/tree.rs",
     ] {
         assert!(relative.iter().any(|p| p == read), "{read} is read");
     }
     for left_out in [
-        "crates/wf-agents/tests/check.rs",
+        "crates/wf-agents/tests/all/check.rs",
         "research/system-read-measured/system_read.rs",
     ] {
         assert!(!relative.iter().any(|p| p == left_out), "{left_out} is not read");

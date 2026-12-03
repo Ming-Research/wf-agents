@@ -2,14 +2,15 @@
 //! `judged-by-own-history`). The driver alone sees every work, so it gathers the history from the records of every
 //! work on a flow of the same name, and gives each judgment its line.
 //!
-//! A line stands past the largest value of the history by as much as that is past its median: `2 × largest − median`,
-//! in the quantity's own units, so that it reaches as far out as the history itself does. A round is judged against
-//! the rounds of its own cell where at least [`HISTORY_SAMPLES`] of them tell the quantity,
-//! with a median above nothing, since a history with no scale gives no line; otherwise against every round of the
-//! flow, where a median of nothing is usual and only a history of nothing at all gives no line; and with fewer there
-//! too, it is not judged. A round that went past the lines of a signal that stops a round, stopped or let run, never
-//! enters the history: what nothing explained never becomes the measure of what is usual, which it would raise for
-//! good.
+//! A line stands past the largest value that is left when the history's top one in twenty (at least one value) is set
+//! aside, by as much as that is past its median: `2 × x − median`, in the quantity's own units, so that it reaches past
+//! the usual high end of the history. The values set aside are those no line should follow: one extreme round raises a
+//! line drawn on the largest value so far that it judges nothing short of a more extreme one. A round is judged against
+//! the rounds of its own cell where at least [`HISTORY_SAMPLES`] of them tell the quantity, with a median above
+//! nothing, since a history with no scale gives no line; otherwise against every round of the flow, where a median of
+//! nothing is usual and only a history of nothing at all gives no line; and with fewer there too, it is not judged. A
+//! round that went past the lines of a signal that stops a round, stopped or let run, never enters the history: what
+//! nothing explained never becomes the measure of what is usual, which it would raise for good.
 
 use decide::run::Failure;
 use decide::{CellId, RunId};
@@ -23,7 +24,13 @@ use crate::prices::ModelOf;
 /// the policy a judgment is made under carries it ([`crate::Policy`]).
 pub const HISTORY_SAMPLES: usize = 19;
 
-/// The line of a history: past its largest value by as much as that is past its median. None for an empty one.
+/// One in this many of a history's values, at least one, are set aside, the largest first, before its line is drawn.
+const HISTORY_SET_ASIDE: usize = 20;
+
+/// The line of a history: past the largest value that is left once the top `ceil(n / 20)` values are set aside, by as
+/// much as that is past the median. None for an empty history. From three values the line stands at the median or past
+/// it; of two, the largest left is the smaller, and the line may stand under their median: a history is asked for
+/// [`HISTORY_SAMPLES`] values before it is judged by.
 pub fn line(values: &[f64]) -> Option<f64> {
     line_of_sorted(sorted(values).as_slice())
 }
@@ -59,10 +66,13 @@ impl Sorted for [f64] {
     }
 }
 
-/// The line of a history whose values are sorted, the smallest first.
+/// The line of a history whose values are sorted, the smallest first: the place of the largest value left after the
+/// top `ceil(n / 20)` are set aside, the one value of a history of one.
 fn line_of_sorted<S: Sorted + ?Sized>(sorted: &S) -> Option<f64> {
-    let last = sorted.count().checked_sub(1)?;
-    Some(2.0 * sorted.nth(last) - median_of_sorted(sorted)?)
+    let n = sorted.count();
+    let median = median_of_sorted(sorted)?;
+    let place = n.saturating_sub(n.div_ceil(HISTORY_SET_ASIDE) + 1);
+    Some(2.0 * sorted.nth(place) - median)
 }
 
 /// The median of values sorted, the smallest first.
@@ -229,6 +239,48 @@ pub fn samples_read(
         });
     }
     out
+}
+
+/// A row of runs of a cell that each asked for calls and dealt with nothing, ended by a run that was not such a run:
+/// one value of the history of the limit of such rows ([`calls_line`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Streaked {
+    /// The place where the run that ended the row finished, in its work's order.
+    pub at: decide::Seq,
+    /// Its cell, as `now` reads it on the flow installed: none where it has no id there, which makes the row history of
+    /// the flow's alone.
+    pub cell: Option<CellId>,
+    /// How many runs it had.
+    pub runs: u32,
+}
+
+/// The rows of runs of a work that are history, as the limit of calls counts them ([`decide::streaks`]), each row's
+/// cell as `now` reads it on the flow installed.
+pub fn streaks_read(work: &Work, now: &dyn Fn(&CellId) -> Option<CellId>) -> Vec<Streaked> {
+    (decide::streaks(&work.records).into_iter())
+        .map(|streak| Streaked {
+            at: streak.at,
+            cell: now(&streak.cell),
+            runs: streak.runs,
+        })
+        .collect()
+}
+
+/// The most runs in a row of the cell, each asking for calls and dealing with nothing, that the history of such rows
+/// holds as usual: the whole number the line of the cell's own rows reaches where at least `least` of them are
+/// history, else that of every row of the flow, at least one; none where fewer than `least` of those are.
+pub fn calls_line(history: &[&Streaked], cell: &CellId, least: usize) -> Option<decide::CallsLine> {
+    let own: Vec<f64> = (history.iter())
+        .filter(|s| s.cell.as_ref() == Some(cell))
+        .map(|s| f64::from(s.runs))
+        .collect();
+    let every: Vec<f64> = history.iter().map(|s| f64::from(s.runs)).collect();
+    let line = judged(&own, &every, least, Scope::Cell, Scope::Flow)?;
+    Some(decide::CallsLine {
+        allowed: line.value.floor().max(1.0) as u32,
+        samples: line.samples as u32,
+        whole_flow: line.scope == Scope::Flow,
+    })
 }
 
 /// The lines a round of a cell is judged by, each none where too few rounds tell it.
@@ -519,10 +571,28 @@ mod tests {
     }
 
     #[test]
-    fn a_line_stands_past_the_largest_value_by_as_much_as_that_is_past_the_median() {
-        assert_eq!(line(&[1.0, 2.0, 3.0, 10.0]), Some(17.5));
+    fn a_line_stands_past_what_is_left_of_the_history_by_as_much_as_that_is_past_the_median() {
+        assert_eq!(
+            line(&[1.0, 2.0, 3.0, 10.0]),
+            Some(3.5),
+            "the largest of four is set aside"
+        );
         assert_eq!(line(&[4.0]), Some(4.0));
         assert_eq!(line(&[]), None);
+        let twenty_one: Vec<f64> = (1..=21).map(f64::from).collect();
+        assert_eq!(line(&twenty_one), Some(2.0 * 19.0 - 11.0), "two of 21 are set aside");
+    }
+
+    #[test]
+    fn no_one_extreme_value_moves_a_line() {
+        let usual: Vec<f64> = (1..=19).map(f64::from).collect();
+        let with = |extreme: f64| {
+            let mut values = usual.clone();
+            values.push(extreme);
+            line(&values)
+        };
+        assert_eq!(with(10_000.0), with(10_000_000.0));
+        assert_eq!(with(10_000.0), Some(2.0 * 19.0 - 10.5));
     }
 
     #[test]
@@ -530,7 +600,7 @@ mod tests {
         let own = [1.0, 2.0, 3.0];
         let any = [1.0, 2.0, 3.0, 50.0];
         let line = judged(&own, &any, 3, Scope::Cell, Scope::Flow).unwrap();
-        assert_eq!((line.value, line.samples, line.scope), (4.0, 3, Scope::Cell));
+        assert_eq!((line.value, line.samples, line.scope), (2.0, 3, Scope::Cell));
         let line = judged(&own[..2], &any, 3, Scope::Cell, Scope::Flow).unwrap();
         assert_eq!(line.scope, Scope::Flow, "too few of its own");
         let nothing = [0.0, 0.0, 0.0];
@@ -569,6 +639,36 @@ mod tests {
         }
     }
 
+    fn streaked(cell: &str, runs: u32) -> Streaked {
+        Streaked {
+            at: decide::Seq(1),
+            cell: Some(CellId::from(cell)),
+            runs,
+        }
+    }
+
+    #[test]
+    fn the_limit_of_calls_is_the_line_of_the_cells_own_rows_else_the_flows_and_none_for_too_few() {
+        // 19 rows of the cell `build`: one run to a row, 18 times, and one row of 900 that no line follows.
+        let mut rows: Vec<Streaked> = (0..18).map(|_| streaked("build", 1)).collect();
+        rows.push(streaked("build", 900));
+        let refs: Vec<&Streaked> = rows.iter().collect();
+        let line = calls_line(&refs, &CellId::from("build"), 19).expect("a line of its own rows");
+        assert_eq!(
+            (line.allowed, line.samples, line.whole_flow),
+            (1, 19, false),
+            "the largest of the 19 is set aside, and the line stands at one"
+        );
+        // Another cell has too few of its own rows, and is judged by the flow's.
+        let line = calls_line(&refs, &CellId::from("plan"), 19).expect("a line of the flow's rows");
+        assert_eq!((line.allowed, line.samples, line.whole_flow), (1, 19, true));
+        assert_eq!(
+            calls_line(&refs[..18], &CellId::from("plan"), 19),
+            None,
+            "fewer rows than are needed"
+        );
+    }
+
     #[test]
     fn a_rounds_lines_are_its_cells_and_its_cost_is_judged_among_rounds_on_its_model() {
         let history = vec![
@@ -579,7 +679,7 @@ mod tests {
         ];
         let lines = Lines::of(&history, &CellId::from("plan"), "opus", 3);
         let added = lines.added.expect("a line of growth");
-        assert_eq!((added.value, added.samples, added.scope), (400.0, 3, Scope::Cell));
+        assert_eq!((added.value, added.samples, added.scope), (200.0, 3, Scope::Cell));
         let cost = lines.cost.expect("a line of cost");
         assert_eq!(
             (cost.samples, cost.scope),

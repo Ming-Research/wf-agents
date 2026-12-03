@@ -1,4 +1,4 @@
-// Builds the page into dist/, which crates/web builds into the wf-agents binary. `npm run dev` serves the page with
+// Builds the page into dist/, which crates/page builds into the wf-agents binary. `npm run dev` serves the page with
 // Vite and passes the interface's requests to a running `wf-agents flow page` (WF_AGENTS_URL, by default the port it
 // takes); the engine refuses a request of another origin, so they are passed on as from its own, the Host and the
 // Origin both the engine's. `npm run dev` also serves `console.html`, the console alone, which is not built.

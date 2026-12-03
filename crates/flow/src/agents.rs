@@ -307,6 +307,10 @@ pub struct PausedWords {
 pub struct OwnerWords {
     pub limit: String,
     pub calls: String,
+    /// `calls` where the line of `{samples}` rows of the cell's own gave the limit.
+    pub calls_own: String,
+    /// `calls` where the line of `{samples}` rows of every cell of the flow gave it.
+    pub calls_flow: String,
     pub returns: String,
     pub made: String,
     pub ruling: String,
@@ -1335,6 +1339,10 @@ pub struct CiFull {
     /// workflows take none.
     #[serde(default = "test_stop_input")]
     pub test_stop_input: String,
+    /// The input that takes the number of the work a run is asked for, as for the fast workflow; empty, as where it is
+    /// left out, where the workflows take none.
+    #[serde(default)]
+    pub work_input: String,
     /// The artifact a run uploads its JUnit files in.
     #[serde(default = "results")]
     pub results: String,
@@ -1903,6 +1911,9 @@ pub struct ResultWords {
     pub time_over: String,
     pub passed: String,
     pub failed: String,
+    /// A test that failed where its results call the kind of its failure (`type`), said as `{became}` of `test`:
+    /// `{kind}` that word.
+    pub failed_as: String,
     pub skipped: String,
     /// A name asked for that no test of the run has: `{why}`.
     pub not_run: String,

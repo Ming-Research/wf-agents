@@ -22,13 +22,21 @@ of each part.
    waits for main instead, and main is reported red. The answer is to make the test faster, do its work in memory, or
    move it to a nightly group.
 
+   The tests are compiled and run on the owner's machine, in a checkout and a build it keeps for the work, begun as a
+   copy of main's whole build and seen at one path in a box (`.github/work-build.sh`, decision
+   a-work-has-a-checkout-and-a-build-of-its-own). The script has tests of its own in
+   `crates/carry/tests/all/workflows.rs`, with those of the workflows. A fast run does only what the request needs
+   (`docs/fast-checks.md`): `ci/fast_rust_tests.py` builds only the test programs that hold the Rust tests named,
+   `ci/fast_page_tests.py` loads only the files that hold the page tests named, and `ci/fast_lint.py` checks only
+   what differs from a commit of main whose whole lint passed.
+
    The suite is in two parts. The tests of the groups in `.config/nightly.toml` run every night on main (the workflow
    `nightly.yml`, which calls the full workflow with every group), and before a merge only where the change touches
    what the group reads (its `paths`); every other test runs before every merge. A group is made of tests that are too
    slow to run before every merge and are needed all the same; its `why` says what it catches that no test run before
    every merge does. Moving a test into a group is a line of that file in a change's diff, which the test review sees
    and asks about as it asks of any test. The file is judged by `.config/nightly_groups.py check`, run by a test of
-   the suite (`crates/carry/tests/workflows.rs`) along with the script's own cases, and each group's nextest
+   the suite (`crates/carry/tests/all/workflows.rs`) along with the script's own cases, and each group's nextest
    filtersets are checked by the full workflow to match a test, so that a test renamed shows at the change that
    renames it. The full workflow writes the tests of the groups that it ran into files ending `nightly-tests.txt` in its
    results, which the check before a merge reads, so that a test a change adds to a group is not judged by the limit
@@ -79,34 +87,17 @@ of each part.
    text (`sh -c "git status"`) or put together at run time: the shells the engine starts run the project's declared
    commands, which are the project's own.
 
-4. **Random histories.** The engine is kept right by simulated histories run at every change: agents whose returns
-   are drawn from all the flow allows, an owner who confirms, refuses, comments, pauses and cancels at any moment, an
-   engine stopped at any step and a flow changed midway. After every step the properties the engine must always keep
-   are checked. A fault found any other way is added as a history that shows it. An example tests the way its writer
-   thought of. The two defects a review confirmed were in ways no scenario had been written for: a cell that asked for
-   a tool after being sent back, and a work that went to design after it had implemented (5).
+4. **One case, one test.** Each part that keeps state over time (the deciding code, the loop, the driver, the store
+   and the context manager) is kept right by tests that each build one case and check what the code does in it. The
+   hard cases are written out among them: an engine stopped between two steps or at every call of the store, a write
+   while a round is under way, a return after a send-back. A fault found any other way is added as a test of the case
+   that shows it. No test draws histories at random or searches every path within a bound: such tests were held to
+   their records, what they had caught is held by direct tests, and they took more time than all the other tests
+   together (`docs/fast-checks.md`, principle 10). What is given up is a fault that only an order of events nobody
+   wrote a test for would show.
 
-   Each part that keeps state over time (the deciding code, the loop, the driver, the store and the context manager)
-   has histories of its own. A property is judged by the histories' own reading of the records, never by the code
-   under test: that a work rests waiting for someone, or is stalled, is read from the records by `Reading::rest`, and
-   a disagreement with what the deciding code says is a breach, whichever way it goes. So that a work stalls in them at
-   all, some histories of the small flows have a check that only cells write, which the merge waits for, and the
-   engineer's histories hold the deciding code to calling a work stalled exactly where the records read it so. A return
-   that would leave a work waiting for blocks that cells write, none of which will run, is sent back where a block of
-   its cell would end the wait, so what stalls in the loop's histories is what no block of the cell that wrote last
-   could mend, and the histories' agents hand in the blocks such a send-back names. Each such test counts every case it
-   is there to reach and fails where none did; those of the deciding code and of the engineer's flow count the
-   histories that reached each case, run more in batches until each has been reached in ten, and fail where one has not,
-   so that no property passes
-   by a case tried once; a failing history gives its seed, which replays it. This layer is the one
-   to catch a fault that needs an order of events nobody wrote down: a stop between two steps, a write while a round
-   is under way, a return after a send-back.
-
-   What such a test says when histories fail is one report, written by the crate `test_support` for every test of
-   histories: a line for each place where a property broke (how many histories, the first seeds, how it began), the
-   whole failure message of the one shortest history that failed, and the last of its steps; in all at most 4,000
-   bytes. A comparison that fails says only where the two sides first differ: the crate's `assert_eq!` and
-   `assert_ne!` take the standard library's names, each crate takes them in at its root with `#[macro_use] extern
+   A comparison that fails says only where the two sides first differ: the crate `test_support` gives `assert_eq!`
+   and `assert_ne!` under the standard library's names, each crate takes them in at its root with `#[macro_use] extern
    crate test_support;`, and `clippy.toml` forbids the standard library's, so a root without the line fails the lint.
    A message that prints a whole value another way goes through `test_support::short`.
 
@@ -114,29 +105,18 @@ of each part.
    every change, not by trying the flow once; a cell's words are tried apart (10), not its routing. A trial goes
    one way through the flow; the next change then meets a way no one ever ran.
 
-   Each flow the repository defines is compiled with the files beside the flows, the system prompt of each of its
-   lines and the form of its return are made, and the situations an entry of each of its cells was found in are
-   written. A search of the context crate takes works of the flow through the engine's own loop with the context
-   manager entering each round, by an action set of its own, seeded and bounded, and keeps for each line a round stood
-   in a script that carries such a round out on a fresh work; the tool writes those situations and no other, so that
-   each is a round a work reached, on any flow, and no rule of what a cell can be entered in is kept in step by hand.
-   The context manager's histories choose what they do apart from the search, and hold what it wrote to real rounds:
-   each script, run again, carries out a round in the same situation, the message the page shows for it is what the
-   engine sent, and every line a round of the histories stood in, on the small flow of its tests, is one a written
-   situation stands in; for that flow the search has bounds of its own, wider than the tool's, since the tool's end
-   it before it has found all its histories reach (research/situations-search-measured.md, section 9). On the
-   engineer's flow the lines a round stood in and the search left out are printed by cell,
-   with the steps before the first round that stood in each, and do not fail the test: some need two passes through the
-   flow, which the search does not reach in the 30 s the tool has (decision
-   the-situations-tool-writes-the-situations-a-search-reached).
-   How long the tool takes on the engineer's flow is timed by the measurements `situations-build` and
+   Each flow the repository defines is compiled with the files beside the flows, and the system prompt of each of its
+   lines and the form of its return are made and checked. `wf-agents flow situations` writes the situations an entry
+   of each cell was found in by a search of the context crate: works of the flow taken through the engine's own loop
+   with the context manager entering each round, by an action set of its own, seeded and bounded. For each situation it
+   keeps a script that carries such a round out on a fresh work, so that each situation is a round a work reached and
+   no rule of what a cell can be entered in is kept in step by hand (decision
+   the-situations-tool-writes-the-situations-a-search-reached). The search's own tests run scripts on the small flow
+   of the context crate's tests: a script run again enters the same rounds in the same situations, alone or beside
+   others. How long the tool takes on the engineer's flow is timed by the measurements `situations-build` and
    `situations-search` of `measure/`, the tool's own time being the second less the first; `situations-search-cell`
-   times one cell of it.
-   The deciding code's own walk goes through it every way a work can go within a bound, or through many random
-   histories, checking at each decision the properties that flow must keep, such as no merge on what is not settled
-   and every work coming to rest. This layer is the one to catch a change of a definition (a cell, a block, a
-   datum a cell watches, the words beside the flows) that opens a way nobody ran or sends what it should not. A
-   fault of a flow's routing, wherever it was seen, is written here as a property of that flow.
+   times one cell of it. A fault of a flow's routing, wherever it was seen, is written as a test of the case that shows
+   it (4).
 
 6. **The edge with the outside.** The carriers are run against what the engine does not control: git, in a
    repository made for each test; a stand-in for the agents' command line that keeps what it was given and prints a
@@ -174,8 +154,10 @@ of each part.
 9. A test that fails and then passes on the same commit is a fault of the test or of the code, never noise: it is
    kept as an observation that becomes an item (decision a-red-the-change-did-not-make-is-not-sent-back). The repair
    makes the test wait for what it needs, an event the code under test makes that the test can see, and never for a
-   time that stands for it. Where a limit of real time is the thing under test, or a window must stay empty, the test
-   sets it short and a slow machine only lengthens it. In the `host::github` tests no upper bound on elapsed time is
+   time that stands for it. A test waits for no real time either: where the code under test waits, for a limit, a
+   retry or a window in which something must not happen, the test moves a clock it holds (the loop's, or tokio's
+   stopped clock) or ticks a stand-in, so that the case costs no seconds and a slow machine changes nothing
+   (`docs/fast-checks.md`, principle 10). In the `host::github` tests no upper bound on elapsed time is
    below 30 s, since such a bound measures the machine; two events that must come together are compared by the stamps
    the fake GitHub gives each of them.
 
@@ -192,8 +174,8 @@ of each part.
 
 11. A rare case, such as a failure of each kind, a usage limit and its reset, an answer that takes another option, a
     limit reached, the owner acting while a round is under way, the engine stopped between two steps, or a session
-    lost or compacted, seldom comes in a real run, and when it comes it comes in a work that matters. The histories
-    meet such cases at random (4); a script brings one about on purpose, with the real program, its store and its
+    lost or compacted, seldom comes in a real run, and when it comes it comes in a work that matters. The suite
+    builds each such case on purpose (4); a script brings one about too, with the real program, its store and its
     page, so that it can be looked at as well.
 
 12. **A script in place of the agents.** The program runs with a script, and every agent, act of the engine and tool

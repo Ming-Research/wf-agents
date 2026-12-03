@@ -1671,10 +1671,12 @@ mod tests {
             Returned {
                 run: RunId(2),
                 at: Seq(6),
+                calls_line: None,
             },
             Returned {
                 run: RunId(3),
                 at: Seq(10),
+                calls_line: None,
             },
         ];
         let held_back = |obstacle| Back::Failed {
@@ -1891,6 +1893,7 @@ mod tests {
         work.records.returned = vec![Returned {
             run: RunId(2),
             at: Seq(9),
+            calls_line: None,
         }];
         work.moments = [
             (1, 1000),

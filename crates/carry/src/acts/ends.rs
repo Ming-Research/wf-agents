@@ -974,3 +974,81 @@ async fn a_merge_says_the_commits_it_landed_and_the_check_judged_only_where_thei
         "{observations:?}"
     );
 }
+
+/// The work started, with an agent's merge of main on its branch whose two parents each changed `greeting.txt`, and a
+/// merge driver of this program named in the repository's attributes: the read of the work's head works that merge out
+/// with `merge-tree`, which runs the driver the configuration names. Gives main's head.
+fn merged_by_hand_with_a_driver(repo: &Repo, program: &std::path::Path) -> String {
+    let place = repo.place(WORK);
+    commit(&place.dir, "greeting.txt", "Hello, you.\n");
+    let main = commit(&repo.project.repo, "greeting.txt", "Good day.\n");
+    run(&place.dir, &["merge", "-q", "-s", "ours", "-m", "Take main in", "main"]);
+    std::fs::write(repo.project.repo.join(".git/info/attributes"), "* merge=x\n").unwrap();
+    crate::git::tests::marking(program, &repo.data.join("driver-ran"));
+    main
+}
+
+// The merge reads the work's head before it merges, which works out the agent's merge of main with `merge-tree` and so
+// runs a merge driver the configuration names: the configuration is refused before the read, and the driver does not
+// run.
+#[tokio::test]
+async fn a_merge_driver_named_before_the_merge_refuses_its_read_of_the_head() {
+    let repo = Repo::new("true");
+    started(&repo).await;
+    let program = repo.data.join("driver");
+    let main = merged_by_hand_with_a_driver(&repo, &program);
+    run(
+        &repo.project.repo,
+        &["config", "merge.x.driver", &program.display().to_string()],
+    );
+    let head = run(&repo.project.repo, &["rev-parse", &repo.place(WORK).reference()]);
+    let acts = acts(&repo, Fake::new(&main));
+    let (to, _told) = tokio::sync::mpsc::unbounded_channel();
+    let teller = RoundReply::new(WORK, RunId(5), to).teller();
+    let merged = acts.inner.act(&merging(&head), &teller, &mut Stop::never()).await;
+    assert!(!repo.data.join("driver-ran").exists(), "the merge driver was run");
+    let Err(refused) = merged else {
+        panic!("the merge went on");
+    };
+    assert!(refused.why.contains("merge.x.driver"), "{refused:?}");
+}
+
+// After the host's verdict, which may take long, the check reads the work's head again, which works out the agent's
+// merge of main with `merge-tree` and so runs a merge driver the configuration names. A driver named while the host
+// judged refuses that read, and does not run.
+#[tokio::test]
+async fn a_merge_driver_named_while_the_host_judges_refuses_the_checks_last_read_of_the_head() {
+    let repo = Repo::new("true");
+    started(&repo).await;
+    let program = repo.data.join("driver");
+    let main = merged_by_hand_with_a_driver(&repo, &program);
+    let host = super::tests::WritesAProgram {
+        fake: Fake::new(&main).judges(Ok(Some(Verdict::default()))),
+        repo: repo.project.repo.clone(),
+        key: "merge.x.driver",
+        program,
+        judging: true,
+    };
+    let acts = Acts::new(
+        Arc::new(host),
+        repo.project.clone(),
+        repo.data.clone(),
+        TAG.to_string(),
+        super::words(),
+    );
+    let mut round = checking(item("Greet the user"), Work::default());
+    let flow = Arc::new(acts_flow_with_head());
+    round.cell = (flow.cells.iter())
+        .find(|cell| cell.act.as_deref() == Some("check"))
+        .expect("the flow has a check")
+        .clone();
+    round.flow = flow;
+    let (to, _told) = tokio::sync::mpsc::unbounded_channel();
+    let teller = RoundReply::new(WORK, RunId(4), to).teller();
+    let checked = acts.inner.act(&round, &teller, &mut Stop::never()).await;
+    assert!(!repo.data.join("driver-ran").exists(), "the merge driver was run");
+    let Err(refused) = checked else {
+        panic!("the check went on");
+    };
+    assert!(refused.why.contains("merge.x.driver"), "{refused:?}");
+}

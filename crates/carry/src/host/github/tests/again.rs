@@ -68,10 +68,13 @@ impl Hub {
             .collect()
     }
 
-    /// Finishes the runs under way once the request given again has had time to ask for another, which it must not: a
-    /// tenth of a second passes and the engine looks at the runs after it.
+    /// Finishes the runs under way once the request given again has had time to ask for another, which it must not:
+    /// the engine has looked at the runs three times since the test began to watch, and asks for a run, where it asks,
+    /// before it looks for it.
     async fn finished_after_a_while(&self, asked: usize) {
-        passed_and_looked_again(self, Duration::from_millis(100)).await;
+        for _ in 0..3 {
+            passed_and_looked_again(self, Duration::ZERO).await;
+        }
         assert_eq!(self.dispatched().len(), asked, "{:?}", self.dispatched());
         self.github().finish_runs();
     }
@@ -352,9 +355,8 @@ async fn a_call_given_again_while_its_fast_run_goes_on_waits_for_that_run_and_on
 // and waits for it, asking for no other and taking no turn on the machine, and the run ended meanwhile is read once
 // more without another. Another request for the machine, which the turns the engine keeps in memory would let go at
 // once after the stop, waits for that run all the same, since GitHub lists it there, and asks for its own once that run
-// has ended. About a tenth of a second alone, which is the wait the test gives the requests to ask for a run they must
-// not ask for; the one test that a measurement's run is found again, and that one the turns do not know of holds the
-// machine.
+// has ended. The requests are given three looks at the runs to ask for a run they must not ask for; the one test that
+// a measurement's run is found again, and that one the turns do not know of holds the machine.
 #[tokio::test]
 async fn a_call_given_again_while_its_measurement_goes_on_waits_for_that_run_and_another_waits_for_it_to_end() {
     let hub = Hub::new().with(measuring).sharing();

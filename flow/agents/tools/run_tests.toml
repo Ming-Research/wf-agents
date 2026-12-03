@@ -63,6 +63,8 @@ time = " in {time} s"
 time_over = " in {time} s, over the {line} s one test may take"
 passed = "passed"
 failed = "failed"
+# A test that failed where its results name the kind of its failure, as nextest's `test timeout`: `{kind}` that word.
+failed_as = "failed ({kind})"
 skipped = "skipped"
 not_run = "not run: {why}"
 not_built = "not built: {why}"
