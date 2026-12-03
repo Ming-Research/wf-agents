@@ -417,3 +417,62 @@ async fn the_look_at_a_worktree_as_a_round_ends() {
     assert!(unmet.expect("the worktree is looked at").is_empty());
     made(&starts, &[("git read", 2)]);
 }
+
+// The work's acceptance: every operation's count pins each program it starts by purpose, but the listings of the
+// process table, which a thread makes on a clock. So an operation's starts are every start in its repository's
+// directory or in no directory, of every purpose but the process table's; a start in another directory is another
+// test's. It records starts as the entry records them in the tests, and starts no program.
+#[test]
+fn an_operations_count_leaves_out_the_listings_of_the_process_table_alone() {
+    use crate::programs::tests::record;
+    use crate::programs::{Git, Purpose};
+    let root = Path::new("/the-test-of-the-count");
+    let before = under(root).len();
+    record(Purpose::ProcessTable("ps"), None, &[]);
+    record(Purpose::Declared, None, &[]);
+    record(Purpose::Overseer, None, &[]);
+    record(Purpose::ProcessLook("ps"), None, &[]);
+    record(Purpose::GitHub("gh"), None, &["api"]);
+    let (repo, elsewhere) = (root.join("repo"), Path::new("/elsewhere"));
+    record(Purpose::Git { why: Git::Read }, Some(&repo), &["status"]);
+    record(Purpose::Git { why: Git::Change }, Some(elsewhere), &["commit"]);
+    let starts = under(root).split_off(before);
+    made(
+        &starts,
+        &[
+            ("declared", 1),
+            ("overseer", 1),
+            ("process look", 1),
+            ("github", 1),
+            ("git read", 1),
+        ],
+    );
+}
+
+// The work's acceptance: a count fails where the operation started a purpose the test does not name, or another number
+// of times than it names, and says each start; a purpose named zero times is one not started. Otherwise a start added to
+// an operation of a purpose its test does not name would pass unseen.
+#[test]
+fn a_count_fails_on_a_purpose_it_does_not_name_and_says_each_start() {
+    let starts = [
+        Made {
+            purpose: "git read",
+            said: "git read: git status".to_string(),
+        },
+        Made {
+            purpose: "github",
+            said: "github: gh api".to_string(),
+        },
+    ];
+    made(&starts, &[("git read", 1), ("github", 1), ("declared", 0)]);
+    let failed = |times: &[(&str, usize)]| {
+        let failure = std::panic::catch_unwind(|| made(&starts, times));
+        let said = failure.expect_err("the count fails");
+        said.downcast_ref::<String>().cloned().expect("the count says why")
+    };
+    let unnamed = failed(&[("git read", 1)]);
+    assert!(unnamed.contains("github: gh api"), "{unnamed}");
+    assert!(unnamed.contains("git read: git status"), "{unnamed}");
+    failed(&[("git read", 1), ("github", 2)]);
+    failed(&[("git read", 1), ("github", 1), ("declared", 1)]);
+}
