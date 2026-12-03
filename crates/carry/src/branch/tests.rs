@@ -626,7 +626,10 @@ async fn a_merge_of_main_that_resolved_a_conflict_is_seen_as_the_works_own_commi
             .expect("git runs")
     };
     let merging = git(&["merge", "--no-ff", "-q", "-m", "Take main in", "main"]);
-    assert!(!merging.status.success(), "the two sides changed one file: it stops at a conflict");
+    assert!(
+        !merging.status.success(),
+        "the two sides changed one file: it stops at a conflict"
+    );
     std::fs::write(place.dir.join("shared.txt"), "both\n").unwrap();
     run(&place.dir, &["add", "shared.txt"]);
     run(&place.dir, &["commit", "-q", "--no-edit"]);
