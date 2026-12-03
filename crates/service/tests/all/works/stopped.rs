@@ -10,7 +10,9 @@ use std::time::Duration;
 use driver::{Asked, Failed, Fault};
 use engine::Event;
 use service::{Act, Inbox, Message, Refusal, Scripted, Service, TokioClock};
-use store::{AccountAct, AccountKind, Item, ItemChange, ItemNumber, Observations, Storage, Store, WorkHead, WorkNumber};
+use store::{
+    AccountAct, AccountKind, Item, ItemChange, ItemNumber, Observations, Storage, Store, WorkHead, WorkNumber,
+};
 use tokio::sync::oneshot;
 use work::{Time, Work};
 
@@ -582,10 +584,7 @@ async fn an_account_the_store_could_not_record_stops_the_engine_and_is_not_liste
         (message, answer)
     };
     let (message, mut answer) = account("work");
-    assert_eq!(
-        service.take(message),
-        Err(service::Fault::Driver(Fault::Store(full())))
-    );
+    assert_eq!(service.take(message), Err(service::Fault::Driver(Fault::Store(full()))));
     assert_eq!(answer.try_recv().expect("answered"), Err(stopped(false)));
     assert!(!service.driver().accounts().is_live("work"), "listed, not recorded");
     rigs.accounts.store(false, Ordering::SeqCst);

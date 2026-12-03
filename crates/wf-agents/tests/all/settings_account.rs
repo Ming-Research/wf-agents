@@ -31,11 +31,7 @@ fn the_check_asks_the_program_under_the_account_named_else_the_one_in_use_else_n
     let dir = tempfile::tempdir().expect("a directory");
     let data = dir.path().join("data");
     std::fs::create_dir(&data).expect("the data directory");
-    std::fs::write(
-        data.join("installation"),
-        "00000000-0000-0000-0000-000000000000\n",
-    )
-    .expect("the installation's id");
+    std::fs::write(data.join("installation"), "00000000-0000-0000-0000-000000000000\n").expect("the installation's id");
     let settings = dir.path().join("install.toml");
     std::fs::write(&settings, include_str!("../../../carry/install.sample.toml")).expect("written");
     let mut store = Store::open(data.join(store::FILE)).expect("the store opens");
@@ -55,7 +51,9 @@ fn the_check_asks_the_program_under_the_account_named_else_the_one_in_use_else_n
         "an account added and not taken is run under"
     );
     let mut store = Store::open(data.join(store::FILE)).expect("the store opens");
-    store.keep_account(&record("work", AccountAct::Taken, 1000)).expect("kept");
+    store
+        .keep_account(&record("work", AccountAct::Taken, 1000))
+        .expect("kept");
     drop(store);
     let in_use = said(&data, &settings, None);
     assert!(in_use.contains("under the account work"), "{in_use}");

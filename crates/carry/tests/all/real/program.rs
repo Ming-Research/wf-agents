@@ -462,7 +462,8 @@ impl Reader for Read {
 /// its message says ran it; a fork and a ping return which they are and the session they went on in. It keeps the file
 /// its start had written before it, and where a file `stop` is beside what it keeps, it says it will not end by itself
 /// and waits to be stopped, having made the file of its calls a directory, which cannot be read, where a file
-/// `unreadable` is there too.
+/// `unreadable` is there too. Where a file `hold` is beside what it keeps, it makes the file `<n>.held` as it begins and
+/// waits, once its call is made, until a file `go` is.
 fn script(dir: &Path, calls: &Path) -> PathBuf {
     let script = format!(
         r#"#!/bin/sh
@@ -504,7 +505,13 @@ fi
 call() {{
     printf '{{"call":{{"model":"%s","input":100,"read":1000,"written":0,"output":10}}}}\n' "$model" >> "$calls"
 }}
+if [ -e "$log/hold" ]; then
+    : > "$log/$n.held"
+fi
 call
+if [ -e "$log/hold" ]; then
+    while [ ! -e "$log/go" ]; do sleep 0.01; done
+fi
 if [ -e "$log/stop" ]; then
     if [ -e "$log/unreadable" ]; then
         rm -f "$calls"
@@ -1364,21 +1371,18 @@ async fn a_round_under_an_account_of_a_login_runs_in_its_directory_records_it_an
 
 // A directory a round runs in is held while it runs, so that the account cannot be removed under it: the removal is
 // refused saying a round uses it, the directory stays, and once the round has ended the removal goes through. The
-// plan's call is held open until the test lets it go. About a second, with git.
+// program is held at its first call until the test lets it go. About a second, with git.
 #[tokio::test]
 async fn the_login_directory_a_round_runs_in_is_held_until_the_round_ends() {
-    let (mut real, logins) = signed_in_as_plan(Fake {
-        plan_holds_once_returned: true,
-        ..Fake::default()
-    });
+    let (mut real, logins) = signed_in_as_plan(Fake::default());
+    std::fs::write(calls(&real).join("hold"), "").expect("the script is told to hold");
     let work = real.add().await;
     real.act(work, Act::Resume);
-    // The round was handed to the carrier as the work was let on; the loop takes nothing while the call starts.
-    real.wait(|real| !real.calls().is_empty()).await;
+    real.until(|real| calls(real).join("1.held").exists()).await;
     let removed = logins.remove("plan");
     let stays = logins.dir("plan").join("auth.json").exists();
-    // The plan's call is let go before the answers are judged, so that a wrong one does not leave it held.
-    real.let_the_plan_go();
+    // The round is let go before the answers are judged, so that a wrong one does not leave it held.
+    std::fs::write(calls(&real).join("go"), "").expect("the script is let go");
     assert_eq!(
         removed,
         Err("the login directory of plan is in use by a round".to_string())
