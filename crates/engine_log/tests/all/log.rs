@@ -205,7 +205,9 @@ fn the_decisions_of_a_long_run_agree_with_a_plain_model_and_no_repeat_is_lost_or
     let (mut now, mut seed, mut repeats, mut counted_in_lines) = (1_000_000u64, 12345u64, 0u64, 0u64);
     for n in 0..5000 {
         // A linear congruential generator, so that the run is the same each time.
-        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
         now += steps[(seed >> 33) as usize % steps.len()];
         let text = (seed >> 41) % 5;
         let wanted = match model.get_mut(&text) {
