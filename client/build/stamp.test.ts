@@ -5,7 +5,7 @@ import { build } from 'vite';
 import { describe, expect, it } from 'vitest';
 import { STAMP, sourceStamp, sourceStampPlugin } from './stamp';
 
-// The SHA-256 of "abc", from FIPS 180-4: the same value crates/web/build_support/stamp.rs is held to, so that the two
+// The SHA-256 of "abc", from FIPS 180-4: the same value crates/page/build_support/stamp.rs is held to, so that the two
 // sides hash the same bytes alike.
 const ABC = 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad';
 

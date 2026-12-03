@@ -377,16 +377,22 @@ pub fn tested(project: Option<String>, history: &[Merge], samples: usize) -> Tes
     }
 }
 
-/// How long one test of the project's CI may run before it is stopped, in milliseconds: the line of every passed test's
-/// time in the latest `samples` merged checks, past the largest of them by as much as that is past their median. None
-/// with fewer merged checks than that, or none that read a test's time.
+/// How long one test of the project's CI may run before it is stopped, in milliseconds: the line of the slowest passed
+/// test of each of the latest `samples` merged checks, one value to a check, since what is judged is how slow the
+/// slowest test of a check may be, not how slow a test is among the thousands each check runs. A merged check that read
+/// no passed test's time has no value and is passed over: the history is the latest `samples` checks that have one, and
+/// there is no line from fewer.
 pub fn test_time(history: &[Merge], samples: usize) -> Option<f64> {
-    if samples == 0 || history.len() < samples {
+    if samples == 0 {
         return None;
     }
-    let values: Vec<f64> = (history[history.len() - samples..].iter())
-        .flat_map(|merge| merge.tests.values().map(|millis| *millis as f64))
+    let values: Vec<f64> = (history.iter().rev())
+        .filter_map(|merge| merge.tests.values().max().map(|millis| *millis as f64))
+        .take(samples)
         .collect();
+    if values.len() < samples {
+        return None;
+    }
     line(&values).filter(|line| *line > 0.0)
 }
 
@@ -733,13 +739,27 @@ mod tests {
     }
 
     #[test]
-    fn a_tests_stop_is_the_line_of_every_tests_time_in_the_latest_checks_and_none_for_a_short_history() {
-        let checks: Vec<Merge> = (1..=4)
+    fn a_tests_stop_is_the_line_of_the_slowest_test_of_each_of_the_latest_checks_and_none_for_a_short_history() {
+        let checks: Vec<Merge> = (1..=5)
             .map(|n| merge(n, &[("a", 1_000), ("b", 3_000), ("c", 2_000 * n), ("d", 5_000)], &[]))
             .collect();
-        // The latest three checks: the values 1, 3, 4, 5, 1, 3, 6, 5, 1, 3, 8, 5 seconds: largest 8, median 3.5.
-        assert_eq!(test_time(&checks, 3), Some(12_500.0));
-        assert_eq!(test_time(&checks[..2], 3), None, "fewer checks than values asked for");
+        // The slowest test of each of the five checks: 5, 5, 6, 8, 10 seconds. The largest is set aside, 8 is what is
+        // left, and the median is 6.
+        assert_eq!(test_time(&checks, 5), Some(10_000.0));
+        // The few tests that are slow, among the many that are not, are what is judged: more quick tests change
+        // nothing.
+        let more: Vec<Merge> = checks
+            .iter()
+            .map(|check| {
+                let mut check = check.clone();
+                for n in 0..50 {
+                    check.tests.insert(("unit".to_string(), format!("quick{n}")), 20);
+                }
+                check
+            })
+            .collect();
+        assert_eq!(test_time(&more, 5), Some(10_000.0));
+        assert_eq!(test_time(&checks[..2], 5), None, "fewer checks than values asked for");
         assert_eq!(test_time(&checks, 0), None, "no number of values to judge by");
         assert_eq!(test_time(&[merge(1, &[], &[])], 1), None, "no test's time read");
     }

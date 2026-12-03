@@ -716,10 +716,12 @@ impl Inner {
             Ok(dir) => dir,
             Err(why) => return failed_before(begun.left(), why),
         };
-        let main = if round.cell.takes_main && matches!(begun, Begun::Anew(..)) {
-            self.caught_up(round, &place, of).await?
-        } else {
-            None
+        let (main, refused_now) = match round.cell.takes_main && matches!(begun, Begun::Anew(..)) {
+            true => match self.caught_up(round, &place, of).await? {
+                Some((caught, refused_now)) => (Some(caught), refused_now),
+                None => (None, false),
+            },
+            false => (None, false),
         };
         // The branch may have new data where the round took main in, which only the run's first round does: a later
         // round of the run would find what an earlier one committed, which is that run's.
@@ -730,7 +732,7 @@ impl Inner {
         let mut looking = branch::Looking::of(flow, work, read_with.clone(), Some(round.run));
         if main.is_some()
             && round.number == 1
-            && let Err(why) = looking.tell(&place, teller, true).await
+            && let Err(why) = read_at_the_start(&of.project, &place, &mut looking, refused_now, teller).await
         {
             // No program has run: the round took nothing.
             return Ok(Carried::Failed(
@@ -797,7 +799,8 @@ impl Inner {
                 };
                 // What changed in the branch's data, which git compares, from each earlier version to the latest: the
                 // files of the design tree, and the command that shows what the work itself changed.
-                let changes = branch::changes(flow, work, round.run, round.number, &dir, &read_with).await?;
+                let at = (&of.project, &place);
+                let changes = branch::changes((flow, work), (round.run, round.number), at, &read_with).await?;
                 // The task as the message sends it, each setting it names with its value beside it; and a result of the
                 // tool `query` longer than its file says a message gives, cut as the tool cuts it, the records holding
                 // it whole and a file in the temporary directory, which the program is let read, holding it whole for
@@ -1048,11 +1051,7 @@ impl Inner {
         // by none. While another cell that may change the work waits for the results of its calls, the branch is read
         // by none of the round's ends: what it holds is that cell's, handed in by the run entered for its results.
         let began = looking.head().map(str::to_string);
-        let committed = if round.cell.reads_only {
-            looking.tell(&place, teller, false).await.map(|()| Vec::new())
-        } else {
-            looking.handed_in(&place).await
-        };
+        let committed = read_at_the_end(&of.project, &place, &mut looking, round.cell.reads_only, teller).await;
         let had_result = stream.has_result();
         let read = stream.read(&of.beside.cost.program).map(|mut read| {
             read.spent.compactions = compactions;
@@ -1147,107 +1146,23 @@ impl Inner {
                         said.entry(path.clone()).or_insert_with(|| why.clone());
                     }
                 }
-                let looked = match self.protected(round, &place, of, said_why.as_ref()).await {
-                    Ok(looked) => looked,
-                    Err(why) => {
-                        return Ok(Carried::Failed(
-                            format!("the change under the protected paths could not be looked at: {why}"),
-                            Failure::Other,
-                            program::Fields::default(),
-                            read.spent,
-                        ));
-                    }
-                };
-                came.engine.extend(looked.asks);
-                let unexplained = looked.unexplained.into_iter().map(|path| Unmet::Unexplained { path });
-                came.found.extend(unexplained);
-                // A return that writes a block whose lines name entries of the design tree is held to lines that each
-                // name an entry the tree holds at the head of the work's branch, as the tree's format finds it. A look
-                // that cannot be made fails the round.
-                let naming: Vec<(decide::BlockId, String)> = (came.writes.iter())
-                    .filter(|h| (flow.blocks.get(&h.block)).is_some_and(|b| b.names_tree_entries))
-                    .map(|h| (h.block.clone(), h.content.clone()))
-                    .collect();
-                for (block, names) in &naming {
-                    let (tree, head) = (of.project.tree.as_str(), place.reference());
-                    let looked =
-                        crate::tree::unknown(&place.dir, tree, &of.beside.acts.tree.format, &head, names).await;
-                    match looked {
-                        Ok(lines) => (came.found).extend(lines.into_iter().map(|line| Unmet::NotAnEntry {
-                            block: Some(block.clone()),
-                            line,
-                        })),
-                        Err(why) => {
-                            return Ok(Carried::Failed(
-                                why,
-                                Failure::Other,
-                                program::Fields::default(),
-                                read.spent,
-                            ));
-                        }
-                    }
-                }
-                // A return that does the cell's work, of a line that may change the work and not only its tests,
-                // leaves the files of the design tree in their forms where the work's change against main changes the
-                // tree: its agent is here to put them right, which a line of tests cannot, the tree being no test of
-                // the project's. A return that asks for calls is held to nothing, as it is for the worktree. A look
-                // that cannot be made fails the round, as the look at the tests does.
-                if !round.cell.reads_only && !round.cell.tests_only && came.asks.is_empty() {
-                    let (tree, head) = (of.project.tree.as_str(), place.reference());
-                    let unformed =
-                        crate::tree::unformed(&of.project, &place, &of.main, tree, &of.beside.acts.tree, &head).await;
-                    match unformed {
-                        Ok(lines) if lines.is_empty() => {}
-                        Ok(lines) => came.found.push(Unmet::TreeForm { lines }),
-                        Err(why) => {
-                            return Ok(Carried::Failed(
-                                why,
-                                Failure::Other,
-                                program::Fields::default(),
-                                read.spent,
-                            ));
-                        }
-                    }
-                }
-                // Every return of a line that changes only the project's tests is held to what its run changed, one
-                // that asks for calls as well: taken, it ends the run, and the run entered for the results begins on
-                // the head it left.
-                if round.cell.tests_only {
-                    let tests = tests_only::paths(&of.declaration);
-                    let outside =
-                        tests_only::outside(&of.project, &place, &of.main, began.as_deref(), ended.as_deref(), tests)
-                            .await;
-                    match outside {
-                        Ok(outside) => came
-                            .found
-                            .extend(outside.into_iter().map(|path| Unmet::NotATest { path })),
-                        // Nothing after it holds the line to the tests: the round fails, and the work waits.
-                        Err(why) => {
-                            return Ok(Carried::Failed(
-                                why,
-                                Failure::Other,
-                                program::Fields::default(),
-                                read.spent,
-                            ));
-                        }
-                    }
-                }
-                // A return that does the cell's work, of a line that may change the work, leaves nothing of the work
-                // uncommitted: its agent is here to put it right, which nothing later can, since nothing runs a cell
-                // for the worktree. A return that asks for calls is held to nothing: the run entered for the results
-                // goes on in the same worktree. A look that cannot be made fails the round, as the look at the tests does.
-                if !round.cell.reads_only && came.asks.is_empty() {
-                    match uncommitted_in(&place).await {
-                        Ok(found) => came.found.extend(found),
-                        Err(why) => {
-                            return Ok(Carried::Failed(
-                                why,
-                                Failure::Other,
-                                program::Fields::default(),
-                                read.spent,
-                            ));
-                        }
-                    }
+                let ends = (began.as_deref(), ended.as_deref());
+                if let Err(why) = looks_at_the_end(
+                    of,
+                    &place,
+                    (flow, &round.cell, round.kept.as_ref()),
+                    &mut came,
+                    said_why.as_ref(),
+                    ends,
+                )
+                .await
+                {
+                    return Ok(Carried::Failed(
+                        why,
+                        Failure::Other,
+                        program::Fields::default(),
+                        read.spent,
+                    ));
                 }
                 Ok(Carried::Came(came, read.spent))
             }
@@ -1258,25 +1173,6 @@ impl Inner {
                 read.spent,
             )),
         }
-    }
-
-    /// What the engine finds of the work's change under the paths the project protects, as the round ends, where its
-    /// line may change the work, the return saying why the work changes each file where it does the cell's work
-    /// (`given`) ([`protected`]): what it asks the owner, the early notice of what the check before the merge holds the
-    /// work to, and each file the return is sent back for, as nothing says why. A look that fails is the error, which
-    /// fails the round as the look at the design tree's forms does, and does not pass for a change with nothing to ask.
-    async fn protected(
-        &self,
-        round: &Round,
-        place: &git::Place,
-        of: &Of,
-        given: Option<&BTreeMap<String, String>>,
-    ) -> Result<protected::Looked, String> {
-        if round.cell.reads_only {
-            return Ok(protected::Looked::default());
-        }
-        let (paths, words) = (&of.declaration.protected.paths, &of.beside.asks.protected);
-        protected::look(&of.project, place, &of.main, paths, words, &round.kept, given).await
     }
 
     /// The program's command line for a start of it, `start`, as the program in use makes it, in the worktree `dir`,
@@ -1329,13 +1225,20 @@ impl Inner {
 
     /// What came of taking main in as the round's run started, as it was kept; taken in and kept first at the run's
     /// first round. None for a later round of a run that kept nothing, which started before its cell took main in.
-    async fn caught_up(&self, round: &Round, place: &git::Place, of: &Of) -> Result<Option<CaughtUp>, String> {
+    /// With it, whether the repository's configuration was found to name nothing just now, by a take-in made here that
+    /// went through, and not read back from what an earlier process kept or refused.
+    pub(crate) async fn caught_up(
+        &self,
+        round: &Round,
+        place: &git::Place,
+        of: &Of,
+    ) -> Result<Option<(CaughtUp, bool)>, String> {
         let at = catch_up::kept_at(&self.data, round.work, round.run);
         let named = || at.display().to_string();
         match tokio::fs::read(&at).await {
             Ok(kept) => {
                 let caught = serde_json::from_slice(&kept).map_err(|e| format!("{}: {e}", named()))?;
-                return Ok(Some(caught));
+                return Ok(Some((caught, false)));
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(format!("{}: {e}", named())),
@@ -1349,9 +1252,13 @@ impl Inner {
         };
         let caught = catch_up::take_in(&of.project, place, &of.main, round.run, whose).await;
         // The round is told only that main was not taken in; why is for whoever runs the engine.
-        if let catch_up::Outcome::Failed { why } = &caught.outcome {
-            eprintln!("main could not be taken into the branch of {}: {why}", round.work);
-        }
+        let refused_now = match &caught.outcome {
+            catch_up::Outcome::Failed { why } => {
+                eprintln!("main could not be taken into the branch of {}: {why}", round.work);
+                false
+            }
+            _ => true,
+        };
         let kept = serde_json::to_vec_pretty(&caught).map_err(|e| format!("{}: {e}", named()))?;
         // Written whole or not at all, so that a stop in the middle leaves no file the run's rounds cannot read.
         let writing = at.with_extension("json.part");
@@ -1359,7 +1266,7 @@ impl Inner {
         tokio::fs::rename(&writing, &at)
             .await
             .map_err(|e| format!("{}: {e}", named()))?;
-        Ok(Some(caught))
+        Ok(Some((caught, refused_now)))
     }
 
     /// Of a round given again, or stopped, after the process of the engine that gave it ended while a try of it ran:
@@ -2606,10 +2513,123 @@ impl Drop for StandIn {
     }
 }
 
+/// What a run's first round reads of the work's branch as it begins, main taken in, told to the loop as written from
+/// outside for the round. The read of the work's head works out merges, which runs the merge drivers the repository's
+/// configuration names: the configuration is refused first, but where the take-in made just now found it named
+/// nothing (`refused_now`).
+pub(crate) async fn read_at_the_start(
+    project: &Project,
+    place: &git::Place,
+    looking: &mut branch::Looking,
+    refused_now: bool,
+    teller: &Teller,
+) -> Result<(), String> {
+    if !refused_now && looking.reads_the_branch(false) {
+        git::configuration(project, place).await?;
+    }
+    looking.tell(place, teller, true).await
+}
+
+/// What a round's end reads of the work's branch ([`branch::Looking`]): told to the loop as written from outside where the
+/// round's line only reads, else handed in. The repository's configuration is refused first wherever the round's end
+/// runs git that could run a program it names: the read of the work's head works out merges, which runs its merge
+/// drivers, and the look at what the worktree holds uncommitted ([`looks_at_the_end`]) runs its filters, and the
+/// round's agent could write the configuration until its round ended.
+pub(crate) async fn read_at_the_end(
+    project: &Project,
+    place: &git::Place,
+    looking: &mut branch::Looking,
+    reads_only: bool,
+    teller: &Teller,
+) -> Result<Vec<work::Handed>, String> {
+    if !reads_only || looking.reads_the_branch(!reads_only) {
+        git::configuration(project, place).await?;
+    }
+    if reads_only {
+        looking.tell(place, teller, false).await.map(|()| Vec::new())
+    } else {
+        looking.handed_in(place).await
+    }
+}
+
+/// What a round's end finds of the work in git once its return is read, added to what the round came back with
+/// (`came`), after [`read_at_the_end`]: the work's change under the paths the project protects, the return saying why
+/// the work changes each file where it does the cell's work (`given`); the names of the design tree's entries the
+/// return's blocks give; the forms of the design tree's files; what a line of tests changed outside the tests, from the
+/// head the run `began` on to the one it `ended` on; and what the worktree holds uncommitted. `of` is the round's
+/// cell in its flow, with the work as it is kept. Why where a look could not be made, which fails the round.
+pub(crate) async fn looks_at_the_end(
+    of: &Of,
+    place: &git::Place,
+    (flow, cell, kept): (&flow::Compiled, &flow::CellSpec, &Work),
+    came: &mut Came,
+    given: Option<&BTreeMap<String, String>>,
+    (began, ended): (Option<&str>, Option<&str>),
+) -> Result<(), String> {
+    // The look at the protected paths, where the line may change the work and the project protects a path, and the
+    // look at the design tree's forms take the work's change from where the branch left main, read once for both.
+    let paths = &of.declaration.protected.paths;
+    let protecting = !cell.reads_only && !paths.is_empty();
+    let forming = !cell.reads_only && !cell.tests_only && came.asks.is_empty();
+    let unread = |why: String| format!("the change under the protected paths could not be looked at: {why}");
+    let base = match protecting || forming {
+        true => {
+            let base = git::git(&place.dir, &["merge-base", &of.main, &place.reference()]).await;
+            Some(base.map_err(|why| if protecting { unread(why) } else { why })?)
+        }
+        false => None,
+    };
+    if !cell.reads_only {
+        let words = &of.beside.asks.protected;
+        let looked = (protected::look(place, base.as_deref(), paths, words, kept, given).await).map_err(unread)?;
+        came.engine.extend(looked.asks);
+        let unexplained = looked.unexplained.into_iter().map(|path| Unmet::Unexplained { path });
+        came.found.extend(unexplained);
+    }
+    // A return that writes a block whose lines name entries of the design tree is held to lines that each name an
+    // entry the tree holds at the head of the work's branch, as the tree's format finds it.
+    let naming: Vec<(BlockId, String)> = (came.writes.iter())
+        .filter(|h| (flow.blocks.get(&h.block)).is_some_and(|b| b.names_tree_entries))
+        .map(|h| (h.block.clone(), h.content.clone()))
+        .collect();
+    let (tree, head) = (of.project.tree.as_str(), place.reference());
+    for (block, names) in &naming {
+        let lines = crate::tree::unknown(&place.dir, tree, &of.beside.acts.tree.format, &head, names).await?;
+        (came.found).extend(lines.into_iter().map(|line| Unmet::NotAnEntry {
+            block: Some(block.clone()),
+            line,
+        }));
+    }
+    // A return that does the cell's work, of a line that may change the work and not only its tests, leaves the files
+    // of the design tree in their forms where the work's change against main changes the tree: its agent is here to put
+    // them right, which a line of tests cannot, the tree being no test of the project's. A return that asks for calls
+    // is held to nothing, as it is for the worktree.
+    if let (true, Some(base)) = (forming, &base) {
+        let lines = crate::tree::unformed(place, base, tree, &of.beside.acts.tree, &head).await?;
+        if !lines.is_empty() {
+            came.found.push(Unmet::TreeForm { lines });
+        }
+    }
+    // Every return of a line that changes only the project's tests is held to what its run changed, one that asks for
+    // calls as well: taken, it ends the run, and the run entered for the results begins on the head it left.
+    if cell.tests_only {
+        let tests = tests_only::paths(&of.declaration);
+        let outside = tests_only::outside(&of.project, place, &of.main, began, ended, tests).await?;
+        (came.found).extend(outside.into_iter().map(|path| Unmet::NotATest { path }));
+    }
+    // A return that does the cell's work, of a line that may change the work, leaves nothing of the work uncommitted:
+    // its agent is here to put it right, which nothing later can, since nothing runs a cell for the worktree. A return
+    // that asks for calls is held to nothing: the run entered for the results goes on in the same worktree.
+    if !cell.reads_only && came.asks.is_empty() {
+        came.found.extend(uncommitted_in(place).await?);
+    }
+    Ok(())
+}
+
 /// What of the work the worktree holds uncommitted as a round of a line that may change the work ends: a merge begun
 /// and not committed, with what git says of it, or else the files git tracks that are changed and not committed. A
 /// file git does not track is no change of the work: it is in no commit, whoever left it, and holds nothing back.
-async fn uncommitted_in(place: &git::Place) -> Result<Vec<Unmet>, String> {
+pub(crate) async fn uncommitted_in(place: &git::Place) -> Result<Vec<Unmet>, String> {
     let dir = git::worktree(place)?;
     let changes = git::uncommitted(&dir).await?;
     if git::merging(&dir).await? {
@@ -3432,7 +3452,11 @@ mod tests {
         for (k, back) in backs.iter().enumerate() {
             let at = 10 * k as u64 + 1;
             work.records.rounds.push(Began { run, at: Seq(at) });
-            work.records.returned.push(Returned { run, at: Seq(at + 1) });
+            work.records.returned.push(Returned {
+                run,
+                at: Seq(at + 1),
+                calls_line: None,
+            });
             let back = match back {
                 Some(failure) => Back::Failed {
                     why: "it failed".to_string(),
@@ -3546,10 +3570,7 @@ mod tests {
         };
         let source = flow::read(&root.join("engineer")).expect("the flow is read");
         let flow = flow::compile(&source, &has).expect("the flow compiles");
-        (
-            flow,
-            flow::agents::read(&root).expect("the files beside the flows are read"),
-        )
+        (flow, crate::acts::beside())
     }
 
     // What the CI found of the tests, which the flow's file says of the block `check`, is given to the cell that is given it
@@ -3635,6 +3656,153 @@ mod tests {
         Declaration::read(&text, flow::agents::DECLARATION, beside).expect("the repository's declaration is one")
     }
 
+    /// The repository's project, with this repository's own declaration and the engineer's flow, as the round's end of a
+    /// work there reads them; and the engineer's flow.
+    fn of_repo(repo: &crate::git::tests::Repo) -> (Of, flow::Compiled) {
+        let settings = Settings::read(include_str!("../install.sample.toml"), &programs()).expect("the sample reads");
+        let (flow, beside) = engineer();
+        let declaration = declared(&beside);
+        let of = Of::new(
+            &settings,
+            repo.project.clone(),
+            beside,
+            declaration,
+            "refs/heads/main".to_string(),
+        );
+        (of, flow)
+    }
+
+    /// A teller whose loop is not listened to.
+    fn teller() -> Teller {
+        let (to, _) = tokio::sync::mpsc::unbounded_channel();
+        RoundReply::new(WorkNumber(1), RunId(7), to).teller()
+    }
+
+    /// The work started in the repository, its branch's head a merge of main made by an agent, whose two parents each
+    /// changed `greeting.txt`, the work's side these files too: the read of the work's head works out that merge with
+    /// `merge-tree`.
+    fn merged_by_hand(repo: &crate::git::tests::Repo, files: &[&str]) -> git::Place {
+        use crate::git::tests::{commit, run};
+        let place = repo.place(WorkNumber(1));
+        let dir = &place.dir;
+        run(
+            &repo.project.repo,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                &place.branch,
+                &dir.display().to_string(),
+                "main",
+            ],
+        );
+        for file in files {
+            commit(dir, file, "Written.\n");
+        }
+        commit(dir, "greeting.txt", "Hello, you.\n");
+        commit(&repo.project.repo, "greeting.txt", "Good day.\n");
+        run(dir, &["merge", "-q", "-s", "ours", "-m", "Take main in", "main"]);
+        place
+    }
+
+    // The read of the work's head as a round ends works out a merge on the branch with `merge-tree`, which runs a merge
+    // driver the repository's configuration and attributes name, whatever the settings every git command is given. The
+    // round's agent could have named one until its round ended: the configuration is refused before the read, and the
+    // driver does not run.
+    #[tokio::test]
+    async fn a_merge_driver_named_in_the_round_refuses_the_read_at_its_end_and_runs_nothing() {
+        use crate::git::tests::{Repo, marking, run};
+        let repo = Repo::new("true");
+        let place = merged_by_hand(&repo, &[]);
+        let (program, marked) = (repo.data.join("driver"), repo.data.join("driver-ran"));
+        marking(&program, &marked);
+        std::fs::write(repo.project.repo.join(".git/info/attributes"), "* merge=x\n").unwrap();
+        run(
+            &repo.project.repo,
+            &["config", "merge.x.driver", &program.display().to_string()],
+        );
+        let (of, flow) = of_repo(&repo);
+        let reading = branch::Reading {
+            tree: of.project.tree.clone(),
+            main: of.main.clone(),
+        };
+        let mut looking = branch::Looking::of(&flow, &Work::default(), reading, None);
+        let read = read_at_the_end(&of.project, &place, &mut looking, false, &teller()).await;
+        let refused = read.expect_err("the read is refused");
+        assert!(refused.contains("merge.x.driver"), "{refused}");
+        assert!(!marked.exists(), "the merge driver was run");
+    }
+
+    // A run's first round reads the work's head as it begins, main taken in, which works out the agent's merge of main
+    // with `merge-tree` and so runs a merge driver the configuration names. Where the take-in was read back from what
+    // an engine that stopped kept, nothing has looked at the configuration since: it is refused before the read, and
+    // the driver does not run.
+    #[tokio::test]
+    async fn a_merge_driver_named_before_a_take_in_read_back_refuses_the_read_as_the_run_begins() {
+        use crate::git::tests::{Repo, marking, run};
+        let repo = Repo::new("true");
+        let place = merged_by_hand(&repo, &[]);
+        let (program, marked) = (repo.data.join("driver"), repo.data.join("driver-ran"));
+        marking(&program, &marked);
+        std::fs::write(repo.project.repo.join(".git/info/attributes"), "* merge=x\n").unwrap();
+        run(
+            &repo.project.repo,
+            &["config", "merge.x.driver", &program.display().to_string()],
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let (agents, round) = given_round_of(dir.path(), Work::default(), Default::default());
+        let kept = catch_up::kept_at(dir.path(), round.work, round.run);
+        std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
+        let took_in = r#"{"name":"main","outcome":{"outcome":"took_in","main":"beef","merge":"c0ffee"}}"#;
+        std::fs::write(&kept, took_in).unwrap();
+        let (of, flow) = of_repo(&repo);
+        let (_, refused_now) = (agents.inner.caught_up(&round, &place, &of).await)
+            .expect("the take-in is read back")
+            .expect("it was kept");
+        assert!(!refused_now, "a take-in read back looked at no configuration now");
+        let reading = branch::Reading {
+            tree: of.project.tree.clone(),
+            main: of.main.clone(),
+        };
+        let mut looking = branch::Looking::of(&flow, &Work::default(), reading, None);
+        let read = read_at_the_start(&of.project, &place, &mut looking, refused_now, &teller()).await;
+        assert!(!marked.exists(), "the merge driver was run");
+        let refused = read.expect_err("the read is refused");
+        assert!(refused.contains("merge.x.driver"), "{refused}");
+    }
+
+    // How often a writing round's end starts git, in the order it asks: the configuration, then the branch read for the
+    // engineer's flow's design tree and the work's head, the agent's merge of main on the branch worked out; then where
+    // the branch left main, the protected paths of this repository's declaration with one file of them changed, the
+    // design tree's forms, and what the worktree holds uncommitted.
+    #[tokio::test]
+    async fn a_writing_rounds_end_starts_git_this_often() {
+        use crate::git::tests::Repo;
+        let repo = Repo::new("true");
+        let place = merged_by_hand(&repo, &["AGENTS.md"]);
+        let (of, flow) = of_repo(&repo);
+        let cell = (flow.cells.iter())
+            .find(|c| !c.reads_only && !c.tests_only)
+            .expect("the flow has a cell that writes")
+            .clone();
+        let reading = branch::Reading {
+            tree: of.project.tree.clone(),
+            main: of.main.clone(),
+        };
+        let kept = Work::default();
+        let mut looking = branch::Looking::of(&flow, &kept, reading, None);
+        let mut came = Came::default();
+        let end = async {
+            read_at_the_end(&of.project, &place, &mut looking, false, &teller()).await?;
+            looks_at_the_end(&of, &place, (&flow, &cell, &kept), &mut came, None, (None, None)).await
+        };
+        let (ended, starts) = crate::git::tests::starts::counted(&repo, end).await;
+        ended.expect("the round's end looks");
+        assert!(came.found.is_empty(), "{came:?}");
+        crate::git::tests::starts::made(&starts, 14);
+    }
+
     /// A work whose run 7, of R2, ran its first round, its try on these at 3, and whose round ended at 4.
     fn ran_once(on: RanOn) -> Work {
         let mut work = Work::default();
@@ -3652,6 +3820,7 @@ mod tests {
         work.records.returned.push(Returned {
             run: RunId(7),
             at: Seq(4),
+            calls_line: None,
         });
         work.ran.push(work::Ran {
             at: Seq(3),
@@ -4327,6 +4496,7 @@ mod tests {
         let ended = |run, at| Returned {
             run: RunId(run),
             at: Seq(at),
+            calls_line: None,
         };
         work.records.returned.extend([ended(7, 6), ended(8, 12)]);
         let spent = |usd_micros, context_tokens| Spent {
@@ -4977,6 +5147,7 @@ mod tests {
         work.records.returned.push(Returned {
             at: Seq(3),
             run: RunId(6),
+            calls_line: None,
         });
         let spent = Spent {
             usd_micros: 10_000,

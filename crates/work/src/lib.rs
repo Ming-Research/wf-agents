@@ -748,6 +748,7 @@ mod tests {
         let returned = |run, at| Returned {
             run: RunId(run),
             at: Seq(at),
+            calls_line: None,
         };
         work.records.rounds = vec![round(1, 1), round(2, 2)];
         work.records.returned = vec![returned(2, 3)];

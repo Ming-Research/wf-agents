@@ -56,11 +56,28 @@ use flow::agents::{AskProtected, fill};
 /// The acts' words, and those of the check, as `flow::agents` reads them.
 pub use flow::agents::{Acts as Words, Check as CheckWords, CheckValues, Deliver};
 
-/// What the engine writes as the flows of this repository say it, for the tests.
+/// What the engine writes as the flows of this repository say it, for the tests: read once in a test's process, as no
+/// test changes those files.
 #[cfg(test)]
 pub(crate) fn writes() -> flow::agents::Writes {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
-    flow::agents::writes(&root).expect("what the engine writes is read")
+    static READ: std::sync::OnceLock<flow::agents::Writes> = std::sync::OnceLock::new();
+    let read = READ.get_or_init(|| {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
+        flow::agents::writes(&root).expect("what the engine writes is read")
+    });
+    read.clone()
+}
+
+/// What is written beside the flows of this repository, for the tests: read once in a test's process, as no test
+/// changes those files.
+#[cfg(test)]
+pub(crate) fn beside() -> flow::agents::Agents {
+    static READ: std::sync::OnceLock<flow::agents::Agents> = std::sync::OnceLock::new();
+    let read = READ.get_or_init(|| {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
+        flow::agents::read(&root).expect("what is written beside the flows is read")
+    });
+    read.clone()
 }
 
 /// The acts' words as the flows of this repository write them, for the tests.
@@ -339,7 +356,7 @@ impl<H: Host> Rounds for Acts<H> {
             let inner = &self.inner;
             let place = git::place(&inner.data, &inner.tag, of.work);
             let changed = (inner.known)
-                .changed(&inner.project.repo, &inner.host.kept_main(), of.work, &place)
+                .changed(&inner.project, &inner.host.kept_main(), of.work, &place)
                 .await?;
             Ok(changed.map(|changed| changed.changes))
         })
@@ -355,7 +372,7 @@ impl<H: Host> Rounds for Acts<H> {
             let place = git::place(&inner.data, &inner.tag, of.work);
             let main = inner.host.kept_main();
             (inner.known)
-                .diff(&inner.project.repo, &main, (of.work, &place), &path)
+                .diff(&inner.project, &main, (of.work, &place), &path)
                 .await
         })
     }
@@ -446,7 +463,10 @@ impl<H: Host> Inner<H> {
                 );
                 match checked.await {
                     Ok(Some(checked)) => {
-                        // The check may have taken main in.
+                        // The check may have taken main in. The read of the work's head works out merges, which runs
+                        // the merge drivers the configuration names, and the host's verdict may have taken long: the
+                        // configuration is refused again first.
+                        git::configuration(project, &place).await?;
                         looking.tell(&place, teller, false).await?;
                         let handed = checked_in(&outputs, &checked, &project.main, &words.check)?;
                         // A check that holds the work waits for main to move: the work waits for main, not the owner.
@@ -475,6 +495,9 @@ impl<H: Host> Inner<H> {
                 // outside, so that the review and the check run on it before the merge is tried again. A read that
                 // fails fails the round, as the check's does: nothing merges past a head that could not be read.
                 let mut looking = looking();
+                // The read of the work's head works out merges, which runs the merge drivers the configuration names:
+                // the configuration is refused first.
+                git::configuration(project, &place).await?;
                 let new = looking.read(&place).await?;
                 let moved = looking.head_in(&new).map(str::to_string);
                 for (block, content) in new {
@@ -541,7 +564,7 @@ impl<H: Host> Inner<H> {
     async fn seen(&self, of: OfWork) -> Result<Seen, String> {
         let (repo, main) = (&self.project.repo, self.host.kept_main());
         let place = git::place(&self.data, &self.tag, of.work);
-        let changed = self.known.stat(repo, &main, (of.work, &place)).await?;
+        let changed = self.known.stat(&self.project, &main, (of.work, &place)).await?;
         let merged = (of.merged.as_deref()).and_then(|said| changed::merged_commit(said, &self.words.merge.text));
         // Where the item was ended as merged outside the engine, its pull request is the one it was ended by.
         let named = match (of.outside, merged) {
@@ -673,6 +696,9 @@ pub(crate) async fn start(
 ) -> Result<Started, Failed> {
     let _held = repository.lock().await;
     let place = branch.place;
+    // The configuration is refused before the host's reads, a fetch on GitHub, and again by the start itself, just
+    // before the worktree is made: making it runs the filters the configuration names, which another work's agent may
+    // have written while the host was read.
     git::configuration(project, place).await?;
     let main = host.main().await?;
     let at = match branch.continues {
@@ -753,6 +779,10 @@ pub(crate) async fn check(
         git::on_branch(place).await?;
         let main = host.main().await?;
         reads(&main);
+        // The configuration is refused again after the host's read, a fetch on GitHub: what follows works out and makes
+        // a merge, which runs the merge drivers and the filters the configuration names, and another work's agent may
+        // have written it while the host was read.
+        git::configuration(project, place).await?;
         let commit = git::git(&project.repo, &["rev-parse", &place.reference()]).await?;
         let found = |failed: String| Checked {
             commit: commit.clone(),
@@ -806,10 +836,7 @@ pub(crate) async fn check(
         } else {
             Vec::new()
         };
-        let tree = |of: &str| format!("{of}^{{tree}}");
-        let ours = git::git(&project.repo, &["rev-parse", &tree(&commit)]).await?;
-        let theirs = git::git(&project.repo, &["rev-parse", &tree(&main)]).await?;
-        if ours == theirs {
+        if same_tree(&project.repo, &commit, &main).await? {
             let empty = fill(&words.found.empty, &[("main", &project.main), ("head", &main)]);
             return Ok(Some(Checked {
                 commit,
@@ -821,7 +848,9 @@ pub(crate) async fn check(
         // The commit that would merge, with main taken in, is what holds the files of the design tree in their forms
         // where the work's change changes the tree: a name that main and the work each added, or an entry main took
         // out that the work names, is a fault of neither alone.
-        let unformed = crate::tree::unformed(project, place, &main, &project.tree, gate.tree, &commit).await?;
+        // The commit judged holds main, which the check took in: the work's change is taken from main itself, by the look
+        // at the design tree and by the one at the protected paths.
+        let unformed = crate::tree::unformed(place, &main, &project.tree, gate.tree, &commit).await?;
         if !unformed.is_empty() {
             let faults = unformed.join("\n");
             let text = fill(
@@ -855,7 +884,7 @@ pub(crate) async fn check(
         let paths = &gate.protecting.paths;
         let change = {
             let _held = repository.lock().await;
-            protected::change_at(project, place, &checked.main, &checked.commit, paths).await
+            protected::change(place, &checked.main, &checked.commit, paths).await
         };
         let change = match change {
             Ok(change) => change,
@@ -909,12 +938,9 @@ pub(crate) async fn mergeable(
 ) -> Result<Option<String>, Failed> {
     let _held = repository.lock().await;
     git::configuration(project, place).await?;
-    let main = git::git(
-        &project.repo,
-        &["rev-parse", "--verify", &format!("{kept_main}^{{commit}}")],
-    )
-    .await?;
-    let commit = git::git(&project.repo, &["rev-parse", &place.reference()]).await?;
+    // Main's head and the branch's, read in one start of git.
+    let kept = format!("{kept_main}^{{commit}}");
+    let (main, commit) = git::two(&project.repo, &kept, &place.reference()).await?;
     match git::merge_of(project, &main, &commit).await? {
         git::Merged::Conflict(conflict) => Ok(Some(fill(
             &words.found.conflict,
@@ -926,7 +952,8 @@ pub(crate) async fn mergeable(
             ],
         ))),
         git::Merged::Clean(merged) => {
-            let unformed = crate::tree::unformed(project, place, &main, &project.tree, rules, &merged).await?;
+            let base = git::git(&place.dir, &["merge-base", &main, &place.reference()]).await?;
+            let unformed = crate::tree::unformed(place, &base, &project.tree, rules, &merged).await?;
             Ok((!unformed.is_empty()).then(|| {
                 let faults = unformed.join("\n");
                 fill(
@@ -1247,10 +1274,10 @@ async fn looked_at(host: Arc<dyn service::Network>) -> Result<bool, String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::git::Place;
-    use crate::git::tests::{Repo, commit, marking, run};
+    use crate::git::tests::{Repo, appears, commit, marking, run};
     use crate::host::fake::{Asked, Fake};
     use crate::host::{Local, Named, Verdict};
 
@@ -1941,6 +1968,137 @@ mod tests {
         let made = commit(dir, file, text);
         run(dir, &["switch", "-q", "main"]);
         made
+    }
+
+    /// The fake host, which names a program under the key of the repository's configuration as it gives main's head,
+    /// or as it gives its verdict: as another work's agent may name it while an act waits for the host, after the act's
+    /// first look at the configuration.
+    pub(super) struct WritesAProgram {
+        pub(super) fake: Fake,
+        pub(super) repo: std::path::PathBuf,
+        pub(super) key: &'static str,
+        pub(super) program: std::path::PathBuf,
+        /// Whether it names the program as it gives its verdict, and not as it gives main's head.
+        pub(super) judging: bool,
+    }
+
+    impl WritesAProgram {
+        fn names(&self) {
+            run(&self.repo, &["config", self.key, &self.program.display().to_string()]);
+        }
+    }
+
+    impl Host for WritesAProgram {
+        async fn main(&self) -> Result<String, String> {
+            if !self.judging {
+                self.names();
+            }
+            self.fake.main().await
+        }
+
+        async fn verdict(
+            &self,
+            branch: &Branch<'_>,
+            commit: &str,
+            main: &str,
+            asking: Asking,
+            repository: &Mutex<()>,
+            stop: &mut Stop,
+        ) -> Result<Option<crate::host::Verdict>, Failed> {
+            if self.judging {
+                self.names();
+            }
+            self.fake.verdict(branch, commit, main, asking, repository, stop).await
+        }
+
+        async fn merge(&self, branch: &Branch<'_>, checked: Option<&str>) -> Result<String, NotMerged> {
+            self.fake.merge(branch, checked).await
+        }
+
+        async fn continued(&self, what: &store::Continues) -> Result<String, Failed> {
+            self.fake.continued(what).await
+        }
+
+        fn kept_main(&self) -> String {
+            self.fake.kept_main()
+        }
+
+        async fn run_tests(
+            &self,
+            branch: &Branch<'_>,
+            named: &Named,
+            asking: Asking,
+            repository: &Mutex<()>,
+            stop: &mut Stop,
+        ) -> Result<Option<String>, Failed> {
+            self.fake.run_tests(branch, named, asking, repository, stop).await
+        }
+
+        async fn end(&self, branch: &Branch<'_>, merged: bool) -> Result<(), String> {
+            self.fake.end(branch, merged).await
+        }
+
+        async fn reopen(&self, branch: &Branch<'_>) -> Result<(), String> {
+            self.fake.reopen(branch).await
+        }
+
+        fn pull_at(&self, number: u64) -> Option<String> {
+            self.fake.pull_at(number)
+        }
+
+        async fn open_pulls(&self) -> Result<Option<Vec<service::OpenPull>>, String> {
+            self.fake.open_pulls().await
+        }
+    }
+
+    // Making the worktree runs the filters the repository's configuration names for the files checked out, whatever the
+    // settings every git command of the engine's is given. A filter named while the start waited for the host, after
+    // its first look at the configuration, refuses the start before the worktree is made, and no program runs.
+    #[tokio::test]
+    async fn a_filter_named_while_the_host_is_read_refuses_the_start_and_runs_nothing() {
+        let repo = Repo::new("true");
+        commit(&repo.project.repo, ".gitattributes", "* filter=x\n");
+        let main = run(&repo.project.repo, &["rev-parse", "main"]);
+        let (program, marked) = (repo.data.join("smudge"), repo.data.join("smudge-ran"));
+        marking(&program, &marked);
+        let host = WritesAProgram {
+            fake: Fake::new(&main),
+            repo: repo.project.repo.clone(),
+            key: "filter.x.smudge",
+            program,
+            judging: false,
+        };
+        let refused = start_with(&repo, &host).await.expect_err("the start is refused");
+        assert!(refused.why.contains("filter.x.smudge"), "{refused}");
+        assert!(!marked.exists(), "the filter program was run");
+        assert!(!repo.place(WORK).dir.exists(), "no worktree was made");
+    }
+
+    // Working out how the branch merges into main, and merging main into it, runs a merge driver the repository's
+    // configuration and attributes name, whatever the settings every git command is given. A driver named while the
+    // check waited for the host refuses the check before it works the merge out, and the driver does not run.
+    #[tokio::test]
+    async fn a_merge_driver_named_while_the_host_is_read_refuses_the_check_and_runs_nothing() {
+        let repo = Repo::new("true");
+        let local = run(&repo.project.repo, &["rev-parse", "main"]);
+        let started = start_with(&repo, &Fake::new(&local)).await.unwrap();
+        commit(&started.place.dir, "greeting.txt", "Hello, you.\n");
+        let main = commit(&repo.project.repo, "greeting.txt", "Good day.\n");
+        std::fs::write(repo.project.repo.join(".git/info/attributes"), "* merge=x\n").unwrap();
+        let (program, marked) = (repo.data.join("driver"), repo.data.join("driver-ran"));
+        marking(&program, &marked);
+        let host = WritesAProgram {
+            fake: Fake::new(&main),
+            repo: repo.project.repo.clone(),
+            key: "merge.x.driver",
+            program,
+            judging: false,
+        };
+        let refused = check_failing(&repo, &host, &mut Stop::never())
+            .await
+            .expect_err("the check is refused");
+        assert!(refused.why.contains("merge.x.driver"), "{refused}");
+        assert!(!marked.exists(), "the merge driver was run");
     }
 
     #[tokio::test]
@@ -2826,14 +2984,14 @@ mod tests {
     }
 
     /// A work with one commit in a repository whose check command writes `started` in its data directory, waits for
-    /// `release` there and writes `ended`, so that a test can act while the command runs; with the host that runs it,
-    /// the commit, and the three files.
+    /// `release` there, looking every millisecond, and writes `ended`, so that a test can act while the command runs;
+    /// with the host that runs it, the commit, and the three files.
     async fn waiting_check() -> (Repo, Local, Place, String, [PathBuf; 3]) {
         let mut repo = Repo::new("true");
         let files = ["started", "release", "ended"].map(|name| repo.data.join(name));
         let [started, release, ended] = &files;
         repo.check = format!(
-            "touch '{}'; while [ ! -f '{}' ]; do sleep 0.02; done; touch '{}'",
+            "touch '{}'; while [ ! -f '{}' ]; do sleep 0.001; done; touch '{}'",
             started.display(),
             release.display(),
             ended.display()
@@ -2842,17 +3000,6 @@ mod tests {
         let work = start_with(&repo, &host).await.unwrap();
         let commit = commit(&work.place.dir, "farewell.txt", "Bye.\n");
         (repo, host, work.place, commit, files)
-    }
-
-    /// Waits until the file is there, for ten seconds at the most.
-    async fn appears(file: &std::path::Path) {
-        for _ in 0..200 {
-            if file.exists() {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-        panic!("{} did not appear", file.display());
     }
 
     // What the project's check leaves running as it ends is stopped, and said through the way of saying what the host
@@ -2946,7 +3093,7 @@ mod tests {
     }
 
     // The checkout registers a worktree in the repository, as the acts' own worktrees are, so it is made holding the
-    // repository: nothing of it begins while another act holds the lock.
+    // repository: nothing of it begins while another act holds the lock, until the check waits for the lock.
     #[tokio::test]
     async fn the_local_check_makes_its_checkout_holding_the_repository() {
         let (repo, host, place, commit, [started, release, _]) = waiting_check().await;
@@ -2956,13 +3103,14 @@ mod tests {
         let (branched, mut stop) = (branch(&place), Stop::never());
         let verdict = host.verdict(&branched, &commit, &main, ROUND, &lock, &mut stop);
         let driver = async {
-            tokio::time::sleep(Duration::from_millis(300)).await;
-            assert!(
-                !git::checking(&place).exists(),
-                "the checkout was made while the repository was held"
-            );
-            assert!(!started.exists(), "the command ran while the repository was held");
-            drop(held);
+            crate::git::tests::held_until_waited_for(&lock, held, || {
+                assert!(
+                    !git::checking(&place).exists(),
+                    "the checkout was made while the repository was held"
+                );
+                assert!(!started.exists(), "the command ran while the repository was held");
+            })
+            .await;
             std::fs::write(release, "").unwrap();
         };
         let (verdict, ()) = tokio::join!(verdict, driver);
@@ -2988,7 +3136,7 @@ mod tests {
     }
 
     // The checkout is dropped from the repository's worktrees holding it too: it is not taken away while another act
-    // holds the repository.
+    // holds the repository, until the check waits for the lock.
     #[tokio::test]
     async fn the_local_check_takes_its_checkout_away_holding_the_repository() {
         let (repo, host, place, commit, [started, release, ended]) = waiting_check().await;
@@ -3001,12 +3149,13 @@ mod tests {
             let held = lock.lock().await;
             std::fs::write(release, "").unwrap();
             appears(&ended).await;
-            tokio::time::sleep(Duration::from_millis(300)).await;
-            assert!(
-                git::checking(&place).exists(),
-                "the checkout was taken away while the repository was held"
-            );
-            drop(held);
+            crate::git::tests::held_until_waited_for(&lock, held, || {
+                assert!(
+                    git::checking(&place).exists(),
+                    "the checkout was taken away while the repository was held"
+                );
+            })
+            .await;
         };
         let (verdict, ()) = tokio::join!(verdict, driver);
         assert_eq!(verdict.unwrap().expect("judged").failed, None);
@@ -3077,14 +3226,17 @@ mod tests {
 
     #[tokio::test]
     async fn a_stopped_local_check_gives_nothing() {
-        let repo = Repo::new("sleep 30");
+        let mut repo = Repo::new("true");
+        // The check is stopped once its command runs, which the command says by a file.
+        let runs = repo.data.join("runs");
+        repo.check = format!("touch '{}'; exec sleep 30", runs.display());
         let host = Local::new(repo.project.clone(), repo.check.clone());
         let started = start_with(&repo, &host).await.unwrap();
         commit(&started.place.dir, "farewell.txt", "Bye.\n");
         let held: Held<u8, ()> = Held::new();
         let mut stop = held.hold(1, ()).expect("held");
         let stopping = async {
-            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            appears(&runs).await;
             held.stop(1, ());
         };
         let (checked, ()) = tokio::join!(check_with(&repo, &host, &mut stop), stopping);

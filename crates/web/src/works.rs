@@ -1542,8 +1542,8 @@ pub struct Against {
     pub past: bool,
 }
 
-/// The line of a measure's history, which stands past the largest of the values of its kind by as much as that is
-/// past their median.
+/// The line of a measure's history, which stands past the largest of the values of its kind that are left once the top
+/// one in twenty is set aside, by as much as that is past their median.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Line {
@@ -5328,10 +5328,12 @@ pub(crate) mod tests {
         r.returned.push(decide::Returned {
             run: RunId(1),
             at: Seq(8),
+            calls_line: None,
         });
         r.returned.push(decide::Returned {
             run: RunId(2),
             at: Seq(9),
+            calls_line: None,
         });
         r.questions.push(asked("how", "design", 1, 10));
         r.questions.push(asked("which", "write", 2, 11));
@@ -5394,6 +5396,7 @@ pub(crate) mod tests {
         r.returned.push(decide::Returned {
             run: RunId(1),
             at: Seq(3),
+            calls_line: None,
         });
         r.questions.push(Questioned {
             name: "how".to_string(),
@@ -5585,6 +5588,7 @@ pub(crate) mod tests {
             r.returned.push(Returned {
                 run: RunId(run),
                 at: Seq(begun + 1),
+                calls_line: None,
             });
         }
         // The first round ran from 0 to 1 s, the second from 2 s to 3 s, and nothing ran between.
@@ -5658,7 +5662,11 @@ pub(crate) mod tests {
         });
         r.rounds.push(Round { run, at: Seq(3) });
         r.written.push(wrote("write_words", Outsider::Outside, 4));
-        r.returned.push(Returned { run, at: Seq(5) });
+        r.returned.push(Returned {
+            run,
+            at: Seq(5),
+            calls_line: None,
+        });
         r.questions.push(Questioned {
             name: "which".to_string(),
             cell: "write".into(),

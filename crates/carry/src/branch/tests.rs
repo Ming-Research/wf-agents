@@ -227,7 +227,7 @@ async fn each_new_head_is_kept_under_the_engines_own_reference_and_outlives_the_
 
 #[tokio::test]
 async fn a_round_is_given_what_changed_from_each_earlier_version_of_the_tree_and_the_head_to_the_latest() {
-    let (_repo, place) = started().await;
+    let (repo, place) = started().await;
     let dir = &place.dir;
     let first = write(dir, "design/a.md", "One.\n");
     let second = write(dir, "design/b.md", "Two.\n");
@@ -250,9 +250,14 @@ async fn a_round_is_given_what_changed_from_each_earlier_version_of_the_tree_and
             });
         }
     }
-    let changes = changes(&reading_the_branch(), &work, RunId(1), 1, dir, &reading())
-        .await
-        .unwrap();
+    let changes = changes(
+        (&reading_the_branch(), &work),
+        (RunId(1), 1),
+        (&repo.project, &place),
+        &reading(),
+    )
+    .await
+    .unwrap();
     let (tree, head) = (BlockId::from("tree"), BlockId::from("head"));
     let expected = [
         ((tree.clone(), Seq(1)), "design/b.md\ndesign/c.md".to_string()),
@@ -284,7 +289,11 @@ fn asked_for_a_call(entered: bool) -> Work {
         basis: Default::default(),
     });
     records.rounds.push(Round { run, at: Seq(2) });
-    records.returned.push(Returned { run, at: Seq(3) });
+    records.returned.push(Returned {
+        run,
+        at: Seq(3),
+        calls_line: None,
+    });
     records.called.push(Called {
         call,
         run,
@@ -309,7 +318,11 @@ fn asked_for_a_call(entered: bool) -> Work {
             basis: Default::default(),
         });
         records.rounds.push(Round { run, at: Seq(8) });
-        records.returned.push(Returned { run, at: Seq(9) });
+        records.returned.push(Returned {
+            run,
+            at: Seq(9),
+            calls_line: None,
+        });
         records.finished.push(Finished {
             run,
             at: Seq(10),
@@ -358,7 +371,11 @@ fn asked_by(mut work: Work, run: u64, cell: &str, call: u64) -> Work {
         basis: Default::default(),
     });
     work.records.rounds.push(Round { run, at: Seq(12) });
-    work.records.returned.push(Returned { run, at: Seq(13) });
+    work.records.returned.push(Returned {
+        run,
+        at: Seq(13),
+        calls_line: None,
+    });
     work.records.called.push(Called {
         call,
         run,
@@ -475,4 +492,47 @@ async fn a_cell_that_only_reads_holds_nothing_back_while_it_waits_for_its_calls(
     let reading_only = reading_the_branch_on("[lines.engineer]\nreads_only = true");
     let looking = Looking::of(&reading_only, &asked_for_a_call(false), reading(), None);
     assert!(!looking.awaiting && !looking.held);
+}
+
+// What the work's head changed between two of its versions, which a round is given as it begins, is worked out through
+// the agent's merge of main on the branch, which runs a merge driver the repository's configuration names: the
+// configuration is refused before that look, and the driver does not run.
+#[tokio::test]
+async fn a_merge_driver_named_before_a_round_refuses_the_look_at_what_the_head_changed() {
+    let (repo, place) = started().await;
+    let dir = &place.dir;
+    let was = commit(dir, "greeting.txt", "Hello, you.\n");
+    commit(&repo.project.repo, "greeting.txt", "Good day.\n");
+    run(dir, &["merge", "-q", "-s", "ours", "-m", "Take main in", "main"]);
+    let now = run(dir, &["rev-parse", "HEAD"]);
+    let mut work = Work::default();
+    for (at, content) in [(1, was), (2, now)] {
+        work.contents.insert((BlockId::from("head"), Seq(at)), content);
+        work.records.written.push(Written {
+            block: BlockId::from("head"),
+            by: Outsider::Outside,
+            matters: true,
+            value: None,
+            said_to: None,
+            empty: false,
+            at: Seq(at),
+        });
+    }
+    let (program, marked) = (repo.data.join("driver"), repo.data.join("driver-ran"));
+    crate::git::tests::marking(&program, &marked);
+    std::fs::write(repo.project.repo.join(".git/info/attributes"), "* merge=x\n").unwrap();
+    run(
+        &repo.project.repo,
+        &["config", "merge.x.driver", &program.display().to_string()],
+    );
+    let looked = changes(
+        (&reading_the_branch(), &work),
+        (RunId(1), 1),
+        (&repo.project, &place),
+        &reading(),
+    )
+    .await;
+    assert!(!marked.exists(), "the merge driver was run");
+    let refused = looked.expect_err("the look is refused");
+    assert!(refused.contains("merge.x.driver"), "{refused}");
 }

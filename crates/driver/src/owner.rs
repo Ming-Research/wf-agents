@@ -248,7 +248,21 @@ fn at_cell(
         }
         Waited::Calls { runs } => {
             let runs = runs.to_string();
-            let why = fill(&words.calls, &[("cell", cell), ("runs", runs.as_str())]);
+            let (text, samples, allowed) = match decide::calls_line(records, at) {
+                Some(line) if line.whole_flow => (&words.calls_flow, line.samples, line.allowed),
+                Some(line) => (&words.calls_own, line.samples, line.allowed),
+                None => (&words.calls, 0, 0),
+            };
+            let (samples, allowed) = (samples.to_string(), allowed.to_string());
+            let why = fill(
+                text,
+                &[
+                    ("cell", cell),
+                    ("runs", runs.as_str()),
+                    ("samples", samples.as_str()),
+                    ("allowed", allowed.as_str()),
+                ],
+            );
             push(waits, LIMIT.to_string(), why, Ends::LetGo { cell: at.clone() });
         }
         Waited::Answer { question: name } => {
@@ -465,6 +479,7 @@ mod tests {
         work.records.returned.push(Returned {
             run: RunId(1),
             at: Seq(2),
+            calls_line: None,
         });
         let questions = (asked.iter())
             .map(|(name, waits)| Question::Asked {
@@ -659,6 +674,53 @@ mod tests {
         assert_eq!(cell[0].ends, Ends::LetGo { cell: "write".into() });
         let calls = of(&work, &at("write", vec![Waited::Calls { runs: 3 }]));
         assert_eq!(keys(&calls), [LIMIT]);
+        assert!(
+            calls[0].why.contains("the flow's"),
+            "no line was given: {}",
+            calls[0].why
+        );
+    }
+
+    #[test]
+    fn a_limit_of_calls_says_whose_history_gave_the_line_it_stands_at() {
+        let kept_with = |whole_flow| {
+            let mut work = Work::default();
+            work.records.started.push(decide::Started {
+                run: RunId(1),
+                cell: "write".into(),
+                at: Seq(1),
+                because: Vec::new(),
+                basis: BTreeMap::new(),
+            });
+            work.records.returned.push(Returned {
+                run: RunId(1),
+                at: Seq(2),
+                calls_line: Some(decide::CallsLine {
+                    allowed: 5,
+                    samples: 30,
+                    whole_flow,
+                }),
+            });
+            work.records.finished.push(decide::Finished {
+                run: RunId(1),
+                at: Seq(3),
+                writes: Vec::new(),
+                dealt_with: Some(Vec::new()),
+                waits_for: None,
+            });
+            work
+        };
+        let wait = at("write", vec![Waited::Calls { runs: 5 }]);
+        assert_eq!(
+            of(&kept_with(false), &wait)[0].why,
+            "The cell ran 5 times in a row asking for calls and dealing with nothing, which is past its limit: the \
+             line of its own 30 such rows of runs allows 5 at most."
+        );
+        assert_eq!(
+            of(&kept_with(true), &wait)[0].why,
+            "The cell ran 5 times in a row asking for calls and dealing with nothing, which is past its limit: the \
+             line of 30 such rows of runs of every cell of the flow allows 5 at most, the cell's own being too few."
+        );
     }
 
     #[test]
