@@ -159,10 +159,10 @@ fn through_merging(h: &mut H, ms: u64) -> WorkNumber {
 
 // The line a round of the engine's act is stopped at, as the driver gives it a round: drawn from how long the merge
 // rounds of the flow's works took that came back, none from fewer than the policy's two, and none for an agent's cell,
-// whose round the run guard judges. Reference: the formula the owner answered (`2 × x − median`, x the largest value
-// left once the top one in twenty is set aside, at least one), worked out here by hand: of 4, 5, 6 and 9 seconds it is
-// 2 × 6 − 5.5 = 6.5 seconds, of 4 and 5 it is 2 × 4 − 4.5 = 3.5 seconds. Fails where the wiring of the history to the
-// round's lines is missing or draws on another cell's rounds, or on the writer's time.
+// whose round the run guard judges. The arithmetic of the line is `history::tests`'; this is its wiring. Reference: the
+// line of a history, `2 × x − median` with x the largest value left once the top one in twenty is set aside, at least
+// one, worked out by hand: of 4 and 5 seconds it is 2 × 4 − 4.5 = 3.5 seconds. Fails where the wiring of the history to
+// the round's lines is missing, or draws on another cell's rounds or on the writer's time.
 #[test]
 fn the_line_a_round_of_the_merge_is_stopped_at_is_drawn_from_the_merge_rounds_that_came_back() {
     let mut h = harness();
@@ -178,9 +178,6 @@ fn the_line_a_round_of_the_merge_is_stopped_at_is_drawn_from_the_merge_rounds_th
     );
     through_merging(&mut h, 5_000);
     assert_eq!(h.d().lines(fresh, merge).act_time, Some(3_500.0));
-    through_merging(&mut h, 6_000);
-    through_merging(&mut h, 9_000);
-    assert_eq!(h.d().lines(fresh, merge).act_time, Some(6_500.0));
     assert_eq!(
         h.d().lines(fresh, write).act_time,
         None,
