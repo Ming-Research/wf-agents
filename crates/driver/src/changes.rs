@@ -403,7 +403,9 @@ pub fn merging(flow: &Compiled, work: &Work) -> bool {
 /// Whether a round of the flow's last cell is under way: the work's merge is being made, and a cancel that came now
 /// would meet it ([`Unchangeable::MergeUnderWay`]).
 pub fn merge_under_way(flow: &Compiled, work: &Work) -> bool {
-    flow.cells.last().is_some_and(|last| work.run_under_way(&last.id).is_some())
+    flow.cells
+        .last()
+        .is_some_and(|last| work.run_under_way(&last.id).is_some())
 }
 
 /// Whether the work has made its branch: a run of a cell whose act starts a work has handed in its return. A run that

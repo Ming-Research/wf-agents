@@ -482,7 +482,11 @@ mod tests {
             ),
             (
                 Unchangeable::MergeUnderWay,
-                &["merge of the work of #7 is under way", "counts if it lands", "cancel again"],
+                &[
+                    "merge of the work of #7 is under way",
+                    "counts if it lands",
+                    "cancel again",
+                ],
             ),
             (
                 Unchangeable::Ended(End::Cancelled),
@@ -533,7 +537,7 @@ mod tests {
             says(&words, parts);
             all.insert(words);
         }
-        assert_eq!(all.len(), 15, "two reasons are said alike: {all:?}");
+        assert_eq!(all.len(), 16, "two reasons are said alike: {all:?}");
     }
 
     #[test]

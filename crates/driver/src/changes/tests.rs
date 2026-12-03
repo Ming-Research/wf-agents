@@ -330,7 +330,10 @@ fn a_cancel_is_refused_while_a_round_of_the_last_cell_is_under_way_and_taken_oth
     // An item that has ended answers that it has, whatever its last cell was doing.
     for end in [End::Merged, End::Cancelled, End::MergedOutside] {
         let mut items = with(graph(), 5, Gone::Ended(end));
-        items.get_mut(&ItemNumber(5)).expect("the item is there").merge_under_way = true;
+        items
+            .get_mut(&ItemNumber(5))
+            .expect("the item is there")
+            .merge_under_way = true;
         assert_eq!(one(&items, 5, Asked::Cancel), unchangeable(Unchangeable::Ended(end)));
     }
 }
