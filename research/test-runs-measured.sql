@@ -152,3 +152,49 @@ y AS (
   FROM x)
 SELECT model, a, b, count(*) AS n, sum(u) AS u, sum(fr) AS fr, sum(w) AS w, sum(rd) AS rd, sum(o) AS o
 FROM y GROUP BY model, a, b;
+
+-- 9. What the rule built removes, for the way the owner took: the end of a log beneath this project's `test` job, in a
+-- result that lists a test as failed or stopped and none as not built; and the tests that passed.
+WITH g AS (
+  SELECT f.work, CAST(json_extract(j.value, '$.Whole.version') AS INTEGER) AS version
+  FROM filled f JOIN started s ON s.work = f.work AND s.run = f.run, json_each(f.filled) j
+  WHERE s.cell = 'T2' AND f.filled LIKE '%"block":"test_runs"%' AND json_extract(j.value, '$.Whole.block') = 'test_runs'),
+v AS (
+  SELECT c.work, c.version, c.content AS c, length(c.content) AS len
+  FROM g JOIN contents c ON c.work = g.work AND c.block = 'test_runs' AND c.version = g.version
+  WHERE octet_length(c.content) < 65536),
+p AS (
+  SELECT work, version, c, len,
+    instr(c, char(10)||'The tests that did not pass:'||char(10)) AS pf,
+    instr(c, char(10)||'The jobs:'||char(10)) AS pj,
+    instr(c, char(10)||'The tests that passed:'||char(10)) AS pp,
+    instr(c, char(10)||'The tests the fast check''s time did not let finish:') AS ps,
+    instr(c, '(The result is cut here') AS pc,
+    instr(c, char(10)||'- test: failed') AS tj,
+    instr(c, 'Ming-Research/wf-agents/actions') > 0 AS wf,
+    instr(c, ': not built: ') > 0 AS nb
+  FROM v),
+e AS (
+  SELECT *,
+    CASE WHEN pf > 0 THEN min(len + 1, iif(pj > pf, pj, len + 1), iif(pp > pf, pp, len + 1), iif(ps > pf, ps, len + 1),
+      iif(pc > pf, pc, len + 1)) - pf ELSE 0 END AS failed_len,
+    CASE WHEN pp > 0 THEN min(len + 1, iif(pc > pp, pc, len + 1)) - pp ELSE 0 END AS passed_len,
+    CASE WHEN tj > 0 THEN tj + instr(substr(c, tj + 1), char(10)) ELSE 0 END AS e1
+  FROM p),
+f AS (
+  SELECT *, (e1 > 0 AND substr(c, e1 + 1, 42) = '  The end of what its failed step printed:') AS has_tail, e1 + 44 AS fs
+  FROM e),
+h AS (SELECT *, CASE WHEN has_tail THEN substr(c, fs, instr(substr(c, fs), char(10)) - 1) ELSE '' END AS fence FROM f),
+k AS (SELECT *, CASE WHEN has_tail THEN instr(substr(c, fs + length(fence)), char(10)||fence) ELSE 0 END AS rel FROM h),
+t AS (
+  SELECT *,
+    CASE WHEN has_tail THEN (CASE WHEN rel > 0 THEN fs + 2 * length(fence) + rel ELSE iif(pc > 0, pc, len + 1) END) - e1
+      ELSE 0 END AS tail_len,
+    (has_tail AND wf AND NOT nb AND ((pf > 0 AND instr(substr(c, pf, failed_len), ': failed') > 0) OR ps > 0)) AS removable
+  FROM k)
+SELECT count(*) AS given, sum(len) AS chars, sum(passed_len) AS passed, sum(has_tail AND wf) AS test_tails,
+  sum(CASE WHEN has_tail AND wf THEN tail_len ELSE 0 END) AS test_tail_chars,
+  sum(has_tail AND wf AND nb) AS test_tails_with_unbuilt, sum(removable) AS removable_n,
+  sum(CASE WHEN removable THEN tail_len ELSE 0 END) AS removable_chars, sum(has_tail AND rel = 0) AS tails_unclosed,
+  sum(pc > 0) AS cut
+FROM t;

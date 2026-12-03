@@ -104,6 +104,26 @@ On the same 23,524,213 characters (query 3 unless said):
   fixed and roughly 45% after. To give exactly those, the implementation would have to list the calls by number in a
   field the engine reads, and the engine to give a datum by what another names.
 
+### The way taken, counted by the rule it builds
+
+The owner took the tests that passed left out, with the fault fixed. "The fault fixed" above counts the first log end
+of any result that also lists tests as not passing, which is wider than the rule built: a log end stays beneath a job
+none of whose own tests failed, stopped or went unstarted (`lint`, say, beside failed tests), and beneath a job one of
+whose own units was not built, since the compiler's whole error is only in the log. Query 9 counts only what the rule
+removes: a log end beneath this project's `test` job, in a result that lists a test of it as failed or stopped and none
+as not built. On 2026-12-02, later the same day as the counts above, the rounds of the test review had been given
+4,784 versions that `query` can read, 24,146,557 characters:
+
+| part | characters | share |
+| --- | --- | --- |
+| every log end beneath the `test` job (1,690 of them) | 6,602,432 | 27% |
+| of which the rule removes (1,527; 133 are kept for a unit not built) | 5,964,822 | 25% |
+| the tests that passed | 3,611,782 | 15% |
+| the way taken: both left out | 9,576,604 | 40% |
+
+190 of these versions were cut at the datum's bound, so on them part of what is left out would have been beyond the cut
+anyway; and 5 log ends were cut before their end, so they are counted to the cut. Both make 40% a little high.
+
 ## 6. What this does not show
 
 - No round was replayed: that the review judges the same from a shorter version is not shown here. A run's result is
