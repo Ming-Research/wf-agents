@@ -190,6 +190,30 @@ fn a_write_said_not_to_matter_by_a_run_that_did_not_see_what_it_wrote_over_is_no
     );
 }
 
+// A round told of the version a person wrote while it was under way, which is put in to it, saw the meaning it writes
+// over: its write said not to matter keeps that meaning, as it does where the round began with it.
+#[test]
+fn a_write_said_not_to_matter_by_a_run_told_of_what_it_wrote_over_after_its_round_began_keeps_that_meaning() {
+    let (mut w, _, known, _) = planned();
+    w.person_writes("background");
+    let run = w.start("research");
+    let rewritten = w.person_writes("plan");
+    let at = w.tick();
+    w.records.put_in.push(PutIn {
+        run,
+        block: "plan".into(),
+        version: rewritten,
+        at,
+    });
+    let wrote = w.finish("research", &[("plan", DoesNotMatter)]);
+    let all = decide::versions(&w.records);
+    let versions = &all[&BlockId::from("plan")];
+    let meaning = |at: Seq| versions.iter().find(|v| v.at == at).map(|v| v.meaning);
+    assert_eq!(meaning(known), Some(Some(known)));
+    assert_eq!(meaning(rewritten), Some(Some(rewritten)));
+    assert_eq!(meaning(wrote), Some(Some(rewritten)));
+}
+
 #[test]
 fn of_two_cells_that_write_one_block_the_latest_write_is_current_whoever_wrote_it() {
     let cells = vec![

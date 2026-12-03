@@ -4,5 +4,6 @@
 title = "Look at whether the work merges"
 kind = "engine"
 act = "mergeable"
+requires = { test = "handed_in" }
 watches = ["head", "main"]
 outputs = ["mergeable_found"]

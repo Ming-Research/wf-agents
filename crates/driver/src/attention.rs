@@ -14,8 +14,9 @@
 //! ([`crate::nightly`]), since the red began; a red that comes back after main moved on, with no test having passed on
 //! it between, is the same red, since the same time. A nightly workflow that has not run as it usually does, or that
 //! GitHub refused, is another line about no work, since its latest reading. An observation the engine added is a line of
-//! its own kind too, for a work that had ended and could not take what happened to it: the engine could not pause it, and
-//! the observation stands until an item whose work is not cancelled takes it in, or it is deleted.
+//! its own kind too, for a work that had ended, or whose round is being stopped, and could not take what happened to
+//! it: the engine could not pause it, and the observation stands until an item whose work is not cancelled takes it in,
+//! or it is deleted.
 //!
 //! Everything here is read from the records (principle state-from-records), but the observations the engine added,
 //! which are kept in no work's records. How a work stands is what the deciding code decides on its records; since when
@@ -83,8 +84,9 @@ pub enum Heed {
         workflow: String,
         reason: Reason,
     },
-    /// The engine added this observation, for a work that had ended and could not take what happened to it, and no item
-    /// has taken it in: it stands until one does or it is deleted. It is the work's, though the work is no one's to move.
+    /// The engine added this observation, for a work that had ended, or whose round is being stopped, and could not
+    /// take what happened to it, and no item has taken it in: it stands until one does or it is deleted. It is the
+    /// work's, though the work is no one's to move.
     Observed {
         observation: u64,
         title: Option<String>,
@@ -405,7 +407,8 @@ pub fn on_items(waited: &Waited) -> bool {
         | Waited::Slot
         | Waited::Turn(_)
         | Waited::Answer { .. }
-        | Waited::Outside { .. } => false,
+        | Waited::Outside { .. }
+        | Waited::New { .. } => false,
     }
 }
 
@@ -708,6 +711,40 @@ mod tests {
         compile(&source, &has).expect("the definition compiles")
     }
 
+    /// A flow of one cell, the merge, which runs on a block people write and nothing else.
+    fn flow_of_a_last_cell() -> Compiled {
+        let text = r#"
+            name = "small"
+            order = ["merge"]
+            [limits]
+            runs = 2
+            returns = 2
+            calls = 3
+        "#;
+        let merge = r#"
+            title = "Merge"
+            kind = "engine"
+            act = "merge"
+            watches = ["request"]
+            outputs = ["merged"]
+        "#;
+        let source = Source {
+            flow: text.to_string(),
+            cells: [("merge".to_string(), merge.to_string())].into(),
+            files: test_support::texts(&[
+                (&flow::waits_file(), include_str!("../../../flow/agents/waits.toml")),
+                ("lines/main.toml", ""),
+                ("blocks/request.toml", "from = \"owner\"\n"),
+                ("blocks/merged.toml", "shown = true\n"),
+            ]),
+        };
+        let has = Has {
+            acts: ["merge".to_string()].into(),
+            ..Has::default()
+        };
+        compile(&source, &has).expect("the definition compiles")
+    }
+
     /// What is read of the work, held on this flow as the version installed.
     fn read<T>(flow: &Compiled, work: &Work, read: impl FnOnce(&Kept<'_>) -> T) -> T {
         read_added(flow, work, Time(0), read)
@@ -751,6 +788,22 @@ mod tests {
             value: value.map(str::to_string),
         };
         engine::handle(flow, work, now, event).expect("the write is taken");
+    }
+
+    // A work at its last cell, which nothing new runs, waits for a new version of the block that runs it, which the owner
+    // writes: it stands on the owner, in the one list of what waits on them, and not as a work that goes on, which no
+    // line of the planner's list would say needs anyone. Fails where it stands as going.
+    #[test]
+    fn a_work_at_its_last_cell_waiting_for_a_block_the_owner_writes_stands_on_the_owner() {
+        let flow = flow_of_a_last_cell();
+        let work = Work::default();
+        let standing = read(&flow, &work, |of| Standing::of(of, &of.work.records));
+        assert_eq!(
+            standing,
+            Standing::Owner {
+                keys: vec!["write-request".to_string()],
+            }
+        );
     }
 
     // A work with no moment at all has stood as it does since it was added, and not since the start of 1970. Fails where

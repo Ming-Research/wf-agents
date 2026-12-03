@@ -122,6 +122,47 @@ fn a_test_of_content_holds_while_a_block_it_reads_holds_anything_one_never_writt
     assert_eq!(next(&w), "reviewer");
 }
 
+/// A test of all the content: it holds only where every block it reads holds anything, so that one never written, or
+/// written holding nothing, keeps it from holding whatever the others hold.
+#[test]
+fn a_test_of_all_content_holds_only_while_every_block_it_reads_holds_anything() {
+    // A planner writing a plan and two kinds of notes from a brief; a reviewer, run only where both kinds hold anything;
+    // and the merge, run by the plan.
+    let annotated = || {
+        let cells = vec![
+            cell("planner", &["brief"], &["plan", "edits", "notes"]),
+            on_test("both_held", cell("reviewer", &["plan", "edits", "notes"], &["review"])),
+            cell("merge", &["plan"], &[]),
+        ];
+        let both = Test {
+            kind: TestKind::AllContent,
+            reads: vec!["edits".into(), "notes".into()],
+            is: None,
+        };
+        World::with_tests(cells, tests(&[("both_held", both)]))
+    };
+    let after = |writes: &[(&str, support::Says)]| {
+        let mut w = annotated();
+        w.person_writes("brief");
+        w.run("planner", writes);
+        next(&w)
+    };
+    // Neither written, or only one, or the other: the reviewer is skipped, and the merge runs for the plan.
+    assert_eq!(after(&[("plan", Matters)]), "merge");
+    assert_eq!(after(&[("plan", Matters), ("edits", Matters)]), "merge");
+    assert_eq!(after(&[("plan", Matters), ("notes", Matters)]), "merge");
+    // Both written, but one holding nothing: still skipped.
+    assert_eq!(
+        after(&[("plan", Matters), ("edits", Matters), ("notes", Nothing)]),
+        "merge"
+    );
+    // Both holding something run it.
+    assert_eq!(
+        after(&[("plan", Matters), ("edits", Matters), ("notes", Matters)]),
+        "reviewer"
+    );
+}
+
 /// An asker writing whether a judge runs, from a brief; the judge, run only when asked to, writing a verdict; and the
 /// merge, which waits while the verdict stands at no. The judge's condition is on the asker's choice, or a named test
 /// of it where `by_test`.

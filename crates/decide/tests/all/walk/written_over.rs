@@ -35,6 +35,7 @@ fn a_block_written_by_another_since_the_round_was_told_of_it_stands_at_a_later_v
     let standing = Standing {
         told: None,
         latest: None,
+        saw: false,
         value: None,
         empty: false,
         added: false,
@@ -45,6 +46,7 @@ fn a_block_written_by_another_since_the_round_was_told_of_it_stands_at_a_later_v
     let standing = Standing {
         told: None,
         latest: Some(opinion),
+        saw: false,
         value: None,
         empty: false,
         added: false,
