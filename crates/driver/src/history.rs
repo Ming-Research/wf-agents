@@ -743,6 +743,30 @@ mod tests {
         );
     }
 
+    /// What came back of a round: a return, or a failure in passing.
+    fn back_of(returned: bool) -> Back {
+        if returned {
+            Back::Returned {
+                dealt_with: Vec::new(),
+                handed: Vec::new(),
+                asks: Vec::new(),
+                found: Vec::new(),
+                said: work::Said::default(),
+                engine: Vec::new(),
+                waits_for: None,
+                read: Vec::new(),
+                protected: Default::default(),
+            }
+        } else {
+            Back::Failed {
+                why: "the host did not answer".to_string(),
+                failure: Failure::Passing,
+                resets: None,
+                hindrance: None,
+            }
+        }
+    }
+
     /// A work whose runs each began one round at the places and times given, and whose round came back as it says:
     /// `Some(true)` returned, `Some(false)` failed, none still under way. Each entry is a run of the cell, the time the
     /// round began, and how many milliseconds it took.
@@ -776,26 +800,7 @@ mod tests {
                     calls_line: None,
                 });
                 moment(place + 2, began + took);
-                let kept = if *returned {
-                    Back::Returned {
-                        dealt_with: Vec::new(),
-                        handed: Vec::new(),
-                        asks: Vec::new(),
-                        found: Vec::new(),
-                        said: work::Said::default(),
-                        engine: Vec::new(),
-                        waits_for: None,
-                        read: Vec::new(),
-                        protected: Default::default(),
-                    }
-                } else {
-                    Back::Failed {
-                        why: "the host did not answer".to_string(),
-                        failure: Failure::Passing,
-                        resets: None,
-                        hindrance: None,
-                    }
-                };
+                let kept = back_of(*returned);
                 work.back.insert((run, 1), kept);
             }
             place += 3;
@@ -831,6 +836,48 @@ mod tests {
         assert!(
             gone.iter().all(|round| round.cell.is_none()),
             "a cell the flow installed lacks is the flow's alone"
+        );
+    }
+
+    // A run whose first round failed and whose second, tried again, came back: each round is measured by its own return,
+    // and only the second is history. Fails where a round is paired with the first return of its run, or with the wrong
+    // one.
+    #[test]
+    fn the_second_round_of_a_run_is_measured_by_its_own_return_and_a_failed_first_round_is_no_history() {
+        let mut work = Work::default();
+        let run = RunId(1);
+        let at = |n: u64| decide::Seq(n);
+        work.records.started.push(decide::Started {
+            run,
+            cell: CellId::from("merge"),
+            at: at(1),
+            because: Vec::new(),
+            basis: Default::default(),
+        });
+        // The first round began at 1,000 ms and failed at 1,040; the second began at 2,000 and came back at 2,090.
+        for (round, returned, began, ended) in [(2, 3, 1_000, 1_040), (5, 6, 2_000, 2_090)] {
+            work.records.rounds.push(decide::Round { run, at: at(round) });
+            work.records.returned.push(decide::Returned {
+                run,
+                at: at(returned),
+                calls_line: None,
+            });
+            for (place, time) in [(round, began), (returned, ended)] {
+                work.moments.push(work::Moment {
+                    from: at(place),
+                    at: work::Time(time),
+                });
+            }
+        }
+        work.back.insert((run, 1), back_of(false));
+        work.back.insert((run, 2), back_of(true));
+        let read = act_rounds_read(&work, &|cell| Some(cell.clone()));
+        assert_eq!(
+            read,
+            vec![ActRound {
+                cell: Some(CellId::from("merge")),
+                ms: 90
+            }]
         );
     }
 
