@@ -16,7 +16,9 @@ use store::{Store, WorkNumber};
 use tower::ServiceExt;
 use work::{Fill, RanOn};
 
-use crate::routes::{Running, add_item, get_json, greeted, pass, post, refused, running, running_carried, trial_script};
+use crate::routes::{
+    Running, add_item, get_json, greeted, pass, post, refused, running, running_carried, trial_script,
+};
 
 /// The script's agents, keeping for each round, by its work, run and number, what it is said here to have been told
 /// and what its agent was seen doing, and the system prompt of the engineer's first session of the first work.
