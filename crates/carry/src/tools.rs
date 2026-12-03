@@ -633,6 +633,7 @@ pub(crate) mod tests {
     use crate::git::tests::{Repo, TAG};
     use crate::host::Local;
     use crate::host::fake::{Asked, Fake};
+    use crate::programs::Git;
 
     const WORK: WorkNumber = WorkNumber(1);
 
@@ -1387,7 +1388,7 @@ pub(crate) mod tests {
             .await)
             .expect("it runs")
             .expect("nothing stopped it");
-        let commit = git::git(&repo.project.repo, &["rev-parse", &place.reference()])
+        let commit = git::git(Git::Read, &repo.project.repo, &["rev-parse", &place.reference()])
             .await
             .unwrap();
         let mut readings = Vec::new();
@@ -1771,7 +1772,7 @@ pub(crate) mod tests {
             true,
         )
         .await;
-        let head = git::git(&repo.place(WORK).dir, &["rev-parse", "HEAD"]).await.unwrap();
+        let head = git::git(Git::Read, &repo.place(WORK).dir, &["rev-parse", "HEAD"]).await.unwrap();
         let (standing, tests) = said
             .split_once("\n\n")
             .expect("the lock text, a blank line, the tests' result");

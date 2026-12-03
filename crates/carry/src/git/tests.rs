@@ -335,18 +335,19 @@ fn a_works_branch_is_named_by_a_number_and_an_installations_tag_of_any_installat
     }
 }
 
-// Every git command is made by `build`: started by its path, so that the standard library starts it with
-// `posix_spawn`, not `fork`, given the settings of `SAFE` before its own arguments, and given of the engine's
-// environment only what is kept, with what the command is given beside. It builds a command and starts nothing. That
-// the environment is cleared first is not seen here (`get_envs` does not tell of `env_clear`): the test `git_sites`
-// of the command crate holds that git is started nowhere else, and `build` has the one `env_clear`.
+// Every git command of the engine's is made by `build`, through the entry of `crate::programs`: started by its path,
+// so that the standard library starts it with `posix_spawn`, not `fork`, given the settings of `SAFE` before its own
+// arguments, and given of the engine's environment only what is kept, with what the command is given beside. It builds
+// a command and starts nothing. That the environment is cleared first, for every purpose of git, is held by
+// `every_git_command_is_given_safe_and_only_what_is_kept_of_a_cleared_environment` of `crate::programs`; clippy refuses
+// a command made anywhere but the entry.
 #[test]
 fn git_is_started_by_its_path_with_safe_given_only_what_is_kept_of_the_environment() {
     let with = With {
         settings: Vec::new(),
         env: vec![("GIT_SSH_COMMAND".to_string(), "ssh".to_string())],
     };
-    let git = build(Path::new("/"), &with, &["status"]);
+    let git = build(Git::Read, Path::new("/"), &with, &["status"]);
     let program = Path::new(git.get_program());
     assert!(program.is_absolute(), "{}", program.display());
     assert_eq!(program.file_name(), Some(std::ffi::OsStr::new("git")));
@@ -364,7 +365,7 @@ fn git_is_started_by_its_path_with_safe_given_only_what_is_kept_of_the_environme
     assert!(given.iter().any(|name| name == "PATH"), "{given:?}");
     let args: Vec<String> = git.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
     assert_eq!(args.last().map(String::as_str), Some("status"));
-    assert_eq!(args[2..2 + SAFE.len()], SAFE, "SAFE follows `-C <dir>`: {args:?}");
+    assert_eq!(args[..SAFE.len()], SAFE, "SAFE comes first: {args:?}");
     // The engine's own git is given the engine's home, where the owner's git configuration is, and not the agents' empty
     // one (decision agents-have-a-home-of-their-own).
     let given_home = (git.get_envs())

@@ -1,7 +1,57 @@
 //! Where a child's program is found, against directories made for each test, and the commands the engine starts by
 //! the path found. Each test reads a few files and builds a command, starting nothing, in well under a second.
+//!
+//! In the tests, the entry records each start it makes here ([`record`]), with its purpose, so that the tests of
+//! `crate::git::tests::starts` count each operation's starts by purpose.
 
 use super::*;
+
+/// A start the entry made: its purpose and its program, and, where its caller gives them, its directory and its
+/// arguments.
+pub(crate) struct Start {
+    pub(crate) purpose: &'static str,
+    pub(crate) program: String,
+    pub(crate) dir: Option<PathBuf>,
+    pub(crate) args: String,
+}
+
+/// Every start the entry made in this process, in order.
+pub(crate) static STARTS: Mutex<Vec<Start>> = Mutex::new(Vec::new());
+
+/// Records a start of the purpose, in the directory and with the arguments where the caller gives them.
+pub(crate) fn record(purpose: Purpose<'_>, dir: Option<&Path>, args: &[&str]) {
+    let program = purpose.name();
+    let mut starts = STARTS.lock().unwrap_or_else(PoisonError::into_inner);
+    starts.push(Start {
+        purpose: name(purpose),
+        program,
+        dir: dir.map(Path::to_path_buf),
+        // A line break in an argument, as in a commit's message, is shown escaped, so that each start is one line.
+        args: args.join(" ").replace('\n', "\\n"),
+    });
+}
+
+/// The name a start of the purpose is counted by.
+pub(crate) fn name(purpose: Purpose<'_>) -> &'static str {
+    match purpose {
+        Purpose::Git(Git::Read) => "git read",
+        Purpose::Git(Git::Change) => "git change",
+        Purpose::Git(Git::Remote) => "git remote",
+        Purpose::Git(Git::Settings) => "git settings",
+        Purpose::GitHub(_) => "github",
+        Purpose::AppToken(_) => "app token",
+        Purpose::AppSigning => "app signing",
+        Purpose::Round(_) => "round",
+        Purpose::OutsideCheck(_) => "outside check",
+        Purpose::Declared => "declared",
+        Purpose::Overseer => "overseer",
+        Purpose::ProcessTable(_) => "process table",
+        Purpose::ProcessLook(_) => "process look",
+        Purpose::WorkingDirectory(_) => "working directory",
+        Purpose::Keychain(_) => "keychain",
+        Purpose::ZoneOffset => "zone offset",
+    }
+}
 
 /// Makes a file of this name in the directory, which may be run or not.
 fn file(dir: &Path, name: &str, runnable: bool) -> PathBuf {
@@ -52,7 +102,7 @@ fn a_program_is_found_in_the_first_directory_that_holds_it_as_a_file_that_may_be
 
 #[test]
 fn a_program_on_the_engines_path_is_started_by_its_path_and_said_by_its_name() {
-    let started = command("sh");
+    let started = command(Purpose::Declared);
     let program = Path::new(started.as_std().get_program());
     assert!(program.is_absolute(), "{}", program.display());
     assert_eq!(program.file_name(), Some(OsStr::new("sh")));
@@ -80,4 +130,35 @@ fn a_child_is_given_of_the_engines_environment_only_what_is_kept() {
     let home = engine().iter().find(|(name, _)| name == "HOME");
     assert!(home.is_some(), "the engine of the test has a home");
     assert_eq!(kept().iter().find(|(name, _)| name == "HOME"), home);
+}
+
+// Every git command the entry makes, whatever its purpose, is given the settings of `SAFE` before its own arguments, an
+// environment cleared first and then given only what is kept, `GIT_TERMINAL_PROMPT=0`, and git by its path. The
+// environment's clear is read from the command's alternate `Debug`, which shows the standard library's record of it:
+// `get_envs` gives only what is set. It builds the commands and starts nothing.
+#[test]
+fn every_git_command_is_given_safe_and_only_what_is_kept_of_a_cleared_environment() {
+    for purpose in [Git::Read, Git::Change, Git::Remote, Git::Settings] {
+        let git = git(purpose, Path::new("/"), &["core.quotepath=off".to_string()], &["status"]);
+        let program = Path::new(git.get_program());
+        assert!(program.is_absolute(), "{purpose:?}: {}", program.display());
+        assert_eq!(named(program.as_os_str()), "git");
+        let args: Vec<String> = git.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert_eq!(args[..crate::git::SAFE.len()], crate::git::SAFE, "{purpose:?}: {args:?}");
+        let rest = &args[crate::git::SAFE.len()..];
+        assert_eq!(rest, ["-C", "/", "-c", "core.quotepath=off", "status"], "{purpose:?}");
+        let shown = format!("{git:#?}");
+        assert!(shown.contains("clear: true"), "{purpose:?}: the environment is not cleared first: {shown}");
+        let given: Vec<(String, Option<String>)> = (git.get_envs())
+            .map(|(name, value)| {
+                let value = value.map(|value| value.to_string_lossy().into_owned());
+                (name.to_string_lossy().into_owned(), value)
+            })
+            .collect();
+        let mut wanted: Vec<(String, Option<String>)> =
+            (kept().iter()).map(|(name, value)| (name.clone(), Some(value.clone()))).collect();
+        wanted.push(("GIT_TERMINAL_PROMPT".to_string(), Some("0".to_string())));
+        wanted.sort();
+        assert_eq!(given, wanted, "{purpose:?}");
+    }
 }

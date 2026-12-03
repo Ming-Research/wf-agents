@@ -11,12 +11,13 @@
 //! or a cut answer, is tried again in passing.
 
 use std::net::{TcpStream, ToSocketAddrs};
-use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
 
 use decide::run::Failure;
 use program::{Fields, Program};
+
+use crate::programs::Purpose;
 
 /// How long a look at the network waits for the service's host to take a connection.
 const LOOK_WAIT: Duration = Duration::from_secs(5);
@@ -161,7 +162,7 @@ pub fn resets(
 
 /// A time zone's distance from UTC in seconds, as `date` gives it there; the local one for none.
 pub fn zone_offset(zone: Option<&str>) -> Option<i64> {
-    let mut c = Command::new("date");
+    let mut c = crate::programs::command_std(Purpose::ZoneOffset);
     c.arg("+%z");
     if let Some(z) = zone {
         c.env("TZ", z);

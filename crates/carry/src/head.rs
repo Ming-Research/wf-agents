@@ -11,6 +11,7 @@
 use std::path::Path;
 
 use crate::git::{self, Place};
+use crate::programs::Git;
 
 /// The source outside the work that writes the block of the work's head.
 pub const HEAD: &str = "head";
@@ -53,13 +54,13 @@ pub(crate) fn kept(place: &Place) -> String {
 /// Keeps the head, a new version of the work's head, under the work's reference ([`kept`]), as it is read: what the
 /// work committed outlives its worktree and its branch, which a person or the host may take away.
 pub(crate) async fn keep(place: &Place, head: &str) -> Result<(), String> {
-    git::git(&place.dir, &["update-ref", &kept(place), head]).await?;
+    git::git(Git::Change, &place.dir, &["update-ref", &kept(place), head]).await?;
     Ok(())
 }
 
 /// Whether the commit is `of`, or under it: on main, where `of` is main.
 async fn under(dir: &Path, commit: &str, of: &str) -> Result<bool, String> {
-    let said = git::said(dir, &["merge-base", "--is-ancestor", commit, of]).await?;
+    let said = git::said(Git::Read, dir, &["merge-base", "--is-ancestor", commit, of]).await?;
     match said.code {
         Some(0) => Ok(true),
         Some(1) => Ok(false),
@@ -75,7 +76,7 @@ async fn under(dir: &Path, commit: &str, of: &str) -> Result<bool, String> {
 /// the parent on main; the other parent is the work's side, the first where the second is on main. None where the
 /// commit is no such merge.
 pub(crate) async fn brings_only_mains(dir: &Path, main: &str, commit: &str) -> Result<Option<String>, String> {
-    let parents = git::git(dir, &["log", "-1", "--format=%P", commit]).await?;
+    let parents = git::git(Git::Read, dir, &["log", "-1", "--format=%P", commit]).await?;
     let parents: Vec<&str> = parents.split_whitespace().collect();
     let [first, second] = parents.as_slice() else {
         return Ok(None);
@@ -98,7 +99,7 @@ pub(crate) async fn clean(dir: &Path, merge: &str, first: &str, second: &str, on
     let Some(merged) = merged(dir, first, second, on_main).await? else {
         return Ok(false);
     };
-    let tree = git::git(dir, &["rev-parse", "--verify", &format!("{merge}^{{tree}}")]).await?;
+    let tree = git::git(Git::Read, dir, &["rev-parse", "--verify", &format!("{merge}^{{tree}}")]).await?;
     Ok(merged == tree)
 }
 
@@ -107,7 +108,7 @@ pub(crate) async fn clean(dir: &Path, merge: &str, first: &str, second: &str, on
 /// conflict.
 async fn merged(dir: &Path, one: &str, other: &str, main: &str) -> Result<Option<String>, String> {
     let attributes = git::attributes_of(main);
-    let said = git::said(dir, &[attributes.as_str(), "merge-tree", "--write-tree", one, other]).await?;
+    let said = git::said(Git::Read, dir, &[attributes.as_str(), "merge-tree", "--write-tree", one, other]).await?;
     match said.code {
         Some(0) => Ok(said.out.lines().next().map(str::to_string)),
         Some(1) => Ok(None),
@@ -120,7 +121,7 @@ async fn merged(dir: &Path, one: &str, other: &str, main: &str) -> Result<Option
 
 /// The latest commit of main the commit holds; none where it shares no history with main.
 async fn held_main(dir: &Path, main: &str, commit: &str) -> Result<Option<String>, String> {
-    let said = git::said(dir, &["merge-base", main, commit]).await?;
+    let said = git::said(Git::Read, dir, &["merge-base", main, commit]).await?;
     match said.code {
         Some(0) => Ok(Some(said.out)),
         Some(1) => Ok(None),

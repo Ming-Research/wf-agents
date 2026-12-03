@@ -21,6 +21,7 @@ use std::path::Path;
 
 use crate::git::{self, Place};
 use crate::head::{self, Base};
+use crate::programs::Git;
 use crate::settings::Project;
 
 /// The paths of the project's tests its declaration names; none where it declares no `[tests]`.
@@ -54,7 +55,7 @@ pub(crate) async fn outside(
     let dir = &place.dir;
     let began = match began {
         Some(began) => began.to_string(),
-        None => git::git(dir, &["merge-base", main, now]).await?,
+        None => git::git(Git::Read, dir, &["merge-base", main, now]).await?,
     };
     let base = head::base(dir, main, &began, now).await?;
     let changed = names(dir, base.taken_from(), now, &[]).await?;
@@ -87,7 +88,7 @@ async fn names(dir: &Path, from: &str, to: &str, pathspecs: &[String]) -> Result
         "--",
     ];
     args.extend(pathspecs.iter().map(String::as_str));
-    let listed = git::git(dir, &args).await?;
+    let listed = git::git(Git::Read, dir, &args).await?;
     Ok((listed.split('\0'))
         .filter(|path| !path.is_empty())
         .map(str::to_string)

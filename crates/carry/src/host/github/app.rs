@@ -25,6 +25,7 @@ use tokio::io::AsyncWriteExt;
 
 use super::gh::{Answer, LIMIT, epoch, included, read_json, refused};
 use crate::host::Failed;
+use crate::programs::Purpose;
 use crate::settings;
 
 /// The program that signs with the App's private key.
@@ -208,7 +209,7 @@ impl App {
     /// given up as a call of `gh` is ([`LIMIT`]).
     async fn asked(&self, signed: &str) -> Result<Answer, Failed> {
         let url = format!("{}/app/installations/{}/access_tokens", self.api, self.installation);
-        let mut child = crate::programs::command(&self.curl)
+        let mut child = crate::programs::command(Purpose::AppToken(&self.curl))
             // `--disable` comes first, so that no `.curlrc` of the home directory is read.
             .args([
                 "--disable",
@@ -276,7 +277,7 @@ impl App {
                 self.key.display()
             ))
         };
-        let mut child = crate::programs::command(OPENSSL)
+        let mut child = crate::programs::command(Purpose::AppSigning)
             .args(["dgst", "-sha256", "-passin", "pass:", "-sign"])
             .arg(&self.key)
             .env_clear()

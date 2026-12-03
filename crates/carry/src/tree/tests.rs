@@ -46,7 +46,7 @@ async fn against(
     commit: &str,
 ) -> Result<Vec<String>, String> {
     git::configuration(project, place).await?;
-    let base = git::git(&place.dir, &["merge-base", main, &place.reference()]).await?;
+    let base = git::git(Git::Read, &place.dir, &["merge-base", main, &place.reference()]).await?;
     unformed(place, &base, "design/", rules, commit).await
 }
 

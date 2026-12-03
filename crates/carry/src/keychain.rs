@@ -9,7 +9,7 @@
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Output, Stdio};
+use std::process::{Child, Output, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -17,6 +17,7 @@ use service::{Login, Token, Tokens};
 use store::AccountKind;
 
 use crate::account::Logins;
+use crate::programs::Purpose;
 
 /// The program that keeps the items of the login keychain.
 pub const SECURITY: &str = "/usr/bin/security";
@@ -74,7 +75,7 @@ impl Keychain {
     /// The program run with these arguments, given this on its standard input, as it ended; or why it could not be
     /// run or did not end in time. Its output is read as it comes, so that a full pipe does not hold it.
     fn run(&self, args: &[&str], stdin: Option<&str>) -> Result<Output, String> {
-        let mut child = Command::new(&self.program)
+        let mut child = crate::programs::command_std(Purpose::Keychain(&self.program))
             .args(args)
             .stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })
             .stdout(Stdio::piped())

@@ -35,6 +35,7 @@ use tokio::sync::Mutex;
 use crate::commit_lines::Whose;
 use crate::git::Place;
 use crate::held::Stop;
+use crate::programs::Git;
 
 pub use github::GitHub;
 pub use local::Local;
@@ -355,7 +356,7 @@ pub(crate) async fn commit_to_run(
             return Ok(Err(Refusal::Uncommitted(changes)));
         }
         let untracked = git::untracked(&dir).await?;
-        let commit = git::git(&project.repo, &["rev-parse", &place.reference()]).await?;
+        let commit = git::git(Git::Read, &project.repo, &["rev-parse", &place.reference()]).await?;
         return Ok(Ok(ToRun { commit, untracked }));
     };
     // A name that begins with a dash would be read as an option by git, whatever follows it.
@@ -365,7 +366,7 @@ pub(crate) async fn commit_to_run(
         ))));
     }
     let spec = format!("{name}^{{commit}}");
-    let found = git::said(&dir, &["rev-parse", "--verify", "--quiet", "--end-of-options", &spec]).await?;
+    let found = git::said(Git::Read, &dir, &["rev-parse", "--verify", "--quiet", "--end-of-options", &spec]).await?;
     if found.ok && !found.out.is_empty() {
         return Ok(Ok(ToRun {
             commit: found.out,

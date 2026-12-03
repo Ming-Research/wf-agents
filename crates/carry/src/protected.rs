@@ -53,6 +53,7 @@ use serde_json::{Value, json};
 use work::{Question, Way, Work};
 
 use crate::git::{self, Place};
+use crate::programs::Git;
 
 /// The options every diff of the look is given, so that it says the same whatever the repository's configuration and
 /// attributes say: no program the configuration names, no conversion an attribute names, every file shown as text, no
@@ -176,7 +177,7 @@ pub(crate) async fn change(place: &Place, base: &str, head: &str, paths: &[Strin
     args.extend(SAFE_DIFF);
     args.extend(["--raw", "-z", "--no-abbrev", base, head, "--"]);
     args.extend(paths.iter().map(String::as_str));
-    let raw = git::git(&place.dir, &args).await?;
+    let raw = git::git(Git::Read, &place.dir, &args).await?;
     let mut files = Vec::new();
     for (blobs, path) in raw_files(&raw)? {
         let literal = format!(":(literal){path}");
@@ -482,7 +483,7 @@ pub(crate) mod tests {
         if paths.is_empty() {
             return Ok(Change::default());
         }
-        let base = git::git(&place.dir, &["merge-base", main, head]).await?;
+        let base = git::git(Git::Read, &place.dir, &["merge-base", main, head]).await?;
         change(place, &base, head, paths).await
     }
 
@@ -555,7 +556,7 @@ pub(crate) mod tests {
         work: &Work,
         given: Option<&BTreeMap<String, String>>,
     ) -> Result<Looked, String> {
-        let base = git::git(&repo.project.repo, &["merge-base", "main", &place.reference()]).await?;
+        let base = git::git(Git::Read, &repo.project.repo, &["merge-base", "main", &place.reference()]).await?;
         look(place, Some(&base), &paths(), &words(), work, given).await
     }
 

@@ -1,6 +1,7 @@
 //! The tests of the crate `page` and of its build script. They are one test program, which Cargo builds from this file
 //! (principle 4 of `docs/fast-checks.md`). Each module holds the tests of one part.
 
+#![allow(clippy::disallowed_methods, reason = "tests start programs to make what they test")]
 #[macro_use]
 extern crate test_support;
 
