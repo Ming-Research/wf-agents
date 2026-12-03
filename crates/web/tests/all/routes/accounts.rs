@@ -42,6 +42,8 @@ fn week(utilization: f64, allowed: bool) -> Said {
 #[derive(Default)]
 struct ByToken {
     checks: AtomicUsize,
+    /// How many logins were checked under their directories, each of which would run the program there.
+    logins: AtomicUsize,
 }
 
 impl Outside for ByToken {
@@ -77,6 +79,7 @@ impl Outside for ByToken {
     }
 
     fn check_login(&self, account: String) -> Pin<Box<dyn Future<Output = Heard> + Send + '_>> {
+        self.logins.fetch_add(1, Ordering::SeqCst);
         let found = if account.contains("refused") {
             Found::Down {
                 failure: Failure::CannotRun,
@@ -331,7 +334,7 @@ async fn a_token_the_keychain_cannot_keep_is_no_account_and_the_page_says_the_ke
 #[tokio::test(start_paused = true)]
 async fn a_login_whose_name_is_a_path_is_refused_and_nothing_is_recorded() {
     let tokens = Arc::new(KeptTokens::new().with_login("codex login").without_usage());
-    let (router, _dir) = serving(tokens.clone());
+    let (router, _dir, outside) = serving_counted(tokens.clone());
     for name in ["../outside", "/etc", "Work", "a b", ""] {
         let (status, said) = post(&router, PATH, &json!({ "kind": "addLogin", "name": name })).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{name:?}");
@@ -343,6 +346,7 @@ async fn a_login_whose_name_is_a_path_is_refused_and_nothing_is_recorded() {
         );
     }
     assert_eq!(names(&get_json(&router, PATH).await), Vec::<String>::new());
+    assert_eq!(outside.logins.load(Ordering::SeqCst), 0, "a login was checked in its directory");
 }
 
 // An account of a login directory is added once the check under its directory passes, with no token kept: a sign-in
