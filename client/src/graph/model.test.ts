@@ -147,7 +147,7 @@ describe('the flowchart of the engineer flow', () => {
         'c:P2 > w:Q2',
         'c:Q1 > c:I1',
         'c:Q2 > c:I1',
-        'c:I1 > c:I2',
+        'c:I1 > w:I2',
         'c:I2 > c:T1',
         'c:T1 > c:T2',
         'c:T2 > c:T3',
@@ -171,6 +171,10 @@ describe('the flowchart of the engineer flow', () => {
       'test_ok',
       'design_ok',
     ]);
+    // The look after the change waits for the change to hold its code, its title and its evidence.
+    expect(nodeOf(chart, wayInNode('I2'))?.requires.map((k) => (k.on === 'test' ? k.test.name : k.block))).toEqual([
+      'handed_in',
+    ]);
     expect(nodeOf(chart, wayInNode('M2'))?.requires).toEqual([{ on: 'block', block: 'checked', value: 'yes' }]);
     expect(nodeOf(chart, wayInNode('S1'))?.requires).toEqual([{ on: 'block', block: 'dependencies', value: 'merged' }]);
     for (const id of ['Q1', 'Q2']) {
@@ -179,8 +183,15 @@ describe('the flowchart of the engineer flow', () => {
         'tree_ok',
       ]);
     }
-    expect(chart.nodes.filter((n) => n.kind === 'way-in').map((n) => n.cell)).toEqual(['S1', 'Q1', 'Q2', 'M1', 'M2']);
-    for (const id of ['S1', 'Q1', 'Q2', 'M1', 'M2']) {
+    expect(chart.nodes.filter((n) => n.kind === 'way-in').map((n) => n.cell)).toEqual([
+      'S1',
+      'Q1',
+      'Q2',
+      'I2',
+      'M1',
+      'M2',
+    ]);
+    for (const id of ['S1', 'Q1', 'Q2', 'I2', 'M1', 'M2']) {
       expect(chart.edges.find((e) => e.id === `in:${id}`)).toMatchObject({
         source: wayInNode(id),
         target: cellNode(id),
@@ -241,7 +252,7 @@ describe('the flowchart of the engineer flow', () => {
     expect(step(chart, cellNode('R2'), cellNode('P1'))?.folds).toEqual([]);
     // The look comes between I1 and T1, so I1's change runs T1 by an arrow of its own, and the step from I1 to the look
     // carries nothing: the look watches only what the outside writes.
-    expect(step(chart, cellNode('I1'), cellNode('I2'))?.label).toBe('');
+    expect(step(chart, cellNode('I1'), wayInNode('I2'))?.label).toBe('');
     expect(step(chart, cellNode('T4'), wayInNode('M1'))?.label).toBe('');
     // A step no arrow runs along carries nothing.
     expect(step(chart, cellNode('P1'), cellNode('P2'))?.label).toBe('');

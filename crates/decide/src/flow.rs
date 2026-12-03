@@ -117,6 +117,8 @@ pub enum TestKind {
     /// At least one block read holds anything: its current version has a value, or what was written of it is neither
     /// empty nor only whitespace. It looks for no value.
     AnyContent,
+    /// Every block read holds anything, as [`TestKind::AnyContent`] says. It looks for no value.
+    AllContent,
 }
 
 /// Why cells do not make a flow.

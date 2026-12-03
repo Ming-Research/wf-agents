@@ -96,8 +96,8 @@ word_owed = "`{name}` is named in `dealt_with`, but the return answers none of i
 # A verdict, `{block}`, written with `{value}`, which does not pass, and no version of its dialogue, `{name}`.
 no_point = "`{block}` is `{value}`, but the return gives no `{name}`: give there the points that still stand."
 # The return meets everything else, and with it taken the work could not go on, and a version of one of these blocks the
-# cell may write, none of which has a version yet, would let it: each between backticks, joined by `between`.
-would_stall = "After this return the work cannot go on: none of these blocks has a version yet: {blocks}. Hand in each that your task says you write."
+# cell may write, none of which holds anything yet, would let it: each between backticks, joined by `between`.
+would_stall = "After this return the work cannot go on: none of these blocks holds anything yet: {blocks}. Hand in each that your task says you write."
 
 # Why what came back could not be read as a return, said in `{why}` of `unreadable`: `{error}` what the reading of its
 # JSON says, `{name}` a tool's name.

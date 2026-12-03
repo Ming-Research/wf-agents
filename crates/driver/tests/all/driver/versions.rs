@@ -589,16 +589,20 @@ fn a_work_that_ends_keeps_what_its_time_went_to_which_a_later_install_leaves_as_
     assert_eq!(h.d().work(work).expect("the work is there").work.kept_time, kept);
 }
 
-// A work cancelled as its round runs has ended, but keeps what its time went to only once that round, stopped, has come
-// back, so that what it keeps reaches the round's end; kept as the work ended, it would stop at the cancel. Runs in
-// memory in milliseconds.
+// A work cancelled as its round runs has not ended while that round is being stopped, and keeps what its time went to
+// only once that round, stopped, has come back, so that what it keeps reaches the round's end; kept at the cancel, it
+// would stop there. Runs in memory in milliseconds.
 #[test]
 fn a_work_cancelled_as_its_round_runs_keeps_what_its_time_went_to_once_the_round_has_come_back() {
     let mut h = H::with(vec![first()]);
     let (item, work) = h.add_let_on(new_item("a", &[], "staged"));
     let (run, ..) = h.round(work);
     h.changes(vec![(item, Asked::Cancel)]).expect("the item is cancelled");
-    assert_eq!(h.decision(work), Decision::Ended(End::Cancelled));
+    assert!(
+        matches!(h.decision(work), Decision::Busy { .. }),
+        "{:?}",
+        h.decision(work)
+    );
     let kept = |h: &H| h.d().work(work).expect("the work is there").work.kept_time.clone();
     assert!(kept(&h).is_empty(), "nothing is kept while the round is still stopping");
     let back = h.now();
@@ -611,6 +615,7 @@ fn a_work_cancelled_as_its_round_runs_keeps_what_its_time_went_to_once_the_round
         panic!("the driver stopped")
     };
     h.released(todos);
+    assert_eq!(h.decision(work), Decision::Ended(End::Cancelled));
     let kept = kept(&h);
     assert_eq!(kept.len(), 1, "kept once, as the round came back");
     assert_eq!(kept[0].stretches.iter().map(|s| s.until).max(), Some(back));

@@ -132,13 +132,11 @@ fn a_return_not_held_to_what_its_cell_must_hand_in_is_not_asked_whether_it_would
     let (step, asked) = step_asking(vec![asks(1)], &spec(), &["plan"]);
     assert_eq!(step, finish_asking());
     assert!(asked.is_empty());
-    // Asks a question, whether it waits for the answer or not: the answer may run what nothing else would.
-    for waits in [true, false] {
-        let rounds = vec![asks_beside(&["request", "opinions"], vec![prose("plan")], waits)];
-        let (step, asked) = step_asking(rounds, &spec(), &["plan"]);
-        assert!(matches!(step, Step::Finish { .. }), "{step:?}");
-        assert!(asked.is_empty(), "waits {waits}");
-    }
+    // Asks a question that waits for the answer: the answer may run what nothing else would.
+    let rounds = vec![asks_beside(&["request", "opinions"], vec![prose("plan")], true)];
+    let (step, asked) = step_asking(rounds, &spec(), &["plan"]);
+    assert!(matches!(step, Step::Finish { .. }), "{step:?}");
+    assert!(asked.is_empty());
     // Its cell still waits for the results of calls, or was told to hand in what it has.
     for told in [
         Told {
@@ -155,6 +153,16 @@ fn a_return_not_held_to_what_its_cell_must_hand_in_is_not_asked_whether_it_would
         assert!(matches!(step, Step::Finish { .. }), "{step:?}");
         assert!(asked.is_empty());
     }
+}
+
+#[test]
+fn a_return_that_asks_a_question_that_does_not_wait_is_asked_whether_it_would_stall_as_one_that_asks_none_is() {
+    // The question is answered when the owner comes to it, and nothing waits for it: it runs nothing, so it is no
+    // reason to take a return that would leave the work unable to go on.
+    let rounds = vec![asks_beside(&["request", "opinions"], vec![prose("plan")], false)];
+    let (step, asked) = step_asking(rounds, &spec(), &["plan"]);
+    assert_eq!(step, send_back(vec![would_stall(&["plan"])]));
+    assert_eq!(asked.len(), 1);
 }
 
 #[test]
