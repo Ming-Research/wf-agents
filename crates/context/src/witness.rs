@@ -260,7 +260,7 @@ pub struct Bounds {
 
 /// The bounds of the command: how many rounds the search carries out at most, how many in a row without a new line end
 /// it (a quarter of them), how many states of works it keeps, and how many histories it makes from a state at each turn.
-/// What the engineer's flow needs of them and what they cost is what `measure/situations-search` times.
+/// What the engineer's flow needs of them is measured in `research/situations-search-measured.md`.
 pub const BOUNDS: Bounds = Bounds {
     rounds: 22_000,
     plateau: 5_500,

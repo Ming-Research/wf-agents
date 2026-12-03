@@ -10,12 +10,14 @@
 //! and read what it said and where it was, as the tests of the assertions do. [`by_rank`] tells a printed value without
 //! the numbers of the places of its entries, to compare two histories of one work that differ in entries one has more
 //! of. [`without_tables`] leaves tables out of a TOML text, as the tests that give a project the repository's own
-//! declaration need where it holds a table the project cannot have.
+//! declaration need where it holds a table the project cannot have. [`texts`] gives the files and cells of a flow's
+//! source as owned texts by their paths and ids.
 
 mod difference;
 mod panics;
 mod places;
 mod tables;
+mod texts;
 
 pub use difference::{Short, cut, short};
 #[doc(hidden)]
@@ -23,6 +25,7 @@ pub use difference::{failed_eq, failed_ne};
 pub use panics::{Panicked, Panics};
 pub use places::by_rank;
 pub use tables::without_tables;
+pub use texts::texts;
 
 /// Asserts that two values are equal, as the standard library's `assert_eq!` does, and says where they first differ.
 #[macro_export]

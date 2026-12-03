@@ -89,13 +89,11 @@ pub(crate) fn compiled(flow: &str, write: &str, more: &[(&str, &str)]) -> Compil
         ),
     ];
     let source = flow::Source {
-        laid_out: true,
         flow: flow.to_string(),
         cells: BTreeMap::from([
             ("write".to_string(), write.to_string()),
             ("merge".to_string(), MERGE.to_string()),
         ]),
-        rules: BTreeMap::new(),
         files: (files.iter().chain(more))
             .map(|(path, text)| (path.to_string(), text.to_string()))
             .collect(),

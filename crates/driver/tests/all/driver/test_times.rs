@@ -22,17 +22,34 @@ fn timed() -> Compiled {
         runs = 3
         returns = 2
         calls = 3
-        [lines.main]
-        [blocks.text]
-        [blocks.merged]
-        shown = true
-        [blocks.start]
-        outside = "start"
-        writes = { text = "The owner started the work." }
-        [blocks.times]
-        outside = "test_times"
-        writes = { no_times = "No time is given.", none_read = "None read.", basis = "Basis {checks}.", not_compared = "Not compared: {checks} of {needed}.", covers = "Covers only what ran.", new_title = "New:", all_title = "All:", slowed_title = "Slowed:", test_new = "- {name} {millis} ms, slower than {share} %", test_plain = "- {name} ({unit}): {millis} ms in {readings}.", test_slowed = "- {name} slowed", more = "More {left}.", sum = "Sum {millis}.", sum_alone = "Alone {millis}.", merges = "Merges {merges}." }
     "#;
+    let waits = flow::waits_file();
+    let parts = [
+        (waits.as_str(), include_str!("../../../../../flow/agents/waits.toml")),
+        ("lines/main.toml", ""),
+        ("blocks/text.toml", ""),
+        ("blocks/merged.toml", "shown = true\n"),
+        START_BLOCK,
+        (
+            "blocks/times.toml",
+            "from = \"test_times\"\n\n[writes]\n\
+             no_times = \"No time is given.\"\n\
+             none_read = \"None read.\"\n\
+             basis = \"Basis {checks}.\"\n\
+             not_compared = \"Not compared: {checks} of {needed}.\"\n\
+             covers = \"Covers only what ran.\"\n\
+             new_title = \"New:\"\n\
+             all_title = \"All:\"\n\
+             slowed_title = \"Slowed:\"\n\
+             test_new = \"- {name} {millis} ms, slower than {share} %\"\n\
+             test_plain = \"- {name} ({unit}): {millis} ms in {readings}.\"\n\
+             test_slowed = \"- {name} slowed\"\n\
+             more = \"More {left}.\"\n\
+             sum = \"Sum {millis}.\"\n\
+             sum_alone = \"Alone {millis}.\"\n\
+             merges = \"Merges {merges}.\"\n",
+        ),
+    ];
     let write = r#"
         title = "Write"
         kind = "agent"
@@ -61,12 +78,7 @@ fn timed() -> Compiled {
             ("merge".to_string(), merge.to_string()),
         ]
         .into(),
-        files: [(
-            flow::waits_file(),
-            include_str!("../../../../../flow/agents/waits.toml").to_string(),
-        )]
-        .into(),
-        ..Default::default()
+        files: test_support::texts(&parts),
     };
     let has = Has {
         sources: [driver::START.to_string(), driver::timed::TEST_TIMES.to_string()].into(),

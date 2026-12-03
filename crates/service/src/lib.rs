@@ -266,11 +266,6 @@ pub enum Act {
     Cancel {
         why: Option<String>,
     },
-    /// Gives a call that waits for a person its result.
-    Result {
-        call: CallId,
-        result: String,
-    },
     /// Says these words to a cell of the work's flow, or to a line of it: to the cell the engine chooses.
     Say {
         to: engine::spoken::To,
@@ -395,10 +390,6 @@ pub enum Missing {
 pub enum Refusal {
     /// The driver did not do it.
     Failed(Failed),
-    /// The call is a tool's: the tool gives its result, not a person.
-    NotAPersonsCall(CallId),
-    /// The call is a run at its limit: the owner lets it go on, and gives it no words.
-    AtItsLimit(CallId),
     /// The call is no run at its limit, which is all the owner lets go on.
     NotAtItsLimit(CallId),
     /// The token of an account to be added was not kept, or the login of one did not pass its check, for this reason, in
@@ -1163,27 +1154,6 @@ impl Service {
                 }
                 acted.said = Some(latest + 1);
                 return Ok((todos, acted));
-            }
-            Act::Result { call, result } => {
-                // A call the engine makes has its result from what makes it: a person's answer to it would be a
-                // second one.
-                let by_engine = (self.driver.work(work)).is_some_and(|kept| {
-                    kept.work
-                        .records
-                        .called
-                        .iter()
-                        .any(|c| c.call == call && c.on.is_none())
-                });
-                if by_engine {
-                    return Err(Refusal::NotAPersonsCall(call));
-                }
-                // A run at its limit is let go on, which the engine writes the result of; words to its cell are said.
-                let at_limit = (self.driver.work(work))
-                    .is_some_and(|kept| matches!(kept.work.calls.get(&call), Some(Call::AtLimit(_))));
-                if at_limit {
-                    return Err(Refusal::AtItsLimit(call));
-                }
-                Event::Done { call, result }
             }
         };
         let todos = self.driver.happened(now, work, event).map_err(Refusal::Failed)?;

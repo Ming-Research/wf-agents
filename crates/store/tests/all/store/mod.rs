@@ -18,7 +18,6 @@ mod observations;
 mod only_added;
 mod opening;
 mod remarks;
-mod repair;
 mod round_trip;
 mod talk_edges;
 mod talks;
@@ -52,50 +51,37 @@ fn judged() -> Compiled {
         runs = 3
         returns = 2
         calls = 3
-        [lines.main]
-        [lines.other]
-        [tests.may_merge]
-        says = "The owner let the work merge"
-        kind = "all"
-        reads = ["go"]
-        is = "yes"
-        [blocks.go]
-        values = ["yes", "no"]
-        people = true
-        [blocks.request]
-        people = true
-        [blocks.main]
-        outside = "main"
-        [blocks.checks]
-        values = ["pass", "fail"]
-        outside = "main"
-        [blocks.opinions]
-        people = true
-        [blocks.text]
-        [blocks.verdict]
-        values = ["yes", "no"]
-        people = true
-        [blocks.merged]
-        shown = true
-        [blocks.write_questions]
-        outside = "answer"
-        [blocks.write_questions.writes]
-        text = "{question}, {version}: {option}, {does}."
-        asked = "{question}, {version}: {ask}{options}{recommends}{waits}"
-        asked_anew = "{question}, {version} for {was}: {ask}{options}{recommends}{waits}"
-        option = " [{option}. {does}]"
-        recommends = " Recommends {option}."
-        waits = " Waits."
-        goes_on = " Goes on."
-        tree = " Goes into the design tree."
-        withdrawn = "{question}, {version}: {was} withdrawn.{reason}"
-        why = " Why: {why}"
-        [blocks.write_words]
-        outside = "words"
-        [blocks.write_words.writes]
-        owner = "The owner: {words}"
-        reply = "{reply}"
     "#;
+    let parts = [
+        ("lines/main.toml", ""),
+        ("lines/other.toml", ""),
+        (
+            "tests/may_merge.toml",
+            "says = \"The owner let the work merge\"\nkind = \"all\"\nreads = [\"go\"]\nis = \"yes\"\n",
+        ),
+        ("blocks/go.toml", "values = [\"yes\", \"no\"]\nfrom = \"owner\"\n"),
+        ("blocks/request.toml", "from = \"owner\"\n"),
+        ("blocks/main.toml", "from = \"main\"\n"),
+        ("blocks/checks.toml", "values = [\"pass\", \"fail\"]\nfrom = \"main\"\n"),
+        ("blocks/opinions.toml", "from = \"owner\"\n"),
+        ("blocks/text.toml", ""),
+        ("blocks/verdict.toml", "values = [\"yes\", \"no\"]\nfrom = \"owner\"\n"),
+        ("blocks/merged.toml", "shown = true\n"),
+        (
+            "blocks/write_questions.toml",
+            "from = \"answer\"\n[writes]\n\
+             text = \"{question}, {version}: {option}, {does}.\"\n\
+             asked = \"{question}, {version}: {ask}{options}{recommends}{waits}\"\n\
+             asked_anew = \"{question}, {version} for {was}: {ask}{options}{recommends}{waits}\"\n\
+             option = \" [{option}. {does}]\"\nrecommends = \" Recommends {option}.\"\nwaits = \" Waits.\"\n\
+             goes_on = \" Goes on.\"\ntree = \" Goes into the design tree.\"\n\
+             withdrawn = \"{question}, {version}: {was} withdrawn.{reason}\"\nwhy = \" Why: {why}\"\n",
+        ),
+        (
+            "blocks/write_words.toml",
+            "from = \"words\"\n[writes]\nowner = \"The owner: {words}\"\nreply = \"{reply}\"\n",
+        ),
+    ];
     let write = r#"
         title = "Write"
         kind = "agent"
@@ -139,7 +125,7 @@ fn judged() -> Compiled {
             .iter()
             .map(|(id, text)| (id.to_string(), text.to_string()))
             .collect(),
-        ..Default::default()
+        files: test_support::texts(&parts),
     };
     let has = Has {
         sources: ["main", "answer", "words"].map(str::to_string).into(),

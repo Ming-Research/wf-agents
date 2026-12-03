@@ -1614,7 +1614,7 @@ pub(crate) mod tests {
             assert!(said.contains(&format!("{wrong:?}")), "{wrong}: {said}");
         }
         // A list of bare names is the form of an earlier engine, and no request now.
-        assert!(asked(r#"{"measure": ["design-lint"]}"#).is_err());
+        assert!(asked(r#"{"measure": ["a_measurement"]}"#).is_err());
     }
 
     #[tokio::test]

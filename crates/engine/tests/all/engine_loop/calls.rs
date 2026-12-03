@@ -201,11 +201,9 @@ fn a_run_kept_resting_at_the_owners_word_at_the_old_limit_of_calls_makes_what_it
 /// writer's text: what a round commits to the branch is read as that block.
 fn committed() -> (W, RunId) {
     let mut source = judged_source();
-    source.flow = source.flow.replacen(
-        "[blocks.text]",
-        "[blocks.text]\n        [blocks.head]\n        outside = \"head\"",
-        1,
-    );
+    source
+        .files
+        .insert("blocks/head.toml".to_string(), "from = \"head\"\n".to_string());
     let judge = source.cells.get_mut("judge").expect("the judged flow has the judge");
     *judge = judge
         .replacen("watches = [\"text\"]", "watches = [\"head\"]", 1)

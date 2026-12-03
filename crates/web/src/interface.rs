@@ -32,8 +32,8 @@ use crate::pulls::Pulls;
 use crate::talks::Talks;
 use crate::works::{
     Act, Added, Broken, CallPage, Changed, ChangesPage, DiffPage, DoingPage, Done, Engine, EngineAct, ForkAsked,
-    ForkPage, ItemChanges, ItemsChanged, LevelsPage, NewItem, ProjectsPage, Refusal, RoundPage, Said, SystemPage,
-    ToldPage, VersionPage, Warned, WorkPage, warnings,
+    ForkPage, ItemChanges, ItemsChanged, NewItem, ProjectsPage, Refusal, RoundPage, Said, SystemPage, ToldPage,
+    VersionPage, Warned, WorkPage, warnings,
 };
 
 /// The routes of the items and the works, over the engine's loop; an item is added at one of these levels, to one of
@@ -53,7 +53,6 @@ pub fn router_over(
     talks: Talks,
 ) -> Router {
     let levels = std::sync::Arc::new(levels);
-    let shown = LevelsPage::of(&levels);
     let named = ProjectsPage::of(&projects);
     let (to_add, projects) = (levels.clone(), std::sync::Arc::new(projects));
     let to_show = levels.clone();
@@ -92,7 +91,6 @@ pub fn router_over(
         .route("/api/v1/plan/graph/{item}", get(graph))
         .route("/api/v1/plan/tags", get(tags))
         .route("/api/v1/pulls", get(pulls))
-        .route("/api/v1/levels", get(move || async move { Json(shown.clone()) }))
         .route("/api/v1/projects", get(move || async move { Json(named.clone()) }))
         .route("/api/v1/works/{work}", get(work))
         .route("/api/v1/works/{work}/versions/{block}/{version}", get(version))
