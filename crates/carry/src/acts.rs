@@ -357,10 +357,9 @@ impl<H: Host> Rounds for Acts<H> {
         Box::pin(async move {
             let inner = &self.inner;
             let place = git::place(&inner.data, &inner.tag, of.work);
-            let changed = (inner.known)
+            (inner.known)
                 .changed(&inner.project, &inner.host.kept_main(), of.work, &place)
-                .await?;
-            Ok(changed.map(|changed| changed.changes))
+                .await
         })
     }
 

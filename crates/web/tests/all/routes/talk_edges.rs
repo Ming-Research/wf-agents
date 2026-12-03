@@ -5,7 +5,7 @@
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 
-use crate::routes::{START, get_json, pass, post, post_text, refused, running};
+use crate::routes::{START, add_item, get_json, pass, post, post_text, refused, running};
 
 /// An item of the trial flow, of this project, added held: no work of it is going on.
 fn item(title: &str) -> Value {
@@ -36,7 +36,7 @@ fn talk_lines(answer: &Value) -> Vec<Value> {
 /// new in it, which the page counts in blue.
 async fn counted(router: &axum::Router) -> (Value, Value, Value) {
     let items = get_json(router, "/api/v1/items").await;
-    let work = &items["items"][0]["work"];
+    let work = &items["items"][1]["work"];
     (work["waits"].clone(), work["ahead"].clone(), work["news"].clone())
 }
 
@@ -48,20 +48,17 @@ async fn counted(router: &axum::Router) -> (Value, Value, Value) {
 async fn what_the_architect_said_alone_is_given_to_no_one_and_is_counted_as_no_wait() {
     let running = running();
     let router = &running.router;
-    assert_eq!(
-        post(router, "/api/v1/items", &item("Greet the user")).await.0,
-        StatusCode::OK
-    );
+    assert_eq!(add_item(router, &item("Greet the user")).await.0, StatusCode::OK);
     pass(1000).await;
     let before = counted(router).await;
     assert_eq!(before.2, json!([]), "an item the owner does not follow has news");
     let wait_before = get_json(router, "/api/v1/attention").await;
     assert_eq!(
-        says(router, 1, "architect", 0, "Which of the two should go first?").await,
+        says(router, 2, "architect", 0, "Which of the two should go first?").await,
         (StatusCode::OK, json!({ "n": 1 }))
     );
     assert_eq!(
-        says(router, 1, "architect", 0, "And one more question.").await,
+        says(router, 2, "architect", 0, "And one more question.").await,
         (StatusCode::OK, json!({ "n": 2 }))
     );
     assert_eq!(counted(router).await, before);
@@ -78,10 +75,7 @@ async fn what_the_architect_said_alone_is_given_to_no_one_and_is_counted_as_no_w
 async fn a_request_held_open_goes_on_waiting_through_what_the_architect_says_and_is_answered_by_the_owner() {
     let running = running();
     let router = running.router.clone();
-    assert_eq!(
-        post(&router, "/api/v1/items", &item("Greet the user")).await.0,
-        StatusCode::OK
-    );
+    assert_eq!(add_item(&router, &item("Greet the user")).await.0, StatusCode::OK);
     pass(1000).await;
     let marked = get_json(&router, "/api/v1/attention").await["mark"]
         .as_str()
@@ -92,7 +86,7 @@ async fn a_request_held_open_goes_on_waiting_through_what_the_architect_says_and
         tokio::spawn(async move { get_json(&asking, &format!("/api/v1/attention?since={marked}&wait=600")).await });
     pass(500).await;
     assert_eq!(
-        says(&router, 1, "architect", 0, "A question for you.").await.0,
+        says(&router, 2, "architect", 0, "A question for you.").await.0,
         StatusCode::OK
     );
     pass(500).await;
@@ -100,7 +94,7 @@ async fn a_request_held_open_goes_on_waiting_through_what_the_architect_says_and
         !held.is_finished(),
         "the architect's own message answered a held request"
     );
-    assert_eq!(says(&router, 1, "owner", 1, "The first one.").await.0, StatusCode::OK);
+    assert_eq!(says(&router, 2, "owner", 1, "The first one.").await.0, StatusCode::OK);
     pass(100).await;
     assert!(
         held.is_finished(),
@@ -123,22 +117,19 @@ async fn a_request_held_open_goes_on_waiting_through_what_the_architect_says_and
 async fn the_line_of_a_talk_counts_only_what_the_owner_said_after_the_architect_last_read() {
     let running = running();
     let router = &running.router;
-    assert_eq!(
-        post(router, "/api/v1/items", &item("Greet the user")).await.0,
-        StatusCode::OK
-    );
+    assert_eq!(add_item(router, &item("Greet the user")).await.0, StatusCode::OK);
     pass(1000).await;
-    says(router, 1, "owner", 0, "First.").await;
+    says(router, 2, "owner", 0, "First.").await;
     pass(1000).await;
-    says(router, 1, "architect", 1, "Answer to the first.").await;
+    says(router, 2, "architect", 1, "Answer to the first.").await;
     pass(1000).await;
-    says(router, 1, "owner", 0, "Second, said without reading the answer.").await;
+    says(router, 2, "owner", 0, "Second, said without reading the answer.").await;
     let answer = get_json(router, "/api/v1/attention").await;
     assert_eq!(
         talk_lines(&answer),
         [json!({
             "kind": "talk",
-            "of": { "work": 1, "item": 1, "title": "Greet the user" },
+            "of": { "work": 2, "item": 2, "title": "Greet the user" },
             "since": START + 3000,
             "messages": 1,
         })],
@@ -153,26 +144,23 @@ async fn the_line_of_a_talk_counts_only_what_the_owner_said_after_the_architect_
 async fn the_talk_of_an_item_whose_work_was_cancelled_is_said_in_and_given() {
     let running = running();
     let router = &running.router;
-    assert_eq!(
-        post(router, "/api/v1/items", &item("Greet the user")).await.0,
-        StatusCode::OK
-    );
+    assert_eq!(add_item(router, &item("Greet the user")).await.0, StatusCode::OK);
     pass(1000).await;
-    let cancelled = post(router, "/api/v1/works/1/acts", &json!({ "kind": "cancel" })).await;
+    let cancelled = post(router, "/api/v1/works/2/acts", &json!({ "kind": "cancel" })).await;
     assert_eq!(cancelled.0, StatusCode::NO_CONTENT, "{:?}", cancelled.1);
     pass(1000).await;
     assert_eq!(
-        get_json(router, "/api/v1/works/1").await["summary"]["now"]["kind"],
+        get_json(router, "/api/v1/works/2").await["summary"]["now"]["kind"],
         "cancelled"
     );
     assert_eq!(
-        says(router, 1, "owner", 0, "Why was it cancelled?").await,
+        says(router, 2, "owner", 0, "Why was it cancelled?").await,
         (StatusCode::OK, json!({ "n": 1 }))
     );
     let answer = get_json(router, "/api/v1/attention").await;
     assert_eq!(talk_lines(&answer).len(), 1, "{answer}");
     let list = get_json(router, "/api/v1/talks").await;
-    assert_eq!(list["talks"][0]["item"], json!(1), "{list}");
+    assert_eq!(list["talks"][0]["item"], json!(2), "{list}");
 }
 
 // Reference: the route's own documented answers (crates/web/src/talks.rs: 404 where there is no such item, 422 where the
@@ -184,10 +172,7 @@ async fn the_talk_of_an_item_whose_work_was_cancelled_is_said_in_and_given() {
 async fn numbers_past_what_the_store_holds_are_no_item_and_no_message_read() {
     let running = running();
     let router = &running.router;
-    assert_eq!(
-        post(router, "/api/v1/items", &item("Greet the user")).await.0,
-        StatusCode::OK
-    );
+    assert_eq!(add_item(router, &item("Greet the user")).await.0, StatusCode::OK);
     for huge in [
         "9223372036854775807",
         "9223372036854775808",
@@ -208,15 +193,15 @@ async fn numbers_past_what_the_store_holds_are_no_item_and_no_message_read() {
     }
     for after in ["9223372036854775808", "18446744073709551615"] {
         let body = format!(r#"{{"from":"owner","after":{after},"text":"Hello."}}"#);
-        let (status, answer) = post_text(router, "/api/v1/items/1/talk", &body).await;
+        let (status, answer) = post_text(router, "/api/v1/items/2/talk", &body).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "after {after}: {answer}");
     }
     for after in ["-1", "1.5", "\"1\"", "null"] {
         let body = format!(r#"{{"from":"owner","after":{after},"text":"Hello."}}"#);
-        let (status, answer) = post_text(router, "/api/v1/items/1/talk", &body).await;
+        let (status, answer) = post_text(router, "/api/v1/items/2/talk", &body).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "after {after}: {answer}");
     }
-    assert_eq!(get_json(router, "/api/v1/items/1/talk").await["messages"], json!([]));
+    assert_eq!(get_json(router, "/api/v1/items/2/talk").await["messages"], json!([]));
     assert_eq!(get_json(router, "/api/v1/talks").await, json!({ "talks": [] }));
 }
 
@@ -229,10 +214,7 @@ async fn numbers_past_what_the_store_holds_are_no_item_and_no_message_read() {
 async fn a_text_is_kept_as_it_was_said_and_one_of_only_spaces_of_any_width_is_refused() {
     let running = running();
     let router = &running.router;
-    assert_eq!(
-        post(router, "/api/v1/items", &item("Greet the user")).await.0,
-        StatusCode::OK
-    );
+    assert_eq!(add_item(router, &item("Greet the user")).await.0, StatusCode::OK);
     let long = "长".repeat(100_000);
     let texts = [
         "  主人问：这件为什么暂停？\r\n第二行 😀\n\n  ",
@@ -242,12 +224,12 @@ async fn a_text_is_kept_as_it_was_said_and_one_of_only_spaces_of_any_width_is_re
     ];
     for (n, text) in texts.iter().enumerate() {
         assert_eq!(
-            says(router, 1, "owner", 0, text).await,
+            says(router, 2, "owner", 0, text).await,
             (StatusCode::OK, json!({ "n": n + 1 })),
             "text {n}"
         );
     }
-    let talk = get_json(router, "/api/v1/items/1/talk").await;
+    let talk = get_json(router, "/api/v1/items/2/talk").await;
     let kept: Vec<&str> = talk["messages"]
         .as_array()
         .unwrap()
@@ -256,7 +238,7 @@ async fn a_text_is_kept_as_it_was_said_and_one_of_only_spaces_of_any_width_is_re
         .collect();
     assert_eq!(kept, texts);
     for blank in ["\u{3000}", " \u{3000}\n\t\u{a0}", "\u{2003}"] {
-        let (status, answer) = says(router, 1, "owner", 0, blank).await;
+        let (status, answer) = says(router, 2, "owner", 0, blank).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{blank:?}: {answer}");
     }
     assert_eq!(
@@ -273,16 +255,13 @@ async fn a_text_is_kept_as_it_was_said_and_one_of_only_spaces_of_any_width_is_re
 async fn messages_said_at_once_through_the_routes_are_each_kept_and_numbered_without_a_repeat() {
     let running = running();
     let router = running.router.clone();
-    assert_eq!(
-        post(&router, "/api/v1/items", &item("Greet the user")).await.0,
-        StatusCode::OK
-    );
+    assert_eq!(add_item(&router, &item("Greet the user")).await.0, StatusCode::OK);
     let said: Vec<_> = (0..4u64)
         .map(|n| {
             let router = router.clone();
             tokio::spawn(async move {
                 let from = if n.is_multiple_of(2) { "owner" } else { "architect" };
-                says(&router, 1, from, 0, &format!("message {n}")).await
+                says(&router, 2, from, 0, &format!("message {n}")).await
             })
         })
         .collect();
@@ -291,7 +270,7 @@ async fn messages_said_at_once_through_the_routes_are_each_kept_and_numbered_wit
         tokio::spawn(async move {
             for _ in 0..2 {
                 get_json(&router, "/api/v1/talks").await;
-                get_json(&router, "/api/v1/items/1/talk").await;
+                get_json(&router, "/api/v1/items/2/talk").await;
             }
         })
     };
@@ -304,7 +283,7 @@ async fn messages_said_at_once_through_the_routes_are_each_kept_and_numbered_wit
     reads.await.unwrap();
     numbers.sort();
     assert_eq!(numbers, (1..=4).collect::<Vec<u64>>());
-    let talk = get_json(&router, "/api/v1/items/1/talk").await;
+    let talk = get_json(&router, "/api/v1/items/2/talk").await;
     assert_eq!(talk["messages"].as_array().unwrap().len(), 4);
 }
 

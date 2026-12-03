@@ -23,12 +23,13 @@ import type { Watch } from '../api';
 import type { CallRow, Item, Outline, Run, Step, Summary, WorkPage, Writer } from '../works-api';
 import { type RunState } from './state-marks';
 import {
+  LISTED_STATES,
   type Part,
   callWords,
   causeWords,
+  listedState,
   plain,
   sentence,
-  stateOf,
   stoppedAt,
   waitsItsTurn,
   writerWords,
@@ -366,18 +367,8 @@ export const wayOf = (order: Order): Way =>
   (FIRST_WAY[order.by] === 'ascending') !== order.turned ? 'ascending' : 'descending';
 
 /// Where a work's state stands in the order of states: waiting for the owner, halted, running, waiting for another,
-/// paused, not started, merged, cancelled.
-function stateRank(work: Summary): number {
-  const { tone, which } = stateOf(work);
-  if (tone === 'owner') return 0;
-  if (tone === 'failed') return 1;
-  if (tone === 'running') return 2;
-  if (tone === 'done') return 6;
-  if (which === 'cancelled') return 7;
-  if (which === 'notStarted') return 5;
-  if (which === 'paused') return 4;
-  return 3;
-}
+/// paused, not started, merged, cancelled (`LISTED_STATES`).
+const stateRank = (work: Summary): number => LISTED_STATES.indexOf(listedState(work));
 
 /// A level as the engine orders the levels: by number where it is one, by name otherwise, a name below every number;
 /// none where the engine gives none.

@@ -116,7 +116,8 @@ enum Command {
     },
     /// Adds an item with its work, which is added paused: it begins nothing until it is let on with `wf-agents
     /// resume`. Given --why and --waits-for, the pause says why it is kept, and the items it waits for to merge or be
-    /// cancelled, as `wf-agents pause` does.
+    /// cancelled, as `wf-agents pause` does. It says where it stands: --under the item of its own project that waits
+    /// for it, or --root.
     Add {
         #[arg(long)]
         title: String,
@@ -132,6 +133,15 @@ enum Command {
         /// An item it depends on, by number, of its own project or another; given once for each.
         #[arg(long = "depends-on", value_name = "ITEM")]
         depends_on: Vec<u64>,
+        /// The item of its own project it stands under, which comes to depend on it as it is added, in the same step;
+        /// given once for each. An item is added under at least one, or as a root: an item that only items of other
+        /// projects depend on stands at a root of its own project, and is refused.
+        #[arg(long = "under", value_name = "ITEM", conflicts_with = "root")]
+        under: Vec<u64>,
+        /// Adds it as a new root of the tree, which is named with the owner: only an item whose flow has no cell of an
+        /// agent's may be one, and none else may stand with no item of its own project that depends on it.
+        #[arg(long)]
+        root: bool,
         /// A tag it carries, which classifies it; given once for each.
         #[arg(long = "tag", value_name = "TAG")]
         tags: Vec<String>,
@@ -164,7 +174,9 @@ enum Command {
     /// level=LEVEL, depends-on=ITEM, no-longer-depends-on=ITEM, main=ITEM, tag=TAG, untag=TAG, continue-branch=BRANCH,
     /// continue-pull=PULL, no-longer-continues, cancel, merged-outside=PULL (the item's work was done and merged
     /// outside the engine by that pull request) and reopen. Every refusal is said at once, by the change's place
-    /// among them.
+    /// among them. The changes together are judged by what they leave: they are refused where an item is left with no
+    /// item depending on it, or, where it has not ended, none that has not ended (give it another parent in the same
+    /// call).
     Change {
         #[command(flatten)]
         why: Why,
@@ -679,9 +691,9 @@ enum Command {
     /// worked out; a project's red main, the works paused together and the wait every work shares; and what holds work
     /// back with no one asked: a project's turn to check and merge held by a work whose round or call has been under
     /// way longer than `wait.turn_minutes` while others wait for it, a round or call that has waited for a runner
-    /// longer than `wait.queued_minutes`, slots free while items could be let on, an item that stands at a root and is
-    /// no deliverable, a work the owner paused with no reason, and one whose pause waited for items (`wf-agents pause
-    /// --waits-for`) each of which has merged or been cancelled; and an item whose talk holds words of the owner's that
+    /// longer than `wait.queued_minutes`, slots free while items could be let on, an item that stands at a root of its
+    /// project and is no deliverable, a work the owner paused with no reason, and one whose pause waited for items
+    /// (`wf-agents pause --waits-for`) each of which has merged or been cancelled; and an item whose talk holds words of the owner's that
     /// the architect has not answered (`wf-agents talks`), and a work with questions the owner may answer whose latest
     /// version has no remark of the architect's (`wf-agents remark`). A work that ended, and one that came to wait for
     /// items none of which is going on, are said once, as they come. It answers as soon as something came to stand
@@ -929,6 +941,8 @@ fn main() -> ExitCode {
             project,
             flow,
             depends_on,
+            under,
+            root,
             tags,
             continue_branch,
             continue_pull,
@@ -950,6 +964,8 @@ fn main() -> ExitCode {
                     at.port,
                     Asked::Add(NewItem {
                         continues: talk::continues(continue_branch, continue_pull),
+                        under,
+                        root,
                         ..item
                     }),
                 ),

@@ -11,7 +11,7 @@ use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
-use crate::routes::{PAGE, Shared, get_json, running, serve, tiny};
+use crate::routes::{PAGE, Shared, get_json, home, running, serve, tiny};
 
 /// Serves this router and a page on a port of its own on the loopback address, as the engine serves them, and gives
 /// the port.
@@ -159,12 +159,15 @@ async fn a_request_to_the_interface_the_browser_says_another_site_made_is_refuse
 async fn every_route_of_the_works_refuses_another_site_and_a_post_that_is_not_json() {
     let running = running();
     let port = served(running.router.clone()).await;
+    // The item stands under a home, which the owner's page adds as any item, so that it is the item added next.
+    let home = home(&running.router, "trial").await;
     let item = json!({
         "title": "Greet the user",
         "dependsOn": [],
         "project": "trial",
         "flow": "trial",
         "writes": [{ "block": "request", "content": "Please.", "value": null }],
+        "under": [home],
     })
     .to_string();
     let host = ("Host", here(port));
@@ -192,7 +195,7 @@ async fn every_route_of_the_works_refuses_another_site_and_a_post_that_is_not_js
     let cross = ("Sec-Fetch-Site", "cross-site".to_string());
     let headers = [host.clone(), json.clone(), cross.clone()];
     assert_eq!(status(port, "POST", "/api/v1/items", &headers, &item).await, 403);
-    for path in ["/api/v1/items", "/api/v1/levels", "/api/v1/works/1", "/api/v1/changes"] {
+    for path in ["/api/v1/items", "/api/v1/levels", "/api/v1/works/2", "/api/v1/changes"] {
         assert_eq!(
             status(port, "GET", path, &[host.clone(), evil.clone()], "").await,
             403,
@@ -208,16 +211,16 @@ async fn every_route_of_the_works_refuses_another_site_and_a_post_that_is_not_js
     }
     let act = json!({ "kind": "resume" }).to_string();
     let headers = [host.clone(), json.clone(), evil.clone()];
-    assert_eq!(status(port, "POST", "/api/v1/works/1/acts", &headers, &act).await, 403);
+    assert_eq!(status(port, "POST", "/api/v1/works/2/acts", &headers, &act).await, 403);
     let headers = [host.clone(), ("Content-Type", "text/plain".to_string())];
-    assert_eq!(status(port, "POST", "/api/v1/works/1/acts", &headers, &act).await, 415);
-    let level = json!({ "why": "x", "changes": [{ "kind": "level", "item": 1, "level": "1" }] }).to_string();
+    assert_eq!(status(port, "POST", "/api/v1/works/2/acts", &headers, &act).await, 415);
+    let level = json!({ "why": "x", "changes": [{ "kind": "level", "item": 2, "level": "1" }] }).to_string();
     let headers = [host.clone(), json.clone(), evil.clone()];
     assert_eq!(
         status(port, "POST", "/api/v1/items/changes", &headers, &level).await,
         403
     );
-    // None of those was taken: the item the owner's own page adds is the first.
+    // None of those was taken: the item the owner's own page adds is the first, after its home.
     let own = ("Origin", format!("http://{}", here(port)));
     let headers = [
         host,
@@ -230,6 +233,6 @@ async fn every_route_of_the_works_refuses_another_site_and_a_post_that_is_not_js
             .as_array()
             .unwrap()
             .len(),
-        1
+        2
     );
 }
