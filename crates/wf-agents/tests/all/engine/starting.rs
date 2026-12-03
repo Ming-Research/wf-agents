@@ -1,6 +1,6 @@
 //! `wf-agents run` starting: what keeps it from starting, and going on from the store when started again.
 
-use std::io::{BufRead, Read, Write};
+use std::io::{Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::PathBuf;
 
