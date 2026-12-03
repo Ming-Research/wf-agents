@@ -377,3 +377,94 @@ async fn a_fork_whose_carrier_broke_after_it_began_is_ended_by_a_spend_not_known
     assert_eq!(kept.forked.len(), 2);
     assert!(work::unended_forks(&kept).is_empty());
 }
+
+// Reads: the contract of `Message::ForkBegins` (a fork is begun only where the loop recorded its beginning, and the
+// reply says so, or refuses): a beginning the engine's own rules refuse, here of a round the run never had, is
+// answered with a refusal, so that the carrier does not start the program of a fork whose cost no record would hold.
+// Fails where the loop answers that it recorded what it did not.
+#[tokio::test(start_paused = true)]
+async fn a_beginning_the_work_does_not_take_is_refused_in_the_reply_and_kept_nowhere() {
+    let mut trial = Trial::warm();
+    let (_, work) = trial.add("Greet the user", &[]);
+    trial.act(work, Act::Resume).unwrap();
+    let run = trial.first_run(work).await;
+    let (reply, mut answer) = tokio::sync::oneshot::channel();
+    trial.take(Message::ForkBegins {
+        work,
+        run,
+        round: 99,
+        n: 1,
+        reply,
+    });
+    let said = answer.try_recv().expect("the loop answered at once");
+    assert!(said.is_err(), "no beginning was recorded, and the reply says it was: {said:?}");
+    assert!(trial.work(work).fork_began.is_empty());
+}
+
+// Reads: the engine that is to stop at once refuses a beginning as the one that is to stop when nothing is under way
+// does (`stop` and `stop --now` both end the engine, so a fork begun after either is one whose cost may go
+// unrecorded). Fails where only the plain stop refuses.
+#[tokio::test(start_paused = true)]
+async fn a_fork_asked_once_the_engine_is_to_stop_at_once_is_refused_too() {
+    let mut trial = Trial::warm();
+    let (_, work) = trial.add("Greet the user", &[]);
+    trial.act(work, Act::Resume).unwrap();
+    let run = trial.first_run(work).await;
+    let (stop_reply, _) = tokio::sync::oneshot::channel();
+    trial.take(Message::Stop {
+        at_once: true,
+        reply: stop_reply,
+    });
+    let (reply, mut answer) = tokio::sync::oneshot::channel();
+    trial.take(Message::ForkBegins {
+        work,
+        run,
+        round: 1,
+        n: 1,
+        reply,
+    });
+    let said = answer.try_recv().expect("the loop answered at once");
+    assert!(said.is_err(), "{said:?}");
+    assert!(trial.work(work).fork_began.is_empty());
+}
+
+// Reads: each fork the engine ended on is recorded once as the engine starts again, whichever work it was asked in:
+// one of a work that has ended as of one still going, each asked of the carrier with its own work, run, round and
+// number. Fails where only the works that have not ended are looked at, or one fork's record stands for another's.
+#[tokio::test(start_paused = true)]
+async fn forks_the_engine_ended_on_are_recorded_for_a_work_that_ended_and_for_one_that_did_not() {
+    let mut trial = Trial::warm();
+    let (_, ended) = trial.add("Greet the user", &[]);
+    let (_, going) = trial.add("Greet the user again", &[]);
+    trial.act(ended, Act::Resume).unwrap();
+    trial.act(going, Act::Resume).unwrap();
+    let ended_run = trial.first_run(ended).await;
+    let going_run = trial.first_run(going).await;
+    trial.drive(ended).await;
+    for (work, run, n) in [(ended, ended_run, 2), (going, going_run, 5)] {
+        let (reply, answer) = tokio::sync::oneshot::channel();
+        trial.take(Message::ForkBegins {
+            work,
+            run,
+            round: 1,
+            n,
+            reply,
+        });
+        assert_eq!(answer.await, Ok(Ok(())));
+    }
+    trial.restart();
+    trial.service.recover_forks().await.expect("recovered");
+    for work in [ended, going] {
+        let kept = trial.work(work);
+        assert!(work::unended_forks(&kept).is_empty(), "work {} is left with one", work.0);
+        assert_eq!(kept.forked.len(), 1, "work {}", work.0);
+        assert_eq!(kept.forked[0].usd_micros, super::what_a_left_fork_took().usd_micros);
+    }
+    let mut lefts: Vec<_> = (trial.forks.lock().expect("the forks").lefts.iter())
+        .map(|l| (l.work, l.run, l.round, l.n))
+        .collect();
+    lefts.sort();
+    let mut said = vec![(ended, ended_run, 1, 2), (going, going_run, 1, 5)];
+    said.sort();
+    assert_eq!(lefts, said);
+}
