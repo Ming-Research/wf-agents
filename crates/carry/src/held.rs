@@ -424,7 +424,9 @@ mod tests {
         assert!(held.hold(1, "again").is_some(), "its answer taken, it is forgotten");
     }
 
-    #[tokio::test]
+    // A stop not yet told does not come within a time, and one told comes at once each time it is waited for. The
+    // runtime's clock is stopped, so that each time passes at once.
+    #[tokio::test(start_paused = true)]
     async fn a_stop_may_be_waited_for_again_and_comes_at_once_once_told() {
         let held: Held<u8, ()> = Held::new();
         let stop = held.hold(1, ()).expect("held");

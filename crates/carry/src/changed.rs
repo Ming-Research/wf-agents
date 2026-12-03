@@ -26,6 +26,7 @@ use store::WorkNumber;
 use tokio::sync::Semaphore;
 
 use crate::git::{self, Place};
+use crate::settings::Project;
 
 /// What every diff here is given: no rename found, so that each path is a file of its own, and no program the
 /// repository's configuration names for a diff run.
@@ -104,25 +105,31 @@ impl Known {
     /// [`Known::changed`] works them out: a look is made each time it is asked for.
     pub(crate) async fn stat(
         &self,
-        repo: &Path,
+        project: &Project,
         main: &str,
         (work, place): (WorkNumber, &Place),
     ) -> Result<Option<Diffstat>, String> {
-        let changed = self.changed(repo, main, work, place).await?;
+        let changed = self.changed(project, main, work, place).await?;
         Ok(changed.map(|changed| changed.stat()))
     }
 
     /// What the work at its place changed, where `main` names main's head in the repository; none where it has no
-    /// head to tell it from, as before its branch is made. It waits for its turn among the engine's looks.
+    /// head to tell it from, as before its branch is made. It waits for its turn among the engine's looks. Where the
+    /// worktree is there, the repository's configuration is refused first: the diff against the worktree runs the
+    /// filters it names on each file whose time changed, and the work's agent may write it at any time.
     pub(crate) async fn changed(
         &self,
-        repo: &Path,
+        project: &Project,
         main: &str,
         work: WorkNumber,
         place: &Place,
     ) -> Result<Option<Changed>, String> {
+        let repo = &project.repo;
         let _turn = LOOKING.acquire().await;
         let worktree = place.dir.is_dir();
+        if worktree {
+            git::configuration(project, place).await?;
+        }
         let Some(head) = self.head(repo, work, place, worktree).await? else {
             return Ok(None);
         };
@@ -160,12 +167,13 @@ impl Known {
     /// the work changed no file of the path.
     pub(crate) async fn diff(
         &self,
-        repo: &Path,
+        project: &Project,
         main: &str,
         (work, place): (WorkNumber, &Place),
         path: &str,
     ) -> Result<Option<Diff>, String> {
-        let Some(changed) = self.changed(repo, main, work, place).await? else {
+        let repo = &project.repo;
+        let Some(changed) = self.changed(project, main, work, place).await? else {
             return Ok(None);
         };
         let changes = &changed.changes;

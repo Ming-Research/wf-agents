@@ -17,7 +17,7 @@ use work::{
     RanOn, Remark, SaidSession, Session, Spent, Talked, Time, Timed, Work,
 };
 
-use crate::{Divergence, Entry, Fault, WorkNumber};
+use crate::{Divergence, Entry, Fault, WorkNumber, cached, execute};
 
 /// Everything kept of the work.
 pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
@@ -966,7 +966,8 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
     let item: Option<u64> = match talked.is_empty() {
         true => None,
         false => Some(
-            db.query_row("SELECT item FROM works WHERE number = ?1", [w], |row| row.get(0))
+            cached(db, "SELECT item FROM works WHERE number = ?1")?
+                .query_row([w], |row| row.get(0))
                 .optional()?
                 .ok_or(Fault::NoSuchWork(work))?,
         ),
@@ -975,25 +976,29 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
     // Each table after those its rows name.
     for s in started {
         let because = json("started", &s.because)?;
-        db.execute(
+        execute(
+            db,
             "INSERT INTO started (work, at, run, cell, because) VALUES (?1, ?2, ?3, ?4, ?5)",
             params![w, s.at.0, s.run.0, s.cell.0, because],
         )?;
         for (block, version) in &s.basis {
-            db.execute(
+            execute(
+                db,
                 "INSERT INTO basis (work, run, block, version) VALUES (?1, ?2, ?3, ?4)",
                 params![w, s.run.0, block.0, version.map(|v| v.0)],
             )?;
         }
     }
     for e in rounds {
-        db.execute(
+        execute(
+            db,
             "INSERT INTO rounds (work, at, run) VALUES (?1, ?2, ?3)",
             params![w, e.at.0, e.run.0],
         )?;
     }
     for e in returned {
-        db.execute(
+        execute(
+            db,
             "INSERT INTO returned (work, at, run, calls_allowed, calls_samples, calls_whole_flow) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![
@@ -1008,20 +1013,23 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
     }
     for c in called {
         let who = c.on.as_ref().map(|who| name("called", who)).transpose()?;
-        db.execute(
+        execute(
+            db,
             "INSERT INTO called (work, at, call, run, who) VALUES (?1, ?2, ?3, ?4, ?5)",
             params![w, c.at.0, c.call.0, c.run.0, who],
         )?;
     }
     for d in done {
-        db.execute(
+        execute(
+            db,
             "INSERT INTO done (work, at, call) VALUES (?1, ?2, ?3)",
             params![w, d.at.0, d.call.0],
         )?;
     }
     for h in held_calls {
         let obstacle = name("held", &h.obstacle)?;
-        db.execute(
+        execute(
+            db,
             "INSERT INTO held (work, at, call, wait, obstacle) VALUES (?1, ?2, ?3, ?4, ?5)",
             params![w, h.at.0, h.call.0, h.wait.0, obstacle],
         )?;
@@ -1029,12 +1037,14 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
     for f in finished {
         let dealt_with = f.dealt_with.as_ref().map(|names| json("finished", names)).transpose()?;
         let waits_for = f.waits_for.as_ref().map(|block| block.0.as_str());
-        db.execute(
+        execute(
+            db,
             "INSERT INTO finished (work, at, run, dealt_with, waits_for) VALUES (?1, ?2, ?3, ?4, ?5)",
             params![w, f.at.0, f.run.0, dealt_with, waits_for],
         )?;
         for (n, write) in (1..).zip(&f.writes) {
-            db.execute(
+            execute(
+                db,
                 "INSERT INTO writes (work, run, n, block, matters, value, empty) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                 params![
                     w,
@@ -1049,26 +1059,30 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
         }
     }
     for a in abandoned {
-        db.execute(
+        execute(
+            db,
             "INSERT INTO abandoned (work, at, run) VALUES (?1, ?2, ?3)",
             params![w, a.at.0, a.run.0],
         )?;
     }
     for d in put_in {
-        db.execute(
+        execute(
+            db,
             "INSERT INTO put_in (work, at, run, block, version) VALUES (?1, ?2, ?3, ?4, ?5)",
             params![w, d.at.0, d.run.0, d.block.0, d.version.0],
         )?;
     }
     for d in hurried {
-        db.execute(
+        execute(
+            db,
             "INSERT INTO hurried (work, at, run, block, version) VALUES (?1, ?2, ?3, ?4, ?5)",
             params![w, d.at.0, d.run.0, d.block.0, d.version.0],
         )?;
     }
     for e in written {
         let writer = name("written", &e.by)?;
-        db.execute(
+        execute(
+            db,
             "INSERT INTO written (work, at, block, writer, matters, value, said_to, empty) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
@@ -1084,26 +1098,30 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
         )?;
     }
     for q in questions {
-        db.execute(
+        execute(
+            db,
             "INSERT INTO questions (work, at, name, cell, run, engine, waits, withdrawn) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![w, q.at.0, q.name, q.cell.0, q.run.0, q.engine, q.waits, q.withdrawn],
         )?;
     }
     for a in answers {
-        db.execute(
+        execute(
+            db,
             "INSERT INTO answers (work, at, question, version, option, why) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![w, a.at.0, a.question, a.version.0, a.option, a.why],
         )?;
     }
     for r in remarks {
-        db.execute(
+        execute(
+            db,
             "INSERT INTO remarks (work, at, question, version, text) VALUES (?1, ?2, ?3, ?4, ?5)",
             params![w, r.at.0, r.question, r.version.0, r.text],
         )?;
     }
     for e in let_go {
-        db.execute(
+        execute(
+            db,
             "INSERT INTO let_go (work, at, cell) VALUES (?1, ?2, ?3)",
             params![w, e.at.0, e.cell.0],
         )?;
@@ -1115,96 +1133,111 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
             FollowCause::Upgraded => ("upgraded", None),
             FollowCause::Talked => ("talked", None),
         };
-        db.execute(
+        execute(
+            db,
             "INSERT INTO follows (work, at, followed, cause, why, baseline) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![w, e.at.0, e.followed, cause, why, e.baseline.map(|b| b.0)],
         )?;
     }
     for e in clears {
-        db.execute(
+        execute(
+            db,
             "INSERT INTO clears (work, at, upto) VALUES (?1, ?2, ?3)",
             params![w, e.at.0, e.upto.0],
         )?;
     }
     for e in outside_merges {
-        db.execute(
+        execute(
+            db,
             "INSERT INTO merged_outside (work, at, pull, why) VALUES (?1, ?2, ?3, ?4)",
             params![w, e.at.0, e.pull, e.why],
         )?;
     }
     for e in pauses {
         let pauser = name("pauses", &e.by)?;
-        db.execute(
+        execute(
+            db,
             "INSERT INTO pauses (work, at, paused, pauser, why, batch) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![w, e.at.0, e.paused, pauser, e.why, e.batch],
         )?;
         for item in &e.waits_for {
-            db.execute(
+            execute(
+                db,
                 "INSERT INTO pause_waits (work, at, item) VALUES (?1, ?2, ?3)",
                 params![w, e.at.0, item],
             )?;
         }
     }
     for (at, why) in cancels {
-        db.execute(
+        execute(
+            db,
             "INSERT INTO cancelled (work, at, why) VALUES (?1, ?2, ?3)",
             params![w, at.0, why],
         )?;
     }
     for (at, why) in reopens {
-        db.execute(
+        execute(
+            db,
             "INSERT INTO reopened (work, at, why) VALUES (?1, ?2, ?3)",
             params![w, at.0, why],
         )?;
     }
     for at in releases {
-        db.execute("INSERT INTO released (work, at) VALUES (?1, ?2)", params![w, at.0])?;
+        execute(db, "INSERT INTO released (work, at) VALUES (?1, ?2)", params![w, at.0])?;
     }
     for ((block, version), content) in contents {
-        db.execute(
+        execute(
+            db,
             "INSERT INTO contents (work, block, version, content) VALUES (?1, ?2, ?3, ?4)",
             params![w, block.0, version.0, content],
         )?;
     }
     for ((run, round), what) in given_rounds {
-        db.execute(
+        execute(
+            db,
             "INSERT INTO given (work, run, round, given) VALUES (?1, ?2, ?3, ?4)",
             params![w, run.0, round, json("given", what)?],
         )?;
     }
     for f in filled {
-        db.execute(
+        execute(
+            db,
             "INSERT INTO filled (work, at, run, round, attempt, filled) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![w, f.at.0, f.run.0, f.round, f.attempt, json("filled", &f.fills)?],
         )?;
     }
     for ((run, round), what) in back {
-        db.execute(
+        execute(
+            db,
             "INSERT INTO back (work, run, round, back) VALUES (?1, ?2, ?3, ?4)",
             params![w, run.0, round, json("back", what)?],
         )?;
     }
     // Each observation after what came back, which it names, and numbered by the store as it is kept.
     for o in observed {
-        db.execute(
+        execute(
+            db,
             "INSERT INTO observations (work, run, round, n) VALUES (?1, ?2, ?3, ?4)",
             params![w, o.run.0, o.round, o.n],
         )?;
     }
     for (call, what) in calls {
-        db.execute(
+        execute(
+            db,
             "INSERT INTO calls (work, call, what) VALUES (?1, ?2, ?3)",
             params![w, call.0, json("calls", what)?],
         )?;
     }
     for (call, result) in results {
-        db.execute(
+        execute(
+            db,
             "INSERT INTO results (work, call, result) VALUES (?1, ?2, ?3)",
             params![w, call.0, result],
         )?;
     }
     for ((run, round), s) in spent {
-        db.execute(
+        execute(
+            db,
             "INSERT INTO spent (work, run, round, usd_micros, uncached_tokens, cache_written_tokens, cached_tokens, \
              output_tokens, context_tokens, compactions, unpriced) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
@@ -1224,13 +1257,15 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
         )?;
     }
     for s in sessions {
-        db.execute(
+        execute(
+            db,
             "INSERT INTO sessions (work, at, line, why) VALUES (?1, ?2, ?3, ?4)",
             params![w, s.at.0, s.line, json("sessions", &s.why)?],
         )?;
     }
     for r in ran {
-        db.execute(
+        execute(
+            db,
             "INSERT INTO ran (work, at, run, round, attempt, level, model, effort, directory, account, program) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             params![
@@ -1250,7 +1285,8 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
     }
     for m in measured {
         let n = &m.measures;
-        db.execute(
+        execute(
+            db,
             "INSERT INTO measured (work, at, run, round, attempt, input_tokens, cache_read_tokens, \
              cache_written_tokens, thinking_tokens, turns, calls, first_read, first_context, added, given, before, \
              received, crossed, priced) \
@@ -1279,21 +1315,24 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
         )?;
     }
     for s in said_sessions {
-        db.execute(
+        execute(
+            db,
             "INSERT INTO said_sessions (work, at, run, round, attempt, id) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![w, s.at.0, s.run.0, s.round, s.attempt, s.id],
         )?;
     }
     for l in left_behind {
         let of = json("left_behind", &l.of)?;
-        db.execute(
+        execute(
+            db,
             "INSERT INTO left_behind (work, at, of, processes) VALUES (?1, ?2, ?3, ?4)",
             params![w, l.at.0, of, l.processes],
         )?;
     }
     for p in pinged {
         let s = &p.spent;
-        db.execute(
+        execute(
+            db,
             "INSERT INTO pinged (work, at, line, session, usd_micros, uncached_tokens, cache_written_tokens, \
              cached_tokens, output_tokens, context_tokens, compactions, failed, unpriced) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
@@ -1315,7 +1354,8 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
         )?;
     }
     for f in forked {
-        db.execute(
+        execute(
+            db,
             "INSERT INTO forked (work, at, run, round, usd_micros, uncached_tokens, cache_written_tokens, \
              cached_tokens, output_tokens, unpriced) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
@@ -1333,25 +1373,29 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
         )?;
     }
     for p in pulls {
-        db.execute(
+        execute(
+            db,
             "INSERT INTO pulls (work, at, number, url) VALUES (?1, ?2, ?3, ?4)",
             params![w, p.at.0, p.number, p.url],
         )?;
     }
     for m in merges {
-        db.execute(
+        execute(
+            db,
             "INSERT INTO merges (work, at, checked, commit_id) VALUES (?1, ?2, ?3, ?4)",
             params![w, m.at.0, m.checked, m.commit],
         )?;
     }
     for t in timed {
         let r = &t.reading;
-        db.execute(
+        execute(
+            db,
             "INSERT INTO timed (work, at, asking, source, commit_id, workflow) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![w, t.at.0, r.asking, r.source.as_str(), r.commit, r.workflow],
         )?;
         for job in &r.jobs {
-            db.execute(
+            execute(
+                db,
                 "INSERT INTO timed_jobs (work, at, name, millis, queued_millis, passed, named_check) \
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                 params![
@@ -1366,15 +1410,17 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
             )?;
         }
         for test in &r.tests {
-            db.execute(
+            execute(
+                db,
                 "INSERT OR IGNORE INTO test_names (unit, name) VALUES (?1, ?2)",
                 params![test.unit, test.name],
             )?;
             if let Some(machine) = &test.machine {
-                db.execute("INSERT OR IGNORE INTO machines (name) VALUES (?1)", params![machine])?;
+                execute(db, "INSERT OR IGNORE INTO machines (name) VALUES (?1)", params![machine])?;
             }
             // A test that a run reports twice (as a run that ran it again) keeps its first reading.
-            db.execute(
+            execute(
+                db,
                 "INSERT OR IGNORE INTO timed_tests (work, at, test, passed, millis, machine) \
                  VALUES (?1, ?2, (SELECT test FROM test_names WHERE unit = ?3 AND name = ?4), ?5, ?6, \
                          (SELECT machine FROM machines WHERE name = ?7))",
@@ -1383,25 +1429,29 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
         }
     }
     for s in short_of_time {
-        db.execute(
+        execute(
+            db,
             "INSERT INTO short_of_time (work, at, call, budget) VALUES (?1, ?2, ?3, ?4)",
             params![w, s.at.0, s.call.0, s.budget],
         )?;
         for (n, test) in s.tests.iter().enumerate() {
-            db.execute(
+            execute(
+                db,
                 "INSERT INTO short_tests (work, at, n, name, how, millis) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                 params![w, s.at.0, n, test.name, test.how.as_str(), test.millis],
             )?;
         }
     }
     for f in on_flow {
-        db.execute(
+        execute(
+            db,
             "INSERT INTO on_flow (work, at, version) VALUES (?1, ?2, ?3)",
             params![w, f.at.0, f.version],
         )?;
     }
     for k in kept_time {
-        db.execute(
+        execute(
+            db,
             "INSERT INTO kept_time (work, at, stretches, turn, separated) VALUES (?1, ?2, ?3, ?4, ?5)",
             params![
                 w,
@@ -1414,14 +1464,16 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
     }
     if let Some(item) = item {
         for (t, said) in talked {
-            db.execute(
+            execute(
+                db,
                 "INSERT INTO item_talk (item, n, at, who, after, text, place) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                 params![item, t.n, said.0, crate::talks::kept(t.who), t.after, t.text, t.at.0],
             )?;
         }
     }
     for m in moments {
-        db.execute(
+        execute(
+            db,
             "INSERT INTO moments (work, place, time) VALUES (?1, ?2, ?3)",
             params![w, m.from.0, m.at.0],
         )?;
@@ -1436,7 +1488,7 @@ fn rows<T>(
     work: u64,
     read: impl FnMut(&Row<'_>) -> rusqlite::Result<T>,
 ) -> Result<Vec<T>, Fault> {
-    let mut query = db.prepare(sql)?;
+    let mut query = cached(db, sql)?;
     let rows = query.query_map([work], read)?;
     Ok(rows.collect::<Result<_, _>>()?)
 }

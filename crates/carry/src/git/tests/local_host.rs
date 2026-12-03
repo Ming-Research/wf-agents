@@ -72,6 +72,28 @@ fn on(commit: &str) -> Named {
 // The command's own failure is the call's result, and the checkout it ran on is taken away all the same: a checkout
 // left by a call whose command failed would stay in the repository as a worktree no one names. Reference:
 // `git worktree list` (the repository names no worktree but its own and the work's) and the directory's absence.
+// A call that names no commit first looks at what the worktree holds uncommitted, which runs the clean filter the
+// configuration names on a tracked file whose time changed; here a merge is under way in the worktree, where the look
+// at whether the branch merges stands aside. The configuration is refused before the look, and the filter does not run.
+#[tokio::test]
+async fn a_filter_refuses_the_call_before_the_worktree_is_looked_at() {
+    let repo = Repo::new("true");
+    let place = repo.place(WORK);
+    git::start(&repo.project, &place, "main", "main").await.unwrap();
+    commit(&place.dir, "farewell.txt", "Bye.\n");
+    commit(&repo.project.repo, "weather.txt", "Sunny.\n");
+    run(&place.dir, &["merge", "-q", "--no-commit", "--no-ff", "main"]);
+    let (program, marked) = (repo.data.join("clean"), repo.data.join("clean-ran"));
+    crate::git::tests::marking(&program, &marked);
+    crate::git::tests::filtering(&repo.project.repo, &program, &place.dir.join("greeting.txt"));
+    let host = local(&repo);
+    let (on, named, lock, mut stop) = (branch(&place), Named::default(), Mutex::new(()), Stop::never());
+    let ran = host.run_tests(&on, &named, Asking::Call(CallId(1)), &lock, &mut stop);
+    let refused = ran.await.expect_err("the call is refused");
+    assert!(refused.why.contains("filter.x.clean"), "{refused}");
+    assert!(!marked.exists(), "the clean filter was run");
+}
+
 #[tokio::test]
 async fn a_command_that_fails_is_said_and_its_checkout_is_taken_away() {
     let repo = Repo::new("echo said-by-the-command; exit 3");
