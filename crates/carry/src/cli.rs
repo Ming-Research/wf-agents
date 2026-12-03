@@ -2323,14 +2323,12 @@ mod tests {
             "{kept:?}"
         );
         // What the program reads and the engine does not give is the program's.
-        for program in ["ANTHROPIC_BASE_URL"] {
-            let said = faults(program, &[]);
-            assert_eq!(said.len(), 1, "{program}");
-            assert!(
-                said[0].contains(program) && said[0].contains("agents' program"),
-                "{said:?}"
-            );
-        }
+        let said = faults("ANTHROPIC_BASE_URL", &[]);
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(
+            said[0].contains("ANTHROPIC_BASE_URL") && said[0].contains("agents' program"),
+            "{said:?}"
+        );
         for wrong in ["1BAD", "A-B", ""] {
             let said = faults(wrong, &[]);
             assert_eq!(said.len(), 1, "{wrong:?}");
