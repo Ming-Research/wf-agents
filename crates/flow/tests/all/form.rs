@@ -144,6 +144,7 @@ fn engineer() -> Compiled {
             "start",
             "head",
             "test_times",
+            "expected_files",
             "test_runs",
             "tree",
             "words",
@@ -319,14 +320,19 @@ fn the_engineer_s_form_is_made_of_the_files_beside_the_repository_s_flows() {
             "meaning_unchanged",
             "observations",
             "protected_changes",
+            "expected_changes",
             "outputs"
         ]
     );
-    // Why the work changes each file the project protects: a text under each file's path.
-    assert_eq!(
-        outcome["properties"]["protected_changes"],
-        json!({ "type": "object", "additionalProperties": { "type": "string" } })
-    );
+    // Why the work changes each file the project protects, and each file of its expected values: a text under each
+    // file's path.
+    for field in ["protected_changes", "expected_changes"] {
+        assert_eq!(
+            outcome["properties"][field],
+            json!({ "type": "object", "additionalProperties": { "type": "string" } }),
+            "{field}"
+        );
+    }
 }
 
 // A request to run tests is a list of requests, each naming tests, checks and measurements, the commit to run on, and

@@ -264,6 +264,7 @@ pub fn compiled_as(name: &str, source: &flow::Source) -> Compiled {
             "start",
             "head",
             "test_times",
+            "expected_files",
             "test_runs",
             "tree",
             "words",

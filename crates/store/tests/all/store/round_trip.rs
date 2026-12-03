@@ -317,6 +317,51 @@ fn a_run_that_finished_waiting_for_a_block_loads_back_waiting_for_it() {
     assert_eq!(loaded, new);
 }
 
+// The reasons a return gave for the files of the project's expected values, each with the change it was given for, are
+// kept with the return and load back as they were. Fails where the store drops them: a later return would then be sent
+// back for a reason already given.
+#[test]
+fn the_reasons_a_return_gave_for_expected_files_are_kept_with_it_and_load_back() {
+    let mut new = of_the_new_form();
+    new.back.insert(
+        (RunId(1), 1),
+        Back::Returned {
+            dealt_with: vec![],
+            handed: vec![],
+            asks: vec![],
+            found: vec![],
+            said: work::Said::default(),
+            engine: vec![],
+            waits_for: None,
+            read: vec![],
+            protected: BTreeMap::new(),
+            expected: BTreeMap::from([(
+                "data/a.txt".to_string(),
+                work::Explained {
+                    why: "The plan says two.".to_string(),
+                    told: "{\"lines\":\"1\"}".to_string(),
+                },
+            )]),
+        },
+    );
+    let db = Db::new();
+    let mut store = db.open();
+    first_work(&mut store);
+    let (_, work) = store
+        .add(
+            &first("second", "2", &[]),
+            "judged",
+            Time(START),
+            &Work::default(),
+            &[],
+            None,
+        )
+        .expect("the item is added");
+    store.save(work, &new).expect("the work is saved");
+    let loaded = db.open().load(work).expect("it loads");
+    assert_eq!(loaded, new);
+}
+
 // A question kept while questions said whether the option taken goes into the design tree holds that mark in its row,
 // marked or not: it loads back as the question alone, and the work saved again leaves the row as it was kept. Well under
 // a second alone, a store on disk; no other test reads a question that holds more than questions say now.
@@ -350,6 +395,7 @@ fn a_question_kept_with_its_tree_mark_loads_back_without_it_and_its_row_stays_as
             waits_for: None,
             read: vec![],
             protected: BTreeMap::new(),
+            expected: BTreeMap::new(),
         },
     );
     let db = Db::new();

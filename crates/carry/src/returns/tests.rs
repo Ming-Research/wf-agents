@@ -662,6 +662,31 @@ fn what_an_item_requires_is_never_made_up() {
     }
 }
 
+// Why a return says the work changes each file of the project's expected values is taken from the return that does the
+// cell's work, as it wrote it, for the engine's look at the branch; a return of a session begun before the form had the
+// field has none to say, and one that only asks for tools cannot say it.
+#[test]
+fn why_a_return_changes_each_expected_file_is_read_for_the_look_at_the_branch() {
+    let flow = flow();
+    let reading = |r: &Value| came(r, &flow, cell(&flow), &words()).expect("it is read");
+    let mut r = work();
+    r["outcome"]["expected_changes"] = json!({"data/a.txt": "The plan says two."});
+    let said = reading(&r);
+    let expected = BTreeMap::from([("data/a.txt".to_string(), "The plan says two.".to_string())]);
+    assert_eq!(said.expected.as_ref(), Some(&expected));
+    assert_eq!(said.protected, Some(BTreeMap::new()), "it is no reason for a protected file");
+    assert_eq!(said.came, worked(), "it changes nothing else of the reading");
+    // Left out, as a form without the field has it, or null.
+    assert_eq!(reading(&work()).expected, Some(BTreeMap::new()));
+    r["outcome"]["expected_changes"] = Value::Null;
+    assert_eq!(reading(&r).expected, Some(BTreeMap::new()));
+    // A reason that is no text is not of the form.
+    r["outcome"]["expected_changes"] = json!({"data/a.txt": 3});
+    assert!(came(&r, &flow, cell(&flow), &words()).is_err());
+    let tools = json!({"tools": {"query": [{"sql": "select 1"}]}});
+    assert_eq!(reading(&tools).expected, None);
+}
+
 #[test]
 fn a_return_in_its_form_is_read_as_it_was() {
     let r = json!({"outcome": {

@@ -229,6 +229,10 @@ pub struct Came {
     /// Why the return says the work changes each file the project protects, by the file's path, as the agent wrote it:
     /// kept with the return, so that a return after it that is sent back for something else need not say it again.
     pub protected: BTreeMap<String, String>,
+    /// Each file of the project's expected values that the work's branch changes as the round ends, of which the return,
+    /// or an earlier return of the work for the file's change as it was then, says why, kept with the return so that a
+    /// later one need not say it again while the file's change is the same.
+    pub expected: BTreeMap<String, work::Explained>,
     /// The line the history of the run's cell gives, as the round ends, for how many of its runs in a row may each ask
     /// for calls and deal with nothing: kept with the round's end, where the walk reads it. None where the history
     /// gives none.

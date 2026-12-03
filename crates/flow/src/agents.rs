@@ -1012,7 +1012,8 @@ impl Ability {
 pub struct Tests {
     /// Where the project's tests are, as git pathspecs: the files a line that changes only the tests may change.
     pub paths: Vec<String>,
-    /// The expected-value data of its tests, as git pathspecs.
+    /// The data its tests expect, as git pathspecs: the files a work that changes one says why under its path
+    /// (`expected_changes` of a return), and the test review is given each such change with its reason.
     pub expected: Vec<String>,
 }
 
@@ -1485,6 +1486,9 @@ pub struct YourLine {
     pub say: String,
     /// Of a line that only reads, where the project protects paths, after `reads_only`: `{paths}` as in `protected`.
     pub protected_read: String,
+    /// Of a line that writes, where the project declares expected values, last: `{paths}` those paths, as in
+    /// `protected`.
+    pub expected: String,
     pub and: String,
 }
 
@@ -1722,6 +1726,8 @@ pub struct SentBackFaults {
     pub not_answered: String,
     /// `{path}` a file the project protects that the work changes, and of which it says not why.
     pub unexplained: String,
+    /// `{path}` a file of the project's expected values that the work changes, and of which it says not why.
+    pub unexplained_expected: String,
     /// `{path}` a file that the run of a line that changes only the project's tests changed, and that is none of them.
     pub not_a_test: String,
     /// `{changes}` what git says the worktree holds of files it tracks that are not committed, where the round of a

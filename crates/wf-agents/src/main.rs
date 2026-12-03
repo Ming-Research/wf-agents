@@ -1236,15 +1236,18 @@ fn one(at: At, why: Why, change: ChangeAsked) -> ExitCode {
 /// withdrawn and as the owner answers one; `asked`, as the questions and their answers come to stand otherwise;
 /// `handed_in`, written by the engine's loop as the first run of a cell that dealt with something finishes; `main`,
 /// written by the acts' watch of main on the host; `tree` and `head`, read by the carriers of the design tree and of the
-/// work's head on a work's branch, written from outside or handed in with the round that committed them; `test_times`,
+/// work's head on a work's branch, written from outside or handed in with the round that committed them;
+/// `expected_files`, handed in by the round of a line that may change the work as it ends, where the work's branch changes
+/// a file of the project's expected values; `test_times`,
 /// written by the engine's driver as a call of `run_tests` of the work ends, from what the work's runs of the project's
 /// CI said of how long its tests took, and `test_runs`, written by it as each of those calls ends, what the call asked
 /// for and gave; and `words`, written by the engine's loop as the owner speaks to a cell, the
 /// cell's own words.
-const SOURCES: [&str; 11] = [
+const SOURCES: [&str; 12] = [
     "answer",
     "asked",
     "dependencies",
+    "expected_files",
     "handed_in",
     "head",
     "main",

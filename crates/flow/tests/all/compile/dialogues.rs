@@ -27,6 +27,7 @@ fn has() -> Has {
             "start",
             "head",
             "test_times",
+            "expected_files",
             "test_runs",
             "tree",
             "words",

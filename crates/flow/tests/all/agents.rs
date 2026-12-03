@@ -91,6 +91,7 @@ fn what_the_engine_says_to_every_agent_is_read_from_its_files_beside_the_flows()
     );
     assert_eq!(read.your_line.tests_only, " Tests only: {paths}.");
     assert_eq!(read.your_line.protected_read, " Read protected: {paths}.");
+    assert_eq!(read.your_line.expected, " Expected: {paths}.");
     assert_eq!(read.your_line.say, " Of {path} say {say}.");
 
     let rules: Vec<(&str, &str, &str)> = (read.rules.iter())

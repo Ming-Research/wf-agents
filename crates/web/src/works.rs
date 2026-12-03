@@ -5224,6 +5224,7 @@ pub(crate) mod tests {
                 waits_for: None,
                 read: Vec::new(),
                 protected: BTreeMap::new(),
+                expected: BTreeMap::new(),
             },
         );
     }

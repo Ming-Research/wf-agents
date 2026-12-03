@@ -560,6 +560,7 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
                     waits_for: came.waits_for,
                     read: came.read,
                     protected: came.protected,
+                    expected: came.expected,
                 };
                 work.back.insert((run, number), back);
                 asked::tell(flow, work);

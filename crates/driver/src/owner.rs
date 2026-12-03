@@ -520,6 +520,7 @@ mod tests {
                 waits_for: None,
                 read: Vec::new(),
                 protected: Default::default(),
+                expected: Default::default(),
             },
         );
         for (i, (name, waits)) in asked.iter().enumerate() {

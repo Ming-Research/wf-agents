@@ -185,6 +185,13 @@ pub const MERGED: &str = "merged";
 /// Why each item an item is added under comes to depend on it, as the changes the add makes of them say.
 pub const ADDED_UNDER: &str = "It was added under this item.";
 
+/// The source of the block the engine writes as a round of a line that may change the work ends, where the work's branch
+/// changes a file of the project's expected values: each such file with the reason the work gave for it.
+pub const EXPECTED_FILES: &str = "expected_files";
+
+/// The words the datum [`EXPECTED_FILES`]' definition gives in its `writes`, each a text the engine fills.
+pub const EXPECTED_WORDS: [&str; 2] = ["file", "none"];
+
 /// The source of the block the driver writes as the owner starts a work: the work, added paused, is let on with nothing
 /// of it started. The block has no content to speak of; its version is what runs the cell that starts the work.
 pub const START: &str = "start";
@@ -196,12 +203,13 @@ pub const MAIN: &str = "main";
 /// The texts the engine fills for the blocks of each source it writes, which a block of that source gives in its
 /// `writes` (what [`flow::Has::texts`] holds): the `between` and the two values of [`DEPENDENCIES`], the `text` of
 /// [`START`], of [`MAIN`] and of [`engine::handed_in::HANDED_IN`], the two values and `between` of
-/// [`engine::asked::ASKED`], and the words of the datum of the tests' times and of the calls of `run_tests`.
+/// [`engine::asked::ASKED`], the words of the datum of the tests' times and of the calls of `run_tests`, and those of
+/// the datum of the changed files of the project's expected values.
 pub fn texts() -> BTreeMap<String, Vec<String>> {
     use engine::asked::{ANSWERED, ASKED, WAITING as UNANSWERED};
     use engine::handed_in::HANDED_IN;
     let keys = |keys: &[&str]| keys.iter().map(|key| key.to_string()).collect::<Vec<_>>();
-    let sources: [(&str, Vec<String>); 7] = [
+    let sources: [(&str, Vec<String>); 8] = [
         (DEPENDENCIES, keys(&[MERGED, WAITING, BETWEEN])),
         (START, keys(&[TEXT])),
         (MAIN, keys(&[TEXT])),
@@ -209,6 +217,7 @@ pub fn texts() -> BTreeMap<String, Vec<String>> {
         (HANDED_IN, keys(&[TEXT])),
         (timed::TEST_TIMES, keys(&timed::WORDS)),
         (timed::TEST_RUNS, keys(&timed::RUNS_WORDS)),
+        (EXPECTED_FILES, keys(&EXPECTED_WORDS)),
     ];
     sources
         .into_iter()

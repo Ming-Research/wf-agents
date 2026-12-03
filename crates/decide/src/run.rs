@@ -524,6 +524,10 @@ pub enum Unmet {
     /// the return nor the engine's question that stands of the file as it is says why: as the engine found it, looking
     /// at the branch as the round ended.
     Unexplained { path: String },
+    /// The work's branch, as the round left it, changes the file of this path, which holds the project's expected
+    /// values, and neither the return nor an earlier return of the work says why, for the file's change as it is: as
+    /// the engine found it, looking at the branch as the round ended.
+    UnexplainedExpected { path: String },
     /// The run's rounds changed the file of this path on the work's branch, as the work's own change, and it is none
     /// of the project's tests, which are all the cell's line changes: as the engine found it, looking at the branch as
     /// the round ended.
@@ -617,6 +621,7 @@ impl Unmet {
             Unmet::NotAnswerable { .. } => "not_answerable",
             Unmet::NotAnswered { .. } => "not_answered",
             Unmet::Unexplained { .. } => "unexplained",
+            Unmet::UnexplainedExpected { .. } => "unexplained_expected",
             Unmet::NotATest { .. } => "not_a_test",
             Unmet::Uncommitted { .. } => "uncommitted",
             Unmet::Merging { .. } => "merging",
@@ -691,7 +696,9 @@ impl Unmet {
             | Unmet::NotAnswerable { name }
             | Unmet::NotAnswered { name }
             | Unmet::TreeUnchanged { name, .. } => vec![text("name", name)],
-            Unmet::Unexplained { path } | Unmet::NotATest { path } => vec![text("path", path)],
+            Unmet::Unexplained { path } | Unmet::UnexplainedExpected { path } | Unmet::NotATest { path } => {
+                vec![text("path", path)]
+            }
             Unmet::Uncommitted { changes } | Unmet::Merging { changes } => vec![text("changes", changes)],
             Unmet::NotAnEntry { line, .. } => vec![text("line", line)],
             Unmet::TreeForm { lines } => lines.iter().map(|line| text("faults", line)).collect(),
@@ -795,6 +802,7 @@ impl Unmet {
             | Unmet::NotAnswerable { .. }
             | Unmet::NotAnswered { .. }
             | Unmet::Unexplained { .. }
+            | Unmet::UnexplainedExpected { .. }
             | Unmet::NotATest { .. }
             | Unmet::Uncommitted { .. }
             | Unmet::Merging { .. }

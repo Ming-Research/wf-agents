@@ -40,6 +40,10 @@ const OUTPUTS: &str = flow::agents::OUTPUTS;
 /// The field that says why the work changes each file the project protects, as the engine reads it.
 const PROTECTED_CHANGES: &str = "protected_changes";
 
+/// The field that says why the work changes each file of the project's expected values, as the engine reads it. A session
+/// begun before the form had it keeps the form it began with, so its returns have none, which is none to say.
+const EXPECTED_CHANGES: &str = "expected_changes";
+
 /// The fields of a question, of either shape, as the engine reads them, the mark `tree` of a form made while questions
 /// had it among them.
 const QUESTION_FIELDS: [&str; 7] = ["name", "waits", "tree", "recommends", "ask", "options", "withdrawn"];
@@ -61,17 +65,21 @@ struct Outcome {
     meaning_unchanged: Vec<String>,
     observations: Vec<String>,
     protected_changes: BTreeMap<String, String>,
+    expected_changes: BTreeMap<String, String>,
     outputs: Map<String, Value>,
 }
 
 /// What came back, as its reading finds it: what the engine takes of it, and, of a return that does the cell's work,
 /// why it says the work changes each file the project protects, by the file's path, which the engine's look at the
-/// work's branch as the round ends takes ([`crate::protected`]); none of a return that only asks for tools, which
-/// cannot say it.
+/// work's branch as the round ends takes ([`crate::protected`]), and why it says it changes each file of the project's
+/// expected values; none of a return that only asks for tools, which cannot say it.
 #[derive(Debug)]
 pub struct Reading {
     pub came: Came,
     pub protected: Option<BTreeMap<String, String>>,
+    /// The same of the files of the project's expected values, which the look at the branch as the round ends takes
+    /// ([`crate::expected`]).
+    pub expected: Option<BTreeMap<String, String>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -217,7 +225,7 @@ fn normalised(structured: &Value, questions: &[&str], outputs: &[&str]) -> Value
             let list = list_of(outcome.remove(name));
             outcome.insert(name.to_string(), list);
         }
-        for name in [OUTPUTS, PROTECTED_CHANGES] {
+        for name in [OUTPUTS, PROTECTED_CHANGES, EXPECTED_CHANGES] {
             let table = table_of(outcome.remove(name));
             outcome.insert(name.to_string(), table);
         }
@@ -225,7 +233,7 @@ fn normalised(structured: &Value, questions: &[&str], outputs: &[&str]) -> Value
         // it is written.
         let to_move: Vec<&str> = match outcome.get(OUTPUTS) {
             Some(Value::Object(written)) => (outputs.iter().copied())
-                .filter(|n| !LISTS.contains(n) && *n != OUTPUTS && *n != PROTECTED_CHANGES)
+                .filter(|n| !LISTS.contains(n) && ![OUTPUTS, PROTECTED_CHANGES, EXPECTED_CHANGES].contains(n))
                 .filter(|n| outcome.contains_key(*n) && !written.contains_key(*n))
                 .collect(),
             _ => Vec::new(),
@@ -269,11 +277,12 @@ pub fn came(structured: &Value, flow: &Compiled, cell: &CellSpec, words: &Agents
     };
     // A return is of one kind, never both, whatever each holds.
     let both = r.tools.is_some() && r.outcome.is_some();
-    let mut protected = None;
+    let (mut protected, mut expected) = (None, None);
     if let Some(mut outcome) = r.outcome {
         let said = std::mem::take(&mut outcome.protected_changes);
         came.protected = said.clone();
         protected = Some(said);
+        expected = Some(std::mem::take(&mut outcome.expected_changes));
         let (dealt_with, none) = cell.dealt_with(&outcome.dealt_with);
         found.extend(none.into_iter().map(|name| Unmet::NotWatched { name }));
         came.dealt_with = Some(dealt_with);
@@ -306,7 +315,11 @@ pub fn came(structured: &Value, flow: &Compiled, cell: &CellSpec, words: &Agents
         found.push(Unmet::AsksAndWorks);
     }
     came.found = found;
-    Ok(Reading { came, protected })
+    Ok(Reading {
+        came,
+        protected,
+        expected,
+    })
 }
 
 /// What is wrong with the questions the return asks that its reading sees, in the order it wrote them: one that

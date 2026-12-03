@@ -142,7 +142,9 @@ use crate::held::{Failing, Held, Stop};
 use crate::permissions::{self, Permissions, Told as _};
 use crate::process::{self, Ran};
 use crate::settings::{Programs, Project, Settings};
-use crate::{account, acts, branch, failure, git, kept, protected, returns, session, system, tests_only, tools};
+use crate::{
+    account, acts, branch, expected, failure, git, kept, protected, returns, session, system, tests_only, tools,
+};
 use program::{Begin, Program, Registry, RoundStart};
 
 /// What is written beside the flows, which every flow shares: the words the agents are sent, and the definitions the
@@ -323,7 +325,8 @@ impl Of {
             system::Begun::System => {
                 let read = |path: &str| system::read_within(dir, path);
                 let tests = cell.tests_only.then(|| tests_only::paths(&self.declaration));
-                let your_line = permissions.told(&self.beside.your_line, &self.declaration.protected, tests);
+                let expected = self.declaration.tests.as_ref().map_or(&[][..], |tests| &tests.expected[..]);
+                let your_line = permissions.told(&self.beside.your_line, &self.declaration.protected, tests, expected);
                 system::of_line(
                     &self.beside,
                     &self.declaration,
@@ -1170,7 +1173,7 @@ impl Inner {
                     &place,
                     (flow, &round.cell, round.kept.as_ref()),
                     &mut came,
-                    said_why.as_ref(),
+                    (said_why.as_ref(), reading.expected.as_ref()),
                     ends,
                 )
                 .await
@@ -2591,22 +2594,27 @@ pub(crate) async fn read_at_the_end(
 /// the work changes each file where it does the cell's work (`given`); the names of the design tree's entries the
 /// return's blocks give; the forms of the design tree's files; what a line of tests changed outside the tests, from the
 /// head the run `began` on to the one it `ended` on; and what the worktree holds uncommitted. `of` is the round's
-/// cell in its flow, with the work as it is kept. Why where a look could not be made, which fails the round.
+/// cell in its flow, with the work as it is kept. `given` is what the return says why the work changes each file the
+/// project protects, and each file of its expected values, where it does the cell's work. Why where a look could not be
+/// made, which fails the round.
 pub(crate) async fn looks_at_the_end(
     of: &Of,
     place: &git::Place,
     (flow, cell, kept): (&flow::Compiled, &flow::CellSpec, &Work),
     came: &mut Came,
-    given: Option<&BTreeMap<String, String>>,
+    (given, given_expected): (Option<&BTreeMap<String, String>>, Option<&BTreeMap<String, String>>),
     (began, ended): (Option<&str>, Option<&str>),
 ) -> Result<(), String> {
-    // The look at the protected paths, where the line may change the work and the project protects a path, and the
-    // look at the design tree's forms take the work's change from where the branch left main, read once for both.
+    // The look at the protected paths, where the line may change the work and the project protects a path, the look at
+    // the project's expected values, and the look at the design tree's forms take the work's change from where the
+    // branch left main, read once for all.
     let paths = &of.declaration.protected.paths;
     let protecting = !cell.reads_only && !paths.is_empty();
+    let expected_paths = of.declaration.tests.as_ref().map_or(&[][..], |tests| &tests.expected[..]);
+    let expecting = !cell.reads_only && !expected_paths.is_empty();
     let forming = !cell.reads_only && !cell.tests_only && came.asks.is_empty();
     let unread = |why: String| format!("the change under the protected paths could not be looked at: {why}");
-    let base = match protecting || forming {
+    let base = match protecting || expecting || forming {
         true => {
             let base = git::git(&place.dir, &["merge-base", &of.main, &place.reference()]).await;
             Some(base.map_err(|why| if protecting { unread(why) } else { why })?)
@@ -2619,6 +2627,9 @@ pub(crate) async fn looks_at_the_end(
         came.engine.extend(looked.asks);
         let unexplained = looked.unexplained.into_iter().map(|path| Unmet::Unexplained { path });
         came.found.extend(unexplained);
+    }
+    if let (true, Some(base)) = (expecting, &base) {
+        look_at_the_expected(place, (flow, kept), came, given_expected, (base, expected_paths)).await?;
     }
     // A return that writes a block whose lines name entries of the design tree is held to lines that each name an
     // entry the tree holds at the head of the work's branch, as the tree's format finds it.
@@ -2657,6 +2668,48 @@ pub(crate) async fn looks_at_the_end(
     if !cell.reads_only && came.asks.is_empty() {
         came.found.extend(uncommitted_in(place).await?);
     }
+    Ok(())
+}
+
+/// The look at the work's change under the project's expected values as a round of a line that may change the work
+/// ends ([`expected`]), from `base`, where the branch left main, under these `paths`: a return that does the cell's work
+/// is sent back for each file of the change that nothing says why; the reasons, each with the change it was given for,
+/// are kept with the return; and the datum `expected_files`, where the flow has it, is handed in when the change as it is
+/// says another text than the datum's latest version does, where the return does the cell's work.
+async fn look_at_the_expected(
+    place: &git::Place,
+    (flow, kept): (&flow::Compiled, &Work),
+    came: &mut Came,
+    given: Option<&BTreeMap<String, String>>,
+    (base, paths): (&str, &[String]),
+) -> Result<(), String> {
+    let datum = (flow.blocks.iter()).find(|(_, b)| b.writers.outside.as_deref() == Some(driver::EXPECTED_FILES));
+    let texts = datum.map(|(_, declared)| &declared.writes);
+    let unread = |why: String| format!("the change under the project's expected values could not be looked at: {why}");
+    let looked = (expected::look(place, base, paths, kept, given, texts).await).map_err(unread)?;
+    came.found.extend(looked.unexplained.into_iter().map(|path| Unmet::UnexplainedExpected { path }));
+    let (Some((block, _)), true) = (datum, came.asks.is_empty()) else {
+        came.expected = looked.explained;
+        return Ok(());
+    };
+    // A first version says something only where a file is changed: a work that never changes one has none.
+    let latest = decide::versions(&kept.records)
+        .get(block)
+        .and_then(|versions| versions.last())
+        .and_then(|v| kept.contents.get(&(block.clone(), v.at)));
+    let says_another = match latest {
+        Some(latest) => *latest != looked.text,
+        None => !looked.explained.is_empty(),
+    };
+    if says_another {
+        came.read.push(work::Handed {
+            block: block.clone(),
+            content: looked.text,
+            matters: true,
+            value: None,
+        });
+    }
+    came.expected = looked.explained;
     Ok(())
 }
 
@@ -3595,6 +3648,7 @@ mod tests {
                 "start",
                 "head",
                 "test_times",
+                "expected_files",
                 "test_runs",
                 "tree",
                 "words",
@@ -3809,8 +3863,8 @@ mod tests {
 
     // How often a writing round's end starts git, in the order it asks: the configuration, then the branch read for the
     // engineer's flow's design tree and the work's head, the agent's merge of main on the branch worked out; then where
-    // the branch left main, the protected paths of this repository's declaration with one file of them changed, the
-    // design tree's forms, and what the worktree holds uncommitted.
+    // the branch left main, the protected paths of this repository's declaration with one file of them changed, its
+    // expected values with none changed, the design tree's forms, and what the worktree holds uncommitted.
     #[tokio::test]
     async fn a_writing_rounds_end_starts_git_this_often() {
         use crate::git::tests::Repo;
@@ -3830,12 +3884,12 @@ mod tests {
         let mut came = Came::default();
         let end = async {
             read_at_the_end(&of.project, &place, &mut looking, false, &teller()).await?;
-            looks_at_the_end(&of, &place, (&flow, &cell, &kept), &mut came, None, (None, None)).await
+            looks_at_the_end(&of, &place, (&flow, &cell, &kept), &mut came, (None, None), (None, None)).await
         };
         let (ended, starts) = crate::git::tests::starts::counted(&repo, end).await;
         ended.expect("the round's end looks");
         assert!(came.found.is_empty(), "{came:?}");
-        crate::git::tests::starts::made(&starts, 14);
+        crate::git::tests::starts::made(&starts, 15);
     }
 
     /// A work whose run 7, of R2, ran its first round, its try on these at 3, and whose round ended at 4.
