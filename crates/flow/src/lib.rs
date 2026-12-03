@@ -14,6 +14,7 @@
 //! - [`compile`](mod@compile): the checks, their faults, and what a definition compiles to.
 //! - [`agents`]: what the engine says to every agent, whatever the flow, as written beside the flows.
 //! - [`form`](mod@form): the one form of a return of a line, made of the flow and of what is written beside it.
+//! - [`strict`]: the one reader of the TOML files the engine reads into a shape, which names every unknown key of a file.
 //! - [`system`]: the system prompt of a line's session, made from those files, which the engine sends and the page
 //!   shows.
 //! - [`outline`]: what is kept of a version of a flow for reading a work on it later, and how a work's records read
@@ -28,6 +29,7 @@ pub mod compile;
 pub mod form;
 pub mod outline;
 pub mod source;
+pub mod strict;
 pub mod system;
 
 pub use compile::{

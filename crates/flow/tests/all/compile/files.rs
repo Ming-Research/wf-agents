@@ -2,7 +2,7 @@
 
 use flow::{FLOW_FILE, FaultKind::*};
 
-use crate::support::{at, edit, faults, set, unreadable, valid};
+use crate::support::{at, edit, faults, set, unknown_key, unreadable, valid};
 
 #[test]
 fn a_file_that_is_not_toml_cannot_be_read() {
@@ -31,16 +31,17 @@ fn a_field_no_file_knows_is_a_fault() {
         "title = \"Plan\"",
         "title = \"Plan\"\ncolour = \"red\"",
     );
-    let message = unreadable(&source, "cells/plan.toml");
-    assert!(message.contains("colour"), "{message}");
+    unknown_key(&source, "cells/plan.toml", "colour");
     let source = edit(valid(), FLOW_FILE, "calls = 40", "calls = 40\nhours = 8");
-    unreadable(&source, FLOW_FILE);
+    unknown_key(&source, FLOW_FILE, "hours");
+    let fields: Vec<String> = faults(&source).into_iter().map(|fault| fault.field).collect();
+    assert_eq!(fields, ["limits.hours"]);
     let source = set(valid(), "blocks/plan.toml", "look = \"prose\"");
-    unreadable(&source, "blocks/plan.toml");
+    unknown_key(&source, "blocks/plan.toml", "look");
     let source = set(valid(), "lines/engineer.toml", "model = \"big\"");
-    unreadable(&source, "lines/engineer.toml");
+    unknown_key(&source, "lines/engineer.toml", "model");
     let source = edit(valid(), "cells/answer.toml", "task = ", "colour = \"red\"\ntask = ");
-    unreadable(&source, "cells/answer.toml");
+    unknown_key(&source, "cells/answer.toml", "colour");
 }
 
 #[test]

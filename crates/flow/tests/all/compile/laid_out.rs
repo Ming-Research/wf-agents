@@ -6,7 +6,7 @@ use decide::BlockId;
 use flow::FaultKind::*;
 use flow::{FLOW_FILE, Fault, FaultKind, Has, Texts};
 
-use crate::support::{at, compiled, edit, faults, faults_with, has, set, unreadable, valid};
+use crate::support::{at, compiled, edit, faults, faults_with, has, set, unknown_key, unreadable, valid};
 
 fn twice(name: &str) -> FaultKind {
     Twice { name: name.to_string() }
@@ -101,13 +101,15 @@ fn who_writes_a_block_from_outside_the_cells_is_said_by_from_the_owner_or_a_sour
     };
     assert_eq!(faults(&source), [at("blocks/check/ci.toml", "from", what)]);
     // `people` and `outside` are no fields of a block: who writes it is said by `from` alone.
-    unreadable(
+    unknown_key(
         &edit(valid(), "blocks/comments.toml", "from = \"owner\"", "people = true"),
         "blocks/comments.toml",
+        "people",
     );
-    unreadable(
+    unknown_key(
         &set(valid(), "../data/main.toml", "outside = \"main\""),
         "../data/main.toml",
+        "outside",
     );
 }
 
@@ -236,31 +238,32 @@ fn each_fault_is_in_the_file_of_the_thing_it_is_about_flow_toml_first_then_the_c
 #[test]
 fn a_file_that_cannot_be_read_is_reported_by_its_path() {
     unreadable(&set(valid(), "cells/judge.toml", "title = "), "cells/judge.toml");
-    let message = unreadable(
+    unknown_key(
         &edit(valid(), "blocks/check/ci.toml", "values", "look = \"prose\"\nvalues"),
         "blocks/check/ci.toml",
+        "look",
     );
-    assert!(message.contains("look"), "{message}");
     // A block's own shape is a table of the form's, never a word.
     let message = unreadable(
         &edit(valid(), "blocks/check/ci.toml", "values", "shape = \"prose\"\nvalues"),
         "blocks/check/ci.toml",
     );
     assert!(message.contains("shape"), "{message}");
-    unreadable(
+    unknown_key(
         &set(valid(), "../data/main.toml", "from = \"main\"\nwhen = \"now\""),
         "../data/main.toml",
+        "when",
     );
     // A line names its rules, not the parts of its system prompt.
-    unreadable(
+    unknown_key(
         &set(valid(), "lines/review.toml", "system = [\"general\"]"),
         "lines/review.toml",
+        "system",
     );
     // The `flow.toml` holds no line, block or test.
     for table in ["blocks.plan", "lines.engineer", "tests.may_merge"] {
         let source = edit(valid(), FLOW_FILE, "[limits]", &format!("[{table}]\n\n[limits]"));
-        let message = unreadable(&source, FLOW_FILE);
-        assert!(message.contains(table.split('.').next().unwrap()), "{table}: {message}");
+        unknown_key(&source, FLOW_FILE, table.split('.').next().unwrap());
     }
 }
 

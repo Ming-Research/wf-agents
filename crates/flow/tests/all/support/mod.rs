@@ -91,6 +91,24 @@ pub fn at(file: &str, field: &str, what: FaultKind) -> Fault {
     }
 }
 
+/// Asserts that one fault of the definition is that this file has a key the format does not, the key `key`, at a place of
+/// the file that ends in it. The faults of the rest of the definition are not refused: an edit that takes a key out to
+/// put another in may leave what it served unserved, which is said as well.
+pub fn unknown_key(source: &Source, file: &str, key: &str) {
+    let found = faults(source);
+    let said = format!("unknown field `{key}`");
+    let names_it = found.iter().filter(|fault| {
+        let ends = fault.field == key || fault.field.ends_with(&format!(".{key}"));
+        fault.file == file && ends && matches!(&fault.what, FaultKind::Unreadable { message } if *message == said)
+    });
+    assert_eq!(
+        names_it.count(),
+        1,
+        "{file}: {said} is not said once: {}",
+        test_support::short(&found)
+    );
+}
+
 /// The parser's words, for a definition that has exactly one fault and it is that a file could not be read.
 pub fn unreadable(source: &Source, file: &str) -> String {
     let faults = faults(source);
