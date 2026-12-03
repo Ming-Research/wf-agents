@@ -137,7 +137,8 @@ pub enum Message {
     Happened { work: WorkNumber, event: Event },
     /// Something happened to a work that what carries it out waits to see kept before it goes on: answered `true`
     /// once the event is kept with the work, and `false` where the work did not keep it, as where the work refused it
-    /// or the store did not take it. An answer that never comes, as the loop ends, is no answer that it was kept.
+    /// or the store did not take it: such an event is not kept to be given again, for what waits for it does not go on
+    /// without it. An answer that never comes, as the loop ends, is no answer that it was kept.
     HappenedAndKept {
         work: WorkNumber,
         event: Event,
@@ -569,6 +570,17 @@ impl Service {
                 let before = counted(self);
                 let todos = self.give_event(now, work, event)?;
                 let after = counted(self);
+                // An event the store did not take is held to be given again once the owner lets the work on. This one is
+                // not: the carrier is told it was not kept and does not go on, so given again it would keep a request that
+                // was never sent.
+                if after.1 > before.1
+                    && let Some(held) = self.held_events.get_mut(&work)
+                {
+                    held.pop();
+                    if held.is_empty() {
+                        self.held_events.remove(&work);
+                    }
+                }
                 // default: the carrier that asked has gone where its channel is closed, and the work has its record.
                 let _ = kept.send(after.0 > before.0 && after.1 == before.1);
                 self.hand(now, todos)?;

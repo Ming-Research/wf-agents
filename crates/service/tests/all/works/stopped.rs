@@ -417,7 +417,8 @@ async fn what_a_carrier_gave_that_the_store_did_not_take_is_given_again_once_the
 
 // A carrier that waits to see its event kept before it goes on, as the host does before it sends a request to merge, is
 // answered that it was kept once the work keeps it, and that it was not where the store did not take it: it does not
-// send the request then. Fails where the answer is `true` for an event the store did not take, or before it is kept.
+// send the request then, and the work is not given the request again once it is let on. Fails where the answer is `true`
+// for an event the store did not take, or before it is kept, or where the request is kept all the same once the work is let on.
 #[tokio::test(start_paused = true)]
 async fn a_carrier_waiting_to_see_a_merge_request_kept_is_answered_that_it_was_and_that_it_was_not_where_the_store_did_not_take_it()
  {
@@ -447,6 +448,14 @@ async fn a_carrier_waiting_to_see_a_merge_request_kept_is_answered_that_it_was_a
     let (by, _) = pause_of(&service, work).expect("the work is paused, as for any event the store did not take");
     assert_eq!(by, decide::Pauser::Engine);
     assert!(service.driver().fault().is_none());
+    // Let on, the work is not given the request again: the carrier was told it was not kept, and sent nothing.
+    let (answer, taken) = act_on(&mut service, work, Act::Resume);
+    assert!(answer.is_ok() && taken.is_ok());
+    assert_eq!(
+        sent(&service),
+        1,
+        "a request that was never sent is not kept once the work is let on"
+    );
 }
 
 // What the store did not take is given again in the order it came: where the first is not taken again, what came after
