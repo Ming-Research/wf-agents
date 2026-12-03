@@ -303,6 +303,7 @@ impl Fake {
             branch: branch.to_string(),
             commit,
             another: false,
+            nth: 0,
             run: Run {
                 id,
                 title: format!("by hand {id}"),
