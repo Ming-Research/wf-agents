@@ -5,7 +5,7 @@ use axum::http::StatusCode;
 use serde_json::{Value, json};
 use store::Store;
 
-use crate::routes::{START, get_json, greeted, pass, post, refused, running_scripted, trial_script};
+use crate::routes::{START, add_item, get_json, greeted, pass, post, refused, running_scripted, trial_script};
 
 const DAY: u64 = 24 * 60 * 60 * 1000;
 
@@ -24,12 +24,12 @@ async fn merged() -> crate::routes::Running {
         "flow": "trial",
         "writes": [{ "block": "request", "content": "Greet the user, please.", "value": null }],
     });
-    assert_eq!(post(router, "/api/v1/items", &item).await.0, StatusCode::OK);
-    let resumed = post(router, "/api/v1/works/1/acts", &json!({ "kind": "resume" })).await;
+    assert_eq!(add_item(router, &item).await.0, StatusCode::OK);
+    let resumed = post(router, "/api/v1/works/2/acts", &json!({ "kind": "resume" })).await;
     assert_eq!(resumed, (StatusCode::NO_CONTENT, Value::Null));
     pass(60_000).await;
     // It merged when the merge's run finished, the last finish of all its runs.
-    let page = get_json(router, "/api/v1/works/1").await;
+    let page = get_json(router, "/api/v1/works/2").await;
     let steps = page["steps"].as_array().unwrap();
     let merge = (steps.iter().rev())
         .find(|s| s["kind"] == "run" && s["end"]["kind"] == "finished")
@@ -49,7 +49,7 @@ async fn all_time_gives_the_merge_and_what_was_spent_on_each_cell_and_model() {
     // What the calls of the rounds under way have come to is a route of its own, and nothing is under way once the work
     // has merged.
     assert_eq!(get_json(router, "/api/v1/system/under-way").await, json!([]));
-    let work = get_json(router, "/api/v1/works/1").await;
+    let work = get_json(router, "/api/v1/works/2").await;
     let spent = work["summary"]["spent"].clone();
     assert_eq!(system["from"], Value::Null);
     assert_eq!(
@@ -63,18 +63,27 @@ async fn all_time_gives_the_merge_and_what_was_spent_on_each_cell_and_model() {
         "no look at a head of main failed: {system}"
     );
     assert_eq!(system["spent"], spent, "every round ended in all time: {system}");
-    assert_eq!(system["byWork"], json!([{ "work": 1, "item": 1, "spent": spent }]));
+    assert_eq!(system["byWork"], json!([{ "work": 2, "item": 2, "spent": spent }]));
     assert_eq!(system["byProject"], json!([{ "project": "trial", "spent": spent }]));
     let merged = &system["merged"].as_array().unwrap()[..];
     assert_eq!(merged.len(), 1, "{system}");
     assert_eq!(
         (merged[0]["work"].clone(), merged[0]["item"].clone()),
-        (json!(1), json!(1))
+        (json!(2), json!(2))
     );
     assert_eq!(merged[0]["from"], work["summary"]["from"]);
     assert_eq!(merged[0]["spent"], spent);
     assert!(merged[0]["at"].as_u64().unwrap() > START, "{system}");
-    assert_eq!(system["added"], json!([{ "work": 1, "item": 1, "at": START }]));
+    // The item and the home it stands under were added at the start.
+    let mut added = system["added"].as_array().unwrap().clone();
+    added.sort_by_key(|added| added["item"].as_u64());
+    assert_eq!(
+        added,
+        [
+            json!({ "work": 1, "item": 1, "at": START }),
+            json!({ "work": 2, "item": 2, "at": START })
+        ]
+    );
     assert_eq!(system["cancelled"], json!([]));
     assert_eq!(system["failed"], json!([]));
     let cells: Vec<&str> = (system["byCell"].as_array().unwrap().iter())
@@ -111,7 +120,7 @@ async fn all_time_gives_the_merge_and_what_was_spent_on_each_cell_and_model() {
         counted,
         json!([
             {
-                "start": week, "spent": spent, "pinged": nothing, "merged": 1, "cancelled": 0, "added": 1, "sentBack": 0,
+                "start": week, "spent": spent, "pinged": nothing, "merged": 1, "cancelled": 0, "added": 2, "sentBack": 0,
                 "failed": 0
             },
             {
@@ -227,7 +236,7 @@ async fn a_round_sent_back_is_given_with_why_and_a_round_that_failed_with_its_ca
     greeted(router).await;
     let answer = json!({ "kind": "goOn", "call": 2 });
     assert_eq!(
-        post(router, "/api/v1/works/1/acts", &answer).await.0,
+        post(router, "/api/v1/works/2/acts", &answer).await.0,
         StatusCode::NO_CONTENT
     );
     pass(2000).await;
@@ -239,7 +248,7 @@ async fn a_round_sent_back_is_given_with_why_and_a_round_that_failed_with_its_ca
     assert_eq!(failed[0]["why"], WHY);
     assert_eq!(system["weeks"][0]["failed"], 1);
     // Each round the work's page says was given a return sent back, the latest first, with the reasons it was told.
-    let page = get_json(router, "/api/v1/works/1").await;
+    let page = get_json(router, "/api/v1/works/2").await;
     let mut told: Vec<Value> = (page["steps"].as_array().unwrap().iter())
         .filter(|step| step["kind"] == "run")
         .flat_map(|step| {
@@ -256,7 +265,7 @@ async fn a_round_sent_back_is_given_with_why_and_a_round_that_failed_with_its_ca
     told.reverse();
     let sent_back: Vec<Value> = (system["sentBack"].as_array().unwrap().iter())
         .map(|r| {
-            assert_eq!((&r["work"], &r["item"]), (&json!(1), &json!(1)), "{r}");
+            assert_eq!((&r["work"], &r["item"]), (&json!(2), &json!(2)), "{r}");
             json!({ "cell": r["cell"], "run": r["run"], "round": r["round"], "began": r["began"], "unmet": r["unmet"] })
         })
         .collect();
@@ -324,8 +333,10 @@ fn planned_in(driver: &mut driver::Driver, project: &str, at: u64, ms: u64, usd:
         why: None,
         waits_for: Vec::new(),
         follow: false,
+        under: Vec::new(),
+        root: false,
     };
-    let (_, work, _, _) = driver.add(work::Time(at), new).unwrap();
+    let (_, work, _, _) = crate::routes::add_under_home(driver, work::Time(at), new).unwrap();
     happened(driver, at, work, engine::Event::Resumed);
     let run = round_of(driver, work);
     let ran = engine::Event::Ran {
@@ -400,8 +411,15 @@ fn what_went_past_the_lines_of_its_history_and_what_is_under_way_are_given_again
         changed: None,
         warm: None,
     };
-    let (mut driver, _) =
-        driver::Driver::open(Box::new(store), vec![flow], 10, Some(policy), None, work::Time(START)).unwrap();
+    let (mut driver, _) = driver::Driver::open(
+        Box::new(store),
+        vec![flow, crate::routes::deliver_flow()],
+        10,
+        Some(policy),
+        None,
+        work::Time(START),
+    )
+    .unwrap();
     planned(&mut driver, START, 10 * S, 1_000);
     planned(&mut driver, START + 60 * S, 20 * S, 2_000);
     let third = planned(&mut driver, START + 120 * S, 100 * S, 50_000);
@@ -510,8 +528,15 @@ fn what_a_work_spent_on_a_fork_is_counted_in_the_system_view_in_its_total_its_we
         changed: None,
         warm: None,
     };
-    let (mut driver, _) =
-        driver::Driver::open(Box::new(store), vec![flow], 10, Some(policy), None, work::Time(START)).unwrap();
+    let (mut driver, _) = driver::Driver::open(
+        Box::new(store),
+        vec![flow, crate::routes::deliver_flow()],
+        10,
+        Some(policy),
+        None,
+        work::Time(START),
+    )
+    .unwrap();
     let work = planned(&mut driver, START, 10 * S, 1_000);
     let run = driver.work(work).unwrap().work.records.rounds[0].run;
     let spent = engine::Spent {
@@ -589,8 +614,15 @@ fn what_the_span_spent_is_given_by_the_project_of_each_work_and_adds_up_to_the_s
         changed: None,
         warm: None,
     };
-    let (mut driver, _) =
-        driver::Driver::open(Box::new(store), vec![flow], 10, Some(policy), None, work::Time(START)).unwrap();
+    let (mut driver, _) = driver::Driver::open(
+        Box::new(store),
+        vec![flow, crate::routes::deliver_flow()],
+        10,
+        Some(policy),
+        None,
+        work::Time(START),
+    )
+    .unwrap();
     let first = planned_in(&mut driver, "trial", START, 10 * S, 1_000);
     planned_in(&mut driver, "trial", START + 60 * S, 10 * S, 2_000);
     planned_in(&mut driver, "other", START + 120 * S, 10 * S, 50_000);
@@ -693,8 +725,10 @@ fn asking_for(
         why: None,
         waits_for: Vec::new(),
         follow: false,
+        under: Vec::new(),
+        root: false,
     };
-    let (_, work, _, _) = driver.add(work::Time(at), new).unwrap();
+    let (_, work, _, _) = crate::routes::add_under_home(driver, work::Time(at), new).unwrap();
     happened(driver, at, work, engine::Event::Resumed);
     let run = round_of(driver, work);
     let ran = engine::Event::Ran {
@@ -739,8 +773,15 @@ fn a_call_past_its_line_by_the_size_of_its_result_alone_is_given_with_its_size_a
         changed: None,
         warm: None,
     };
-    let (mut driver, _) =
-        driver::Driver::open(Box::new(store), vec![flow], 10, Some(policy), None, work::Time(START)).unwrap();
+    let (mut driver, _) = driver::Driver::open(
+        Box::new(store),
+        vec![flow, crate::routes::deliver_flow()],
+        10,
+        Some(policy),
+        None,
+        work::Time(START),
+    )
+    .unwrap();
     answered(&mut driver, START, 5_000);
     answered(&mut driver, START + 60 * S, 10_000);
     let (third, call, done) = answered(&mut driver, START + 120 * S, 60_000);
@@ -891,8 +932,15 @@ fn a_stop_is_given_with_the_rests_of_what_is_under_way_and_holds_a_work_that_wou
         changed: None,
         warm: None,
     };
-    let (mut driver, _) =
-        driver::Driver::open(Box::new(store), vec![flow], 10, Some(policy), None, work::Time(START)).unwrap();
+    let (mut driver, _) = driver::Driver::open(
+        Box::new(store),
+        vec![flow, crate::routes::deliver_flow()],
+        10,
+        Some(policy),
+        None,
+        work::Time(START),
+    )
+    .unwrap();
     let first = planned(&mut driver, START, 10 * S, 1_000);
     let second = planned(&mut driver, START + 20 * S, 30 * S, 1_000);
     let now = work::Time(START + 60 * S);
@@ -931,8 +979,10 @@ fn a_stop_is_given_with_the_rests_of_what_is_under_way_and_holds_a_work_that_wou
         why: None,
         waits_for: Vec::new(),
         follow: false,
+        under: Vec::new(),
+        root: false,
     };
-    let (_, held, _, _) = driver.add(work::Time(START + 55 * S), new).unwrap();
+    let (_, held, _, _) = crate::routes::add_under_home(&mut driver, work::Time(START + 55 * S), new).unwrap();
     let todos = driver
         .happened(work::Time(START + 55 * S), held, engine::Event::Resumed)
         .unwrap();
@@ -983,9 +1033,16 @@ fn what_a_program_left_running_is_kept_and_given_in_the_system_view() {
         )
         .unwrap();
         let store = Store::open(&path).unwrap();
-        driver::Driver::open(Box::new(store), vec![flow], 10, None, None, work::Time(at))
-            .unwrap()
-            .0
+        driver::Driver::open(
+            Box::new(store),
+            vec![flow, crate::routes::deliver_flow()],
+            10,
+            None,
+            None,
+            work::Time(at),
+        )
+        .unwrap()
+        .0
     };
     let mut driver = open(START);
     let work = planned(&mut driver, START, 10_000, 1_000);
@@ -1111,8 +1168,15 @@ fn a_read_of_the_system_works_out_again_only_the_works_that_changed_and_gives_wh
         changed: None,
         warm: None,
     };
-    let (mut driver, _) =
-        driver::Driver::open(Box::new(store), vec![flow], 10, Some(policy), None, work::Time(START)).unwrap();
+    let (mut driver, _) = driver::Driver::open(
+        Box::new(store),
+        vec![flow, crate::routes::deliver_flow()],
+        10,
+        Some(policy),
+        None,
+        work::Time(START),
+    )
+    .unwrap();
     let mut parts = web::system::Parts::default();
     // Reads at this time with the parts kept, over all time and over the span after the first minute, each as a read
     // from the records gives it: how many works' parts the first of them worked out again.
@@ -1138,8 +1202,8 @@ fn a_read_of_the_system_works_out_again_only_the_works_that_changed_and_gives_wh
     let (asked, ..) = answered(&mut driver, START + 120 * S, 40);
     assert_eq!(
         read(&driver, START + 200 * S),
-        3,
-        "every work's part is worked out at the first read"
+        6,
+        "every work's part is worked out at the first read: the three items' and their homes'"
     );
     assert_eq!(
         read(&driver, START + 300 * S),
@@ -1161,7 +1225,11 @@ fn a_read_of_the_system_works_out_again_only_the_works_that_changed_and_gives_wh
     let item = driver.work(asked).unwrap().item.number;
     let cancel = vec![(item, driver::Asked::Cancel)];
     (driver.change(work::Time(START + 600 * S), Some("Not needed."), cancel)).unwrap();
-    assert_eq!(read(&driver, START + 700 * S), 1, "the work cancelled alone");
+    assert_eq!(
+        read(&driver, START + 700 * S),
+        2,
+        "the work cancelled and the home that depends on it, whose dependencies changed with it"
+    );
     let system =
         serde_json::to_value(web::system::System::of(&driver, work::Time(START + 700 * S), &[]).unwrap()).unwrap();
     assert_eq!(system["cancelled"].as_array().map(Vec::len), Some(1), "{system}");
@@ -1188,8 +1256,15 @@ fn an_item_merged_outside_the_engine_is_counted_as_neither_a_merge_nor_a_cancel_
         changed: None,
         warm: None,
     };
-    let (mut driver, _) =
-        driver::Driver::open(Box::new(store), vec![flow], 10, Some(policy), None, work::Time(START)).unwrap();
+    let (mut driver, _) = driver::Driver::open(
+        Box::new(store),
+        vec![flow, crate::routes::deliver_flow()],
+        10,
+        Some(policy),
+        None,
+        work::Time(START),
+    )
+    .unwrap();
     // The work has finished its plan and is at its build when the item is ended; the round under way is stopped and
     // returns, and the work has ended.
     let work = planned(&mut driver, START, 10 * S, 1_000);
@@ -1208,7 +1283,11 @@ fn an_item_merged_outside_the_engine_is_counted_as_neither_a_merge_nor_a_cancel_
     let all = over(&[]);
     assert_eq!(all["merged"], json!([]), "{all}");
     assert_eq!(all["cancelled"], json!([]), "{all}");
-    assert_eq!(all["added"].as_array().map(Vec::len), Some(1), "{all}");
+    assert_eq!(
+        all["added"].as_array().map(Vec::len),
+        Some(2),
+        "the item and its home: {all}"
+    );
     assert_eq!(
         all["byWork"].as_array().map(Vec::len),
         Some(1),
@@ -1218,7 +1297,7 @@ fn an_item_merged_outside_the_engine_is_counted_as_neither_a_merge_nor_a_cancel_
     let week = &weekly["weeks"][0];
     assert_eq!(
         (&week["merged"], &week["cancelled"], &week["added"]),
-        (&json!(0), &json!(0), &json!(1)),
+        (&json!(0), &json!(0), &json!(2)),
         "{weekly}"
     );
 }
@@ -1236,7 +1315,15 @@ fn the_calls_the_fast_budget_kept_short_of_time_are_counted_by_project_and_day()
         &crate::routes::trial_has(&flow::Source::default()),
     )
     .unwrap();
-    let (mut driver, _) = driver::Driver::open(Box::new(store), vec![flow], 10, None, None, work::Time(START)).unwrap();
+    let (mut driver, _) = driver::Driver::open(
+        Box::new(store),
+        vec![flow, crate::routes::deliver_flow()],
+        10,
+        None,
+        None,
+        work::Time(START),
+    )
+    .unwrap();
     let short = |name: &str, how: work::ShortHow| work::Short {
         name: name.to_string(),
         how,

@@ -13,7 +13,7 @@ fn a_failed_round_and_the_engines_pause_are_said_with_the_reason() {
     assert!(SCRIPT.contains(first));
     let place = Place::new(&SCRIPT.replacen(first, &format!("cell = \"plan\"\nfails = \"{WHY}\""), 1));
     let engine = Engine::start(&place);
-    engine.says(&[
+    engine.add(&[
         "add",
         "--title",
         "Greet the user",
@@ -24,13 +24,13 @@ fn a_failed_round_and_the_engines_pause_are_said_with_the_reason() {
         "--write",
         "request=Greet the user, please.",
     ]);
-    assert_eq!(engine.says(&["resume", "1"]), "Work W1 goes on.\n");
+    assert_eq!(engine.says(&["resume", "2"]), "Work W2 goes on.\n");
     // The engine's pause and its reason, each a sentence.
     let paused = format!(
-        "#1 (project script) \"Greet the user\" at level 1, W1 on trial: paused at plan by the engine. The round failed. The cause: {WHY}."
+        "#2 (project script) \"Greet the user\" at level 1, W2 on trial: paused at plan by the engine. The round failed. The cause: {WHY}."
     );
     engine.until(&["list"], |line| plain_line(line) == paused);
-    let shown = engine.says(&["show", "1"]);
+    let shown = engine.says(&["show", "2"]);
     assert!(
         shown.contains(&format!(
             "\nNow: paused at plan by the engine. The round failed. The cause: {WHY}.\nPaused: by the engine.\n"
@@ -50,8 +50,8 @@ fn a_failed_round_and_the_engines_pause_are_said_with_the_reason() {
         "{shown}"
     );
 
-    assert_eq!(engine.says(&["resume", "1"]), "Work W1 goes on.\n");
+    assert_eq!(engine.says(&["resume", "2"]), "Work W2 goes on.\n");
     engine.until(&["list", "--all"], |line| {
-        plain_line(line) == "#1 (project script) \"Greet the user\" at level 1, W1 on trial: merged"
+        plain_line(line) == "#2 (project script) \"Greet the user\" at level 1, W2 on trial: merged"
     });
 }

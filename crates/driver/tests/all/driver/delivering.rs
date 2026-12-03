@@ -82,7 +82,7 @@ fn a_deliverable_waits_while_an_item_it_is_made_of_has_not_merged_and_is_deliver
     let kept = h.d().work(wd).expect("the work is there");
     let text = dependencies_text(kept.flow, kept.work).expect("the block says what it waits for");
     assert_eq!(text, format!("The work waits for the items {a}, {b} to merge."));
-    assert_eq!(text, "The work waits for the items #1, #2 to merge.");
+    assert_eq!(text, "The work waits for the items #2, #4 to merge.");
     h.let_on(wa);
     h.let_on(wb);
     // One of the two merges: the deliverable still waits.
