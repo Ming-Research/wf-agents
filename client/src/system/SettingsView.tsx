@@ -648,12 +648,15 @@ function Accounts() {
           ? `An account named ${typed} is added already`
           : undefined;
   const why =
+    // default: a name with no fault is no reason to refuse; the token's own checks come next.
     nameWhy ??
     (token.trim() === ''
       ? "Paste the account's token"
       : busy !== null
         ? 'An act on an account is on its way'
         : undefined);
+  // default: a name with no fault is no reason to refuse; a login has no token to paste, so only an act on its way
+  // holds it.
   const loginWhy = nameWhy ?? (busy !== null ? 'An act on an account is on its way' : undefined);
   const moving = page.movingOn;
   const setMoving = (on: boolean) =>
@@ -763,9 +766,9 @@ function Accounts() {
           <p className="small account-login">
             <Coded text={loginSaying(page.login, typed)} />
           </p>
-          {/* default: `loginWhy` is the hint of a button: with none, the button says what it does. */}
           <Button
             disabled={loginWhy !== undefined}
+            // default: `loginWhy` is the hint of a button: with none, the button says what it does.
             title={loginWhy ?? `Check the login signed in under ${typed} and add it`}
             onClick={addLogin}
           >
@@ -871,8 +874,8 @@ function AccountRow({ account: a, page, now, asking, busy, onUse, onAsk, onRemov
             Remove {a.name} and {a.login ? 'its sign-in' : 'its token'}?{' '}
             <Button
               disabled={busy}
-              // default: `busyWhy` is the hint of a button: with none, the button says what it does.
               title={
+                // default: `busyWhy` is the hint of a button: with none, the button says what it does.
                 busyWhy ??
                 (a.login
                   ? `Remove ${a.name} and delete its login directory, which keeps the sign-in; its sessions stay`

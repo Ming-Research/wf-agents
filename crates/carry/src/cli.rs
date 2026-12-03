@@ -2296,13 +2296,17 @@ mod tests {
         assert_eq!(faults("RUSTUP_AUTO_INSTALL", &[]), Vec::<String>::new());
         assert_eq!(faults("RUSTUP_AUTO_INSTALL", &["LANGUAGE"]), Vec::<String>::new());
         // `HOME` is the engine's own empty home, put before what a declaration names: a declared one would give the
-        // owner's path back.
+        // owner's path back. The variable that names the program's directory and the one that gives it a token are the
+        // engine's own too: it gives them at every start, whether or not the program's `owns` lists them, so the
+        // sentence is the engine's own and not the program's.
         for own in [
             "PATH",
             "HOME",
             "LC_ALL",
             "MAX_STRUCTURED_OUTPUT_RETRIES",
             "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB",
+            "CLAUDE_CONFIG_DIR",
+            "CLAUDE_CODE_OAUTH_TOKEN",
         ] {
             assert_eq!(
                 faults(own, &[]),
@@ -2318,7 +2322,8 @@ mod tests {
             kept[0].contains("LANGUAGE") && kept[0].contains("agents.env"),
             "{kept:?}"
         );
-        for program in ["CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_BASE_URL"] {
+        // What the program reads and the engine does not give is the program's.
+        for program in ["ANTHROPIC_BASE_URL"] {
             let said = faults(program, &[]);
             assert_eq!(said.len(), 1, "{program}");
             assert!(
