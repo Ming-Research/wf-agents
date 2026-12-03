@@ -24,6 +24,7 @@ use store::WorkNumber;
 use tokio::sync::Semaphore;
 
 use crate::git::{self, Place};
+use crate::programs::Git;
 use crate::settings::Project;
 
 /// What every diff here is given: no rename found, so that each path is a file of its own, and no program the
@@ -146,7 +147,7 @@ impl Known {
         let lead = ["--literal-pathspecs", "diff"];
         let tail = [changes.base.as_str(), changes.head.as_str(), "--", path];
         let args = [&lead[..], &PLAIN[..], &tail[..]].concat();
-        let text = git::git(&project.repo, &args).await?;
+        let text = git::git(Git::Read, &project.repo, &args).await?;
         Ok(Some(cut(path, text)))
     }
 
@@ -158,7 +159,7 @@ impl Known {
             return Ok(*named);
         }
         let _turn = LOOKING.acquire().await;
-        let title = git::git(repo, &["log", "-1", "--format=%s", commit]).await?;
+        let title = git::git(Git::Read, repo, &["log", "-1", "--format=%s", commit]).await?;
         let named = (title.trim_end().strip_suffix(')'))
             .and_then(|title| title.rsplit_once("(#"))
             // default: a title with no `(#N)` ending, or one whose N is not a number, names no pull request, which is
@@ -207,7 +208,7 @@ impl Known {
         let base = base(repo, main, head).await?;
         let (lead, tail) = (["diff", "--numstat", "-z"], [base.as_str(), head]);
         let args = [&lead[..], &PLAIN[..], &tail[..]].concat();
-        let files = numstat(&git::git(repo, &args).await?);
+        let files = numstat(&git::git(Git::Read, repo, &args).await?);
         let between = Arc::new(Between { base, files });
         known(&self.between).insert(head.to_string(), between.clone());
         Ok(between)
@@ -240,6 +241,7 @@ fn changes_of(between: &Between, head: String) -> Changes {
 /// The commit the reference names; none where there is no such reference.
 async fn commit_of(repo: &Path, reference: &str) -> Result<Option<String>, String> {
     let said = git::said(
+        Git::Read,
         repo,
         &["rev-parse", "--verify", "--quiet", &format!("{reference}^{{commit}}")],
     )
@@ -256,12 +258,13 @@ async fn commit_of(repo: &Path, reference: &str) -> Result<Option<String>, Strin
 /// merge, the first parent of the first commit of main's own line that holds the head; so a work's base is the same
 /// before it merges and after, and a head on main's own line is its own base.
 pub(crate) async fn base(repo: &Path, main: &str, tip: &str) -> Result<String, String> {
-    let held = git::said(repo, &["merge-base", "--is-ancestor", tip, main]).await?;
+    let held = git::said(Git::Read, repo, &["merge-base", "--is-ancestor", tip, main]).await?;
     let before = match held.code {
         Some(1) => main.to_string(),
         Some(0) => {
             let line = format!("{tip}..{main}");
             let after = git::git(
+                Git::Read,
                 repo,
                 &["rev-list", "--first-parent", "--ancestry-path", "--reverse", &line],
             )
@@ -279,7 +282,7 @@ pub(crate) async fn base(repo: &Path, main: &str, tip: &str) -> Result<String, S
             ));
         }
     };
-    git::git(repo, &["merge-base", tip, &before]).await
+    git::git(Git::Read, repo, &["merge-base", tip, &before]).await
 }
 
 /// The files of `git diff --numstat -z` with no renames, by their paths.

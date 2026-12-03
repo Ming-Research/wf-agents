@@ -15,7 +15,7 @@ async fn a_look_of_the_watch_of_main_on_github() {
     };
     let (head, starts) = counted(&hub.repo, look).await;
     head.expect("main's head is read");
-    made(&starts, 3);
+    made(&starts, &[("git read", 2), ("git remote", 1)]);
 }
 
 /// The start of a new work, from main's head on GitHub.
@@ -29,7 +29,7 @@ async fn the_start_of_a_new_work_on_github() {
     )
     .await;
     started.expect("the work starts");
-    made(&starts, 7);
+    made(&starts, &[("git read", 4), ("git change", 2), ("git remote", 1)]);
 }
 
 /// The verdict on a work's commit, whose full workflows pass: the push, the pull request, the workflows' runs.
@@ -40,7 +40,7 @@ async fn the_verdict_of_github() {
     hub.green(&head);
     let (verdict, starts) = counted(&hub.repo, hub.verdict(&head)).await;
     verdict.expect("the commit is judged").expect("it is not stopped");
-    made(&starts, 2);
+    made(&starts, &[("git read", 1), ("git remote", 1)]);
 }
 
 /// The merge of a checked work's pull request.
@@ -51,5 +51,5 @@ async fn the_merge_on_github() {
     hub.pushed_and_checked_after(checked.clone()).await;
     let (merged, starts) = counted(&hub.repo, hub.merge(&checked)).await;
     merged.expect("it merges");
-    made(&starts, 4);
+    made(&starts, &[("git read", 3), ("git remote", 1)]);
 }

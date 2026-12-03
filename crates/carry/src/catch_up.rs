@@ -17,6 +17,7 @@ use store::WorkNumber;
 use crate::agents::ROUNDS;
 use crate::commit_lines::Whose;
 use crate::git::{self, Place};
+use crate::programs::Git;
 use crate::settings::Project;
 
 /// What came of taking main in as a run started.
@@ -131,7 +132,7 @@ async fn tried(project: &Project, place: &Place, main: &str, run: RunId, whose: 
         return Ok(Outcome::Uncommitted { main, changes, merging });
     }
     let message = taking_in(project, &main, run, whose);
-    if git::said(repo, &["merge-base", "--is-ancestor", &main, &head])
+    if git::said(Git::Read, repo, &["merge-base", "--is-ancestor", &main, &head])
         .await?
         .ok
     {

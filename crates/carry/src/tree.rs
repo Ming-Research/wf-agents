@@ -20,6 +20,7 @@ use std::path::Path;
 use flow::agents::{Entries, Tree, TreeFormat, fill};
 
 use crate::git::{self, Place};
+use crate::programs::Git;
 
 mod forms;
 
@@ -97,6 +98,7 @@ async fn between(dir: &Path, tree: &str, was: &str, now: &str) -> Result<Vec<Str
         return Ok(Vec::new());
     };
     let names = git::git(
+        Git::Read,
         dir,
         &[
             "diff",
@@ -137,7 +139,7 @@ async fn listed(dir: &Path, tree: &str, format: &TreeFormat, commit: &str) -> Re
         } else {
             format!("{root}/{under}")
         };
-        let listed = git::git(dir, &["ls-tree", "-r", "-z", "--name-only", commit, &under]).await?;
+        let listed = git::git(Git::Read, dir, &["ls-tree", "-r", "-z", "--name-only", commit, &under]).await?;
         let mut these: Vec<String> = (listed.split('\0'))
             .filter(|p| !p.is_empty())
             .map(str::to_string)
@@ -279,6 +281,7 @@ pub(crate) async fn unknown(
 async fn changed_by_the_work(place: &Place, base: &str, tree: &str) -> Result<bool, String> {
     let head = place.reference();
     let names = git::git(
+        Git::Read,
         &place.dir,
         &[
             "diff",

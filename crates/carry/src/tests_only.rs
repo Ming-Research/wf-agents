@@ -21,6 +21,7 @@ use std::path::Path;
 
 use crate::git::{self, Place};
 use crate::head::{self, Base};
+use crate::programs::Git;
 use crate::settings::Project;
 
 /// The paths of the project's tests its declaration names; none where it declares no `[tests]`.
@@ -54,7 +55,7 @@ pub(crate) async fn outside(
     let dir = &place.dir;
     let began = match began {
         Some(began) => began.to_string(),
-        None => git::git(dir, &["merge-base", main, now]).await?,
+        None => git::git(Git::Read, dir, &["merge-base", main, now]).await?,
     };
     let base = head::base(dir, main, &began, now).await?;
     let changed = names(dir, base.taken_from(), now, &[]).await?;
@@ -87,7 +88,7 @@ async fn names(dir: &Path, from: &str, to: &str, pathspecs: &[String]) -> Result
         "--",
     ];
     args.extend(pathspecs.iter().map(String::as_str));
-    let listed = git::git(dir, &args).await?;
+    let listed = git::git(Git::Read, dir, &args).await?;
     Ok((listed.split('\0'))
         .filter(|path| !path.is_empty())
         .map(str::to_string)
@@ -171,9 +172,15 @@ mod tests {
         commits(&place.dir, "Cargo.lock", "# A lock.\n");
         commits(&place.dir, "src/lib.rs", "pub fn greet() { todo!() }\n");
         removes(&place.dir, "greeting.txt");
-        let mut named = found(&repo, &place, began.as_deref()).await.unwrap();
+        let (now, tests) = (work_head(&place).await, tests());
+        let look = outside(&repo.project, &place, "main", began.as_deref(), now.as_deref(), &tests);
+        let (named, starts) = crate::git::tests::starts::counted(&repo, look).await;
+        let mut named = named.unwrap();
         named.sort();
         assert_eq!(named, ["Cargo.lock", "greeting.txt", "src/lib.rs"]);
+        // As a round of the line ends, as `crate::git::tests::starts` counts an operation's starts: the configuration of
+        // the repository and of the worktree, the main each head holds, and the files changed, then those of the tests.
+        crate::git::tests::starts::made(&starts, &[("git read", 6)]);
     }
 
     // What another line committed before the run is not the run's, and a file the run changed and put back as it was
