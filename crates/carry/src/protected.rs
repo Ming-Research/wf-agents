@@ -457,6 +457,7 @@ pub(crate) mod tests {
                 engine: vec![question.clone()],
                 waits_for: None,
                 read: Vec::new(),
+                seen: Vec::new(),
                 protected: Default::default(),
                 expected: Default::default(),
             };

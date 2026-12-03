@@ -1087,7 +1087,10 @@ impl Build<'_> {
             Unmet::TreeUnchanged { name, .. } => vec![("name", name.clone())],
             Unmet::NotAnEntry { line, .. } => vec![("line", line.clone())],
             Unmet::TreeForm { lines } => vec![("faults", lines.join("\n"))],
-            Unmet::Unanswered { block } => vec![("block", block.to_string())],
+            Unmet::Unanswered { block, runs } => {
+                let ticked: Vec<String> = runs.iter().map(|b| format!("`{b}`")).collect();
+                vec![("block", block.to_string()), ("runs", ticked.join(&words.between))]
+            }
             Unmet::WordOwed { name, watched } => {
                 let ticked: Vec<String> = watched.iter().map(|b| format!("`{b}`")).collect();
                 let watched = ticked.join(&words.between);

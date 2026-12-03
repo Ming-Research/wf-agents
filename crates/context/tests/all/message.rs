@@ -879,7 +879,7 @@ reasons! {
     TreeUnchanged { name: "x".into(), blocks: vec![] } => "tree_unchanged",
     NotAnEntry { block: None, line: "x".into() } => "not_an_entry",
     TreeForm { lines: vec![] } => "tree_form",
-    Unanswered { block: BlockId::from("b") } => "unanswered",
+    Unanswered { block: BlockId::from("b"), runs: vec![] } => "unanswered",
     WordOwed { name: BlockId::from("b"), watched: vec![] } => "word_owed",
     NoPoint { block: BlockId::from("b"), value: "v".into(), name: BlockId::from("b") } => "no_point",
     WouldStall { blocks: vec![BlockId::from("b")] } => "would_stall",
@@ -1080,10 +1080,9 @@ fn a_return_found_owing_its_answer_naming_what_does_not_run_it_or_holding_a_verd
     }
 }
 
-// A return that says it dealt with what ran it, committing nothing and asking nothing, is sent back in the words of
-// `unanswered`, the block filled in. Well under a millisecond alone; no other test holds the sentence a round is told.
-#[test]
-fn a_return_that_dealt_with_what_ran_it_and_did_nothing_is_sent_back_in_its_words() {
+/// What the round after a return, which dealt with what an act of the engine's wrote and was sent back for `unmet`, is
+/// sent as the reason, whole.
+fn told_after_a_return_sent_back_for(unmet: Unmet) -> String {
     let mut sim = support::small();
     sim.writes("request", "Greet the user.");
     carry(&mut sim, &[("plan", "Greet by name.", None)]);
@@ -1091,15 +1090,54 @@ fn a_return_that_dealt_with_what_ran_it_and_did_nothing_is_sent_back_in_its_word
     let entered = sim.enter(&round, sim.begins(&round));
     sim.tries(&round, 1, entered.fills);
     let mut came = Came::hands_in(Vec::new());
-    came.found = vec![Unmet::Unanswered { block: "check".into() }];
+    came.found = vec![unmet];
     sim.returns(&round, came, 0);
     let again = sim.round().expect("the build's round after it was sent back");
-    let entered = sim.enter(&again, false);
-    let said = format!("{}\n", item(&fault("unanswered", &[("block", "check")])));
+    sim.enter(&again, false).text
+}
+
+// A return that says it dealt with what ran it, committing nothing and asking nothing, is sent back in the words of
+// `unanswered`, the block and the blocks the act reads filled in, whichever act it is: the sentence names the blocks the
+// act of this return reads, the head and main of the check, and the conclusion of the act that concludes a study. The
+// names are looked for as written, not as the words' own fill makes them, so that words that leave `{runs}` out fail.
+// Well under a millisecond alone; no other test holds the sentence a round is told.
+#[test]
+fn a_return_that_dealt_with_what_ran_it_and_did_nothing_is_sent_back_in_its_words() {
+    let text = told_after_a_return_sent_back_for(Unmet::Unanswered {
+        block: "check".into(),
+        runs: vec!["head".into(), "main".into()],
+    });
+    let said = format!(
+        "{}\n",
+        item(&fault("unanswered", &[("block", "check"), ("runs", "`head`, `main`")]))
+    );
     assert!(
-        entered.text.contains(&said),
+        text.contains(&said),
         "{said:?} is not in {}",
-        test_support::cut(&entered.text, 2_000)
+        test_support::cut(&text, 2_000)
+    );
+    assert!(text.contains("`head`, `main`"), "the blocks the check reads are named");
+}
+
+#[test]
+fn a_return_sent_back_for_the_act_that_concludes_names_the_block_that_act_reads_and_not_the_heads() {
+    let text = told_after_a_return_sent_back_for(Unmet::Unanswered {
+        block: "concluded".into(),
+        runs: vec!["conclusion".into()],
+    });
+    assert!(
+        text.contains("`concluded` is dealt with"),
+        "{}",
+        test_support::cut(&text, 2_000)
+    );
+    assert!(
+        text.contains("none of `conclusion`,"),
+        "{}",
+        test_support::cut(&text, 2_000)
+    );
+    assert!(
+        !text.contains("none of `head`"),
+        "the head is no part of what that act reads"
     );
 }
 

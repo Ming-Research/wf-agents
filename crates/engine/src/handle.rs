@@ -17,7 +17,7 @@ use crate::handed_in;
 use crate::remark::{self, NoRemark};
 use crate::spoken;
 use work::{
-    Ask, Back, Call, Filled, Forked, Given, Left, LeftBehind, Measured, Merged, Moment, Pinged, Pulled, Ran,
+    Ask, Back, Call, Filled, ForkBegan, Forked, Given, Left, LeftBehind, Measured, Merged, Moment, Pinged, Pulled, Ran,
     SaidSession, Session, ShortOfTime, Talked, Time, Timed, Work,
 };
 
@@ -418,6 +418,7 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
         | Event::Measured { .. }
         | Event::LeftBehind { .. }
         | Event::SaidSession { .. }
+        | Event::ForkBegan { .. }
         | Event::Forked { .. }
         | Event::Pulled { .. }
         | Event::Merged { .. }
@@ -595,7 +596,7 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
                 return Err(Refused::NoRoundUnderWay(run));
             }
             // What the carrier read of the branch is of the blocks a source outside the work writes, none a choice.
-            for read in &came.read {
+            for read in came.read.iter().chain(&came.seen) {
                 let Some(declared) = flow.blocks.get(&read.block) else {
                     return Err(Refused::NoSuchBlock(read.block.clone()));
                 };
@@ -639,6 +640,7 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
                     engine: came.engine,
                     waits_for: came.waits_for,
                     read: came.read,
+                    seen: came.seen,
                     protected: came.protected,
                     expected: came.expected,
                 };
@@ -972,6 +974,15 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
                 attempt,
                 id,
             });
+        }
+        Event::ForkBegan { run, round, n } => {
+            // A round that began, as a fork's cost is kept: a fork is asked of a round that ran, of a work that has
+            // ended too.
+            if round == 0 || round > began(work, run) {
+                return Err(Refused::NoSuchRound { run, round });
+            }
+            let at = work.tick();
+            work.fork_began.push(ForkBegan { at, run, round, n });
         }
         Event::Forked { run, round, spent } => {
             // A round that began, at the place its run's entry says; a work that has ended has its fork's cost too.
@@ -1568,6 +1579,34 @@ pub(crate) fn answers(flow: &Compiled, work: &Work, run: RunId) -> BTreeMap<Bloc
     answers
 }
 
+/// The blocks that run an act of the engine's after the run's cell, for each block among `dealt_with` (as a return
+/// names what it dealt with, a datum or a group) that the cell runs and the act writes: what the return must leave new
+/// for the act to run again ([`answers`]). The carrier looks at the branch for these only, where it may not read it.
+/// None where `dealt_with` names no such block, or the run's cell is not in the flow.
+pub fn answered_by(flow: &Compiled, work: &Work, run: RunId, dealt_with: &[BlockId]) -> Vec<BlockId> {
+    let started = work.records.started.iter().find(|s| s.run == run);
+    let Some(place) = started.and_then(|s| flow.flow.place(&s.cell)) else {
+        return Vec::new();
+    };
+    let answers = answers(flow, work, run);
+    let groups = &flow.flow.cells()[place].groups;
+    let mut blocks: Vec<BlockId> = Vec::new();
+    for named in dealt_with {
+        for block in decide::flow::stands_on(groups, named) {
+            // A block no act after the cell writes is answered by none: no block runs an act for it.
+            let Some(answer) = answers.get(block) else {
+                continue;
+            };
+            for read in &answer.runs {
+                if !blocks.contains(read) {
+                    blocks.push(read.clone());
+                }
+            }
+        }
+    }
+    blocks
+}
+
 /// What the next return of the run completes, as the deciding code reads it (`run::carried`): what the returns of the
 /// run that came back come to taken together, but for what the faults the last of them was sent back for name. The
 /// carrier reads it to hold what the next return says to what the returns before it said too.
@@ -1607,6 +1646,7 @@ pub(crate) fn log(flow: &Compiled, work: &Work, run: RunId, told: &Told) -> run:
             found,
             said,
             read,
+            seen,
             protected,
             ..
         } => run::Return::Came {
@@ -1628,6 +1668,11 @@ pub(crate) fn log(flow: &Compiled, work: &Work, run: RunId, told: &Told) -> run:
                 .filter(|r| says_now(work, &r.block) != Some(r.content.as_str()))
                 .map(|r| r.block.clone())
                 .collect(),
+            // What the branch held new that the round did not read, where the block does not say it already.
+            seen: (seen.iter())
+                .filter(|r| says_now(work, &r.block) != Some(r.content.as_str()))
+                .map(|r| r.block.clone())
+                .collect(),
         },
         Back::Asked(asks) => run::Return::Came {
             dealt_with: Vec::new(),
@@ -1637,6 +1682,7 @@ pub(crate) fn log(flow: &Compiled, work: &Work, run: RunId, told: &Told) -> run:
             waits: false,
             questions: Vec::new(),
             read: Vec::new(),
+            seen: Vec::new(),
             protected: BTreeMap::new(),
         },
         Back::HandedIn(handed) => run::Return::Came {
@@ -1647,6 +1693,7 @@ pub(crate) fn log(flow: &Compiled, work: &Work, run: RunId, told: &Told) -> run:
             waits: false,
             questions: Vec::new(),
             read: Vec::new(),
+            seen: Vec::new(),
             protected: BTreeMap::new(),
         },
         Back::Failed {

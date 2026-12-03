@@ -72,3 +72,31 @@ async fn an_agents_round_under_way_is_stopped_when_its_work_is_cancelled() {
     let again = real.data.join(format!("rounds/{}/{}-1.again.md", work.0, plan.0));
     assert!(!again.exists(), "{}", again.display());
 }
+
+// A round stopped after its program called the model, and before it printed a result, is taken for what its calls
+// took, read from the stream it kept, not for nothing: no earlier report of the work prices the call's model, so its
+// cost is said not to be known. Under half a second alone; no other test stops a round whose stream holds a call.
+#[tokio::test]
+async fn an_agents_round_stopped_after_it_called_the_model_is_taken_for_what_its_calls_took() {
+    let fake = Fake {
+        plan_sleeps_once_begun: 30,
+        ..Fake::default()
+    };
+    let mut real = Real::trial(fake);
+    let work = real.add().await;
+    real.act(work, Act::Resume);
+    real.wait(|real| real.calls().len() == 1).await;
+    let plan = real.run_of(work, "plan");
+    let stream = real.data.join(format!("rounds/{}/{}-1.stream.jsonl", work.0, plan.0));
+    real.wait(|_| std::fs::read_to_string(&stream).is_ok_and(|s| s.contains(r#""type":"assistant""#)))
+        .await;
+    real.act(work, Act::Cancel { why: None });
+    real.until(|real| real.work(work).spent.contains_key(&(plan, 1))).await;
+    let spent = real.work(work).spent[&(plan, 1)];
+    assert_eq!(
+        (spent.uncached_tokens, spent.cached_tokens, spent.output_tokens),
+        (100, 1_000, 10),
+        "what the call in the kept stream took"
+    );
+    assert_eq!((spent.usd_micros, spent.unpriced), (0, true), "its cost is not known");
+}

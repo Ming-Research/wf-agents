@@ -211,6 +211,13 @@ pub enum Return {
         /// run writes each as it finishes, beside the blocks it writes itself, unless the round asks for calls or its
         /// cell still waits (see [`next`]).
         read: Vec<BlockId>,
+        /// The blocks of the work's branch the carrier saw hold something new as the round ended, but did not read,
+        /// because another cell that may change the work waits for the results of calls and what the branch holds is
+        /// that cell's to hand in: the round dealt with what an act of the engine's after its cell wrote, and the branch
+        /// holds new what that act reads. The run writes none of them; they answer the act only, since the waiting
+        /// cell's run hands the branch in as its round ends, which runs the act. What is seen may be the waiting cell's
+        /// own commit, which does not change that. None where the carrier looked at nothing.
+        seen: Vec<BlockId>,
         /// Why it says the work changes each file the project protects, by the file's path.
         protected: BTreeMap<String, String>,
     },
@@ -566,10 +573,17 @@ pub enum Unmet {
     /// their forms, each as a line worded by the flow: as the engine found it, looking at the branch as the round ended.
     TreeForm { lines: Vec<String> },
     /// The return deals with what an act of the engine's after its cell wrote, the block, and leaves new nothing that
-    /// runs that act, neither by what it hands in, the work's head it committed among it, nor by a question that
-    /// stands for the owner's answer, and nothing that runs it is new to it already ([`Answer`]): the act reads no
-    /// words, and would never run again.
-    Unanswered { block: BlockId },
+    /// runs that act, neither by what it hands in, what it committed of the work's branch, what the carrier saw the
+    /// branch hold new (`seen` of [`Return::Came`]), nor by a question that stands for the owner's answer, and nothing
+    /// that runs it is new to it already ([`Answer`]): the act reads no words, and would never run again.
+    ///
+    /// `runs` are the blocks the act reads, which none of the return's writes or of what the branch holds makes new. A
+    /// reason kept before they were named has none.
+    Unanswered {
+        block: BlockId,
+        #[serde(default)]
+        runs: Vec<BlockId>,
+    },
     /// The return meets everything else the flow requires, and with it taken the work could not go on: nothing would
     /// run to give what a cell after the work's place needs, as the walk reads the records with the return taken
     /// ([`crate::walk::stuck_blocks`]). These blocks, which the cell may write, have no version that holds something: a
@@ -651,8 +665,12 @@ impl Unmet {
             | Unmet::ChoiceChanged { block: b }
             | Unmet::UnchangedDialogue { block: b }
             | Unmet::UnchangedFirst { block: b }
-            | Unmet::UnchangedNotWritten { block: b }
-            | Unmet::Unanswered { block: b } => vec![block(b)],
+            | Unmet::UnchangedNotWritten { block: b } => vec![block(b)],
+            Unmet::Unanswered { block: b, runs } => {
+                let mut values = vec![block(b)];
+                values.extend(runs.iter().map(|b| ("runs", Recorded::Text(b.to_string()))));
+                values
+            }
             Unmet::NotAValue { block: b, value } => vec![block(b), text("value", value)],
             Unmet::NothingBut {
                 block: b,
@@ -760,6 +778,7 @@ pub struct Together {
     pub waits: bool,
     pub questions: Vec<Asking>,
     pub read: Vec<BlockId>,
+    pub seen: Vec<BlockId>,
     pub protected: BTreeMap<String, String>,
 }
 
@@ -889,6 +908,7 @@ impl Together {
         self.calls = later.calls;
         self.found = later.found;
         self.read = later.read;
+        self.seen = later.seen;
         self
     }
 
@@ -905,6 +925,7 @@ impl Together {
         self.calls = later.calls;
         self.found = later.found;
         self.read = later.read;
+        self.seen = later.seen;
         self
     }
 }
@@ -924,6 +945,7 @@ fn fold<'r>(rounds: &'r [Round], asked_in: Option<&BlockId>) -> Option<(Together
             waits,
             questions,
             read,
+            seen,
             protected,
         }) = &round.returned
         else {
@@ -937,6 +959,7 @@ fn fold<'r>(rounds: &'r [Round], asked_in: Option<&BlockId>) -> Option<(Together
             waits: *waits,
             questions: questions.clone(),
             read: read.clone(),
+            seen: seen.clone(),
             protected: protected.clone(),
         };
         let now = match (last.take(), now.calls) {
@@ -1089,6 +1112,7 @@ pub fn next(log: &Log, requires: Requires, hold: Hold) -> Step {
                 waits: taken.waits,
                 questions: &taken.questions,
                 read: &taken.read,
+                seen: &taken.seen,
                 // A return that asks for calls holds only what stood before it, so it is the return's own words that
                 // say whether it asks for more.
                 works: !(own_dealt_with.is_empty() && own_writes.is_empty()),
@@ -1242,6 +1266,7 @@ fn unmet(came: &Came<'_>, requires: Requires) -> Vec<Unmet> {
         waits,
         questions,
         read,
+        seen,
         works,
     } = *came;
     let told = requires.told;
@@ -1424,10 +1449,11 @@ fn unmet(came: &Came<'_>, requires: Requires) -> Vec<Unmet> {
         }
     }
     // What an act of the engine's after the cell said to it is answered by what runs the act: what the return hands
-    // in, the work's head it committed among it, what is new to the act already, or an answer to come once the return
-    // is taken, to a question it asks or to one that stands with no answer to its latest version. The act reads no
-    // words, and an answered question has no answer to come: a work answered with none of these would never run it
-    // again.
+    // in, what it committed of the work's branch, what the carrier saw the branch hold new while another cell's wait for
+    // results kept the round from reading it (`seen`: the waiting cell's run hands it in as it ends, which runs the act,
+    // whichever cell committed it), what is new to the act already, or an answer to come once the return is taken, to a
+    // question it asks or to one that stands with no answer to its latest version. The act reads no words, and an
+    // answered question has no answer to come: a work answered with none of these would never run it again.
     if calls == 0 && !told.waits {
         let withdrawn = |name: &str| questions.iter().any(|q| q.withdrawn && q.name == name);
         let to_come = waits
@@ -1439,9 +1465,13 @@ fn unmet(came: &Came<'_>, requires: Requires) -> Vec<Unmet> {
             };
             let written = (writes.iter().map(|w| &w.block))
                 .chain(read)
+                .chain(seen)
                 .any(|b| answer.runs.contains(b));
             if !written && !answer.new && !(answer.question && to_come) {
-                unmet.push(Unmet::Unanswered { block });
+                unmet.push(Unmet::Unanswered {
+                    block,
+                    runs: answer.runs.clone(),
+                });
             }
         }
     }
@@ -1480,6 +1510,7 @@ struct Came<'r> {
     waits: bool,
     questions: &'r [Asking],
     read: &'r [BlockId],
+    seen: &'r [BlockId],
     /// Whether the return itself deals with something or writes a block, which a return that asks for calls does not.
     /// Its `writes` hold what stood before it beside what it wrote, so they cannot say.
     works: bool,
