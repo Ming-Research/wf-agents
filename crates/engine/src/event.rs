@@ -168,6 +168,10 @@ pub enum Event {
         spent: Spent,
         failed: Option<String>,
     },
+    /// A fork of the session the round of this number of the run ran in began, being the fork of this number of that
+    /// round, before its program was started: kept with the work, so that what the fork takes is recorded once it ends,
+    /// or, where the engine ended first, as the next one starts ([`work::unended_forks`]).
+    ForkBegan { run: RunId, round: usize, n: usize },
     /// A fork of the session the round of this number of the run ran in, asked a question, ended, having taken this,
     /// whether it answered or not. It is taken of a work that has ended too, and in whatever place the run's round is.
     Forked { run: RunId, round: usize, spent: Spent },

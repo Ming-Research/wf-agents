@@ -20,7 +20,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use decide::RunId;
+use decide::{CellId, RunId};
 use flow::Compiled;
 use work::{Spent, Work};
 
@@ -91,6 +91,19 @@ pub fn learned(
     model_of: ModelOf<'_>,
     shape: &Shape,
 ) -> Option<Prices> {
+    learned_by(&line_of_flow(flow), work, program, model, model_of, shape)
+}
+
+/// [`learned`], with the line of a cell as `line_of` tells it, so that a work is read by the version of the flow it is
+/// on whichever is installed: an outline of that version tells it where the compiled flow of it is not held.
+pub fn learned_by(
+    line_of: &dyn Fn(&CellId) -> Option<String>,
+    work: &Work,
+    program: &str,
+    model: &str,
+    model_of: ModelOf<'_>,
+    shape: &Shape,
+) -> Option<Prices> {
     let of_it = |on: &work::RanOn| on.program == program && model_of(&on.program, &on.model) == model;
     let mut reports = Reports::default();
     for (&(run, round), spent) in &work.spent {
@@ -100,7 +113,10 @@ pub fn learned(
         }
     }
     for ping in work.pinged.iter().filter(|p| p.failed.is_none()) {
-        let on_line = |run: RunId| crate::warm::line_of_run(flow, work, run) == Some(ping.line.as_str());
+        let on_line = |run: RunId| {
+            let started = work.records.started.iter().find(|s| s.run == run);
+            started.and_then(|s| line_of(&s.cell)).as_deref() == Some(ping.line.as_str())
+        };
         let began = work::sessions::began_on(work, &ping.line, on_line, ping.session);
         if began.is_some_and(of_it) {
             reports.add(&ping.spent, shape);
@@ -109,15 +125,30 @@ pub fn learned(
     reports.prices()
 }
 
+/// The line of a cell of the compiled flow.
+fn line_of_flow(flow: &Compiled) -> impl Fn(&CellId) -> Option<String> + '_ {
+    |cell| (flow.cells.iter()).find(|c| c.id == *cell).and_then(|c| c.line.clone())
+}
+
 /// What the tokens of each model the work's rounds ran on cost, as the work's own reports show them ([`learned`]), by
 /// the program and the name of the model `model_of` gives; a model they do not tell is not there.
 pub fn learned_all(flow: &Compiled, work: &Work, model_of: ModelOf<'_>, shape: &Shape) -> BTreeMap<Priced, Prices> {
+    learned_all_by(&line_of_flow(flow), work, model_of, shape)
+}
+
+/// [`learned_all`], with the line of a cell as `line_of` tells it ([`learned_by`]).
+pub fn learned_all_by(
+    line_of: &dyn Fn(&CellId) -> Option<String>,
+    work: &Work,
+    model_of: ModelOf<'_>,
+    shape: &Shape,
+) -> BTreeMap<Priced, Prices> {
     let models: BTreeSet<Priced> = (work.ran.iter())
         .map(|ran| (ran.on.program.clone(), model_of(&ran.on.program, &ran.on.model)))
         .collect();
     (models.into_iter())
         .filter_map(|(program, model)| {
-            let prices = learned(flow, work, &program, &model, model_of, shape)?;
+            let prices = learned_by(line_of, work, &program, &model, model_of, shape)?;
             Some(((program, model), prices))
         })
         .collect()

@@ -28,7 +28,7 @@ pub mod timed;
 pub use filled::{Fill, FillFault, Filled};
 pub use flows::{OnFlow, Read, Version, version_of};
 pub use gave::{Gave, VERSION};
-pub use measured::{BesideKind, Forked, Measured, Measures, Pinged, SpentBeside};
+pub use measured::{BesideKind, ForkBegan, Forked, Measured, Measures, Pinged, SpentBeside, unended_forks};
 pub use observations::Observed;
 pub use remark::Remark;
 pub use sessions::{Left, LeftBehind, Ran, RanOn, SaidSession, Session, Why};
@@ -76,6 +76,8 @@ pub struct Work {
     pub pinged: Vec<Pinged>,
     /// Each fork of a round's session asked a question, in order.
     pub forked: Vec<Forked>,
+    /// Each fork of a round's session that began, before its program was started, in order ([`unended_forks`]).
+    pub fork_began: Vec<ForkBegan>,
     /// What each run of the project's CI said of how long its tests and jobs took, in order (module [`timed`]).
     pub timed: Vec<Timed>,
     /// Each call of `run_tests` whose tests the budget of the fast workflow kept from their end, in order (module
@@ -128,6 +130,7 @@ impl Work {
             said_sessions,
             pinged,
             forked,
+            fork_began,
             timed,
             short_of_time,
             pulls,
@@ -158,6 +161,7 @@ impl Work {
             said_sessions: said_sessions.clone(),
             pinged: pinged.clone(),
             forked: forked.clone(),
+            fork_began: fork_began.clone(),
             timed: timed.clone(),
             short_of_time: short_of_time.clone(),
             pulls: pulls.clone(),
@@ -221,6 +225,7 @@ impl Work {
             .chain(self.said_sessions.iter().map(|s| s.at))
             .chain(self.pinged.iter().map(|p| p.at))
             .chain(self.forked.iter().map(|f| f.at))
+            .chain(self.fork_began.iter().map(|f| f.at))
             .chain(self.timed.iter().map(|t| t.at))
             .chain(self.short_of_time.iter().map(|s| s.at))
             .chain(self.pulls.iter().map(|p| p.at))
@@ -689,6 +694,47 @@ mod tests {
             }
         );
         assert_eq!(work.tick(), Seq(9), "a fork's place is one the next entry follows");
+    }
+
+    // A fork that began is unended until a fork of its run and round is kept after it, which ends the earliest begun
+    // fork of the round still unended; a fork kept before beginnings were kept, with none begun before it, ends none, and
+    // a fork of another round ends none of this one's. Each begun fork has the one entry that ends it: where the engine
+    // ended with two begun and the first is recorded as ended as it starts, the second is the one left.
+    #[test]
+    fn a_fork_that_began_is_unended_until_a_fork_of_its_round_is_kept_after_it() {
+        let mut work = Work::default();
+        let began = |at, run, round, n| ForkBegan {
+            at: Seq(at),
+            run: RunId(run),
+            round,
+            n,
+        };
+        let ended = |at, run, round| Forked {
+            at: Seq(at),
+            run: RunId(run),
+            round,
+            usd_micros: 1,
+            unpriced: false,
+            uncached_tokens: 1,
+            cache_written_tokens: Some(1),
+            cached_tokens: 1,
+            output_tokens: 1,
+        };
+        let open = |work: &Work| -> Vec<(u64, usize)> { unended_forks(work).iter().map(|f| (f.run.0, f.n)).collect() };
+        assert_eq!(open(&work), Vec::<(u64, usize)>::new(), "no fork began");
+        // Kept before beginnings were kept: it ends nothing, begun after it.
+        work.forked = vec![ended(2, 1, 1)];
+        work.fork_began = vec![began(4, 1, 1, 1), began(6, 1, 1, 2), began(8, 2, 1, 1)];
+        assert_eq!(open(&work), [(1, 1), (1, 2), (2, 1)], "none ended after its beginning");
+        // One of the round ends the earliest still open of it, and none of another round.
+        work.forked.push(ended(10, 1, 1));
+        assert_eq!(open(&work), [(1, 2), (2, 1)]);
+        work.forked.push(ended(12, 1, 1));
+        assert_eq!(open(&work), [(2, 1)]);
+        work.forked.push(ended(14, 3, 1));
+        assert_eq!(open(&work), [(2, 1)], "a fork of a round none began of ends none");
+        work.forked.push(ended(16, 2, 1));
+        assert_eq!(open(&work), Vec::<(u64, usize)>::new());
     }
 
     // A follow and a clear are places in the order of what happened as any other entry is: the next entry follows each.
