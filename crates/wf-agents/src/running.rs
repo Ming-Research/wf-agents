@@ -254,6 +254,7 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
             project,
             main,
             watch,
+            line,
             nightly,
         } in watches
         {
@@ -265,6 +266,11 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
                 let handle = handle.clone();
                 tokio::spawn(nightly.run(move |read| handle.nightly(read)));
             }
+            // The first-parent commits of main, with the pull requests each came in by, are kept in memory for the owner's
+            // page: what the engine merged is told from what it did not by them.
+            let lines = handle.clone();
+            let named = project.clone();
+            tokio::spawn(line.run(move |read| lines.main_line(&named, read)));
             tokio::spawn(watch.run(move |head| match head {
                 Ok(head) => {
                     let says = match &main_says {
@@ -324,6 +330,8 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
             Some(install) => router.merge(web::settings::router(install, service.handle())),
             None => router,
         };
+        // The program says the commit it was built from, which installing a build reads from the engine it started.
+        let router = router.merge(web::build::router(crate::COMMIT));
         println!("The owner's pages are at {}", works_page(address));
         println!("wf-agents {}", crate::VERSION);
         if web::works::Engine::of(service.driver()).paused_together.by_engine > 0 {
@@ -815,17 +823,26 @@ fn take_program_flows(data: &Path, files: &[(&str, &[u8])], names: &[String]) ->
 /// taken away when it stops, would outlive a process that was killed and keep the next one out for nothing. The file
 /// is left in the directory: its lock, not the file, says that an engine runs.
 pub(crate) fn hold(data: &Path) -> Result<File, String> {
-    let path = data.join(HELD);
-    let file = (OpenOptions::new().create(true).truncate(false).write(true).open(&path))
-        .map_err(|e| format!("{}: the data directory cannot be held: {e}", path.display()))?;
+    let file = lock_file(data)?;
     match file.try_lock() {
         Ok(()) => Ok(file),
         Err(TryLockError::WouldBlock) => Err(format!(
             "{}: an engine already runs on this data directory, and only one may",
             data.display()
         )),
-        Err(TryLockError::Error(e)) => Err(format!("{}: the data directory cannot be held: {e}", path.display())),
+        Err(TryLockError::Error(e)) => Err(format!(
+            "{}: the data directory cannot be held: {e}",
+            data.join(HELD).display()
+        )),
     }
+}
+
+/// The file whose lock says that an engine runs on the data directory, opened, and made where it is not there. Whoever
+/// takes its lock, without waiting or waiting, holds the directory.
+pub(crate) fn lock_file(data: &Path) -> Result<File, String> {
+    let path = data.join(HELD);
+    (OpenOptions::new().create(true).truncate(false).write(true).open(&path))
+        .map_err(|e| format!("{}: the data directory cannot be held: {e}", path.display()))
 }
 
 /// Why the directory cannot be run in, where it cannot: it is no directory, it holds a store and `--new` asks for one,

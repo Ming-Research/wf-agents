@@ -1,9 +1,9 @@
 # Installing a build of the engine
 
 How to get the program `wf-agents` that an installation runs: for whoever installs a new build, which today is the
-assistant. It covers getting the program and putting it where the installation runs it; the GitHub App the engine acts
-as on GitHub; and, at its end, the gate a machine of self-hosted runners needs where measurements run on it. What belongs to one machine, such as stopping the
-engine, keeping a copy of the store and starting the engine again, is that installation's own and is not said here.
+assistant. It covers the one command that installs a build; the GitHub App the engine acts as on GitHub; and, at its end,
+the gate a machine of self-hosted runners needs where measurements run on it. What belongs to one machine, such as how the
+engine is started again after it stops, is that installation's own and is not said here beyond what the command needs.
 
 The program is made by the workflow `build.yml` on each push to `main`, for macOS on arm64, with the owner's page and
 the flows built into it, and kept 30 days as the artifact `wf-agents-macos-arm64-<commit>`. Nothing is compiled on the
@@ -13,32 +13,64 @@ The engine needs git 2.41 or newer on the machine it runs on: it reads what a fe
 `git fetch --porcelain` prints, which an older git does not know. The engine does not look at git's version as it
 starts; with an older git, each fetch from GitHub fails, saying that git 2.41 or newer is needed.
 
-## Steps
+## Installing
 
-1. Take the commit to install, which is main's head: `sha=$(git rev-parse origin/main)`, after `git fetch origin main`
-   in the checkout.
-2. Find the run of `build.yml` for it:
-   `gh run list --workflow build.yml --commit "$sha" --json databaseId,status,conclusion`.
-   Install only where exactly one run is there, `completed` and `success`. Where there is none, it is still going
-   (`queued` or `in_progress`), or it is red, do not install an earlier build: say which of the three it is, and wait
-   for the run or have the cause of the red mended.
-3. Download its artifact into a new, empty directory:
-   `gh run download <databaseId> -n "wf-agents-macos-arm64-$sha" -D <the directory>`, and unpack it there with
-   `tar -xf wf-agents-macos-arm64.tar`.
-4. Check the program names the commit: `<the directory>/wf-agents --version` ends with `($sha)`.
-5. Check the installation with the new program, while the old one still runs: `<the directory>/wf-agents settings check
-   --data <the data directory> --program-flow <name>...`, with the flow names the engine is started with. It reads the
-   installation's settings, the flows and each project's declaration the way the engine does at its start, says every
-   fault at once, and reads what the engine reads of GitHub and of the agents' program. It writes nothing to the data
-   directory, to GitHub or to a project; its one short request to the agents' service spends a little of the account's
-   usage. Install only where it exits 0: a fault it names would keep the new engine from starting, hold a project's
-   works, or stop its calls.
-6. Remove the old program, then copy the new one in its place: `rm <the installed program>`,
-   `cp <the directory>/wf-agents <the installed program>`. Copying over the old file makes macOS kill the program at its
-   start (exit code 137), because it keeps a record of the old file's signature.
-7. Start the engine as the installation does, and check that it answers.
+Run `wf-agents install --data <the data directory>` with the installed program, which the command replaces. It reads
+the installation's settings (`install.toml` in the data directory, or `--settings`), and takes these steps, each only if
+the one before it held; the first three change nothing:
 
-The old program is not kept: to run an earlier one, install the build of its commit, while its artifact is still kept.
+1. It asks GitHub, as the engine's GitHub App, which commit the engine's own project's main is at, and finds the run of
+   `build.yml` that built it. Only a run that completed and succeeded is installed: where the head has no run yet (one is
+   made within seconds of a push), it is still going, or it ended red, the command says which, with the run's address,
+   and stops. It never installs the build of an earlier commit instead. It reads only what it needs of the settings, to
+   find the repository and the App: a key that only the new program knows does not stop it here, since the new program's
+   check, in step 3, has the last word on the settings.
+2. It downloads the run's artifact into a new directory of its own and unpacks it there, and says how long the build took
+   and how big the artifact was. The program it unpacked must say, in `--version`, that it was built from that commit.
+3. It runs that new program's `settings check` for the flows the running engine runs, which it reads from the engine
+   (`--program-flow` names them where no engine answers): the settings, the flows and each project's declaration, as the
+   engine would read them as it starts, and what the engine reads of GitHub and of the agents' program. A fault stops the
+   install, with the faults said, before the engine is touched: a fault it names would keep the new engine from
+   starting, hold a project's works, or stop its calls.
+4. Where an engine runs on the data directory, it asks it to stop, as `wf-agents stop` does, and waits until the engine's
+   process has ended. That is when the engine lets go of the lock on `engine.lock` in the data directory: the command
+   waits on that lock and holds it from then on, and does not take the return of the request to stop, or the engine not
+   answering, for the engine's end. It says the rounds the engine waits for, and then only each round that ends, so that
+   what it says does not grow with the wait. A process that holds the directory and does not answer a request to stop for
+   thirty seconds is no engine to wait for: the command says so and changes nothing; one that lets go of the directory
+   meanwhile is an engine that has ended. A list of faults, or of lines a program said, is cut at twenty, with how many
+   were left out.
+5. With the lock held, it copies the new program beside the installed one, links the installed one as
+   `<program>.before-<its commit>`, and renames the copy over the installed one, so that the path holds a whole program at
+   every moment, and holds a new file: copying over the old file makes macOS kill the program at its start (exit code
+   137), because it keeps a record of the old file's signature. Of the programs kept this way only the latest stays.
+6. It lets go of the lock. The engine is started again by whatever starts it after it stops, which on the owner's
+   machine is the login item's own restart (`KeepAlive`): that start runs the program at the path again, and one that
+   comes while the command holds the lock is refused as a second engine and tried again, within ten seconds of the lock
+   being let go. The command waits for the engine to answer, reads from it the commit it was built from
+   (`GET /api/v1/engine/build`), and says it is the build installed, and how many works the engine paused as it started,
+   which `wf-agents resume --all` lets on. Where no engine answers in time, or another build answers, it fails, saying so
+   and where the kept program is. It does not roll back.
+
+The store is not copied by the command: the program makes a copy of the store as it first opens one that its migrations
+change (`backups/before-migration-*`, the latest seven kept), and the engine keeps a copy each day. A program kept beside
+the installed one cannot run on a store that a later program migrated, which refuses a store with migrations it does not
+have: to go back, put the store's copy from before the migration back with the kept program.
+
+What stays by hand, and is the installation's own: starting the engine where the system does not (the command then says
+`no engine answers`), and, where the architect's rules are assembled from main and the settings (`architect/assemble.py`),
+assembling them again.
+
+## Installing a program that has no `install` command
+
+The program that has no command is installed by hand, once, with the same checks. Take main's head, find the run of
+`build.yml` for it (`gh run list --workflow build.yml --commit <commit>`) and install only a run that completed and
+succeeded; download its artifact into a new, empty directory (`gh run download <run> -n
+wf-agents-macos-arm64-<commit> -D <the directory>`) and unpack it there (`tar -xf wf-agents-macos-arm64.tar`); check that
+`<the directory>/wf-agents --version` ends with the commit and that `<the directory>/wf-agents settings check --data <the
+data directory> --program-flow <name>...` exits 0; have the engine stop (`wf-agents stop`) and wait until its process has
+ended, which `wf-agents stop` does not tell; remove the installed program and copy the new one in its place; start the
+engine. This section goes once the installed program has `install`.
 
 ## When a build is not there
 

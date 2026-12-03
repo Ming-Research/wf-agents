@@ -477,6 +477,28 @@ fn the_engine_runs_the_flows_the_program_carries_in_the_order_named_and_says_its
         flows.len(),
         "each flow has a version of its own: {listed}"
     );
+    // What the install reads of an engine that runs, decoded as the install decodes it: the flows it runs, by the names it
+    // was given with `--program-flow`, which a new program checks under the same names; the commit its program was built
+    // from, which is the one `--version` says; and how many works it paused as it started.
+    let names: web::view::Names =
+        serde_json::from_value(listed.clone()).expect("the install reads the names of the flows");
+    assert_eq!(
+        names.flows.iter().map(|flow| flow.name.as_str()).collect::<Vec<_>>(),
+        flows.iter().map(String::as_str).collect::<Vec<_>>()
+    );
+    let built: web::build::Built = serde_json::from_value(get_json(engine.port, "/api/v1/engine/build"))
+        .expect("the install reads the commit the engine's program was built from");
+    let said = version
+        .trim_end()
+        .strip_suffix(')')
+        .and_then(|said| said.rsplit_once('('));
+    assert_eq!(Some(built.commit.as_str()), said.map(|(_, commit)| commit), "{version}");
+    let state: web::works::Engine =
+        serde_json::from_value(get_json(engine.port, "/api/v1/engine")).expect("the install reads the engine");
+    assert_eq!(
+        state.paused_together.by_engine, 0,
+        "a new data directory has no works to pause"
+    );
     let deliver = rows
         .iter()
         .find(|r| r["name"] == "deliver")
