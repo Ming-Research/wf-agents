@@ -35,10 +35,11 @@ pub enum MergedBy {
 pub struct Work {
     pub work: u64,
     pub item: u64,
-    /// When its item was added.
+    /// When the work was added.
     pub added: u64,
-    /// The pull requests it was checked through, as the engine kept them.
-    pub pulls: Vec<u64>,
+    /// The pull request it was checked through: the latest the engine kept for it, which is the work's own; an earlier
+    /// one, opened and left, is the work's no longer.
+    pub pull: Option<u64>,
     /// How it was merged, and when, where it was.
     pub merged: Option<(MergedBy, u64)>,
 }
@@ -170,14 +171,16 @@ pub fn read(line: &Line, works: &[Work]) -> Reading {
     let mut untold = Vec::new();
     for work in works {
         if let Some((MergedBy::Engine, at)) = &work.merged {
-            if work.pulls.is_empty() {
-                untold.push(Untold {
+            match work.pull {
+                Some(pull) => {
+                    through.insert(pull);
+                }
+                None => untold.push(Untold {
                     work: work.work,
                     item: work.item,
                     at: *at,
-                });
+                }),
             }
-            through.extend(work.pulls.iter().copied());
         }
     }
     untold.sort_by_key(|u| u.work);
@@ -194,11 +197,11 @@ pub fn read(line: &Line, works: &[Work]) -> Reading {
         let Some((by, at)) = &work.merged else {
             continue;
         };
-        let (pulls, by, why): (Vec<u64>, By, Option<String>) = match by {
-            MergedBy::Engine => (work.pulls.clone(), By::Engine, None),
-            MergedBy::Outside { pull, why } => (vec![*pull], By::Outside, why.clone()),
+        let (pull, by, why): (Option<u64>, By, Option<String>) = match by {
+            MergedBy::Engine => (work.pull, By::Engine, None),
+            MergedBy::Outside { pull, why } => (Some(*pull), By::Outside, why.clone()),
         };
-        for pull in pulls.into_iter().filter(|pull| !held.contains(pull)) {
+        for pull in pull.into_iter().filter(|pull| !held.contains(pull)) {
             unreachable.push(UnreachableMerge {
                 work: work.work,
                 item: work.item,
@@ -245,12 +248,12 @@ mod tests {
         }
     }
 
-    fn engine(work: u64, added: u64, pulls: &[u64], at: u64) -> Work {
+    fn engine(work: u64, added: u64, pull: Option<u64>, at: u64) -> Work {
         Work {
             work,
             item: work + 100,
             added,
-            pulls: pulls.to_vec(),
+            pull,
             merged: Some((MergedBy::Engine, at)),
         }
     }
@@ -260,7 +263,7 @@ mod tests {
             work,
             item: work + 100,
             added,
-            pulls: vec![pull],
+            pull: Some(pull),
             merged: Some((
                 MergedBy::Outside {
                     pull,
@@ -282,13 +285,13 @@ mod tests {
     #[test]
     fn a_commit_came_in_through_the_flow_only_by_the_pull_request_of_a_work_the_engine_merged() {
         let works = [
-            engine(1, 10, &[5], 100),
+            engine(1, 10, Some(5), 100),
             outside_work(2, 10, 6, 100),
             Work {
                 work: 3,
                 item: 103,
                 added: 10,
-                pulls: vec![7],
+                pull: Some(7),
                 merged: None,
             },
         ];
@@ -317,7 +320,7 @@ mod tests {
     // count of them. A commit of two pull requests is through the flow where either is. Well under a second.
     #[test]
     fn a_rebase_of_three_commits_is_all_through_the_flow_and_so_is_a_commit_of_two_pull_requests() {
-        let works = [engine(1, 10, &[5], 100), engine(2, 10, &[9], 100)];
+        let works = [engine(1, 10, Some(5), 100), engine(2, 10, Some(9), 100)];
         let line = Line::Read(vec![
             commit("a", 50, &[5]),
             commit("b", 51, &[5]),
@@ -331,7 +334,7 @@ mod tests {
     // history before the engine took the project is not counted.
     #[test]
     fn commits_before_the_first_work_are_not_counted() {
-        let works = [engine(1, 100, &[5], 200)];
+        let works = [engine(1, 100, Some(5), 200)];
         let line = Line::Read(vec![commit("old", 99, &[]), commit("new", 100, &[])]);
         let reading = read(&line, &works);
         assert_eq!(reading.since, Some(100));
@@ -343,9 +346,9 @@ mod tests {
     #[test]
     fn a_merged_work_with_no_pull_request_moves_the_time_commits_are_counted_from_and_is_named() {
         let works = [
-            engine(1, 10, &[], 500),
-            engine(2, 20, &[], 300),
-            engine(3, 400, &[5], 600),
+            engine(1, 10, None, 500),
+            engine(2, 20, None, 300),
+            engine(3, 400, Some(5), 600),
         ];
         let line = Line::Read(vec![
             commit("its-own-commit", 499, &[]),
@@ -390,8 +393,8 @@ mod tests {
     #[test]
     fn a_merge_whose_pull_request_main_does_not_hold_is_listed_with_who_recorded_it() {
         let works = [
-            engine(1, 10, &[5], 100),
-            engine(2, 10, &[6], 300),
+            engine(1, 10, Some(5), 100),
+            engine(2, 10, Some(6), 300),
             outside_work(3, 10, 7, 200),
             outside_work(4, 10, 8, 400),
         ];
@@ -423,7 +426,7 @@ mod tests {
     // What cannot be read is said with why, and nothing is counted: not as none outside, and not as none unreachable.
     #[test]
     fn a_line_that_cannot_be_read_or_a_host_with_no_pull_requests_is_said_and_counts_nothing() {
-        let works = [engine(1, 10, &[5], 100)];
+        let works = [engine(1, 10, Some(5), 100)];
         let unread = read(
             &Line::Unread {
                 since: Time(7),

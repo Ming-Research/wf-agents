@@ -1042,6 +1042,8 @@ struct Part {
     flow: String,
     /// When its item was added.
     added: u64,
+    /// When the work was added.
+    work_added: u64,
     /// Each of its calls beside its rounds, with when it ended and what it took ([`crate::works::beside_rounds`]).
     beside: Vec<(u64, work::BesideKind, Spent)>,
     /// Each program run for it that left processes running, the earliest first, with when it ended.
@@ -1053,8 +1055,8 @@ struct Part {
     runs: Vec<PartRun>,
     /// How it ended, where it has.
     ending: Option<Ended>,
-    /// The pull requests the engine kept for it, which it was checked through.
-    pulls: Vec<u64>,
+    /// The pull request the engine kept for it that is its own, the latest, which it was checked through.
+    pull: Option<u64>,
     /// How its item was ended as merged outside the engine, where it was: the pull request said, when it was ended, and
     /// what whoever ended it said.
     merged_outside: Option<(u64, u64, Option<String>)>,
@@ -1249,7 +1251,7 @@ fn short_of_time_of(kept: Kept<'_>) -> Result<Vec<(u64, [usize; 3])>, Broken> {
 }
 
 impl Part {
-    /// What the work is to the reading of its project's main ([`outside::read`]): its pull requests, and how and when it
+    /// What the work is to the reading of its project's main ([`outside::read`]): its pull request, and how and when it
     /// was merged, where it was.
     fn for_outside(&self) -> outside::Work {
         let merged = match (&self.ending, &self.merged_outside) {
@@ -1266,8 +1268,8 @@ impl Part {
         outside::Work {
             work: self.work,
             item: self.item,
-            added: self.added,
-            pulls: self.pulls.clone(),
+            added: self.work_added,
+            pull: self.pull,
             merged,
         }
     }
@@ -1366,12 +1368,13 @@ impl Part {
             project: kept.item.project.clone(),
             flow: kept.head.flow.clone(),
             added: kept.item.added.0,
+            work_added: kept.head.added.0,
             beside: crate::works::beside_rounds(kept.work, &|_| true)?,
             left_behind,
             short_of_time,
             runs,
             ending,
-            pulls: kept.work.pulls.iter().map(|pulled| pulled.number).collect(),
+            pull: kept.work.pulls.last().map(|pulled| pulled.number),
             merged_outside,
             stops,
             live,
@@ -2598,12 +2601,13 @@ mod tests {
             project: None,
             flow: "trial".to_string(),
             added: 0,
+            work_added: 0,
             beside: Vec::new(),
             left_behind: Vec::new(),
             short_of_time: Vec::new(),
             runs: Vec::new(),
             ending: None,
-            pulls: Vec::new(),
+            pull: None,
             merged_outside: None,
             stops,
             live: false,

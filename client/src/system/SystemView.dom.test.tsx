@@ -435,6 +435,34 @@ describe('the System view', () => {
     expect([...produced.querySelectorAll('tbody td')].some((td) => td.getAttribute('title') === 'done in a session')).toBe(true);
   });
 
+  it('cuts the list of merges main does not hold at the rows a list draws, as the lists beside it, and says how many it left out and what the mark of the projects not said means', async () => {
+    const s = sources();
+    const at = Date.UTC(2026, 10, 25, 14, 3);
+    s.system.loadSystem = async (weeks) => ({
+      ...fixtureSystem(weeks),
+      outsideMain: [
+        {
+          project: 'Firn-wf',
+          since: at - 3_600_000,
+          untold: [],
+          commits: [],
+          unreachable: Array.from({ length: 53 }, (_, n) => ({ work: 100 + n, item: 200 + n, at: at - n * 60_000, pull: 300 + n, by: 'engine' as const })),
+        },
+        { project: 'Local', untold: [], commits: [], unreachable: [], cannot: { kind: 'without' } },
+      ],
+    });
+    const { container } = draw(<SystemView period="week" />, s);
+    await settle();
+    const produced = part(container, 'Produced');
+    const tile = [...produced.querySelectorAll('.tile')].find((t) => t.querySelector('.label')?.textContent === 'Merges not on main') as HTMLElement;
+    expect(tile.querySelector('.tile-value')?.textContent?.trim()).toBe('53');
+    const commits = [...produced.querySelectorAll('.tile')].find((t) => t.querySelector('.label')?.textContent === 'Commits outside the flow') as HTMLElement;
+    expect(commits.querySelector('.tile-more span')?.getAttribute('title')).toBe('The projects the engine cannot say it of are named below.');
+    act(() => tile.click());
+    expect(produced.querySelectorAll('tbody tr')).toHaveLength(50);
+    expect(texts(produced, 'p.small')).toContain('and 3 more, the earliest');
+  });
+
   it('shows no tile of main where the engine says nothing of any project\'s main', async () => {
     const s = sources();
     const { container } = draw(<SystemView period="week" />, s);

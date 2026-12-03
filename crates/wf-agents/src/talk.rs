@@ -3970,13 +3970,16 @@ fn outside_said(system: &System, limit: usize, more: &dyn Fn(usize) -> String) -
             main.commits.len(),
             main.unreachable.len()
         ));
-        for untold in &main.untold {
+        for untold in main.untold.iter().take(limit) {
             lines.push(format!(
                 "  {} of {} merged {} with no pull request kept: no commit of main is counted before it.",
                 work_number(untold.work),
                 item_number(untold.item),
                 utc(untold.at)
             ));
+        }
+        if main.untold.len() > limit {
+            lines.push(more(main.untold.len() - limit));
         }
         for commit in main.commits.iter().take(limit) {
             let pulls = match commit.pulls.as_slice() {
@@ -7074,11 +7077,13 @@ mod tests {
             project: "Firn-wf".to_string(),
             cannot: None,
             since: Some(60_000),
-            untold: vec![Untold {
-                work: 3,
-                item: 103,
-                at: 60_000,
-            }],
+            untold: (3..=5)
+                .map(|n| Untold {
+                    work: n,
+                    item: n + 100,
+                    at: 60_000,
+                })
+                .collect(),
             commits: (1..=5).rev().map(commit).collect(),
             unreachable: (1..=3).rev().map(merge).collect(),
         };
@@ -7097,19 +7102,21 @@ mod tests {
             lines[at + 1],
             "  W3 of #103 merged 1970-01-01 00:01 UTC with no pull request kept: no commit of main is counted before it."
         );
+        assert!(lines[at + 2].starts_with("  W4 of #104 merged "), "{said}");
+        assert_eq!(lines[at + 3], "  And 1 more: wf-agents system --days 7 --limit 3");
         assert_eq!(
-            lines[at + 2],
+            lines[at + 4],
             "  500000000 1970-01-01 00:05 UTC Ada: Fix 5 (no pull request)"
         );
-        assert!(lines[at + 3].starts_with("  400000000 "), "{said}");
-        assert_eq!(lines[at + 4], "  And 3 more: wf-agents system --days 7 --limit 5");
+        assert!(lines[at + 5].starts_with("  400000000 "), "{said}");
+        assert_eq!(lines[at + 6], "  And 3 more: wf-agents system --days 7 --limit 5");
         assert_eq!(
-            lines[at + 5],
+            lines[at + 7],
             "  W3 of #103, ended as merged outside the engine 1970-01-01 00:03 UTC: pull request 503 is the pull request \
              of no commit of main (in a session)"
         );
-        assert!(lines[at + 6].starts_with("  W2 of #102, "), "{said}");
-        assert_eq!(lines[at + 7], "  And 1 more: wf-agents system --days 7 --limit 3");
+        assert!(lines[at + 8].starts_with("  W2 of #102, "), "{said}");
+        assert_eq!(lines[at + 9], "  And 1 more: wf-agents system --days 7 --limit 3");
         // One that cannot be said is said with why, and no count.
         let unread = OutsideMain {
             project: "Firn-wf".to_string(),

@@ -510,6 +510,9 @@ function Produced({ s, items }: { s: System; items: Map<number, Item> }) {
   const outside = outsideTotals(mains);
   const commits = commitRows(mains);
   const unreachable = mergeRows(mains);
+  // How many rows the list unfolded holds, of those it draws at most `ROWS` of.
+  const lists = { added: s.added.length, outside: commits.length, unreachable: unreachable.length };
+  const listed = open === 'added' || open === 'outside' || open === 'unreachable' ? lists[open] : 0;
   const avg = mergeAverages(s.merged);
   const perMerge = spentPerMerge(s.spent, s.merged);
   return (
@@ -531,7 +534,11 @@ function Produced({ s, items }: { s: System; items: Map<number, Item> }) {
               title={OUTSIDE_WORDS.commitsTitle}
               open={open === 'outside'}
               onOpen={toggle('outside', outside.commits)}
-              more={outside.cannot.length > 0 ? `${outside.cannot.length} not said` : undefined}
+              more={
+                outside.cannot.length > 0 ? (
+                  <span title={OUTSIDE_WORDS.cannotTitle}>{outside.cannot.length} not said</span>
+                ) : undefined
+              }
             />
             <Tile
               value={outside.merges}
@@ -629,7 +636,7 @@ function Produced({ s, items }: { s: System; items: Map<number, Item> }) {
       )}
       {open === 'unreachable' && (
         <ViewTable heads={['Project', 'Item', 'Work', 'Recorded', 'How', 'Pull request']} numbers={[5]}>
-          {unreachable.map(({ project, merge }) => (
+          {unreachable.slice(0, ROWS).map(({ project, merge }) => (
             <tr key={`${project}/${merge.work}/${merge.pull}`}>
               <td>
                 <ProjectName project={project} />
@@ -647,10 +654,7 @@ function Produced({ s, items }: { s: System; items: Map<number, Item> }) {
           ))}
         </ViewTable>
       )}
-      <More
-        shown={Math.min(ROWS, open === 'added' ? s.added.length : open === 'outside' ? commits.length : 0)}
-        of={open === 'added' ? s.added.length : open === 'outside' ? commits.length : 0}
-      />
+      <More shown={Math.min(ROWS, listed)} of={listed} />
       {mains.map((main) => (
         <Fragment key={main.project}>
           {main.cannot !== undefined && (

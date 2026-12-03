@@ -233,6 +233,97 @@ async fn the_system_says_which_commits_of_main_came_in_outside_the_flow() {
     );
 }
 
+/// The trial's agents, whose first round of the work W2 says the pull request #10 it is checked through, and whose later
+/// rounds say #11 in its place.
+struct Repulling {
+    agents: std::sync::Arc<dyn service::Rounds>,
+    said: std::sync::atomic::AtomicUsize,
+}
+
+impl service::Rounds for Repulling {
+    fn give(&self, round: service::Round, reply: service::RoundReply) {
+        if round.work.0 == 2 {
+            let n = self.said.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let number = if n == 0 { 10 } else { 11 };
+            reply
+                .hosting()
+                .pulled(number, format!("https://github.com/o/r/pull/{number}"));
+        }
+        self.agents.give(round, reply);
+    }
+
+    fn stop(&self, round: service::Round, reply: service::RoundReply) {
+        self.agents.stop(round, reply);
+    }
+}
+
+// A work that was checked through two pull requests is the work of the latest alone, as the engine keeps them: a commit
+// of the first, left and not merged by the engine, is outside the flow where someone merges it into main, and the first
+// is no merge main fails to hold; the latest is a merge main fails to hold where no commit came in by it. Seconds of
+// paused time, in one run of the engine.
+#[tokio::test(start_paused = true)]
+async fn a_work_with_two_pull_requests_is_the_work_of_the_latest_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path().join("store.sqlite")).unwrap();
+    let mut script = trial_script();
+    script.flows.get_mut("trial").unwrap().rounds[0].asks = None;
+    let mut carriers = service::Scripted::new(script).carriers();
+    carriers.agents = std::sync::Arc::new(Repulling {
+        agents: carriers.agents.clone(),
+        said: std::sync::atomic::AtomicUsize::new(0),
+    });
+    let (running, _, handle) = running_kept(
+        Box::new(store),
+        dir,
+        carriers,
+        &trial_flow(),
+        levels(),
+        web::items_cache::BOUND_MS,
+    );
+    let router = &running.router;
+    let item = json!({
+        "title": "Greet the user",
+        "dependsOn": [],
+        "project": "trial",
+        "flow": "trial",
+        "writes": [{ "block": "request", "content": "Greet the user, please.", "value": null }],
+    });
+    assert_eq!(add_item(router, &item).await.0, StatusCode::OK);
+    post(router, "/api/v1/works/2/acts", &json!({ "kind": "resume" })).await;
+    pass(60_000).await;
+    let page = get_json(router, "/api/v1/works/2").await;
+    let merged = page["summary"]["now"]["time"].as_u64().expect("it merged");
+    let commit = |sha: &str, pulls: Vec<u64>| driver::main_line::MainCommit {
+        sha: sha.to_string(),
+        time: merged + 1,
+        author: "Ada".to_string(),
+        subject: format!("Commit {sha}"),
+        pulls,
+    };
+    // Main holds the latest pull request and not the first: the first is no merge main fails to hold.
+    handle.main_line("trial", Ok(Some(vec![commit("latest", vec![11])])));
+    pass(1).await;
+    let system = get_json(router, "/api/v1/system").await;
+    let main = &system["outsideMain"][0];
+    assert_eq!(main["untold"], json!([]), "the work kept its pull requests: {system}");
+    assert_eq!(main["commits"], json!([]), "{system}");
+    assert_eq!(main["unreachable"], json!([]), "{system}");
+    // Main holds the first and not the latest: the first is no pull request of the work, so that its commit is outside
+    // the flow, and the latest is the merge main fails to hold.
+    handle.main_line("trial", Ok(Some(vec![commit("first", vec![10])])));
+    pass(1).await;
+    let system = get_json(router, "/api/v1/system").await;
+    let main = &system["outsideMain"][0];
+    let shas: Vec<&str> = (main["commits"].as_array().unwrap().iter())
+        .map(|c| c["sha"].as_str().unwrap())
+        .collect();
+    assert_eq!(shas, ["first"], "{system}");
+    let pulls: Vec<u64> = (main["unreachable"].as_array().unwrap().iter())
+        .map(|m| m["pull"].as_u64().unwrap())
+        .collect();
+    assert_eq!(pulls, [11], "{system}");
+}
+
 // What the works waited for, over the span and in each week: each cause in its order with how often, how long and the
 // median and the longest of it; how long the calls and rounds that waited for CI took; and how many works held a slot
 // and ran against the slots there were. The one work here merged, so that what it waited for is what it kept as it
