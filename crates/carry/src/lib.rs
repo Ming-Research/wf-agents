@@ -225,10 +225,11 @@ fn carry_keeping(
     // relative.
     let data = std::path::absolute(data).map_err(|e| format!("{}: {e}", data.display()))?;
     let installation = session::installation(&data)?;
-    // default: no tokens given means use the login keychain, which the doc says, and an unset `HOME` means there is no
-    // home directory to withhold from the agents' view.
-    let tokens: Arc<dyn service::Tokens> =
-        tokens.unwrap_or_else(|| login_keychain(&installation, &data, &program, &settings.program().command));
+    // No tokens given means the login keychain, which the doc says.
+    let tokens: Arc<dyn service::Tokens> = match tokens {
+        Some(tokens) => tokens,
+        None => login_keychain(&installation, &data, &program, &settings.program().command),
+    };
     let profile = account::profile(&data);
     std::fs::create_dir_all(&profile).map_err(|e| format!("{}: {e}", profile.display()))?;
     // The home the program is given in place of the owner's, empty (decision agents-have-a-home-of-their-own).
