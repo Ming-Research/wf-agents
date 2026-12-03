@@ -169,7 +169,15 @@ pub fn read(files: &[(String, Vec<u8>)]) -> Result<Run, String> {
                 let own = Some(text(f)).filter(|t| !t.trim().is_empty());
                 let message = f.attribute("message").map(str::to_string);
                 let written = |tag: &str| child(tag).map(text).filter(|t| !t.trim().is_empty());
-                own.or(message).or_else(|| written("system-err")).or_else(|| written("system-out"))
+                match (own.or(message), written("system-err")) {
+                    // What the test wrote on its standard error beside what its failure says: the failure's words
+                    // first, since a result too long is cut in its middle, and the standard error only where the
+                    // failure's words do not hold it whole.
+                    (Some(said), Some(err)) if said.contains(err.trim()) => Some(said),
+                    (Some(said), Some(err)) => Some(format!("{}\n{}", said.trim_end(), err.trim_start_matches('\n'))),
+                    (Some(said), None) => Some(said),
+                    (None, err) => err.or_else(|| written("system-out")),
+                }
             });
             let kind = failed
                 .and_then(|f| f.attribute("type"))
