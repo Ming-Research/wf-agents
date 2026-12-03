@@ -426,7 +426,10 @@ fn an_item_that_has_not_ended_is_left_at_a_root_where_its_last_parent_ends_after
     // The home is one of its two parents and ends first, which is allowed as the other stays.
     let home = h.homes[&below];
     taken(&mut h, vec![(home, Asked::Cancel)]);
-    assert_eq!(refused(&mut h, vec![(above, Asked::Cancel)]), orphaned(&[(below, true)]));
+    assert_eq!(
+        refused(&mut h, vec![(above, Asked::Cancel)]),
+        orphaned(&[(below, true)])
+    );
     // Both ended in one act, below with them, each left a parent that has ended, which is all one that has ended needs.
     taken(&mut h, vec![(above, Asked::Cancel), (below, Asked::Cancel)]);
 }
@@ -496,5 +499,11 @@ fn an_item_added_under_an_item_it_depends_on_is_refused_as_a_circle() {
     let Failed::NotChanged { refused, .. } = &failed else {
         panic!("{failed:?}")
     };
-    assert!(matches!(refused[..], [NotMade { why: Refused::Unchangeable(Unchangeable::Circle(_)), .. }]));
+    assert!(matches!(
+        refused[..],
+        [NotMade {
+            why: Refused::Unchangeable(Unchangeable::Circle(_)),
+            ..
+        }]
+    ));
 }
