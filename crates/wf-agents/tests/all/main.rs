@@ -10,6 +10,7 @@ mod check;
 mod deliver;
 mod engine;
 mod engineer;
+mod installing;
 mod settings;
 mod settings_across;
 mod settings_faults;

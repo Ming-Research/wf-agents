@@ -536,6 +536,15 @@ impl Api for Gh {
         }
     }
 
+    async fn branch_head(&self, branch: &str) -> Result<String, Failed> {
+        let path = format!("repos/{}/commits/{branch}", self.repository);
+        let found = self.json("GET", &path, None, &[200]).await?;
+        let sha = found["sha"]
+            .as_str()
+            .ok_or_else(|| format!("GitHub's answer to GET {path} has no `sha`"))?;
+        Ok(sha.to_string())
+    }
+
     async fn rate_limit(&self) -> Result<RateLimit, Failed> {
         let listed = self.json("GET", "rate_limit", None, &[200]).await?;
         let core = &listed["resources"]["core"];
