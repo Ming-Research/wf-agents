@@ -143,6 +143,8 @@ export function fixtureSystem(starts: number[], projects: number | null = null):
     added: n === weeks - 1 ? items.length : 0,
     sentBack: n === weeks - 1 ? sentBack.length : 0,
     failed: n === weeks - 1 && halted ? 1 : 0,
+    outsideMain: 0,
+    unreachable: 0,
     waited: {
       totalMs: n === weeks - 1 ? [7_200_000, 1_800_000, 900_000, 600_000, 3_600_000] : [0, 0, 0, 0, 0],
       ciMs: n === weeks - 1 ? 1_500_000 : 0,

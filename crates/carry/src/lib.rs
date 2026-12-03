@@ -81,7 +81,7 @@ use service::{Carriers, Rounds, Tools as ToolsTrait};
 use settings::Project;
 use tools::Tools;
 
-pub use acts::{Head, MAIN, WATCH, Watch, Words, faults, main_faults, word_faults};
+pub use acts::{Head, Line, LineWatch, MAIN, RECENT, WATCH, Watch, Words, faults, main_faults, word_faults};
 pub use agents::{Agents, Of, ROUNDS};
 pub use branch::compared;
 pub use host::github::{GhOffsite, NIGHTLY_EVERY, Nightly, UPLOAD_RATE, building};
@@ -122,12 +122,17 @@ pub fn carriers_keeping(
     carry_keeping(settings, programs, data, beside, flows, Some(tokens)).map(|(carriers, _, _)| carriers)
 }
 
-/// The watch of main of a project's acts, with the project's name and the name of its main branch, and the watch of the
-/// nightly workflows its declaration names, where it names any.
+/// The watches of a project's acts: of main's head, and of main's first-parent commits.
+type Watches = (Watch, LineWatch);
+
+/// The watch of main of a project's acts, with the project's name and the name of its main branch, the watch of its
+/// first-parent commits, and the watch of the nightly workflows its declaration names, where it names any.
 pub struct ProjectWatch {
     pub project: String,
     pub main: String,
     pub watch: Watch,
+    /// The watch of main's first-parent commits, with the pull requests the host says each came in by.
+    pub line: LineWatch,
     pub nightly: Option<Nightly>,
 }
 
@@ -248,7 +253,8 @@ fn carry_keeping(
     let mut declarations = projects::Declarations::new();
     // The network reaches a project's host on GitHub, one look for every such project, and no network a local one.
     let mut host_look: Option<Arc<dyn service::Network>> = None;
-    // The clock the hosts on GitHub read: the machines' turns, and when a token of the engine's GitHub App expires.
+    // The clock the hosts on GitHub read: the machines' turns, and when a token of the engine's GitHub App expires; and
+    // the watch of main's commits, to tell how young a commit is.
     let clock: Arc<dyn service::Clock> = Arc::new(service::SystemClock);
     // The machines the projects' measurements run on, whose turns every project's host on GitHub shares.
     let machines = Arc::new(host::github::Machines::new(clock.clone()));
@@ -299,6 +305,7 @@ fn carry_keeping(
                     &tag,
                     (words.clone(), protecting, None),
                     (query.clone(), said, lock),
+                    clock.clone(),
                 );
                 (rounds, answers, watch, main, None)
             }
@@ -321,16 +328,19 @@ fn carry_keeping(
                     &tag,
                     (words.clone(), protecting, Some(look)),
                     (query.clone(), said, lock),
+                    clock.clone(),
                 );
                 (rounds, answers, watch, main, nightly)
             }
         };
         acts.insert(name.clone(), Ok(rounds));
         tools.insert(name.clone(), Ok(answers));
+        let (watch, line) = watch;
         watches.push(ProjectWatch {
             project: name.clone(),
             main: project.main.clone(),
             watch,
+            line,
             nightly,
         });
         of.insert(name, Ok(agents::Of::new(&settings, project, beside, declaration, main)));
@@ -415,8 +425,9 @@ fn on<H: Host>(
     tag: &str,
     given: (Words, acts::Protecting, Option<Arc<dyn service::Network>>),
     with: (Querying, tools::Said, tools::Locking),
-) -> (Arc<dyn Rounds>, Arc<dyn ToolsTrait>, Watch, String) {
-    let (acts, tools, watch, main) = parts(host, project, data, tag, given, with);
+    clock: Arc<dyn service::Clock>,
+) -> (Arc<dyn Rounds>, Arc<dyn ToolsTrait>, Watches, String) {
+    let (acts, tools, watch, main) = parts(host, project, data, tag, given, with, clock);
     (Arc::new(acts), Arc::new(tools), watch, main)
 }
 
@@ -429,7 +440,8 @@ fn parts<H: Host>(
     tag: &str,
     (words, protecting, look): (Words, acts::Protecting, Option<Arc<dyn service::Network>>),
     (query, said, lock): (Querying, tools::Said, tools::Locking),
-) -> (Acts<H>, Tools<Arc<H>>, Watch, String) {
+    clock: Arc<dyn service::Clock>,
+) -> (Acts<H>, Tools<Arc<H>>, Watches, String) {
     let main = host.kept_main();
     let host = Arc::new(host);
     let acts = Acts::new(
@@ -444,7 +456,7 @@ fn parts<H: Host>(
         Some(look) => acts.looking(look),
         None => acts,
     };
-    let watch = acts.watch(WATCH);
+    let watch = (acts.watch(WATCH), acts.line_watch(WATCH, clock));
     let locking = lock.holding(acts.repository());
     let tools = Tools::new(
         host,
@@ -648,6 +660,7 @@ mod tests {
                 crate::tools::Said::of(&beside).expect("the files say what the tools tell"),
                 lock,
             ),
+            Arc::new(service::SystemClock),
         );
         let (to, mut came) = tokio::sync::mpsc::unbounded_channel();
         let call = crate::tools::tests::lock_call(r#"{"lock": true}"#, false, false);

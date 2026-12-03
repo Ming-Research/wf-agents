@@ -252,6 +252,11 @@ impl Host for Local {
         Ok(None)
     }
 
+    /// The local repository has no pull requests: it cannot say by which a commit of main came in.
+    async fn main_pulls(&self, _: &[String]) -> Result<Option<std::collections::BTreeMap<String, Vec<u64>>>, String> {
+        Ok(None)
+    }
+
     /// The local repository has no pull requests: a work merges in its checkout.
     fn pull_at(&self, _: u64) -> Option<String> {
         None
@@ -278,6 +283,17 @@ mod tests {
     fn the_local_repository_has_no_pull_request_to_link() {
         let repo = Repo::new("true");
         assert_eq!(Local::new(repo.project.clone(), repo.check.clone()).pull_at(12), None);
+    }
+
+    // The local repository has no pull requests, so it cannot say by which a commit of main came in: it says so, and not
+    // that no commit came in by one.
+    #[tokio::test]
+    async fn the_local_repository_cannot_say_which_pull_request_a_commit_of_main_came_in_by() {
+        let repo = Repo::new("true");
+        let said = Local::new(repo.project.clone(), repo.check.clone())
+            .main_pulls(&["a".repeat(40)])
+            .await;
+        assert_eq!(said, Ok(None));
     }
 
     /// The local host as the installation makes it, with the words of this repository's file of the tool.

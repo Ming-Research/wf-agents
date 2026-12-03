@@ -35,6 +35,16 @@ import {
 import { type Figure, type Going, type RanOn, type Rest, type System, type UnderWay, useSystemSource } from './api';
 import { copiesTone, copiesWords } from './copies';
 import { ItemName, ProjectName, Tile, Tiles, ViewTable, WorkLink } from './parts';
+import {
+  OUTSIDE_WORDS,
+  byWords,
+  cannotWords,
+  commitRows,
+  mergeRows,
+  outsideTotals,
+  pullsWords,
+  untoldWords,
+} from './outside';
 import { nightlyRedWords, nightlyReds, nightlyUnknownTone, nightlyUnknownWords } from './redMain';
 import { mainEntries } from './unreadMain';
 import {
@@ -489,11 +499,20 @@ function CopiesFacts({ copies }: { copies: Copies }) {
 }
 
 /// What the span produced: the works merged and cancelled and the items added, each count unfolding its list; how
-/// long a merge took from its first round, and what it cost.
+/// long a merge took from its first round, and what it cost; and the commits that came into main outside the flow and
+/// the merges main does not hold, each count unfolding its list, with the projects the engine cannot say them of.
 function Produced({ s, items }: { s: System; items: Map<number, Item> }) {
-  const [open, setOpen] = useState<'merged' | 'cancelled' | 'added' | null>(null);
-  const toggle = (what: 'merged' | 'cancelled' | 'added', n: number) =>
-    n > 0 ? () => setOpen(open === what ? null : what) : undefined;
+  type Open = 'merged' | 'cancelled' | 'added' | 'outside' | 'unreachable';
+  const [open, setOpen] = useState<Open | null>(null);
+  const toggle = (what: Open, n: number) => (n > 0 ? () => setOpen(open === what ? null : what) : undefined);
+  // default: an engine that does not say reads no project's main.
+  const mains = s.outsideMain ?? [];
+  const outside = outsideTotals(mains);
+  const commits = commitRows(mains);
+  const unreachable = mergeRows(mains);
+  // How many rows the list unfolded holds, of those it draws at most `ROWS` of.
+  const lists = { added: s.added.length, outside: commits.length, unreachable: unreachable.length };
+  const listed = open === 'added' || open === 'outside' || open === 'unreachable' ? lists[open] : 0;
   const avg = mergeAverages(s.merged);
   const perMerge = spentPerMerge(s.spent, s.merged);
   return (
@@ -507,6 +526,29 @@ function Produced({ s, items }: { s: System; items: Map<number, Item> }) {
           onOpen={toggle('cancelled', s.cancelled.length)}
         />
         <Tile value={s.added.length} label="Items added" open={open === 'added'} onOpen={toggle('added', s.added.length)} />
+        {mains.length > 0 && (
+          <>
+            <Tile
+              value={outside.commits}
+              label={OUTSIDE_WORDS.commits}
+              title={OUTSIDE_WORDS.commitsTitle}
+              open={open === 'outside'}
+              onOpen={toggle('outside', outside.commits)}
+              more={
+                outside.cannot.length > 0 ? (
+                  <span title={OUTSIDE_WORDS.cannotTitle}>{outside.cannot.length} not said</span>
+                ) : undefined
+              }
+            />
+            <Tile
+              value={outside.merges}
+              label={OUTSIDE_WORDS.merges}
+              title={OUTSIDE_WORDS.mergesTitle}
+              open={open === 'unreachable'}
+              onOpen={toggle('unreachable', outside.merges)}
+            />
+          </>
+        )}
         <Tile
           value={avg?.took == null ? 'none' : duration(avg.took)}
           label="To merge, on average"
@@ -572,7 +614,61 @@ function Produced({ s, items }: { s: System; items: Map<number, Item> }) {
           ))}
         </ViewTable>
       )}
-      <More shown={open === 'added' ? Math.min(ROWS, s.added.length) : 0} of={open === 'added' ? s.added.length : 0} />
+      {open === 'outside' && (
+        <ViewTable heads={['Project', 'Commit', 'Committed', 'Author', 'Subject', 'Pull request']}>
+          {commits.slice(0, ROWS).map(({ project, commit }) => (
+            <tr key={`${project}/${commit.sha}`}>
+              <td>
+                <ProjectName project={project} />
+              </td>
+              <td className="mono" title={commit.sha}>
+                {commit.sha.slice(0, 9)}
+              </td>
+              <td title={fullTime(commit.time)}>{clock(commit.time)}</td>
+              <td>{commit.author}</td>
+              <td className="view-cell-wide" title={commit.subject}>
+                {commit.subject}
+              </td>
+              <td>{pullsWords(commit)}</td>
+            </tr>
+          ))}
+        </ViewTable>
+      )}
+      {open === 'unreachable' && (
+        <ViewTable heads={['Project', 'Item', 'Work', 'Recorded', 'How', 'Pull request']} numbers={[5]}>
+          {unreachable.slice(0, ROWS).map(({ project, merge }) => (
+            <tr key={`${project}/${merge.work}/${merge.pull}`}>
+              <td>
+                <ProjectName project={project} />
+              </td>
+              <td className="view-cell-wide">
+                <ItemName item={merge.item} title={items.get(merge.item)?.title} />
+              </td>
+              <td>
+                <WorkLink work={merge.work} />
+              </td>
+              <td title={fullTime(merge.at)}>{clock(merge.at)}</td>
+              <td title={merge.why}>{byWords(merge)}</td>
+              <td className="num">{merge.pull}</td>
+            </tr>
+          ))}
+        </ViewTable>
+      )}
+      <More shown={Math.min(ROWS, listed)} of={listed} />
+      {mains.map((main) => (
+        <Fragment key={main.project}>
+          {main.cannot !== undefined && (
+            <p className="small warn-text">
+              {main.project}: {cannotWords(main.cannot)}
+            </p>
+          )}
+          {untoldWords(main) !== null && (
+            <p className="small muted">
+              {main.project}: {untoldWords(main)}
+            </p>
+          )}
+        </Fragment>
+      ))}
     </PanelPart>
   );
 }
@@ -733,8 +829,20 @@ function SpentPart({ s, items }: { s: System; items: Map<number, Item> }) {
         <>
           <h4 className="view-sub label">Week by week</h4>
           <ViewTable
-            heads={['Week of', 'Cost', 'Rounds', 'Pings', 'Merged', 'Cancelled', 'Added', 'Sent back', 'Failed']}
-            numbers={[1, 2, 3, 4, 5, 6, 7, 8]}
+            heads={[
+              'Week of',
+              'Cost',
+              'Rounds',
+              'Pings',
+              'Merged',
+              'Cancelled',
+              'Added',
+              'Sent back',
+              'Failed',
+              'Outside flow',
+              'Not on main',
+            ]}
+            numbers={[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]}
           >
             {s.weeks.map((w) => (
               <tr key={w.start}>
@@ -751,6 +859,12 @@ function SpentPart({ s, items }: { s: System; items: Map<number, Item> }) {
                 <td className="num">{w.added}</td>
                 <td className="num">{w.sentBack}</td>
                 <td className="num">{w.failed}</td>
+                <td className="num" title={OUTSIDE_WORDS.commitsTitle}>
+                  {w.outsideMain}
+                </td>
+                <td className="num" title={OUTSIDE_WORDS.mergesTitle}>
+                  {w.unreachable}
+                </td>
               </tr>
             ))}
           </ViewTable>

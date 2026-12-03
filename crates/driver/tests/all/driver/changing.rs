@@ -174,6 +174,72 @@ fn a_work_whose_merge_is_under_way_takes_no_dependency_on_an_item_that_has_not_e
 }
 
 #[test]
+fn a_cancel_asked_while_the_merge_round_is_under_way_is_refused_and_the_merge_then_counts() {
+    let mut h = H::new();
+    let (a, wa) = h.add(new_item("a", &[], "short"));
+    h.let_on(wa);
+    h.hands_in(wa, &[("plan", None)]);
+    assert_eq!(h.round(wa).1, "merge");
+    let before = h.d().pending();
+    assert_eq!(
+        refused(&mut h, vec![(a, Asked::Cancel)]),
+        unchangeable(a, Unchangeable::MergeUnderWay)
+    );
+    // Nothing was kept of the cancel, and the round under way was not told to stop.
+    let kept = h.d().work(wa).unwrap();
+    assert!(kept.work.records.cancelled().is_none());
+    assert_eq!(h.d().pending(), before);
+    // The merge lands: the work has merged, and a cancel after it says so.
+    h.through(wa);
+    assert_eq!(h.decision(wa), Decision::Ended(End::Merged));
+    assert_eq!(
+        refused(&mut h, vec![(a, Asked::Cancel)]),
+        unchangeable(a, Unchangeable::Ended(End::Merged))
+    );
+}
+
+#[test]
+fn a_cancel_asked_once_the_merge_round_has_failed_is_taken() {
+    let mut h = H::new();
+    let (a, wa) = h.add(new_item("a", &[], "short"));
+    h.let_on(wa);
+    h.hands_in(wa, &[("plan", None)]);
+    let (run, cell, ..) = h.round(wa);
+    assert_eq!(cell, "merge");
+    let spent = h.spent();
+    h.on(
+        wa,
+        Event::Failed {
+            run,
+            why: "the head of main moved".to_string(),
+            failure: decide::run::Failure::Other,
+            resets: None,
+            hindrance: None,
+            spent,
+        },
+    );
+    // The run of the merge is open and at rest, the work paused: nothing of the merge is under way.
+    let (changed, todos) = h.changes(vec![(a, Asked::Cancel)]).expect("the cancel is taken");
+    assert_eq!(changed, [true]);
+    h.released(todos);
+    assert_eq!(h.decision(wa), Decision::Ended(End::Cancelled));
+}
+
+#[test]
+fn a_cancel_asked_before_the_merge_has_a_round_is_taken_as_ever() {
+    let mut h = H::new();
+    let (a, wa) = h.add(new_item("a", &[], "short"));
+    h.let_on(wa);
+    assert_eq!(h.round(wa).1, "draft");
+    let (changed, _) = h.changes(vec![(a, Asked::Cancel)]).expect("the cancel is taken");
+    assert_eq!(changed, [true]);
+    // The round of the first cell is stopped, and the work has ended once it has come back.
+    let stopped = h.stops(wa);
+    h.released(stopped);
+    assert_eq!(h.decision(wa), Decision::Ended(End::Cancelled));
+}
+
+#[test]
 fn an_item_whose_work_ended_takes_no_change_until_it_is_reopened() {
     let mut h = H::new();
     let (a, wa) = h.add(new_item("a", &[], "plain"));

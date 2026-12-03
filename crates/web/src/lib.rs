@@ -45,6 +45,7 @@ mod guard;
 pub mod interface;
 pub mod items_cache;
 pub mod observations;
+pub mod outside;
 pub mod page;
 pub mod plan;
 pub mod pulls;
