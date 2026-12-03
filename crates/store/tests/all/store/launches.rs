@@ -243,3 +243,65 @@ fn a_file_made_before_launches_were_kept_gets_the_tables_and_the_moments_column(
     );
     assert_eq!(store.keep_launch(&launch(1, None, &[])), Ok(LaunchId(1)));
 }
+
+// The digest a settings text is kept by is the SHA-1 of its bytes in hexadecimal, as `shasum -a 1` gives it (FIPS 180-4;
+// the vectors are the empty text, an ASCII line and a line of UTF-8 that holds a path), so that the owner can find the
+// text of a launch from the file's own bytes. Fails where the digest is of another hash, of something else than the
+// bytes, or the empty text is taken for none.
+#[test]
+fn a_settings_text_is_kept_by_the_sha1_of_its_bytes() {
+    let db = Db::new();
+    let mut store = db.open();
+    let texts = [
+        ("", "da39a3ee5e6b4b0d3255bfef95601890afd80709"),
+        ("slots = 1\n", "08da9ea1c9c4897e8a6a7334869c3d11c9a04497"),
+        (
+            "path = \"/Users/甲/密钥.pem\"\n",
+            "23f090d2bb5cea638b2fa1402f2a277ecf66419c",
+        ),
+    ];
+    for (n, (text, _)) in texts.iter().enumerate() {
+        assert_eq!(
+            store.keep_launch(&launch(n as u64 + 1, Some(*text), &[])),
+            Ok(LaunchId(n as u64 + 1))
+        );
+    }
+    drop(store);
+    for (n, (text, digest)) in texts.iter().enumerate() {
+        assert_eq!(
+            rows(&db.path, &format!("SELECT settings FROM launches WHERE n = {}", n + 1)),
+            [[format!("Text({digest:?})")]],
+            "{text:?}"
+        );
+        assert_eq!(
+            rows(
+                &db.path,
+                &format!("SELECT text FROM settings_texts WHERE digest = '{digest}'")
+            ),
+            [[format!("Text({text:?})")]],
+            "{text:?}"
+        );
+    }
+}
+
+// A moment names a launch the store holds: a work whose moment names a launch no row of `launches` has is refused, and
+// the work loads back as it was last saved. Fails where the column's reference is not enforced, so that the store
+// keeps a moment of a launch it cannot say anything of, or where the refused save leaves part of itself.
+#[test]
+fn a_moment_naming_a_launch_the_store_does_not_hold_is_refused_and_the_work_stays_as_it_was() {
+    let mut d = Driver::saved();
+    d.on(Event::Paused {
+        by: Pauser::Owner,
+        why: None,
+        waits_for: Vec::new(),
+        batch: None,
+    });
+    let before = d.work.clone();
+    d.launch = Some(LaunchId(99));
+    d.take(Event::Resumed);
+    let saving = d.saving.as_mut().expect("the work is saved");
+    let refused = saving.store.save(saving.work, &d.work);
+    assert!(refused.is_err(), "the store kept a moment of launch 99: {refused:?}");
+    let loaded = saving.db.open().load(saving.work).expect("the work loads");
+    assert_eq!(loaded, before);
+}

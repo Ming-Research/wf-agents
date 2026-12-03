@@ -11,6 +11,8 @@ mod items;
 mod observing;
 mod pulling;
 mod remarking;
+mod signals;
+mod stamped;
 mod starting;
 mod studying;
 mod talking;
@@ -213,6 +215,8 @@ pub fn launches(data: &Path) -> Vec<(i64, Option<String>, Option<String>)> {
 pub struct Engine {
     child: Child,
     pub port: u16,
+    /// What the engine's log said from its first line to the one that says where it serves, as it was written.
+    pub said_as_it_started: String,
     /// The rest of the engine's log, kept open so that a line it writes later reaches a reader.
     _output: BufReader<ChildStderr>,
 }
@@ -253,6 +257,7 @@ impl Engine {
         Engine {
             child,
             port,
+            said_as_it_started: said,
             _output: log,
         }
     }
