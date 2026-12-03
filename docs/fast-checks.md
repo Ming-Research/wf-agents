@@ -411,7 +411,8 @@ make, for the cases a fixed request cannot show: a step that a merge made slower
 Each command of a request writes the single-thread seconds of its steps into a file, `<command>.seconds.csv`, in the
 directory of its job (`ci/fast_rust_tests.py`, `ci/fast_page_tests.py` and `ci/fast_lint.py` say which steps), and the
 engine keeps them with the run, with the machine the run's job ran on and the commit of main the run's commit stood on,
-as git gives it in the engine's clone.
+as git gives it in the engine's clone. They are kept with the run, not worked out at each judgment: working them out for every run kept
+took 95.7 s against the 0.5 s a hundredth of a fast job allows (`research/fast-step-bases-measured.md`).
 
 Requests differ in what they change and which tests they name, so a request's total is never compared. Only a step whose
 seconds do not depend on the tests named is written (the run of the tests themselves is each test's own time, in the

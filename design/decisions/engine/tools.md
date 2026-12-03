@@ -49,7 +49,7 @@ A project's tests meet one contract: JUnit results, one name each, a fast and a 
 - replaced: A fast workflow that takes a commit, a call, the tests, the checks and a test's stop was on main; the owner changed it, because a fast run must keep to the budget the engine gives it, and keep what it builds for a work across that work's runs.
 - replaced: A fast run's results only in one artifact, with no step seconds, was on main; the owner changed it, because the seconds of a lint's steps, as the 82 to 424 s of one request, could not be read by the engine, so a slower step was seen only by reading logs afterwards.
 - rejected: an agent proposed reading only the seconds of the Rust and page commands, the lint uploading nothing; the owner rejected it, because a slower lint, which the real example was, would be told to no one.
-- rejected: an agent proposed a job that merges the artifacts of the jobs into one, as the full workflow does; the owner rejected it, because every request that lints would wait for one more job to start, several seconds, against an answer in seconds.
+- rejected: an agent proposed a job that merges the artifacts of the jobs into one, as the full workflow does; the owner rejected it, because every request that lints would wait for one more job to start, against an upload step whose own time no tool reads, so it is not measured.
 - replaced: A declaration that may leave out the fast or the full workflow was on main; the owner changed it, because `run_tests` runs only the fast workflow and the check before the merge only the full ones, so a project without one cannot have its tests run or its work checked.
 
 ### decision agents-read-the-records-by-one-query
