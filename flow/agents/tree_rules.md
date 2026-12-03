@@ -41,7 +41,7 @@ principle can come before the code, and no decision can justify breaking one.
 ```
 ### principle <a-short-name>
 <The rule, in one or two sentences, at most 300 characters.>
-Why: <the reason for it, at most 300 characters>
+Why: <the mistake it prevents, at most 300 characters>
 ```
 
 ## Decisions

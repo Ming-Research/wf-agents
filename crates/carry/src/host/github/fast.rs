@@ -56,6 +56,7 @@ use super::{GitHub, log, output};
 use crate::git;
 use crate::held::Stop;
 use crate::host::{Asking, Failed, Measure, Named, Verdict};
+use crate::programs::Git;
 use decide::Obstacle;
 use service::Along;
 use work::timed::{Base, Job, Reading, Source, Step, Test};
@@ -1145,7 +1146,7 @@ impl<A: Api> GitHub<A> {
             let file = format!("{main}:.github/workflows/{workflow}");
             // default: a workflow file that cannot be read lets no job through as a summing-up job, so the commit stays
             // judged by its red jobs.
-            if let Ok(said) = git::said(&self.project.repo, &["show", &file]).await
+            if let Ok(said) = git::said(Git::Read, &self.project.repo, &["show", &file]).await
                 && said.ok
             {
                 accounted.extend(super::workflow::summing(&said.out));

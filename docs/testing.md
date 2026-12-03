@@ -85,16 +85,19 @@ of each part.
    small sources: each way to default or to drop a failure found with no reason and passed with one, a reason too far,
    empty or in a doc comment not counting, what refuses passed, and each failure to read stopping the guard.
 
-   Another test reads the source for where the engine starts git, the test `git_sites` of the command crate. A
-   command of git that a repository's configuration can make run a program (a file-system monitor, a hook, a
-   signing program) must not run one with the engine's environment, which an agent can write the configuration for.
-   So every git command of the engine's is made by one function of `crates/carry/src/git.rs`, which gives it the
-   settings that stop those programs and an environment of only what is kept; the test reads the string literals of
-   each source that is no test, by the scan of the test `names`, and fails unless the program's name `git`, or a path
-   that ends in `/git`, is written once, in that file. It has tests on small sources: each way of writing the name
-   found, and a text that only says git, a comment and a test not found. It does not find git named inside a longer
-   text (`sh -c "git status"`) or put together at run time: the shells the engine starts run the project's declared
-   commands, which are the project's own.
+   Where the engine starts programs is held by the compiler, not by a guard that reads the sources. A start of a
+   program costs milliseconds, and a command of git that a repository's configuration can make run a program (a
+   file-system monitor, a hook, a signing program) must not run one with the engine's environment, which an agent can
+   write the configuration for. So `wf-agents`, the engine and its commands such as `wf-agents install`, makes every
+   command of a program by one entry, `crates/carry_base/src/programs.rs`, for a purpose of its list that says why the
+   program must be started; the entry gives every git command the settings that stop those programs and an
+   environment of only what is kept, whatever the code that asks for it. Clippy refuses the standard library's and
+   tokio's `Command::new` anywhere else (`disallowed-methods` of `clippy.toml`), but in tests, which allow it at their
+   crate's root. A test builds a command of each purpose of git and finds the settings and the cleared environment,
+   and the tests of `crates/carry/src/git/tests/starts.rs` count each operation's starts by purpose. The compiler
+   does not see a program a purpose takes by the name the installation gives (`gh`, `curl`, the agents' program) that
+   is git under another name, nor git named inside the text a shell runs (`sh -c "git status"`): the shells the engine
+   starts run the project's declared commands, which are the project's own.
 
 4. **One case, one test.** Each part that keeps state over time (the deciding code, the loop, the driver, the store
    and the context manager) is kept right by tests that each build one case and check what the code does in it. The

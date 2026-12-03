@@ -178,18 +178,25 @@ async fn an_agents_merge_that_resolved_a_conflict_is_a_move_of_the_head() {
 
 // Between two heads that hold the same main, the round is given their diff; where the later holds a later main, the
 // diff from the clean merge of the earlier with that main, which shows the work's own change alone; and where the
-// earlier does not merge with that main, the whole change against main.
+// earlier does not merge with that main, the whole change against main. A round entered again is given it as it
+// starts, so each look's starts of git are counted as `crate::git::tests::starts` counts an operation's: the main each
+// head holds, and where they differ, whether the earlier main is under the later and the merge of the earlier head
+// with it.
 #[tokio::test]
 async fn between_two_heads_the_round_is_given_what_the_work_itself_changed() {
+    use crate::git::tests::starts::{counted, made};
     let (repo, place, first) = built().await;
     let second = commit(&place.dir, "farewell.txt", "Goodbye.\n");
-    let command = between(&place.dir, MAIN, &first, &second).await.unwrap();
-    assert_eq!(command, format!("`git diff {first} {second}`"));
+    let (command, starts) = counted(&repo, between(&place.dir, MAIN, &first, &second)).await;
+    assert_eq!(command.unwrap(), format!("`git diff {first} {second}`"));
+    made(&starts, &[("git read", 2)]);
     // Main moves, is taken in, and the work commits again: what main brought is left out.
     commit(&repo.project.repo, "other.txt", "Good day.\n");
     catch_up::take_in(&repo.project, &place, MAIN, RunId(7), WHOSE).await;
     let third = commit(&place.dir, "weather.txt", "Sunny.\n");
-    let command = between(&place.dir, MAIN, &second, &third).await.unwrap();
+    let (command, starts) = counted(&repo, between(&place.dir, MAIN, &second, &third)).await;
+    let command = command.unwrap();
+    made(&starts, &[("git read", 4)]);
     let from = command
         .strip_prefix("`git diff ")
         .and_then(|rest| rest.strip_suffix(&format!(" {third}`")))
@@ -203,6 +210,7 @@ async fn between_two_heads_the_round_is_given_what_the_work_itself_changed() {
     resolve(&place, "farewell.txt", "Farewell, from main, and bye.\n");
     let (fourth, _, _) = head_of(&place);
     let main = run(&repo.project.repo, &["rev-parse", "main"]);
-    let command = between(&place.dir, MAIN, &third, &fourth).await.unwrap();
-    assert_eq!(command, format!("`git diff {main} {fourth}`"));
+    let (command, starts) = counted(&repo, between(&place.dir, MAIN, &third, &fourth)).await;
+    assert_eq!(command.unwrap(), format!("`git diff {main} {fourth}`"));
+    made(&starts, &[("git read", 4)]);
 }
