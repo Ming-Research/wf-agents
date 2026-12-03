@@ -1,0 +1,127 @@
+//! How the installation's settings are read by the one reader: a key no table of them has is named wherever it stands,
+//! and beside a retired key's notice, not hidden by it.
+//!
+//! Reference: before the one reader every settings struct refused an unknown key (`deny_unknown_fields`), so a table
+//! refused a planted key unless its keys are names the owner gives (a project, a level, a program, a model); and the
+//! notices of retired keys are said for the keys they name alone (`Settings::reading`'s own contract: "each key the
+//! file has that the settings do not" is said).
+
+use carry::Settings;
+
+const SAMPLE: &str = include_str!("../../install.sample.toml");
+
+const PLANTED: &str = "zz_planted";
+
+/// The tables whose keys are names the owner gives, not fields: a planted key there is a name with the wrong shape.
+const NAMED: [&str; 5] = [
+    "projects",
+    "agents.levels",
+    "agents.programs",
+    "agents.programs.claude.models",
+    "agents.programs.claude.compact_at",
+];
+
+fn places(value: &toml::Value, at: &mut Vec<String>, into: &mut Vec<Vec<String>>) {
+    if let toml::Value::Table(table) = value {
+        into.push(at.clone());
+        for (key, inner) in table {
+            at.push(key.clone());
+            places(inner, at, into);
+            at.pop();
+        }
+    }
+}
+
+fn planted(place: &[String]) -> String {
+    let mut value = toml::Value::Table(toml::from_str(SAMPLE).expect("the sample is TOML"));
+    let mut table = &mut value;
+    for step in place {
+        table = table
+            .as_table_mut()
+            .and_then(|t| t.get_mut(step))
+            .expect("the key is there");
+    }
+    table
+        .as_table_mut()
+        .expect("a table")
+        .insert(PLANTED.to_string(), toml::Value::Integer(1));
+    toml::to_string(&value).expect("written")
+}
+
+/// The faults of the sample settings with this text changed.
+fn faults_of(text: &str) -> Vec<String> {
+    Settings::reading(text, &crate::real::programs()).faults
+}
+
+fn says(faults: &[String], start: &str) -> bool {
+    faults.iter().any(|fault| fault.starts_with(start))
+}
+
+fn names(faults: &[String], key: &str) -> bool {
+    faults.iter().any(|fault| fault.contains(key))
+}
+
+// A key planted in each table of the sample settings, one at a time, is named exactly once with its place, and the
+// settings are still read beside it. Fails for a table that takes the key in, names it twice, or names it without its
+// place.
+#[test]
+fn a_key_planted_in_any_table_of_the_settings_is_named_once_with_its_place() {
+    let programs = crate::real::programs();
+    let mut all = Vec::new();
+    let sample = toml::Value::Table(toml::from_str(SAMPLE).expect("TOML"));
+    places(&sample, &mut Vec::new(), &mut all);
+    assert!(all.len() > 8, "{all:?}");
+    let mut wrong = Vec::new();
+    for place in all {
+        if NAMED.contains(&place.join(".").as_str()) {
+            continue;
+        }
+        let reading = Settings::reading(&planted(&place), &programs);
+        let at = match place.is_empty() {
+            true => String::new(),
+            false => format!("{}.", place.join(".")),
+        };
+        let want = format!("{at}{PLANTED}: unknown field `{PLANTED}`");
+        if reading.faults != [want] || reading.settings.is_none() {
+            wrong.push(format!("{place:?}: {:?}", reading.faults));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+// A key the settings do not have, in a table that also holds a retired key, is said beside the retired key's notice:
+// the notice covers the key it names, not the table. Fails where the stray key is not named.
+#[test]
+fn a_key_beside_a_retired_key_in_the_same_table_is_named_as_well_as_the_notice() {
+    let old = format!("{SAMPLE}\n[sessions]\ncache_minutes = 60\nstray_key = 1\n");
+    let faults = faults_of(&old);
+    assert!(says(&faults, "sessions.cache_minutes: "), "{faults:?}");
+    assert!(names(&faults, "stray_key"), "the stray key is not named: {faults:?}");
+}
+
+// The same for a retired key and a stray key under `[agents]`, a table the settings do have.
+#[test]
+fn a_key_beside_a_retired_key_in_a_table_the_settings_have_is_named_as_well() {
+    let more = "slots = 2\nmodel = \"claude-haiku-5-5\"\nstray_key = 1";
+    let text = SAMPLE.replace("slots = 2", more);
+    let faults = faults_of(&text);
+    assert!(says(&faults, "agents.model: "), "{faults:?}");
+    assert!(says(&faults, "agents.stray_key: unknown field `stray_key`"), "{faults:?}");
+}
+
+// A file that is no TOML is one fault, not one per read the reader makes of it. Fails where it is said twice.
+#[test]
+fn a_file_that_is_no_toml_is_one_fault() {
+    let reading = Settings::reading("this = = 1\n", &crate::real::programs());
+    assert!(reading.settings.is_none());
+    assert_eq!(reading.faults.len(), 1, "{:?}", reading.faults);
+}
+
+// A value fault and an unknown key in one file: both said, neither hides the other. Fails where one is missing.
+#[test]
+fn a_value_fault_and_an_unknown_key_are_said_together() {
+    let slots = SAMPLE.replace("slots = 2", "slots = 0");
+    let faults = faults_of(&format!("{slots}\nstray_top = 1\n"));
+    assert!(says(&faults, "stray_top: "), "{faults:?}");
+    assert!(says(&faults, "agents.slots: "), "{faults:?}");
+}
