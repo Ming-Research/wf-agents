@@ -9,5 +9,5 @@ The engine keeps each item's summary and gives the page, on a cursor, only the i
 
 ### decision a-works-changes-are-looked-at-once-for-each-record-and-count-only-what-it-committed
 The engine looks at what a work changed once for each new record of the work, counts only what its branch committed since it left main, and lists files and diffs from the head that look read.
-- replaced: Looking again every 30 seconds while a round or a call was under way was on main; the owner changed it, because each look started git 5 times, about 10 a minute for each work under way, and the number need not be live (data: `crates/carry/src/changed/tests.rs`).
-- replaced: Counting what the work's worktree holds uncommitted, files git does not track included, was on main; the owner changed it, because each look then read git's configuration and compared the worktree, and he reads only the numbers (data: `crates/carry/src/changed/tests.rs`).
+- replaced: Looking again every 30 seconds while a round or a call was under way was on main; the owner changed it, because each look started git 5 times, about 10 a minute for each work under way, and the number need not be live (data: `research/works-changes-look-counted.md`).
+- replaced: Counting what the work's worktree holds uncommitted, files git does not track included, was on main; the owner changed it, because each look then read git's configuration and compared the worktree, and he reads only the numbers (data: `research/works-changes-look-counted.md`).
