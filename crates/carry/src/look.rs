@@ -154,12 +154,12 @@ async fn on_github(against: &Against<'_>, flows: &[flow::Compiled], clock: Arc<d
     let machines = Arc::new(Machines::new(clock.clone()));
     // What is wrong with the declarations is said by the settings' own check, and a held project's, with it.
     let (declared, _) = projects::declared(settings, programs, beside, flows);
+    // Where there is an App, it is the one every project is read as, so that its installation's token is got once, as
+    // the engine does.
+    let made = crate::shared_app(&mut None, settings.github_app.as_ref(), &clock);
     // default: that the settings name no App, or that its key cannot be read, is said once by the settings' own check,
-    // and no project on GitHub can be read for it. Where there is one, it is the one every project is read as, so
-    // that its installation's token is got once, as the engine does.
-    let app = crate::shared_app(&mut None, settings.github_app.as_ref(), &clock)
-        .ok()
-        .flatten();
+    // and no project on GitHub can be read for it.
+    let app = made.ok().flatten();
     let mut hosts = Vec::new();
     for (name, declared) in declared {
         // default: a project held for its declaration is said by the settings' own check, and none of it is read.
