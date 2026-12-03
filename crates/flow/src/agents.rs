@@ -645,6 +645,14 @@ pub struct Heavy {
 }
 
 impl Declaration {
+    /// The paths of the data the project's tests expect, as git pathspecs; none where it declares no `[tests]`.
+    pub fn expected(&self) -> &[String] {
+        match &self.tests {
+            Some(tests) => &tests.expected,
+            None => &[],
+        }
+    }
+
     /// The declaration, read from the text of its file, read at `at`, against what the session begins with: or why it
     /// cannot be read, or lacks a file the session names, said with where it was read. Every fault is said in one
     /// answer: each key the file has that a declaration does not, with its path, and, where the file fits the shape,

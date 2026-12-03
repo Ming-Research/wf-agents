@@ -325,8 +325,12 @@ impl Of {
             system::Begun::System => {
                 let read = |path: &str| system::read_within(dir, path);
                 let tests = cell.tests_only.then(|| tests_only::paths(&self.declaration));
-                let expected = self.declaration.tests.as_ref().map_or(&[][..], |tests| &tests.expected[..]);
-                let your_line = permissions.told(&self.beside.your_line, &self.declaration.protected, tests, expected);
+                let your_line = permissions.told(
+                    &self.beside.your_line,
+                    &self.declaration.protected,
+                    tests,
+                    self.declaration.expected(),
+                );
                 system::of_line(
                     &self.beside,
                     &self.declaration,
@@ -2614,7 +2618,7 @@ pub(crate) async fn looks_at_the_end(
     // branch left main, read once for all.
     let paths = &of.declaration.protected.paths;
     let protecting = !cell.reads_only && !paths.is_empty();
-    let expected_paths = of.declaration.tests.as_ref().map_or(&[][..], |tests| &tests.expected[..]);
+    let expected_paths = of.declaration.expected();
     let expecting = !cell.reads_only && !expected_paths.is_empty();
     let forming = !cell.reads_only && !cell.tests_only && came.asks.is_empty();
     let unread = |why: String| format!("the change under the protected paths could not be looked at: {why}");
@@ -2633,7 +2637,8 @@ pub(crate) async fn looks_at_the_end(
         came.found.extend(unexplained);
     }
     if let (true, Some(base)) = (expecting, &base) {
-        look_at_the_expected(place, (flow, kept), came, given_expected, (base, expected_paths)).await?;
+        let at = (base.as_str(), expected_paths);
+        look_at_the_expected(place, (flow, kept), came, given_expected, at).await?;
     }
     // A return that writes a block whose lines name entries of the design tree is held to lines that each name an
     // entry the tree holds at the head of the work's branch, as the tree's format finds it.
@@ -2687,11 +2692,13 @@ async fn look_at_the_expected(
     given: Option<&BTreeMap<String, String>>,
     (base, paths): (&str, &[String]),
 ) -> Result<(), String> {
-    let datum = (flow.blocks.iter()).find(|(_, b)| b.writers.outside.as_deref() == Some(driver::EXPECTED_FILES));
+    let source = Some(driver::EXPECTED_FILES);
+    let datum = (flow.blocks.iter()).find(|(_, b)| b.writers.outside.as_deref() == source);
     let texts = datum.map(|(_, declared)| &declared.writes);
     let unread = |why: String| format!("the change under the project's expected values could not be looked at: {why}");
     let looked = (expected::look(place, base, paths, kept, given, texts).await).map_err(unread)?;
-    came.found.extend(looked.unexplained.into_iter().map(|path| Unmet::UnexplainedExpected { path }));
+    let unexplained = looked.unexplained.into_iter().map(|path| Unmet::UnexplainedExpected { path });
+    came.found.extend(unexplained);
     let (Some((block, _)), true) = (datum, came.asks.is_empty()) else {
         came.expected = looked.explained;
         return Ok(());
@@ -3888,7 +3895,15 @@ mod tests {
         let mut came = Came::default();
         let end = async {
             read_at_the_end(&of.project, &place, &mut looking, false, &teller()).await?;
-            looks_at_the_end(&of, &place, (&flow, &cell, &kept), &mut came, (None, None), (None, None)).await
+            looks_at_the_end(
+                &of,
+                &place,
+                (&flow, &cell, &kept),
+                &mut came,
+                (None, None),
+                (None, None),
+            )
+            .await
         };
         let (ended, starts) = crate::git::tests::starts::counted(&repo, end).await;
         ended.expect("the round's end looks");

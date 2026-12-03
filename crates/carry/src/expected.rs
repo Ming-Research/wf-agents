@@ -54,7 +54,8 @@ fn explaining<'c>(
     let given = given.unwrap_or(&none);
     let (mut explained, mut unexplained) = (Vec::new(), Vec::new());
     for file in &change.files {
-        let said = given.get(&file.path).map(|why| why.trim()).filter(|why| !why.is_empty());
+        let said = given.get(&file.path).map(|why| why.trim());
+        let said = said.filter(|why| !why.is_empty());
         match said.map(str::to_string).or_else(|| standing(work, file)) {
             // default: the change is kept in the form the engine reads it back in, which cannot fail for a value that
             // holds only text.
@@ -181,6 +182,12 @@ mod tests {
         look(place, &base, &paths(), work, given, Some(&texts())).await
     }
 
+    /// What the look finds where the return says nothing of why.
+    async fn found_saying_nothing(repo: &Repo, place: &Place, work: &Work) -> Looked {
+        let nothing = BTreeMap::new();
+        found(repo, place, work, Some(&nothing)).await.unwrap()
+    }
+
     /// The work as its records keep it after a round whose return was looked at, which kept what it explained.
     fn after(looked: &Looked) -> Work {
         let mut work = Work::default();
@@ -208,7 +215,7 @@ mod tests {
     async fn a_changed_file_of_the_expected_values_that_nothing_says_why_of_is_unexplained() {
         let (repo, place) = started_on(&[("data/a.txt", "1\n")]).await;
         commits(&place.dir, "data/a.txt", "2\n");
-        let looked = found(&repo, &place, &Work::default(), Some(&BTreeMap::new())).await.unwrap();
+        let looked = found_saying_nothing(&repo, &place, &Work::default()).await;
         assert_eq!(looked.unexplained, vec!["data/a.txt".to_string()]);
         assert!(looked.explained.is_empty(), "{looked:?}");
         // A reason of blank words says nothing.
@@ -238,7 +245,7 @@ mod tests {
     async fn no_change_under_the_paths_says_so_and_a_file_outside_them_asks_nothing() {
         let (repo, place) = started_on(&[("data/a.txt", "1\n")]).await;
         commits(&place.dir, "other.txt", "x\n");
-        let looked = found(&repo, &place, &Work::default(), Some(&BTreeMap::new())).await.unwrap();
+        let looked = found_saying_nothing(&repo, &place, &Work::default()).await;
         assert_eq!(
             looked,
             Looked {
@@ -258,12 +265,12 @@ mod tests {
         let said = because(&[("data/a.txt", "The plan says 2.")]);
         let first = found(&repo, &place, &Work::default(), Some(&said)).await.unwrap();
         let work = after(&first);
-        let later = found(&repo, &place, &work, Some(&BTreeMap::new())).await.unwrap();
+        let later = found_saying_nothing(&repo, &place, &work).await;
         assert_eq!(later.unexplained, Vec::<String>::new());
         assert_eq!(later.explained, first.explained);
         // The change of the file is another one: the reason does not stand for it.
         commits(&place.dir, "data/a.txt", "3\n");
-        let another = found(&repo, &place, &work, Some(&BTreeMap::new())).await.unwrap();
+        let another = found_saying_nothing(&repo, &place, &work).await;
         assert_eq!(another.unexplained, vec!["data/a.txt".to_string()]);
         // A return that only asks for calls cannot say why and is held to nothing.
         let asking = found(&repo, &place, &work, None).await.unwrap();
@@ -280,9 +287,10 @@ mod tests {
         let said = because(&[("data/a.txt", "The plan says one.")]);
         let first = found(&repo, &place, &Work::default(), Some(&said)).await.unwrap();
         let work = after(&first);
-        commits(&repo.project.repo, "data/a.txt", &lines.replace("line 30\n", "thirty\n"));
+        let thirty = lines.replace("line 30\n", "thirty\n");
+        commits(&repo.project.repo, "data/a.txt", &thirty);
         run(&place.dir, &["merge", "-q", "--no-edit", "main"]);
-        let later = found(&repo, &place, &work, Some(&BTreeMap::new())).await.unwrap();
+        let later = found_saying_nothing(&repo, &place, &work).await;
         assert_eq!(later.unexplained, Vec::<String>::new(), "{later:?}");
         assert!(later.explained.contains_key("data/a.txt"), "{later:?}");
     }

@@ -104,8 +104,7 @@ fn of(line: &str) -> String {
         std::path::Path::new("/x/T"),
         &[],
     );
-    let expected = declaration.tests.as_ref().map_or(&[][..], |tests| &tests.expected[..]);
-    let your_line = permissions.told(&beside.your_line, protected, tests, expected);
+    let your_line = permissions.told(&beside.your_line, protected, tests, declaration.expected());
     let filling = filling(&settings, &beside, &declaration);
     of_line(&beside, &declaration, &filling, &flow, cell, &your_line, project).expect("it is made")
 }
