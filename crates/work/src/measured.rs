@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use decide::{RunId, Seq};
 use serde::{Deserialize, Serialize};
 
-use crate::Spent;
+use crate::{Spent, Work};
 
 /// What the calls of a try of an agent's round came to, as its carrier read them from the agents' program while the
 /// try ran, at a place of its own in the order of what happened to the work. The try is one [`Ran`](crate::Ran)
@@ -114,6 +114,51 @@ pub struct Forked {
     pub cache_written_tokens: Option<u64>,
     pub cached_tokens: u64,
     pub output_tokens: u64,
+}
+
+/// A fork of a round's session that began, at a place of its own in the order of what happened to the work, before its
+/// program was started: the run and the round whose session it is forked from, and its number among the forks of that
+/// round, by which the files it keeps beside the round's are named. The work holds a fork's spend once a [`Forked`]
+/// follows it; one that never is followed is a fork the engine ended before it recorded it ([`unended_forks`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForkBegan {
+    /// The place of the entry in the order of what happened to the work.
+    pub at: Seq,
+    pub run: RunId,
+    /// Which round of the run, the first being one.
+    pub round: usize,
+    /// Which fork of the round it is: the first number its files were free at, the first being one. A fork the engine
+    /// asked again under another account has the files of each of its starts at this number and those after it.
+    pub n: usize,
+}
+
+/// The forks of the work that began and were not recorded as ended, in the order they began: each [`ForkBegan`] that no
+/// [`Forked`] of its run and round follows, a [`Forked`] ending the earliest begun fork of its round that is not
+/// ended. Forks of one round are asked one after another (a fork holds its line), and a fork kept before beginning was
+/// recorded has no entry to end, so that a fork has the one entry that ends it whatever came before.
+pub fn unended_forks(work: &Work) -> Vec<&ForkBegan> {
+    let mut open: Vec<&ForkBegan> = Vec::new();
+    let mut ends: Vec<(Seq, RunId, usize)> = (work.forked.iter()).map(|f| (f.at, f.run, f.round)).collect();
+    ends.sort();
+    let mut began: Vec<&ForkBegan> = work.fork_began.iter().collect();
+    began.sort_by_key(|b| b.at);
+    // Each place in turn: a fork began, or one ended the earliest still open of its round.
+    let (mut b, mut e) = (0, 0);
+    while b < began.len() || e < ends.len() {
+        let next_began = began.get(b).map(|x| x.at);
+        let next_end = ends.get(e).map(|x| x.0);
+        if next_began.is_some() && (next_end.is_none() || next_began < next_end) {
+            open.push(began[b]);
+            b += 1;
+        } else {
+            let (_, run, round) = ends[e];
+            if let Some(i) = open.iter().position(|o| o.run == run && o.round == round) {
+                open.remove(i);
+            }
+            e += 1;
+        }
+    }
+    open
 }
 
 /// What a kind of call beside the rounds took.
