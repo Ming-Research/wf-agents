@@ -34,3 +34,4 @@ A program that reports no cost has its calls priced at its table's API prices, s
 
 ### decision an-act-round-that-waits-for-no-ci-run-is-stopped-at-the-line-of-its-cells-history
 A round of an engine act that waits for no CI run is stopped at the line of its cell's history and fails in passing; the check is left out, and a cell with too short a history has no line.
+- rejected: an agent proposed no limit on an engine act's round, only showing on the page how long it has run; the owner rejected it, because a round stuck waiting for the project's repository lock keeps a cancel refused for good, and only the owner reading the page would mend it.

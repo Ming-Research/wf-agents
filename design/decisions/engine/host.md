@@ -71,3 +71,4 @@ The check before a merge sends a work back where its tests that main has took pa
 
 ### decision a-merge-request-is-kept-before-it-is-sent
 The engine keeps each merge request before it sends it and each answer it learns for certain, the host's success or refusal or a later read of the pull request; a request not kept is not sent.
+- rejected: an agent proposed telling the engine of a merge request once it is sent, as every telling is; the owner rejected it, because the engine stopping between the request and its record leaves none of a request in flight, and a cancel is taken with the merge on main.
