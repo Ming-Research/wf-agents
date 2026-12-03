@@ -17,6 +17,16 @@ fn held() -> (Db, Store, WorkNumber, Work) {
         checked: "0123abc".to_string(),
         commit: "4567def".to_string(),
     });
+    // The engine sent a request to merge it, and learned that the request landed.
+    d.on(Event::MergeSent {
+        pull: 7,
+        checked: "0123abc".to_string(),
+    });
+    d.on(Event::MergeSettled {
+        pull: 7,
+        checked: Some("0123abc".to_string()),
+        landed: true,
+    });
     held_as(d.work)
 }
 
@@ -192,6 +202,16 @@ fn changes() -> Vec<Change> {
             m.commit.push('0');
             ("merges", Entry::At(m.at))
         },
+        |w| {
+            let m = &mut w.merge_sent[0];
+            m.pull += 1;
+            ("merge_sent", Entry::At(m.at))
+        },
+        |w| {
+            let s = &mut w.merge_settled[0];
+            s.landed = !s.landed;
+            ("merge_settled", Entry::At(s.at))
+        },
     ]
 }
 
@@ -248,6 +268,8 @@ fn removals() -> Vec<Change> {
         |w| ("ran", Entry::At(w.ran.pop().expect("a try").at)),
         |w| ("pulls", Entry::At(w.pulls.pop().expect("a pull").at)),
         |w| ("merges", Entry::At(w.merges.pop().expect("a merge").at)),
+        |w| ("merge_settled", Entry::At(w.merge_settled.pop().expect("an answer").at)),
+        |w| ("merge_sent", Entry::At(w.merge_sent.pop().expect("a request").at)),
     ]
 }
 
@@ -272,7 +294,7 @@ fn a_work_changed_at_an_entry_the_store_holds_is_refused_for_every_table_and_not
     let (db, mut store, work, kept) = held();
     let changes = changes();
     let tables: BTreeSet<&str> = changes.iter().map(|change| change(&mut kept.clone()).0).collect();
-    assert_eq!(tables.len(), 28, "a table has no change: {tables:?}");
+    assert_eq!(tables.len(), 30, "a table has no change: {tables:?}");
     for change in changes {
         let mut given = kept.clone();
         let (table, entry) = change(&mut given);
