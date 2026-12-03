@@ -44,7 +44,14 @@ fn a_failed_test_says_its_standard_output_only_where_nothing_else_says_anything(
     let said: Vec<Option<&str>> = run.cases.iter().map(|c| c.said.as_deref()).collect();
     assert_eq!(
         said,
-        [Some("out"), Some("out"), Some("err"), Some("words"), Some("words"), None]
+        [
+            Some("out"),
+            Some("out"),
+            Some("err"),
+            Some("words"),
+            Some("words"),
+            None
+        ]
     );
 }
 
@@ -66,7 +73,11 @@ fn what_an_earlier_attempt_wrote_is_not_what_the_failed_test_said() {
     assert_eq!(
         got,
         [
-            (results::Outcome::Failed, Some("test failure"), Some("last\nlast attempt")),
+            (
+                results::Outcome::Failed,
+                Some("test failure"),
+                Some("last\nlast attempt")
+            ),
             (results::Outcome::Passed, None, None),
         ]
     );
