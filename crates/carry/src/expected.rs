@@ -44,32 +44,27 @@ fn standing(work: &Work, file: &File) -> Option<String> {
 }
 
 /// The explained files of a change and the paths of those that are not, as the return `given` says why of each file
-/// where it does the cell's work, none where it only asks for calls, and the work's earlier returns say it.
+/// where it does the cell's work, none where it only asks for calls, and the work's earlier returns say it. Fails where
+/// the change of a file cannot be kept in the form the engine reads it back in.
 fn explaining<'c>(
     work: &Work,
     change: &'c Change,
     given: Option<&BTreeMap<String, String>>,
-) -> (Vec<(&'c File, Explained)>, Vec<String>) {
-    let none = BTreeMap::new();
-    let given = given.unwrap_or(&none);
+) -> Result<(Vec<(&'c File, Explained)>, Vec<String>), String> {
     let (mut explained, mut unexplained) = (Vec::new(), Vec::new());
     for file in &change.files {
-        let said = given.get(&file.path).map(|why| why.trim());
+        let said = given.and_then(|given| given.get(&file.path)).map(|why| why.trim());
         let said = said.filter(|why| !why.is_empty());
         match said.map(str::to_string).or_else(|| standing(work, file)) {
-            // default: the change is kept in the form the engine reads it back in, which cannot fail for a value that
-            // holds only text.
-            Some(why) => explained.push((
-                file,
-                Explained {
-                    why,
-                    told: serde_json::to_string(&file.told).unwrap_or_default(),
-                },
-            )),
+            Some(why) => {
+                let told = serde_json::to_string(&file.told)
+                    .map_err(|e| format!("the change of {} could not be kept: {e}", file.path))?;
+                explained.push((file, Explained { why, told }));
+            }
             None => unexplained.push(file.path.clone()),
         }
     }
-    (explained, unexplained)
+    Ok((explained, unexplained))
 }
 
 /// The datum's text of these files, in the words of its definition: each file as its `file` says, a blank line between
@@ -106,7 +101,9 @@ pub(crate) async fn look(
     texts: Option<&Texts>,
 ) -> Result<Looked, String> {
     let changed = change(place, base, &place.reference(), paths).await?;
-    let (explained, unexplained) = explaining(work, &changed, given);
+    let (explained, unexplained) = explaining(work, &changed, given)?;
+    // default: a flow with no such datum has no words to say the files in and writes no version of it, so the text is
+    // read only where the datum is (`look_at_the_expected`).
     let text = texts.map(|texts| said(texts, &explained)).unwrap_or_default();
     Ok(Looked {
         explained: (explained.into_iter())
