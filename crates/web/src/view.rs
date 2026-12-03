@@ -49,6 +49,21 @@ pub struct Listed {
     pub flows: Vec<Row>,
 }
 
+/// What `GET /api/v1/flows` answers, as far as a reader that wants only the names of the flows reads it: each flow's name,
+/// in the order the engine was given them. The install reads the flows the running engine runs from it, to have a new
+/// program check them.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Names {
+    pub flows: Vec<Named>,
+}
+
+/// A flow in [`Names`].
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Named {
+    /// The name the flow is found by, which `--program-flow` of `wf-agents run` gave the engine.
+    pub name: String,
+}
+
 /// A flow as one row of the list of the flows: its name, the version the engine runs it on, and what its definition
 /// writes of it, as that definition says it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
