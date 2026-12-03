@@ -167,7 +167,7 @@ pub fn judged() -> Compiled {
         watches = ["text", "verdict"]
         outputs = ["merged"]
     "#;
-    compiled(&flow, &parts, &[("write", write), ("judge", judge), ("merge", merge)])
+    compiled(flow, &parts, &[("write", write), ("judge", judge), ("merge", merge)])
 }
 
 /// A draft that waits for the items its item depends on to have merged and is run by the owner's start and a request,
@@ -211,7 +211,7 @@ pub fn short() -> Compiled {
         watches = ["plan"]
         outputs = ["merged"]
     "#;
-    compiled(&flow, &parts, &[("draft", draft), ("merge", merge)])
+    compiled(flow, &parts, &[("draft", draft), ("merge", merge)])
 }
 
 /// A writer, run by the owner's start and a request, and the merge, with no dependencies block: a work on it does not
@@ -252,7 +252,7 @@ pub fn plain() -> Compiled {
         watches = ["text"]
         outputs = ["merged"]
     "#;
-    compiled(&flow, &parts, &[("write", write), ("merge", merge)])
+    compiled(flow, &parts, &[("write", write), ("merge", merge)])
 }
 
 /// A flow whose first cell is the engine's act that starts a work, which makes the work's branch, and then the merge:
@@ -287,7 +287,7 @@ pub fn placing() -> Compiled {
         watches = ["place"]
         outputs = ["merged"]
     "#;
-    compiled(&flow, &parts, &[("place", place), ("merge", merge)])
+    compiled(flow, &parts, &[("place", place), ("merge", merge)])
 }
 
 /// A flow whose block of the driver's source `start` is a choice, which no flow the engine runs has: what begins a work
