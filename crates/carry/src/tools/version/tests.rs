@@ -79,7 +79,6 @@ fn sim() -> Sim {
         ("../data/notes.toml", "from = \"owner\"\n"),
     ];
     let source = Source {
-        laid_out: true,
         flow: FLOW.to_string(),
         cells: [("plan", PLAN), ("review", REVIEW), ("merge", MERGE)]
             .map(|(id, text)| (id.to_string(), text.to_string()))
