@@ -211,17 +211,6 @@ pub fn decide(flow: &Flow, records: &Records) -> Decision {
     decide_in(flow, records, Room::FREE)
 }
 
-/// How the work ended on these records and this flow, where [`decide`] says it has ([`Decision::Ended`]), and none where it
-/// says anything else: the records are no work's, or it has not ended. It is read from the records and the flow's last
-/// cell alone, with no walk made, for whoever asks only whether the work has ended.
-pub fn end_of(flow: &Flow, records: &Records) -> Option<End> {
-    if check(records).is_err() {
-        return None;
-    }
-    let cells = flow.cells();
-    ended(&cells[cells.len() - 1].id, records)
-}
-
 /// How a work on these records ended, as the walk reads an end, by the last cell of its flow alone: merged, where that
 /// cell has a run that finished; else cancelled or merged outside the engine, whichever stands, where no run of the
 /// work is open; none where it has not ended. So a work that ended is read as ended from its records and its flow's

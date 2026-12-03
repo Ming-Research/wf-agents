@@ -201,7 +201,10 @@ pub fn handle_ended(end: End, let_go: &str, work: &mut Work, now: Time, event: E
 
 /// How the work has ended on the flow, where it has.
 fn end_of(flow: &Compiled, work: &Work) -> Option<End> {
-    decide::end_of(&flow.flow, &work.records)
+    match decide(&flow.flow, &work.records) {
+        Decision::Ended(end) => Some(end),
+        _ => None,
+    }
 }
 
 /// What was to be done for the work and is not yet known as done. Of a run that goes on: its round under way, and

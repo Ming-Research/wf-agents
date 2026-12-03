@@ -246,22 +246,8 @@ impl World {
         self.ids
     }
 
-    /// What the walk decides on these records. Every decision a test reads also checks `end_of`, which reads the end of
-    /// a work without a walk: it says how the work ended where the walk says it has, and none where it says anything
-    /// else.
     pub fn decide(&self) -> Decision {
-        let decision = decide(&self.flow, &self.records);
-        let ended = if let Decision::Ended(end) = &decision {
-            Some(*end)
-        } else {
-            None
-        };
-        assert_eq!(
-            decide::end_of(&self.flow, &self.records),
-            ended,
-            "`end_of` and the walk differ on whether the work has ended"
-        );
-        decision
+        decide(&self.flow, &self.records)
     }
 
     /// The owner gives the word of this name ([`word`], [`gate_word`]) as yes or, `false`, as no: a person writes its

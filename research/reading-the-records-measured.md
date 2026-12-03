@@ -12,9 +12,11 @@ not paired with the later ones by the machine.
 
 The change reads a work's records fewer times in one decision, each with the same answer (tests against the old
 reading in `crates/decide/tests`): `stuck_blocks` copies the records once for each call and not once for each block it
-tries; the view reads the walk once and takes its decision from it; the engine's `end_of` takes a check and one reading
-of the end, and `pending_after` counts the runs and the calls of the records once each, not once for each run; and the
-context manager takes the versions of a datum from the view it already has.
+tries; the view reads the walk once and takes its decision from it; `pending_after` counts the runs and the calls of
+the records once each, not once for each run; and the context manager takes the versions of a datum from the view it
+already has. Whether a work has ended is still asked of the whole of `decide`, where the engine, the driver and the
+spoken text ask it: a function of `decide` that read only the end was written and taken out again, because the deciding
+code's interface is to stay as it is.
 
 Readings of the work's own fast runs, in seconds, of the base (`56e7ac26a`, which was main when the work began) and of
 the commit that made these changes (`53f9b14dd`), the two requests asked together:

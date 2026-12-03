@@ -37,6 +37,6 @@ pub use room::{Holder, Room, TurnWait, begun, comes_to_turn, keeps_turn, taking_
 pub use view::{CellView, InputView, OpenRun, VersionView, View, Writer, ruled_versions, versions, view, view_in};
 pub use walk::{
     Abandoning, Decision, End, Judge, Maker, Stalling, Streak, Unrun, Waited, applies, calls_line, decide, decide_in,
-    end_of, ended, ended_at, hold, hold_in, judges, keeping, lettings_on, new_to, owed, pause, paused, reached,
-    skipped, streaks, stuck_blocks, told,
+    ended, ended_at, hold, hold_in, judges, keeping, lettings_on, new_to, owed, pause, paused, reached, skipped,
+    streaks, stuck_blocks, told,
 };
