@@ -587,7 +587,7 @@ impl Reading<'_> {
                 })
             })
         };
-        let mut runs: Vec<&Finished> = (self.finished.values())
+        let mut runs: Vec<&Finished> = (self.finished.values().copied())
             .filter(|f| f.at < place && cut.is_none_or(|at| f.at > at))
             .filter(|f| &self.started[&f.run].cell == sender)
             .filter(|f| f.dealt_with.as_ref().is_none_or(|d| !d.is_empty()))
