@@ -34,9 +34,9 @@ fn lines(text: &str) -> Vec<String> {
 
 /// What the program's earlier reports of a work's calls on Haiku 5.5, the model of the fixtures' calls, tell of its
 /// prices: what its own count makes them.
-fn haiku() -> BTreeMap<String, driver::prices::Prices> {
+fn haiku() -> BTreeMap<driver::prices::Priced, driver::prices::Prices> {
     [(
-        "claude-haiku-5-5".to_string(),
+        ("claude".to_string(), "claude-haiku-5-5".to_string()),
         driver::prices::Prices {
             input: 0.1,
             read: 0.01,
@@ -249,7 +249,7 @@ fn a_call_no_report_prices_has_a_cost_that_is_not_known() {
     assert_eq!(unknown.took().map(|s| (s.usd_micros, s.unpriced)), Some((0, true)));
     let mut known = claude();
     known.learned = [(
-        "claude-never-seen-9".to_string(),
+        ("claude".to_string(), "claude-never-seen-9".to_string()),
         driver::prices::Prices {
             input: 4.0,
             read: 0.2,
@@ -261,4 +261,18 @@ fn a_call_no_report_prices_has_a_cost_that_is_not_known() {
     // 100 × 4 + 1,000 × 0.2 + 10 × 20 millionths.
     assert_eq!(known.cost(), (800, true));
     assert!(!known.unpriced());
+    // The prices of another program's model of the same name are not this program's.
+    let mut other = claude();
+    other.learned = [(
+        ("other".to_string(), "claude-never-seen-9".to_string()),
+        driver::prices::Prices {
+            input: 4.0,
+            read: 0.2,
+            output: None,
+        },
+    )]
+    .into();
+    other.line(message.as_bytes());
+    assert_eq!(other.cost(), (0, true));
+    assert!(other.unpriced());
 }

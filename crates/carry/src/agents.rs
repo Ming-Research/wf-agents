@@ -30,9 +30,10 @@
 //! nothing handed in; what it spent is not known, and is recorded as nothing.
 //!
 //! The program is given an environment of its own, not the engine's (`cli::environment`), and in it the program's
-//! directory, the engine's (`account::profile`), its home, the engine's and empty (`account::home`), and the token of the account the round was handed out with, as what
-//! keeps the tokens gives it as the round begins; a token it cannot give, or none where the round was handed out with
-//! no account, fails the round as a command line that cannot run, in its words, nothing being run (decision
+//! directory, the engine's (`account::profile`) or, for an account of a login, that account's own, its home, the
+//! engine's and empty (`account::home`), and the credential of the account the round was handed out with, as what keeps
+//! the tokens gives it as the round begins; one it cannot give, or none where the round was handed out with no account,
+//! fails the round as a command line that cannot run, in its words, nothing being run (decision
 //! no-default-credential). A keep-warm ping runs under the account it is handed out with, which its session's last call
 //! ran under, and a fork under its session's account, or under the one in use where that one was removed, the session
 //! ran under none, or that one is at its usage limit, which it says; a fork that meets the usage limit of its session's
@@ -117,14 +118,14 @@ use std::sync::Arc;
 
 use decide::run::{Failure, Unmet};
 use decide::{BlockId, CellId, Pauser, RunId, Seq};
-use driver::prices::Prices;
+use driver::prices::{Priced, Prices};
 use driver::{Going, Instead, Policy};
 use engine::Came;
 use flow::agents::Declaration;
 use serde::{Deserialize, Serialize};
 use service::{
     Clock, Doings, Fork, ForkFailed, Forked, Mark, Ping, PingReply, Round, RoundReply, Rounds, SystemClock, Teller,
-    Telling, Token, Tokens, Told,
+    Telling, Tokens, Told,
 };
 use store::WorkNumber;
 use tokio::process::Command;
@@ -132,6 +133,7 @@ use tokio::sync::oneshot;
 use uuid::Uuid;
 use work::{Back, Fill, Measures, RanOn, Spent, Why, Work};
 
+use crate::account::Credential;
 use crate::catch_up::{self, CaughtUp};
 use crate::cli::{self, Calls, Compacted, InSession, Words};
 use crate::commit_lines::{self, Whose};
@@ -561,7 +563,7 @@ impl Rounds for Agents {
             let mut left_running = 0;
             let pinged = inner.ping(&ping, &mut usage, &mut left_running).await;
             // Said before the ping's end, under the account the ping was handed out with.
-            if let (Some(account), Some(said)) = (ping.account.clone(), usage) {
+            if let (Some(account), Some(said)) = (account::named(ping.account.as_ref()).map(str::to_string), usage) {
                 reply.usage(account, said);
             }
             if left_running > 0 {
@@ -577,8 +579,9 @@ impl Rounds for Agents {
 
 impl Inner {
     /// What the tokens of each model cost, as the work's own reports tell them ([`driver::prices::learned_all`]), in
-    /// the shape the service of the program of a stream prices them, by the name of the model its program gives it.
-    fn learned(&self, flow: &flow::Compiled, work: &Work, program: &dyn Program) -> BTreeMap<String, Prices> {
+    /// the shape the service of the program of a stream prices them, by the program and the name of the model its
+    /// program gives it.
+    fn learned(&self, flow: &flow::Compiled, work: &Work, program: &dyn Program) -> BTreeMap<Priced, Prices> {
         if let Some(given) = self.given_prices(program) {
             return given;
         }
@@ -591,11 +594,16 @@ impl Inner {
     /// in the settings gives them, which settings that were read give every level's model: a try another program ran,
     /// read once the one in use is another, is priced at its own program's. None for a program that reports its cost;
     /// none priced where the settings have no table of the program, its calls' cost then not known.
-    fn given_prices(&self, program: &dyn Program) -> Option<BTreeMap<String, Prices>> {
+    fn given_prices(&self, program: &dyn Program) -> Option<BTreeMap<Priced, Prices>> {
         (!program.reports_cost()).then(|| {
             (self.settings.agents.programs.get(program.name()).into_iter())
                 .flat_map(|table| table.prices.iter())
-                .map(|(model, prices)| (program.model_of(model).to_string(), prices.prices()))
+                .map(|(model, prices)| {
+                    (
+                        (program.name().to_string(), program.model_of(model).to_string()),
+                        prices.prices(),
+                    )
+                })
                 .collect()
         })
     }
@@ -694,13 +702,23 @@ impl Inner {
                     round.item.level.as_deref(),
                     &round.cell,
                     &profile,
-                    round.account.as_deref(),
+                    account::named(round.account.as_ref()),
                 )?;
-                match account::token_of(&self.tokens, round.account.as_deref(), &of.beside.cost.check.no_account).await
+                match account::credential_of(&self.tokens, round.account.as_ref(), &of.beside.cost.check.no_account)
+                    .await
                 {
-                    // default: a round with no account names none, and `token_of` has refused it already where one is
-                    // needed.
-                    Ok(token) => Begun::Anew(token, round.account.clone().unwrap_or_default(), on),
+                    Ok(credential) => {
+                        // The try records the directory it ran with: the engine's, or the account's login directory.
+                        let directory = credential.directory(&profile).to_string_lossy().into_owned();
+                        let on = RanOn {
+                            directory: Some(directory),
+                            ..on
+                        };
+                        // default: a round with no account names none, and `credential_of` has refused it already
+                        // where one is needed.
+                        let name = account::named(round.account.as_ref()).unwrap_or_default().to_string();
+                        Begun::Anew(credential, name, on)
+                    }
                     Err(why) => {
                         return Ok(Carried::Failed(
                             why,
@@ -788,7 +806,7 @@ impl Inner {
                 let left = *left;
                 (None, left.stream, String::new(), left.compactions)
             }
-            Begun::Anew(token, under, on) => {
+            Begun::Anew(credential, under, on) => {
                 // What the round is sent in the session as it stands, and in one that holds nothing: one begun under
                 // the round, or compacted during it.
                 let (written_work, written_item) = (round.work.to_string(), round.item.number.to_string());
@@ -861,7 +879,7 @@ impl Inner {
                     let told = &entered.text;
                     keep_told(&base, n, &told_at, told).await?;
                     let (system, form) = begun_with()?;
-                    let before = before_messages(&on, round.account.as_deref(), &system, &form);
+                    let before = before_messages(&on, account::named(round.account.as_ref()), &system, &form);
                     let id = self.session_id(work, line, cli::on_line(flow, work, line), number, session);
                     let start = self.programs.in_use().round(&RoundStart {
                         model: &on.model,
@@ -881,7 +899,7 @@ impl Inner {
                         &start,
                         &dir,
                         of,
-                        &token,
+                        &credential,
                         &commit_lines::environment(
                             &self.data,
                             &of.project.commits,
@@ -1176,8 +1194,9 @@ impl Inner {
     }
 
     /// The program's command line for a start of it, `start`, as the program in use makes it, in the worktree `dir`,
-    /// given the environment every start of every program is given ([`cli::environment`]): the program's own variables,
-    /// its directory, the token of the account it runs under, the variables its project's declaration names and those
+    /// given the environment every start of every program is given ([`cli::environment`]): the program's own
+    /// variables, its directory, the credential of the account it runs under (the engine's directory and its token, or
+    /// its login directory), the variables its project's declaration names and those
     /// every agent's program has beside the flows; and `lines` added to it, which give its git the hook that ends each
     /// commit with the item and the work ([`commit_lines::environment`]).
     fn started(
@@ -1185,7 +1204,7 @@ impl Inner {
         start: &program::Start,
         dir: &Path,
         of: &Of,
-        token: &Token,
+        credential: &Credential,
         lines: &[(String, String)],
     ) -> Command {
         let mut command = crate::programs::command(&self.settings.program().command);
@@ -1199,7 +1218,7 @@ impl Inner {
                 crate::programs::engine().iter().cloned(),
                 &of.declaration.environment,
                 &of.beside.refused.environment,
-                token,
+                credential,
             ))
             .current_dir(dir);
         command.envs(lines.iter().cloned());
@@ -1299,7 +1318,7 @@ impl Inner {
         let ran_on = ran.map(|ran| &ran.on).or(entered.as_ref().map(|e| &e.on));
         let account = match ran_on {
             Some(on) => on.account.clone(),
-            None => round.account.clone(),
+            None => account::named(round.account.as_ref()).map(str::to_string),
         };
         let profile = account::profile(&self.data);
         let on = ran_on.cloned().or_else(|| {
@@ -1746,7 +1765,7 @@ impl Inner {
             ..
         } = made;
         // The account it was handed out with, which its session's last call ran under, whose cache holds the session.
-        let token = account::token_of(&self.tokens, ping.account.as_deref(), &of.beside.cost.check.no_account)
+        let credential = account::credential_of(&self.tokens, ping.account.as_ref(), &of.beside.cost.check.no_account)
             .await
             .map_err(failed)?;
         let place = git::place(&self.data, &git::tag(&self.installation), ping.work);
@@ -1780,7 +1799,7 @@ impl Inner {
             message: &said.message,
         });
         write_files(&start.files).await.map_err(failed)?;
-        let command = self.started(&start, &dir, of, &token, &[]);
+        let command = self.started(&start, &dir, of, &credential, &[]);
         let message = start.stdin;
         // The ping is given what is left of the cache's life after it was due.
         let warm_ms = self.settings.program().warm_minutes.saturating_mul(60_000);
@@ -2067,7 +2086,12 @@ impl Inner {
         let now = (self.clock.now()).map_err(|why| format!("The time cannot be read: {why}."))?;
         let (mut account, mut instead) = fork.accounts.of_session(made.on.account.as_deref(), &fork.limits, now);
         let no_account = &of.beside.cost.check.no_account;
-        let token = account::token_of(&self.tokens, account.as_deref(), no_account).await?;
+        let credential = account::credential_of(
+            &self.tokens,
+            account::recorded(&fork.accounts, account.as_deref()).as_ref(),
+            no_account,
+        )
+        .await?;
         let place = git::place(&self.data, &git::tag(&self.installation), fork.work);
         if !place.dir.exists() && !fork.ended {
             return Err(format!("{} has not ended, and its worktree is not there.", fork.work).into());
@@ -2099,7 +2123,9 @@ impl Inner {
             .await;
             added.map_err(|why| format!("The work's worktree is gone, and its branch could not stand in: {why}"))?;
         }
-        let mut asked = self.forked(fork, &made, begins.as_deref(), (&place.dir, &token)).await;
+        let mut asked = self
+            .forked(fork, &made, begins.as_deref(), (&place.dir, &credential))
+            .await;
         // Its session's account at a usage limit the engine did not know of: once more under the one in use, which it
         // says, what the first cost and left counted with what the second does.
         let in_use = fork.accounts.in_use().map(str::to_string);
@@ -2108,11 +2134,19 @@ impl Inner {
             && in_use.is_some()
             && in_use != account;
         if again && let Err(Unforked { failed: first, .. }) = asked {
-            let token = account::token_of(&self.tokens, in_use.as_deref(), no_account).await;
+            let credential = account::credential_of(
+                &self.tokens,
+                account::recorded(&fork.accounts, in_use.as_deref()).as_ref(),
+                no_account,
+            )
+            .await;
             instead = account.take().map(Instead::AtLimit);
             account = in_use;
-            asked = match token {
-                Ok(token) => self.forked(fork, &made, begins.as_deref(), (&place.dir, &token)).await,
+            asked = match credential {
+                Ok(credential) => {
+                    self.forked(fork, &made, begins.as_deref(), (&place.dir, &credential))
+                        .await
+                }
                 Err(why) => Err(Unforked::from(why)),
             };
             asked = match asked {
@@ -2196,7 +2230,7 @@ impl Inner {
     }
 
     /// Runs the fork's program in this directory on the session's command line, forked, begun at the message `begins`
-    /// names where it names one, given the token of the account it runs under, keeping what it was told, its stream and
+    /// names where it names one, given the credential of the account it runs under, keeping what it was told, its stream and
     /// its answer beside the round's; gives its return, what its program said at its end, what it cost, what its first
     /// call read from the cache, the file its answer is kept in, and what its stream said of the usage.
     async fn forked(
@@ -2204,7 +2238,7 @@ impl Inner {
         fork: &Fork,
         made: &SessionLine,
         begins: Option<&str>,
-        (dir, token): (&Path, &Token),
+        (dir, credential): (&Path, &Credential),
     ) -> Result<Forking, Unforked> {
         let base = kept::base(&self.data, fork.work, fork.run, fork.round);
         // default: a base path always has a file name, which only shapes the names of the files beside it.
@@ -2250,7 +2284,7 @@ impl Inner {
             .in_use()
             .fork(&round, begins, &of.beside.cost.fork.first, &fork.question);
         write_files(&start.files).await?;
-        let command = self.started(&start, dir, of, token, &[]);
+        let command = self.started(&start, dir, of, credential, &[]);
         let messages = start.messages;
         let mut stream = cli::Stream::of(self.programs.in_use());
         // A program that reports no cost has the fork's calls priced at the settings' prices, as a round's are; one
@@ -3053,10 +3087,10 @@ fn measures(
 }
 
 /// How a round's program is begun: going on from the try a process of the engine that ended left, or anew, given the
-/// token of the account the round was handed out with, by its name.
+/// credential of the account the round was handed out with, by its name.
 enum Begun {
     Left(Box<Left>),
-    Anew(Token, String, RanOn),
+    Anew(Credential, String, RanOn),
 }
 
 impl Begun {
@@ -3316,6 +3350,7 @@ async fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use decide::{Pause, Returned, Round as Began, Seq};
+    use service::Token;
     use store::AccountAct;
     use work::Back;
 
@@ -3909,7 +3944,8 @@ mod tests {
             Arc::new(service::TokioClock::new(work::Time(0))),
         );
         let given = (agents.inner.given_prices(&crate::settings::tests::Uncached)).expect("it reports no cost");
-        assert_eq!(given.get("claude-sonnet-5-5"), Some(&prices.prices()));
+        let priced = ("uncached".to_string(), "claude-sonnet-5-5".to_string());
+        assert_eq!(given.get(&priced), Some(&prices.prices()));
         assert_eq!(
             agents.inner.given_prices(&claude::Claude),
             None,
@@ -4003,6 +4039,7 @@ mod tests {
             .map(|(at, (name, what))| store::AccountRecord {
                 name: name.to_string(),
                 what: *what,
+                kind: (*what == store::AccountAct::Added).then_some(store::AccountKind::Token),
                 at: work::Time(at),
                 taker: store::AccountTaker::Owner,
                 left_resets: None,
@@ -4826,7 +4863,10 @@ mod tests {
             session: 0,
             item: fork.item.clone(),
             kept: fork.kept.clone(),
-            account: account.map(str::to_string),
+            account: account.map(|name| service::Account {
+                name: name.to_string(),
+                kind: store::AccountKind::Token,
+            }),
         };
         let given = || std::fs::read_to_string(data.join("token")).ok();
         let mut usage = None;
@@ -4936,7 +4976,10 @@ mod tests {
             session: 0,
             item: fork.item.clone(),
             kept: fork.kept.clone(),
-            account: Some("work".to_string()),
+            account: Some(service::Account {
+                name: "work".to_string(),
+                kind: store::AccountKind::Token,
+            }),
         };
         // A round of another line of the work is under way: the engineer's session is pinged and forked beside it.
         let other = agents.inner.lock(fork.work, "review");
