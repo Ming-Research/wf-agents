@@ -862,6 +862,17 @@ fn stand(rows: &[(u64, &[u64])]) -> Vec<Item> {
         .collect()
 }
 
+/// The items of these numbers as [`stand`] gives them, each of the project it is given with.
+fn stand_in(rows: &[(u64, &str, &[u64])]) -> Vec<Item> {
+    rows.iter()
+        .map(|(number, project, on)| {
+            let mut item = planned(*number, on, Gone::Going).item;
+            item.project = Some(project.to_string());
+            item
+        })
+        .collect()
+}
+
 /// How the works of these items ended; the others have not.
 fn over(ended: &[(u64, End)]) -> Ends {
     ended
@@ -899,9 +910,36 @@ fn an_item_that_has_not_ended_needs_a_parent_that_has_not_ended_and_one_that_has
 // Fails where it depends on the type of the numbers.
 #[test]
 fn the_items_at_a_root_are_found_of_any_numbers_and_an_item_nothing_has_is_one() {
-    let items: [(u8, &[u8], bool); 3] = [(1, &[], false), (2, &[1], false), (3, &[], true)];
+    let items: [(u8, &str, &[u8], bool); 3] = [(1, "p", &[], false), (2, "p", &[1], false), (3, "p", &[], true)];
     assert_eq!(parentless(&items), BTreeSet::from([2, 3]));
-    assert_eq!(parentless::<u8>(&[]), BTreeSet::new());
+    assert_eq!(parentless::<u8, &str>(&[]), BTreeSet::new());
+}
+
+// The parents of an item are the items of its own project that depend on it: an item that only items of other projects
+// depend on stands at a root, where its own project's page draws it, whether it has ended or not. Fails where an item of
+// another project is taken for a parent, or an item a parent of its own project depends on is taken for a root.
+#[test]
+fn only_an_item_of_its_own_project_is_a_parent_of_an_item() {
+    // 1 and 2 are of project "f" and 3 of "w", which depends on both; 2 depends on 1.
+    let items: [(u8, &str, &[u8], bool); 4] = [
+        (1, "f", &[], false),
+        (2, "f", &[1], false),
+        (3, "w", &[1, 2], false),
+        (4, "w", &[3], false),
+    ];
+    // 2 has only 3, of another project, over it: it stands at a root of "f". 1 has 2, of its own. 3 has 4.
+    assert_eq!(parentless(&items), BTreeSet::from([2, 4]));
+    // The same where every item has ended: one that has ended needs a parent of its own project all the same.
+    let ended: [(u8, &str, &[u8], bool); 4] = [
+        (1, "f", &[], true),
+        (2, "f", &[1], true),
+        (3, "w", &[1, 2], true),
+        (4, "w", &[3], true),
+    ];
+    assert_eq!(parentless(&ended), BTreeSet::from([2, 4]));
+    // Items kept with no project are of one project, as any other.
+    let unnamed: [(u8, Option<&str>, &[u8], bool); 2] = [(1, None, &[], false), (2, None, &[1], false)];
+    assert_eq!(parentless(&unnamed), BTreeSet::from([2]));
 }
 
 // An act is refused for what it leaves at a root and did not before it: an item that stood at a root already is left
@@ -936,6 +974,48 @@ fn only_an_item_left_at_a_root_by_an_act_and_not_before_it_is_new_to_it() {
     // 1 cancelled too: it has ended, and a parent that has ended is one.
     let cancelled = over(&[(1, End::Cancelled), (2, End::Cancelled), (3, End::Cancelled)]);
     assert_eq!(new_orphans((&before, &nothing), (&before, &cancelled), None, None), []);
+}
+
+// An act that leaves an item with only parents of other projects leaves it at a root, as one with none: the three items
+// of 2026-12-03 stood under an item of another project, which they were taken to have a parent in. Fails where an item
+// of another project is a parent to the act, or where an item that stood so before the act is named.
+#[test]
+fn an_act_that_leaves_an_item_with_only_parents_of_other_projects_leaves_it_at_a_root() {
+    let nothing = Ends::new();
+    let orphan = |item: u64| Orphan {
+        item: Some(ItemNumber(item)),
+        unfinished: true,
+    };
+    // 1 of "f" has 2 of "f" over it, and 3 of "w" depends on both.
+    let before = stand_in(&[(1, "f", &[]), (2, "f", &[1]), (3, "w", &[1, 2])]);
+    assert_eq!(
+        orphaned(&before, &nothing),
+        BTreeSet::from([ItemNumber(2), ItemNumber(3)])
+    );
+    // 2 no longer depends on 1: 3 does, but it is of another project, so 1 stands at a root of "f".
+    let after = stand_in(&[(1, "f", &[]), (2, "f", &[]), (3, "w", &[1, 2])]);
+    assert_eq!(
+        new_orphans((&before, &nothing), (&after, &nothing), None, None),
+        [orphan(1)]
+    );
+    // 2, which stood at a root of "f" already, is not new to the act.
+    assert!(!new_orphans((&before, &nothing), (&after, &nothing), None, None).contains(&orphan(2)));
+    // 4 of "f" in its place: 1 has a parent of its project again.
+    let after = stand_in(&[(1, "f", &[]), (2, "f", &[4]), (3, "w", &[1, 2]), (4, "f", &[1])]);
+    assert_eq!(
+        new_orphans((&before, &nothing), (&after, &nothing), None, Some(ItemNumber(4))),
+        []
+    );
+    // The item an act adds under an item of another project has no parent of its own.
+    let before = stand_in(&[(1, "f", &[]), (2, "w", &[])]);
+    let added = stand_in(&[(1, "f", &[]), (2, "w", &[3]), (3, "f", &[])]);
+    assert_eq!(
+        new_orphans((&before, &nothing), (&added, &nothing), None, Some(ItemNumber(3))),
+        [Orphan {
+            item: None,
+            unfinished: true
+        }]
+    );
 }
 
 // The item an act adds with no parent is said as none, since it has no number yet, and one it adds as a root of the

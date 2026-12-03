@@ -29,7 +29,7 @@ wf-agents runs coding agents through a defined flow.
   To try it on the trial flow with a script, in `crates/service/tests/trial`:
   `wf-agents run --data <an empty directory> --new --flow flow --flow ../../../../flow/deliver --script script.toml`
   (`--new` makes the directory's store, and is given only where it holds none); then, as an item is added under the item
-  that waits for it (`--under`) or as a root of the tree named with the owner (`--root`, only for a flow that does no
+  of its own project that waits for it (`--under`) or as a root of the tree named with the owner (`--root`, only for a flow that does no
   work of an agent's, such as deliver), the root first:
   `wf-agents add --title "Home" --flow deliver --project script --root`, then
   `wf-agents add --title "Greet the user" --flow trial --project script --under 1 --write "request=Greet the user."` and

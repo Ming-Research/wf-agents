@@ -13,11 +13,11 @@
 //! [`Times::queued`]; a measurement that has waited for its turn on its machine longer than [`Times::machine`], read
 //! from the same summary the page draws the wait from, so that it is never one the page counts as waiting on the owner;
 //! slots free while items could be let on, as `wf-agents candidates` counts them; the items that are no deliverable and
-//! stand at a root, with no parent ([`driver::parentless`]), those that ended among them, in one line that holds at most
-//! [`ROOTS`] of them and says how many more there are; and a work the owner paused without saying why; and what the owner waits on the architect for: from the talks between the
-//! two ([`Talks`]), an item whose owner's words the architect has not answered, and, of a work that has not ended, the
-//! questions the owner may answer whose latest version has no remark of the architect's. Neither is the owner's to end,
-//! and the page counts neither. Two things are said once, as they come, and never again: a work that ended, and a work
+//! stand at a root, with no parent of their own project ([`driver::parentless`]), those that ended among them, in one
+//! line that holds at most [`ROOTS`] of them and says how many more there are; and a work the owner paused without
+//! saying why; and what the owner waits on the architect for: from the talks between the two ([`Talks`]), an item whose
+//! owner's words the architect has not answered, and, of a work that has not ended, the questions the owner may answer
+//! whose latest version has no remark of the architect's. Neither is the owner's to end, and the page counts neither. Two things are said once, as they come, and never again: a work that ended, and a work
 //! that came to wait for items none of which is going on.
 //!
 //! Everything else stands until it is handled. Each thing is given at once where it came to stand since the read the
@@ -215,8 +215,9 @@ pub enum Line {
         free: u64,
         items: usize,
     },
-    /// These items are no deliverable and stand at a root, with no parent ([`driver::parentless`]): of an item that
-    /// has not ended, no item that depends on it has not ended. The line is as new as the newest of them, and holds at
+    /// These items are no deliverable and stand at a root, with no parent of their own project
+    /// ([`driver::parentless`]): of an item that has not ended, no item of its project that depends on it has not
+    /// ended. The line is as new as the newest of them, and holds at
     /// most [`ROOTS`] of them whole, those that have not ended first, and then the newest to stand there; `more` are
     /// left out of those, and `others` names the first of these by their numbers, at most [`ROOT_NUMBERS`]: the rest
     /// come as these are given a parent.
@@ -892,12 +893,12 @@ pub(crate) fn gather(
             things.push(thing(line, 3, came, work));
         }
     }
-    // The items that stand at a root, in one line: no parent, and no deliverable, which stands at one as a project's
-    // root does.
-    let nodes: Vec<(u64, &[u64], bool)> = (items.iter())
+    // The items that stand at a root, in one line: no parent of their own project, and no deliverable, which stands at
+    // one as a project's root does.
+    let nodes: Vec<(u64, Option<&str>, &[u64], bool)> = (items.iter())
         .map(|item| {
             let ended = matches!(item.work.now, Now::Merged { .. } | Now::Cancelled { .. });
-            (item.number, item.depends_on.as_slice(), ended)
+            (item.number, item.project.as_deref(), item.depends_on.as_slice(), ended)
         })
         .collect();
     let parentless = driver::parentless(&nodes);
@@ -1093,11 +1094,11 @@ fn under_way(now: &Now) -> Option<Time> {
     }
 }
 
-/// Since when the item has stood at a root: since it was added, or since the last item that depended on it ended or
-/// stopped depending on it.
+/// Since when the item has stood at a root: since it was added, or since the last item of its own project that depended
+/// on it ended or stopped depending on it, those of other projects being no parent of it.
 fn root_since(item: &Item, items: &[Item], ended: &BTreeMap<u64, Time>) -> Time {
     let mut since = Time(item.added);
-    for other in items {
+    for other in items.iter().filter(|other| other.project == item.project) {
         if other.depends_on.contains(&item.number)
             && let Some(at) = ended.get(&other.work.number)
         {

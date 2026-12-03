@@ -255,31 +255,38 @@ pub struct Orphan {
 /// How each item's work has ended, none for one that has not.
 pub type Ends = BTreeMap<ItemNumber, Option<End>>;
 
-/// The items that have no parent, of items each given as its number, the items it depends on, and whether it has ended:
-/// no item depends on it, or, where it has not ended, none that depends on it has not ended. The one definition of an
-/// item that stands at a root, which the act that leaves one ([`new_orphans`]) and the owner's `wait` share.
-pub fn parentless<N: Copy + Ord>(items: &[(N, &[N], bool)]) -> BTreeSet<N> {
-    // The items some item depends on, and those some item that has not ended depends on.
+/// The items that have no parent, of items each given as its number, its project, the items it depends on, and whether
+/// it has ended. The parents of an item are the items of its own project that depend on it: an item that only items of
+/// other projects depend on stands at a root of its own project, where the owner's page draws it. An item that has not
+/// ended has no parent while none that has not ended depends on it, and one that has ended while none does. The one
+/// definition of an item that stands at a root, which the act that leaves one ([`new_orphans`]) and the owner's `wait`
+/// share.
+pub fn parentless<N: Copy + Ord, P: Copy + PartialEq>(items: &[(N, P, &[N], bool)]) -> BTreeSet<N> {
+    let project: BTreeMap<N, P> = items.iter().map(|(number, project, ..)| (*number, *project)).collect();
+    // The items some item of their project depends on, and those some item of their project that has not ended depends
+    // on.
     let (mut depended_on, mut waited_for) = (BTreeSet::new(), BTreeSet::new());
-    for (_, depends_on, over) in items {
-        depended_on.extend(depends_on.iter().copied());
-        if !over {
-            waited_for.extend(depends_on.iter().copied());
+    for (_, of, depends_on, over) in items {
+        for on in depends_on.iter().filter(|on| project.get(*on) == Some(of)) {
+            depended_on.insert(*on);
+            if !over {
+                waited_for.insert(*on);
+            }
         }
     }
     (items.iter())
-        .filter(|(number, _, over)| !if *over { &depended_on } else { &waited_for }.contains(number))
-        .map(|(number, _, _)| *number)
+        .filter(|(number, _, _, over)| !if *over { &depended_on } else { &waited_for }.contains(number))
+        .map(|(number, ..)| *number)
         .collect()
 }
 
 /// The items that have no parent ([`parentless`]), by how each item's work has ended; an item `ends` does not hold has
 /// not ended.
 pub fn orphaned(items: &[Item], ends: &Ends) -> BTreeSet<ItemNumber> {
-    let nodes: Vec<(ItemNumber, &[ItemNumber], bool)> = (items.iter())
+    let nodes: Vec<(ItemNumber, Option<&str>, &[ItemNumber], bool)> = (items.iter())
         .map(|item| {
             let ended = ends.get(&item.number).is_some_and(Option::is_some);
-            (item.number, item.depends_on.as_slice(), ended)
+            (item.number, item.project.as_deref(), item.depends_on.as_slice(), ended)
         })
         .collect();
     parentless(&nodes)

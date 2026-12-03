@@ -1011,12 +1011,13 @@ impl H {
         (item, work)
     }
 
-    /// A root of its own for an item that a test adds with no place to stand under: a root of the tree, paused for good
-    /// with a reason.
-    pub fn home_new() -> NewItem {
+    /// A root of its own for an item of this project that a test adds with no place to stand under: a root of the tree,
+    /// of the item's project, which is where its parents are, paused for good with a reason.
+    pub fn home_new(project: &str) -> NewItem {
         NewItem {
             root: true,
             why: Some(HOME_WHY.to_string()),
+            project: project.to_string(),
             ..new_item("home", &[], "deliver")
         }
     }
@@ -1030,8 +1031,8 @@ impl H {
     }
 
     /// Adds a home for an item that a test adds with no place to stand under.
-    fn home(&mut self, now: Time) -> ItemNumber {
-        let new = Self::home_new();
+    fn home(&mut self, now: Time, project: &str) -> ItemNumber {
+        let new = Self::home_new(project);
         let (home, work, todos, _) = self.dm().add(now, new).expect("the home of the item is added");
         self.home_works.insert(work);
         self.given(&todos);
@@ -1043,7 +1044,7 @@ impl H {
         if new.root || !new.under.is_empty() {
             return (new, None);
         }
-        let home = self.home(now);
+        let home = self.home(now, &new.project);
         (
             NewItem {
                 under: vec![home],
@@ -2338,7 +2339,7 @@ pub fn perform(h: &mut H, now: Time, act: &Act, stops: &mut Stops) -> Option<Vec
         && !new.root
         && new.under.is_empty()
     {
-        perform(h, now, &Act::Add(H::home_new()), stops);
+        perform(h, now, &Act::Add(H::home_new(&new.project)), stops);
         let (home, home_work) = h.latest();
         h.home_works.insert(home_work);
         let todos = perform(

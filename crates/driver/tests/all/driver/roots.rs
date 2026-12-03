@@ -1,8 +1,8 @@
-//! An item left at a root of the tree: one that no item depends on, or, where it has not ended, none that has not
-//! ended depends on. An act, changes asked together or an item added, is refused where it leaves one that did not stand
-//! so before it, whatever flow the item is on, judged by what the whole act leaves; an item that stood at a root
-//! already is left alone. The three changes the architect made on 2026-12-01 that left items at a root, each replayed
-//! as it was made.
+//! An item left at a root of the tree: one that no item of its own project depends on, or, where it has not ended, none
+//! of its project that has not ended depends on. An act, changes asked together or an item added, is refused where it
+//! leaves one that did not stand so before it, whatever flow the item is on, judged by what the whole act leaves; an
+//! item that stood at a root already is left alone. The three changes the architect made on 2026-12-01 that left items
+//! at a root, and the three items added under an item of another project on 2026-12-03, each replayed as it was made.
 
 use driver::{Asked, Detour, NewItem, Orphan, Placing};
 use store::ItemChange;
@@ -274,4 +274,95 @@ fn an_item_added_under_an_item_is_held_to_what_that_leaves_as_a_change_of_it_is(
             through: adding
         }])
     );
+}
+
+/// An item of this project, which has its home as every item has.
+fn in_project(h: &mut H, project: &str, title: &str, depends_on: &[ItemNumber]) -> ItemNumber {
+    let new = NewItem {
+        project: project.to_string(),
+        ..new_item(title, depends_on, "short")
+    };
+    h.add(new).0
+}
+
+// 2026-12-03: three items of two projects were added under one item of a third, which the engine took for their parent,
+// and each stood at a root of the page of its own project. An item is added under items of its own project: where the
+// only item it stands under is of another, it has no parent, and the add is refused and leaves nothing.
+#[test]
+fn an_item_added_under_an_item_of_another_project_is_refused_as_it_would_stand_at_a_root_of_its_own() {
+    let mut h = H::new();
+    let over = in_project(&mut h, "w", "over", &[]);
+    let before = h.d().works().count();
+    for (title, project) in [("first", "f"), ("second", "f"), ("third", "h")] {
+        let new = NewItem {
+            under: vec![over],
+            project: project.to_string(),
+            ..new_item(title, &[], "short")
+        };
+        let failed = h.refused(|d, now| d.add(now, new).map(drop));
+        assert_eq!(
+            failed,
+            Failed::Orphaned(vec![Orphan {
+                item: None,
+                unfinished: true
+            }]),
+            "{title} of {project}"
+        );
+    }
+    assert_eq!(h.d().works().count(), before, "an item was added");
+    // Under an item of its own project it is added, and the item of the other project may depend on it as well.
+    let (home, _) = h.add(NewItem {
+        project: "f".to_string(),
+        root: true,
+        ..new_item("home of f", &[], "deliver")
+    });
+    let (item, _) = h.add(NewItem {
+        under: vec![home],
+        project: "f".to_string(),
+        ..new_item("first", &[], "short")
+    });
+    taken(&mut h, vec![(over, Asked::Item(ItemChange::DependsOn(item)))]);
+    assert_eq!(depends_on(&h, over), [item]);
+}
+
+// What the items of another project depend on is no parent in its own: an item whose only parent in its project is
+// taken away stands at a root of it, whatever else depends on it, and is moved to a parent of its project in the same
+// act, or the act is refused naming it.
+#[test]
+fn a_dependency_taken_away_that_was_the_last_parent_in_its_project_is_refused_whoever_else_depends_on_the_item() {
+    let mut h = H::new();
+    let x = in_project(&mut h, "f", "x", &[]);
+    let _of_another_project = in_project(&mut h, "w", "of another project", &[x]);
+    let p = in_project(&mut h, "f", "p", &[]);
+    let home = h.homes[&x];
+    let leaves = (home, Asked::Item(ItemChange::NoLongerDependsOn(x)));
+    // The home was its parent in its project, and the item of project w, which depends on it, is none.
+    assert_eq!(refused(&mut h, vec![leaves.clone()]), orphaned(&[(x, true)]));
+    // Given a parent of its project in the same act, the home lets go of it.
+    taken(&mut h, vec![leaves, (p, Asked::Item(ItemChange::DependsOn(x)))]);
+    assert_eq!(h.d().main_dependent(x), Some(p));
+}
+
+// A root of a project the owner named stays one that an item of another project depends on, and is left alone by an act
+// that leaves it as it stood, as every item at a root is.
+#[test]
+fn a_root_of_a_project_is_depended_on_by_an_item_of_another_and_left_alone() {
+    let mut h = H::new();
+    let root = h
+        .add(NewItem {
+            project: "f".to_string(),
+            root: true,
+            ..new_item("root of f", &[], "deliver")
+        })
+        .0;
+    let (other, _) = h.add(NewItem {
+        project: "w".to_string(),
+        ..new_item("of w", &[root], "short")
+    });
+    taken(&mut h, vec![(other, Asked::Item(ItemChange::Title("kept".into())))]);
+    taken(&mut h, vec![(root, Asked::Item(ItemChange::Title("kept".into())))]);
+    // Another item of project w comes to depend on it, which leaves it where it stood.
+    let later = in_project(&mut h, "w", "later", &[]);
+    taken(&mut h, vec![(later, Asked::Item(ItemChange::DependsOn(root)))]);
+    assert_eq!(depends_on(&h, later), [root]);
 }

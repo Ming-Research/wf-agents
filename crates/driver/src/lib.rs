@@ -871,7 +871,7 @@ pub struct NewItem {
     /// Whether the owner follows it from the start.
     pub follow: bool,
     /// The items it stands under: each comes to depend on it as it is added, in the same step. An item is added under
-    /// at least one, or as a root.
+    /// at least one of its own project, or as a root.
     pub under: Vec<ItemNumber>,
     /// Whether it is added as a root of the tree, named with the owner, which only an item whose flow has no cell of
     /// an agent's may be.
@@ -959,7 +959,7 @@ pub enum Failed {
     /// item that no longer depends on the item. Nothing was changed.
     NotMain(Vec<NotMain>),
     /// An item was to be added, or changes asked together were to be made, that would leave each of these items with
-    /// no parent, which they had before. Nothing was changed.
+    /// no parent of its own project, which they had before. Nothing was changed.
     Orphaned(Vec<Orphan>),
     /// An item was to be added without a place in the tree it may have. Nothing was changed.
     NoPlace(Placing),
@@ -1287,8 +1287,8 @@ impl Driver {
     /// is added with no place in the tree: it stands under the items `under` names, each of which comes to depend on it
     /// in the same transaction, or it is a root of the tree, on a flow with no cell of an agent's ([`Failed::NoPlace`]).
     /// Where it stands under items, each is judged as a change of it to depend on the new item is
-    /// ([`changes::judge`]), and where it would leave an item with no parent that had one it is refused
-    /// ([`Failed::Orphaned`]); each reason it is refused for is given ([`Failed::Several`]).
+    /// ([`changes::judge`]), and where it would leave an item with no parent of its own project that had one it is
+    /// refused ([`Failed::Orphaned`]); each reason it is refused for is given ([`Failed::Several`]).
     ///
     /// The driver keeps no key of the caller's for an add: a caller that was stopped before it had the numbers finds
     /// the item among those the driver shows, or adds it again as another item.
@@ -1523,8 +1523,8 @@ impl Driver {
     /// as the store will once the act is kept ([`store::settled`]). Each of these the act leaves wrong is found, and the
     /// act is refused with all of them (decision `an-item-needs-a-parent`): each main dependency going round that did
     /// not before ([`changes::new_detours`]); each main dependency it asks for and does not leave
-    /// ([`changes::not_main`]); each item it leaves with no parent, that had one before ([`changes::new_orphans`]),
-    /// `allowed` the item the act adds as a root, which has none; and, where the driver holds the act to how many open
+    /// ([`changes::not_main`]); each item it leaves with no parent of its own project, that had one before
+    /// ([`changes::new_orphans`]), `allowed` the item the act adds as a root, which has none; and, where the driver holds the act to how many open
     /// children it may leave an item with, each item left past the most ([`changes::crowding`]). Refused with the one
     /// of them there is, or with [`Failed::Several`] where there are more. Else each item the act leaves past the
     /// warning, `added` the item the act adds, said as none.

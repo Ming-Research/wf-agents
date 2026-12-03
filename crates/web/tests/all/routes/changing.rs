@@ -273,8 +273,9 @@ async fn a_change_that_would_leave_an_item_at_a_root_and_an_item_added_with_no_p
     assert_eq!(
         post(router, CHANGES, &changes("why", json!([leave(4, 2)]))).await,
         refused(
-            "#2 would stand at a root of the tree, with no item that has not ended depending on it: in the same \
-             change, make an item depend on it (PARENT:depends-on=2); so nothing was changed."
+            "#2 would stand at a root of the tree, with no item of its own project that has not ended depending on \
+             it: in the same change, make an item of its project depend on it (PARENT:depends-on=2); so nothing was \
+             changed."
         )
     );
     // Moved to another parent in the same change, it is made.

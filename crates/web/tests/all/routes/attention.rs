@@ -859,6 +859,56 @@ fn legacy_roots(dir: &Path, items: usize) -> Store {
     store
 }
 
+/// A store with an item at a root of its own project that only an item of another project depends on, as the three items
+/// of 2026-12-03 stood: #2 of the project `trial` under its home, #1, which then lets go of it, and #4 of the project
+/// `other` under its home, #3, which then depends on #2, as the store keeps it whatever the driver would say of the
+/// change.
+fn cross_project_root(dir: &Path) -> Store {
+    let flow = flow::compile(&trial_flow(), &trial_has(&flow::Source::default())).unwrap();
+    let store = Store::open(dir.join("store.sqlite")).unwrap();
+    let (mut driver, _) = driver::Driver::open(
+        Box::new(store),
+        vec![flow, deliver_flow()],
+        2,
+        None,
+        None,
+        work::Time(START),
+    )
+    .unwrap();
+    let mut add = |title: &str, project: &str, flow: &str, root: bool, under: Vec<store::ItemNumber>| {
+        let new = driver::NewItem {
+            title: title.to_string(),
+            level: "2".to_string(),
+            project: project.to_string(),
+            flow: flow.to_string(),
+            why: Some("Held.".to_string()),
+            root,
+            under,
+            ..driver::NewItem::default()
+        };
+        driver.add(work::Time(START), new).unwrap().0
+    };
+    let home = add("Home", "trial", "deliver", true, vec![]);
+    let trial = add("Item of trial", "trial", "trial", false, vec![home]);
+    let other_home = add("Home", "other", "deliver", true, vec![]);
+    let other = add("Item of other", "other", "trial", false, vec![other_home]);
+    drop(driver);
+    let mut store = Store::open(dir.join("store.sqlite")).unwrap();
+    let changes = [
+        (home, ItemChange::NoLongerDependsOn(trial)),
+        (other, ItemChange::DependsOn(trial)),
+    ];
+    store
+        .change(
+            work::Time(START),
+            Some("Added before items needed a parent of their own project."),
+            &changes,
+            &[],
+        )
+        .unwrap();
+    store
+}
+
 /// The one line of the items that stand at a root, as an answer gives it.
 #[derive(Debug, PartialEq)]
 struct RootsLine {
@@ -922,6 +972,26 @@ async fn the_items_at_a_root_are_one_line_with_those_that_ended_among_them() {
         roots_of(&answer),
         Some(RootsLine {
             items: vec![(3, false), (2, true)],
+            more: 0,
+            others: vec![]
+        }),
+        "{answer}"
+    );
+}
+
+// An item only an item of another project depends on stands at a root of its own project, where its own page draws it:
+// it is in the line of the items at a root, and the items that have a parent of their own project, and the homes, are
+// not. Fails where an item of another project is taken for a parent.
+#[tokio::test(start_paused = true)]
+async fn an_item_only_an_item_of_another_project_depends_on_is_in_the_line_of_the_items_at_a_root() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = cross_project_root(dir.path());
+    let running = running_on(Box::new(store), dir);
+    let answer = get_json(&running.router, "/api/v1/attention").await;
+    assert_eq!(
+        roots_of(&answer),
+        Some(RootsLine {
+            items: vec![(2, false)],
             more: 0,
             others: vec![]
         }),

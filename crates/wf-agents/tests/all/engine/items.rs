@@ -276,8 +276,8 @@ fn an_item_is_added_where_it_stands_and_a_change_that_leaves_an_item_at_a_root_i
     let refused = engine.refuses(&["change", "--why", "Apart.", "4:no-longer-depends-on=2"]);
     assert_eq!(
         refused,
-        "#2 would stand at a root of the tree, with no item that has not ended depending on it: in the same change, \
-         make an item depend on it (PARENT:depends-on=2); so nothing was changed.\n"
+        "#2 would stand at a root of the tree, with no item of its own project that has not ended depending on it: in \
+         the same change, make an item of its project depend on it (PARENT:depends-on=2); so nothing was changed.\n"
     );
     assert!(
         engine.says(&["show", "2"]).contains("\nDepended on by: #4"),

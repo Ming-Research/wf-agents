@@ -113,11 +113,13 @@ reports (`wf-agents wait`):
 
 - Every parent and child pass the test of a dependency (section 5).
 - The roots are only the few things the project delivers. The engine refuses what leaves any other item at a root, one
-  that has ended too: an item is added under the item that waits for it (`wf-agents add --under <item>`, which makes
-  that item depend on it), a change that takes away the last parent of an item is asked with the change that gives it
-  another (`<parent>:depends-on=<item>`), and a cancel that leaves an item that has not ended with no parent that has
-  not ended is asked after those items are moved. A new root is `wf-agents add --root`, a deliver item the owner named,
-  and nothing else.
+  that has ended too, and only the items of its own project are its parents: an item that only items of other projects
+  depend on stands at a root of its own project. An item is added under the item of its own project that waits for it
+  (`wf-agents add --under <item>`, which makes that item depend on it), a change that takes away the last parent of an
+  item is asked with the change that gives it another of its project (`<parent>:depends-on=<item>`), and a cancel that
+  leaves an item that has not ended with no parent of its project that has not ended is asked after those items are
+  moved. A new root is `wf-agents add --root`, a deliver item the owner named, and nothing else; an item of another
+  project may depend on it.
 - No item has more than `items.children_warn` open items side by side under it, and items on one level do not wait for
   each other.
 - Items on one topic, one thing or things close and alike, are one item; no item joins unrelated things.
@@ -143,8 +145,10 @@ reports (`wf-agents wait`):
    architect keeps it as it keeps a work item.
 3. From the top down the relation is dependency, never classification: a parent waits for its children, so every
    parent delivers one thing of its own, never a class of things.
-4. The roots are the few things the project delivers, named with the owner, and each project has its own. An item that
-   fits under no deliver item shows a deliver item not yet named: name it first (`wf-agents add --root`, with the owner).
+4. The roots are the few things the project delivers, named with the owner, and each project has its own: the parents of
+   an item are the items of its own project, so an item that only items of another project depend on is at a root of
+   its own. An item that fits under no deliver item shows a deliver item not yet named: name it first
+   (`wf-agents add --root`, with the owner).
    Nothing goes to a root, or into an item that holds whatever fits nowhere, because it is urgent, small, or seems to
    belong nowhere: the engine refuses the act that leaves an item at a root (section 3).
 5. Items are grouped by what is delivered, never by topic, by who asked, by where it came from, or by the kind of work.

@@ -173,19 +173,19 @@ fn act_parts(failed: &Failed) -> Vec<String> {
         Failed::Orphaned(orphans) => (orphans.iter())
             .map(|orphan| {
                 let depending = if orphan.unfinished {
-                    "no item that has not ended depending on it"
+                    "no item of its own project that has not ended depending on it"
                 } else {
-                    "no item depending on it"
+                    "no item of its own project depending on it"
                 };
                 match orphan.item {
                     Some(item) => format!(
                         "{item} would stand at a root of the tree, with {depending}: in the same change, make an item \
-                         depend on it (PARENT:depends-on={})",
+                         of its project depend on it (PARENT:depends-on={})",
                         item.0
                     ),
                     None => format!(
-                        "the new item would stand at a root of the tree, with {depending}: add it under an item that \
-                         waits for it (--under)"
+                        "the new item would stand at a root of the tree, with {depending}: add it under an item of \
+                         its own project that waits for it (--under)"
                     ),
                 }
             })
@@ -218,13 +218,13 @@ pub fn crowded_words(crowded: &Crowded) -> String {
 /// Why an item is refused for the place it was added at, as a clause.
 fn no_place(placing: &Placing) -> String {
     match placing {
-        Placing::Nowhere => "an item is added under the item that waits for it (--under), or as a new root named with \
-                             the owner (--root): say which"
+        Placing::Nowhere => "an item is added under the item of its own project that waits for it (--under), or as a \
+                             new root named with the owner (--root): say which"
             .to_string(),
         Placing::UnderAndRoot => "an item added under an item (--under) is no root (--root): say only one".to_string(),
         Placing::NotARoot(flow) => format!(
             "a root is an item that only delivers what the items it depends on make, and flow {flow} has a cell of an \
-             agent's: add the item under the item that waits for it (--under)"
+             agent's: add the item under the item of its own project that waits for it (--under)"
         ),
     }
 }
@@ -703,19 +703,21 @@ mod tests {
         };
         assert_eq!(
             failed_words(&Failed::Orphaned(vec![orphan(Some(623), true)])),
-            "#623 would stand at a root of the tree, with no item that has not ended depending on it: in the same \
-             change, make an item depend on it (PARENT:depends-on=623); so nothing was changed"
+            "#623 would stand at a root of the tree, with no item of its own project that has not ended depending on \
+             it: in the same change, make an item of its project depend on it (PARENT:depends-on=623); so nothing was \
+             changed"
         );
         // One that has ended needs a parent too, which may have ended itself.
         let ended = failed_words(&Failed::Orphaned(vec![orphan(Some(620), false)]));
         assert!(
-            ended.contains("#620 would stand at a root of the tree, with no item depending on it"),
+            ended.contains("#620 would stand at a root of the tree, with no item of its own project depending on it"),
             "{ended}"
         );
         // The item an act adds has no number yet, and is told where it was to be added.
         let added = failed_words(&Failed::Orphaned(vec![orphan(None, true)]));
         assert!(
-            added.contains("the new item would stand at a root") && added.contains("--under"),
+            added.contains("the new item would stand at a root")
+                && added.contains("an item of its own project that waits for it (--under)"),
             "{added}"
         );
     }

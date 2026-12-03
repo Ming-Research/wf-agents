@@ -11,5 +11,6 @@ The engine has no kinds of item: an item is added on a flow, and one that only d
 - rejected: an agent proposed keeping the engine without kinds and telling a deliverable item apart on the page alone, by a rule that guesses it from the open items under it; the owner rejected it, because each kind of item has its own flow, with its state like any other item's.
 
 ### decision an-item-needs-a-parent
-An act that leaves an item with no parent, or one not yet ended with no parent not yet ended, is refused whatever its flow; a new root is only added with `--root`, on a flow with no agent's cell.
+An act that leaves an item with no parent of its own project, or an unended one with none unended, is refused whatever its flow; a new root is only added with `--root`, on a flow with no agent's cell.
 - rejected: the owner proposed leaving the items on the flow that only delivers out of the check of a change; the owner rejected it, because a new root is named only with the owner, and a nested deliver item left at a root by a change would be one no one named.
+- rejected: an agent proposed counting an item of any project as a parent; the owner rejected it, because a project's own page draws an item that only items of other projects depend on at a root, and the check let such roots be made.

@@ -2828,9 +2828,9 @@ fn heed(line: &Line, now: u64) -> String {
                 }
             };
             return format!(
-                "Items stand at a root of the tree, no deliverable and with no parent: {}.{more} An item that has not \
-                 ended needs a parent that has not ended; give each a parent with `wf-agents change \
-                 PARENT:depends-on=N`.",
+                "Items stand at a root of the tree, no deliverable and with no parent of their own project: {}.{more} \
+                 An item that has not ended needs a parent of its own project that has not ended; give each a parent \
+                 with `wf-agents change PARENT:depends-on=N`, PARENT an item of the same project.",
                 said.join("; ")
             );
         }
@@ -5684,9 +5684,10 @@ mod tests {
         };
         assert_eq!(
             heed(&root, 26 * hour),
-            "Items stand at a root of the tree, no deliverable and with no parent: item #5 \"item 5\" for 1d 01h; item \
-             #6 \"item 6\" (ended) for 1d 00h. 3 more are not said whole: #7, #8, #9. An item that has not ended needs \
-             a parent that has not ended; give each a parent with `wf-agents change PARENT:depends-on=N`."
+            "Items stand at a root of the tree, no deliverable and with no parent of their own project: item #5 \"item \
+             5\" for 1d 01h; item #6 \"item 6\" (ended) for 1d 00h. 3 more are not said whole: #7, #8, #9. An item \
+             that has not ended needs a parent of its own project that has not ended; give each a parent with \
+             `wf-agents change PARENT:depends-on=N`, PARENT an item of the same project."
         );
         // Past the numbers the line names, it says how many there are, and that they come as these are given a parent.
         let many = Line::Roots {
