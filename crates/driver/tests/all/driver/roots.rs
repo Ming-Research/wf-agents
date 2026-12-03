@@ -4,7 +4,8 @@
 //! item that stood at a root already is left alone. The three changes the architect made on 2026-12-01 that left items
 //! at a root, and the three items added under an item of another project on 2026-12-03, each replayed as it was made.
 
-use driver::{Asked, Detour, NewItem, Orphan, Placing};
+use driver::changes::Refused;
+use driver::{Asked, Detour, NewItem, NotMade, Orphan, Placing, Unchangeable};
 use store::ItemChange;
 
 use super::*;
@@ -273,6 +274,30 @@ fn an_item_added_under_an_item_is_held_to_what_that_leaves_as_a_change_of_it_is(
             main: home,
             through: adding
         }])
+    );
+}
+
+// An item is not added under an item whose work has ended: that item would come to depend on it, which an item that has
+// ended takes no more, whatever it would leave at a root.
+#[test]
+fn an_item_is_not_added_under_an_item_that_has_ended() {
+    let mut h = H::new();
+    let (top, _) = h.add(new_item("top", &[], "short"));
+    taken(&mut h, vec![(top, Asked::Cancel)]);
+    let new = NewItem {
+        under: vec![top],
+        ..new_item("late", &[], "short")
+    };
+    assert_eq!(
+        h.refused(|d, now| d.add(now, new).map(drop)),
+        Failed::NotChanged {
+            asked: 1,
+            refused: vec![NotMade {
+                at: 0,
+                item: top,
+                why: Refused::Unchangeable(Unchangeable::Ended(End::Cancelled)),
+            }],
+        }
     );
 }
 
