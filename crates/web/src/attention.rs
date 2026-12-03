@@ -902,7 +902,7 @@ pub(crate) fn gather(
         })
         .collect();
     let parentless = driver::parentless(&nodes);
-    let mut roots: Vec<Rooted> = (items.iter())
+    let roots: Vec<Rooted> = (items.iter())
         .filter(|item| parentless.contains(&item.number) && !item.work.delivers)
         .map(|item| Rooted {
             of: of_item(item),
@@ -910,25 +910,8 @@ pub(crate) fn gather(
             since: root_since(item, &items, &ended).0,
         })
         .collect();
-    if !roots.is_empty() {
-        let since = roots.iter().fold(0, |latest, root| latest.max(root.since));
-        roots.sort_by_key(|root| (root.ended, std::cmp::Reverse(root.since), root.of.item));
-        let more = roots.len().saturating_sub(ROOTS) as u64;
-        let others = (roots.iter().skip(ROOTS).take(ROOT_NUMBERS))
-            .map(|root| root.of.item)
-            .collect();
-        roots.truncate(ROOTS);
-        things.push(thing(
-            Line::Roots {
-                since,
-                items: roots,
-                more,
-                others,
-            },
-            7,
-            Time(since),
-            0,
-        ));
+    if let Some((since, line)) = roots_line(roots) {
+        things.push(thing(line, 7, since, 0));
     }
     // What the owner said in an item's talk that the architect has not answered: it came when the newest of it was said,
     // so that a message said while others stand unanswered is new to a mark that has seen them.
@@ -1092,6 +1075,30 @@ fn under_way(now: &Now) -> Option<Time> {
             .min(),
         _ => None,
     }
+}
+
+/// The line of the items that stand at a root, with the time it is as new as, or none where no item stands at one: the
+/// first [`ROOTS`] of them whole, those that have not ended first and then the newest to stand there (the lowest number
+/// first among those that came together), how many more there are, and the numbers of the first [`ROOT_NUMBERS`] of
+/// these, in that order.
+fn roots_line(mut roots: Vec<Rooted>) -> Option<(Time, Line)> {
+    if roots.is_empty() {
+        return None;
+    }
+    let since = roots.iter().fold(0, |latest, root| latest.max(root.since));
+    roots.sort_by_key(|root| (root.ended, std::cmp::Reverse(root.since), root.of.item));
+    let more = roots.len().saturating_sub(ROOTS) as u64;
+    let others = (roots.iter().skip(ROOTS).take(ROOT_NUMBERS))
+        .map(|root| root.of.item)
+        .collect();
+    roots.truncate(ROOTS);
+    let line = Line::Roots {
+        since,
+        items: roots,
+        more,
+        others,
+    };
+    Some((Time(since), line))
 }
 
 /// Since when the item has stood at a root: since it was added, or since the last item of its own project that depended
@@ -1706,5 +1713,70 @@ mod tests {
 
         drop(send);
         assert_eq!(woken(&mut changes, wait(600)).await, Woken::Gone);
+    }
+
+    /// An item that stands at a root since this time, its work having ended or not.
+    fn rooted(item: u64, over: bool, since: u64) -> Rooted {
+        Rooted {
+            of: Of {
+                work: item,
+                item,
+                title: format!("item {item}"),
+            },
+            ended: over,
+            since,
+        }
+    }
+
+    /// What the line of the items at a root holds: when it is as new as, the numbers of the items it holds whole, how
+    /// many more there are, and the numbers it names of those.
+    fn roots_given(roots: Vec<Rooted>) -> (Time, Vec<u64>, u64, Vec<u64>) {
+        match roots_line(roots) {
+            Some((
+                time,
+                Line::Roots {
+                    since,
+                    items,
+                    more,
+                    others,
+                },
+            )) => {
+                assert_eq!(time, Time(since), "the line is as new as it says");
+                (time, items.iter().map(|root| root.of.item).collect(), more, others)
+            }
+            other => panic!("no line of the items at a root was made: {other:?}"),
+        }
+    }
+
+    // Past the items the line holds whole it names at most `ROOT_NUMBERS` more by number, in the order of the items, and
+    // says how many it leaves out, all of them; the items come in the opposite order of their numbers, which they
+    // stand in together. Fails where the line names more than it may, says too few are left out, or skips one.
+    #[test]
+    fn the_line_of_the_items_at_a_root_names_at_most_the_numbers_it_may_and_counts_all_that_it_leaves_out() {
+        let items = ROOTS + ROOT_NUMBERS + 5;
+        let roots = (1..=items as u64).rev().map(|n| rooted(n, false, 7)).collect();
+        let (since, whole, more, others) = roots_given(roots);
+        assert_eq!(since, Time(7));
+        assert_eq!(whole, (1..=ROOTS as u64).collect::<Vec<_>>());
+        assert_eq!(more, (ROOT_NUMBERS + 5) as u64);
+        let first_left_out = ROOTS as u64 + 1;
+        assert_eq!(
+            others,
+            (first_left_out..first_left_out + ROOT_NUMBERS as u64).collect::<Vec<_>>()
+        );
+    }
+
+    // The line holds whole those that have not ended before those that have, and of each the newest to stand at the
+    // root first, so that those it leaves out are those that ended, and names them by number; it is as new as the
+    // newest of all of them, those it leaves out too. Fails where an item that ended is held whole before one that has
+    // not, or an older one before a newer one, or where the line is not as new as those it leaves out.
+    #[test]
+    fn the_line_of_the_items_at_a_root_holds_those_that_have_not_ended_first_and_the_newest_first() {
+        let mut roots: Vec<Rooted> = (4..=ROOTS as u64 + 3).map(|n| rooted(n, false, n)).collect();
+        roots.extend([rooted(1, true, 100), rooted(2, true, 100), rooted(3, true, 90)]);
+        let (since, whole, more, others) = roots_given(roots);
+        assert_eq!(since, Time(100), "as new as the newest, which the line leaves out");
+        assert_eq!(whole, (4..=ROOTS as u64 + 3).rev().collect::<Vec<_>>());
+        assert_eq!((more, others), (3, vec![1, 2, 3]));
     }
 }

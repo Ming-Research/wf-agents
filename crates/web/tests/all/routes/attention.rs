@@ -1020,21 +1020,3 @@ async fn the_line_of_the_items_at_a_root_holds_the_most_and_says_how_many_more_t
         "{answer}"
     );
 }
-
-// Past the items the line holds whole it names at most `ROOT_NUMBERS` more by number, and says how many there are; the
-// rest come as these are given a parent. Fails where the line names more than it may, or says too few are left out.
-#[tokio::test(start_paused = true)]
-async fn the_line_of_the_items_at_a_root_names_at_most_the_numbers_it_may_and_counts_all_that_it_leaves_out() {
-    let dir = tempfile::tempdir().unwrap();
-    let items = web::attention::ROOTS + web::attention::ROOT_NUMBERS + 5;
-    let store = legacy_roots(dir.path(), items);
-    let running = running_on(Box::new(store), dir);
-    let answer = get_json(&running.router, "/api/v1/attention").await;
-    let line = roots_of(&answer).expect("the items at a root are a line");
-    assert_eq!(line.items.len(), web::attention::ROOTS, "{answer}");
-    assert_eq!(line.more, (web::attention::ROOT_NUMBERS + 5) as u64, "{answer}");
-    // The numbers named are the first that the line leaves out, in the order of their numbers, with none skipped.
-    let first_left_out = web::attention::ROOTS as u64 + 2;
-    let named: Vec<u64> = (first_left_out..first_left_out + web::attention::ROOT_NUMBERS as u64).collect();
-    assert_eq!(line.others, named, "{answer}");
-}
