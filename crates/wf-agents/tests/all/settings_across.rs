@@ -11,7 +11,8 @@ fn root() -> PathBuf {
 }
 
 fn sample() -> String {
-    std::fs::read_to_string(root().join("crates/carry/install.sample.toml")).expect("the sample reads")
+    let file = root().join("crates/carry/install.sample.toml");
+    std::fs::read_to_string(file).expect("the sample reads")
 }
 
 fn copy(from: &Path, to: &Path) {
@@ -33,9 +34,11 @@ fn prepend(file: &Path, line: &str) {
 }
 
 fn names(dir: &Path) -> Vec<String> {
-    let mut names: Vec<String> = (std::fs::read_dir(dir).expect("reads"))
-        .map(|entry| entry.expect("an entry").file_name().to_string_lossy().into_owned())
-        .collect();
+    let entries = std::fs::read_dir(dir).expect("reads");
+    let mut names = Vec::new();
+    for entry in entries {
+        names.push(entry.expect("an entry").file_name().to_string_lossy().into_owned());
+    }
     names.sort();
     names
 }
@@ -44,16 +47,22 @@ fn stderr(out: &Output) -> String {
     String::from_utf8_lossy(&out.stderr).into_owned()
 }
 
-fn check(data: &Path, settings: &Path, flows: &[&str]) -> Command {
+fn check(data: &Path, settings: &Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_wf-agents"));
-    command.args(["settings", "check", "--data"]).arg(data);
-    command.args(flows).arg("--settings").arg(settings);
+    command.args(["settings", "check", "--data"]);
+    command.arg(data);
+    command.arg("--settings");
+    command.arg(settings);
     command
 }
 
-// A fault of a flow's own file, one of a file beside the flows and one of the settings are said by one run: the check's
-// faults are not stopped by the first kind of file that has one. Fails where any of the three hides another, where a key
-// is said more than once, or where the command panics.
+fn engineer() -> String {
+    root().join("flow/engineer").display().to_string()
+}
+
+// A fault of a flow's own file, one of a file beside the flows and one of the settings are said by one run: the
+// check's faults are not stopped by the first kind of file that has one. Fails where any of the three hides another,
+// where a key is said more than once, or where the command panics.
 #[test]
 fn a_fault_of_a_flow_a_file_beside_it_and_the_settings_are_said_by_one_run() {
     let dir = tempfile::tempdir().expect("a directory");
@@ -64,25 +73,26 @@ fn a_fault_of_a_flow_a_file_beside_it_and_the_settings_are_said_by_one_run() {
     let data = dir.path().join("data");
     std::fs::create_dir(&data).expect("the data directory");
     let settings = dir.path().join("install.toml");
-    let text = sample().replacen("main = \"main\"", "main = \"main\"\ncheck = \"./test.sh\"", 1);
+    let retired = "main = \"main\"\ncheck = \"./test.sh\"";
+    let text = sample().replacen("main = \"main\"", retired, 1);
     std::fs::write(&settings, text).expect("the settings are written");
-    let flow = flows.join("engineer");
-    let out = check(&data, &settings, &["--flow", &flow.display().to_string()])
-        .output()
-        .expect("the command runs");
+    let flow = flows.join("engineer").display().to_string();
+    let mut command = check(&data, &settings);
+    let out = command.args(["--flow", &flow]).output().expect("the command runs");
     assert!(!out.status.success(), "{out:?}");
     let said = stderr(&out);
     assert!(!said.contains("panicked"), "{said}");
     for key in ["bogus_flow_key", "bogus_beside_key", "check"] {
         let named = format!("unknown field `{key}`");
-        assert_eq!(said.matches(&named).count(), 1, "{named} is not said once:\n{said}");
+        let count = said.matches(&named).count();
+        assert_eq!(count, 1, "{named} is not said once:\n{said}");
     }
     assert_eq!(names(&data), Vec::<String>::new());
 }
 
-// The program's own flows are taken out only into a directory the check makes and removes: the data directory gets no
-// `flows/`, and the system's temporary directory holds nothing of the check's when it ends. Fails where the flows are
-// taken out into the data directory or the directory made is left behind.
+// The program's own flows are taken out only into a directory the check makes and removes: the data directory gets
+// no `flows/`, and the system's temporary directory holds nothing of the check's when it ends. Fails where the flows
+// are taken out into the data directory or the directory made is left behind.
 #[test]
 fn the_flows_of_the_program_are_taken_out_where_the_check_leaves_nothing() {
     let dir = tempfile::tempdir().expect("a directory");
@@ -92,83 +102,84 @@ fn the_flows_of_the_program_are_taken_out_where_the_check_leaves_nothing() {
     std::fs::create_dir(&temp).expect("the temporary directory");
     let settings = dir.path().join("install.toml");
     std::fs::write(&settings, "some_key = 1\n").expect("the settings are written");
-    let out = check(&data, &settings, &["--program-flow", "engineer"])
-        .env("TMPDIR", &temp)
-        .output()
-        .expect("the command runs");
+    let mut command = check(&data, &settings);
+    command.args(["--program-flow", "engineer"]);
+    let out = command.env("TMPDIR", &temp).output().expect("the command runs");
     assert!(!out.status.success(), "{out:?}");
     let said = stderr(&out);
-    assert!(said.contains("unknown field `some_key`"), "the flows were not read:\n{said}");
+    let read = said.contains("unknown field `some_key`");
+    assert!(read, "the flows were not read:\n{said}");
     assert!(!said.contains(&temp.display().to_string()), "{said}");
-    assert_eq!(names(&data), Vec::<String>::new(), "the check made something in the data directory");
-    assert_eq!(names(&temp), Vec::<String>::new(), "the check left what it made in the temporary directory");
+    let in_data = names(&data);
+    assert!(in_data.is_empty(), "the check made {in_data:?} in the data directory");
+    let in_temp = names(&temp);
+    assert!(in_temp.is_empty(), "the check left {in_temp:?} in the temporary directory");
 }
 
-// A settings path that cannot be read as text (a directory, bytes that are no text) is a fault said by the path and not a
-// panic, and nothing is made. Fails where the command panics or passes.
+// A settings path that cannot be read as text (a directory, bytes that are no text) is a fault said by the path and
+// not a panic, and nothing is made. Fails where the command panics or passes.
 #[test]
 fn a_settings_path_that_cannot_be_read_as_text_is_said_and_makes_nothing() {
     let dir = tempfile::tempdir().expect("a directory");
     let data = dir.path().join("data");
     std::fs::create_dir(&data).expect("the data directory");
-    let flow = root().join("flow/engineer").display().to_string();
     let as_directory = dir.path().join("a_directory.toml");
     std::fs::create_dir(&as_directory).expect("a directory");
     let as_bytes = dir.path().join("bytes.toml");
     std::fs::write(&as_bytes, [0xff_u8, 0xfe, 0x00, 0x80]).expect("bytes");
     for file in [as_directory, as_bytes] {
-        let out = check(&data, &file, &["--flow", &flow]).output().expect("the command runs");
+        let mut command = check(&data, &file);
+        let out = command.args(["--flow", &engineer()]).output().expect("the command runs");
         assert!(!out.status.success(), "{out:?}");
         let said = stderr(&out);
         assert!(!said.contains("panicked"), "{said}");
-        assert!(said.contains(&file.display().to_string()), "the path is not said:\n{said}");
+        let path = file.display().to_string();
+        assert!(said.contains(&path), "the path is not said:\n{said}");
         assert_eq!(names(&data), Vec::<String>::new());
     }
 }
 
 fn git(dir: &Path, args: &[&str]) {
-    let done = Command::new("git")
-        .args(["-c", "user.name=test", "-c", "user.email=test@example.invalid"])
-        .args(args)
-        .current_dir(dir)
-        .output()
-        .expect("git runs");
+    let mut command = Command::new("git");
+    command.args(["-c", "user.name=test", "-c", "user.email=test@example.invalid"]);
+    let done = command.args(args).current_dir(dir).output().expect("git runs");
     assert!(done.status.success(), "git {args:?}: {done:?}");
 }
 
-// A project whose declaration on its main branch has two unknown keys is held and its line names both, each with its
-// place; the settings themselves are right, so the held line is the check's only fault of the files. Fails where only the
-// first key is said or the project is not held.
+// A project whose declaration on its main branch has two unknown keys is held and its line names both; the settings
+// themselves are right. Fails where only the first key is said or the project is not held.
 #[test]
 fn a_declaration_with_two_unknown_keys_holds_its_project_and_both_are_named() {
     let dir = tempfile::tempdir().expect("a directory");
     let repo = dir.path().join("repo");
     std::fs::create_dir(&repo).expect("the repository directory");
     git(&repo, &["init", "-q", "-b", "main"]);
-    let declaration = std::fs::read_to_string(root().join("wf-agents.toml")).expect("the declaration reads");
-    std::fs::write(
-        repo.join("wf-agents.toml"),
-        format!("bogus_one = 1\nbogus_two = \"x\"\n{declaration}"),
-    )
-    .expect("the declaration is written");
+    let file = root().join("wf-agents.toml");
+    let declaration = std::fs::read_to_string(file).expect("the declaration reads");
+    let keys = "bogus_one = 1\nbogus_two = \"x\"\n";
+    let target = repo.join("wf-agents.toml");
+    std::fs::write(target, format!("{keys}{declaration}")).expect("written");
     git(&repo, &["add", "wf-agents.toml"]);
     git(&repo, &["commit", "-q", "-m", "declaration"]);
     let data = dir.path().join("data");
     std::fs::create_dir(&data).expect("the data directory");
     let settings = dir.path().join("install.toml");
-    std::fs::write(
-        &settings,
-        sample().replace("/path/to/the/repository", &repo.display().to_string()),
-    )
-    .expect("the settings are written");
-    let flow = root().join("flow/engineer").display().to_string();
-    let out = check(&data, &settings, &["--flow", &flow]).output().expect("the command runs");
+    let text = sample().replace("/path/to/the/repository", &repo.display().to_string());
+    std::fs::write(&settings, text).expect("the settings are written");
+    let mut command = check(&data, &settings);
+    let out = command.args(["--flow", &engineer()]).output().expect("the command runs");
     assert!(!out.status.success(), "{out:?}");
     let said = stderr(&out);
-    let held: Vec<&str> = said.lines().filter(|line| line.starts_with("projects.example: held")).collect();
+    let mut held = Vec::new();
+    for line in said.lines() {
+        if line.starts_with("projects.example: held") {
+            held.push(line);
+        }
+    }
     assert_eq!(held.len(), 1, "{said}");
     for key in ["bogus_one", "bogus_two"] {
-        assert!(held[0].contains(&format!("`{key}`")), "{key} is not named by the held line:\n{said}");
+        let named = format!("`{key}`");
+        assert!(held[0].contains(&named), "{key} is not named:\n{said}");
     }
     assert_eq!(names(&data), Vec::<String>::new());
 }
