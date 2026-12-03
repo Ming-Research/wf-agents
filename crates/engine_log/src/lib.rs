@@ -139,6 +139,12 @@ pub fn utc(ms: u64) -> String {
 /// What this run of the engine has said.
 static SAID: Mutex<Said> = Mutex::new(Said::new());
 
+/// What this run has said, held for the one who asks.
+fn said() -> std::sync::MutexGuard<'static, Said> {
+    // default: a panic while the log is held leaves what it remembers as it was, which is no worse than a lock that is gone.
+    SAID.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 /// The time now, in milliseconds since the start of 1970; where the clock is before it, 0.
 fn now() -> u64 {
     SystemTime::now()
@@ -164,12 +170,7 @@ fn with_count(text: &str, again: u64) -> String {
 /// written; the first saying after that writes it again, with how many times it came in between.
 pub fn say(text: impl AsRef<str>) {
     let text = text.as_ref();
-    let now = now();
-    // default: a panic while the log is held leaves what it remembers as it was, which is no worse than a lock that is gone.
-    let taken = SAID
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .take(now, text);
+    let taken = said().take(now(), text);
     match taken {
         Say::NotAgain => {}
         Say::It { again: 0 } => write(text),
@@ -187,8 +188,7 @@ pub fn say(text: impl AsRef<str>) {
 /// any. The engine asks it as it ends in order, so that a fault that came again and stopped before its hour was up is
 /// counted.
 pub fn left_out() {
-    // default: as in `say`, a lock a panic left held is taken as it is.
-    let count = SAID.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).left_out();
+    let count = said().left_out();
     if count > 0 {
         write(&format!("lines left out as repeats and said in no line above: {count}"));
     }

@@ -1577,6 +1577,7 @@ fn driver_of_the_trial() -> (driver::Driver, tempfile::TempDir) {
         Some(policy),
         None,
         work::Time(START),
+        driver::Launch::new("test"),
     )
     .unwrap();
     (driver, dir)
