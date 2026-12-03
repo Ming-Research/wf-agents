@@ -11,18 +11,18 @@
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::Mutex as Std;
+use std::sync::{Arc, Mutex as Std};
 use std::time::Duration;
 
 use driver::main_line::MainCommit;
+use service::Clock;
 
 use super::{Acts, Host, Inner};
 use crate::git;
 
 /// How young a commit answered with no pull request is asked about again, as the time of its commit stands before the
 /// time of the look: above the look's own interval, which is the least a merge is waited for, and above the time GitHub
-/// takes to tie a commit to its pull request (not yet read of a real merge, as the module's test of the host's reader
-/// says).
+/// takes to tie a commit to its pull request (not yet read of a real merge, as `research/commit-pulls-read.md` says).
 pub const RECENT: Duration = Duration::from_secs(5 * 60);
 
 /// What one look of the line watch found: the first-parent commits with the pull requests each came in by, none where
@@ -46,11 +46,12 @@ impl LineWatch {
 }
 
 impl<H: Host> Acts<H> {
-    /// The watch of main's first-parent commits of these acts, looking this often.
-    pub fn line_watch(&self, every: Duration) -> LineWatch {
+    /// The watch of main's first-parent commits of these acts, looking this often, and telling how young a commit is by
+    /// this clock.
+    pub fn line_watch(&self, every: Duration, clock: Arc<dyn Clock>) -> LineWatch {
         let inner = self.inner.clone();
         LineWatch(Box::new(move |say| {
-            Box::pin(async move { inner.watch_line(every, say).await })
+            Box::pin(async move { inner.watch_line(every, clock, say).await })
         }))
     }
 }
@@ -70,9 +71,9 @@ fn held<T>(mutex: &Std<T>) -> std::sync::MutexGuard<'_, T> {
 
 impl<H: Host> Inner<H> {
     /// Looks at main's first-parent commits every so often and after each merge, saying what each look finds.
-    pub(super) async fn watch_line(&self, every: Duration, say: SayLine) {
+    pub(super) async fn watch_line(&self, every: Duration, clock: Arc<dyn Clock>, say: SayLine) {
         loop {
-            say(self.look_at_line().await);
+            say(self.look_at_line(clock.as_ref()).await);
             tokio::select! {
                 () = tokio::time::sleep(every) => {}
                 () = self.lined.notified() => {}
@@ -81,13 +82,13 @@ impl<H: Host> Inner<H> {
     }
 
     /// One look: the commits git holds at the kept head of main, each with the pull requests the host says it came in by.
-    async fn look_at_line(&self) -> Line {
+    async fn look_at_line(&self, clock: &dyn Clock) -> Line {
+        let now = clock.now()?.0;
         let commits = {
             let _held = self.repository.lock().await;
             git::repository_configuration(&self.project).await?;
             self.first_parents().await?
         };
-        let now = now_millis();
         let wanted: Vec<String> = {
             let answered = held(&self.line.answered);
             (commits.iter())
@@ -135,13 +136,6 @@ impl<H: Host> Inner<H> {
         *held(&self.line.read) = Some((head, commits.clone()));
         Ok(commits)
     }
-}
-
-/// When it is now, in milliseconds since the start of 1970.
-fn now_millis() -> u64 {
-    // default: a clock before 1970 reads as the start of 1970, which takes every commit for a recent one: it is asked
-    // about again, which costs a request and says nothing wrong.
-    (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)).map_or(0, |since| since.as_millis() as u64)
 }
 
 /// The commits `git log --format=%H%x1f%ct%x1f%an%x1f%s` gives, one to a line, as commits with no pull request said of

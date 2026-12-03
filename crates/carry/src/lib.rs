@@ -254,7 +254,8 @@ fn carry_keeping(
     let mut declarations = projects::Declarations::new();
     // The network reaches a project's host on GitHub, one look for every such project, and no network a local one.
     let mut host_look: Option<Arc<dyn service::Network>> = None;
-    // The clock the hosts on GitHub read: the machines' turns, and when a token of the engine's GitHub App expires.
+    // The clock the hosts on GitHub read: the machines' turns, and when a token of the engine's GitHub App expires; and
+    // the watch of main's commits, to tell how young a commit is.
     let clock: Arc<dyn service::Clock> = Arc::new(service::SystemClock);
     // The machines the projects' measurements run on, whose turns every project's host on GitHub shares.
     let machines = Arc::new(host::github::Machines::new(clock.clone()));
@@ -305,6 +306,7 @@ fn carry_keeping(
                     &tag,
                     (words.clone(), protecting, None),
                     (query.clone(), said, lock),
+                    clock.clone(),
                 );
                 (rounds, answers, watch, main, None)
             }
@@ -327,6 +329,7 @@ fn carry_keeping(
                     &tag,
                     (words.clone(), protecting, Some(look)),
                     (query.clone(), said, lock),
+                    clock.clone(),
                 );
                 (rounds, answers, watch, main, nightly)
             }
@@ -423,8 +426,9 @@ fn on<H: Host>(
     tag: &str,
     given: (Words, acts::Protecting, Option<Arc<dyn service::Network>>),
     with: (Querying, tools::Said, tools::Locking),
+    clock: Arc<dyn service::Clock>,
 ) -> (Arc<dyn Rounds>, Arc<dyn ToolsTrait>, Watches, String) {
-    let (acts, tools, watch, main) = parts(host, project, data, tag, given, with);
+    let (acts, tools, watch, main) = parts(host, project, data, tag, given, with, clock);
     (Arc::new(acts), Arc::new(tools), watch, main)
 }
 
@@ -437,6 +441,7 @@ fn parts<H: Host>(
     tag: &str,
     (words, protecting, look): (Words, acts::Protecting, Option<Arc<dyn service::Network>>),
     (query, said, lock): (Querying, tools::Said, tools::Locking),
+    clock: Arc<dyn service::Clock>,
 ) -> (Acts<H>, Tools<Arc<H>>, Watches, String) {
     let main = host.kept_main();
     let host = Arc::new(host);
@@ -452,7 +457,7 @@ fn parts<H: Host>(
         Some(look) => acts.looking(look),
         None => acts,
     };
-    let watch = (acts.watch(WATCH), acts.line_watch(WATCH));
+    let watch = (acts.watch(WATCH), acts.line_watch(WATCH, clock));
     let locking = lock.holding(acts.repository());
     let tools = Tools::new(
         host,
