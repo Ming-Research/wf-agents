@@ -52,7 +52,14 @@ const HOME_WHY: &str = "the home of an item a test adds with no place";
 /// What the engine has: the driver's own sources outside a work, and the act `merge`.
 pub fn has() -> Has {
     Has {
-        sources: [DEPENDENCIES.to_string(), driver::START.to_string(), "main".to_string()].into(),
+        sources: [
+            DEPENDENCIES.to_string(),
+            driver::START.to_string(),
+            "main".to_string(),
+            flow::ANSWER.to_string(),
+            flow::WORDS.to_string(),
+        ]
+        .into(),
         acts: ["merge".to_string(), "start".to_string()].into(),
         ..Default::default()
     }

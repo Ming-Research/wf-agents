@@ -14,9 +14,17 @@ use serde_json::{Value, json};
 
 use support::{compiled, edit, valid};
 
-/// What is written beside the tests' flows.
+/// What is written beside the repository's flows.
 fn beside() -> Agents {
-    agents::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/project")).expect("the files are read")
+    agents::read(&repository_flows()).expect("the files beside the flows are read")
+}
+
+/// A file of `agents/` beside the repository's flows as the TOML reader alone reads it, as JSON: the reference the
+/// shapes of the form are held to.
+fn raw(file: &str) -> Value {
+    let text = std::fs::read_to_string(repository_flows().join("agents").join(file)).unwrap();
+    let table: toml::Table = text.parse().unwrap_or_else(|e| panic!("{file}: {e}"));
+    serde_json::to_value(table).unwrap()
 }
 
 /// The small flow, its `flow.toml` naming these tools.
@@ -85,6 +93,31 @@ fn choice(values: &[&str]) -> Value {
 fn a_line_s_form_lists_in_outputs_exactly_the_blocks_its_cells_write_each_in_its_shape() {
     let flow = compiled(&valid());
     let review = form::form(&flow, &beside(), "review").expect("the form is made");
+    // The engine's fields, in the order the return's file gives them, each in the shape its own file gives; the blocks
+    // the line's cells write are the members of `outputs`.
+    let fields: Vec<String> = raw("return/return.toml")["form"]["outcome"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|name| name.as_str().unwrap().to_string())
+        .collect();
+    let mut properties = serde_json::Map::new();
+    let mut required = Vec::new();
+    for name in &fields {
+        let file = raw(&format!("return/fields/{name}.toml"));
+        if file["required"] == json!(true) {
+            required.push(json!(name));
+        }
+        properties.insert(name.clone(), file["shape"].clone());
+    }
+    properties.insert(
+        "outputs".to_string(),
+        json!({
+            "type": "object",
+            "properties": { "needs_design": choice(&["yes", "no"]), "opinions": { "type": "string" } },
+            "additionalProperties": false,
+        }),
+    );
     assert_eq!(
         parsed(&review),
         json!({
@@ -92,17 +125,8 @@ fn a_line_s_form_lists_in_outputs_exactly_the_blocks_its_cells_write_each_in_its
             "properties": {
                 "outcome": {
                     "type": "object",
-                    "properties": {
-                        "dealt_with": { "type": "array", "items": { "type": "string" } },
-                        "summary": { "type": "string" },
-                        "meaning_unchanged": { "type": "array", "items": { "type": "string" } },
-                        "outputs": {
-                            "type": "object",
-                            "properties": { "needs_design": choice(&["yes", "no"]), "opinions": { "type": "string" } },
-                            "additionalProperties": false,
-                        },
-                    },
-                    "required": ["dealt_with"],
+                    "properties": properties,
+                    "required": required,
                     "additionalProperties": false,
                 },
             },
@@ -111,11 +135,12 @@ fn a_line_s_form_lists_in_outputs_exactly_the_blocks_its_cells_write_each_in_its
             "additionalProperties": false,
         })
     );
-    let outcome = &parsed(&review)["properties"]["outcome"]["properties"];
-    assert_eq!(
-        in_order(&review, "\"outcome\"", outcome),
-        ["dealt_with", "summary", "meaning_unchanged", "outputs"]
+    assert!(
+        required.contains(&json!("dealt_with")) && fields.len() > 2,
+        "{fields:?}"
     );
+    let outcome = &parsed(&review)["properties"]["outcome"]["properties"];
+    assert_eq!(in_order(&review, "\"outcome\"", outcome), fields);
     // Each line's form lists the blocks of its own cells, in the order of the walk, and no other.
     for line in flow.lines.keys() {
         let form = form::form(&flow, &beside(), line).expect("the form is made");

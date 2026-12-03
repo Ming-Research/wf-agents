@@ -151,10 +151,9 @@ fn compiled(flow: &str) -> Compiled {
     flow::compile(&source, &has).expect("the small flow compiles")
 }
 
-/// What is written beside the flows, as the flow crate's tests have it.
+/// What is written beside the repository's flows.
 pub fn words() -> Agents {
-    let beside = Path::new(env!("CARGO_MANIFEST_DIR")).join("../flow/tests/project");
-    flow::agents::read(&beside).expect("the words beside the flows of the tests are read")
+    flow::agents::read(&root()).expect("the words beside the repository's flows are read")
 }
 
 /// The source outside the work that writes what the branch holds for the plan.
