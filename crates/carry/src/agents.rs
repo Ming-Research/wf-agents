@@ -1150,6 +1150,29 @@ impl Inner {
                 // The work's head as the round ended.
                 let ended = looking.head().map(str::to_string);
                 came.read = committed;
+                // While another cell that may change the work waits for results, the branch is read by none of the
+                // round's ends, and a return that deals with what an act of the engine's after the cell wrote would be
+                // sent back as having changed nothing the act reads, whatever the branch holds. The branch is looked
+                // at for those blocks only, and nothing of it is taken: what the round saw is no version, and it
+                // answers the act only (decision a-version-read-at-a-rounds-end-is-that-rounds). This starts git where
+                // the return needs it, which only git can tell.
+                if looking.awaiting() && !round.cell.reads_only && came.asks.is_empty() {
+                    let dealt_with = came.dealt_with.as_deref().unwrap_or_default();
+                    let reads = engine::answered_by(flow, work, round.run, dealt_with);
+                    if !reads.is_empty() {
+                        match looking.seen(&place, &reads).await {
+                            Ok(seen) => came.seen = seen,
+                            Err(why) => {
+                                return Ok(Carried::Failed(
+                                    format!("the work's branch could not be read: {why}"),
+                                    Failure::Other,
+                                    program::Fields::default(),
+                                    read.spent,
+                                ));
+                            }
+                        }
+                    }
+                }
                 // What the returns of the run sent back before this one, which it completes, said and was not told was
                 // wrong, which the look at the protected paths holds what it says to as well as what it says itself
                 // (`decide::run::carried`). A return that asks for calls completes nothing and is held to none of it:

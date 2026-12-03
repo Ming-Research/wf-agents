@@ -349,6 +349,7 @@ fn a_question_kept_with_its_tree_mark_loads_back_without_it_and_its_row_stays_as
             engine: vec![],
             waits_for: None,
             read: vec![],
+            seen: vec![],
             protected: BTreeMap::new(),
         },
     );

@@ -39,6 +39,15 @@ fn all_saw(head: &str) -> Vec<(String, Option<String>)> {
         .collect()
 }
 
+/// What a return that deals with the check and leaves new nothing that runs it is sent back for: the check runs again on
+/// the work's head, main and the questions' standing.
+fn unanswered_check() -> Unmet {
+    Unmet::Unanswered {
+        block: "check".into(),
+        runs: vec!["head".into(), "main".into(), "asked".into()],
+    }
+}
+
 /// The work from its start to the reviews' yes on the implementation's code, which its round committed at the head
 /// `c1`: planned ([`W::planned`]), and the test review asks for no testing.
 fn reviewed_at_c1() -> W {
@@ -82,12 +91,34 @@ fn a_return_that_answers_the_check_with_nothing_new_is_sent_back() {
     assert_eq!(cell, "I1");
     assert_eq!(w.told(run, "I1"), ["check"]);
     let effects = w.returns("I1", &["check"], &[("code", None)]);
-    assert_eq!(
-        sent_back(&effects, run),
-        Some(vec![Unmet::Unanswered { block: "check".into() }])
-    );
+    assert_eq!(sent_back(&effects, run), Some(vec![unanswered_check()]));
     w.commits("I1", &[("code", None)], &[("head", "c2")]);
     assert_eq!(w.round().1, "T1", "the fix runs the review");
+}
+
+// While another cell waits for the results of calls, the carrier reads none of the branch, and what the return commits is
+// seen and not read: it answers the check, which runs again once the waiting cell's run hands the branch in, and the
+// work's head is written by that run and not by this one (W397: the same return was sent back as nothing committed three
+// times while the tester waited for a call).
+#[test]
+fn a_commit_seen_and_not_read_answers_the_check_and_leaves_the_head_to_the_run_that_hands_it_in() {
+    let mut w = reviewed_at_c1();
+    w.hands_in("M1", &[("checked", Some("no")), ("check", None)], Vec::new());
+    let (run, cell) = w.round();
+    assert_eq!(cell, "I1");
+    let heads = |w: &W| {
+        decide::versions(&w.work.records)
+            .get(&BlockId::from("head"))
+            .map_or(0, Vec::len)
+    };
+    let before = heads(&w);
+    let effects = w.sees("I1", &["check"], &[("code", None)], &[("head", "c2")]);
+    assert_eq!(sent_back(&effects, run), None, "the return is taken");
+    assert_eq!(heads(&w), before, "what was seen is no version of the head");
+    // The run that ends the waiting hands the branch in, which runs the look at whether the work merges.
+    w.commits("T1", &[("review_ok", Some("yes"))], &[("head", "c2")]);
+    assert_eq!(heads(&w), before + 1);
+    assert_eq!(w.round().1, "I2", "the new head runs the act");
 }
 
 /// What the engine sent a return of the run back for, as these effects say, where it sent one back.
@@ -121,10 +152,7 @@ fn a_return_that_answers_the_check_with_nothing_new_is_sent_back_though_a_questi
     assert_eq!(cell, "I1");
     assert_eq!(w.told(run, "I1"), ["check"]);
     let effects = w.returns("I1", &["check"], &[("code", None)]);
-    assert_eq!(
-        sent_back(&effects, run),
-        Some(vec![Unmet::Unanswered { block: "check".into() }])
-    );
+    assert_eq!(sent_back(&effects, run), Some(vec![unanswered_check()]));
     w.commits("I1", &[("code", None)], &[("head", "c2")]);
     assert_eq!(w.round().1, "T1", "the fix runs the review");
 }

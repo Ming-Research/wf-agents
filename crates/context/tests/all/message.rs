@@ -878,7 +878,7 @@ reasons! {
     TreeUnchanged { name: "x".into(), blocks: vec![] } => "tree_unchanged",
     NotAnEntry { block: None, line: "x".into() } => "not_an_entry",
     TreeForm { lines: vec![] } => "tree_form",
-    Unanswered { block: BlockId::from("b") } => "unanswered",
+    Unanswered { block: BlockId::from("b"), runs: vec![] } => "unanswered",
     WordOwed { name: BlockId::from("b"), watched: vec![] } => "word_owed",
     NoPoint { block: BlockId::from("b"), value: "v".into(), name: BlockId::from("b") } => "no_point",
     WouldStall { blocks: vec![BlockId::from("b")] } => "would_stall",
@@ -1090,11 +1090,17 @@ fn a_return_that_dealt_with_what_ran_it_and_did_nothing_is_sent_back_in_its_word
     let entered = sim.enter(&round, sim.begins(&round));
     sim.tries(&round, 1, entered.fills);
     let mut came = Came::hands_in(Vec::new());
-    came.found = vec![Unmet::Unanswered { block: "check".into() }];
+    came.found = vec![Unmet::Unanswered {
+        block: "check".into(),
+        runs: vec!["head".into(), "main".into()],
+    }];
     sim.returns(&round, came, 0);
     let again = sim.round().expect("the build's round after it was sent back");
     let entered = sim.enter(&again, false);
-    let said = format!("{}\n", item(&fault("unanswered", &[("block", "check")])));
+    let said = format!(
+        "{}\n",
+        item(&fault("unanswered", &[("block", "check"), ("runs", "`head`, `main`")]))
+    );
     assert!(
         entered.text.contains(&said),
         "{said:?} is not in {}",

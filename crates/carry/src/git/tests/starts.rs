@@ -459,6 +459,52 @@ async fn the_read_of_a_works_design_tree_and_head() {
     made(&starts, &[("git read", 3), ("git change", 1)]);
 }
 
+/// The look at what the branch holds new of the blocks an act reads, which a round makes while another cell waits for
+/// results and the branch may not be read, where the head is a plain commit of the work's own: the same starts of git as
+/// the read of the head makes, but for keeping it, which a look does not do; none where no block of the branch's data is
+/// named.
+#[tokio::test]
+async fn the_look_at_what_the_branch_holds_while_another_cell_waits() {
+    let repo = Repo::new("true");
+    begun(&repo).await;
+    let place = repo.place(WORK);
+    let reading = crate::branch::Reading {
+        tree: "design/".to_string(),
+        main: "refs/heads/main".to_string(),
+    };
+    let looking = crate::branch::Looking::head_only(reading, None);
+    let head = decide::BlockId::from("head");
+    let (seen, starts) = counted(&repo, looking.seen(&place, std::slice::from_ref(&head))).await;
+    assert_eq!(seen.expect("the branch is looked at").len(), 1, "the head is new");
+    made(&starts, &[("git read", 3)]);
+    let (seen, starts) = counted(&repo, looking.seen(&place, &[])).await;
+    assert!(seen.expect("nothing is looked at").is_empty());
+    made(&starts, &[]);
+}
+
+/// The same look where the branch's head is a merge on top of the work's last commit that brings only main's code: the
+/// merge is walked through to the commit under it, which the look at a plain commit does not.
+#[tokio::test]
+async fn the_look_at_what_the_branch_holds_through_a_merge_of_main() {
+    let repo = Repo::new("true");
+    begun(&repo).await;
+    let place = repo.place(WORK);
+    run(&place.dir, &["merge", "--no-ff", "-q", "-m", "Take main in", "main"]);
+    let reading = crate::branch::Reading {
+        tree: "design/".to_string(),
+        main: "refs/heads/main".to_string(),
+    };
+    let looking = crate::branch::Looking::head_only(reading, None);
+    let head = decide::BlockId::from("head");
+    let (seen, starts) = counted(&repo, looking.seen(&place, std::slice::from_ref(&head))).await;
+    assert_eq!(
+        seen.expect("the branch is looked at").len(),
+        1,
+        "the commit under the merge is new"
+    );
+    made(&starts, &[("git read", 8)]);
+}
+
 /// What of the work the worktree holds uncommitted, as the round of an agent ends.
 #[tokio::test]
 async fn the_look_at_a_worktree_as_a_round_ends() {

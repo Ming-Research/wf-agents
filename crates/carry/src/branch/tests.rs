@@ -481,6 +481,65 @@ async fn where_two_cells_wait_the_first_run_to_end_hands_in_nothing_and_the_last
     assert_eq!(handed[0].content, committed);
 }
 
+// A return that deals with what an act of the engine's reads is held to leaving it new, and the round that gave it may
+// not read the branch while another cell waits for results. What the branch holds new of the blocks the act reads is
+// looked at then and taken as nothing: it is no version, keeps no head, and leaves the latest versions as they were, the
+// run that ends the waiting handing in all of it (decision a-version-read-at-a-rounds-end-is-that-rounds).
+#[tokio::test]
+async fn a_commit_seen_while_another_cell_waits_makes_no_version_and_keeps_no_head() {
+    let (repo, place) = started().await;
+    let committed = write(&place.dir, "design/a.md", "One.\n");
+    let waiting = entered(asked_for_a_call(false), 3, "read", &[]);
+    let mut looking = Looking::of(&reading_the_branch(), &waiting, reading(), Some(RunId(3)));
+    assert!(looking.awaiting());
+    let (head, tree) = (BlockId::from("head"), BlockId::from("tree"));
+    let seen = looking.seen(&place, std::slice::from_ref(&head)).await.unwrap();
+    let seen: Vec<(&str, &str)> = seen.iter().map(|h| (h.block.as_str(), h.content.as_str())).collect();
+    assert_eq!(seen, [("head", committed.as_str())]);
+    // Only the blocks named are looked at: the design tree, new as well, is none of them.
+    let seen = looking.seen(&place, std::slice::from_ref(&tree)).await.unwrap();
+    assert_eq!(seen.iter().map(|h| h.block.as_str()).collect::<Vec<_>>(), ["tree"]);
+    assert_eq!(looking.seen(&place, &[]).await.unwrap(), Vec::new());
+    // Nothing was taken: no latest version, no round's hand-in, no head kept under the engine's reference.
+    assert_eq!(looking.head(), None);
+    assert_eq!(looking.handed_in(&place).await.unwrap(), Vec::new());
+    let kept = format!("refs/wf-agents/{}", place.branch);
+    let resolved = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&repo.project.repo)
+        .args(["rev-parse", "--verify", "--quiet", &kept])
+        .output()
+        .expect("git runs");
+    assert!(!resolved.status.success(), "no head is kept for what was only seen");
+}
+
+// What the branch holds beyond the latest versions is all that is seen: after a read took them nothing is new, and a
+// merge on top of the head that brings only main's code is no commit of the work's own.
+#[tokio::test]
+async fn nothing_is_seen_of_what_the_latest_versions_say_or_of_a_merge_that_brings_only_mains_code() {
+    let (repo, place) = started().await;
+    write(&place.dir, "design/a.md", "One.\n");
+    let mut looking = Looking::of(&reading_the_branch(), &asked_for_a_call(true), reading(), None);
+    assert_eq!(blocks(&looking.read(&place).await.unwrap()), ["head", "tree"]);
+    let both = [BlockId::from("head"), BlockId::from("tree")];
+    assert_eq!(
+        looking.seen(&place, &both).await.unwrap(),
+        Vec::new(),
+        "the read took it"
+    );
+    commit(&repo.project.repo, "other.txt", "Good day.\n");
+    run(&place.dir, &["merge", "--no-ff", "-q", "-m", "Take main in", "main"]);
+    assert_eq!(
+        looking.seen(&place, &both).await.unwrap(),
+        Vec::new(),
+        "main's code is not the work's"
+    );
+    let built = commit(&place.dir, "farewell.txt", "Bye.\n");
+    let seen = looking.seen(&place, &both).await.unwrap();
+    assert_eq!(seen.iter().map(|h| h.block.as_str()).collect::<Vec<_>>(), ["head"]);
+    assert_eq!(seen[0].content, built);
+}
+
 // A cell on a line that only reads commits nothing, so what its calls leave open holds nothing back.
 #[tokio::test]
 async fn a_cell_that_only_reads_holds_nothing_back_while_it_waits_for_its_calls() {
