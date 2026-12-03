@@ -223,8 +223,9 @@ async fn a_request_for_a_datum_not_given_a_number_no_version_has_or_of_another_s
 }
 
 // A version as long as a plan of twenty thousand bytes is given whole, as a message gives one; one longer than a message
-// gives a version whole is given cut, with the file that holds it whole. Fails where the tool cuts at a bound of its own
-// below the message's, or gives a long version whole.
+// gives a version whole is given cut after exactly that many bytes of its content, its heading and fence before them,
+// with the file that holds it whole. Fails where the tool cuts at a bound of its own below the message's, counts its
+// heading against the bound, or gives a long version whole.
 #[tokio::test]
 async fn a_version_is_given_whole_as_far_as_a_message_gives_one_and_past_that_cut_with_its_file() {
     let bound = beside().given.bound.content_bytes;
@@ -245,10 +246,12 @@ async fn a_version_is_given_whole_as_far_as_a_message_gives_one_and_past_that_cu
     let given = given_of(&sim, &kept, dir.path()).await;
     let file = super::super::file_of(dir.path(), CallId(900));
     assert!(given.len() < bound + 1_000, "{} bytes", given.len());
+    let heading = "## `plan`, version 2, written on the line `engineer`\n\n```\n";
     assert!(
-        given.starts_with("## `plan`, version 2, written on the line `engineer`\n\n```\nA line of the plan.\n")
+        given.starts_with(&format!("{heading}A line of the plan.\n"))
             && given.ends_with(&format!(
-                "(The version is cut here: {bound} of its {} bytes are given. The whole is in the file {}.)",
+                "(The version is cut here: {} of its {} bytes are given. The whole is in the file {}.)",
+                heading.len() + bound,
                 std::fs::metadata(&file).expect("the file holds the whole").len(),
                 file.display()
             )),

@@ -115,22 +115,31 @@ pub async fn given(
         let Some(result) = (name == VERSION).then(|| work.results.get(call)).flatten() else {
             continue;
         };
-        // A version is measured as a message measures it, by its content alone: the bytes of its heading and its fence
-        // are added to the bound, so that a version a message gives whole the tool gives whole too.
-        let (whole, around) = match Gave::read(result) {
+        let (whole, content) = match Gave::read(result) {
             Some(Gave::Version { block, at }) => {
                 let given = context::given_version(flow, beside, work, &block, at)?;
                 // default: `given_version` refuses a version the work keeps no content of, so none is missing here.
                 let content = (work.contents.get(&(block, at))).map_or(0, |c| c.trim_end_matches('\n').len());
-                let around = given.len().saturating_sub(content);
-                (given, around)
+                (given, Some(content))
             }
-            Some(Gave::Said(said)) => (said, 0),
+            Some(Gave::Said(said)) => (said, None),
             // A call the engine ended itself, as one withdrawn, or answered as no tool it has, has those words.
-            None => (result.clone(), 0),
+            None => (result.clone(), None),
+        };
+        // A version is measured as a message measures it, by its content alone: one no longer than the bound is given
+        // whole, and one longer is cut after the bound's bytes of its content, its heading and its fence's opening line
+        // before them, the fence closing on its last line.
+        let bound = match content {
+            Some(content) if content <= content_bytes => whole.len(),
+            Some(content) => {
+                // default: a version with content is given in a fence, whose closing line follows a line break.
+                let closing = whole.len() - whole.rfind('\n').unwrap_or(whole.len());
+                whole.len() - closing - content + content_bytes
+            }
+            None => content_bytes,
         };
         let bound = ResultGiven {
-            bound: content_bytes + around,
+            bound,
             cut: cut_words.clone(),
             cut_each: String::new(),
         };
