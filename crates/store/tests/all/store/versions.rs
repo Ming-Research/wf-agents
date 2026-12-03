@@ -326,6 +326,7 @@ fn the_forks_of_a_work_read_back_as_written_each_with_its_round_and_what_it_took
         output_tokens: 30,
         ..Spent::NOTHING
     };
+    d.on(Event::ForkBegan { run, round: 1, n: 1 });
     d.on(Event::Forked {
         run,
         round: 1,
@@ -347,8 +348,18 @@ fn the_forks_of_a_work_read_back_as_written_each_with_its_round_and_what_it_took
         (loaded.forked[0].usd_micros, loaded.forked[1].usd_micros),
         (400_000, 250_000)
     );
+    assert_eq!(loaded.fork_began, d.work.fork_began);
+    assert_eq!(
+        (
+            loaded.fork_began[0].run,
+            loaded.fork_began[0].round,
+            loaded.fork_began[0].n
+        ),
+        (run, 1, 1)
+    );
     assert_eq!(loaded, d.work);
     assert_eq!(count(&db.path, "forked"), 2);
+    assert_eq!(count(&db.path, "fork_began"), 1);
 }
 
 // A table the store holds is only added to: the moves a work made onto the versions of its flow, what its time went to
@@ -364,6 +375,7 @@ fn a_work_changed_at_or_lacking_an_entry_of_its_moves_its_time_or_its_forks_is_r
     d.work.onto(Time(START), Some("a".to_string()), Reading::default());
     history(&mut d);
     let run = d.work.records.rounds[0].run;
+    d.on(Event::ForkBegan { run, round: 1, n: 1 });
     d.on(Event::Forked {
         run,
         round: 1,
@@ -389,8 +401,9 @@ fn a_work_changed_at_or_lacking_an_entry_of_its_moves_its_time_or_its_forks_is_r
     store.save(number, &d.work).expect("the work is saved");
     let kept = d.work;
     assert_eq!((kept.flows.len(), kept.kept_time.len(), kept.forked.len()), (2, 1, 1));
+    assert_eq!(kept.fork_began.len(), 1);
 
-    let changes: [Change; 3] = [
+    let changes: [Change; 4] = [
         |w| {
             let on = &mut w.flows[0];
             on.version = Some("b".to_string());
@@ -406,16 +419,27 @@ fn a_work_changed_at_or_lacking_an_entry_of_its_moves_its_time_or_its_forks_is_r
             f.usd_micros += 1;
             ("forked", Entry::At(f.at))
         },
+        |w| {
+            let f = &mut w.fork_began[0];
+            f.n += 1;
+            ("fork_began", Entry::At(f.at))
+        },
     ];
     for change in changes {
         let mut given = kept.clone();
         let (table, entry) = change(&mut given);
         refused(&db, &mut store, number, &given, table, entry, Divergence::Changed);
     }
-    let removals: [Change; 3] = [
+    let removals: [Change; 4] = [
         |w| ("on_flow", Entry::At(w.flows.pop().expect("a move").at)),
         |w| ("kept_time", Entry::At(w.kept_time.pop().expect("a time kept").at)),
         |w| ("forked", Entry::At(w.forked.pop().expect("a fork").at)),
+        |w| {
+            (
+                "fork_began",
+                Entry::At(w.fork_began.pop().expect("a fork that began").at),
+            )
+        },
     ];
     for removal in removals {
         let mut given = kept.clone();
