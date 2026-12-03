@@ -1158,13 +1158,22 @@ impl<A: Api> GitHub<A> {
     /// The commit of main the commit stands on: the newest commit of main it contains, when it was made and the work
     /// named by the `Work: W<n>` line of its message, as git in the project's clone says, main being as it was last
     /// fetched. None where git says no commit of main is in it, or cannot be asked.
+    ///
+    /// It starts git twice for a request, a median of 24.7 ms together (`research/fast-step-bases-measured.md`): the
+    /// second read needs the commit the first names, so one start cannot give both, and no read of the engine's records
+    /// names the newest commit of main a work's commit contains, which a commit made outside the flow also has.
     pub(super) async fn base_of(&self, commit: &str) -> Option<Base> {
         let main = super::kept_main(&self.config.remote, &self.project.main);
-        let found = git::said(&self.project.repo, &["merge-base", commit, &main]).await;
+        let found = git::said(Git::Read, &self.project.repo, &["merge-base", commit, &main]).await;
         // default: a commit that has no merge base with main, or a clone git cannot be asked in, stands on no known
         // commit of main, and its run is not judged by the commit it stood on.
         let base = found.ok().filter(|said| said.ok).map(|said| said.out)?;
-        let shown = git::said(&self.project.repo, &["show", "-s", "--format=%ct%n%B", &base]).await;
+        let shown = git::said(
+            Git::Read,
+            &self.project.repo,
+            &["show", "-s", "--format=%ct%n%B", &base],
+        )
+        .await;
         // default: as above, a commit git cannot show is no known commit of main.
         let shown = shown.ok().filter(|said| said.ok)?.out;
         let (time, message) = shown.split_once('\n')?;

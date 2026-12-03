@@ -265,8 +265,13 @@ class Requests(unittest.TestCase):
                                 "a page > row", "no::such", "a page > row"])
             self.assertEqual(code, 0)
             self.assertEqual(others.read_text(), "a page > row\nno::such\n")
-            self.assertEqual([p.name for p in results.iterdir()], ["rust.xml"])
+            # The seconds file is written as for every request; this one built and ran nothing, so it holds the two steps
+            # every request takes and no compile, link or preparing step.
+            self.assertEqual(sorted(p.name for p in results.iterdir()), ["rust.seconds.csv", "rust.xml"])
             self.assertEqual((results / "rust.xml").read_text(), "<testsuites/>\n")
+            rows = (results / "rust.seconds.csv").read_text().splitlines()
+            self.assertEqual(rows[0], "command,step,unit,seconds")
+            self.assertEqual([row.split(",")[1] for row in rows[1:]], ["finding", "own"])
             self.assertIn("no::such: no test program holds it", out.getvalue())
             self.assertIn("a page > row: not a Rust test's name", out.getvalue())
             # The results of an earlier request are never taken for this one's.
@@ -350,10 +355,10 @@ class NextestSettings(unittest.TestCase):
                                                   "--cargo-profile", "ci", "--profile", "ci", name]), code)
                 self.assertIn(said, out.getvalue())
                 if writes == "yes":
-                    self.assertEqual([p.name for p in results.iterdir()], ["rust-1.xml"])
+                    self.assertEqual(sorted(p.name for p in results.iterdir()), ["rust-1.xml", "rust.seconds.csv"])
                 else:
                     self.assertIn("Fault: nextest ended with 0", out.getvalue())
-                    self.assertEqual([p.name for p in results.iterdir()], ["rust-unbuilt.xml"])
+                    self.assertEqual(sorted(p.name for p in results.iterdir()), ["rust-unbuilt.xml", "rust.seconds.csv"])
                     [suite] = ET.parse(results / "rust-unbuilt.xml").getroot().iter("testsuite")
                     self.assertEqual(suite.get("name"), "lower::all")
                     self.assertIn("its JUnit file is not at", suite.find("error").text)
