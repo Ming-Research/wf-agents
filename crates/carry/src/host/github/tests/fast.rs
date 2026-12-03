@@ -2088,10 +2088,20 @@ async fn a_failed_test_is_said_with_its_kind_and_its_failure_before_its_long_sta
     let result = hub.named_check(&asked).await.unwrap().expect("nothing stopped it");
     let said = |result: &str| {
         let head = "- tools::tests::b: failed (test timeout) in 60 s\n  What it said:\n```\n";
-        let body = result.split_once(head).expect("the stopped test is said with its kind").1;
-        body.split_once("\n```\n").expect("what it said is fenced").0.to_string()
+        let body = result
+            .split_once(head)
+            .expect("the stopped test is said with its kind")
+            .1;
+        body.split_once("\n```\n")
+            .expect("what it said is fenced")
+            .0
+            .to_string()
     };
-    assert_eq!(said(&result), format!("{failure}\n{err}"), "what it said is in the result whole");
+    assert_eq!(
+        said(&result),
+        format!("{failure}\n{err}"),
+        "what it said is in the result whole"
+    );
     // A test with no kind is said as before.
     assert!(
         result.contains("- tools::tests::c: failed in 0.2 s\n  What it said:\n```\nc panicked\n```"),
@@ -2100,7 +2110,12 @@ async fn a_failed_test_is_said_with_its_kind_and_its_failure_before_its_long_sta
     // What a round is given is cut in its middle, where the failure's words are not.
     let words = tool().result.expect("the tool has result words");
     let body = said(&words.given(&result));
-    assert!(body.len() <= words.output_bytes, "{} of {}", body.len(), words.output_bytes);
+    assert!(
+        body.len() <= words.output_bytes,
+        "{} of {}",
+        body.len(),
+        words.output_bytes
+    );
     assert!(body.starts_with(failure), "{body}");
     assert!(body.contains(" of what it said are left out]"), "{body}");
     assert!(body.ends_with("\nstate of the work 019999 é"), "{body}");
