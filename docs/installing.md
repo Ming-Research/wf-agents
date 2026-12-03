@@ -73,10 +73,11 @@ call) ends the program at once, with the status 128 plus the signal's number and
 one. A launch that has no end, and is followed by a later launch, ended unseen: the program was killed or the machine
 lost power. The latest launch may be running.
 
-A start the engine refuses, for a fault of the settings or a data directory another engine holds, ends before the store is
-opened and keeps no launch: it is only in the log. The log is the engine's standard error: each line begins with its time
-in UTC, a line said once in a run is not said again, and as the engine ends in order it says how many lines it left out
-as repeats. A panic is said the same way, its stack after it where `RUST_BACKTRACE` asks for it. `wf-agents list` says the program the engine runs and since when, and so does the owner's page, in the bar's
+A start the engine refuses, for a fault of the settings or the flows or a data directory another engine holds, ends
+before the engine runs on the store and keeps no launch: it is only in the log. The log is the engine's standard error:
+each line begins with its time in UTC, a line said once in a run is not said again, and as the engine ends in order it
+says how many lines it left out as repeats. A panic is said the same way, its stack after it where `RUST_BACKTRACE` asks
+for it. `wf-agents list` says the program the engine runs and since when, and so does the owner's page, in the bar's
 engine part.
 
 What stays by hand, and is the installation's own: starting the engine where the system does not (the command then says

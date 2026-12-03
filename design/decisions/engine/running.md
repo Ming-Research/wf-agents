@@ -59,7 +59,7 @@ Each time the engine runs on a store, a launch is kept with its program, the tex
 - replaced: The program's commit printed once to the log, with no settings kept, was on main; the owner changed it, because after a fault the owner could not tell which code or which limit was running, and wrongly recorded costs could only be mended by guessing.
 
 ### decision a-start-the-engine-refuses-is-only-in-the-log
-A start refused for a fault of the settings or a data directory another engine holds ends before the store is opened and keeps no launch; it is said in the log with its time.
+A start refused for a fault of the settings or the flows, or for a data directory another engine holds, ends before the engine runs on the store and keeps no launch; the log says it, with its time.
 - rejected: an agent proposed keeping a launch and a refused end for a start refused for the settings or flows; the owner rejected it, because every refusing path would open the store first, a restart loop would swell the records, and a launch would no longer always have flows.
 
 ### decision the-log-says-each-line-once-with-its-time
