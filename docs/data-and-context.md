@@ -121,15 +121,24 @@ new session lacks it.
     - **All of it.** Every version, as with a dialogue.
 
     At a cell's first round there is no version it last worked from, and a datum of the second kind is filled as its
-    latest.
+    latest. Where the session lacks the version the cell last worked from, as one reopened since does, what changed
+    since that version is filled all the same, once in the session: after the latest whole where the session lacks that
+    too, and alone where it holds it. Where the change would be longer than the latest, the latest whole is filled in
+    its place, saying which version the cell last worked from. So a cell that looks again at what it looked at before
+    sees what changed in its first round, however its session began (decision a-datum-is-given-in-one-of-three-kinds).
+
+    Any other version of a datum a cell is given, the cell asks for with the tool `version`, by the datum's name and the
+    version's number among the datum's, the number a round is told it by, and is given it in the next round as a
+    datum given as its latest is filled (decision a-cell-reads-its-datas-versions-by-version).
 
     A version, and what changed in it, is filled whole only as far as a bound in the flow's words allows
     (`agents/message/given.toml`). One longer is filled as its beginning and its end, with the lines and bytes left out
-    said where they were and, after it, where the whole is kept: so that no one version makes a message longer than the
-    model takes. A block whose file says it holds test results (`holds_test_results`) is filled with what each test said
-    cut as well, to the bytes the words of the tool `run_tests` allow, so that one test does not take the room of the
-    others, and is told, as any version cut, where the records hold the whole; a result of that tool is given the same
-    way, with the file that holds the whole result. The records hold every version whole, and each test's output whole.
+    said where they were and, after it, that the tool `version` gives it whole: so that no one version makes a message
+    longer than the model takes. A block whose file says it holds test results (`holds_test_results`) is filled with
+    what each test said cut as well, to the bytes the words of the tool `run_tests` allow, so that one test does not
+    take the room of the others, and is told, as any version cut, that `version` gives the whole; a result of that tool
+    is given the same way, with the file that holds the whole result. The records hold every version whole, and each
+    test's output whole.
 
 18. The kind belongs to a cell's datum, not to the data: two cells may take the same data in different kinds.
 
@@ -153,7 +162,8 @@ new session lacks it.
     the code, is in the context of the session that read it and nowhere else, and the context manager cannot fill it
     in. Of the tree it fills in the version, the commit and the id of the tree, and what changed since the version the
     session read, as the files that changed, so that the agent reads those again; where the session has read none of
-    it, it says so. The entries of the tree that a datum names are data, and are filled in as any datum is (25).
+    it, it says so, and where the cell last worked from an earlier version, gives the files changed since that one
+    too (17). The entries of the tree that a datum names are data, and are filled in as any datum is (25).
 
 24. `AGENTS.md` is not data. It is in the system prompt of every session (decision
     the-projects-files-as-the-work-has-them): no cell watches or reads it, and none runs because of it. A session that
