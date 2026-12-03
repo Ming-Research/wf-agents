@@ -4,7 +4,7 @@
 
 Does the change that reached the agents' program through one interface (#529) make the carrier's loop over a round's
 stream take longer, by enough to matter? Since that change, `Stream::cost()` and `Stream::unpriced()`
-(`crates/carry/src/cli.rs`) ask the program's reader for the calls and the results each time they are called:
+(`crates/carry_base/src/cli.rs`) ask the program's reader for the calls and the results each time they are called:
 `Reader::calls()` builds a new list, copying each call's model name, and `Reader::results()` reads each result again.
 On main they went over the stream's own lists. The round's loop (`each` in `crates/carry/src/agents.rs`) calls both on
 every line that changes what the stream holds, and on main and after the change alike each such call prices every
