@@ -131,8 +131,8 @@ describe('the words of the page', () => {
     );
     expect(
       faultWords({
-        file: 'flow.toml',
-        field: 'lines.engineer.system[1]',
+        file: 'lines/engineer.toml',
+        field: 'rules[1]',
         what: { kind: 'noSuchRules', name: 'general' },
       }),
     ).toBe('The line names the rules general, but rules.toml beside the flows has no set general.');

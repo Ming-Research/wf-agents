@@ -62,7 +62,6 @@ export function lineKeys(line: Line): [string, string][] {
   const keys: [string, string][] = [];
   if (line.levelsAbove !== 0) keys.push(['levels_above', `${line.levelsAbove}`]);
   if (line.readsOnly) keys.push(['reads_only', 'true']);
-  if (line.system.length > 0) keys.push(['system', listed(line.system)]);
   if (line.rules.length > 0) keys.push(['rules', listed(line.rules)]);
   return keys;
 }
