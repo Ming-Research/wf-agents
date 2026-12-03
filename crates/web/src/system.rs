@@ -2603,6 +2603,8 @@ mod tests {
             short_of_time: Vec::new(),
             runs: Vec::new(),
             ending: None,
+            pulls: Vec::new(),
+            merged_outside: None,
             stops,
             live: false,
             decided: Default::default(),

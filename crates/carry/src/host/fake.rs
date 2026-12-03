@@ -15,6 +15,9 @@ use tokio::sync::Notify;
 use super::{Asking, Branch, Failed, Host, Named, NotMerged, Verdict};
 use crate::held::Stop;
 
+/// What the fake host says of the pull requests commits of main came in by: by commit, or why it cannot say.
+type Pulling = Result<BTreeMap<String, Vec<u64>>, String>;
+
 /// The host's answers, and what it was asked.
 pub(crate) struct Fake {
     main: Mutex<String>,
@@ -42,7 +45,7 @@ pub(crate) struct Fake {
     told: Mutex<Vec<Told>>,
     /// The pull requests it says a commit of main came in by, where it is given any; a commit not in it has none. With
     /// none given it has no pull requests, as the local repository.
-    pulling: Mutex<Option<Result<BTreeMap<String, Vec<u64>>, String>>>,
+    pulling: Mutex<Option<Pulling>>,
     /// What lets each answer of the pull requests commits came in by go, where it is held until then.
     pulls_held: Option<Arc<Notify>>,
 }

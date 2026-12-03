@@ -123,6 +123,9 @@ pub fn carriers_keeping(
     carry_keeping(settings, programs, data, beside, flows, Some(tokens)).map(|(carriers, _, _)| carriers)
 }
 
+/// The watches of a project's acts: of main's head, and of main's first-parent commits.
+type Watches = (Watch, LineWatch);
+
 /// The watch of main of a project's acts, with the project's name and the name of its main branch, the watch of its
 /// first-parent commits, and the watch of the nightly workflows its declaration names, where it names any.
 pub struct ProjectWatch {
@@ -420,7 +423,7 @@ fn on<H: Host>(
     tag: &str,
     given: (Words, acts::Protecting, Option<Arc<dyn service::Network>>),
     with: (Querying, tools::Said, tools::Locking),
-) -> (Arc<dyn Rounds>, Arc<dyn ToolsTrait>, (Watch, LineWatch), String) {
+) -> (Arc<dyn Rounds>, Arc<dyn ToolsTrait>, Watches, String) {
     let (acts, tools, watch, main) = parts(host, project, data, tag, given, with);
     (Arc::new(acts), Arc::new(tools), watch, main)
 }
@@ -434,7 +437,7 @@ fn parts<H: Host>(
     tag: &str,
     (words, protecting, look): (Words, acts::Protecting, Option<Arc<dyn service::Network>>),
     (query, said, lock): (Querying, tools::Said, tools::Locking),
-) -> (Acts<H>, Tools<Arc<H>>, (Watch, LineWatch), String) {
+) -> (Acts<H>, Tools<Arc<H>>, Watches, String) {
     let main = host.kept_main();
     let host = Arc::new(host);
     let acts = Acts::new(
