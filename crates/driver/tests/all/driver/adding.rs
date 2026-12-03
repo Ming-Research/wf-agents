@@ -226,14 +226,11 @@ fn the_work_is_paused_from_its_first_entry_and_holds_its_dependencies_block_and_
         assert_eq!(deps_write.by, Outsider::Outside);
         assert_eq!(deps_write.value.as_deref(), Some(deps));
         assert_eq!(h.dependencies(work).as_deref(), Some(deps));
-        // With nothing written that runs its first cell, nothing is to be done, and its own pause holds it; with the
-        // request written, it waits before its first cell for its dependencies.
+        // With nothing written that runs its first cell, nothing is to be done, and its own pause holds it: the work
+        // waits at the merge for a new version of what runs it, which its owner may write; with the request written,
+        // it waits before its first cell for its dependencies.
         if deps == MERGED {
-            assert!(
-                matches!(h.decision(work), Decision::Stalled { .. }),
-                "{:?}",
-                h.decision(work)
-            );
+            assert_eq!(h.decision(work), waits_for_what_runs_the_merge());
         } else {
             assert_eq!(h.decision(work), waits_for_dependencies("write"));
         }

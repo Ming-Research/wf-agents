@@ -2495,6 +2495,24 @@ pub fn waits_for_dependencies(cell: &str) -> Decision {
     }
 }
 
+/// The work stands at the merge of the `judged` flow with nothing new to run it, and waits for a new version of what
+/// runs it: the text, which only the writer writes, and the verdict, which the owner or the judge writes.
+pub fn waits_for_what_runs_the_merge() -> Decision {
+    Decision::Wait {
+        at: "merge".into(),
+        on: vec![
+            Waited::New {
+                block: "text".into(),
+                by: vec![Maker::Cell { cell: "write".into() }],
+            },
+            Waited::New {
+                block: "verdict".into(),
+                by: vec![Maker::Owner, Maker::Cell { cell: "judge".into() }],
+            },
+        ],
+    }
+}
+
 /// The source outside the work that writes whether the items a work depends on merged: the only one that can make a
 /// test of them hold.
 pub fn dependencies() -> Maker {
