@@ -24,6 +24,9 @@ build directory in memory (`/dev/shm`, as the measure workflow keeps its scratch
 --core 2`, which holds the measured build to processor 2 with one job. Every number is single-thread seconds (user
 plus system time of the processes), as `whole_rebuild.py` counts them, except where it says "by the clock".
 
+The second measurement, below, is taken in the same way, by the script as it is now; the first was taken by the script
+as it was at commit 92eca52b9.
+
 The build machine has no measurement gate installed: a first run on 3 December (run 47065293937) did its prepare phase
 and failed at the step that times, which needs the gate, and kept none of its numbers. So everything is measured in the
 prepare phase, without the gate, and the script prints a summary and ends with 1: the workflow keeps only what a
@@ -61,4 +64,66 @@ from merge to merge, and judge each unit and the total against their own history
 
 ## What was measured
 
-Not measured yet.
+Run 47067378541, 3 December 2026, on commit 92eca52b9 (the script as it was there), on one runner of the build machine
+(32 processors). It replayed the 14 first parents of main from 74753118e to 0cfe125c6 and measured 0cfe125c6 again 15
+times, in 9.7 minutes. Before each measurement the load average of one minute was 1.4 to 14.5 (median 7.3) and 1 to 8
+runner jobs were running (median 3). No measured build compiled a third-party crate.
+
+The total of each measurement, in single-thread seconds, in the order taken (the first from nothing, then the replay,
+then the repeats of 0cfe125c6):
+
+| | Totals |
+|---|---|
+| Replay | 9.80, 9.87, 9.98, 9.90, 9.94, 10.03, 9.99, 15.54, 10.04, 10.07, 10.08, 10.78, 12.45, 9.96 |
+| Repeats | 10.53, 10.11, 10.59, 11.32, 10.27, 10.25, 10.24, 12.76, 11.92, 10.41, 10.16, 10.14, 10.73, 10.60, 10.44 |
+
+Over the repeats, the total's median is 10.44 s, its swing 25.4 in a hundred and its standard deviation 0.75 s. Seven
+units have a median of 0.5 s or more, and all seven swing by more than 10 in a hundred:
+
+| Unit | Median (s) | Swing | Swing of the medians of three |
+|---|---|---|---|
+| carry's tests in its sources | 2.16 | 24.1 | 14.7 |
+| web's tests in its sources | 1.26 | 21.6 | 13.3 |
+| web's test program `all` | 0.78 | 20.7 | 14.8 |
+| the binary's tests in its sources | 0.62 | 48.3 | 13.6 |
+| driver's tests in its sources | 0.56 | 37.9 | 12.9 |
+| carry's test program `all` | 0.53 | 15.5 | 14.3 |
+| driver's test program `all` | 0.52 | 40.6 | 14.1 |
+
+The medians of three (five, from the repeats in order) swing by 16.7 in a hundred in the total, and every one of the
+seven units by more than 10.
+
+One merge's measurement took 24.1 s by the clock at the median of the replay (32.4 at most) and 78.3 processor seconds
+(158.1 at most); it brought 14 units up to date at the median. The first, from nothing, took 64 s by the clock and 353
+processor seconds.
+
+The replay: of its 13 changes from one commit to the next, ten moved the total by 0.11 s or less. Three did more, and
+each came back at the next commit, which changed nothing that could explain it: +5.55 at b99e503f0 and -5.49 at the
+next, +0.70 and +1.68 at c624435dd and 03f1c7fac and -2.50 at the next. Those are the swing, not the merges.
+
+By the criterion: the proposal (one build without the gate) is rejected for its swing, 25.4 in a hundred against 5,
+and the median of three is rejected too, 16.7 against 5. It is not rejected for its cost: 24.1 s against 5 minutes. One
+build under the gate was not measured: the machine has no gate installed.
+
+What the numbers show, beyond the criterion (exploratory): the swing goes one way. A slower build comes with the other
+jobs of the machine, and nothing made a build faster than the quiet ones: the six lowest repeats lie within 1.6 in a
+hundred (10.11 to 10.27), and the quiet replays within 2.3 (9.80 to 10.03). The smallest of three repeats in order is
+10.11, 10.25, 10.24, 10.14 and 10.44: within 3.2 in a hundred. The smallest of several builds was not part of the
+criterion, so the next section measures it with a criterion of its own.
+
+## A second measurement: the smallest of several builds
+
+Written on 3 December 2026, before the second measurement. The proposal: measure each merge without the gate with k
+builds in a row, and take as its reading the smallest of the k, for the total and for each unit on its own.
+
+How it is measured: one run of the measure workflow as above, with the script as it is at the commit asked for. It
+builds main's head from nothing and measures that commit 45 times in a row with
+`whole_rebuild.py --lowest`, nothing changed. The readings of k are taken from the measurements in order, k after
+another, with none shared; k is 1, 2, 3 and 5.
+
+The criterion: the proposal with a given k is rejected for its swing if, over its readings, the swing of the total is
+above 5 in a hundred, or more than one in ten of the units whose median is 0.5 s or more swing by more than 10 in a
+hundred (the rule of the first criterion). The smallest k not rejected is taken. Where every k is rejected, the
+proposal is rejected, and only one build under the gate is left. For the k taken, the largest reading of each unit over
+the median of its readings is reported: it is the least that the line a reading is judged by must stand above the
+median, so that a commit that changed nothing is not named.
