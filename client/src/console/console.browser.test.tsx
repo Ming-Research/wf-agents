@@ -1562,7 +1562,7 @@ describe('the console page', () => {
         bubbles: true,
       };
       canvas.dispatchEvent(new PointerEvent('pointermove', at));
-      await drew();
+      scene.step();
       canvas.dispatchEvent(new PointerEvent('pointerdown', at));
       canvas.dispatchEvent(new PointerEvent('pointerup', at));
     };
@@ -1595,8 +1595,10 @@ describe('the console page', () => {
       ?.querySelector('input') as HTMLInputElement;
     done.click();
     await expect.poll(() => scene.stats.items).toBe(30);
-    /// The pointer over the card of item `id`, brought into view, once a frame has found it there.
-    const over = async (id: number) => {
+    /// The pointer over the card of item `id`, brought into view, once a frame the test draws has found it there, as
+    /// the tree's own tests draw it (`click`): the browser gives a frame when it will, which costs a tenth of a second
+    /// or more each in software WebGL.
+    const over = (id: number) => {
       scene.reveal(id, scene.place().width);
       settle(scene);
       const stands = scene.cardAt(id) as { x: number; y: number };
@@ -1604,7 +1606,7 @@ describe('the console page', () => {
       const r = canvas.getBoundingClientRect();
       const at = { clientX: r.left + stands.x + 100, clientY: r.top + stands.y, bubbles: true };
       canvas.dispatchEvent(new PointerEvent('pointermove', at));
-      await drew();
+      scene.step();
     };
     const press = (on: Element, keys: KeyboardEventInit = {}) =>
       on.dispatchEvent(new KeyboardEvent('keydown', { key: 'e', bubbles: true, cancelable: true, ...keys }));
@@ -1614,11 +1616,11 @@ describe('the console page', () => {
       return scene.stats.items;
     };
     // Over item 27, done and folded over the two done items under it, `e` shows them, and again folds them.
-    await over(27);
+    over(27);
     press(document.body);
     await expect.poll(turnedItems).toBe(32);
     expect(JSON.parse(kept() ?? '')).toEqual({ 27: 'unfolded' });
-    await over(27);
+    over(27);
     press(document.body);
     await expect.poll(turnedItems).toBe(30);
     expect(JSON.parse(kept() ?? '')).toEqual({ 27: 'folded' });
@@ -1629,7 +1631,7 @@ describe('the console page', () => {
     press(field);
     field.remove();
     // Over item 10, done, with nothing under it, `e` folds nothing either.
-    await over(10);
+    over(10);
     press(document.body);
     await drew();
     expect(turnedItems()).toBe(30);
@@ -1847,7 +1849,9 @@ describe('the console page', () => {
     await drawn();
     const mark = container.querySelector('.console-help-mark') as HTMLElement;
     const panel = container.querySelector('.console-help-panel') as HTMLElement;
-    await userEvent.hover(mark, { force: true });
+    // The pointer comes onto the mark as the page hears it, which opens the panel: where it is laid out is the test, and
+    // what a pointer reaches is the test above's. The browser's own pointer costs over a second.
+    mark.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
     await expect.poll(() => panel.classList.contains('shown')).toBe(true);
     const inside = () => {
       const r = panel.getBoundingClientRect();
@@ -1897,13 +1901,14 @@ describe('the console page', () => {
   const inAddress = () => Number(/#\/console\/items\/(\d+)/.exec(window.location.hash)?.[1] ?? Number.NaN);
 
   it("walks the stops with n and N in the tree's order, an item's own in turn, round from the last to the first and back, but not in a field or with Ctrl", async () => {
-    await drawn();
+    const scene = await drawn();
     const was = window.location.hash;
-    /// Presses `k` and waits until the item `id` is selected and the page has taken it in.
+    /// Presses `k` and waits until the item `id` is selected and the page has taken it in: the address says it, and a
+    /// frame the test draws shows it.
     const walkTo = async (k: string, id: number) => {
       key(k, k === 'N' ? { shiftKey: true } : {});
       await expect.poll(inAddress).toBe(id);
-      await drew();
+      scene.step();
     };
     try {
       // With Ctrl held, or while the owner types in a field, n goes nowhere.
