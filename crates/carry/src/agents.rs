@@ -2636,6 +2636,9 @@ pub(crate) async fn see_what_a_held_read_leaves(
         return Ok(());
     }
     let mut named = carried.to_vec();
+    // default: a return that does not say what it dealt with is an act of the engine's, never the return of an
+    // agent's round, which `returns::came` always gives the names it deals with; so here it names nothing of its own,
+    // and the names the run dealt with before it stand.
     for own in came.dealt_with.as_deref().unwrap_or_default() {
         if !named.contains(own) {
             named.push(own.clone());

@@ -1582,7 +1582,11 @@ pub fn answered_by(flow: &Compiled, work: &Work, run: RunId, dealt_with: &[Block
     let mut blocks: Vec<BlockId> = Vec::new();
     for named in dealt_with {
         for block in decide::flow::stands_on(groups, named) {
-            for read in answers.get(block).map_or(&[][..], |answer| &answer.runs[..]) {
+            // A block no act after the cell writes is answered by none: no block runs an act for it.
+            let Some(answer) = answers.get(block) else {
+                continue;
+            };
+            for read in &answer.runs {
                 if !blocks.contains(read) {
                     blocks.push(read.clone());
                 }
