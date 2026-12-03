@@ -749,6 +749,9 @@ struct Held {
     /// The work's rows of runs that each asked for calls and dealt with nothing, which the limit of calls of every work
     /// on its flow is drawn from ([`history::calls_line`]). Worked out again each time the work grows.
     streaks: Vec<history::Streaked>,
+    /// The work's rounds that came back, with how long each took, which the line a round of an engine act is stopped at
+    /// is drawn from ([`history::act_line`]). Worked out again each time the work grows.
+    act_rounds: Vec<history::ActRound>,
     /// How the work stands as to the turn of its project to check and merge. Worked out again each time the work grows.
     turned: Turned,
     /// The work's rounds as the waits every work shares read them, on the version it is on ([`outage::Rounds`]). Worked
@@ -1428,6 +1431,8 @@ impl Driver {
                 Planned {
                     item: Item::new(adding, now, first.clone(), Vec::new()),
                     merging: false,
+                    merge_may_have_landed: false,
+                    merge_landed: false,
                     merge_under_way: false,
                     ended: None,
                     letting_go: false,
@@ -1516,6 +1521,8 @@ impl Driver {
                     item: held.item.clone(),
                     merging: changes::merging(&held.flow, &held.work),
                     merge_under_way: changes::merge_under_way(&held.flow, &held.work),
+                    merge_may_have_landed: changes::merge_may_have_landed(&held.flow, &held.work),
+                    merge_landed: changes::merge_landed(&held.flow, &held.work),
                     ended: match held.standing {
                         Standing::Ended(end) => Some(end),
                         _ => None,
@@ -2665,11 +2672,24 @@ impl Driver {
         lines.work_time = history::works_line(&time, policy.samples);
         // The engine's own rounds run the project's tests, which a test past its own history's line is stopped in.
         if cell.kind == flow::Kind::Engine {
+            lines.act_time = self.act_time(work, &cell.id);
             lines.test_time = self.test_time(work);
             lines.suites = self.suites(work);
             lines.on_main = self.known_on_main(work);
         }
         lines
+    }
+
+    /// How long a round of the cell's engine act may run before it is stopped, in milliseconds, by the history of the
+    /// cell's own rounds on every work of the work's flow ([`history::act_line`]): none without a policy, or where fewer
+    /// of the cell's rounds than the policy asks for are history.
+    pub fn act_time(&self, work: WorkNumber, cell: &CellId) -> Option<f64> {
+        let (policy, held) = (self.policy.as_ref()?, self.works.get(&work)?);
+        let rounds: Vec<&history::ActRound> = (self.works.values())
+            .filter(|other| other.head.flow == held.head.flow)
+            .flat_map(|other| other.act_rounds.iter())
+            .collect();
+        history::act_line(&rounds, cell, policy.samples)
     }
 
     /// How long one test of the work's project may run in the project's CI before it is stopped, in milliseconds, as
@@ -4089,6 +4109,7 @@ impl Held {
             standing: Standing::Going,
             samples: Vec::new(),
             streaks: Vec::new(),
+            act_rounds: Vec::new(),
             turned: Turned::default(),
             rounds: outage::Rounds::default(),
             warm: Vec::new(),
@@ -4136,6 +4157,7 @@ impl Held {
         };
         self.samples = samples_of(&self.flow, &self.on, &self.work, model_of(policy));
         self.streaks = history::streaks_read(&self.work, &|cell| cell_now(&self.flow, &self.on, cell));
+        self.act_rounds = history::act_rounds_read(&self.work, &|cell| cell_now(&self.flow, &self.on, cell));
         self.rounds = outage::Rounds::of(self.head.number, self.on.outline(), &self.work)?;
         if self.on.installed() {
             self.turned

@@ -135,6 +135,15 @@ pub type Reader = Box<dyn FnOnce(&Driver, Time) + Send>;
 pub enum Message {
     /// Something happened to a work: what came of a round or a call, said by what carried it out.
     Happened { work: WorkNumber, event: Event },
+    /// Something happened to a work that what carries it out waits to see kept before it goes on: answered `true`
+    /// once the event is kept with the work, and `false` where the work did not keep it, as where the work refused it
+    /// or the store did not take it: such an event is not kept to be given again, for what waits for it does not go on
+    /// without it. An answer that never comes, as the loop ends, is no answer that it was kept.
+    HappenedAndKept {
+        work: WorkNumber,
+        event: Event,
+        kept: oneshot::Sender<bool>,
+    },
     /// A fork of the round of this number of the run, the fork of this number of that round, begins: the loop records
     /// it before the fork's program is started and says so in the reply, or refuses it, saying why, while the engine is
     /// to stop and where the work does not take it or the store does not keep it.
@@ -601,6 +610,15 @@ impl Service {
                 }
                 self.hand(now, todos)?;
             }
+            Message::HappenedAndKept { work, event, kept } => {
+                let now = self.now()?;
+                // The work keeps the request where its list of merge requests grew: a work that refused it or a store
+                // that did not take it leaves it as it was.
+                let (said, todos) = self.give_event_asked_if_kept(now, work, event, |work| work.merge_sent.len())?;
+                // default: the carrier that asked has gone where its channel is closed, and the work has its record.
+                let _ = kept.send(said);
+                self.hand(now, todos)?;
+            }
             Message::ForkBegins {
                 work,
                 run,
@@ -616,27 +634,16 @@ impl Service {
                 }
                 let now = self.now()?;
                 // The work refuses a beginning of a round it never had, and the store may not keep one: the carrier is
-                // told only what the work holds, so that no program starts whose cost no record would hold.
-                // default: a work the driver does not hold keeps no beginning, so none is counted, before and after
-                // alike, and the reply is the refusal that a beginning not kept gets.
-                let begun = |driver: &Driver| driver.work(work).map_or(0, |kept| kept.work.fork_began.len());
-                let before = begun(&self.driver);
-                // default: a work with nothing held back holds none, and none is the count of what is held.
-                let held = self.held_events.get(&work).map_or(0, Vec::len);
-                let todos = self.give_event(now, work, Event::ForkBegan { run, round, n })?;
-                let said = if begun(&self.driver) > before {
-                    Ok(())
-                } else {
-                    // What the store did not keep is held to be given again once the owner lets the work on: not a
-                    // beginning answered as none, since no fork begins, and a fork asked after it takes its number.
-                    let none_left = self.held_events.get_mut(&work).is_some_and(|events| {
-                        events.truncate(held);
-                        events.is_empty()
-                    });
-                    if none_left {
-                        self.held_events.remove(&work);
-                    }
-                    Err("The engine did not keep that the fork begins.".to_string())
+                // told only what the work holds, so that no program starts whose cost no record would hold. What the
+                // store did not keep is not held to be given again, since no fork begins, and a fork asked after it
+                // takes its number.
+                let (begun, todos) =
+                    self.give_event_asked_if_kept(now, work, Event::ForkBegan { run, round, n }, |work| {
+                        work.fork_began.len()
+                    })?;
+                let said = match begun {
+                    true => Ok(()),
+                    false => Err("The engine did not keep that the fork begins.".to_string()),
                 };
                 // default: the asker of the reply has stopped waiting, so there is no one to give it to.
                 let _ = reply.send(said);
@@ -1309,6 +1316,34 @@ impl Service {
         let kept = event.clone();
         let given = self.driver.happened(now, work, event);
         self.carried(now, work, &from, kept, given)
+    }
+
+    /// Gives the driver an event of a work as [`Service::give_event`] does, and says whether the work kept it: the
+    /// count `count` reads off the work, which the event is to raise, rose, and the event was not held back for the
+    /// store. An event the store did not take is held to be given again once the owner lets the work on; one asked about
+    /// here is not, for what waits for the answer does not go on without it, and given again it would keep what was
+    /// never done.
+    fn give_event_asked_if_kept(
+        &mut self,
+        now: Time,
+        work: WorkNumber,
+        event: Event,
+        count: fn(&work::Work) -> usize,
+    ) -> Result<(bool, Vec<Todo>), Fault> {
+        // default: a work the driver does not hold has kept nothing, so none is counted, before and after alike.
+        let kept_of = |this: &Self| this.driver.work(work).map_or(0, |kept| count(kept.work));
+        // default: a work with nothing held back holds none, and none is the count of what is held.
+        let held_of = |this: &Self| this.held_events.get(&work).map_or(0, Vec::len);
+        let (kept_before, held_before) = (kept_of(self), held_of(self));
+        let todos = self.give_event(now, work, event)?;
+        let kept = kept_of(self) > kept_before && held_of(self) == held_before;
+        if !kept && let Some(events) = self.held_events.get_mut(&work) {
+            events.truncate(held_before);
+            if events.is_empty() {
+                self.held_events.remove(&work);
+            }
+        }
+        Ok((kept, todos))
     }
 
     /// Gives again what the store did not take of a work, now that the owner has let it on, in the order it came. What

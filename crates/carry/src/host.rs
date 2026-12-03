@@ -251,11 +251,14 @@ pub trait Host: Send + Sync + 'static {
     /// Merges the work's branch into main, by a commit named by the branch's title, and gives the commit the merge made
     /// main's head with. Where `checked` names the commit the check passed, only that commit is merged, and only onto
     /// a main it holds ([`NotMerged::Moved`]); a merge made already, before the engine stopped, is found first and
-    /// gives its commit. With none, the flow has no check, and what the branch holds is merged.
+    /// gives its commit. With none, the flow has no check, and what the branch holds is merged. The request to merge is
+    /// kept by the `stop` before it is sent, and what comes of it is said to the `stop` as it is known for certain
+    /// ([`Stop::merge_sent`], [`Stop::merge_settled`]): a request the engine did not keep is not sent.
     fn merge(
         &self,
         branch: &Branch<'_>,
         checked: Option<&str>,
+        stop: &mut Stop,
     ) -> impl Future<Output = Result<String, NotMerged>> + Send;
 
     /// The head of the branch, or of the pull request, that an item continues, as a work that continues it starts from
@@ -460,8 +463,8 @@ impl<H: Host> Host for Arc<H> {
         (**self).verdict(branch, commit, main, asking, repository, stop).await
     }
 
-    async fn merge(&self, branch: &Branch<'_>, checked: Option<&str>) -> Result<String, NotMerged> {
-        (**self).merge(branch, checked).await
+    async fn merge(&self, branch: &Branch<'_>, checked: Option<&str>, stop: &mut Stop) -> Result<String, NotMerged> {
+        (**self).merge(branch, checked, stop).await
     }
 
     async fn continued(&self, what: &Continues) -> Result<String, Failed> {

@@ -1291,6 +1291,34 @@ impl Hosting {
         let _ = self.to.send(Message::Happened { work: self.work, event });
     }
 
+    /// The engine is about to send a merge request for the work's pull request of this number, asking to merge the
+    /// commit `checked`. Gives whether the work kept the request, which is waited for: a request that is not kept is not
+    /// sent, so that one sent is always known to have been (decision `a-merge-request-is-kept-before-it-is-sent`). It
+    /// gives `false` where the loop has ended, and where the work did not keep it.
+    pub async fn merge_sent(&self, pull: u64, checked: String) -> bool {
+        let (reply, kept) = oneshot::channel();
+        let event = Event::MergeSent { pull, checked };
+        let message = Message::HappenedAndKept {
+            work: self.work,
+            event,
+            kept: reply,
+        };
+        if self.to.send(message).is_err() {
+            return false;
+        }
+        // default: where the loop ends before it answers, the sender is dropped and the request was not kept.
+        kept.await.unwrap_or(false)
+    }
+
+    /// The engine learned for certain whether a merge request it sent for this pull request landed: the one that asked
+    /// to merge `checked` where that is named, else the latest sent for the pull request that has no answer; said where
+    /// no request waits for its answer, it is kept for none.
+    pub fn merge_settled(&self, pull: u64, checked: Option<String>, landed: bool) {
+        let event = Event::MergeSettled { pull, checked, landed };
+        // default: where the loop has ended, the process is stopping: what is given again reads the pull request again.
+        let _ = self.to.send(Message::Happened { work: self.work, event });
+    }
+
     /// The host read a run of the project's CI, which this call or round asked for, and says how long its tests and
     /// jobs took, or that it gives no time; said again for the same run, it is kept once.
     pub fn timed(&self, reading: work::Reading) {

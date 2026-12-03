@@ -845,6 +845,30 @@ CREATE TABLE merges (
     PRIMARY KEY (work, at)
 );
 
+-- A merge request the engine sent to the host of the project's repository for the work's pull request (`pull`, its number
+-- on the host), asking to merge the commit the check before the merge judged (`checked`, whole). It is kept before the
+-- request is sent, and what came of it is in `merge_settled` once the engine knows for certain.
+CREATE TABLE merge_sent (
+    work INTEGER NOT NULL REFERENCES works (number),
+    at INTEGER NOT NULL,
+    pull INTEGER NOT NULL,
+    checked TEXT NOT NULL,
+    PRIMARY KEY (work, at)
+);
+
+-- The engine learned for certain whether the merge request kept at `sent` in `merge_sent` landed on main: `landed` is 1
+-- where the host answered that it merged, or a later read of the pull request found it merged, and 0 where the host
+-- refused the request, or a later read found the pull request open or closed. A request with no row here is not known
+-- to have landed or not.
+CREATE TABLE merge_settled (
+    work INTEGER NOT NULL,
+    at INTEGER NOT NULL,
+    sent INTEGER NOT NULL,
+    landed INTEGER NOT NULL CHECK (landed IN (0, 1)),
+    PRIMARY KEY (work, at),
+    FOREIGN KEY (work, sent) REFERENCES merge_sent (work, at)
+);
+
 -- A call of `run_tests` whose tests the budget of the project's fast workflow kept from running to their end: the
 -- engine refused it before anything ran, its tests known by the medians of their times in the project's earlier fast
 -- runs to take longer than the budget, or the run stopped a test as the budget ran out and did not start those after

@@ -78,8 +78,8 @@ pub enum Event {
     /// The work's item was cancelled, for this reason where whoever cancelled it gave one.
     Cancelled { why: Option<String> },
     /// The work's item was ended as merged by this pull request, outside the engine, for this reason where whoever
-    /// ended it gave one. A work that is stopped already, cancelled or ended, takes no such end
-    /// ([`Refused::AlreadyStopped`]).
+    /// ended it gave one. A work that is stopped already, cancelled or ended, takes no such end, nor one whose merge
+    /// round is under way or whose merge landed ([`Refused::AlreadyStopped`]).
     MergedOutside { pull: u64, why: Option<String> },
     /// The work's item, which was cancelled, was reopened, for this reason: the work no longer ends there, and is
     /// paused by the owner, as a work added is, until it is let on.
@@ -181,6 +181,18 @@ pub enum Event {
     /// The engine merged the work's branch, landing `commit` on main, where the commit the check judged, `checked`, has
     /// the same tree: kept with the work, once for each merge.
     Merged { checked: String, commit: String },
+    /// The engine is about to send a merge request for the work's pull request of this number, asking to merge the
+    /// commit `checked`, which the check judged: kept with the work before the request is sent, and once for each
+    /// request.
+    MergeSent { pull: u64, checked: String },
+    /// The engine learned for certain whether a merge request it sent for this pull request landed: the latest that has
+    /// no answer kept, and that asked to merge `checked` where that is named. Kept with the work as that request's
+    /// answer; said where there is no such request, it is kept for none.
+    MergeSettled {
+        pull: u64,
+        checked: Option<String>,
+        landed: bool,
+    },
     /// The host of the work's repository read a run of the project's CI, which a call of `run_tests` or a round of the
     /// check asked for, and says how long its tests and jobs took, or that it gives no time: kept with the work where
     /// the same run is not kept already.

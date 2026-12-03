@@ -80,6 +80,65 @@ fn a_merge_outside_the_engine_is_refused_for_a_work_whose_merge_has_a_run_under_
     assert_eq!(w.refused(outside()), Refused::AlreadyStopped);
 }
 
+/// The work with its merge's round under way, and the run of the merge.
+fn merging() -> (W, RunId) {
+    let (mut w, write, _) = W::requested();
+    w.lets_merge();
+    let judge = round(&w.returns(write, hands_in(&[("text", None)]))).0;
+    let merge = round(&w.returns(judge, hands_in(&[("verdict", Some("yes"))]))).0;
+    (w, merge)
+}
+
+/// The round of the run fails in passing: the work waits to try it again.
+fn failed_in_passing(run: RunId) -> Event {
+    Event::Failed {
+        run,
+        why: "GitHub did not answer.".to_string(),
+        failure: decide::run::Failure::Passing,
+        resets: None,
+        hindrance: None,
+        spent: spent(1),
+    }
+}
+
+// A work whose merge's round failed and waits to try again takes a merge outside the engine, which abandons the run:
+// the run being open is no reason to refuse it. Fails where a merge outside is refused for an open run of the last
+// cell alone.
+#[test]
+fn a_merge_outside_the_engine_is_taken_by_a_work_whose_merge_round_failed_and_waits_to_try_again() {
+    let (mut w, merge) = merging();
+    w.on(failed_in_passing(merge));
+    w.on(outside());
+    assert!(w.work.records.merged_outside().is_some(), "the merge outside is kept");
+    assert!(abandoned(&w).contains(&merge), "the run of the merge is abandoned");
+}
+
+// The same work whose merge request the engine sent and has no answer to takes it too: it is the owner's word that the
+// pull request merged. Once the engine's own request is known to have landed, the work ends as merged, not as merged
+// outside, and it is refused, changing nothing.
+#[test]
+fn a_merge_outside_the_engine_is_refused_once_the_engines_own_merge_landed_and_not_while_it_has_no_answer() {
+    let sent = Event::MergeSent {
+        pull: 7,
+        checked: "c0ffee".to_string(),
+    };
+    let landed = Event::MergeSettled {
+        pull: 7,
+        checked: Some("c0ffee".to_string()),
+        landed: true,
+    };
+    let (mut w, merge) = merging();
+    w.on(sent.clone());
+    w.on(failed_in_passing(merge));
+    w.on(outside());
+    assert!(w.work.records.merged_outside().is_some(), "the merge outside is kept");
+    let (mut w, merge) = merging();
+    w.on(sent);
+    w.on(landed);
+    w.on(failed_in_passing(merge));
+    assert_eq!(w.refused(outside()), Refused::AlreadyStopped);
+}
+
 #[test]
 fn after_a_merge_outside_the_engine_a_cancel_a_second_merge_and_a_reopen_are_refused_and_change_nothing() {
     let (mut w, ..) = W::requested();

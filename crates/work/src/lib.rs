@@ -89,6 +89,10 @@ pub struct Work {
     /// Each merge the engine made of the work's branch, with the commit the check judged and the commit the merge
     /// landed, in order.
     pub merges: Vec<Merged>,
+    /// Each merge request the engine sent for the work's pull request, in order, kept before the request was sent.
+    pub merge_sent: Vec<MergeSent>,
+    /// Each time the engine learned for certain whether a merge request it sent landed, in order.
+    pub merge_settled: Vec<MergeSettled>,
     /// Why the work's item was cancelled, by the place of each cancel, as whoever cancelled it said; none for a cancel
     /// where nothing was said, as one kept before a cancel said why.
     pub why_cancelled: BTreeMap<Seq, String>,
@@ -135,6 +139,8 @@ impl Work {
             short_of_time,
             pulls,
             merges,
+            merge_sent,
+            merge_settled,
             why_cancelled,
             why_reopened,
             flows,
@@ -166,6 +172,8 @@ impl Work {
             short_of_time: short_of_time.clone(),
             pulls: pulls.clone(),
             merges: merges.clone(),
+            merge_sent: merge_sent.clone(),
+            merge_settled: merge_settled.clone(),
             why_cancelled: why_cancelled.clone(),
             why_reopened: why_reopened.clone(),
             flows: flows.clone(),
@@ -230,6 +238,8 @@ impl Work {
             .chain(self.short_of_time.iter().map(|s| s.at))
             .chain(self.pulls.iter().map(|p| p.at))
             .chain(self.merges.iter().map(|m| m.at))
+            .chain(self.merge_sent.iter().map(|m| m.at))
+            .chain(self.merge_settled.iter().map(|m| m.at))
             .chain(self.flows.iter().map(|f| f.at))
             .chain(self.kept_time.iter().map(|k| k.at))
             .chain(self.talked.iter().map(|t| t.at))
@@ -295,6 +305,26 @@ impl Work {
             })
     }
 
+    /// Whether a merge request the engine sent for the work may be on main: the latest has no answer yet, or its answer
+    /// is that it landed. A request answered as not landed is no longer in doubt, and a work that sent none has none.
+    pub fn merge_may_have_landed(&self) -> bool {
+        let Some(sent) = self.merge_sent.last() else {
+            return false;
+        };
+        self.merge_settled
+            .iter()
+            .find(|s| s.sent == sent.at)
+            .is_none_or(|s| s.landed)
+    }
+
+    /// Whether the latest merge request the engine sent for the work is known to have landed.
+    pub fn merge_landed(&self) -> bool {
+        let Some(sent) = self.merge_sent.last() else {
+            return false;
+        };
+        self.merge_settled.iter().any(|s| s.sent == sent.at && s.landed)
+    }
+
     /// Whether a round of the work or a tool run for it is under way: a round began and has not ended, whatever became
     /// of its run, or a call of a tool was made and has no result. Either may change what the work's branch and
     /// worktree hold at any moment.
@@ -348,6 +378,30 @@ pub struct Merged {
     pub checked: String,
     /// The commit the merge landed on main, whole.
     pub commit: String,
+}
+
+/// A merge request the engine sent for the work's pull request, kept before the request was sent: the pull request's
+/// number on the host and the commit the check judged, which the request asks to merge. What came of it is in
+/// [`MergeSettled`], once the engine knows for certain. A [`Merged`] is another thing: the commit main came to, kept
+/// once main's head was read.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MergeSent {
+    /// The place of the entry in the order of what happened to the work.
+    pub at: Seq,
+    pub pull: u64,
+    /// The commit the check judged, whole.
+    pub checked: String,
+}
+
+/// The engine learned for certain whether the merge request kept at `sent` landed: the host answered that it merged or
+/// refused it, or a later read of the pull request found it merged, or not merged.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MergeSettled {
+    /// The place of the entry in the order of what happened to the work.
+    pub at: Seq,
+    /// The place of the merge request it answers.
+    pub sent: Seq,
+    pub landed: bool,
 }
 
 /// A time, as whatever drives the engine reads its clock: milliseconds since the start of 1970. The engine reads no
@@ -712,6 +766,41 @@ mod tests {
             }
         );
         assert_eq!(work.tick(), Seq(9), "a fork's place is one the next entry follows");
+    }
+
+    // A merge request the engine sent may be on main until it is answered as not landed: unanswered, or answered as
+    // landed; a request answered as not landed is no doubt, and the latest request is the one that counts.
+    #[test]
+    fn a_merge_request_may_have_landed_until_it_is_answered_as_not_landed() {
+        let sent = |at, pull| MergeSent {
+            at: Seq(at),
+            pull,
+            checked: "abc".to_string(),
+        };
+        let settled = |at, sent, landed| MergeSettled {
+            at: Seq(at),
+            sent: Seq(sent),
+            landed,
+        };
+        let mut work = Work::default();
+        assert!(!work.merge_may_have_landed(), "no request was sent");
+        assert!(!work.merge_landed());
+        work.merge_sent.push(sent(3, 7));
+        assert!(work.merge_may_have_landed(), "no answer");
+        assert!(!work.merge_landed(), "no answer is no landing known");
+        work.merge_settled.push(settled(4, 3, false));
+        assert!(!work.merge_may_have_landed(), "answered as not landed");
+        // A second request is unanswered: it is the latest, and the answer to the first does not count for it.
+        work.merge_sent.push(sent(5, 7));
+        assert!(work.merge_may_have_landed());
+        work.merge_settled.push(settled(6, 5, true));
+        assert!(work.merge_may_have_landed(), "answered as landed");
+        assert!(work.merge_landed());
+        assert_eq!(
+            work.tick(),
+            Seq(7),
+            "a request and its answer are places as any other entry is"
+        );
     }
 
     // A fork that began is unended until a fork of its run and round is kept after it, which ends the earliest begun

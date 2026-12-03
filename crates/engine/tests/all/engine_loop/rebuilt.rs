@@ -25,6 +25,8 @@ fn rebuilt(work: &Work) -> Work {
         fork_began: work.fork_began.clone(),
         pulls: work.pulls.clone(),
         merges: work.merges.clone(),
+        merge_sent: work.merge_sent.clone(),
+        merge_settled: work.merge_settled.clone(),
         why_cancelled: work.why_cancelled.clone(),
         why_reopened: work.why_reopened.clone(),
         flows: work.flows.clone(),
