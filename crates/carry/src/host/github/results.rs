@@ -783,10 +783,10 @@ AssertionError: expected 1 to be 2 // Object.is equality
         assert_eq!(run.unbuilt[0].unit, "config::probe_broken");
     }
 
-    // The timings of a measurement, as the measure workflow writes them: a testcase named as the measurement for each timing
-    // in a testsuite named for what was timed, and the workflow's median of each side in a testsuite of its own. Each
-    // is read with its unit and its time, in the order of the file, and a name asked for has every one of them.
-    // Milliseconds alone; the one test that the reader gives the suites the measure workflow writes.
+    // A name timed in several testsuites, one of them named twice: a testcase for each timing in a testsuite named for
+    // what was timed, and a median of each in a testsuite of its own. Each is read with its unit and its time, in the
+    // order of the file, and a name asked for has every one of them. Milliseconds alone. A measurement's CSV is read by
+    // `metrics.rs`, not here.
     #[test]
     fn the_timings_of_a_measurement_are_read_with_what_was_timed_and_in_the_order_written() {
         let xml = r#"<testsuites>
