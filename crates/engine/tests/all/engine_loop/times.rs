@@ -45,9 +45,9 @@ fn every_entry_one_event_adds_has_that_events_time_and_a_later_events_entries_th
     assert_eq!(w.work.moments.len(), 3);
 }
 
-// The moment an event takes carries the launch its `Taken` names, and the launch of each entry is that of the latest moment
-// at or before its place; an event given a bare time, as a test or a simulation gives it, names none. Fails where the
-// launch is dropped, kept for the wrong moment or read from a later one.
+// The moment an event takes carries the launch its `Taken` names, and the launch of each entry is that of the latest
+// moment at or before its place; an event given `Taken::from(time)`, as a test or a simulation gives it, names none.
+// Fails where the launch is dropped, kept for the wrong moment or read from a later one.
 #[test]
 fn the_moment_of_an_event_names_the_launch_its_taken_names_and_each_entry_reads_the_latest_before_it() {
     let mut w = W::new();
