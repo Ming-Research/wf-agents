@@ -216,7 +216,7 @@ fn a_file_made_before_launches_were_kept_gets_the_tables_and_the_moments_column(
         file.execute_batch(SCHEMA_1).expect("the first schema is made");
         file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
             .expect("its version is written");
-        migrate_before(&file, "202612030900");
+        migrate_before(&file, "202612040000");
         let has: bool = file
             .query_row(
                 "SELECT count(*) > 0 FROM sqlite_master WHERE name = 'launches'",
