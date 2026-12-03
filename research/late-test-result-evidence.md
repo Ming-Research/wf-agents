@@ -12,9 +12,11 @@ for the jobs of a run that GitHub says has ended. It is kept until that wait is 
 2. `held` has no row for call 161 (nor for any call of W397 in that stretch). A call the host cannot carry out for now,
    as one that meets GitHub's limit or a lost connection, is held and leaves a row, so call 161 was not held: its wait
    went on, and nothing was recorded of it.
-3. The result recorded for call 161 has its `test` job passed (9 s, 10 tests passed) and no `lint` job, although the
-   request named lint (the item says so). Calls 164 and 194 of the same work, which also named lint, each have a
-   `lint` row; a job that is neither passed nor failed has no time and so, it seems from the rows, no entry.
+3. The result given for call 161 (the work's `test_runs` block, version 1520) says: "10 of the 10 tests passed; 0 of
+   the 1 checks passed", and lists the jobs as "lint: not complete" (job 144552772522) and "test: passed in 9 s". So
+   the last read of the run's jobs, 25 minutes after the run ended, still listed lint as pending or queued: that was
+   seen. The `timed_jobs` rows of the call hold only `test`, as a job that is neither passed nor failed has no time
+   and no row; calls 164 and 194 of the same work, which also named lint, each have a `lint` row.
 4. W419's call 19 (asked 09:49:01 UTC the same day) took 1,529 seconds, and its record also has only the `test` job.
    Whether it named lint is not in the records the agent may read.
 5. The fast workflow's `too_long` in `wf-agents.toml` is 25 minutes, 1,500 seconds. Both delays are that plus about 30
@@ -31,9 +33,11 @@ Times are of the records' `moments`, which exist for about one place in three, s
 `ended_jobs` reads the run's jobs again, with the entity tag of the last answer, until none is pending or queued, or until
 `too_long` has passed since its first read; then it gives the jobs as they stand. A job that is listed as pending or
 queued for the whole time, with the run completed, makes the call wait the whole `too_long`, and the job leaves no row.
-This fits points 1, 3 and 4. It is inferred: the jobs list GitHub gave in those minutes is not in the records.
+This fits points 1, 3 and 4. What is inferred is why the list held lint unended: the reads in between are not in the
+records.
 
 ## What is not known
 
-What GitHub's list of jobs said of run 47190058533 during those 25 minutes, and why. No record holds it, the engine's
-log has no times, and an agent may not reach GitHub, so it has not been seen.
+Whether the jobs list read in those 25 minutes was an old answer that GitHub kept confirming as unchanged (304 on the
+entity tag the engine sent), or GitHub's own list was behind. The records hold only the last read's words, the engine's
+log has no times, and an agent may not reach GitHub, so which of the two it was has not been seen.
