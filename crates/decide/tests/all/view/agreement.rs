@@ -26,6 +26,15 @@ fn the_views_decision_is_what_the_walk_decides() {
     }
 }
 
+// The context manager reads the versions each datum is told by from the view, in place of reading them again: they are
+// the versions as the walk reads them by the flow, with each point the owner ruled on marked.
+#[test]
+fn the_views_versions_are_those_as_the_walk_reads_them_by_the_flow() {
+    for w in steps() {
+        assert_eq!(seen(&w).blocks, decide::ruled_versions(&w.flow, &w.records));
+    }
+}
+
 #[test]
 fn what_a_cell_needs_is_the_reasons_the_walk_gives_when_it_runs_that_cell() {
     let mut w = planned();

@@ -151,9 +151,11 @@ fn entered(
         true => Held::default(),
         false => held(flow, work, line, run, number, began),
     };
+    // What the walk reads of the records, once for the entry: it is the same for each datum.
+    let seen = decide::view(&flow.flow, &records);
     // The versions as the walk reads them by the flow, so that a point the owner ruled on is new to no cell here as
-    // there (design document `data-and-context`, 39).
-    let versions = decide::ruled_versions(&flow.flow, &records);
+    // there (design document `data-and-context`, 39): the view's own, which is what `decide::ruled_versions` gives.
+    let versions = &seen.blocks;
     let own = |v: &VersionView| matches!(v.by, Writer::Run(r) if of_cell(&records, r, cell));
     // A version is told by its number among the versions of its datum (decision
     // a-version-is-numbered-within-its-datum).
@@ -178,8 +180,6 @@ fn entered(
     // What each datum fills, by its name.
     let mut filling: BTreeMap<&BlockId, Vec<Fill>> = BTreeMap::new();
     let data = message::given(flow, words, cell);
-    // What the walk reads of the records, once for the entry: it is the same for each datum.
-    let seen = decide::view(&flow.flow, &records);
     let written = decide::versions(&records);
     for given in &data {
         let block = &given.block;
