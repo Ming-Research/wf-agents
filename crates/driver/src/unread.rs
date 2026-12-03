@@ -692,26 +692,11 @@ mod tests {
         let text = r#"
             name = "asking"
             order = ["write", "merge"]
+            card = ["text"]
             [limits]
             runs = 3
             returns = 2
             calls = 3
-            [lines.main]
-            [blocks.request]
-            people = true
-            [blocks.main]
-            outside = "main"
-            [blocks.text]
-            [blocks.notes]
-            [blocks.write_questions]
-            outside = "answer"
-            [blocks.write_words]
-            outside = "words"
-            [blocks.write_words.writes]
-            owner = "The owner:\n\n{words}"
-            reply = "An agent:\n\n{reply}"
-            [blocks.merged]
-            shown = true
         "#;
         let write = r#"
             title = "Write"
@@ -739,23 +724,27 @@ mod tests {
                 .iter()
                 .map(|(id, text)| (id.to_string(), text.to_string()))
                 .collect(),
-            files: [(
-                flow::waits_file(),
-                include_str!("../../../flow/agents/waits.toml").to_string(),
-            )]
-            .into(),
-            ..Source::default()
+            files: test_support::texts(&[
+                (&flow::waits_file(), include_str!("../../../flow/agents/waits.toml")),
+                ("lines/main.toml", ""),
+                ("blocks/request.toml", "from = \"owner\"\n"),
+                ("blocks/main.toml", "from = \"main\"\n"),
+                ("blocks/text.toml", ""),
+                ("blocks/notes.toml", ""),
+                ("blocks/write_questions.toml", "from = \"answer\"\n"),
+                (
+                    "blocks/write_words.toml",
+                    "from = \"words\"\n[writes]\nowner = \"The owner:\\n\\n{words}\"\nreply = \"An agent:\\n\\n{reply}\"\n",
+                ),
+                ("blocks/merged.toml", "shown = true\n"),
+            ]),
         };
         let has = Has {
             sources: ["answer", "main", "words"].iter().map(|s| s.to_string()).collect(),
             acts: ["merge".to_string()].into(),
             ..Has::default()
         };
-        // A definition in one file names no card; the flow that is laid out one thing to a file does, and the card is set
-        // as that does.
-        let mut flow = compile(&source, &has).expect("the definition compiles");
-        flow.card = vec![block("text")];
-        flow
+        compile(&source, &has).expect("the definition compiles")
     }
 
     // The flow says which block is a cell's words and which blocks its card shows, and what is new follows it: a cell's

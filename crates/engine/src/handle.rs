@@ -1749,23 +1749,18 @@ mod tests {
             runs = 3
             returns = 2
             calls = 3
-            [lines.main]
-            [blocks.request]
-            people = true
-            [blocks.text]
-            shown = true
         "#;
         let write = "title = \"Write\"\nkind = \"agent\"\neffort = \"high\"\nline = \"main\"\ntask = \"Do it.\"\n\
                      watches = [\"request\"]\noutputs = [\"text\"]\n[kinds]\nrequest = \"last_and_latest\"\n";
         let source = Source {
             flow: text.to_string(),
             cells: [("write".to_string(), write.to_string())].into(),
-            files: [(
-                flow::waits_file(),
-                include_str!("../../../flow/agents/waits.toml").to_string(),
-            )]
-            .into(),
-            ..Source::default()
+            files: test_support::texts(&[
+                (&flow::waits_file(), include_str!("../../../flow/agents/waits.toml")),
+                ("lines/main.toml", ""),
+                ("blocks/request.toml", "from = \"owner\"\n"),
+                ("blocks/text.toml", "shown = true\n"),
+            ]),
         };
         compile(&source, &Has::default()).expect("the definition compiles")
     }

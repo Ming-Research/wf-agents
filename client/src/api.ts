@@ -22,8 +22,6 @@ export interface Line {
   file: string;
   /// Its agents only read.
   readsOnly: boolean;
-  /// The parts of its system prompt, as written; none where it names only the rules it takes.
-  system: string[];
   /// The sets of rules for its agents, as written.
   rules: string[];
 }
@@ -213,14 +211,10 @@ export type What =
   | { kind: 'engineHasTools' }
   | { kind: 'unknownAct'; act: string }
   | { kind: 'unknownTool'; tool: string }
-  /// A line names a set of rules the flow has no file for.
+  /// A line names a set of rules there is none of.
   | { kind: 'noSuchRules'; name: string }
   /// A line names among its sets of rules a part the engine places in every system prompt itself.
   | { kind: 'enginePart'; name: string }
-  /// A set of the flow's rules has the name of a part the engine places in every system prompt itself.
-  | { kind: 'rulesNamedAsEnginePart'; name: string }
-  /// A set of the flow's rules that no line names.
-  | { kind: 'unusedRules'; name: string }
   /// A line says its agents change only the project's tests, and that they only read.
   | { kind: 'readsOnlyAndTestsOnly' }
   | { kind: 'valuesEmpty' }

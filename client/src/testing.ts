@@ -213,7 +213,6 @@ export function flowOf(
       levelsAbove: 0,
       file: `lines/${l}.toml`,
       readsOnly: false,
-      system: [],
       rules: [],
       ...lines[l],
     }),

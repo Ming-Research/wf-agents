@@ -68,70 +68,73 @@ pub fn beside() -> BTreeMap<String, String> {
     .into()
 }
 
-/// A flow compiled from the text of its files, beside it the words the engine says to the owner, as beside the
-/// repository's flows.
-pub fn compiled(flow: &str, cells: &[(&str, &str)]) -> Compiled {
+/// The words beside the flows, with these files of a flow, each by its path.
+pub fn beside_with(parts: &[(&str, &str)]) -> BTreeMap<String, String> {
+    let mut files = beside();
+    files.extend(test_support::texts(parts));
+    files
+}
+
+/// A flow compiled from the text of its `flow.toml`, of its other files by their paths (its lines, blocks and tests)
+/// and of its cells by their ids, beside it the words the engine says to the owner, as beside the repository's flows.
+pub fn compiled(flow: &str, parts: &[(&str, &str)], cells: &[(&str, &str)]) -> Compiled {
     let source = Source {
         flow: flow.to_string(),
-        cells: (cells.iter())
-            .map(|(id, text)| (id.to_string(), text.to_string()))
-            .collect(),
-        files: beside(),
-        ..Default::default()
+        cells: test_support::texts(cells),
+        files: beside_with(parts),
     };
     compile(&source, &has()).expect("the definition compiles")
 }
 
 /// The block the driver writes as the owner starts a work, which runs the first cell of each flow.
-const START_BLOCK: &str = r#"
-        [blocks.start]
-        outside = "start"
-        writes = { text = "The owner started the work." }
-"#;
+pub const START_BLOCK: (&str, &str) = (
+    "blocks/start.toml",
+    "from = \"start\"\nwrites = { text = \"The owner started the work.\" }\n",
+);
 
-/// The dependencies block, which the driver writes, and the named test the first cell of a flow waits on: that every
-/// item the work's item depends on has merged or was cancelled.
-const DEPENDENCIES_BLOCK: &str = r#"
-        [blocks.deps]
-        values = ["waiting", "merged"]
-        outside = "dependencies"
-        writes = { merged = "Every item this one depends on has merged.", waiting = "Waits for the items {items} to merge.", between = ", " }
-        [tests.ready]
-        says = "Every item this one depends on has merged"
-        kind = "all"
-        reads = ["deps"]
-        is = "merged"
-"#;
+/// The dependencies block, which the driver writes.
+pub const DEPENDENCIES_BLOCK: (&str, &str) = (
+    "blocks/deps.toml",
+    "values = [\"waiting\", \"merged\"]\nfrom = \"dependencies\"\n\
+     writes = { merged = \"Every item this one depends on has merged.\", \
+     waiting = \"Waits for the items {items} to merge.\", between = \", \" }\n",
+);
+
+/// The named test the first cell of a flow waits on: that every item the work's item depends on has merged or was
+/// cancelled.
+pub const READY_TEST: (&str, &str) = (
+    "tests/ready.toml",
+    "says = \"Every item this one depends on has merged\"\nkind = \"all\"\nreads = [\"deps\"]\nis = \"merged\"\n",
+);
 
 /// A writer that waits for the items its item depends on to have merged, and reads a request and the opinions on what
 /// it wrote; a judge that writes opinions for it and a verdict, a choice, yes until it is written; and the merge, the
 /// engine's own cell, which waits while the verdict is no.
 /// Returns may be sent back twice, a run may make three calls, and a cell may go round three times.
 pub fn judged() -> Compiled {
-    let flow = format!(
-        r#"
+    let flow = r#"
         name = "judged"
         order = ["write", "judge", "merge"]
         [limits]
         runs = 3
         returns = 2
         calls = 3
-        [lines.main]
-        [lines.other]
-        [blocks.request]
-        people = true
-        [blocks.opinions]
-        people = true
-        [blocks.text]
-        [blocks.verdict]
-        values = ["yes", "no"]
-        default = "yes"
-        people = true
-        [blocks.merged]
-        shown = true
-        {START_BLOCK}
-        {DEPENDENCIES_BLOCK}"#
-    );
+    "#;
+    let parts = [
+        ("lines/main.toml", ""),
+        ("lines/other.toml", ""),
+        ("blocks/request.toml", "from = \"owner\"\n"),
+        ("blocks/opinions.toml", "from = \"owner\"\n"),
+        ("blocks/text.toml", ""),
+        (
+            "blocks/verdict.toml",
+            "values = [\"yes\", \"no\"]\ndefault = \"yes\"\nfrom = \"owner\"\n",
+        ),
+        ("blocks/merged.toml", "shown = true\n"),
+        START_BLOCK,
+        DEPENDENCIES_BLOCK,
+        READY_TEST,
+    ];
     let write = r#"
         title = "Write"
         kind = "agent"
@@ -167,29 +170,29 @@ pub fn judged() -> Compiled {
         watches = ["text", "verdict"]
         outputs = ["merged"]
     "#;
-    compiled(&flow, &[("write", write), ("judge", judge), ("merge", merge)])
+    compiled(flow, &parts, &[("write", write), ("judge", judge), ("merge", merge)])
 }
 
 /// A draft that waits for the items its item depends on to have merged and is run by the owner's start and a request,
 /// and the merge.
 pub fn short() -> Compiled {
-    let flow = format!(
-        r#"
+    let flow = r#"
         name = "short"
         order = ["draft", "merge"]
         [limits]
         runs = 2
         returns = 2
         calls = 3
-        [lines.main]
-        [blocks.request]
-        people = true
-        [blocks.plan]
-        [blocks.merged]
-        shown = true
-        {START_BLOCK}
-        {DEPENDENCIES_BLOCK}"#
-    );
+    "#;
+    let parts = [
+        ("lines/main.toml", ""),
+        ("blocks/request.toml", "from = \"owner\"\n"),
+        ("blocks/plan.toml", ""),
+        ("blocks/merged.toml", "shown = true\n"),
+        START_BLOCK,
+        DEPENDENCIES_BLOCK,
+        READY_TEST,
+    ];
     let draft = r#"
         title = "Draft"
         kind = "agent"
@@ -211,28 +214,27 @@ pub fn short() -> Compiled {
         watches = ["plan"]
         outputs = ["merged"]
     "#;
-    compiled(&flow, &[("draft", draft), ("merge", merge)])
+    compiled(flow, &parts, &[("draft", draft), ("merge", merge)])
 }
 
 /// A writer, run by the owner's start and a request, and the merge, with no dependencies block: a work on it does not
 /// wait for other items.
 pub fn plain() -> Compiled {
-    let flow = format!(
-        r#"
+    let flow = r#"
         name = "plain"
         order = ["write", "merge"]
         [limits]
         runs = 2
         returns = 2
         calls = 3
-        [lines.main]
-        [blocks.request]
-        people = true
-        [blocks.text]
-        [blocks.merged]
-        shown = true
-        {START_BLOCK}"#
-    );
+    "#;
+    let parts = [
+        ("lines/main.toml", ""),
+        ("blocks/request.toml", "from = \"owner\"\n"),
+        ("blocks/text.toml", ""),
+        ("blocks/merged.toml", "shown = true\n"),
+        START_BLOCK,
+    ];
     let write = r#"
         title = "Write"
         kind = "agent"
@@ -253,28 +255,27 @@ pub fn plain() -> Compiled {
         watches = ["text"]
         outputs = ["merged"]
     "#;
-    compiled(&flow, &[("write", write), ("merge", merge)])
+    compiled(flow, &parts, &[("write", write), ("merge", merge)])
 }
 
 /// A flow whose first cell is the engine's act that starts a work, which makes the work's branch, and then the merge:
 /// the flow of a work whose item may continue a branch or a pull request. It is not among [`flows`], and a test that
 /// needs it opens the driver on it.
 pub fn placing() -> Compiled {
-    let flow = format!(
-        r#"
+    let flow = r#"
         name = "placing"
         order = ["place", "merge"]
         [limits]
         runs = 2
         returns = 2
         calls = 3
-        [lines.main]
-        [blocks.place]
-        shown = true
-        [blocks.merged]
-        shown = true
-        {START_BLOCK}"#
-    );
+    "#;
+    let parts = [
+        ("lines/main.toml", ""),
+        ("blocks/place.toml", "shown = true\n"),
+        ("blocks/merged.toml", "shown = true\n"),
+        START_BLOCK,
+    ];
     let place = r#"
         title = "Place"
         kind = "engine"
@@ -289,7 +290,7 @@ pub fn placing() -> Compiled {
         watches = ["place"]
         outputs = ["merged"]
     "#;
-    compiled(&flow, &[("place", place), ("merge", merge)])
+    compiled(flow, &parts, &[("place", place), ("merge", merge)])
 }
 
 /// A flow whose block of the driver's source `start` is a choice, which no flow the engine runs has: what begins a work
@@ -303,17 +304,17 @@ pub fn choosing() -> Compiled {
         runs = 2
         returns = 2
         calls = 3
-        [lines.main]
-        [blocks.place]
-        shown = true
-        [blocks.merged]
-        shown = true
-        [blocks.start]
-        values = ["go", "stay"]
-        default = "go"
-        outside = "start"
-        writes = { text = "The owner started the work." }
     "#;
+    let parts = [
+        ("lines/main.toml", ""),
+        ("blocks/place.toml", "shown = true\n"),
+        ("blocks/merged.toml", "shown = true\n"),
+        (
+            "blocks/start.toml",
+            "values = [\"go\", \"stay\"]\ndefault = \"go\"\nfrom = \"start\"\n\
+             writes = { text = \"The owner started the work.\" }\n",
+        ),
+    ];
     let place = r#"
         title = "Place"
         kind = "engine"
@@ -328,7 +329,7 @@ pub fn choosing() -> Compiled {
         watches = ["place"]
         outputs = ["merged"]
     "#;
-    compiled(flow, &[("place", place), ("merge", merge)])
+    compiled(flow, &parts, &[("place", place), ("merge", merge)])
 }
 
 /// Every flow the driver is given.
