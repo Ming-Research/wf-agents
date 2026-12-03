@@ -2442,7 +2442,9 @@ mod tests {
     /// The lines of the real stream with its first call repeated `calls - 1` times, each with a message and a tool of
     /// its own, then its second call and its result.
     fn repeated(calls: usize) -> Vec<String> {
-        let all: Vec<&str> = include_str!("../../carry/tests/fixtures/stream.jsonl").lines().collect();
+        let all: Vec<&str> = include_str!("../../carry/tests/fixtures/stream.jsonl")
+            .lines()
+            .collect();
         let starts: Vec<usize> = (0..all.len())
             .filter(|n| all[*n].contains("\"message_start\""))
             .collect();
