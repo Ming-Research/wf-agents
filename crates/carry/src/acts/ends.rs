@@ -1124,8 +1124,9 @@ fn after_failures(mut round: Round, failures: usize) -> Round {
 }
 
 // The round of the third try, the two before it having failed in passing, is stopped at three lines, not at the line
-// alone, and says which try it is. Fails where the limit does not grow with the tries: it is stopped at a tenth of a
-// second. Under a second alone: a repository on disk and the fake host; the line is a tenth of a second.
+// alone, and says which try it is. Fails where the limit does not grow with the tries: it is stopped at the line, a
+// third of the time. The line is 25 milliseconds, so that three lines are well under the 0.2 seconds one test may take
+// beside the repository on disk and the fake host.
 #[tokio::test]
 async fn the_third_try_of_a_round_held_by_the_repository_is_stopped_at_three_lines() {
     let repo = Repo::new("true");
@@ -1136,7 +1137,7 @@ async fn the_third_try_of_a_round_held_by_the_repository_is_stopped_at_three_lin
     let acts = acts(&repo, Fake::new(&main));
     let _held = acts.inner.repository.lock().await;
     let mut round = after_failures(merging_checked(&checked), 2);
-    round.lines.act_time = Some(100.0);
+    round.lines.act_time = Some(25.0);
     let (to, mut told) = tokio::sync::mpsc::unbounded_channel();
     let began = std::time::Instant::now();
     acts.give(round, RoundReply::new(WORK, RunId(5), to));
