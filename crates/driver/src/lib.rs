@@ -3566,6 +3566,8 @@ impl Driver {
                 title: Some(title),
                 tags: Vec::new(),
                 project: engine_project.to_string(),
+                // default: runs of a work of no project are compared with the runs of works of no project, which have no
+                // project to say it by, so the engine's project, the one the observation is added to, reports it.
                 reported_by: slower.project.clone().unwrap_or_else(|| engine_project.to_string()),
                 engine_work,
             };

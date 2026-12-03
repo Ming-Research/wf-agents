@@ -1168,8 +1168,9 @@ fn the_page_step_runs_the_page_command_on_the_names_the_rust_command_left() {
     );
 }
 
-// The fast lint measures the change against the commit `take` gives (LINT_BASE), and with none checks everything. The
-// command is stood in for by a `python3` that keeps what it was given. Under bash: a few milliseconds.
+// The fast lint measures the change against the commit `take` gives (LINT_BASE), and with none checks everything, and
+// writes the seconds of its steps under the runner's temporary directory, where the job uploads them from. The command
+// is stood in for by a `python3` that keeps what it was given. Under bash: a few milliseconds.
 #[test]
 fn the_fast_lint_is_measured_against_the_base_take_gives_and_without_one_checks_everything() {
     let script = script_of("fast.yml", "LINT_BASE");
@@ -1185,12 +1186,21 @@ fn the_fast_lint_is_measured_against_the_base_take_gives_and_without_one_checks_
     )
     .expect("the stub");
     let base = "0123456789abcdef0123456789abcdef01234567";
+    let temp = dir.path().join("temp");
+    let t = temp.display();
     for (given, asked) in [
-        (base, format!("-I ci/fast_lint.py --base {base}\n")),
-        ("", "-I ci/fast_lint.py\n".to_string()),
+        (
+            base,
+            format!("-I ci/fast_lint.py --results {t}/lint-results/lint --base {base}\n"),
+        ),
+        ("", format!("-I ci/fast_lint.py --results {t}/lint-results/lint\n")),
     ] {
         std::fs::write(&calls, "").expect("the calls");
-        let env = [("BASH_ENV", stub.to_str().expect("a path")), ("LINT_BASE", given)];
+        let env = [
+            ("BASH_ENV", stub.to_str().expect("a path")),
+            ("RUNNER_TEMP", temp.to_str().expect("a path")),
+            ("LINT_BASE", given),
+        ];
         run_script(&script, dir.path(), &env);
         assert_eq!(read(&calls), asked);
     }

@@ -1255,6 +1255,9 @@ impl<A: Api> GitHub<A> {
                     inputs.push((fast.checks_input.clone(), checks));
                 }
                 inputs.extend(test_stop(&fast.test_stop_input, stop));
+                // The commit of main it stands on is read before the run is asked, so that no program is started while
+                // the run is waited on: a test that stops the clock once the run is asked relies on that.
+                let base = self.base_of(commit).await;
                 let budget = self.budget(request.asking)?;
                 if let Some(budget) = budget
                     && !fast.budget_input.is_empty()
@@ -1284,7 +1287,7 @@ impl<A: Api> GitHub<A> {
                             self.fast_checks(),
                             judging,
                         );
-                        read.base = self.base_of(commit).await;
+                        read.base = base;
                         stop.timed(read);
                         // default: a run whose results could not be read has no tests to count as short of time; the
                         // failure to read them is told in the result the agent gets.

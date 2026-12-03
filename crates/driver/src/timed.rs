@@ -818,6 +818,8 @@ impl Sorted for Counted {
     fn nth(&self, place: usize) -> f64 {
         // The distinct values whose counts, with those before them, do not pass the place, which are before the one at it.
         let (mut found, mut left) = (0, place);
+        // default: a series of no value has no step to descend by, and no line is drawn from one, as `median_of_sorted`
+        // gives none for a count of none before it asks for a place.
         let mut step = (self.tree.len() - 1).checked_ilog2().map_or(0, |bits| 1 << bits);
         while step > 0 {
             if found + step < self.tree.len() && self.tree[found + step] <= left {
@@ -836,6 +838,7 @@ impl Sorted for Counted {
 pub fn say_slower(words: &ObservedWords, slower: &StepSlower, merged: Option<WorkNumber>) -> (String, String) {
     let seconds = |millis: f64| format!("{:.1}", millis / 1000.0);
     let (before, after, line) = (seconds(slower.before), seconds(slower.after), seconds(slower.line));
+    // default: the text for a commit that no work the engine holds merged is the one that does not say a work.
     let work = merged.map(|work| work.to_string()).unwrap_or_default();
     let slots = [
         ("machine", slower.machine.as_str()),
