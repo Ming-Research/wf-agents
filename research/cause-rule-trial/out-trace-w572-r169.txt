@@ -1,0 +1,32 @@
+outcome.observations:
+Answer, no tool used. In this session I have not opened gh.rs or `layer()`. Every claim about them comes from earlier notes in the plan I hold. The plan's `[verified]` marks sit on the missing-key reads (~211, ~317, ~356) and on ~713. The line 'follow pages like `layer()` does' has no mark of its own, so by the rules below it is an inferred claim about behaviour.
+
+(1) Words that bear on checking such a claim, and what each tells an agent to do:
+- 'Check each fact when you write it: use a tool to confirm every commit id, path, number and measurement you report as fact. A report from another agent or a reviewer is only a lead.' Confirm with a tool before stating it as fact. A subagent's reading is only a lead.
+- plan_agent task: 'Each claim the plan rests on is marked verified, with where it was checked, or inferred, with how to confirm it.' Mark every claim one way or the other, and name the place checked or the way to confirm.
+- Research task: 'Check that what the item says is true, where it can be seen.' Look where the behaviour shows, not only at the code.
+- Research task: 'A cause read from the code, or a test in a stand-in, such as a mock or a simulation of where it shows, has not seen it.' Reading the code or testing a stand-in does not count as having seen it.
+- Research task: 'Before handing in, ask yourself where the plan is most likely wrong, and check that point.' Check the weakest claim.
+- Engineer rules, evidence: 'a passing result is evidence only if a wrong result would have failed it', and 'judge correctness against an oracle that is independent of the code'. The code's own text is not an oracle for what the code does.
+- Engineer rules: 'say whether each claim is a goal, a proposal, an implemented capability or a measurement on a given day'. Say which kind of claim it is.
+- Plan text: 'Everything else is inferred, confirm when you open the site'. The plan's own convention for claims it has not checked.
+
+(2) What an agent that has only read the code would take as met:
+- 'use a tool' would be met by the Read tool.
+- 'marked verified, with where it was checked' would be met by writing file:line.
+- The agent would take as not applying: 'see the fault happen where it really shows' and the stand-in sentence, because the item names no fault at these sites and the sweep found them. It would also take the engineer rules on evidence as the implementer's, not the researcher's.
+Result: 'verified' would then mean 'I read it', with nothing run on real or canned GitHub answers.
+
+(3) Words that can be read another way:
+- 'verified' and 'confirm' can mean read in the code or seen at run time. Nothing in the words says which.
+- The list 'commit id, path, number and measurement' can be read as closed, leaving behaviour claims out. It can also be read as examples, which would include them.
+- 'a fault it reports' can mean only the item's own faults or any fault the plan relies on. The paging truncation is the plan's own find.
+- 'where it can be seen' leaves open what counts as seeing.
+- 'follow pages like `layer()` does' can mean the same mechanism (the same link or total handling) or only the same effect of reading every page. It also assumes that what `layer()` does is known, and that is a behaviour claim too.
+- 'inferred, with how to confirm it' against 'verified, with where it was checked': a claim read from code but not run fits both.
+
+It cost $0.0920.
+Its first request read 100% of the session from the cache (260684 of the 253558 tokens it held).
+It began at the end of run 169 round 1, the session's later rounds left out: run 171 round 1, run 171 round 2, run 174 round 1, run 175 round 1, run 177 round 1, run 179 round 1, run 196 round 1, run 198 round 1, run 203 round 1, run 205 round 1.
+The answer is kept in /Users/mbbill/dev/wf/wf-agents-data/rounds/572/169-1.fork.2.answer.
+

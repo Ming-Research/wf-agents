@@ -1,0 +1,8 @@
+The fork said:
+{"outcome":{"dealt_with":[]}}
+
+It cost $0.0780.
+Its first request read 100% of the session from the cache (260684 of the 253558 tokens it held).
+It began at the end of run 169 round 1, the session's later rounds left out: run 171 round 1, run 171 round 2, run 174 round 1, run 175 round 1, run 177 round 1, run 179 round 1, run 196 round 1, run 198 round 1, run 203 round 1, run 205 round 1.
+The answer is kept in /Users/mbbill/dev/wf/wf-agents-data/rounds/572/169-1.fork.3.answer.
+
