@@ -10,6 +10,9 @@ mod check;
 mod deliver;
 mod engine;
 mod engineer;
+mod settings;
+mod settings_across;
+mod settings_faults;
 mod situations;
 
 // The build script's own code, which the tests hold to what it should do: it is not part of the crate.

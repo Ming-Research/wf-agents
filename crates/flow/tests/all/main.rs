@@ -9,8 +9,10 @@ mod support;
 
 mod agents;
 mod compile;
+mod every_table;
 mod form;
 mod no_program;
+mod one_reader;
 mod outline;
 mod read;
 mod system;
