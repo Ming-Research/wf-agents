@@ -2697,7 +2697,10 @@ async fn look_at_the_expected(
     let texts = datum.map(|(_, declared)| &declared.writes);
     let unread = |why: String| format!("the change under the project's expected values could not be looked at: {why}");
     let looked = (expected::look(place, base, paths, kept, given, texts).await).map_err(unread)?;
-    let unexplained = looked.unexplained.into_iter().map(|path| Unmet::UnexplainedExpected { path });
+    let unexplained = looked
+        .unexplained
+        .into_iter()
+        .map(|path| Unmet::UnexplainedExpected { path });
     came.found.extend(unexplained);
     let (Some((block, _)), true) = (datum, came.asks.is_empty()) else {
         came.expected = looked.explained;
