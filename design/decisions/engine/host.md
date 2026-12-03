@@ -33,6 +33,11 @@ The engine finds the run it dispatched among the latest runs of the workflow, el
 - replaced: Reading only the latest 100 runs of the workflow was on main; the owner changed it, because 100 newer runs push a run out of them, and the engine, finding none, could not tell its own run from one never made.
 - rejected: an agent proposed having GitHub return the new run's number at the dispatch, so a wait reads it by number from the start; the owner rejected it, because it is a second way beside the list read, which a 204 answer and a restarted engine still need, and the gap it closes is a few seconds.
 
+### decision a-completed-runs-jobs-are-waited-for-by-the-line-of-their-own-history
+A completed run's jobs are read with no entity tag and waited for by the line of their workflow's own waits; the check before a merge holds for an unended job until the run's limit, then judges it.
+- replaced: Waiting for a completed run's jobs the whole time the run may take, reading with the last entity tag, and judging a job still unended red, was on main; the owner changed it, because two calls each waited 25 minutes after their run ended (data: `research/late-test-result-evidence.md`).
+- rejected: an agent proposed only recording what each read of the jobs said and saying what the wait waits for, leaving the wait as it was; the owner rejected it, because the fault would stay until it happened again, which may take days, and a wait of 25 minutes would be seen but not shortened.
+
 ### decision a-red-the-change-did-not-make-is-not-sent-back
 Where only tests and checks run by name failed, or new tests ran over the limit, the check reruns them: a failed one that passes is flaky, one red on main too holds the work as main's red, else fails.
 - replaced: Any red in the check holding the work until the owner let it go was on main; the owner changed it, because a red the change did not cause, such as a test that sometimes hangs, held every work it met for the owner.

@@ -27,12 +27,12 @@ for the jobs of a run that GitHub says has ended. It is kept until that wait is 
 
 Times are of the records' `moments`, which exist for about one place in three, so each is right to within a minute.
 
-## What the code does in that stretch
+## What the code did in that stretch (before the change made for item 665)
 
-`wait_for` in `crates/carry/src/host/github/fast.rs` returns the run once GitHub lists it as completed, and then
-`ended_jobs` reads the run's jobs again, with the entity tag of the last answer, until none is pending or queued, or until
-`too_long` has passed since its first read; then it gives the jobs as they stand. A job that is listed as pending or
-queued for the whole time, with the run completed, makes the call wait the whole `too_long`, and the job leaves no row.
+`wait_for` in `crates/carry/src/host/github/fast.rs` returned the run once GitHub listed it as completed, and then
+`ended_jobs` read the run's jobs again, with the entity tag of the last answer, until none was pending or queued, or until
+`too_long` had passed since its first read; then it gave the jobs as they stood. A job that was listed as pending or
+queued for the whole time, with the run completed, made the call wait the whole `too_long`, and the job left no row.
 This fits points 1, 3 and 4. What is inferred is why the list held lint unended: the reads in between are not in the
 records.
 
