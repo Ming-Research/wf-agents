@@ -329,26 +329,7 @@ pub fn ask(port: u16, asked: Asked) -> ExitCode {
             }
             Asked::PauseAll => together(address, true).await,
             Asked::StartAll => together(address, false).await,
-            Asked::Stop { now, yes } => {
-                // What is under way is read first: what a stop at once would cut off, and what one waits for.
-                let path = format!("/api/v1/system?weeks={}", clock());
-                let system: System = send(address, Method::GET, &path, None::<&()>).await?;
-                if now && !yes {
-                    return Ok(stop_said(&system, Stopped::NotYet));
-                }
-                let act = EngineAct::Stop { now };
-                if let Err(why) = send::<(), _>(address, Method::POST, "/api/v1/engine/acts", Some(&act)).await {
-                    // An engine that ends on the stop may end before its answer is sent: one that no longer answers
-                    // has stopped.
-                    if send::<Engine, ()>(address, Method::GET, "/api/v1/engine", None)
-                        .await
-                        .is_ok()
-                    {
-                        return Err(why);
-                    }
-                }
-                Ok(stop_said(&system, if now { Stopped::AtOnce } else { Stopped::Once }))
-            }
+            Asked::Stop { now, yes } => stop(address, now, yes).await,
             Asked::Show {
                 work,
                 part,
@@ -676,7 +657,7 @@ fn split(given: &str, flag: &str) -> Result<(String, String), String> {
 }
 
 /// Sends a request, and gives what the engine answered as `T`, or its refusal's words.
-async fn send<T: DeserializeOwned, B: Serialize>(
+pub(crate) async fn send<T: DeserializeOwned, B: Serialize>(
     address: SocketAddr,
     method: Method,
     path: &str,
@@ -938,6 +919,44 @@ fn stop_said(system: &System, stopped: Stopped) -> String {
         }
     };
     std::iter::once(head).chain(listed).collect::<Vec<_>>().join("\n")
+}
+
+/// Stops the engine, or says what a stop at once would cut off: what is under way is read first, then, but for a stop at
+/// once that is not confirmed, the engine is asked to stop and what it waits for is said.
+pub(crate) async fn stop(address: SocketAddr, now: bool, yes: bool) -> Result<String, String> {
+    let path = format!("/api/v1/system?weeks={}", clock());
+    let system: System = send(address, Method::GET, &path, None::<&()>).await?;
+    if now && !yes {
+        return Ok(stop_said(&system, Stopped::NotYet));
+    }
+    let act = EngineAct::Stop { now };
+    if let Err(why) = send::<(), _>(address, Method::POST, "/api/v1/engine/acts", Some(&act)).await {
+        // An engine that ends on the stop may end before its answer is sent: one that no longer answers has stopped.
+        if send::<Engine, ()>(address, Method::GET, "/api/v1/engine", None)
+            .await
+            .is_ok()
+        {
+            return Err(why);
+        }
+    }
+    Ok(stop_said(&system, if now { Stopped::AtOnce } else { Stopped::Once }))
+}
+
+/// The rounds under way as the engine says them, each in a line of words that names it, in the order the engine gives
+/// them: what a stop waits for, read again to see which have ended.
+pub(crate) async fn rounds_under_way(address: SocketAddr) -> Result<Vec<String>, String> {
+    let path = format!("/api/v1/system?weeks={}", clock());
+    let system: System = send(address, Method::GET, &path, None::<&()>).await?;
+    Ok(system
+        .under_way
+        .iter()
+        .filter_map(|under_way| match under_way {
+            UnderWay::Round { work, item, cell, .. } => {
+                Some(format!("{} of {} at {cell}", work_number(*work), item_number(*item)))
+            }
+            _ => None,
+        })
+        .collect())
 }
 
 /// Presses Pause all, or Start all, and says what it did.

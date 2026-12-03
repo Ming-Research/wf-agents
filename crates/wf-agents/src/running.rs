@@ -329,6 +329,8 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
             Some(install) => router.merge(web::settings::router(install, service.handle())),
             None => router,
         };
+        // The program says the commit it was built from, which installing a build reads from the engine it started.
+        let router = router.merge(web::build::router(crate::COMMIT));
         engine_log::say!("The owner's pages are at {}", works_page(address));
         let launched = service.driver().launched().clone();
         engine_log::say!("wf-agents {} launch {} began", launched.program, launched.id.0);
@@ -881,17 +883,26 @@ fn take_program_flows(data: &Path, files: &[(&str, &[u8])], names: &[String]) ->
 /// taken away when it stops, would outlive a process that was killed and keep the next one out for nothing. The file
 /// is left in the directory: its lock, not the file, says that an engine runs.
 pub(crate) fn hold(data: &Path) -> Result<File, String> {
-    let path = data.join(HELD);
-    let file = (OpenOptions::new().create(true).truncate(false).write(true).open(&path))
-        .map_err(|e| format!("{}: the data directory cannot be held: {e}", path.display()))?;
+    let file = lock_file(data)?;
     match file.try_lock() {
         Ok(()) => Ok(file),
         Err(TryLockError::WouldBlock) => Err(format!(
             "{}: an engine already runs on this data directory, and only one may",
             data.display()
         )),
-        Err(TryLockError::Error(e)) => Err(format!("{}: the data directory cannot be held: {e}", path.display())),
+        Err(TryLockError::Error(e)) => Err(format!(
+            "{}: the data directory cannot be held: {e}",
+            data.join(HELD).display()
+        )),
     }
+}
+
+/// The file whose lock says that an engine runs on the data directory, opened, and made where it is not there. Whoever
+/// takes its lock, without waiting or waiting, holds the directory.
+pub(crate) fn lock_file(data: &Path) -> Result<File, String> {
+    let path = data.join(HELD);
+    (OpenOptions::new().create(true).truncate(false).write(true).open(&path))
+        .map_err(|e| format!("{}: the data directory cannot be held: {e}", path.display()))
 }
 
 /// Why the directory cannot be run in, where it cannot: it is no directory, it holds a store and `--new` asks for one,

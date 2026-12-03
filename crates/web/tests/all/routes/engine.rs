@@ -287,3 +287,22 @@ async fn started_on_a_work_going_on_the_engine_pauses_it_and_says_so_until_the_o
     // Let on, nothing of it is left to wait for.
     assert_eq!(get_json(router, "/api/v1/items").await["waits"], json!([]));
 }
+
+// The program says the commit it was built from on a route of its own, beside the interface that has a catch-all for
+// every other path under `/api/`: installing a new build reads it to see that the engine that answers is the program it
+// installed. Fails where the catch-all hides the route, or the commit is not the one the binary gave.
+#[tokio::test(start_paused = true)]
+async fn the_engine_says_the_commit_its_program_was_built_from() {
+    let running = running();
+    let router = running.router.clone().merge(web::build::router("0123abc"));
+    assert_eq!(
+        get_json(&router, "/api/v1/engine/build").await,
+        json!({ "commit": "0123abc" })
+    );
+    let (status, _, _) = crate::routes::ask(&running.router, axum::http::Method::GET, "/api/v1/engine/build").await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "an engine that serves no such route says so"
+    );
+}
