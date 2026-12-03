@@ -1,0 +1,52 @@
+//! A change of a file of the project's expected values, made by a round of the build: its return is sent back where it
+//! says not why, and the datum the test review is given holds the file with the reason once it does.
+
+use decide::run::Unmet;
+use service::Act;
+use work::{Back, Given};
+
+use crate::real::{EXPECTED_FILE, Fake, On, Real, ended};
+
+// A build that changes a file of the project's expected values and says not why is sent back for it, naming the file,
+// and the return that says why is taken, with the reason kept with it; the test review's datum then says the file with
+// the reason, and no more than once. Well under a second alone, on the fake agent; it catches a change of an expected
+// file that goes through with no word of why, and a reason that is not handed on.
+#[tokio::test]
+async fn a_build_that_changes_an_expected_value_is_sent_back_until_it_says_why_and_the_datum_says_the_reason() {
+    let fake = Fake {
+        build_changes_expected_values: true,
+        ..Fake::default()
+    };
+    let mut real = Real::open(On::Expected, fake, None, "true");
+    let work = real.add().await;
+    real.act(work, Act::Resume);
+    real.until(|real| ended(&real.decision(work))).await;
+    let kept = real.work(work);
+    let build = real.run_of(work, "build");
+    // The first return left the file changed and said not why: it was sent back for it, naming the file.
+    let unexplained = Unmet::UnexplainedExpected {
+        path: EXPECTED_FILE.to_string(),
+    };
+    assert_eq!(kept.given.get(&(build, 2)), Some(&Given::SentBack(vec![unexplained])));
+    let calls = real.calls();
+    let builds: Vec<_> = calls.iter().filter(|call| call.of("Build")).collect();
+    let sent_back = format!(
+        "- `{EXPECTED_FILE}` holds expected values of the project's tests. The work's branch changes it, and nothing \
+         says why: say in `expected_changes` why the new value is what the code should give, or take the change back."
+    );
+    assert!(builds[1].stdin.contains(&sent_back), "{}", builds[1].stdin);
+    // The second said why, and was taken, the reason kept with it.
+    assert_eq!(kept.given.get(&(build, 3)), None, "the second return was sent back again");
+    let Some(Back::Returned { expected, .. }) = kept.back.get(&(build, 2)) else {
+        panic!("the second return was not kept: {:?}", kept.back.get(&(build, 2)));
+    };
+    assert_eq!(expected.len(), 1, "{expected:?}");
+    assert_eq!(expected[EXPECTED_FILE].why, "The plan says the new value.");
+    // The datum says the file with the reason, once.
+    let said: Vec<&String> = (kept.contents.iter())
+        .filter(|((block, _), _)| block.as_str() == "expected_files")
+        .map(|(_, content)| content)
+        .collect();
+    let line = format!("{EXPECTED_FILE} (+3 -0 words): The plan says the new value.");
+    assert_eq!(said, [&line]);
+}

@@ -14,6 +14,7 @@ mod budget;
 mod catching_up;
 mod declared;
 mod delivering;
+mod expected;
 mod failing;
 mod forms;
 mod going;
@@ -60,6 +61,9 @@ use tokio::sync::oneshot;
 use work::{Time, Work};
 
 pub use repository::{DECLARED_VARIABLE, PROJECT_FILES, made_repository};
+
+/// The file of the project's expected values that the build of [`Fake::build_changes_expected_values`] commits.
+pub const EXPECTED_FILE: &str = "crates/carry/tests/fixtures/the-value.txt";
 
 /// How the fake command line answers.
 pub struct Fake {
@@ -136,6 +140,9 @@ pub struct Fake {
     /// Whether the build says why at once, in its first round that changes the guide, and in no other round unless it
     /// is told its return was sent back for that.
     pub build_explains_the_guide: bool,
+    /// Whether the build, once, commits a file of the project's expected values ([`EXPECTED_FILE`]), saying why only in
+    /// a round told its return was sent back for it.
+    pub build_changes_expected_values: bool,
     /// Whether the build, once, commits a file of the design tree to main.
     pub moves_main: bool,
     /// Whether the build, once, commits to main the file it then commits itself, with other content, so that its
@@ -268,6 +275,7 @@ impl Default for Fake {
             design: false,
             build_changes_guide: false,
             build_explains_the_guide: false,
+            build_changes_expected_values: false,
             moves_main: false,
             moves_main_into_a_conflict: false,
             build_beside_tests: false,
@@ -359,6 +367,9 @@ pub enum On {
     /// The trial flow with the work's head as a datum, which a run of a line that may change the work hands in what it
     /// committed through, the line changing more than the project's tests.
     Head,
+    /// The trial flow with the work's head as a datum, and the datum of the changed files of the project's expected
+    /// values, which a run of a line that may change the work hands in with what it committed.
+    Expected,
     /// The trial flow with the design tree as a datum, a block whose lines name entries of it (`entries`), and a block
     /// that holds what the CI found of tests (`found`), which the plan may write and the review reads.
     Entries,
@@ -473,7 +484,7 @@ pub fn beside() -> flow::agents::Agents {
 /// The flow, compiled with what the real carriers have, its build, where it has one, asking for `query`.
 fn compiled(on: On) -> Compiled {
     let dir = match on {
-        On::Trial | On::Testing | On::Entries | On::Head => {
+        On::Trial | On::Testing | On::Entries | On::Head | On::Expected => {
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../service/tests/trial/flow")
         }
         On::Acts | On::Looking => Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/real/flow"),
@@ -517,10 +528,17 @@ fn compiled(on: On) -> Compiled {
         );
         source.files.insert(line.to_string(), "tests_only = true\n".to_string());
     }
-    if let On::Testing | On::Head = on {
+    if let On::Testing | On::Head | On::Expected = on {
         source.files.insert(
             "blocks/head.toml".to_string(),
             format!("from = \"{}\"\nshown = true\n", carry::head::HEAD),
+        );
+    }
+    if let On::Expected = on {
+        let words = "file = \"{path} (+{added} -{removed} words): {why}\"\nnone = \"none\"\n";
+        source.files.insert(
+            "blocks/expected_files.toml".to_string(),
+            format!("from = \"{}\"\nshown = true\n\n[writes]\n{words}", driver::EXPECTED_FILES),
         );
     }
     if let On::Entries = on {
@@ -599,6 +617,7 @@ fn compiled(on: On) -> Compiled {
             driver::START,
             carry::tree::TREE,
             carry::head::HEAD,
+            driver::EXPECTED_FILES,
             flow::ANSWER,
             flow::WORDS,
             "asked",
@@ -654,6 +673,7 @@ END {
     print "results=" has("The results of what you asked for")
     print "checked=" has("select the check")
     print "protects=" has("is a file the project protects")
+    print "expects=" has("holds expected values of the project")
     print "no_entry=" has("names no entry of the design tree")
 }
 "###;
@@ -744,6 +764,7 @@ eval "$(awk -f '{reads}' "$log/$n.stdin")"
 calls=''
 out=''
 protected=''
+said_expected=''
 # Commits the build's file: beside the project's tests, or among them where the round is told its return was sent back
 # for a file beside them, which it takes back.
 built() {{
@@ -925,6 +946,15 @@ case "$first" in
             if [ '{changes_guide}' = yes ] && [ "$protects" = yes ]; then
                 protected='"protected_changes":{{"{guide}":"The build needs the line."}},'
             fi
+            if [ '{changes_expected}' = yes ] && [ ! -f "$log/expected_changed" ]; then
+                : > "$log/expected_changed"
+                mkdir -p "$(dirname '{expected_file}')"
+                printf 'The new value.\n' > '{expected_file}'
+                git add '{expected_file}'
+            fi
+            if [ '{changes_expected}' = yes ] && [ "$expects" = yes ]; then
+                said_expected='"expected_changes":{{"{expected_file}":"The plan says the new value."}},'
+            fi
             if [ '{explains}' = yes ] && [ ! -f "$log/explained" ]; then
                 : > "$log/explained"
                 protected='"protected_changes":{{"{guide}":"The build needs the line."}},'
@@ -970,7 +1000,7 @@ esac
 if [ -n "$calls" ]; then
     structured="{{\"tools\":{{$calls}}}}"
 else
-    structured="{{\"outcome\":{{\"dealt_with\":[$dealt],\"meaning_unchanged\":[],$protected\"outputs\":{{$out}}}}}}"
+    structured="{{\"outcome\":{{\"dealt_with\":[$dealt],\"meaning_unchanged\":[],$protected$said_expected\"outputs\":{{$out}}}}}}"
 fi
 iterations='{iterations}'
 if [ '{says_usage}' = yes ]; then
@@ -1027,6 +1057,8 @@ fi
         design = yes(fake.design),
         changes_guide = yes(fake.build_changes_guide),
         explains = yes(fake.build_explains_the_guide),
+        changes_expected = yes(fake.build_changes_expected_values),
+        expected_file = EXPECTED_FILE,
         moves = yes(fake.moves_main),
         conflicts = yes(fake.moves_main_into_a_conflict),
         beside_tests = yes(fake.build_beside_tests),
