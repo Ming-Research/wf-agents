@@ -383,6 +383,18 @@ fn words_a_round_under_way_was_told_are_consumed_by_its_return() {
                 value: None,
             },
             Handed {
+                block: BlockId::from("title"),
+                content: "Keep the greeting short".to_string(),
+                matters: true,
+                value: None,
+            },
+            Handed {
+                block: BlockId::from("evidence"),
+                content: "It shows.".to_string(),
+                matters: true,
+                value: None,
+            },
+            Handed {
                 block: BlockId::from("i1_words"),
                 content: "Kept short.".to_string(),
                 matters: true,
@@ -403,8 +415,10 @@ fn words_a_round_under_way_was_told_are_consumed_by_its_return() {
 
 #[test]
 fn words_to_a_work_that_has_ended_are_refused_and_go_to_no_cell() {
-    let (mut sim, _) = until("I1");
+    let (mut sim, round) = until("I1");
     sim.take(Event::Cancelled { why: None });
+    // The work has ended once the round it is being stopped of has come back.
+    sim.returns(&round, Came::default(), 0);
     assert_eq!(receiver(&sim, To::Line("engineer".into())), Err(NoOne::Ended));
     let entries = sim.versions("i1_words").len();
     let said = Event::Said {
