@@ -485,10 +485,10 @@ impl<H: Host> Inner<H> {
                         let waits_for = checked.held.as_ref().and_then(|_| main_block(&round.flow));
                         Ok(Done::HandsIn(Box::new(Came {
                             engine: checked.asks.into_iter().collect(),
-                            said: Said {
+                            said: Box::new(Said {
                                 observations: checked.observations,
                                 ..Said::default()
-                            },
+                            }),
                             waits_for,
                             ..Came::hands_in(handed)
                         })))
@@ -553,7 +553,7 @@ impl<H: Host> Inner<H> {
                     ],
                 );
                 Ok(Done::HandsIn(Box::new(Came {
-                    said,
+                    said: Box::new(said),
                     ..Came::hands_in(prose(&outputs, &content))
                 })))
             }

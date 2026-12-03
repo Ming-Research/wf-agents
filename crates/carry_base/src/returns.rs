@@ -303,10 +303,10 @@ pub fn came(structured: &Value, flow: &Compiled, cell: &CellSpec, words: &Agents
             let asked: Vec<QuestionIn> = serde_json::from_value(value).map_err(not_of_its_form)?;
             questions.extend(asked.into_iter().map(question));
         }
-        came.said = Said {
+        came.said = Box::new(Said {
             questions,
             observations: outcome.observations,
-        };
+        });
         self::questions(&came.said.questions, words, &mut found);
     }
     if let Some(tools) = r.tools {

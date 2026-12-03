@@ -263,7 +263,7 @@ fn what_a_return_says_beside_its_work_is_kept() {
             "options": [{"does": "first name", "follows": "warmer"}]},
         {"name": "old", "withdrawn": "Settled by the request."},
     ]);
-    let said = read(&r).expect("it is read").said;
+    let said = *read(&r).expect("it is read").said;
     assert_eq!(
         said,
         Said {

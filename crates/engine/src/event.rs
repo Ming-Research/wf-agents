@@ -215,8 +215,9 @@ pub struct Came {
     /// What was found wrong with it as it was read against the cell it was entered for, which only its reading can
     /// see, in the order found: the run's check names these first, with everything else wrong with it.
     pub found: Vec<Unmet>,
-    /// What it says beside its work.
-    pub said: Said,
+    /// What it says beside its work. Boxed, so that [`Event::Returned`] is not much larger than the other events (the
+    /// lint `large_enum_variant`).
+    pub said: Box<Said>,
     /// What the engine itself asks the owner as the round ends, from what it found of the work then, such as a change
     /// of a path the project protects: no word of the agent's, and so no question the return is held to or let off for.
     /// It is recorded as the round's end is taken, whether or not the return is.

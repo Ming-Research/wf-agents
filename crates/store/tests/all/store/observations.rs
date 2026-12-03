@@ -10,11 +10,11 @@ use work::Said;
 use super::*;
 
 /// What is said beside a return's work: these observations.
-pub(crate) fn observing(observations: &[&str]) -> Said {
-    Said {
+pub(crate) fn observing(observations: &[&str]) -> Box<Said> {
+    Box::new(Said {
         observations: observations.iter().map(|o| o.to_string()).collect(),
         ..Said::default()
-    }
+    })
 }
 
 /// What came back: these blocks handed in, with these observations.
