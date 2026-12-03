@@ -4,7 +4,7 @@ the test programs that hold them, runs only those tests with cargo-nextest, writ
 and says where its time went. It carries out principles 1 and 8 of `docs/fast-checks.md`. It names nothing of the
 project it runs in, so another Rust workspace arranged as that document says can copy it unchanged.
 
-    fast_rust_tests.py --results DIR [--tests FILE] [--others FILE] [--prepare COMMAND] [NAME ...]
+    fast_rust_tests.py --results DIR [--tests FILE] [--others FILE] [--prepare COMMAND] [--json FILE] [NAME ...]
     fast_rust_tests.py --list
 
     --tests FILE          the names of the tests, one a line; `-` reads them from the standard input
@@ -19,6 +19,8 @@ project it runs in, so another Rust workspace arranged as that document says can
     --profile NAME        nextest's profile, as nextest's option of that name takes it
     --root DIR            the workspace's root; by default the directory of the nearest Cargo.toml with a
                           `[workspace]` table, from the current directory up
+    --json FILE           writes where the time went to FILE as well, for a measurement to read: the pieces and the
+                          total the table prints, each in single-thread seconds, and what was compiled
     --list                prints every test the sources hold, with the test program that holds it, and builds nothing;
                           `cargo nextest list` gives the same, so that the two can be compared
 
@@ -744,6 +746,23 @@ def time_table(result: dict, root: Path) -> str:
     return "\n".join(lines)
 
 
+def time_json(result: dict) -> dict:
+    """Where the time went, as `--json` writes it: the same pieces and total as the table, each in single-thread
+    seconds, a piece that took none as 0; the wrappers' own time, which the total leaves out; and what was compiled and
+    linked."""
+    return {
+        "pieces": dict(result["pieces"]),
+        "total": result["total"],
+        "wrappers": result["wrappers"],
+        "cargo_runs": list(result["cargo_runs"]),
+        "compiled": [
+            {"package": c.get("package"), "crate": c["crate"], "test": c["test"], "seconds": c["child"]}
+            for c in result["compiles"]
+        ],
+        "links": result["links"],
+    }
+
+
 # ---- What became of the tests ----------------------------------------------------------------------------------------
 
 
@@ -1016,7 +1035,13 @@ def answer(options, root: Path, names: list, results: Path, logs: Path) -> int:
     print()
     records = session.records() if session else []
     queries = session.queries if session else 0.0
-    print(time_table(account(records, own_seconds(), children_seconds(), finding, queries, prepared), root))
+    spent = account(records, own_seconds(), children_seconds(), finding, queries, prepared)
+    print(time_table(spent, root))
+    if options.json:
+        try:
+            Path(options.json).write_text(json.dumps(time_json(spent), indent=1) + "\n", encoding="utf-8")
+        except OSError as why:
+            raise Failure(f"where the time went cannot be written to {options.json}: {why}")
     return 1 if done.bad else 0
 
 
@@ -1041,6 +1066,7 @@ def main(argv=None) -> int:
     parser.add_argument("--cargo-profile", help="the Cargo profile the tests are built with")
     parser.add_argument("--profile", help="nextest's profile")
     parser.add_argument("--root", help="the workspace's root")
+    parser.add_argument("--json", help="a file to write where the time went to")
     parser.add_argument("--list", action="store_true", help="print every test the sources hold")
     options = parser.parse_args(argv)
     try:

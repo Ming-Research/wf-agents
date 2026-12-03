@@ -1,4 +1,6 @@
 # The measurement `design-lint`: how long the check of the design tree's files takes, as it runs on the checkout this
 # script is run in (`measure/` of the measure workflow, `.github/workflows/measure.yml`).
 set -euo pipefail
+# It prepares nothing: the harness's prepare phase finds nothing to do, and what it does is all timed.
+[ "$MEASURE_PHASE" = prepare ] && exit 0
 python3 design/lint.py > /dev/null
