@@ -159,8 +159,7 @@ the exact reading for each cell, as it was (at most 96 cells, each decided on it
 `time::stretches` would. Four constructed works of one flow, read by a scratch test that failed on purpose with the numbers
 (commit `25f05e3b1`, not kept): a work whose round fails and is let on again a second later, again and again, with some
 writes written in each wait. Each work was read in three requests of three readings each. The table gives the number of
-decisions on the records, then each request's median in milliseconds (the second and third requests ran on a machine that
-was busier, and their readings spread by up to 1.6 times). Three ways of reading the bar's cells, each on a fresh `Waits`,
+decisions on the records, then each request's median in milliseconds (the second and third requests read slower and spread more, by up to 1.6 times). Three ways of reading the bar's cells, each on a fresh `Waits`,
 the looking being given only the middles of the cells that wait, as the bar gives them; no cell differed between the three
 ways in any reading.
 
@@ -174,7 +173,7 @@ ways in any reading.
 The whole of `stretches` is dearer than one cell at a time on a work of many waits: it decides the two ends of every
 wait, 174 decisions where the bar had 48, at 3.6 times the time on the third work. Read so, the page would be slower on
 exactly the works with most waits, so the bar of a work going on does not read it. The looking at the cells' middles
-makes no more decisions than the cell-by-cell reading and takes the same time within the spread of the machine (0.96 to
+makes no more decisions than the cell-by-cell reading and takes the same time within the spread of the machine (0.97 to
 1.0 of it on the first three works in the first request), and fewer where a run holds more than one cell: 40 decisions
 against 46 on the fourth, which is 0.86 of its time. On the first three works each wait is shorter than a cell and a
 round lies between any two cells that wait, so every cell that waits is a run of its own and there is nothing to save. Where a long wait holds many
