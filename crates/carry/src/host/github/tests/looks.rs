@@ -74,6 +74,7 @@ async fn the_waits_on_a_workflow_share_one_look_each_poll_however_many_wait() {
                 work: WORK,
                 commit,
                 asking,
+                again: 0,
             };
             let stop = Stop::never();
             host.run_role(Role::Fast(fast), request, asked, &stop).await

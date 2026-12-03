@@ -616,6 +616,7 @@ fn history(d: &mut Driver) {
         source: work::Source::Full,
         commit: "0123abc".to_string(),
         workflow: "ci.yml".to_string(),
+        again: 0,
         jobs: vec![
             work::timed::Job {
                 name: "test 1 of 3".to_string(),
@@ -638,6 +639,7 @@ fn history(d: &mut Driver) {
                 name: "tools::tests::b".to_string(),
                 passed: false,
                 millis: Some(2_500),
+                over_line: false,
                 machine: None,
             },
             work::timed::Test {
@@ -645,6 +647,7 @@ fn history(d: &mut Driver) {
                 name: "tools::tests::a".to_string(),
                 passed: true,
                 millis: Some(120),
+                over_line: false,
                 machine: None,
             },
         ],
