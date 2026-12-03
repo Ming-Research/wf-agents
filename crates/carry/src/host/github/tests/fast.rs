@@ -2062,3 +2062,46 @@ async fn a_failed_test_that_said_a_million_bytes_is_in_the_result_whole() {
     assert!(body.ends_with("\nstate of the work 039999 é"), "{body}");
     assert!(given.contains("- tools::tests::c: failed in 0.2 s\n  What it said:\n```\nc panicked\n```"));
 }
+
+// A test that failed is said with the kind its results call its failure, and with what it wrote on its standard error
+// after what its failure says: a test the time limit stopped says so on its line, and the cut a round is given of a
+// long standard error keeps the failure's words at the beginning, whatever the standard error holds in its middle.
+#[tokio::test]
+async fn a_failed_test_is_said_with_its_kind_and_its_failure_before_its_long_standard_error() {
+    let hub = Hub::new();
+    let head = hub.committed().await;
+    let failure = "thread 'b' panicked at tools.rs:9:5:\ncalled `Result::unwrap()` on an `Err` value";
+    let err = format!("{}\n{failure}\n{}", said_lines(20_000), said_lines(20_000));
+    let xml = format!(
+        r#"<testsuites><testsuite name="carry">
+  <testcase name="tools::tests::a" time="0.12"/>
+  <testcase name="tools::tests::b" time="60"><failure type="test timeout">{failure}</failure><system-err>{err}</system-err></testcase>
+  <testcase name="tools::tests::c" time="0.2"><failure message="assertion failed">c panicked</failure></testcase>
+</testsuite></testsuites>"#
+    );
+    hub.github().fast(
+        &head,
+        vec![job("test", Outcome::Failed("failure".into()), 5)],
+        Some(("test-results", vec![("test.xml".to_string(), xml.into_bytes())])),
+    );
+    let asked = named(&["tools::tests::a", "tools::tests::b", "tools::tests::c"], &[]);
+    let result = hub.named_check(&asked).await.unwrap().expect("nothing stopped it");
+    let said = |result: &str| {
+        let head = "- tools::tests::b: failed (test timeout) in 60 s\n  What it said:\n```\n";
+        let body = result.split_once(head).expect("the stopped test is said with its kind").1;
+        body.split_once("\n```\n").expect("what it said is fenced").0.to_string()
+    };
+    assert_eq!(said(&result), format!("{failure}\n{err}"), "what it said is in the result whole");
+    // A test with no kind is said as before.
+    assert!(
+        result.contains("- tools::tests::c: failed in 0.2 s\n  What it said:\n```\nc panicked\n```"),
+        "{result}"
+    );
+    // What a round is given is cut in its middle, where the failure's words are not.
+    let words = tool().result.expect("the tool has result words");
+    let body = said(&words.given(&result));
+    assert!(body.len() <= words.output_bytes, "{} of {}", body.len(), words.output_bytes);
+    assert!(body.starts_with(failure), "{body}");
+    assert!(body.contains(" of what it said are left out]"), "{body}");
+    assert!(body.ends_with("\nstate of the work 019999 é"), "{body}");
+}

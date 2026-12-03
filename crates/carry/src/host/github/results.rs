@@ -6,8 +6,9 @@
 //! - The results are JUnit XML: the artifact holds one or more files ending in `.xml`. Each `testsuite` is a unit (a
 //!   test binary, a test file), named by its `name`; each `testcase` in it is a test, named by its `name`. A testcase
 //!   with a `failure` or an `error` element in it failed; one with a `skipped` element and neither of those did not
-//!   run; any other passed. Its `time` is in seconds. A testcase in a testsuite inside another is of the innermost
-//!   one.
+//!   run; any other passed. Its `time` is in seconds. What a test that failed said is the text of its failure element
+//!   (or its message) and, after it, its `system-err`; the element's `type` is the kind of its failure. A testcase in a
+//!   testsuite inside another is of the innermost one.
 //! - A unit that was not built, so that none of its tests could run, is a `testsuite` with no `testcase` and an
 //!   `error` element, whose text (or, when it has none, its `message`) says why.
 //! - A test's name is the `name` its results give it, and the one string an agent asks for it by and the project's fast
@@ -77,8 +78,12 @@ pub struct Case {
     pub outcome: Outcome,
     /// The element that says it did not pass (`failure` or `error`), for a test that failed.
     pub ended: Option<String>,
-    /// What a test that failed said: the text of that element, or its message, or else what the test wrote on its
-    /// standard error or output.
+    /// What that element calls the kind of its failure (its `type`, as nextest's `test timeout` or vitest's
+    /// `AssertionError`), for a test that failed and where it says one.
+    pub kind: Option<String>,
+    /// What a test that failed said: the text of that element, or else its message, and after it what the test wrote on
+    /// its standard error unless the text holds that whole; where it has neither, what the test wrote on its standard
+    /// error or output.
     pub said: Option<String>,
     /// How long it took, in seconds, as the results give it.
     pub time: Option<String>,
@@ -163,12 +168,14 @@ pub fn read(files: &[(String, Vec<u8>)]) -> Result<Run, String> {
             let said = failed.and_then(|f| {
                 let own = Some(text(f)).filter(|t| !t.trim().is_empty());
                 let message = f.attribute("message").map(str::to_string);
-                let written = ["system-err", "system-out"]
-                    .into_iter()
-                    .filter_map(|tag| child(tag).map(text))
-                    .find(|t| !t.trim().is_empty());
-                own.or(message).or(written)
+                let written = |tag: &str| child(tag).map(text).filter(|t| !t.trim().is_empty());
+                own.or(message).or_else(|| written("system-err")).or_else(|| written("system-out"))
             });
+            let kind = failed
+                .and_then(|f| f.attribute("type"))
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+                .map(str::to_string);
             let millis = match case.attribute("time") {
                 Some(time) => {
                     work::timed::millis_of(time).map_err(|why| format!("{path}: the time of the test {name}: {why}"))?
@@ -183,6 +190,7 @@ pub fn read(files: &[(String, Vec<u8>)]) -> Result<Run, String> {
                 job: job.to_string(),
                 outcome,
                 ended: failed.map(|f| f.tag_name().name().to_string()),
+                kind,
                 said,
                 time: case.attribute("time").map(str::to_string),
                 millis,
@@ -596,6 +604,77 @@ error[E0599]: no method named `rounds_mark` found
         );
     }
 
+    // What a failed test wrote on its standard error is said after what its failure says, where the failure's words do
+    // not hold it whole, so that the message of a thread, a task or a stack overflow that nextest's short description
+    // leaves out is not lost; the failure's words are first, and never left out. The shapes are what nextest wrote on
+    // a real run for a panic in a spawned thread, a panic in a task and a stack overflow.
+    #[test]
+    fn a_failed_test_is_read_with_its_failure_and_then_what_it_wrote_on_its_standard_error() {
+        let xml = r#"<testsuites><testsuite name="u">
+  <testcase name="thread"><failure type="test failure with exit code 101">thread 'thread' panicked at a.rs:5:23:
+called `Result::unwrap()` on an `Err` value: Any { .. }</failure><system-err>
+thread '&lt;unnamed&gt;' panicked at a.rs:4:44:
+the thread's own message
+
+thread 'thread' panicked at a.rs:5:23:
+called `Result::unwrap()` on an `Err` value: Any { .. }
+</system-err></testcase>
+  <testcase name="overflow"><failure type="test abort">process aborted with signal 6 (SIGABRT)</failure><system-err>
+thread 'overflow' has overflowed its stack
+fatal runtime error: stack overflow, aborting
+</system-err></testcase>
+  <testcase name="inside"><failure>a.rs:1: boom, and then more</failure><system-err>boom</system-err></testcase>
+  <testcase name="message"><failure message="short"/><system-err>long
+</system-err></testcase>
+</testsuite></testsuites>"#;
+        let run = read(&[file("junit.xml", xml)]).unwrap();
+        let said: Vec<Option<&str>> = run.cases.iter().map(|c| c.said.as_deref()).collect();
+        assert_eq!(
+            said,
+            [
+                Some(
+                    "thread 'thread' panicked at a.rs:5:23:\ncalled `Result::unwrap()` on an `Err` value: Any { .. }\n\
+                     thread '<unnamed>' panicked at a.rs:4:44:\nthe thread's own message\n\n\
+                     thread 'thread' panicked at a.rs:5:23:\ncalled `Result::unwrap()` on an `Err` value: Any { .. }\n"
+                ),
+                Some(
+                    "process aborted with signal 6 (SIGABRT)\n\
+                     thread 'overflow' has overflowed its stack\nfatal runtime error: stack overflow, aborting\n"
+                ),
+                Some("a.rs:1: boom, and then more"),
+                Some("short\nlong\n"),
+            ]
+        );
+    }
+
+    // A failed test is said with the kind its results call its failure, as the element's `type` says it, and none
+    // where it says none; the engine decides nothing by it, and a test the time limit stopped is still a failure.
+    #[test]
+    fn a_failed_test_is_read_with_the_kind_its_results_call_its_failure() {
+        let xml = r#"<testsuites><testsuite name="u">
+  <testcase name="stopped" time="60"><failure type="test timeout"/><system-err></system-err></testcase>
+  <testcase name="abort"><error type=" test abort "/></testcase>
+  <testcase name="class"><failure message="expected 1 to be 2" type="AssertionError"/></testcase>
+  <testcase name="none"><failure message="no"/></testcase>
+  <testcase name="blank"><failure type=" "/></testcase>
+  <testcase name="passed"/>
+</testsuite></testsuites>"#;
+        let run = read(&[file("junit.xml", xml)]).unwrap();
+        let got: Vec<(Outcome, Option<&str>)> = run.cases.iter().map(|c| (c.outcome, c.kind.as_deref())).collect();
+        assert_eq!(
+            got,
+            [
+                (Outcome::Failed, Some("test timeout")),
+                (Outcome::Failed, Some("test abort")),
+                (Outcome::Failed, Some("AssertionError")),
+                (Outcome::Failed, None),
+                (Outcome::Failed, None),
+                (Outcome::Passed, None),
+            ]
+        );
+        assert_eq!(run.cases[0].said, None, "a test that said nothing says nothing");
+    }
+
     // The files wf-agents' own fast CI uploaded on a run where a test file did not compile and a page test failed ,
     // cut to a few testcases each: nextest's JUnit of the units that compiled, the units not built, and vitest's JUnit.
     // Each name, as an agent writes it, is given the result of its own test.
@@ -760,6 +839,7 @@ AssertionError: expected 1 to be 2 // Object.is equality
             job: "test".to_string(),
             outcome,
             ended: None,
+            kind: None,
             said: None,
             time: None,
             millis: None,
