@@ -172,9 +172,22 @@ mod tests {
         commits(&place.dir, "Cargo.lock", "# A lock.\n");
         commits(&place.dir, "src/lib.rs", "pub fn greet() { todo!() }\n");
         removes(&place.dir, "greeting.txt");
-        let mut named = found(&repo, &place, began.as_deref()).await.unwrap();
+        let now = work_head(&place).await;
+        let look = outside(
+            &repo.project,
+            &place,
+            "main",
+            began.as_deref(),
+            now.as_deref(),
+            &tests(),
+        );
+        let (named, starts) = crate::git::tests::starts::counted(&repo, look).await;
+        let mut named = named.unwrap();
         named.sort();
         assert_eq!(named, ["Cargo.lock", "greeting.txt", "src/lib.rs"]);
+        // As a round of the line ends, as `crate::git::tests::starts` counts an operation's starts: the configuration of
+        // the repository and of the worktree, the main each head holds, and the files changed, then those of the tests.
+        crate::git::tests::starts::made(&starts, &[("git read", 6)]);
     }
 
     // What another line committed before the run is not the run's, and a file the run changed and put back as it was

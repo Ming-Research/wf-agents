@@ -169,7 +169,7 @@ async fn the_files_that_changed_between_two_versions_are_those_the_diff_of_the_d
 
 #[tokio::test]
 async fn a_rename_and_a_deletion_are_named_by_every_path_they_touch() {
-    let (_repo, place) = started().await;
+    let (repo, place) = started().await;
     let dir = &place.dir;
     let first = write(dir, "design/a.md", "One, which is long enough to be known again.\n");
     write(dir, "design/b.md", "Two, which goes.\n");
@@ -178,8 +178,11 @@ async fn a_rename_and_a_deletion_are_named_by_every_path_they_touch() {
     run(dir, &["commit", "-q", "-m", "Rename a.md"]);
     let third = remove(dir, "design/b.md");
     let v = versions(dir, &[&first, &second, &third]);
-    let files = changed(dir, "design/", &v[1], &v[2]).await.unwrap();
-    assert_eq!(files, "design/a.md\ndesign/b.md\ndesign/c.md");
+    // A round entered again is given these files as it starts, by one start of git, as `crate::git::tests::starts`
+    // counts an operation's.
+    let (files, starts) = crate::git::tests::starts::counted(&repo, changed(dir, "design/", &v[1], &v[2])).await;
+    assert_eq!(files.unwrap(), "design/a.md\ndesign/b.md\ndesign/c.md");
+    crate::git::tests::starts::made(&starts, &[("git read", 1)]);
 }
 
 #[tokio::test]
