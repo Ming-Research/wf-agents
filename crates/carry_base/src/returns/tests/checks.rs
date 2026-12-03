@@ -378,7 +378,7 @@ fn sorted(unmet: &[Unmet]) -> Vec<String> {
 #[test]
 fn a_return_the_form_and_its_cell_allow_is_never_sent_back_and_its_run_finishes_with_what_it_said() {
     let flow = flow();
-    let words = super::words();
+    let words = beside();
     // The work as it is entered, made once without the owner's words and once with them: each draw begins from a copy.
     let begun = [entered(&flow, false), entered(&flow, true)];
     let mut rng = Rng(0x5EED_0001);
@@ -439,7 +439,7 @@ fn a_return_the_form_and_its_cell_allow_is_never_sent_back_and_its_run_finishes_
 #[test]
 fn a_return_with_faults_is_sent_back_at_once_naming_each_of_them_and_nothing_else() {
     let flow = flow();
-    let words = super::words();
+    let words = beside();
     // The work as it is entered, made once without the owner's words and once with them: each draw begins from a copy.
     let begun = [entered(&flow, false), entered(&flow, true)];
     let mut rng = Rng(0x5EED_0002);

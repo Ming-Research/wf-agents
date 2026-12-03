@@ -94,7 +94,7 @@ fn no_shape_a_toml_file_is_read_into_refuses_an_unknown_key_itself() {
     let mut files = Vec::new();
     code_files(&crates.join("flow/src"), &mut files);
     code_files(&crates.join("service/src"), &mut files);
-    files.push(crates.join("round/src/settings.rs"));
+    files.push(crates.join("carry_base/src/settings.rs"));
     let mut found = Vec::new();
     for file in &files {
         let source = fs::read_to_string(file).expect("the file reads");

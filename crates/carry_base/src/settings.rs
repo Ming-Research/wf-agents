@@ -1,8 +1,8 @@
 //! The installation's settings: the owner, the projects the works are done in, each by its name with its repository
 //! and where it is hosted, and how the agents are run. They are read from a TOML file, `install.toml` in the data
-//! directory unless another is named; `install.sample.toml` beside this crate's manifest says what each key is. A key
-//! the file does not know is refused, as the flow's files refuse one, so that a misspelt key is not silently left at
-//! nothing.
+//! directory unless another is named; `install.sample.toml` beside the manifest of the crate `carry` says what each
+//! key is. A key the file does not know is refused, as the flow's files refuse one, so that a misspelt key is not
+//! silently left at nothing.
 //!
 //! A text the agents are given names a setting by its key between backticks, as `` `owner.language` ``, and is given
 //! with the setting's value written beside the name: `agents/installation.toml` beside the flows names the
@@ -234,7 +234,7 @@ pub struct Project {
     /// repository does.
     pub github: Option<GitHub>,
     /// Who the engine's commits are by, and the words of each: not in the settings, but in `agents/commits.toml`
-    /// beside the flows, put here as the carriers are made ([`crate::carry`]).
+    /// beside the flows, put here as the carriers are made (`carry::carry`).
     #[serde(skip)]
     pub commits: flow::agents::Commits,
     /// The directory of the repository that holds the project's design tree: not in the settings, but in the
@@ -1173,7 +1173,7 @@ impl Settings {
     /// sessions are kept warm while it waits, as long as the program in use keeps a session in its prompt cache, in the
     /// shape its service prices tokens in. A session past the installation's context is compacted by the agents'
     /// program, not replaced, so the number is no part of the policy. Whether a new session would begin with another
-    /// system prompt or form is what the agents that keep the sessions say ([`crate::Agents`]): none here.
+    /// system prompt or form is what the agents that keep the sessions say (`carry::Agents`): none here.
     pub fn policy(&self, programs: &Programs) -> Policy {
         let settings = self.clone();
         let in_use = programs.in_use();
@@ -1242,7 +1242,7 @@ impl Settings {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use super::*;
 
     const SAMPLE: &str = include_str!("../../carry/install.sample.toml");
@@ -1254,7 +1254,7 @@ pub(crate) mod tests {
 
     /// An agents' program that keeps no prompt cache and reports no cost, as Claude's command line would be without
     /// either.
-    pub(crate) struct Uncached;
+    struct Uncached;
 
     impl program::Program for Uncached {
         fn name(&self) -> &str {

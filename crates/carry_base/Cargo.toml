@@ -1,6 +1,6 @@
 [package]
-name = "round"
-description = "What a round of the agents' program is run with and read as, with no part of a work carried out: the installation's settings, the accounts, the command line and what is read of its stream and its return"
+name = "carry_base"
+description = "The modules of the carriers that, with their tests, use nothing of the carriers above them: the installation's settings, the accounts, the command line of a round and what is read of its stream and its return"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

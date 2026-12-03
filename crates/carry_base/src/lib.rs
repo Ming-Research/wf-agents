@@ -1,5 +1,7 @@
-//! What a round of the agents' program is run with and read as, with no part of a work carried out: nothing here runs
-//! git, reaches the project's host or starts the agents' program. The carriers (crate `carry`) are built on it.
+//! The base of the carriers: each module of the carriers that, with its tests, uses nothing of the carriers outside
+//! this crate. A module whose code or tests use the carriers above is in the crate `carry`, which is built on this one
+//! and names its public modules again as its own. What is here is what a round of the agents' program is run with
+//! and read as; nothing here runs git, reaches the project's host or starts the agents' program.
 //!
 //! - [`settings`]: the installation's settings, read from `install.toml`, and the settings a text names given with
 //!   their values.

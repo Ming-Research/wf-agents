@@ -149,7 +149,7 @@ mod tests {
     }
 
     // The same growth against a line below it is past it; the run guard stops a round only where growth and growth for
-    // each call are both past (`crates/round/src/guard.rs`), so the two figures say that as the guard does.
+    // each call are both past (`crates/carry_base/src/guard.rs`), so the two figures say that as the guard does.
     #[test]
     fn a_figure_is_past_exactly_where_it_is_above_its_own_line() {
         let low = Lines {

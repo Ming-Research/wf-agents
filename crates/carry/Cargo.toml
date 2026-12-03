@@ -10,6 +10,10 @@ repository.workspace = true
 [dependencies]
 # The place off the machine the copies of the database go to is asked with `gh` as the host is, so it is made here.
 backup = { path = "../backup" }
+# The modules of the carriers that, with their tests, use nothing of the carriers above them: the settings, the
+# accounts, the command line of a round and what is read of its stream and its return. Their public modules are
+# named again here as this crate's own.
+carry_base = { path = "../carry_base" }
 context = { path = "../context" }
 decide = { path = "../decide" }
 driver = { path = "../driver" }
@@ -19,8 +23,6 @@ flow = { path = "../flow" }
 futures-util = { workspace = true, features = ["alloc"] }
 # The agents' program, reached through its interface alone: no program's own crate is a dependency.
 program = { path = "../program" }
-# What a round is run with and read as, which the carriers are built on.
-round = { path = "../round" }
 # The JUnit XML a fast CI reports its tests' results in.
 roxmltree.workspace = true
 # The read-only connection of the tool `query`: its authorizer and its time limit are hooks, its value limit a limit.
@@ -40,7 +42,8 @@ work = { path = "../work" }
 [dev-dependencies]
 # The tests of the rounds that `claude` runs, which the binary registers.
 claude = { path = "../claude" }
-# The tests of the streams of the rounds that `codex` runs, which the binary registers.
+# The tests of the streams of the rounds that `codex` runs, which the binary registers, and of a program that reports
+# no cost of its own.
 codex = { path = "../codex" }
 tempfile.workspace = true
 test_support = { path = "../test_support" }
