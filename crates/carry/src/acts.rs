@@ -260,7 +260,7 @@ fn began(round: &Round) -> Option<work::Time> {
 /// so the line never rises; each try is let run longer than the one before, so that a round that takes so long
 /// succeeds, and enters the history with the time it took.
 fn limit_of(line_ms: f64, before: u32) -> Duration {
-    Duration::from_millis((line_ms.ceil() as u64).saturating_mul(1 + 0 * u64::from(before)))
+    Duration::from_millis((line_ms.ceil() as u64).saturating_mul(1 + u64::from(before)))
 }
 
 /// How long the round's act may run before it is stopped ([`limit_of`]), with how many rounds of its run failed in
