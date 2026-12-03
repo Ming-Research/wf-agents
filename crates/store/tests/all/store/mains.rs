@@ -74,8 +74,10 @@ impl Kept {
             project: Some(project.to_string()),
             ..first("an item", "2", &on.iter().copied().map(ItemNumber).collect::<Vec<_>>())
         };
-        let (item, work) =
-            (self.store.add(&new, "judged", Time(self.at), &Work::default())).expect("the item is added");
+        let (item, work) = (self
+            .store
+            .add(&new, "judged", Time(self.at), &Work::default(), &[], None))
+        .expect("the item is added");
         self.works.insert(item.0, (work, Driver::new()));
         item.0
     }
@@ -361,10 +363,17 @@ fn a_dependency_made_the_main_one_of_an_item_the_store_does_not_have_is_refused_
     let mut store = Store::in_memory().expect("the store opens");
     let nothing = Work::default();
     store
-        .add(&first("first", "2", &[]), "judged", Time(10), &nothing)
+        .add(&first("first", "2", &[]), "judged", Time(10), &nothing, &[], None)
         .unwrap();
     store
-        .add(&first("second", "2", &[ItemNumber(1)]), "judged", Time(20), &nothing)
+        .add(
+            &first("second", "2", &[ItemNumber(1)]),
+            "judged",
+            Time(20),
+            &nothing,
+            &[],
+            None,
+        )
         .unwrap();
     let before = (store.items().unwrap(), store.mains().unwrap());
     assert_eq!(
@@ -504,6 +513,8 @@ fn a_stored_main_dependency_that_goes_round_is_kept_until_it_is_taken_away() {
                 "judged",
                 Time(10 * number),
                 &nothing,
+                &[],
+                None,
             )
             .expect("the item is added");
     }
