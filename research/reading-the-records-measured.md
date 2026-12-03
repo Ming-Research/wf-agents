@@ -137,6 +137,20 @@ looking (`Waits::wents`) in one test, in three requests on commit `c9ddd3c14` (n
 | 1,000 | 708, 1,563, 705 | 2.3, 6.3, 2.2 | 4 |
 | 2,000 | 4,603, 7,796, 4,587 | 7.1, 11.6, 7.1 | 4 |
 
+The same work read again on the final code, which has the rule that a round between two times given ends a run (a
+search of the sorted stretches for each pair of times), by the same scratch test in three requests on a commit made
+from `62589e0b0` (not kept, not on the branch), in milliseconds:
+
+| writes | exact reading | looking | decided by looking |
+|---|---|---|---|
+| 100 | 4.1, 4.1, 4.1 | 0.1, 0.1, 0.1 | 4 |
+| 1,000 | 748.3, 755.6, 746.8 | 2.4, 2.5, 2.4 | 4 |
+| 2,000 | 5,193.3, 4,950.2, 4,892.3 | 7.4, 7.7, 7.7 | 4 |
+
+The medians of the looking, 0.1, 2.4 and 7.7 ms, are within the spread of the readings before the rule (0.1, 2.3 and 7.1
+ms, where the three readings at 1,000 writes were 2.3, 6.3 and 2.2): the rule did not make the reading dearer in a way
+these readings show. The exact reading is 1.0 to 1.1 times what it was before in the same pairs, which is the machine.
+
 The criterion written before, at most 100 ms for the 2,000 writes (median of three), holds: 7.1 ms against 4,603. The
 exact reading read the same as before the change at 100 and 1,000 writes (4.0 and 707 against 6.4 and 707), and the
 looking is below it at both. The reading no longer grows with the square of the records: the looking is the same four
