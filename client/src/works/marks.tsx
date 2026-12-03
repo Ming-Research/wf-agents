@@ -1,7 +1,8 @@
 // The marks of the works page: the strip of a work's cells, one mark per cell of its flow, each standing as its run
-// does, and the marks its legend lists; the line of what a work does now, a dot in its tone and its words, and how long
-// a work has waited for the calls of tools, kept current; a line of pieces of words; and a part that opens a content,
-// or anything read, only when the owner asks for it, with the read it makes once it is wanted.
+// does, and the marks its legend lists; the line of what a work does now, a dot in its tone and its words, the dot
+// alone as the sign of a state, and how long a work has waited for the calls of tools, kept current; a line of pieces
+// of words; and a part that opens a content, or anything read, only when the owner asks for it, with the read it makes
+// once it is wanted.
 
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 
@@ -11,6 +12,7 @@ import { type RunState, cellRunState, stripStyle } from './state-marks';
 import {
   type Part,
   STATE,
+  type Tone,
   callsTook,
   callsWaited,
   nowTone,
@@ -129,6 +131,15 @@ export function NowLine({ work, why = true }: {
       <span className="now-dot" aria-hidden="true" />
       <span className="now-words">{words}</span>
       {pauseDiffers(work) && <span className="now-paused">{STATE.paused}</span>}
+    </span>
+  );
+}
+
+/// The dot of a work's state alone, in the tone its state line's dot takes (`NowLine`), as the sign of a state.
+export function StateDot({ tone }: { tone: Tone }) {
+  return (
+    <span className={`now now-${tone}`} aria-hidden="true">
+      <span className="now-dot" />
     </span>
   );
 }
