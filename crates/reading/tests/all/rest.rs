@@ -489,6 +489,58 @@ fn a_point_the_owner_ruled_on_ends_the_judges_row_toward_the_limit() {
     assert_eq!(rest(&w), Rest::Moving { at: id("implement") });
 }
 
+// A run of the sender that dealt with nothing is passed over in its row: the review's three sends are as many as the
+// limit, though a run of it that dealt with nothing came between the first and the second (decision
+// every-way-round-has-a-limit).
+#[test]
+fn a_run_of_the_sender_that_dealt_with_nothing_is_passed_over_in_the_row_toward_the_limit() {
+    let cells = vec![
+        cell("implement", &["plan", "opinions"], &["code"]),
+        cell("review", &["code"], &["opinions"]),
+    ];
+    let mut w = World::with_gate(cells);
+    w.person_writes("plan");
+    w.run("implement", &[("code", Matters)]);
+    w.run("review", &[("opinions", Matters)]);
+    w.run("implement", &[("code", Matters)]);
+    w.start("review");
+    w.finish_dealing("review", &[], &[]);
+    w.run("review", &[("opinions", Matters)]);
+    w.run("implement", &[("code", Matters)]);
+    w.run("review", &[("opinions", Matters)]);
+    assert_eq!(rest(&w), Rest::Waiting { at: id("implement") });
+}
+
+// A run of the cell with a reason from before it, here a plan a person wrote, starts the count anew: the sends before
+// it are not counted, and the cell is at its limit again only at a third send after it.
+#[test]
+fn a_run_with_a_reason_a_person_wrote_starts_the_count_toward_the_limit_anew() {
+    let cells = vec![
+        cell("implement", &["plan", "opinions"], &["code"]),
+        cell("review", &["code"], &["opinions"]),
+    ];
+    let mut w = World::with_gate(cells);
+    w.person_writes("plan");
+    w.run("implement", &[("code", Matters)]);
+    for _ in 0..2 {
+        w.run("review", &[("opinions", Matters)]);
+        w.run("implement", &[("code", Matters)]);
+    }
+    w.run("review", &[("opinions", Matters)]);
+    assert_eq!(rest(&w), Rest::Waiting { at: id("implement") });
+    // The plan written again: the implementation runs for it and for the third opinion, and its run has a reason from
+    // before it. Two sends after that run are one short of the limit; the third is the limit.
+    w.person_writes("plan");
+    w.run("implement", &[("code", Matters)]);
+    w.run("review", &[("opinions", Matters)]);
+    w.run("implement", &[("code", Matters)]);
+    w.run("review", &[("opinions", Matters)]);
+    assert_eq!(rest(&w), Rest::Moving { at: id("implement") });
+    w.run("implement", &[("code", Matters)]);
+    w.run("review", &[("opinions", Matters)]);
+    assert_eq!(rest(&w), Rest::Waiting { at: id("implement") });
+}
+
 /// A work whose first cell waits for the items it depends on, which a source outside the work writes, then a cell that
 /// works, a cell that goes over what it made, and the owner's merge. The items have merged and the first two cells
 /// have run, so that the review is to run.
