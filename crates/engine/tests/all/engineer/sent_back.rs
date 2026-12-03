@@ -103,7 +103,7 @@ fn judges_that_each_send_back_once_and_pass_between_never_stop_the_work_however_
         sends_back(&mut w, judge, &format!("c{}", n + 1));
         assert_eq!(limit_of(&w), None, "send back {} by {judge}", n + 1);
     }
-    assert_eq!(w.round().1, "I1");
+    assert_eq!(w.round().1, "T1", "the judges look at the last fix");
 }
 
 #[test]
