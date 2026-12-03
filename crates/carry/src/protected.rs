@@ -512,7 +512,7 @@ pub(crate) mod tests {
 
     /// The question's words, as the flow crate's tests write them.
     fn words() -> AskProtected {
-        crate::returns::tests::words().asks.protected
+        crate::acts::tests_project().asks.protected
     }
 
     /// Why a return says the work changes each of these files, by its path.

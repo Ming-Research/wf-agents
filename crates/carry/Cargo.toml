@@ -19,6 +19,8 @@ flow = { path = "../flow" }
 futures-util = { workspace = true, features = ["alloc"] }
 # The agents' program, reached through its interface alone: no program's own crate is a dependency.
 program = { path = "../program" }
+# What a round is run with and read as, which the carriers are built on.
+round = { path = "../round" }
 # The JUnit XML a fast CI reports its tests' results in.
 roxmltree.workspace = true
 # The read-only connection of the tool `query`: its authorizer and its time limit are hooks, its value limit a limit.

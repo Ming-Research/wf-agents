@@ -80,6 +80,18 @@ pub(crate) fn beside() -> flow::agents::Agents {
     read.clone()
 }
 
+/// What is written beside the flows, as the flow crate's tests have it, for the tests: read once in a test's process,
+/// as no test changes those files.
+#[cfg(test)]
+pub(crate) fn tests_project() -> flow::agents::Agents {
+    static READ: std::sync::OnceLock<flow::agents::Agents> = std::sync::OnceLock::new();
+    let read = READ.get_or_init(|| {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../flow/tests/project");
+        flow::agents::read(&root).expect("the words beside the flows of the tests are read")
+    });
+    read.clone()
+}
+
 /// The acts' words as the flows of this repository write them, for the tests.
 #[cfg(test)]
 pub(crate) fn words() -> Words {

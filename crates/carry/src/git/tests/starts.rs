@@ -168,7 +168,7 @@ async fn the_check_refused_for_a_merge_under_way() {
 async fn checked(repo: &Repo, host: &Fake, place: &Place) -> Result<Option<crate::acts::Checked>, crate::host::Failed> {
     let protecting = crate::acts::Protecting {
         paths: vec!["AGENTS.md".to_string()],
-        words: Some(crate::returns::tests::words().asks.protected),
+        words: Some(crate::acts::tests_project().asks.protected),
     };
     let work = work::Work::default();
     let tree = crate::acts::words().tree;

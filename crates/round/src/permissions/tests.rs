@@ -61,7 +61,7 @@ fn commands() -> Vec<String> {
 
 /// The files beside the repository's flows.
 fn beside() -> Agents {
-    crate::acts::beside()
+    crate::beside()
 }
 
 /// The temporary directory the tests hand the program, as `$TMPDIR` writes it on some machines: with a trailing `/`.

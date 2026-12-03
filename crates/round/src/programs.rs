@@ -19,13 +19,13 @@ use tokio::process::Command;
 use crate::cli;
 
 /// The engine's environment, read once.
-pub(crate) fn engine() -> &'static [(String, String)] {
+pub fn engine() -> &'static [(String, String)] {
     static ENGINE: OnceLock<Vec<(String, String)>> = OnceLock::new();
     ENGINE.get_or_init(|| std::env::vars().collect())
 }
 
 /// What a child is given of the engine's environment where it is given no more: [`cli::KEPT`] and every `LC_*`.
-pub(crate) fn kept() -> &'static [(String, String)] {
+pub fn kept() -> &'static [(String, String)] {
     static KEPT: OnceLock<Vec<(String, String)>> = OnceLock::new();
     KEPT.get_or_init(|| {
         (engine().iter())
@@ -36,12 +36,12 @@ pub(crate) fn kept() -> &'static [(String, String)] {
 }
 
 /// The program of this name as a child, started by its path ([`path`]) and given the name as its first argument.
-pub(crate) fn command(name: &str) -> Command {
+pub fn command(name: &str) -> Command {
     Command::from(command_std(name))
 }
 
 /// The program of this name as a child that the engine waits for in a thread, as [`command`] has it for a task.
-pub(crate) fn command_std(name: &str) -> std::process::Command {
+pub fn command_std(name: &str) -> std::process::Command {
     let mut command = std::process::Command::new(path(name));
     command.arg0(name);
     command
@@ -53,7 +53,7 @@ static FOUND: Mutex<BTreeMap<String, PathBuf>> = Mutex::new(BTreeMap::new());
 /// The path the program of this name is started by: the name itself where it is a path; else the first file of the
 /// name on the engine's `PATH` that may be run, found once; else the name, which the system looks up as it starts the
 /// child, as where `PATH` names a directory by a relative path.
-pub(crate) fn path(name: &str) -> PathBuf {
+pub fn path(name: &str) -> PathBuf {
     // default: a poisoned lock of the table of found paths is recovered, as the table is only ever whole inserted
     // entries.
     let mut found = FOUND.lock().unwrap_or_else(PoisonError::into_inner);
@@ -72,7 +72,7 @@ pub(crate) fn path(name: &str) -> PathBuf {
 
 /// The name a child's program was asked for by, to say in words: the name a path was found for ([`path`]), or the
 /// program as it is.
-pub(crate) fn named(program: &OsStr) -> String {
+pub fn named(program: &OsStr) -> String {
     // default: a poisoned lock is recovered and a program not found in the table is shown as it is.
     let found = FOUND.lock().unwrap_or_else(PoisonError::into_inner);
     match found.iter().find(|(_, path)| path.as_os_str() == program) {

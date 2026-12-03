@@ -3933,7 +3933,7 @@ mod tests {
         };
         let mut table = settings.program().clone();
         table.prices = [("claude-sonnet-5-5".to_string(), prices)].into();
-        settings.agents.programs.insert("uncached".to_string(), table);
+        settings.agents.programs.insert("codex".to_string(), table);
         let in_use = settings.in_use(programs()).expect("the sample names Claude");
         let agents = Agents::with_clock(
             settings,
@@ -3944,8 +3944,8 @@ mod tests {
             Arc::new(service::KeptTokens::new()),
             Arc::new(service::TokioClock::new(work::Time(0))),
         );
-        let given = (agents.inner.given_prices(&crate::settings::tests::Uncached)).expect("it reports no cost");
-        let priced = ("uncached".to_string(), "claude-sonnet-5-5".to_string());
+        let given = (agents.inner.given_prices(&codex::Codex)).expect("it reports no cost");
+        let priced = ("codex".to_string(), "claude-sonnet-5-5".to_string());
         assert_eq!(given.get(&priced), Some(&prices.prices()));
         assert_eq!(
             agents.inner.given_prices(&claude::Claude),

@@ -201,12 +201,12 @@ impl Words {
 pub const KEPT: [&str; 7] = ["PATH", "HOME", "USER", "LANG", "TMPDIR", "TERM", "SHELL"];
 
 /// The variable that holds a program's home directory.
-pub(crate) const HOME: &str = "HOME";
+pub const HOME: &str = "HOME";
 
 /// The variables `gh` takes a login from, or the place it looks for one: the settings may not keep them of the engine's
 /// environment for the agents' program, which would hand it the owner's GitHub login again (decision
 /// agents-have-a-home-of-their-own).
-pub(crate) const GITHUB_LOGIN: [&str; 6] = [
+pub const GITHUB_LOGIN: [&str; 6] = [
     "GH_TOKEN",
     "GITHUB_TOKEN",
     "GH_ENTERPRISE_TOKEN",
@@ -413,7 +413,7 @@ impl Calls {
 }
 
 /// What the stream says of the usage of the account, as the engine knows usage.
-pub(crate) fn usage(said: program::UsageSaid) -> Said {
+pub fn usage(said: program::UsageSaid) -> Said {
     match said {
         program::UsageSaid::Windows(windows) => Said::Windows(
             (windows.into_iter())
@@ -990,7 +990,7 @@ mod tests {
 
     /// A stream the command line printed for a session's first round, what named the machine and the account replaced:
     /// a tool used, then the return written in pieces and taken, the result, and a `task_summary` after it.
-    const STREAM: &str = include_str!("../tests/fixtures/stream.jsonl");
+    const STREAM: &str = include_str!("../../carry/tests/fixtures/stream.jsonl");
 
     fn agents() -> Agents {
         let program = crate::settings::Program {
@@ -1015,7 +1015,7 @@ mod tests {
 
     /// The words beside the flows of this repository, which the sentences of a result are in.
     fn program() -> ProgramWords {
-        crate::acts::beside().cost.program
+        crate::beside().cost.program
     }
 
     /// A partial message of the agent's own.
@@ -1065,7 +1065,7 @@ mod tests {
 
     /// A stream the command line printed for a call that gave up on the return, what named the machine and the account
     /// replaced: twice the model wrote the list of asks as a string, which its schema refuses.
-    const GAVE_UP: &str = include_str!("../tests/fixtures/gave-up.jsonl");
+    const GAVE_UP: &str = include_str!("../../carry/tests/fixtures/gave-up.jsonl");
 
     #[test]
     fn the_stream_reads_to_its_return_and_what_it_took() {
@@ -2442,7 +2442,7 @@ mod tests {
     /// The lines of the real stream with its first call repeated `calls - 1` times, each with a message and a tool of
     /// its own, then its second call and its result.
     fn repeated(calls: usize) -> Vec<String> {
-        let all: Vec<&str> = include_str!("../tests/fixtures/stream.jsonl").lines().collect();
+        let all: Vec<&str> = include_str!("../../carry/tests/fixtures/stream.jsonl").lines().collect();
         let starts: Vec<usize> = (0..all.len())
             .filter(|n| all[*n].contains("\"message_start\""))
             .collect();

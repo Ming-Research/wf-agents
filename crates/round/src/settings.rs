@@ -1245,7 +1245,7 @@ impl Settings {
 pub(crate) mod tests {
     use super::*;
 
-    const SAMPLE: &str = include_str!("../install.sample.toml");
+    const SAMPLE: &str = include_str!("../../carry/install.sample.toml");
 
     /// The programs the engine's binary registers: Claude's command line.
     fn programs() -> Registry {
