@@ -2473,46 +2473,4 @@ mod tests {
         }
         assert_eq!(late.cost(), stream.cost());
     }
-
-    #[test]
-    fn scratch_stream_time_by_calls() {
-        let read = |lines: &[String]| {
-            let mut stream = Stream {
-                learned: haiku(),
-                ..Stream::default()
-            };
-            let began = std::time::Instant::now();
-            let (mut changed, mut usd) = (0, None);
-            for line in lines {
-                if stream.line(line.as_bytes()) {
-                    changed += 1;
-                    usd = (!stream.unpriced()).then(|| stream.cost().0);
-                }
-            }
-            std::hint::black_box((changed, usd));
-            (began.elapsed().as_secs_f64() * 1000.0, changed, usd)
-        };
-        let mut report = String::new();
-        for calls in [100usize, 500] {
-            let lines = repeated(calls);
-            let mut samples: Vec<f64> = Vec::new();
-            let mut last = (0, None);
-            for _ in 0..5 {
-                let (ms, changed, usd) = read(&lines);
-                samples.push(ms);
-                last = (changed, usd);
-            }
-            let mut sorted = samples.clone();
-            sorted.sort_by(|a, b| a.partial_cmp(b).unwrap());
-            report += &format!(
-                "SCRATCH calls {calls}: lines {} changed {} cost {:?} median {:.2} ms samples {:?}\n",
-                lines.len(),
-                last.0,
-                last.1,
-                sorted[2],
-                samples
-            );
-        }
-        panic!("{report}");
-    }
 }

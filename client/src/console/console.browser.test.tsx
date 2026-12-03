@@ -25,7 +25,7 @@ import '../styles/parts.css';
 
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { page as realPage, userEvent as realUserEvent } from 'vitest/browser';
+import { page as browserPage, userEvent } from 'vitest/browser';
 
 import { DEFAULT_ACCENT, pickAccent, PRESETS, tones } from '../accent';
 import { apart, lchOf } from '../colour';
@@ -120,72 +120,7 @@ const running = (number: number): ShownWork => {
   };
 };
 
-
-// SCRATCH: marks of where each test's time goes.
-const marks: Array<[string, number]> = [];
-let began = 0;
-const wrapAsync = <T extends object>(target: T, label: string): T =>
-  new Proxy(target, {
-    get(t, p) {
-      const v = (t as Record<string | symbol, unknown>)[p];
-      if (typeof v !== 'function') return v;
-      return (...a: unknown[]) => {
-        const s = performance.now();
-        const r = (v as (...x: unknown[]) => unknown).apply(t, a);
-        return Promise.resolve(r).finally(() =>
-          marks.push([`${label} ${String(p)} ${a.map((x) => (typeof x === 'string' || typeof x === 'number' ? String(x) : '')).join(',').slice(0, 30)}`, performance.now() - s]),
-        );
-      };
-    },
-  });
-const userEvent = wrapAsync(realUserEvent, 'user');
-const browserPage = wrapAsync(realPage, 'page');
-const poll0 = (expect as unknown as { poll: (fn: () => unknown, o?: unknown) => object }).poll.bind(expect);
-const wrapPoll = (obj: object, text: string): object =>
-  new Proxy(obj, {
-    get(t, p) {
-      const v = (t as Record<string | symbol, unknown>)[p];
-      if (typeof v === 'function') {
-        return (...a: unknown[]) => {
-          const r = (v as (...x: unknown[]) => unknown).apply(t, a) as { then?: unknown };
-          if (r && typeof r.then === 'function') {
-            const s = performance.now();
-            return (r as Promise<unknown>).finally(() => marks.push([`poll ${String(p)} ${text}`, performance.now() - s]));
-          }
-          return r;
-        };
-      }
-      if (typeof v === 'object' && v !== null) return wrapPoll(v, text);
-      return v;
-    },
-  });
-(expect as unknown as { poll: unknown }).poll = (fn: () => unknown, o?: unknown) =>
-  wrapPoll(poll0(fn, o), fn.toString().replace(/\s+/g, ' ').slice(0, 80));
-beforeEach(() => {
-  marks.length = 0;
-  began = performance.now();
-});
-afterEach(({ task }) => {
-  const total = performance.now() - began;
-  if (total < 1500) return;
-  const by = (prefix: string) => marks.filter(([l]) => l.startsWith(prefix)).reduce((sum, [, ms]) => sum + ms, 0);
-  const top = [...marks]
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 7)
-    .map(([l, ms]) => `${Math.round(ms)}ms ${l}`);
-  throw new Error(
-    `MARKS ${task.name.slice(0, 60)} | total ${Math.round(total)} poll ${Math.round(by('poll'))} user ${Math.round(by('user'))} page ${Math.round(by('page'))} frame ${Math.round(by('frame'))} marks ${marks.length}\n${top.join('\n')}`,
-  );
-});
-const frame = () => {
-  const s = performance.now();
-  return new Promise<void>((done) =>
-    requestAnimationFrame(() => {
-      marks.push(['frame', performance.now() - s]);
-      done();
-    }),
-  );
-};
+const frame = () => new Promise<void>((done) => requestAnimationFrame(() => done()));
 /// Two frames: one in which the scene has surely drawn, whichever of its frame and the test's came first.
 const drew = async () => {
   await frame();
