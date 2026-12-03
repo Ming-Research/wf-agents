@@ -542,6 +542,7 @@ impl Service {
     /// Keeps that the launch ended in this fault, where the store can still keep it; where it cannot, the fault the loop
     /// gives is what is left to say.
     fn end_launch_at_fault(&mut self, fault: &Fault) {
+        // default: a clock that fails cannot time the end, and the fault the loop gives is what is left to say.
         if let Ok(now) = self.now() {
             // default: a store that fails is what may have stopped the loop, and the fault it gives says so.
             let _ = self.driver.end_launch(now, EndHow::Fault, format!("{fault}"));
