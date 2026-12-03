@@ -2165,11 +2165,11 @@ function sentBackOf(w: Summary, page: WorkPage | null): number {
   );
 }
 
-/// What the work changed, file by file, as git in its project's repository says: each file's path, its lines added and
-/// removed or that it is binary, and that it is not committed where only the work's worktree holds its change; a press
-/// on a file's path opens its diff, drawn as a diff in a passage is. Read while the tab shows it, and again each time
-/// the work's count of what it changed changes, what was read standing meanwhile; nothing where the work has nothing
-/// to tell, as before its branch is made, and, where git could not say, the reason, in the look of a refusal.
+/// What the work changed, file by file, as git in its project's repository says: each file's path, and its lines added
+/// and removed or that it is binary; a press on a file's path opens its diff, drawn as a diff in a passage is. Read
+/// while the tab shows it, and again each time the work's count of what it changed changes, what was read standing
+/// meanwhile; nothing where the work has nothing to tell, as before its branch is made, and, where git could not say,
+/// the reason, in the look of a refusal.
 function Changes({ w, reader }: { w: Summary; reader: Reader }) {
   // default: a work with no change counts says none.
   const changed = w.changed ?? null;
@@ -2213,8 +2213,8 @@ function Changes({ w, reader }: { w: Summary; reader: Reader }) {
 }
 
 /// A file the work changed: its path, which opens its diff at a press and lets it go at another, the diff read when it
-/// is first opened and again once the work's count of what it changed changes (`of`); its lines added and removed, or
-/// that it is binary; and that it is not committed, where only the worktree holds its change.
+/// is first opened and again once the work's count of what it changed changes (`of`); and its lines added and removed,
+/// or that it is binary.
 function FileRow({ file, reader, of }: { file: FileChange; reader: Reader; of: string | undefined }) {
   const [open, setOpen] = useState(false);
   const got = useWanted(open, () => reader.diff(file.path), of);
@@ -2230,7 +2230,6 @@ function FileRow({ file, reader, of }: { file: FileChange; reader: Reader; of: s
         {file.path}
       </button>
       {file.binary ? <span className="muted">binary</span> : <LinesChanged added={file.added} removed={file.removed} />}
-      {!file.committed && <span className="muted">not committed</span>}
       {open && (
         <div className="opener">
           <Loaded got={got} show={(d) => <FileDiff page={d} />} />

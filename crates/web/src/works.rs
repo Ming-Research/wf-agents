@@ -476,9 +476,8 @@ pub struct Summary {
     #[serde(default)]
     pub pull: Option<Pull>,
     /// What it changed: the files touched and the lines added and removed between where its branch left main and its
-    /// latest head, together with what its worktree holds not yet committed while the worktree is there, as git in the
-    /// project's repository says ([`Summary::saw`]). None where nothing of it is there to tell, as before its branch is
-    /// made, and where git could not say, which `look_failed` says.
+    /// latest head the engine looked at, as git in the project's repository says ([`Summary::saw`]). None where nothing
+    /// of it is there to tell, as before its branch is made, and where git could not say, which `look_failed` says.
     #[serde(default)]
     pub changed: Option<Diffstat>,
     /// Why git could not say what the work changed, where the engine's last look at its repository failed: none where
@@ -515,19 +514,16 @@ pub struct Diffstat {
 }
 
 /// Each file a work changed, as its summary counts them, in the order of their paths, with the commit where its branch
-/// left main and its latest head they are between, and whether what its worktree holds not yet committed was counted,
-/// the worktree being there.
+/// left main and the head they are between.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChangesPage {
     pub base: String,
     pub head: String,
-    pub worktree: bool,
     pub files: Vec<FileChange>,
 }
 
-/// A file a work changed: its path; the lines added and removed, none of a binary file; and whether its latest head
-/// holds a change of it, or only its worktree does.
+/// A file a work changed: its path, and the lines added and removed, none of a binary file.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileChange {
@@ -535,7 +531,6 @@ pub struct FileChange {
     pub added: u64,
     pub removed: u64,
     pub binary: bool,
-    pub committed: bool,
 }
 
 /// The unified diff of one file a work changed, between where its changes are, up to where it was cut, with its whole
@@ -2095,14 +2090,12 @@ impl ChangesPage {
         ChangesPage {
             base: changes.base,
             head: changes.head,
-            worktree: changes.worktree,
             files: (changes.files.into_iter())
                 .map(|file| FileChange {
                     path: file.path,
                     added: file.added,
                     removed: file.removed,
                     binary: file.binary,
-                    committed: file.committed,
                 })
                 .collect(),
         }

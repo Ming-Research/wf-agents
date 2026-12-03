@@ -488,8 +488,8 @@ pub struct Seen {
     pub pull: Option<Pull>,
 }
 
-/// What a work changed, between where its branch left main and its latest head, together with what its worktree holds
-/// that is not committed while the worktree is there: how many files, and how many lines added and removed in them.
+/// What a work changed, between where its branch left main and the latest head the engine looked at: how many files, and
+/// how many lines added and removed in them. What its worktree holds that is not committed is no part of it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Diffstat {
     pub files: u64,
@@ -521,25 +521,21 @@ pub struct OpenPull {
 pub type PullsSaid = Result<Option<Vec<OpenPull>>, String>;
 
 /// Each file a work changed, as [`Diffstat`] counts them, in the order of their paths; the commit where its branch left
-/// main and its latest head they are between; and whether what its worktree holds was counted, the worktree being
-/// there.
+/// main and the head they are between.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Changes {
     pub base: String,
     pub head: String,
-    pub worktree: bool,
     pub files: Vec<FileChanged>,
 }
 
-/// A file a work changed: its path; the lines added and removed, none of a binary file; and whether the work's head
-/// holds a change of it, or only its worktree does.
+/// A file a work changed: its path, and the lines added and removed, none of a binary file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FileChanged {
     pub path: String,
     pub added: u64,
     pub removed: u64,
     pub binary: bool,
-    pub committed: bool,
 }
 
 /// The unified diff of one file a work changed, up to where it was cut, with its whole length in bytes where it was.
