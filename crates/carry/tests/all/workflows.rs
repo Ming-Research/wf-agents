@@ -1722,6 +1722,149 @@ fn the_measure_workflow_runs_nothing_for_a_base_that_is_no_commit_or_a_name_that
     assert!(!temp.join("seen").exists(), "a measurement ran");
 }
 
+// Each measurement the declaration gives (`[ci.measure.<name>]` of wf-agents.toml) is run by the engine on main's file of
+// its workflow, by hand, with the inputs the declaration gives and those an agent sets, and is read from the file of the
+// artifact it names; so the declaration and the workflow must say the same, which no run before the merge can show. The
+// references: GitHub's `workflow_dispatch` refuses a dispatch that leaves out a required input or gives one the workflow
+// does not take; `actions/upload-artifact` puts a single file it is given at the root of the artifact under its own name;
+// and the declaration's comment says what each key means (the input that holds `{call}` is the one the run's name
+// holds, that of `{commit}` the commit checked out, `too_long` the time a run may take, which the job's limit equals,
+// as measure.yml says). The measure workflow's harness refuses a name with no file `measure/<name>`. Reading two
+// files: under a millisecond.
+#[test]
+fn each_declared_measurement_is_given_and_read_as_its_workflow_takes_and_uploads_it() {
+    let declaration: toml::Table = read(&root().join("wf-agents.toml"))
+        .parse()
+        .expect("the declaration is TOML");
+    let measure = declaration["ci"]
+        .get("measure")
+        .and_then(toml::Value::as_table)
+        .expect("the declaration declares measurements");
+    assert!(
+        measure.contains_key("rust-build"),
+        "rust-build is not declared: {:?}",
+        measure.keys().collect::<Vec<_>>()
+    );
+    let minutes = |limit: &str| -> u64 {
+        let (number, unit) = limit.split_at(limit.len() - 1);
+        let number: u64 = number.parse().unwrap_or_else(|_| panic!("{limit:?} is no time"));
+        match unit {
+            "h" => number * 60,
+            "m" => number,
+            _ => panic!("{limit:?} is no time in hours or minutes"),
+        }
+    };
+    let mut longest: std::collections::BTreeMap<String, u64> = Default::default();
+    for (name, declared) in measure {
+        let text_of = |key: &str| -> String {
+            (declared.get(key).and_then(toml::Value::as_str))
+                .unwrap_or_else(|| panic!("{name}: no {key}"))
+                .to_string()
+        };
+        let file = text_of("workflow");
+        let text = workflow(&file);
+        let given: Vec<(String, String)> = (declared["inputs"].as_table().expect("inputs").iter())
+            .map(|(k, v)| (k.clone(), v.as_str().expect("a text").to_string()))
+            .collect();
+        let open: Vec<String> = (declared.get("open").and_then(toml::Value::as_array))
+            .map(|open| open.iter().map(|i| i.as_str().expect("a name").to_string()).collect())
+            .unwrap_or_default();
+
+        let dispatch = under(&block(&text, "on"), "workflow_dispatch");
+        let taken_block = under(&dispatch, "inputs");
+        let taken = children(&taken_block[1..]);
+        for input in given.iter().map(|(k, _)| k).chain(&open) {
+            assert!(
+                taken.contains(input),
+                "{name}: {file} takes no input {input}: {taken:?}"
+            );
+        }
+        for input in &taken {
+            let required = under(&taken_block[1..], input)
+                .iter()
+                .any(|l| l.trim() == "required: true");
+            assert!(
+                !required || given.iter().any(|(k, _)| k == input),
+                "{name}: {file} requires the input {input}, which the declaration does not give"
+            );
+        }
+        let holding = |value: &str| -> String {
+            (given.iter().find(|(_, v)| v == value))
+                .unwrap_or_else(|| panic!("{name}: no input holds {value}"))
+                .0
+                .clone()
+        };
+        let run_name = text.lines().find(|l| l.starts_with("run-name:")).unwrap_or_default();
+        let call = format!("inputs.{}", holding("{call}"));
+        assert!(
+            run_name.contains(&call),
+            "{name}: {file}'s {run_name:?} holds no {call}"
+        );
+        let checkout = format!("ref: ${{{{ inputs.{} }}}}", holding("{commit}"));
+        assert!(
+            text.lines().any(|l| l.trim() == checkout),
+            "{name}: {file} checks out no {checkout:?}"
+        );
+        if let Some((_, script)) = given.iter().find(|(k, _)| k == "measure") {
+            assert!(
+                root().join("measure").join(script).is_file(),
+                "{name}: no file measure/{script}, which the harness would refuse"
+            );
+        }
+
+        let jobs = block(&text, "jobs");
+        let runs_on: Vec<&str> = (jobs.iter().copied())
+            .filter(|l| l.trim().starts_with("runs-on:"))
+            .collect();
+        let runner = text_of("runner");
+        assert!(
+            !runs_on.is_empty() && runs_on.iter().all(|l| l.contains(&runner)),
+            "{name}: {file} runs on {runs_on:?}, not on {runner}"
+        );
+        // The step that uploads, up to the next step.
+        let at = (jobs.iter())
+            .position(|l| l.contains("actions/upload-artifact@"))
+            .unwrap_or_else(|| panic!("{name}: {file} uploads no artifact"));
+        let step: Vec<&str> = (jobs[at + 1..].iter().copied())
+            .take_while(|l| !l.trim_start().starts_with("- "))
+            .collect();
+        let value = |key: &str| -> String {
+            (step.iter())
+                .find_map(|l| l.trim().strip_prefix(key))
+                .unwrap_or_else(|| panic!("{name}: the upload of {file} has no {key}"))
+                .trim()
+                .to_string()
+        };
+        assert_eq!(value("name:"), text_of("artifact"), "{name}: the artifact");
+        let path = value("path:");
+        let csv = text_of("file");
+        assert!(
+            path.ends_with(&format!("/{csv}")),
+            "{name}: {file} uploads {path}, whose file is not {csv}"
+        );
+        let written = path.replace("${{ runner.temp }}", "$RUNNER_TEMP");
+        let times = script_of(&file, "--out");
+        assert!(
+            times.contains(&format!("--out \"{written}\"")),
+            "{name}: the harness does not write {written}: {times}"
+        );
+        let limit = longest.entry(file).or_default();
+        *limit = (*limit).max(minutes(&text_of("too_long")));
+    }
+    for (file, limit) in longest {
+        let text = workflow(&file);
+        let timeout: Vec<&str> = (block(&text, "jobs").into_iter())
+            .filter_map(|l| l.trim().strip_prefix("timeout-minutes:"))
+            .map(str::trim)
+            .collect();
+        assert_eq!(
+            timeout,
+            [limit.to_string()],
+            "{file}: the job's limit is not the longest too_long of its measurements"
+        );
+    }
+}
+
 // ---- The groups of the nightly tests (`.config/nightly.toml`, read by `.config/nightly_groups.py`) ----
 //
 // The full workflow's steps that read the groups cannot be tried on GitHub before they merge (the check runs main's
