@@ -486,6 +486,17 @@ pub enum Given {
     SentBack(Vec<Unmet>),
 }
 
+/// Why the work changes a file of the project's expected values, with the file's change as the engine told it when the
+/// reason was given, so that the reason is known to hold for that change and for no other.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Explained {
+    /// The reason, as the return that gave it wrote it.
+    pub why: String,
+    /// What tells the file's change from any other, in the engine's own form: the engine reads it back and nothing else
+    /// does.
+    pub told: String,
+}
+
 /// What came back at the end of a round.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Back {
@@ -510,8 +521,9 @@ pub enum Back {
         asks: Vec<Ask>,
         #[serde(default)]
         found: Vec<Unmet>,
+        /// Boxed, so that the variant is not much larger than the others (the lint `large_enum_variant`).
         #[serde(default)]
-        said: Said,
+        said: Box<Said>,
         #[serde(default)]
         engine: Vec<Question>,
         /// A block a source outside the work writes, a new version of which what it writes waits for, where the
@@ -530,6 +542,12 @@ pub enum Back {
         /// was kept have none.
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         protected: BTreeMap<String, String>,
+        /// Each file of the project's expected values that the work's branch changed as the round ended, and of which
+        /// the return, or an earlier return of the work for the file's change as it then was, says why: kept, so that a
+        /// later return need not say it again while the file's change is the same. Returns kept before it was kept have
+        /// none.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        expected: BTreeMap<String, Explained>,
     },
     /// Nothing came back: the round failed, for this reason, as whatever carried it out says, with the kind of cause
     /// it told apart. The run's next round is given what this one was given, as the kind's handling lets it (crate
