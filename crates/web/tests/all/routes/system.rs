@@ -1543,6 +1543,171 @@ fn an_item_merged_outside_the_engine_is_counted_as_neither_a_merge_nor_a_cancel_
     );
 }
 
+/// A driver of the trial flow with the policy the System view reads costs by, as the tests of works ended outside the
+/// engine open it.
+fn driver_of_the_trial() -> (driver::Driver, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path().join("store.sqlite")).unwrap();
+    let flow = flow::compile(
+        &flow::read(&crate::routes::trial_dir().join("flow")).unwrap(),
+        &crate::routes::trial_has(&flow::Source::default()),
+    )
+    .unwrap();
+    let policy = driver::Policy {
+        samples: 2,
+        program: "claude".to_string(),
+        model_of: Box::new(|_, model| model.to_string()),
+        model: Box::new(|_, _| Some(opus().model)),
+        changed: None,
+        warm: None,
+    };
+    let (driver, _) = driver::Driver::open(
+        Box::new(store),
+        vec![flow, crate::routes::deliver_flow()],
+        10,
+        Some(policy),
+        None,
+        work::Time(START),
+    )
+    .unwrap();
+    (driver, dir)
+}
+
+/// Ends the item of the work as merged outside the engine by this pull request at `at`, and lets the round under way
+/// return, so that the work has ended.
+fn ended_outside(driver: &mut driver::Driver, work: store::WorkNumber, pull: u64, at: u64) {
+    let item = driver.work(work).unwrap().item.number;
+    let run = driver.work(work).unwrap().work.records.rounds.last().unwrap().run;
+    let ended = vec![(item, driver::Asked::MergedOutside(pull))];
+    (driver.change(work::Time(at), Some("Done in a session."), ended)).unwrap();
+    let returned = engine::Event::Returned {
+        run,
+        came: engine::Came::default(),
+        spent: engine::Spent::NOTHING,
+    };
+    happened(driver, at + 10_000, work, returned);
+}
+
+fn main_commit(sha: &str, time: u64, pulls: Vec<u64>) -> driver::main_line::MainCommit {
+    driver::main_line::MainCommit {
+        sha: sha.to_string(),
+        time,
+        author: "Ada".to_string(),
+        subject: format!("Commit {sha}"),
+        pulls,
+    }
+}
+
+// The merge of a work whose item was ended as merged outside the engine is read from the records, by its pull request:
+// where main holds no commit that came in by it, it is listed with the work, the item, the pull request, when it was
+// recorded and that its item was ended as merged outside; where a commit came in by it, it is not, but the commit is
+// still outside the flow, for the engine did not merge it. The week the merge was recorded in counts it. Reference:
+// acceptance 5 and 6 of the work (a work that ended `MergedOutside` is no work of the flow; a merge whose pull request
+// is the pull request of no commit of main is unreachable).
+#[test]
+fn a_merge_recorded_outside_the_engine_is_unreachable_until_a_commit_came_in_by_its_pull_request() {
+    const S: u64 = 1000;
+    let (mut driver, _dir) = driver_of_the_trial();
+    let work = planned(&mut driver, START, 10 * S, 1_000);
+    let item = driver.work(work).unwrap().item.number;
+    ended_outside(&mut driver, work, 559, START + 100 * S);
+    let over = |driver: &driver::Driver, span: &[u64]| {
+        serde_json::to_value(web::system::System::of(driver, work::Time(START + 200 * S), span).unwrap()).unwrap()
+    };
+
+    driver.main_line(
+        work::Time(START + 150 * S),
+        "trial",
+        Ok(Some(vec![main_commit("pushed", START + 150 * S, vec![])])),
+    );
+    let system = over(&driver, &[]);
+    let main = &system["outsideMain"][0];
+    assert_eq!(main["cannot"], Value::Null, "{system}");
+    assert_eq!(
+        main["unreachable"],
+        json!([{
+            "work": work.0, "item": item.0, "at": START + 100 * S, "pull": 559, "by": "outside",
+            "why": "Done in a session."
+        }]),
+        "{system}"
+    );
+    assert_eq!(main["commits"].as_array().map(Vec::len), Some(1), "{system}");
+    let weekly = over(&driver, &[START - DAY]);
+    assert_eq!(weekly["weeks"][0]["unreachable"], 1, "{weekly}");
+    assert_eq!(weekly["weeks"][0]["outsideMain"], 1, "{weekly}");
+
+    // A commit came in by the pull request: the merge is on main. The commit is outside the flow all the same.
+    driver.main_line(
+        work::Time(START + 160 * S),
+        "trial",
+        Ok(Some(vec![main_commit("by-hand", START + 150 * S, vec![559])])),
+    );
+    let system = over(&driver, &[]);
+    let main = &system["outsideMain"][0];
+    assert_eq!(main["unreachable"], json!([]), "{system}");
+    assert_eq!(main["commits"][0]["sha"], "by-hand", "{system}");
+    assert_eq!(main["commits"][0]["pulls"], json!([559]), "{system}");
+    let weekly = over(&driver, &[START - DAY]);
+    assert_eq!(weekly["weeks"][0]["unreachable"], 0, "{weekly}");
+    assert_eq!(weekly["weeks"][0]["outsideMain"], 1, "{weekly}");
+}
+
+// Each project's main is read against that project's works alone: a merge another project's main holds, or fails to
+// hold, is no merge of this one. Two projects each end a work as merged outside by a pull request of its own; the main
+// of one holds the other's pull request, and holds none of its own. Fails where a project's main is read against every
+// project's works: the first project would then list the second's merge too. Reference: acceptance 6 and 8.
+#[test]
+fn a_projects_main_is_read_against_the_works_of_that_project_alone() {
+    const S: u64 = 1000;
+    let (mut driver, _dir) = driver_of_the_trial();
+    let trial = planned_in(&mut driver, "trial", START, 10 * S, 1_000);
+    let other = planned_in(&mut driver, "other", START + 60 * S, 10 * S, 1_000);
+    ended_outside(&mut driver, trial, 559, START + 100 * S);
+    ended_outside(&mut driver, other, 560, START + 120 * S);
+    driver.main_line(work::Time(START + 150 * S), "trial", Ok(Some(vec![])));
+    driver.main_line(
+        work::Time(START + 150 * S),
+        "other",
+        Ok(Some(vec![main_commit("held", START + 140 * S, vec![559])])),
+    );
+    let system =
+        serde_json::to_value(web::system::System::of(&driver, work::Time(START + 200 * S), &[]).unwrap()).unwrap();
+    let projects: Vec<&str> = (system["outsideMain"].as_array().unwrap().iter())
+        .map(|main| main["project"].as_str().unwrap())
+        .collect();
+    assert_eq!(projects, ["other", "trial"], "in the order of the projects' names: {system}");
+    let pulls = |project: usize| -> Vec<u64> {
+        (system["outsideMain"][project]["unreachable"].as_array().unwrap().iter())
+            .map(|merge| merge["pull"].as_u64().unwrap())
+            .collect()
+    };
+    assert_eq!(pulls(0), [560], "the other project's own merge, whatever the first holds: {system}");
+    assert_eq!(pulls(1), [559], "the first project's own merge alone: {system}");
+}
+
+// A project whose main is read before any of its works is added counts no commit and no merge, and says so by having no
+// `since`: the commits are not counted against another project's works. Reference: acceptance 5 (a project with no work
+// has no time to count from).
+#[test]
+fn a_project_with_a_main_and_no_work_counts_no_commit_whatever_other_projects_have() {
+    const S: u64 = 1000;
+    let (mut driver, _dir) = driver_of_the_trial();
+    let work = planned(&mut driver, START, 10 * S, 1_000);
+    ended_outside(&mut driver, work, 559, START + 100 * S);
+    driver.main_line(
+        work::Time(START + 150 * S),
+        "bare",
+        Ok(Some(vec![main_commit("pushed", START + 140 * S, vec![])])),
+    );
+    let system =
+        serde_json::to_value(web::system::System::of(&driver, work::Time(START + 200 * S), &[]).unwrap()).unwrap();
+    let main = &system["outsideMain"][0];
+    assert_eq!(main["project"], "bare", "{system}");
+    assert_eq!(main["commits"], json!([]), "{system}");
+    assert_eq!(main["unreachable"], json!([]), "{system}");
+    assert_eq!(main["since"], Value::Null, "{system}");
+}
+
 // How often the budget of a project's fast workflow kept the tests of a call of run_tests from their end is given by
 // project and by day, the latest day first: how many such calls, and how many tests were stopped, not started and
 // refused. A day runs 24 hours from the start of its week of the span, or from midnight UTC over all time.
