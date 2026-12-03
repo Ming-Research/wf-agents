@@ -580,6 +580,11 @@ pub fn fast_medians<'a>(readings: impl Iterator<Item = &'a Reading>) -> BTreeMap
 /// the next.
 pub const STEP_RUN_OF: usize = 2;
 
+/// How many commits of main, the newest, a project's runs are judged over: the history of a step is drawn from the runs
+/// that stood on them. What a judgment costs follows the runs it reads, which grow with every run kept, so that the
+/// history is the latest of them, as the check before a merge judges by the last merged checks of a machine.
+pub const STEP_HISTORY: usize = 200;
+
 /// A step of the fast workflow's commands that became slower on a machine from a commit of main, as the history of its
 /// own runs says ([`steps_slower`]).
 #[derive(Clone, Debug, PartialEq)]
@@ -611,7 +616,8 @@ pub struct StepSlower {
 /// past that line too, which began the run. It is found the same whenever the runs are looked at, however long the step
 /// has been slower. A step is not judged where fewer than [`HISTORY_SAMPLES`] groups are before the run, and the line it
 /// is given is that of those groups. A run that stood on no known commit of main, and a step with no machine, are not
-/// judged. Each reading comes with the project of its work, since the steps of one project's runs say nothing of
+/// judged. A project's runs are judged over the newest [`STEP_HISTORY`] commits of main they stood on. Each reading comes
+/// with the project of its work, since the steps of one project's runs say nothing of
 /// another's. Where `only` is a reading, with its project, only the steps it has are judged: what a run adds to the
 /// history can change nothing else. In the order of the projects, machines, commands, names and units.
 pub fn steps_slower<'a>(
@@ -622,6 +628,8 @@ pub fn steps_slower<'a>(
     type Key<'k> = (Option<&'k str>, &'k str, &'k str, &'k str, &'k str);
     // What a step took in each run on a commit of main: the commit's work, and the seconds.
     type Group = (Option<u64>, Vec<f64>);
+    // A commit of main: when it was made, and which it is.
+    type Commit<'c> = (u64, &'c str);
     // The steps looked at, as those of the reading it is asked of, so that what is not looked at is not grouped.
     let wanted: Option<HashSet<Key>> = only.map(|(project, reading)| {
         (reading.steps.iter())
@@ -637,12 +645,33 @@ pub fn steps_slower<'a>(
             })
             .collect()
     });
+    let readings: Vec<(Option<&str>, &Reading)> = readings
+        .filter(|(_, reading)| reading.source == Source::Fast && reading.base.is_some())
+        .collect();
+    // The oldest commit of main each project's runs are judged over: the newest [`STEP_HISTORY`] of those its runs stood on.
+    let mut commits: BTreeMap<Option<&str>, BTreeSet<Commit>> = BTreeMap::new();
+    for (project, reading) in &readings {
+        if let Some(base) = &reading.base {
+            commits
+                .entry(*project)
+                .or_default()
+                .insert((base.time, base.commit.as_str()));
+        }
+    }
+    let oldest: BTreeMap<Option<&str>, Commit> = commits
+        .into_iter()
+        .filter_map(|(project, commits)| Some((project, *commits.iter().rev().nth(STEP_HISTORY - 1)?)))
+        .collect();
     // For each step, each commit of main with its time, and what the step took in the runs on it.
-    let mut found: BTreeMap<Key, BTreeMap<(u64, &str), Group>> = BTreeMap::new();
-    for (project, reading) in readings.filter(|(_, r)| r.source == Source::Fast) {
+    let mut found: BTreeMap<Key, BTreeMap<Commit, Group>> = BTreeMap::new();
+    for (project, reading) in readings {
         let Some(base) = &reading.base else {
             continue;
         };
+        let stood = (base.time, base.commit.as_str());
+        if oldest.get(&project).is_some_and(|oldest| stood < *oldest) {
+            continue;
+        }
         for step in &reading.steps {
             let Some(machine) = step.machine.as_deref() else {
                 continue;
@@ -658,15 +687,13 @@ pub fn steps_slower<'a>(
                 continue;
             }
             let group = found.entry(key).or_default();
-            let (_, took) = group
-                .entry((base.time, base.commit.as_str()))
-                .or_insert((base.work, Vec::new()));
+            let (_, took) = group.entry(stood).or_insert((base.work, Vec::new()));
             took.push(step.millis as f64);
         }
     }
     let mut slower = Vec::new();
     for ((project, machine, command, step, unit), groups) in found {
-        let ordered: Vec<(&(u64, &str), &Group)> = groups.iter().collect();
+        let ordered: Vec<(&Commit, &Group)> = groups.iter().collect();
         let values: Vec<f64> = ordered.iter().filter_map(|(_, (_, took))| median(took)).collect();
         if values.len() < HISTORY_SAMPLES + STEP_RUN_OF {
             continue;
@@ -757,7 +784,7 @@ impl Counted {
             + 1;
         while place < self.tree.len() {
             self.tree[place] += 1;
-            place += place & place.wrapping_neg();
+            place += place.isolate_lowest_one();
         }
     }
 }
@@ -1911,6 +1938,18 @@ mod tests {
             counted.add(*value);
             assert_eq!(line_of_sorted(&counted), line(&series[..=n]), "after {} values", n + 1);
         }
+    }
+
+    // A step is judged over the latest commits of main alone: what rose and stayed risen further back than they reach is
+    // their history, and not said, while a rise within them is, however many commits come before.
+    #[test]
+    fn a_step_is_judged_over_the_latest_commits_of_main_alone() {
+        let old = history("carry", 20, 1_000, STEP_HISTORY as u64 + 80, 4_000);
+        assert_eq!(steps_slower(old.iter().map(|r| (Some("p"), r)), None), Vec::new());
+        let new = history("carry", STEP_HISTORY as u64 + 50, 1_000, 3, 4_000);
+        let slower = steps_slower(new.iter().map(|r| (Some("p"), r)), None);
+        assert_eq!(slower.len(), 1, "{slower:?}");
+        assert_eq!(slower[0].base, format!("c{:03}", STEP_HISTORY + 50));
     }
 
     // One group past the line is one group: a step is slower only where the latest groups, as many as a run of them
