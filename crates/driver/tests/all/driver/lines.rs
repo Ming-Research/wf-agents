@@ -109,6 +109,7 @@ fn merge(work: u64, tests: &[u64]) -> Merge {
         tests: (tests.iter().enumerate())
             .map(|(n, millis)| (("unit".to_string(), format!("t{n}")), *millis))
             .collect(),
+        machines: BTreeMap::new(),
     }
 }
 
