@@ -1,6 +1,6 @@
 # Testing
 
-Where this repository's own tests are built, and how they are divided into those run before every merge and those run every night.
+Where this repository's own tests are built, how they are divided into those run before every merge and those run every night, and when the full workflow runs for a pull request.
 
 ### decision nightly-tests-are-groups-run-before-a-merge-only-where-it-touches-them
 The tests of the groups in `.config/nightly.toml` run every night on main and before a merge only where the change touches what the group reads; every other test runs before every merge.
@@ -15,6 +15,11 @@ The check before a merge runs again by name, twice, each test new to the project
 ### decision a-nightly-test-is-not-judged-by-the-limit-of-the-merge-check
 This repository's full workflow lists the tests of the nightly groups in `rust-nightly-tests.txt` and `page-nightly-tests.txt`, and the check before a merge does not judge their time.
 - rejected: an agent proposed judging every new test by the limit, a test of a nightly group too; the owner rejected it, because a slow new test could then not be put straight into the group: it would first have to be made faster, and the group could take only tests the merged checks have.
+
+### decision a-pull-request-outside-the-engine-runs-the-full-workflow-once
+A pull request not made by the engine runs the full workflow once, when opened as ready or made ready for review, and again each time it is made ready again; pushes run nothing.
+- replaced: Running the full workflow on each push of a pull request outside the engine was on main; the owner changed it, because 83 of the 240 runs for 100 such merges were superseded or cancelled, which with 24 reruns is 14% to 18% of the 612 full runs counted.
+- rejected: an agent proposed that the engine check and merge these branches in its own turn, running the full workflows once on the commit to merge; the owner rejected it, because it needs a new entry in the engine, and each merge would wait for a turn and a check of 5 to 10 minutes.
 
 ### decision a-work-has-a-checkout-and-a-build-of-its-own
 Each work's jobs build in a checkout of its own on the owner's machine, copied from main's whole build and seen at one path in a box; one job runs all the Rust tests.

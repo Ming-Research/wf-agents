@@ -43,7 +43,11 @@ fn all_saw(head: &str) -> Vec<(String, Option<String>)> {
 /// `c1`: planned ([`W::planned`]), and the test review asks for no testing.
 fn reviewed_at_c1() -> W {
     let mut w = W::planned();
-    w.commits("I1", &[("code", None), ("evidence", None)], &[("head", "c1")]);
+    w.commits(
+        "I1",
+        &[("code", None), ("title", None), ("evidence", None)],
+        &[("head", "c1")],
+    );
     w.reviews_pass();
     assert_eq!(seen(&w), all_saw("c1"));
     w
@@ -105,7 +109,11 @@ fn sent_back(effects: &[Effect], run: decide::RunId) -> Option<Vec<Unmet>> {
 fn a_return_that_answers_the_check_with_nothing_new_is_sent_back_though_a_question_the_owner_answered_stands() {
     let mut w = W::passed_plan();
     w.asks("Q1", &[], vec![choice("naming", false)]);
-    w.commits("I1", &[("code", None), ("evidence", None)], &[("head", "c1")]);
+    w.commits(
+        "I1",
+        &[("code", None), ("title", None), ("evidence", None)],
+        &[("head", "c1")],
+    );
     w.reviews_pass();
     answers(&mut w, "naming", 1);
     w.hands_in("M1", &[("checked", Some("no")), ("check", None)], Vec::new());
@@ -234,7 +242,11 @@ fn a_head_moved_since_the_check_passed_fails_the_merge_in_passing_and_the_review
 #[test]
 fn the_owners_yes_over_a_review_s_no_lets_the_work_merge_and_the_point_ruled_on_runs_nothing() {
     let mut w = W::planned();
-    w.commits("I1", &[("code", None), ("evidence", None)], &[("head", "c1")]);
+    w.commits(
+        "I1",
+        &[("code", None), ("title", None), ("evidence", None)],
+        &[("head", "c1")],
+    );
     w.hands_in("T1", &[("review_ok", Some("yes"))], Vec::new());
     w.hands_in(
         "T2",
@@ -268,7 +280,11 @@ fn the_owners_yes_over_a_review_s_no_lets_the_work_merge_and_the_point_ruled_on_
 #[test]
 fn the_testing_the_test_review_asks_for_runs_and_its_no_holds_nothing_once_the_test_review_no_longer_asks_for_it() {
     let mut w = W::planned();
-    w.commits("I1", &[("code", None), ("evidence", None)], &[("head", "c1")]);
+    w.commits(
+        "I1",
+        &[("code", None), ("title", None), ("evidence", None)],
+        &[("head", "c1")],
+    );
     w.hands_in("T1", &[("review_ok", Some("yes"))], Vec::new());
     let review = [
         ("test_ok", Some("no")),
@@ -418,7 +434,11 @@ fn an_early_protected_question_answered_as_it_recommends_stops_nothing_and_taken
     let other = if words.merges == 1 { 2 } else { 1 };
     for option in [words.merges, other] {
         let mut w = W::planned();
-        w.hands_in("I1", &[("code", None), ("evidence", None)], vec![protected(false)]);
+        w.hands_in(
+            "I1",
+            &[("code", None), ("title", None), ("evidence", None)],
+            vec![protected(false)],
+        );
         let (review, cell) = w.round();
         assert_eq!(cell, "T1", "asked early, the question does not hold the work");
         let implementing = runs(&w, "I1");
@@ -468,7 +488,11 @@ fn an_early_protected_question_answered_as_it_recommends_stops_nothing_and_taken
 fn the_check_waits_for_the_answer_to_an_early_protected_question() {
     let words = protected_words();
     let mut w = W::planned();
-    w.hands_in("I1", &[("code", None), ("evidence", None)], vec![protected(false)]);
+    w.hands_in(
+        "I1",
+        &[("code", None), ("title", None), ("evidence", None)],
+        vec![protected(false)],
+    );
     w.reviews_pass();
     let Decision::Wait { at, on } = w.decision() else {
         panic!("the work does not wait: {:?}", w.decision());
@@ -514,19 +538,27 @@ fn the_check_waits_for_the_reviews_yes_whatever_main_does() {
     w.hands_in("R2", &[], Vec::new());
     w.hands_in("P1", &[("plan_ok", Some("yes"))], Vec::new());
     w.on(wrote("plan_ok", Outsider::Person, Some("no")));
+    // While the tree's review judges, the work is busy with its round and waits for no one.
+    assert!(matches!(w.decision(), Decision::Busy { .. }), "{:?}", w.decision());
     w.hands_in("P2", &[("tree_ok", Some("yes"))], Vec::new());
     for _ in 0..3 {
         let Decision::Wait { at, on } = w.decision() else {
             panic!("the work does not wait: {:?}", w.decision());
         };
         assert_eq!(at.as_str(), "Q1");
+        // The design review has nothing new to judge again, so the owner's no stands and the owner, who wrote it, can
+        // write it again: the wait names both who can make the plan's verdict yes.
+        let plan_is_yes = decide::Condition::Is {
+            block: "plan_ok".into(),
+            value: "yes".into(),
+        };
         assert!(
             on.iter().any(|waited| matches!(
                 waited,
-                Waited::Precondition { on, .. } if *on == decide::Condition::Is {
-                    block: "plan_ok".into(),
-                    value: "yes".into(),
-                }
+                Waited::Precondition { on, by }
+                    if *on == plan_is_yes
+                        && by.contains(&decide::Maker::Owner)
+                        && by.contains(&decide::Maker::Cell { cell: "P1".into() })
             )),
             "{on:?}"
         );
@@ -658,7 +690,7 @@ fn main_moving_into_a_conflict_is_looked_at_while_the_check_waits_for_the_turn_a
         turn: Some(theirs),
         ..Room::FREE
     };
-    w.hands_in("I1", &[("code", None), ("evidence", None)], Vec::new());
+    w.hands_in("I1", &[("code", None), ("title", None), ("evidence", None)], Vec::new());
     w.reviews_pass();
     let waits_for_the_turn = Decision::Wait {
         at: "M1".into(),

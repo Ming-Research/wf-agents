@@ -165,7 +165,11 @@ fn carried_on(flow: Compiled, id: &str, deep: bool, tree: Option<&str>) -> (Sim,
             "R2" | "D2" | "Q1" | "Q2" => vec![],
             "P1" => vec![("plan_ok", "", Some("yes"))],
             "P2" => vec![("tree_ok", "", Some("yes"))],
-            "I1" => vec![("code", "abc", None)],
+            "I1" => vec![
+                ("code", "abc", None),
+                ("title", "Add the name", None),
+                ("evidence", "It shows.", None),
+            ],
             // The look at whether the work merges finds nothing, and hands in nothing.
             "I2" => vec![],
             other => panic!("{other} is entered before {id}"),
@@ -328,7 +332,14 @@ fn words_to_a_line_go_to_its_cell_under_way_and_stay_new_to_it_until_its_round_w
     );
     // The round ends without having been told them: its return deals with nothing of them, and I1 is entered again,
     // given them.
-    sim.hands_in(&round, &[("code", "abc", None)]);
+    sim.hands_in(
+        &round,
+        &[
+            ("code", "abc", None),
+            ("title", "Add the name", None),
+            ("evidence", "It shows.", None),
+        ],
+    );
     let again = sim.round().expect("a round is given");
     assert_eq!(again.cell.as_str(), "I1");
     let entered = sim.enter(&again, sim.begins(&again));
@@ -372,6 +383,18 @@ fn words_a_round_under_way_was_told_are_consumed_by_its_return() {
                 value: None,
             },
             Handed {
+                block: BlockId::from("title"),
+                content: "Keep the greeting short".to_string(),
+                matters: true,
+                value: None,
+            },
+            Handed {
+                block: BlockId::from("evidence"),
+                content: "It shows.".to_string(),
+                matters: true,
+                value: None,
+            },
+            Handed {
                 block: BlockId::from("i1_words"),
                 content: "Kept short.".to_string(),
                 matters: true,
@@ -392,8 +415,10 @@ fn words_a_round_under_way_was_told_are_consumed_by_its_return() {
 
 #[test]
 fn words_to_a_work_that_has_ended_are_refused_and_go_to_no_cell() {
-    let (mut sim, _) = until("I1");
+    let (mut sim, round) = until("I1");
     sim.take(Event::Cancelled { why: None });
+    // The work has ended once the round it is being stopped of has come back.
+    sim.returns(&round, Came::default(), 0);
     assert_eq!(receiver(&sim, To::Line("engineer".into())), Err(NoOne::Ended));
     let entries = sim.versions("i1_words").len();
     let said = Event::Said {
@@ -685,7 +710,11 @@ fn each_question_and_each_answer_is_a_version_of_the_asking_cell_s_questions_giv
             "R2" | "Q1" => &[],
             "P1" => &[("plan_ok", "", Some("yes"))],
             "P2" => &[("tree_ok", "", Some("yes"))],
-            "I1" => &[("code", "abc", None)],
+            "I1" => &[
+                ("code", "abc", None),
+                ("title", "Add the name", None),
+                ("evidence", "It shows.", None),
+            ],
             "I2" => &[],
             other => panic!(
                 "{other} comes between: only the plan's looks, its choices, the implementation and the look at whether the work merges do"
@@ -722,7 +751,14 @@ fn an_answer_added_while_another_cell_was_spoken_to_in_its_round_is_taken() {
         run: implement.run,
         versions,
     });
-    sim.hands_in(&implement, &[("code", "abc", None)]);
+    sim.hands_in(
+        &implement,
+        &[
+            ("code", "abc", None),
+            ("title", "Add the name", None),
+            ("evidence", "It shows.", None),
+        ],
+    );
     let rethought = sim.round().expect("a round is given");
     assert_eq!(rethought.cell.as_str(), "Q2");
     tried(&mut sim, &rethought);
@@ -1677,7 +1713,7 @@ fn a_research_that_says_no_deeper_look_and_hands_in_no_plan_is_sent_back_naming_
         "nothing of the sent-back return was taken"
     );
     let entered = sim.enter(&again, sim.begins(&again));
-    let said = "none of these blocks has a version yet: `plan_owner`, `plan_agent`, `acceptance`.";
+    let said = "none of these blocks holds anything yet: `plan_owner`, `plan_agent`, `acceptance`.";
     assert!(
         entered.text.contains(said),
         "{}",

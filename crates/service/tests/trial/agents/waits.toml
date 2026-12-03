@@ -117,21 +117,24 @@ no_run = "the work has no run {run}"
 no_given = "the work holds nothing that the round of run {run} was given"
 no_call = "the work has no call {call}"
 
-# What the engine adds as an observation of the engine's own project, where what happened to a work that had ended was
-# refused it, the engine handed out something for it that it lacks, or the store did not take it as the engine held it,
-# so that there is no pause to say it: `title` and `text` of the first, `{work}` the work, `{what}` as `[paused] refused`
-# says it and `{why}` the cause as it says it; `stray_title` and `stray_text` of the second, `{work}` the work, `{todo}`
-# as `[paused] stray` says it and `{why}` the cause as it says it; `unsaved_title` and `unsaved_text` of the third,
-# `{work}` the work and `{why}` the cause as `[paused] unsaved` says it; `held_title` and `held_text` where a work's
-# records were refused as the engine started and it holds the work at fault, `{work}`, `{what}` and `{why}` as `title`
-# and `text` say them.
+# What the engine adds as an observation of the engine's own project, where there is no pause to say what happened to a
+# work that takes none, as one that had ended or whose round is being stopped: `{state}` of each text is what such a
+# work is, as `ended` or `stopping` says it, which follows "a work that"; `title` and `text` where what happened to it
+# was refused it, `{work}` the work, `{what}` as `[paused] refused` says it and `{why}` the cause as it says it;
+# `stray_title` and `stray_text` where the engine handed out something for it which it lacks, `{work}` the work,
+# `{todo}` as `[paused] stray` says it and `{why}` the cause as it says it; `unsaved_title` and `unsaved_text` where the
+# store did not take it as the engine held it, `{work}` the work and `{why}` the cause as `[paused] unsaved` says it;
+# `held_title` and `held_text` where a work's records were refused as the engine started and it holds the work at fault,
+# `{work}`, `{what}` and `{why}` as `title` and `text` say them.
 [observed]
-title = "A refusal for a work that had ended"
-text = "{what} was refused by the work {work}, which had ended, so that nothing was paused. The cause: {why}"
-stray_title = "Something handed out for a work that had ended, which it lacks"
-stray_text = "The engine handed out {todo} for the work {work}, which had ended and lacks it, so that nothing was paused. The cause: {why}"
-unsaved_title = "A save the store did not take for a work that had ended"
-unsaved_text = "The store did not take what happened to the work {work}, which had ended, as the engine held it, so that nothing was kept and nothing was paused. The cause: {why}"
+ended = "had ended"
+stopping = "was being stopped"
+title = "A refusal for a work that {state}"
+text = "{what} was refused by the work {work}, which {state}, so that nothing was paused. The cause: {why}"
+stray_title = "Something handed out for a work that {state}, which it lacks"
+stray_text = "The engine handed out {todo} for the work {work}, which {state} and lacks it, so that nothing was paused. The cause: {why}"
+unsaved_title = "A save the store did not take for a work that {state}"
+unsaved_text = "The store did not take what happened to the work {work}, which {state}, as the engine held it, so that nothing was kept and nothing was paused. The cause: {why}"
 held_title = "A work the engine could not hold"
 held_text = "{what} was refused by the work {work}, so that the engine holds it at fault and decides nothing more of it until the engine starts again. The cause: {why}"
 
@@ -152,6 +155,7 @@ calls_flow = "The cell ran {runs} times in a row asking for calls and dealing wi
 returns = "The cell's run had {sent_back} returns sent back, its limit."
 made = "The cell's run made {made} calls, its limit."
 ruling = "`{block}` keeps `{key}` from holding."
+new_version = "Nothing new runs `{cell}`, and a new version of `{block}` would."
 paused = "The engine paused the work. {reason}"
 no_reason = "The engine paused the work and gave no reason."
 held = "The engine paused the works that were going on as it started again. Still paused: {works}."

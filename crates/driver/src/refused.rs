@@ -1,9 +1,9 @@
 //! What the engine says of a work that refused what happened to it, in the words beside the flows
 //! (`flow/agents/waits.toml`): the reason of the pause it gives a work that is going on, and the title and text of the
-//! observation it adds, of its own project, for a work that had ended, which has no pause to say it. What was refused
-//! is said by where it came from ([`Source`]) and why it was refused, the clause of the refusal ([`clause`]), which is
-//! also what a person is told whose request the work refuses; what the engine handed out for the work that the work
-//! lacks is said by what it was and what the work lacks ([`Lacks`]).
+//! observation it adds, of its own project, for a work that had ended or is being stopped, which has no pause to say
+//! it. What was refused is said by where it came from ([`Source`]) and why it was refused, the clause of the refusal
+//! ([`clause`]), which is also what a person is told whose request the work refuses; what the engine handed out for the
+//! work that the work lacks is said by what it was and what the work lacks ([`Lacks`]).
 
 use decide::{BlockId, CallId, CellId, End, Outsider, RunId};
 use engine::remark::NoRemark;
@@ -240,9 +240,24 @@ pub(crate) fn unsaved_reason(waits: &Waits, cause: &str) -> String {
     fill(&waits.paused.unsaved, &[("why", &sentence(cause))])
 }
 
-/// The title and the text of the observation the engine adds for a work that had ended and refused what happened to
-/// it, which has no pause to say it. None for a refusal that is none.
-pub(crate) fn observed(waits: &Waits, work: WorkNumber, from: &Source, refused: &Refused) -> Option<(String, String)> {
+/// What a work that takes no pause is, as the observations say it in the flow's words: that it had ended or,
+/// `stopping`, that a round of it is being stopped.
+pub(crate) fn state_said(waits: &Waits, stopping: bool) -> &str {
+    match stopping {
+        true => &waits.observed.stopping,
+        false => &waits.observed.ended,
+    }
+}
+
+/// The title and the text of the observation the engine adds for a work that takes no pause, in this `state`
+/// ([`state_said`]), and refused what happened to it, which has no pause to say it. None for a refusal that is none.
+pub(crate) fn observed(
+    waits: &Waits,
+    work: WorkNumber,
+    state: &str,
+    from: &Source,
+    refused: &Refused,
+) -> Option<(String, String)> {
     if matches!(refused, Refused::WithoutEnd(_)) {
         return None;
     }
@@ -250,9 +265,15 @@ pub(crate) fn observed(waits: &Waits, work: WorkNumber, from: &Source, refused: 
     let work = work.to_string();
     let text = fill(
         &waits.observed.text,
-        &[("work", &work), ("what", &from.said(waits)), ("why", &cause)],
+        &[
+            ("work", &work),
+            ("state", state),
+            ("what", &from.said(waits)),
+            ("why", &cause),
+        ],
     );
-    Some((waits.observed.title.clone(), text))
+    let title = fill(&waits.observed.title, &[("state", state)]);
+    Some((title, text))
 }
 
 /// The title and the text of the observation the engine adds for a work whose records were refused as the engine
@@ -270,30 +291,40 @@ pub(crate) fn held_observed(waits: &Waits, work: WorkNumber, from: &Source, refu
     (waits.observed.held_title.clone(), text)
 }
 
-/// The title and the text of the observation the engine adds for a work that had ended and lacks what the engine handed
-/// out for it, which has no pause to say it.
-pub(crate) fn stray_observed(waits: &Waits, work: WorkNumber, todo: &Effect, lacks: &Lacks) -> (String, String) {
+/// The title and the text of the observation the engine adds for a work that takes no pause, in this `state`
+/// ([`state_said`]), and lacks what the engine handed out for it, which has no pause to say it.
+pub(crate) fn stray_observed(
+    waits: &Waits,
+    work: WorkNumber,
+    state: &str,
+    todo: &Effect,
+    lacks: &Lacks,
+) -> (String, String) {
     let work = work.to_string();
     let text = fill(
         &waits.observed.stray_text,
         &[
             ("work", &work),
+            ("state", state),
             ("todo", &todo_said(waits, todo)),
             ("why", &sentence(&lacks_said(waits, lacks))),
         ],
     );
-    (waits.observed.stray_title.clone(), text)
+    let title = fill(&waits.observed.stray_title, &[("state", state)]);
+    (title, text)
 }
 
-/// The title and the text of the observation the engine adds for a work that had ended and was not taken by the store as
-/// the engine held it, with this cause, in the words of the store, which has no pause to say it.
-pub(crate) fn unsaved_observed(waits: &Waits, work: WorkNumber, cause: &str) -> (String, String) {
+/// The title and the text of the observation the engine adds for a work that takes no pause, in this `state`
+/// ([`state_said`]), and was not taken by the store as the engine held it, with this cause, in the words of the store,
+/// which has no pause to say it.
+pub(crate) fn unsaved_observed(waits: &Waits, work: WorkNumber, state: &str, cause: &str) -> (String, String) {
     let work = work.to_string();
     let text = fill(
         &waits.observed.unsaved_text,
-        &[("work", &work), ("why", &sentence(cause))],
+        &[("work", &work), ("state", state), ("why", &sentence(cause))],
     );
-    (waits.observed.unsaved_title.clone(), text)
+    let title = fill(&waits.observed.unsaved_title, &[("state", state)]);
+    (title, text)
 }
 
 /// What the work lacks of what the engine handed out for it.
