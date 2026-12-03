@@ -10,12 +10,20 @@ fn n(numbers: &[u64]) -> Vec<ItemNumber> {
 }
 
 /// How far an item's work has gone, as far as a change of the item is judged: its last cell has no run open, one is
-/// open, or it has ended.
+/// open with no round under way, one is open with a round under way, or it has ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Gone {
     Going,
     Merging,
+    MergeUnderWay,
     Ended(End),
+}
+
+impl Gone {
+    /// Whether a run of the last cell is open.
+    fn merging(self) -> bool {
+        matches!(self, Gone::Merging | Gone::MergeUnderWay)
+    }
 }
 
 fn planned(number: u64, on: &[u64], gone: Gone) -> Planned {
@@ -29,7 +37,8 @@ fn planned(number: u64, on: &[u64], gone: Gone) -> Planned {
     };
     Planned {
         item: Item::new(ItemNumber(number), Time(0), first, Vec::new()),
-        merging: gone == Gone::Merging,
+        merging: gone.merging(),
+        merge_under_way: gone == Gone::MergeUnderWay,
         ended: match gone {
             Gone::Ended(end) => Some(end),
             _ => None,
@@ -54,7 +63,8 @@ fn graph() -> BTreeMap<ItemNumber, Planned> {
 
 fn with(mut items: BTreeMap<ItemNumber, Planned>, number: u64, gone: Gone) -> BTreeMap<ItemNumber, Planned> {
     let p = items.get_mut(&ItemNumber(number)).expect("the item is there");
-    p.merging = gone == Gone::Merging;
+    p.merging = gone.merging();
+    p.merge_under_way = gone == Gone::MergeUnderWay;
     p.ended = match gone {
         Gone::Ended(end) => Some(end),
         _ => None,
@@ -307,6 +317,21 @@ fn an_ended_work_takes_no_change_and_no_second_cancel() {
             one(&with(graph(), 5, Gone::Ended(end)), 5, Asked::MergedOutside(9)),
             ended
         );
+    }
+}
+
+#[test]
+fn a_cancel_is_refused_while_a_round_of_the_last_cell_is_under_way_and_taken_otherwise() {
+    let cancel = |gone| one(&with(graph(), 5, gone), 5, Asked::Cancel);
+    assert_eq!(cancel(Gone::MergeUnderWay), unchangeable(Unchangeable::MergeUnderWay));
+    // A run of the last cell open with no round under way (its round failed, or the work is paused) is cancelled.
+    assert_eq!(cancel(Gone::Merging), Ok(true));
+    assert_eq!(cancel(Gone::Going), Ok(true));
+    // An item that has ended answers that it has, whatever its last cell was doing.
+    for end in [End::Merged, End::Cancelled, End::MergedOutside] {
+        let mut items = with(graph(), 5, Gone::Ended(end));
+        items.get_mut(&ItemNumber(5)).expect("the item is there").merge_under_way = true;
+        assert_eq!(one(&items, 5, Asked::Cancel), unchangeable(Unchangeable::Ended(end)));
     }
 }
 

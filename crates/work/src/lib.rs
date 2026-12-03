@@ -11,7 +11,7 @@ extern crate test_support;
 use std::collections::BTreeMap;
 
 use decide::run::{Failure, Limit, Unmet};
-use decide::{BlockId, CallId, Hindrance, Records, RunId, Seq, Who};
+use decide::{BlockId, CallId, CellId, Hindrance, Records, RunId, Seq, Who};
 use serde::{Deserialize, Serialize};
 
 pub mod filled;
@@ -273,6 +273,21 @@ impl Work {
         let names = (r.started.iter().map(|s| s.run.0)).chain(r.called.iter().map(|c| c.call.0));
         // default: a work with no run or call has no name taken, so the first name is one.
         names.max().unwrap_or(0) + 1
+    }
+
+    /// The run of the cell whose round is under way, where one is: a run that has neither finished nor been abandoned
+    /// and has begun more rounds than have ended.
+    pub fn run_under_way(&self, cell: &CellId) -> Option<RunId> {
+        let r = &self.records;
+        (r.started.iter())
+            .filter(|s| s.cell == *cell)
+            .map(|s| s.run)
+            .find(|run| {
+                let open = !r.finished.iter().any(|f| f.run == *run) && !r.abandoned.iter().any(|a| a.run == *run);
+                let began = r.rounds.iter().filter(|x| x.run == *run).count();
+                let ended = r.returned.iter().filter(|x| x.run == *run).count();
+                open && began > ended
+            })
     }
 
     /// Whether a round of the work or a tool run for it is under way: a round began and has not ended, whatever became
