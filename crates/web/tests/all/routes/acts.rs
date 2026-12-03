@@ -121,6 +121,24 @@ async fn an_act_that_cannot_be_taken_is_refused_with_why() {
     );
 }
 
+// Deleting `wf-agents result` took the act that gave a call its result: the page's route no longer reads it, so a post
+// of it is an act that cannot be read, and the call it names is left as it was (the reference is the route's own words
+// for an act of a kind it has none of, as for `jump` above).
+#[tokio::test(start_paused = true)]
+async fn an_act_that_gives_a_call_its_result_cannot_be_read() {
+    let running = running();
+    let router = &running.router;
+    greeted(router).await;
+    let before = get_json(router, "/api/v1/works/2").await;
+    let (status, json) = post(router, ACTS, &json!({ "kind": "result", "call": 2, "result": "yes" })).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{json}");
+    assert!(
+        json["error"].as_str().unwrap().starts_with("The act cannot be read: "),
+        "{json}"
+    );
+    assert_eq!(get_json(router, "/api/v1/works/2").await, before);
+}
+
 /// The trial's script with the review objecting to each of the first four builds: the build goes round three times,
 /// which is its limit, and the work waits at it for the owner.
 fn objecting() -> service::Script {

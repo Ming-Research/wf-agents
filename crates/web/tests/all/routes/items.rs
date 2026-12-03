@@ -125,6 +125,20 @@ async fn an_item_is_added_at_the_level_it_asks_for_or_at_the_default_and_never_a
     assert_eq!(get_json(router, "/api/v1/works/4").await["level"], json!("2"));
 }
 
+// The levels route was deleted with nothing reading it: the server that has the items answers it as it answers any path
+// it has none of, and the page's probe is the projects route, which it does answer.
+#[tokio::test(start_paused = true)]
+async fn the_server_that_has_the_items_has_no_levels_route() {
+    let running = running();
+    let router = &running.router;
+    for method in [Method::HEAD, Method::GET] {
+        let (status, _, _) = ask(router, method.clone(), "/api/v1/levels").await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{method}");
+        let (status, _, _) = ask(router, method.clone(), "/api/v1/projects").await;
+        assert_eq!(status, StatusCode::OK, "{method}");
+    }
+}
+
 // An item is added to one of the projects the installation names, which the page reads, and keeps it; it may depend on
 // an item of another project. One added to a project the installation does not name is refused, and one that names no
 // project cannot be read.
