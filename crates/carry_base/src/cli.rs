@@ -2409,6 +2409,25 @@ mod tests {
             assert!(said[0].contains("no name of a variable"), "{said:?}");
         }
     }
+    // A declaration that names a variable Codex's command line takes a credential by, or one it reads itself, is refused
+    // where Codex is a program the installation names; one that names none is not. Well under a millisecond alone; the
+    // reference is decision no-default-credential, which the rule of the Claude variables above also keeps for Codex.
+    // Fails where a Codex credential is let through a declaration.
+    #[test]
+    fn a_declaration_names_no_variable_codex_takes_a_credential_by_or_reads_itself() {
+        let codex: Vec<Arc<dyn Program>> = vec![Arc::new(codex::Codex)];
+        let faults = |name: &str| {
+            let declared = BTreeMap::from([(name.to_string(), "1".to_string())]);
+            super::environment_faults(&declared, &[], &BTreeMap::new(), &codex)
+        };
+        for name in ["OPENAI_API_KEY", "CODEX_ACCESS_TOKEN", "CODEX_HOME", "OPENAI_BASE_URL"] {
+            let said = faults(name);
+            assert_eq!(said.len(), 1, "{name}: {said:?}");
+            assert!(said[0].contains(name), "{said:?}");
+        }
+        assert_eq!(faults("RUSTUP_AUTO_INSTALL"), Vec::<String>::new());
+    }
+
     /// What `Stream::cost` and `Stream::unpriced` came to before the stream kept its calls priced: every call priced
     /// again on each ask. The reference the kept pricing is held to.
     fn priced_each_time(stream: &Stream) -> ((u64, bool), bool) {

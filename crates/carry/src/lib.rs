@@ -492,6 +492,24 @@ mod tests {
         assert!(refused.starts_with("github_app.private_key: "), "{refused}");
     }
 
+    // The keychain of an installation is told by the program in use how a token is got, how long it lasts and whether it
+    // says the usage of an account: Claude's tokens last a year and its usage is said; Codex has logins, no token that
+    // ends and no usage. Fails where the page would show an end date for a login, or a usage the program does not say.
+    #[test]
+    fn the_login_keychain_is_told_by_the_program_how_long_a_token_lasts_and_whether_its_usage_is_said() {
+        let (data, id) = (tempfile::tempdir().unwrap(), uuid::Uuid::nil());
+        let claude: Arc<dyn program::Program> = Arc::new(claude::Claude);
+        let keychain = super::login_keychain(&id, data.path(), &claude, "claude");
+        assert_eq!(keychain.life_ms(), Some(claude::account::LIFE_MS));
+        assert!(keychain.usage_reported());
+        assert_eq!(keychain.login_command(), None);
+        let codex: Arc<dyn program::Program> = Arc::new(codex::Codex);
+        let keychain = super::login_keychain(&id, data.path(), &codex, "codex");
+        assert_eq!(keychain.life_ms(), None);
+        assert!(!keychain.usage_reported());
+        assert!(keychain.login_command().is_some());
+    }
+
     use crate::{account, settings};
 
     // What keeps the carriers from being made that is in files outside the flows is said without making anything: the
