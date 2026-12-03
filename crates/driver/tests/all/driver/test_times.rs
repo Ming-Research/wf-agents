@@ -217,19 +217,17 @@ fn stepped(asking: &str, n: u64, merged: Option<u64>, steps: &[(&str, u64)]) -> 
     }
 }
 
-/// Gives the work `groups` more commits of main, each with two fast runs that stood on it, whose steps took these
-/// milliseconds; the first of them is merged by the work `merged`. `n` is the number of the next commit.
+/// Gives the work `groups` more commits of main, a fast run on each, whose steps took these milliseconds; the first of
+/// them is merged by the work `merged`. `n` is the number of the next commit.
 fn give_groups(h: &mut H, work: WorkNumber, n: &mut u64, groups: u64, merged: Option<u64>, steps: &[(&str, u64)]) {
     for group in 0..groups {
-        for run in 0..2 {
-            let merged = merged.filter(|_| group == 0);
-            h.on(
-                work,
-                Event::Timed {
-                    reading: stepped(&format!("call/{n}/{run}"), *n, merged, steps),
-                },
-            );
-        }
+        let merged = merged.filter(|_| group == 0);
+        h.on(
+            work,
+            Event::Timed {
+                reading: stepped(&format!("call/{n}"), *n, merged, steps),
+            },
+        );
         *n += 1;
     }
 }
