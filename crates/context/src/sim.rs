@@ -201,6 +201,7 @@ impl Sim {
             compared: &self.compared,
             changes,
             given_as: &BTreeMap::new(),
+            added: &BTreeMap::new(),
             named: &self.named,
             results: &BTreeMap::new(),
         };
@@ -221,6 +222,7 @@ impl Sim {
         for block in &self.compared {
             let all: Vec<Seq> = versions
                 .get(block)
+                // default: a block with no versions has no changes.
                 .map_or_else(Vec::new, |vs| vs.iter().map(|v| v.at).collect());
             if let Some((latest, earlier)) = all.split_last() {
                 changes.extend(earlier.iter().map(|at| ((block.clone(), *at), changed(*at, *latest))));
@@ -273,7 +275,7 @@ impl Sim {
             uncached_tokens: 100,
             output_tokens: 10,
             compactions,
-            ..Spent::default()
+            ..Spent::NOTHING
         };
         self.take(Event::Returned {
             run: round.run,
@@ -305,7 +307,7 @@ impl Sim {
             failure: decide::run::Failure::Other,
             resets: None,
             hindrance: None,
-            spent: Spent::default(),
+            spent: Spent::NOTHING,
         });
         self.take(Event::Resumed);
     }
@@ -329,7 +331,7 @@ impl Sim {
             failure,
             resets: None,
             hindrance: None,
-            spent: Spent::default(),
+            spent: Spent::NOTHING,
         });
     }
 
@@ -396,6 +398,7 @@ impl Sim {
         let versions = decide::versions(&self.work.records);
         versions
             .get(&BlockId::from(block))
+            // default: a block with no versions gives the empty list.
             .map_or_else(Vec::new, |vs| vs.iter().map(|v| v.at).collect())
     }
 
@@ -404,6 +407,8 @@ impl Sim {
         self.work
             .contents
             .get(&(BlockId::from(block), at))
+            // default: the simulated work is a stand-in the tests and the search build, and it keeps content only for
+            // the versions they give; the engine's own `manager::content` refuses a version with no content.
             .map_or("", String::as_str)
     }
 }

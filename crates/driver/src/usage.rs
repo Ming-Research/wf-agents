@@ -1,9 +1,9 @@
 //! What the agents' service last said of each account's usage, which the owner reads to choose the account the agents
-//! run under (decision usage-is-the-services-latest-word): the windows its latest rate limit event under the account
-//! named, each with how much of it is used and when it resets, or, where that event refused the account's calls and
-//! named no window, that the account is at its limit; and when that was said. Every call made under an account may
-//! say it, under the account it was handed out with: a try of a round, a keep-warm ping, a fork, a check of the
-//! outside, the check of a token as its account is added, and a look.
+//! run under: the windows its latest rate limit event under the account named, each with how much of it is used and
+//! when it resets, or, where that event refused the account's calls and named no window, that the account is at its
+//! limit; and when that was said. Every call made under an account may say it, under the account it was handed out
+//! with: a try of a round, a keep-warm ping, a fork, a check of the outside, the check of a token as its account is
+//! added, and a look.
 //!
 //! A look is the check's short request under an account, taken when the owner opens the accounts, under each account
 //! whose usage was last heard of more than [`LOOK_AFTER_MS`] before, or never; all at once, none twice at a time, with

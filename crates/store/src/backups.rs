@@ -4,20 +4,16 @@
 //! They belong to no work, no decision of the engine reads them, and their tables are only inserted into like every
 //! other, so they are kept by the backup itself through connections of its own, not through the loop that owns the
 //! [`Store`](crate::Store). A connection is opened for
-//! each call, on a file the store has opened already, so the schema is at its version; it waits for a lock another
+//! each call, on a file the store has opened already, so its migrations are done; it waits for a lock another
 //! connection holds rather than failing. Held across an await, [`Backups`] is therefore `Sync`.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use rusqlite::{Connection, OptionalExtension};
 use work::Time;
 
-use crate::{Fault, SCHEMA_VERSION};
-
-/// How long a write waits for a lock another connection holds.
-const WAIT: Duration = Duration::from_secs(10);
+use crate::Fault;
 
 /// A copy that was taken.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -64,31 +60,20 @@ pub struct Backups {
 }
 
 impl Backups {
-    /// Opens the store's file for the records of the copies. The file is the store's: one that is not at this version
-    /// of the schema is refused.
+    /// Opens the store's file for the records of the copies. The file is the store's: one whose migrations done are
+    /// not the program's is refused.
     pub fn open(path: impl AsRef<Path>) -> Result<Backups, Fault> {
         let backups = Backups {
             path: path.as_ref().to_path_buf(),
         };
         let db = backups.connect()?;
-        let found: Option<u32> = db
-            .query_row("SELECT version FROM schema_version", [], |row| row.get(0))
-            .optional()?;
-        if found != Some(SCHEMA_VERSION) {
-            return Err(Fault::Schema {
-                found,
-                expected: SCHEMA_VERSION,
-            });
-        }
+        crate::migrate::check_current(&db)?;
         Ok(backups)
     }
 
-    /// A connection of its own to the file.
+    /// A connection of its own to the file ([`crate::connect`]).
     fn connect(&self) -> Result<Connection, Fault> {
-        let db = Connection::open(&self.path)?;
-        db.busy_timeout(WAIT)?;
-        db.pragma_update(None, "foreign_keys", "ON")?;
-        Ok(db)
+        crate::connect(&self.path)
     }
 
     /// Records that the copy of this name was taken at `taken`; it takes the next place in the order.

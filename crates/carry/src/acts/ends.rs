@@ -10,7 +10,7 @@ use work::Time;
 use super::*;
 use crate::git::tests::{Repo, TAG, commit, run};
 use crate::host::Verdict;
-use crate::host::fake::{Asked, Fake};
+use crate::host::fake::{Asked, Fake, Told};
 
 const WORK: WorkNumber = WorkNumber(1);
 
@@ -461,11 +461,145 @@ async fn a_held_check_writes_its_choice_alone_and_hands_in_what_the_host_observe
     assert_eq!(came.waits_for, Some(BlockId::from("main")));
 }
 
+// What the records knew of the heads of main when the check's round began (`Round.lines.on_main`) reaches the host's
+// verdict, in what the host is told of the head of main the check judges on and of no other head: the route from the
+// round to the host's stop, which the host reads to find a test or a check that main's head has run before. Fails where
+// the stop is built without it, or keeps it for another head. Well under a second alone: a repository on disk and the
+// fake host; no other test holds the round to the stop.
+#[tokio::test]
+async fn the_checks_host_is_told_what_the_records_know_of_the_head_of_main_it_judges_on_and_of_no_other() {
+    use driver::red_main::Known;
+    let repo = Repo::new("true");
+    started(&repo).await;
+    let main = run(&repo.project.repo, &["rev-parse", "main"]);
+    let head = run(&repo.project.repo, &["rev-parse", &repo.place(WORK).reference()]);
+    let known = |head: &str, passed: bool| Known {
+        head: head.to_string(),
+        tests: [("a".to_string(), passed)].into(),
+        checks: [("lint".to_string(), passed)].into(),
+    };
+    let acts = acts(&repo, Fake::new(&main).judges(Ok(Some(Verdict::default()))));
+    let code = format!("Greets the user, in commit {head}.");
+    let mut round = checking(item("Greet the user"), written(&[("code", code.as_str())]));
+    round.lines.on_main = vec![known("an-earlier-head", true), known(&main, false)];
+    let (to, mut told) = tokio::sync::mpsc::unbounded_channel();
+    acts.give(round, RoundReply::new(WORK, RunId(4), to));
+    loop {
+        if let service::Message::Happened {
+            event: engine::Event::Returned { .. },
+            ..
+        } = told.recv().await.expect("the round ends")
+        {
+            break;
+        }
+    }
+    let host = &acts.inner.host;
+    assert_eq!(
+        host.told(),
+        [Told {
+            known: Some(known(&main, false)),
+            red_tests: Vec::new(),
+            red_checks: Vec::new(),
+        }]
+    );
+}
+
+// A merge of a flow that has no check keeps no commit and says nothing of trees: no check judged a commit, so main's new
+// head has no result of a check to be given, and the two trees are not compared. Fails where the merge keeps the work's
+// head as a commit a check judged, or says the trees are not the same. Well under a second alone, a repository on disk
+// and the fake host; no other test holds a merge of a flow with no check.
+#[tokio::test]
+async fn a_merge_of_a_flow_with_no_check_keeps_no_commit_and_says_nothing_of_trees() {
+    let repo = Repo::new("true");
+    started(&repo).await;
+    let head = run(&repo.project.repo, &["rev-parse", &repo.place(WORK).reference()]);
+    let main = run(&repo.project.repo, &["rev-parse", "main"]);
+    let acts = acts(&repo, Fake::new(&main));
+    let mut round = merging(&head);
+    let mut flow = (*round.flow).clone();
+    flow.cells.retain(|cell| cell.act.as_deref() != Some("check"));
+    round.flow = Arc::new(flow);
+    let (to, mut told) = tokio::sync::mpsc::unbounded_channel();
+    let reply = RoundReply::new(WORK, RunId(5), to);
+    let teller = reply.teller();
+    let mut stop = Stop::never().hosting(reply.hosting());
+    let Ok(Done::HandsIn(came)) = acts.inner.act(&round, &teller, &mut stop).await else {
+        panic!("the merge did not hand in");
+    };
+    assert!(
+        acts.inner.host.asked().contains(&Asked::Merge(None)),
+        "it merged what the branch holds: {:?}",
+        acts.inner.host.asked()
+    );
+    assert_eq!(merges_said(&mut told), []);
+    assert!(came.said.observations.is_empty(), "{:?}", came.said.observations);
+}
+
+// The host is told when the check's round began, as the work's records say it: the time of the entry that recorded the
+// round, the second of the run's two, so that it finds the runs it asked for before the engine started again, however
+// long ago they were made. A round the records do not hold has none.
+#[tokio::test]
+async fn the_host_is_given_the_time_the_works_records_say_the_checks_round_began() {
+    let repo = Repo::new("true");
+    started(&repo).await;
+    let main = run(&repo.project.repo, &["rev-parse", "main"]);
+    let head = run(&repo.project.repo, &["rev-parse", &repo.place(WORK).reference()]);
+    let acts = acts(
+        &repo,
+        Fake::new(&main)
+            .judges(Ok(Some(Verdict::default())))
+            .judges(Ok(Some(Verdict::default()))),
+    );
+    let code = format!("Greets the user, in commit {head}.");
+    let held = |rounds: Vec<decide::Round>| {
+        let mut kept = written(&[("code", code.as_str())]);
+        kept.records.rounds = rounds;
+        kept.moments = vec![
+            work::Moment {
+                from: decide::Seq(1),
+                at: work::Time(1_000),
+            },
+            work::Moment {
+                from: decide::Seq(5),
+                at: work::Time(5_000),
+            },
+            work::Moment {
+                from: decide::Seq(9),
+                at: work::Time(9_000),
+            },
+        ];
+        checking(item("Greet the user"), kept)
+    };
+    let of_run = |run, at| decide::Round {
+        run: RunId(run),
+        at: decide::Seq(at),
+    };
+    // The records of the run 4 hold two rounds, and one of another run between them; a third round of the run, which
+    // they do not hold, has no time.
+    let rounds = vec![of_run(4, 2), of_run(7, 6), of_run(4, 9)];
+    let mut third = held(rounds.clone());
+    third.number = 3;
+    for round in [held(rounds), third] {
+        let (to, mut told) = tokio::sync::mpsc::unbounded_channel();
+        acts.give(round, RoundReply::new(WORK, RunId(4), to));
+        loop {
+            if let service::Message::Happened {
+                event: engine::Event::Returned { .. },
+                ..
+            } = told.recv().await.expect("the round ends")
+            {
+                break;
+            }
+        }
+    }
+    assert_eq!(acts.inner.host.began(), [Some(work::Time(9_000)), None]);
+}
+
 // The host's first answer to an act tells the act's round, while it is under way, that the host answered it: the check
 // reads main of the host first, and its round is told so before the verdict comes, which may be an hour after, so that
-// the acts' wait every work shares ends then and not at the check's end (decision one-goes-first-after-a-wait). It is
-// told once for the round. Fails where an act tells nothing until it comes back. Well under a second alone: a
-// repository on disk and the fake host, its verdict held until the test lets it go.
+// the acts' wait every work shares ends then and not at the check's end. It is told once for the round. Fails where an
+// act tells nothing until it comes back. Well under a second alone: a repository on disk and the fake host, its verdict
+// held until the test lets it go.
 #[tokio::test]
 async fn an_act_tells_its_round_once_the_host_answers_it_while_it_is_still_under_way() {
     let repo = Repo::new("true");
@@ -764,4 +898,154 @@ async fn a_merge_that_cannot_read_the_works_branch_fails_its_round_as_the_check_
         !(acts.inner.host.asked().iter()).any(|a| matches!(a, Asked::Merge(_))),
         "the host is asked to merge nothing"
     );
+}
+
+/// The merges the round said it made among what was said through the channel, each as the commit the check judged and
+/// the commit the merge landed.
+fn merges_said(told: &mut tokio::sync::mpsc::UnboundedReceiver<service::Message>) -> Vec<(String, String)> {
+    let mut merged = Vec::new();
+    while let Ok(message) = told.try_recv() {
+        if let service::Message::Happened {
+            event: engine::Event::Merged { checked, commit },
+            ..
+        } = message
+        {
+            merged.push((checked, commit));
+        }
+    }
+    merged
+}
+
+/// Merges the commit the work's check passed, as the fake host lands `landed` on main for it: the engine's merge act on
+/// the round, with what it said through the channel, and what the round says beside its work.
+async fn merged_as(repo: &Repo, checked: &str, landed: &str) -> (Vec<(String, String)>, Vec<String>) {
+    let acts = acts(repo, Fake::new(landed));
+    let (to, mut told) = tokio::sync::mpsc::unbounded_channel();
+    let reply = RoundReply::new(WORK, RunId(5), to);
+    let teller = reply.teller();
+    let mut stop = Stop::never().hosting(reply.hosting());
+    let Ok(Done::HandsIn(came)) = acts.inner.act(&merging_checked(checked), &teller, &mut stop).await else {
+        panic!("the merge did not hand in");
+    };
+    (merges_said(&mut told), came.said.observations)
+}
+
+// A merge that lands a commit with the tree of the commit the check passed says both commits, so that the work keeps
+// them and main's new head has what the check found of the commit it judged; a merge that lands another tree, as one
+// that came with a change of main's the check did not judge, says neither, and the round says why in an observation.
+// Well under a second alone each way, a repository on disk and the fake host; no other test holds the merge to the
+// trees of its commits.
+#[tokio::test]
+async fn a_merge_says_the_commits_it_landed_and_the_check_judged_only_where_their_trees_are_the_same() {
+    let repo = Repo::new("true");
+    started(&repo).await;
+    let place = repo.place(WORK);
+    let checked = run(&repo.project.repo, &["rev-parse", &place.reference()]);
+    let main = run(&repo.project.repo, &["rev-parse", "main"]);
+    // As a squash merge lands it: one commit on main's head holding the tree of the commit the check passed.
+    let tree = run(&repo.project.repo, &["rev-parse", &format!("{checked}^{{tree}}")]);
+    let squashed = run(
+        &repo.project.repo,
+        &["commit-tree", &tree, "-p", &main, "-m", "Greet the user"],
+    );
+    let (merged, observations) = merged_as(&repo, &checked, &squashed).await;
+    assert_eq!(merged, [(checked.clone(), squashed)]);
+    assert!(observations.is_empty(), "{observations:?}");
+    // Main's own head has not the tree the check judged, which added a file.
+    let (merged, observations) = merged_as(&repo, &checked, &main).await;
+    assert_eq!(merged, []);
+    let said = fill(
+        &super::words().merge.different_tree,
+        &[("main", "main"), ("checked", &checked), ("commit", &main)],
+    );
+    assert_eq!(observations, [said]);
+    // A commit the repository does not hold has no tree to compare: the merge says so, and keeps nothing.
+    let unknown = "0".repeat(40);
+    let (merged, observations) = merged_as(&repo, &checked, &unknown).await;
+    assert_eq!(merged, []);
+    assert_eq!(observations.len(), 1, "{observations:?}");
+    assert!(
+        observations[0].starts_with(&format!(
+            "The trees of {unknown}, which the merge landed on main, and of {checked}"
+        )),
+        "{observations:?}"
+    );
+}
+
+/// The work started, with an agent's merge of main on its branch whose two parents each changed `greeting.txt`, and a
+/// merge driver of this program named in the repository's attributes: the read of the work's head works that merge out
+/// with `merge-tree`, which runs the driver the configuration names. Gives main's head.
+fn merged_by_hand_with_a_driver(repo: &Repo, program: &std::path::Path) -> String {
+    let place = repo.place(WORK);
+    commit(&place.dir, "greeting.txt", "Hello, you.\n");
+    let main = commit(&repo.project.repo, "greeting.txt", "Good day.\n");
+    run(&place.dir, &["merge", "-q", "-s", "ours", "-m", "Take main in", "main"]);
+    std::fs::write(repo.project.repo.join(".git/info/attributes"), "* merge=x\n").unwrap();
+    crate::git::tests::marking(program, &repo.data.join("driver-ran"));
+    main
+}
+
+// The merge reads the work's head before it merges, which works out the agent's merge of main with `merge-tree` and so
+// runs a merge driver the configuration names: the configuration is refused before the read, and the driver does not
+// run.
+#[tokio::test]
+async fn a_merge_driver_named_before_the_merge_refuses_its_read_of_the_head() {
+    let repo = Repo::new("true");
+    started(&repo).await;
+    let program = repo.data.join("driver");
+    let main = merged_by_hand_with_a_driver(&repo, &program);
+    run(
+        &repo.project.repo,
+        &["config", "merge.x.driver", &program.display().to_string()],
+    );
+    let head = run(&repo.project.repo, &["rev-parse", &repo.place(WORK).reference()]);
+    let acts = acts(&repo, Fake::new(&main));
+    let (to, _told) = tokio::sync::mpsc::unbounded_channel();
+    let teller = RoundReply::new(WORK, RunId(5), to).teller();
+    let merged = acts.inner.act(&merging(&head), &teller, &mut Stop::never()).await;
+    assert!(!repo.data.join("driver-ran").exists(), "the merge driver was run");
+    let Err(refused) = merged else {
+        panic!("the merge went on");
+    };
+    assert!(refused.why.contains("merge.x.driver"), "{refused:?}");
+}
+
+// After the host's verdict, which may take long, the check reads the work's head again, which works out the agent's
+// merge of main with `merge-tree` and so runs a merge driver the configuration names. A driver named while the host
+// judged refuses that read, and does not run.
+#[tokio::test]
+async fn a_merge_driver_named_while_the_host_judges_refuses_the_checks_last_read_of_the_head() {
+    let repo = Repo::new("true");
+    started(&repo).await;
+    let program = repo.data.join("driver");
+    let main = merged_by_hand_with_a_driver(&repo, &program);
+    let host = super::tests::WritesAProgram {
+        fake: Fake::new(&main).judges(Ok(Some(Verdict::default()))),
+        repo: repo.project.repo.clone(),
+        key: "merge.x.driver",
+        program,
+        judging: true,
+    };
+    let acts = Acts::new(
+        Arc::new(host),
+        repo.project.clone(),
+        repo.data.clone(),
+        TAG.to_string(),
+        super::words(),
+    );
+    let mut round = checking(item("Greet the user"), Work::default());
+    let flow = Arc::new(acts_flow_with_head());
+    round.cell = (flow.cells.iter())
+        .find(|cell| cell.act.as_deref() == Some("check"))
+        .expect("the flow has a check")
+        .clone();
+    round.flow = flow;
+    let (to, _told) = tokio::sync::mpsc::unbounded_channel();
+    let teller = RoundReply::new(WORK, RunId(4), to).teller();
+    let checked = acts.inner.act(&round, &teller, &mut Stop::never()).await;
+    assert!(!repo.data.join("driver-ran").exists(), "the merge driver was run");
+    let Err(refused) = checked else {
+        panic!("the check went on");
+    };
+    assert!(refused.why.contains("merge.x.driver"), "{refused:?}");
 }

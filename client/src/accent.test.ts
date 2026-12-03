@@ -203,8 +203,7 @@ describe('the tokens', () => {
     // is done.
     const meanings = [...(Object.values(MEANINGS).flat() as string[]), 'track-turn', 'mark-handed-in'];
     // What tells things of one kind apart and says how nothing stands: the lines of the flow in a chart of them, and the
-    // kinds of the words of code. The accent keeps clear of the meanings alone (decision
-    // an-accent-keeps-clear-of-the-meanings).
+    // kinds of the words of code. The accent keeps clear of the meanings alone.
     const kinds = ['flow-line-1', 'flow-line-2', 'flow-line-3', 'flow-line-4', 'flow-line-5', 'code-keyword', 'code-literal'];
     const placed = new Set([...accent, ...neutral, ...meanings, ...kinds]);
     // A token is a colour where its value is one, in any of CSS's notations, or names a token that is one.

@@ -33,9 +33,11 @@ again_not_run = "What failed was not run again: {why}"
 again_on_commit = "What failed was run again on the commit by the fast workflow, beside every check it runs by name:\n\n{run}"
 again_on_main = "What failed again was run on the head of {main}, {head}:\n\n{run}"
 flaky = "The test `{test}` failed on the full workflows of the commit {commit} ({failed}) and passed when the fast workflow ran it again on that commit ({again}): it may be flaky."
+flaky_check = "The check `{check}` failed on the full workflows of the commit {commit} ({failed}) and passed when the fast workflow ran it again on that commit ({again}): it may be flaky."
 only_here = "Failed again on the commit, and not on the head of {main}: {tests}."
 on_main_too = "Failed on the commit, again when it was run again, and on the head of {main}, {head}, as well: {tests}."
 test_named = "`{test}`"
+check_named = "`{check}`"
 tests_between = ", "
 
 # The values the check writes in its choice, by name: a flow whose cell of `check` has a choice that does not offer
@@ -45,11 +47,10 @@ passed = "yes"
 failed = "no"
 
 # What was found before the host was asked. Filled in a run: `{files}` the files in conflict, `{kinds}` the kinds of their conflicts; in `protected`, the files the work's own
-# change touches under the paths the project protects, one to a line, and `{question}` the name of the question the
-# engine asks the owner of them; `{why}` why that change could not be looked at.
+# change touches under the paths the project protects and the owner has not let merge, one to a line, and `{question}`
+# the name of the question the engine asks the owner of them; `{why}` why that change could not be looked at.
 [found]
 conflict = "The branch does not merge into {main} at {head} without a conflict:\n{files}\n{kinds}"
-tree_unchanged = "Not in the tree against {main}:\n{questions}"
 tree_form = "Not in form with {main} taken in:\n{faults}"
 protected = "Protected, asked in {question}:\n{files}"
 protected_unread = "Protected, not looked at: {why}"

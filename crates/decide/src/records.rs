@@ -128,6 +128,7 @@ impl Records {
     /// they name it by.
     pub fn number<'b>(&self, datum: impl IntoIterator<Item = &'b BlockId>, at: Seq) -> Option<u64> {
         let places = self.places(datum);
+        // default: none is the documented answer for a place where no version was written.
         places.binary_search(&at).ok().map(|i| i as u64 + 1)
     }
 
@@ -139,6 +140,7 @@ impl Records {
     /// The place the datum's version of this number was written at, the other way of [`Records::number`]; none where
     /// it has no version of that number.
     pub fn place<'b>(&self, datum: impl IntoIterator<Item = &'b BlockId>, number: u64) -> Option<Seq> {
+        // default: none is the documented answer for a number that no version has.
         let i = usize::try_from(number).ok()?.checked_sub(1)?;
         self.places(datum).get(i).copied()
     }
@@ -215,6 +217,7 @@ impl Records {
 
     /// The place the next entry would take: one after the latest of every entry's.
     pub fn next_place(&self) -> Seq {
+        // default: records with no entry give place 0, which is the first place.
         Seq(self.entry_places().map(|at| at.0 + 1).max().unwrap_or(0))
     }
 
@@ -295,6 +298,26 @@ pub struct Round {
 pub struct Returned {
     pub run: RunId,
     pub at: Seq,
+    /// The line the history of the run's cell gave, as the round ended, for how many of its runs in a row may each ask
+    /// for calls and deal with nothing; none where the history gave none, and the flow's limit of calls stands. The
+    /// walk reads it from the cell's latest run, so that what it decides is read again the same from the records alone
+    /// (principle `the-past-as-it-ran`). Records kept before the engine kept it have none, and read so.
+    #[serde(default)]
+    pub calls_line: Option<CallsLine>,
+}
+
+/// How many of a cell's runs in a row may each ask for calls and deal with nothing, as the history of the cell, or of
+/// the flow where the cell's own is too short, gives it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CallsLine {
+    /// The most such runs in a row that the history holds as usual: the whole number the line reaches, at least one.
+    /// A row as long as that is let end; the entering of the cell for the results of the call of the run past it waits
+    /// for the owner.
+    pub allowed: u32,
+    /// How many runs in a row of this kind the history that gave it has, each the length of one such row.
+    pub samples: u32,
+    /// Whether the history is the flow's, every cell's, and not the cell's own.
+    pub whole_flow: bool,
 }
 
 /// A call of a run: one its return asked for, made as the return was taken and before the run finished, whose result
@@ -516,7 +539,7 @@ pub enum FollowCause {
     Talked,
 }
 
-/// The work's item came to be followed, or ceased to be (design decision an-item-is-followed-until-the-owner-says-not).
+/// The work's item came to be followed, or ceased to be.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Follow {
     pub at: Seq,
@@ -527,9 +550,8 @@ pub struct Follow {
     pub baseline: Option<Seq>,
 }
 
-/// The work's item was ended as merged by a pull request outside the engine (decision
-/// an-item-may-end-by-a-merge-outside-the-engine): the pull request's number on the host, and why where whoever ended
-/// it said.
+/// The work's item was ended as merged by a pull request outside the engine: the pull request's number on the host, and
+/// why where whoever ended it said.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OutsideMerge {
     pub at: Seq,
@@ -562,6 +584,11 @@ pub struct Pause {
     /// for a letting on.
     #[serde(default)]
     pub waits_for: Vec<u64>,
+    /// The batch this pause was written in, where it was one of the pauses of a press of Pause all, or of the engine's
+    /// pause of the works going on as it starts: the number of the batch, one for each press. None for a pause of one
+    /// work, and for a letting on.
+    #[serde(default)]
+    pub batch: Option<u64>,
 }
 
 /// Who pauses a work: the owner, or the engine itself, as when a round failed or the work spent more than it may.

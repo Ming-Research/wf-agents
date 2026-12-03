@@ -58,8 +58,7 @@ const REPLACED: &str = "- replaced: A log for each round was on main; the owner 
 
 /// The format and the words of the tree's rules as this repository gives them.
 fn rules() -> flow::agents::Tree {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
-    flow::agents::acts(&root).expect("the tree's rules are read").tree
+    crate::acts::writes().acts.tree
 }
 
 fn principle(name: &str, rule: &str, why: &str) -> Vec<String> {
@@ -830,7 +829,7 @@ fn each_fault_is_told_in_words_whose_places_are_all_filled() {
 
 // This repository's own tree is in the forms of its rules, as the files are on disk. Edits of the tree made outside the
 // flow meet no check of the engine's, so this is the one that keeps them in the forms. It reads the files of
-// `design/principles` and `design/decisions`, about sixty, and holds a data path by its being a file or directory of
+// `design/principles` and `design/decisions`, about fifty, and holds a data path by its being a file or directory of
 // the repository: a few milliseconds alone, and it grows with the tree; it cannot be smaller, since a fault may be in
 // any file or in how any two of them name each other.
 #[test]
@@ -926,10 +925,18 @@ fn assert_as_the_script_said(cases: Vec<Case>) {
     for (name, files, held, expected) in cases {
         let told = told_of(&files, &held);
         if told != expected {
-            differing.push(format!("{name}:\n  told:     {told:#?}\n  expected: {expected:#?}"));
+            differing.push(format!(
+                "{name}:\n  told:     {}\n  expected: {}",
+                test_support::short(&told),
+                test_support::short(&expected)
+            ));
         }
     }
-    assert!(differing.is_empty(), "{}", differing.join("\n"));
+    assert!(
+        differing.is_empty(),
+        "{}",
+        test_support::cut(&differing.join("\n"), 3_000)
+    );
 }
 
 #[test]

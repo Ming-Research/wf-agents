@@ -61,8 +61,7 @@ fn commands() -> Vec<String> {
 
 /// The files beside the repository's flows.
 fn beside() -> Agents {
-    flow::agents::read(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow"))
-        .expect("what is written beside the flows is read")
+    crate::acts::beside()
 }
 
 /// The temporary directory the tests hand the program, as `$TMPDIR` writes it on some machines: with a trailing `/`.
@@ -87,16 +86,24 @@ fn strings(list: &[&str]) -> Vec<String> {
     list.iter().map(|a| a.to_string()).collect()
 }
 
+/// A project that protects these paths, and has a work say only why a change there is needed.
+fn protecting(paths: &[&str]) -> Protected {
+    Protected {
+        paths: strings(paths),
+        ..Protected::default()
+    }
+}
+
 // An agent is told what its line may do in the worktree that no rule says by itself: that it changes no file, or that
 // it commits there.
 #[test]
 fn an_agent_is_told_what_its_line_may_do() {
     assert_eq!(
-        of(true).told(&words(), &[], None),
+        of(true).told(&words(), &protecting(&[]), None),
         "You only read it, and change no file."
     );
     assert_eq!(
-        of(false).told(&words(), &[], None),
+        of(false).told(&words(), &protecting(&[]), None),
         "Make your changes there and commit them there."
     );
 }
@@ -105,18 +112,14 @@ fn an_agent_is_told_what_its_line_may_do() {
 // told them too, after that it changes no file, as it may judge a change of them.
 #[test]
 fn a_line_that_writes_is_told_the_paths_the_project_protects() {
-    let protected = [
-        "AGENTS.md".to_string(),
-        "flow/".to_string(),
-        ".github/workflows/".to_string(),
-    ];
+    let protected = protecting(&["AGENTS.md", "flow/", ".github/workflows/"]);
     let writes = of(false).told(&words(), &protected, None);
     assert_eq!(
         writes,
         "Make your changes there and commit them there. The project protects `AGENTS.md`, `flow/` and \
          `.github/workflows/`: change what is there only where the work needs it."
     );
-    let one = of(false).told(&words(), &protected[..1], None);
+    let one = of(false).told(&words(), &protecting(&["AGENTS.md"]), None);
     assert!(
         one.ends_with(" The project protects `AGENTS.md`: change what is there only where the work needs it."),
         "{one}"
@@ -128,12 +131,33 @@ fn a_line_that_writes_is_told_the_paths_the_project_protects() {
     );
 }
 
+// A line that writes is told, after the paths the project protects, what the project has a work say of a change under
+// each path that says it, in the order of the paths and not of the table's keys; a line that only reads changes nothing
+// and is not told it.
+#[test]
+fn a_line_that_writes_is_told_what_to_say_of_a_change_under_each_path_that_asks_it() {
+    let mut protected = protecting(&["flow/", "db.sql", "AGENTS.md"]);
+    for (path, say) in [("AGENTS.md", "who reads {paths}"), ("flow/", "how it was tried")] {
+        protected.say.insert(path.to_string(), say.to_string());
+    }
+    let writes = of(false).told(&words(), &protected, None);
+    assert!(
+        writes.ends_with(
+            ": change what is there only where the work needs it. Of a change to `flow/`, say also how it was tried. \
+             Of a change to `AGENTS.md`, say also who reads {paths}."
+        ),
+        "{writes}"
+    );
+    let reads = of(true).told(&words(), &protected, None);
+    assert!(!reads.contains("say also"), "{reads}");
+}
+
 // A line that changes only the project's tests is told their paths, and the paths the project protects after them; one
 // that only reads is told it changes no file, and the paths the project protects after that.
 #[test]
 fn a_line_that_changes_only_the_tests_is_told_their_paths() {
     let tests = strings(&[":(glob)crates/**/tests/**", ":(glob)client/**/*.test.ts"]);
-    let protected = strings(&["AGENTS.md"]);
+    let protected = protecting(&["AGENTS.md"]);
     assert_eq!(
         of(false).told(&words(), &protected, Some(&tests[..])),
         "Make your changes there and commit them there. Change only the project's tests, the files that \

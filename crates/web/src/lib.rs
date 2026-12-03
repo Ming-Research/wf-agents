@@ -1,12 +1,12 @@
-//! The owner's pages: a JSON interface made for them, and the pages themselves, built into the binary.
+//! The owner's pages: a JSON interface made for them, and the pages themselves, whose files the program gives
+//! ([`page`]).
 //!
 //! The owner reads the flows on this page and has no other way to see them (Article 7), so the interface lists every
 //! flow the engine runs and gives each definition as the page shows it: compiled, with every cell and block and who
 //! writes and reads each, or the faults that keep it from compiling. A definition is read anew for every request, so
 //! that an edit of its files shows when the page is loaded again; where an engine runs beside the page, the answers
-//! also say which version of each flow it started with and whether the files read now make that version (decision
-//! `the-flow-view-says-which-flow-the-engine-runs`). A flow is named by the name the engine started it under, which
-//! the address of its page holds.
+//! also say which version of each flow it started with and whether the files read now make that version. A flow is
+//! named by the name the engine started it under, which the address of its page holds.
 //!
 //! - `GET /api/v1/flows`: every flow, in the order the engine was given them, each as one row of the list
 //!   ([`view::Listed`]).
@@ -18,7 +18,7 @@
 //!   between reads in [`items_cache`]), and what needs whoever plans the work, what came since a mark and what stands,
 //!   again from time to time ([`attention`]).
 //! - `GET /api/v1/backup`: how the copies of the database stand ([`copies`]).
-//! - The observations of the installation, and the owner's reading of each ([`observations`]).
+//! - The observations of the installation ([`observations`]).
 //! - `GET /api/v1/system`: how the whole system went over a span of time ([`system`]).
 //! - `GET` and `POST /api/v1/settings`, and its accounts: the installation's settings as their file writes them, and
 //!   what the owner changes of them ([`settings`]), where the engine runs on settings.
@@ -27,6 +27,10 @@
 //! Wherever they are served, a request that could come from a page of another site is refused before it reaches a
 //! route, by the module `guard`.
 
+#[cfg(test)]
+#[macro_use]
+extern crate test_support;
+
 pub mod attention;
 pub mod copies;
 pub mod given;
@@ -34,6 +38,7 @@ mod guard;
 pub mod interface;
 pub mod items_cache;
 pub mod observations;
+pub mod page;
 pub mod plan;
 pub mod pulls;
 pub mod settings;
@@ -47,7 +52,7 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::extract::{Path, State};
-use axum::http::{HeaderValue, Method, StatusCode, Uri, header};
+use axum::http::{StatusCode, Uri};
 use axum::middleware;
 use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{any, get};
@@ -57,10 +62,6 @@ use serde_json::json;
 use crate::view::{Definition, Fault, Flow, Installed, Listed, Row, Shown, Summary};
 
 pub use crate::copies::Copies;
-
-mod built {
-    include!(concat!(env!("OUT_DIR"), "/page.rs"));
-}
 
 /// Reads a definition's files, or says why they cannot be read.
 pub type Read = Box<dyn Fn() -> Result<Source, String> + Send + Sync>;
@@ -168,12 +169,13 @@ impl Offered {
 }
 
 impl Flows {
-    /// The one flow in this directory, named by the directory's name: see [`Offered::dir`].
+    /// The one flow in this directory, named by the directory's name: see [`Offered::dir`]. A directory with no final
+    /// name names no flow, which is a fault of the caller and is not given the empty name.
     pub fn dirs(shown: PathBuf, has: Has) -> Self {
         let name = shown
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
+            .unwrap_or_else(|| panic!("{} names no flow: it has no final name", shown.display()));
         Flows(vec![Offered::dir(name, shown, has)])
     }
 
@@ -182,7 +184,7 @@ impl Flows {
     }
 }
 
-/// The interface and the page, over these definitions, with the items and the works of the engine's loop, whose items
+/// The interface, over these definitions, with the items and the works of the engine's loop, whose items
 /// are added at these levels, to these projects, and what needs whoever plans the work, by these times and these talks.
 pub fn with_works(
     flows: Flows,
@@ -221,24 +223,23 @@ pub fn with_works_and_copies(
     with_works(flows, handle.clone(), levels, projects, times, talks).merge(copies::router(handle, copies))
 }
 
-/// The interface and the page, over these definitions.
+/// The interface, over these definitions.
 pub fn router(flows: Flows) -> Router {
     Router::new()
         .route("/api/v1/flows", get(list))
         .route("/api/v1/flows/{name}", get(definition))
         .route("/api/v1/flows/{name}/given", get(given))
         .route("/api/{*rest}", any(no_such))
-        .fallback(page)
         .with_state(Arc::new(flows))
 }
 
-/// Serves the interface and the page on this listener, until the process ends. Every request passes the guard first,
-/// whatever route it is for, so that no route has to remember it.
-pub async fn serve(listener: tokio::net::TcpListener, router: Router) -> std::io::Result<()> {
+/// Serves the interface and the page of these files on this listener, until the process ends. Every request passes the
+/// guard first, whatever route it is for, so that no route has to remember it.
+pub async fn serve(listener: tokio::net::TcpListener, router: Router, page: page::Files) -> std::io::Result<()> {
     let own = guard::Own::at(listener.local_addr()?.port());
     axum::serve(
         listener,
-        router.layer(middleware::from_fn_with_state(own, guard::guard)),
+        page::with_page(router, page).layer(middleware::from_fn_with_state(own, guard::guard)),
     )
     .await
 }
@@ -289,105 +290,4 @@ async fn no_such(uri: Uri) -> Response {
 
 fn fail(status: StatusCode, error: String) -> Response {
     (status, Json(json!({ "error": error }))).into_response()
-}
-
-/// The page's files. A path that is no file of the page is a view of the page's own, which `index.html` draws; a
-/// missing asset is not.
-async fn page(method: Method, uri: Uri) -> Response {
-    if method != Method::GET && method != Method::HEAD {
-        return fail(StatusCode::METHOD_NOT_ALLOWED, "the page is only read".to_string());
-    }
-    let path = uri.path().trim_start_matches('/');
-    let find = |p: &str| built::FILES.iter().find(|(name, _)| *name == p).copied();
-    let found = match find(path) {
-        Some(file) => Some(file),
-        None if path.starts_with("assets/") => None,
-        None => find("index.html"),
-    };
-    let Some((name, bytes)) = found else {
-        return fail(StatusCode::NOT_FOUND, format!("no such file: {path}"));
-    };
-    // Assets are named by their content, so they never change; the rest is checked each time.
-    let cache = if name.starts_with("assets/") {
-        "public, max-age=31536000, immutable"
-    } else {
-        "no-cache"
-    };
-    (
-        [
-            (header::CONTENT_TYPE, HeaderValue::from_static(content_type(name))),
-            (header::CACHE_CONTROL, HeaderValue::from_static(cache)),
-        ],
-        bytes,
-    )
-        .into_response()
-}
-
-fn content_type(name: &str) -> &'static str {
-    match name.rsplit_once('.').map(|(_, ext)| ext) {
-        Some("html") => "text/html; charset=utf-8",
-        Some("js") => "text/javascript; charset=utf-8",
-        Some("css") => "text/css; charset=utf-8",
-        Some("json" | "map") => "application/json",
-        Some("svg") => "image/svg+xml",
-        Some("png") => "image/png",
-        Some("ico") => "image/x-icon",
-        Some("woff2") => "font/woff2",
-        Some("txt") => "text/plain; charset=utf-8",
-        _ => "application/octet-stream",
-    }
-}
-
-// The build script's own code, which the tests of the crate hold to what it should do: it is not part of the crate.
-#[cfg(test)]
-#[path = "../build_support/stamp.rs"]
-mod stamp;
-#[cfg(test)]
-#[path = "../build_support/tree.rs"]
-mod tree;
-
-#[cfg(test)]
-mod page_built_in {
-    use super::built;
-    use std::path::Path;
-
-    /// Every file under `dir` as its path from `root` and its bytes, found without the build script's code.
-    fn files(root: &Path, dir: &Path, found: &mut Vec<(String, Vec<u8>)>) {
-        for entry in std::fs::read_dir(dir).expect("the directory is read") {
-            let path = entry.expect("an entry").path();
-            if path.is_dir() {
-                files(root, &path, found);
-            } else {
-                let name = path
-                    .strip_prefix(root)
-                    .expect("under the root")
-                    .to_string_lossy()
-                    .replace('\\', "/");
-                found.push((name, std::fs::read(&path).expect("the file is read")));
-            }
-        }
-    }
-
-    #[test]
-    fn the_page_built_in_is_the_page_on_disk() {
-        let dist = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../client/dist");
-        let mut on_disk = Vec::new();
-        files(&dist, &dist, &mut on_disk);
-        on_disk.retain(|(name, _)| name != "source.sha256");
-        on_disk.sort();
-        let mut carried: Vec<(String, Vec<u8>)> = built::FILES
-            .iter()
-            .map(|(name, bytes)| (name.to_string(), bytes.to_vec()))
-            .collect();
-        carried.sort();
-        assert!(!carried.is_empty(), "no file of the page is built in");
-        assert_eq!(
-            carried.iter().map(|(name, _)| name).collect::<Vec<_>>(),
-            on_disk.iter().map(|(name, _)| name).collect::<Vec<_>>(),
-            "the files built in are not the files of client/dist"
-        );
-        for ((name, carried), (_, disk)) in carried.iter().zip(&on_disk) {
-            assert!(carried == disk, "{name} built in is not as client/dist has it");
-        }
-    }
 }

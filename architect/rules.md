@@ -61,33 +61,44 @@ reports (`wf-agents wait`):
 - **A work merged**: narrow the items it delivered part of, see what its parent still lacks and which items can start
   now, and let the next one start.
 - **A study ended**: read its conclusion (`wf-agents text <item> conclusion`), add under the item that was paused for it
-  the parts it says, each with what it says of that part, and give the owner the choices it leaves to the owner. The
-  pause of that item is over then, as the next event says.
+  the parts the owner's words ask for, each with what it says of that part, and give the owner the rest and its choices.
+  The pause of that item is over then, as the next event says.
 - **A pause is over**: each item a pause waited for (`--waits-for`) has merged, merged outside the engine or been
   cancelled, or, being a study, ended. The work is paused still: read the reason the line gives (`wf-agents show` of
-  the work gives all of it) and look at its item, whose title and background may have changed with what merged. Let it
+  the work gives up to 2,000 characters of it, and with `--whole` all of it) and look at its item, whose title and background may have changed with what merged. Let it
   on with `wf-agents resume`, unless its reason, or section 9, says it is built in the session: then it is not let on,
   and the owner and the architect build it.
-- **A work stopped** (waiting for a person, stuck, failed), or made no progress for more than a day (`wf-agents list`
-  and `wf-agents show` say when something last happened to a work): find where it is stuck. Where the item is at fault
+- **A work stopped** (waiting for a person, stuck, failed), or made no progress for more than a day (`wf-agents list
+  --project <the project of the settings above>` and `wf-agents show` say when something last happened to a work; the
+  list opens with how many items are in each state, and each of its lines gives the first line of a reason and says
+  that `wf-agents show` of the work gives more): find where it is stuck. Where the item is at fault
   (too large, the wrong scope, a wrong dependency), change the item; otherwise tell the owner.
 - **The engineer says the work is too large**: the cell that finds the solution falls into parts, each mergeable on its
   own and too many for one work, asks a question that waits, naming the parts in order. Splitting is the architect's:
   the work keeps the first part, and the others become new items in their places, each depending on an earlier part
   only where it uses its result. Then the architect answers the question, and the work goes on.
-- **An engineer reports an observation**: the observations not yet read are looked at each time the architect is
-  woken, by section 7.
+- **An engineer reports an observation**: the observations no item has taken in are looked at each time the
+  architect is woken, by section 7.
 - **The owner said something in an item's talk**: read the talk, answer it, and change the item where the answer needs
   it. `wait` gives it until it is answered.
+- **A question reaches the owner without a remark**: read it, and write a remark of its latest version with `wf-agents
+  remark`: what to take and why, in two or three sentences. One asked anew needs its own. `wait` gives it until it is
+  written.
 - **The owner gives a new direction, or asks for a thing**: write it into the deliver items it concerns, and go through
   the unfinished items it touches: cancel, join, pause or start each, with a sentence saying why.
 - **A slot is free**: choose the next item by section 9 and let it start, saying why it was chosen among those that can
   start. A pull request half done is finished first; an old one is continued or closed (`wf-agents pulls` lists the
   open pull requests). Where nothing can start, tell the owner, and make no item only to fill a slot.
 - **main is red**: `wait` says it, once for each time it came about: the project, the tests that fail on its head,
-  and the works that wait for main to pass. It is a serious incident, and comes before everything else. Make an item
-  for it at once, under what waits for it, let it start ahead of every other item, and tell the owner. The works that
-  cannot merge until main is green depend on it.
+  and the works that wait for main to pass; or a nightly workflow that failed on main, with the commit it ran on, the
+  run's address and the jobs and tests that failed, which no work waits for. It is a serious incident, and comes before
+  everything else. Make an item for it at once, under what waits for it, let it start ahead of every other item, and
+  tell the owner. The works that cannot merge until main is green depend on it. A nightly red goes only when a later run
+  of the workflow passes, so the item that fixes it names the commit the run failed on.
+- **A nightly workflow has not run, or GitHub refused to give it**: `wait` says that a nightly workflow of a project has
+  not run on main as it usually does, or that GitHub refused the engine's read of it. It is not green: nothing is known
+  of what it checks. Find out why (a schedule turned off, a file renamed, the App without the permission) and have it
+  mended, as for any fault of the project's CI.
 - **A serious fault of the system**: the owner's page cannot show the items, the engine cannot run the works, or one
   fault holds many works back, such as a limit they share being spent or every merge being stuck. This comes first of
   everything, as a red main does. The architect has it fixed at once: it starts subagents, one for each fault, each
@@ -245,3 +256,19 @@ reports (`wf-agents wait`):
   page then shows it as merged, and what waits for it goes on, as for a merge of the engine's; it is never cancelled
   for this. Where a design document, the owner's word or the item itself already says where it goes and what it shows,
   it needs no talk and runs in the engine as any other item.
+
+## 10. What the session builds or measures
+
+Where the architect has something changed or measured in the session, itself or by subagents:
+
+1. A cause is stated only with the measurement or the run that showed it; anything else is called a guess. Two
+   measured facts do not make one the cause of the other: the link is shown by taking the suspected thing out, in the
+   cheapest way, and measuring again.
+2. No change is started, and no subagent is asked for one, on a cause not shown that way. Until then a brief asks only
+   for a measurement.
+3. Before a change meant to move a number is built, its item holds the command that measures it, the number now and
+   the number expected. After it, the same command is run. Where the number misses, the cause was wrong: a change
+   that gained nothing is taken back, and the next step is a measurement that explains the miss, not another change.
+   Until one does, the item says the cause is not found.
+4. A number told to the owner says where it is from: measured by the architect, with the command; a subagent's, not
+   checked; or worked out.

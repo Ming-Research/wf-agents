@@ -553,10 +553,11 @@ tr.row.chosen > .block-head {
   text-decoration: line-through;
 }
 
-/* The star of an item the owner follows, in the text's colour, as the console draws it in the light and near it in the
-   dark, where it is white. */
+/* The star of an item the owner follows, white with a grey edge, as the console draws it: the card's white where the page
+   is light, and near the console's white, the text's, where it is dark. */
 .legend-star {
-  color: var(--text);
+  fill: light-dark(var(--card), var(--text));
+  stroke: var(--muted);
 }
 
 /* A card's tags: how many things its work waits for from the owner, white on red; how many questions the owner may

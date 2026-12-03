@@ -23,7 +23,7 @@ use std::time::Duration;
 use service::Clock;
 use tokio::io::AsyncWriteExt;
 
-use super::gh::{Answer, LIMIT, epoch, included, refused};
+use super::gh::{Answer, LIMIT, epoch, included, read_json, refused};
 use crate::host::Failed;
 use crate::settings;
 
@@ -197,13 +197,13 @@ impl App {
         if answer.status != 201 {
             return Err(refused(&answer).said(said));
         }
-        let answer: serde_json::Value = serde_json::from_str(&answer.body)
-            .map_err(|e| Failed::from(said(format!("its answer is not JSON: {e}"))))?;
+        let answer = read_json(&answer.body, |e| said(format!("its answer is not JSON: {e}")))?;
         let token = (answer["token"].as_str())
             .filter(|token| !token.is_empty())
             .ok_or_else(|| Failed::refused(said("its answer holds no token".to_string())))?;
         let expires = (answer["expires_at"].as_str())
             .and_then(epoch)
+            // default: a missing token, or a time that cannot be read, is refused with the words of why.
             .and_then(|seconds| u64::try_from(seconds).ok())
             .ok_or_else(|| Failed::refused(said("its answer says no time the token expires".to_string())))?;
         Ok(Held {
@@ -241,6 +241,8 @@ impl App {
         if let Some(mut pipe) = child.stdin.take() {
             let header = format!("Authorization: Bearer {signed}\n").into_bytes();
             tokio::spawn(async move {
+                // default: a header that cannot be written to `curl` leaves a request that GitHub or `curl` answers
+                // with a failure, which is returned; and `_` is that failure.
                 let _ = pipe.write_all(&header).await;
             });
         }
@@ -297,6 +299,8 @@ impl App {
         if let Some(mut pipe) = child.stdin.take() {
             let bytes = bytes.to_vec();
             tokio::spawn(async move {
+                // default: bytes that could not be written leave a signature GitHub refuses, and a failed `openssl` is
+                // an error.
                 let _ = pipe.write_all(&bytes).await;
             });
         }
@@ -334,7 +338,9 @@ pub(crate) fn base64url(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
         let group = (u32::from(chunk[0]) << 16)
+            // default: a chunk shorter than three bytes is padded with zero bits, as base64 does.
             | (u32::from(chunk.get(1).copied().unwrap_or(0)) << 8)
+            // default: a chunk shorter than three bytes is padded with zero bits, as base64 does.
             | u32::from(chunk.get(2).copied().unwrap_or(0));
         // A chunk of n bytes gives n + 1 characters.
         for at in 0..=chunk.len() {

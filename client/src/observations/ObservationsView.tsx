@@ -6,11 +6,13 @@
 // them are still open (parts.tsx, `ProjectGroup`); which groups are folded is kept in the browser. A row is the text, cut
 // to three lines and whole on pointing at it, the number of an item in it a link to the item (`itemNumbers.tsx`), with
 // where it came from on the line under it: its number; for one a run kept, the work, which opens it with that run and
-// round chosen, the cell and the item; where another project than its own reported it, that project; the item that
-// took it in, where one did; and when it was kept. At its right it says whether it is handled: an item whose work is not
-// cancelled took it in. The list is read again on each change the stream tells of, since a run that finishes keeps the
-// observations of its return and an architect adds and changes them, and whenever the stream of changes opens again,
-// the projects with it; a read that fails keeps the list as it was and says so.
+// round chosen, the cell and the item; for one the engine added, that the engine added it, with the work it added it
+// for, which a work that had ended or whose records the engine could not read as it started has no pause to say; where
+// another project than its own reported it, that project; the item that took it in, where one did; and when it was
+// kept. At its right it says whether it is handled: an item whose work is not cancelled took it in. The list is read
+// again on each change the stream tells of, since a run that finishes keeps the observations of its return and an
+// architect adds and changes them, and whenever the stream of changes opens again, the projects with it; a read that
+// fails keeps the list as it was and says so.
 
 import { useCallback, useMemo } from 'react';
 
@@ -20,8 +22,9 @@ import { projectsAsked, usesFixtures } from '../mock-data';
 import { type Observation, type ObservationsPage, loadObservations } from '../observations-api';
 import { Attr, ProjectGroup, RoundLink } from '../parts';
 import { groupByProject } from '../projects';
+import { WorkLink } from '../system/parts';
 import { useChanges, useProjects, useReading } from '../works/source';
-import { clock, fullTime, itemName } from '../works/words';
+import { clock, fullTime, itemName, projectsUnread } from '../works/words';
 
 /// Where the view reads the observations from.
 export interface ObservationsSource {
@@ -34,6 +37,7 @@ export const INTERFACE: ObservationsSource = { load: loadObservations };
 /// The fixtures, of as many projects as the address asks for or else of their own number of them, loaded only when
 /// asked for.
 export const fixturesOf = (projects: number | null): ObservationsSource => ({
+  // default: `projects` is the optional number of made-up projects, handed on, and the fixtures have their own.
   load: async () => (await import('./fixtures')).fixtureObservations(projects ?? undefined),
 });
 
@@ -55,12 +59,13 @@ const HANDLED = {
 
 export function ObservationsView({ source: given }: { source?: ObservationsSource }) {
   // The page's own source is made once for the view, so that it is not read again for each drawing.
+  // default: the page's own source stands where none is given.
   const source = useMemo(() => given ?? sourceOfPage(), [given]);
   const load = useCallback(() => source.load(), [source]);
   const { value: page, failed, read } = useReading(load);
   useChanges(read, read);
   // Where the projects cannot be read, or are not yet, the groups are those of the projects the observations are of.
-  const projects = useProjects();
+  const { names: projects, failed: projectsFailed } = useProjects();
   if (!page) {
     return failed ? (
       <p className="message">The page could not read the observations: {failed}</p>
@@ -68,13 +73,15 @@ export function ObservationsView({ source: given }: { source?: ObservationsSourc
       <p className="message muted">Reading the observations</p>
     );
   }
-  return <ObservationsList page={page} projects={projects} failed={failed} />;
+  return <ObservationsList page={page} projects={projects} projectsFailed={projectsFailed} failed={failed} />;
 }
 
-export function ObservationsList({ page, projects, failed = null }: {
+export function ObservationsList({ page, projects, projectsFailed = null, failed = null }: {
   page: ObservationsPage;
   /// The projects the installation names, in order of their names.
   projects: string[];
+  /// Why the projects could not be read, where they could not: the list then holds only the projects of the observations.
+  projectsFailed?: string | null;
   /// Why the last read of the observations failed, where it did: what is shown is from before.
   failed?: string | null;
 }) {
@@ -91,6 +98,11 @@ export function ObservationsList({ page, projects, failed = null }: {
         <span className="view-name">Observations</span>
         <span className="view-facts">{observations.length} observations</span>
       </div>
+      {projectsFailed !== null && (
+        <p className="read-failed" role="alert">
+          {projectsUnread(projectsFailed)}
+        </p>
+      )}
       {failed !== null && (
         <p className="read-failed" role="alert">
           The observations could not be read again: {failed}. What is shown is from before.
@@ -153,6 +165,14 @@ function Row({ o }: { o: Observation }) {
               <Attr name="cell" value={o.round.cell} />
               <span className="observation-item" title={o.round.itemTitle}>
                 <span className="mono">{itemName(o.round.item)}</span> {o.round.itemTitle}
+              </span>
+            </>
+          )}
+          {o.engineWork !== null && (
+            <>
+              <Attr name="added by" value="engine" />
+              <span title="The work it was added for">
+                <WorkLink work={o.engineWork} />
               </span>
             </>
           )}

@@ -19,6 +19,10 @@
 //! - [`outline`]: what is kept of a version of a flow for reading a work on it later, and how a work's records read
 //!   on a later version, through the table of earlier ids.
 
+#[cfg(test)]
+#[macro_use]
+extern crate test_support;
+
 pub mod agents;
 pub mod compile;
 pub mod form;

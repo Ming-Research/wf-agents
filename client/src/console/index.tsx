@@ -34,7 +34,7 @@ import { replaceHash } from '../route';
 import { WIDTH_KEYS } from '../sizes';
 import type { Items, WorkPage } from '../works-api';
 import { useItemsOf } from '../works/source';
-import { goalMock } from './mock';
+import { projectsUnread } from '../works/words';
 import { fakeShown } from './fake';
 import { Find } from './find';
 import { ConsoleHelp } from './help';
@@ -87,9 +87,10 @@ function idle(then: () => void) {
 /// The order of the list of projects as the browser keeps it, or none.
 function keptOrder(): string[] {
   try {
+    // default: no order kept is the empty list, the default order.
     const v: unknown = JSON.parse(read(CHOICE_KEYS.projectOrder) ?? '[]');
     return Array.isArray(v) ? v.filter((p): p is string => typeof p === 'string') : [];
-  } catch {
+  } catch { // default: a kept order that is not JSON is no order, a choice of this browser only
     return [];
   }
 }
@@ -138,6 +139,7 @@ export function ConsolePage({
   /// Whether the console is the view shown: kept while another is, it stops drawing and takes no keys.
   active?: boolean;
 } = {}) {
+  // default: the page's own source stands where none is given.
   const source = useMemo(() => given ?? pageSource(), [given]);
   const panel = useRef<HTMLElement>(null);
   const host = useRef<HTMLDivElement>(null);
@@ -164,6 +166,7 @@ export function ConsolePage({
     if (itemsRead == null || reads.size === 0) return;
     const past = [...reads].filter(([n, upto]) => {
       const i = itemsRead.items.find((x) => x.number === n);
+      // default: `seen` is an optional wire field: a work with none seen is not past the place seen.
       return i === undefined || (i.work.seen ?? -Infinity) > upto;
     });
     if (past.length > 0) setReads((was) => new Map([...was].filter(([n]) => !past.some(([m]) => m === n))));
@@ -210,17 +213,23 @@ export function ConsolePage({
   const orderNow = useRef(order);
   // The projects the installation names, read once: a project with no item yet has a tree in the list too.
   const [installed, setInstalled] = useState<string[]>([]);
+  // Why the installation's projects could not be read, where they could not: the list then has only the projects of the
+  // items, and says so.
+  const [projectsFailed, setProjectsFailed] = useState<string | null>(null);
   const installedNow = useRef(installed);
   useEffect(() => {
     let alive = true;
+    // default: the failure to read the installation's projects is said by `setProjectsFailed`.
     source.projects?.().then(
       (names) => {
         if (!alive) return;
         installedNow.current = names;
         setInstalled(names);
+        setProjectsFailed(null);
       },
-      // Where they cannot be read, the list has the projects of the items.
-      () => undefined,
+      (e: unknown) => {
+        if (alive) setProjectsFailed(e instanceof Error ? e.message : String(e));
+      },
     );
     return () => {
       alive = false;
@@ -231,6 +240,7 @@ export function ConsolePage({
     () => (data === undefined ? [] : listedIn(data, order, installed, shows)),
     [data, order, installed, shows],
   );
+  // default: no project listed is none chosen.
   const project = kept !== null && projects.includes(kept) ? kept : (projects[0] ?? null);
   const projectNow = useRef<string | null>(null);
   // Why the tree of the project shown has nothing to draw, where it has not.
@@ -288,6 +298,7 @@ export function ConsolePage({
       scenes.current.set(name, s);
       // A scene goes on being made however the list changes meanwhile, as long as it is still its project's.
       const still = () => scenes.current.get(name) === s;
+      // default: a browser that cannot draw the tree says so in its place, by `setUndrawn`.
       s.mount(el).then(
         () => {
           if (!still()) return;
@@ -296,12 +307,12 @@ export function ConsolePage({
             setSelected(item);
             // The scene tells the item again each time it draws new data; only another item, in this tree or in the
             // tree of the project shown after it, moves the panel.
+            // default: no item selected is none.
             const id = item?.id ?? null;
             if (id === wasSelected.current) return;
             wasSelected.current = id;
-            // The address says the item selected while the console is shown, so that its tab leads back to it
-            // (decision a-views-choices-are-kept-in-the-browser); an address of one of its waits stands while it is
-            // selected.
+            // The address says the item selected while the console is shown, so that its tab leads back to it; an
+            // address of one of its waits stands while it is selected.
             if (activeNow.current) {
               const at = id === null ? '#/console' : `#/console/items/${id}`;
               if (!(id !== null && window.location.hash.startsWith(`${at}/waits/`))) replaceHash(at);
@@ -348,6 +359,7 @@ export function ConsolePage({
 
   // Makes the scene of `name` the one the page acts on: what is selected in it and how wide its map is come with it.
   const take = (name: string) => {
+    // default: a project with no scene has none shown.
     const s = scenes.current.get(name) ?? null;
     scene.current = s;
     if (s === null) return;
@@ -586,6 +598,7 @@ export function ConsolePage({
   const counts = useMemo(() => {
     const of = new Map<string, { waiting: number; ahead: number; unread: number }>();
     for (const name of projects) {
+      // default: no items read yet has no counts.
       const works = (data?.items ?? []).filter((i) => projectOf(i) === name).map((i) => i.work);
       of.set(name, { waiting: waitingCount(works), ahead: aheadCount(works), unread: areasNewCount(works) });
     }
@@ -616,6 +629,7 @@ export function ConsolePage({
   useEffect(() => {
     if (!overview || !active) return;
     // The tree shown first, which comes in from nothing as the overview opens.
+    // default: no project shown yet is not among the scenes, so the draws begin at the first.
     let next = Math.max(0, [...scenes.current.keys()].indexOf(projectNow.current ?? ''));
     let asked = 0;
     const draw = () => {
@@ -672,9 +686,11 @@ export function ConsolePage({
   const walk = useRef<{ item: number; at: number } | null>(null);
   const [stopAsked, setStopAsked] = useState<{ item: number; at: number; seq: number } | null>(null);
   // The item selected, as the scene holds it at this moment, which the page's own state follows a render later.
+  // default: no scene shown has no item selected.
   const selectedNow = () => scene.current?.selectedId() ?? null;
   const goStop = (item: number, at: number) => {
     walk.current = { item, at };
+    // default: the first ask has no ask before it to number after.
     setStopAsked((was) => ({ item, at, seq: (was?.seq ?? 0) + 1 }));
     if (item !== selectedNow()) pick(item);
   };
@@ -686,6 +702,7 @@ export function ConsolePage({
       walkOrder(shownTree(d, new Set(STANDINGS), foldsNow.current, p)),
     );
     const begin = way > 0 ? 0 : -1;
+    // default: an item outside the tree's order has no stops.
     const stopsOf = (id: number) => order.find((o) => o.id === id)?.stops ?? 0;
     // The next item with stops from the item `from`, `way` on in the tree's order, round from the end to the start.
     const after = (from: number) => {
@@ -708,6 +725,7 @@ export function ConsolePage({
     }
     // A walk begins at the item selected: at its own stops where it has any, else at the next item that has.
     if (sel !== null && stopsOf(sel) > 0) return goStop(sel, begin);
+    // default: no item selected walks from the end or the start of the order.
     const from = sel ?? (way > 0 ? order[order.length - 1]?.id : order[0]?.id);
     const next = from === undefined ? null : after(from);
     if (next !== null) goStop(next, begin);
@@ -727,6 +745,7 @@ export function ConsolePage({
   const [areaAsked, setAreaAsked] = useState<{ item: number; way: 1 | -1; begin: boolean; seq: number } | null>(null);
   const goArea = (item: number, way: 1 | -1, begin: boolean) => {
     areaWalk.current = item;
+    // default: the first ask has no ask before it to number after.
     setAreaAsked((was) => ({ item, way, begin, seq: (was?.seq ?? 0) + 1 }));
     if (item !== selectedNow()) pick(item);
   };
@@ -755,6 +774,7 @@ export function ConsolePage({
     // The walk goes on in the item it is in: the window brings its next area new, or says it has none.
     if (sel !== null && areaWalk.current === sel) return goArea(sel, way, false);
     // A walk begins at the item selected where it has areas new, else at the next item that has.
+    // default: an item outside the tree's order has no stops.
     if (sel !== null && (order.find((o) => o.id === sel)?.stops ?? 0) > 0) return goArea(sel, way, true);
     const next = areaAfter(order, sel, way);
     if (next !== null) goArea(next, way, true);
@@ -774,9 +794,12 @@ export function ConsolePage({
 
   /// The width of the tree that the window leaves to be seen: all of it while the window is in.
   const room = (out: boolean) => {
+    // default: a tree that is not mounted has width 0 for layout.
     const tree = host.current?.clientWidth ?? 0;
+    // default: a panel that is not mounted has width 0 for layout.
     return out ? tree - (panel.current?.offsetWidth ?? 0) : tree;
   };
+  // default: no item selected is none.
   const selectedId = selected?.id ?? null;
   useEffect(() => {
     if (open && selectedId !== null) scene.current?.reveal(selectedId, room(true));
@@ -819,6 +842,7 @@ export function ConsolePage({
         else if (!overviewNow.current) {
           // The whole tree fits between the list of projects at its left and the window, while it is out.
           const list = host.current?.parentElement?.querySelector('.console-projects');
+          // default: a tree that is not mounted is at 0 for layout.
           const hostLeft = host.current?.getBoundingClientRect().left ?? 0;
           const from = list === null || list === undefined ? 0 : list.getBoundingClientRect().right - hostLeft;
           scene.current?.overview(Math.max(0, from), room(openNow.current));
@@ -929,6 +953,7 @@ export function ConsolePage({
                     ? 'console-tree fading-back'
                     : 'console-tree'
               }
+              // default: an area measured as 0 fills what it is laid in.
               style={{ ...layer(k), width: area.width || '100%', height: area.height || '100%' }}
               ref={(el) => {
                 if (el !== null) holders.current.set(name, el);
@@ -990,6 +1015,9 @@ export function ConsolePage({
             </div>
             {empty !== null && <p className="console-empty">{emptyWords(empty)}</p>}
             {failed !== null && <p className="console-message">The page could not read the items: {failed}</p>}
+            {projectsFailed !== null && (
+              <p className="console-message">{projectsUnread(projectsFailed)}</p>
+            )}
             {undrawn !== null && <p className="console-message">The browser could not draw the tree: {undrawn}</p>}
           </div>
         </div>
@@ -1015,7 +1043,6 @@ export function ConsolePage({
             loadTalk={source.loadTalk}
             sayInTalk={source.sayInTalk}
             wait={wait}
-            goal={selected !== null && goalMock(selected.work !== null, selected.children.length)}
             open={open && active}
             onRead={(upto) =>
               setReads((was) => {

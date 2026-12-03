@@ -129,3 +129,116 @@ fn a_choice_of_more_or_other_members_than_its_value_and_why_is_not_one() {
         assert!(came.writes.is_empty(), "{choice}");
     }
 }
+
+/// A return of the cell `write` with the block `name` written beside `outputs`, or inside it.
+fn with_block(name: &str, content: &Value, beside: bool) -> Value {
+    let mut outcome = json!({"dealt_with": ["request"], "outputs": {}});
+    if beside {
+        outcome[name] = content.clone();
+    } else {
+        outcome["outputs"][name] = content.clone();
+    }
+    json!({"outcome": outcome})
+}
+
+#[test]
+fn a_block_beside_outputs_is_read_as_the_same_block_in_them_whatever_it_holds() {
+    // Reference: the item's rule, a block the cell writes beside `outputs` means the block in them, so the reading of
+    // the two returns is the same, an error included.
+    let contents = [
+        json!(null),
+        json!(1),
+        json!(true),
+        json!(""),
+        json!("Greet."),
+        json!(["a"]),
+        json!({"a": 1}),
+        json!({"value": "yes"}),
+        json!({"value": "yes", "why": "x"}),
+        json!("{\"value\": \"yes\", \"why\": \"x\"}"),
+        json!("[]"),
+        json!("not a list"),
+        json!([{"name": "q", "withdrawn": "No longer."}]),
+        json!([{"name": "q", "waits": false, "recommends": 1, "ask": "Which?", "options": [], "withdrawn": null}]),
+        json!([1]),
+        json!([{"name": null, "withdrawn": "x"}]),
+    ];
+    for name in ["plan", "ok", "write_words", "write_questions"] {
+        for content in &contents {
+            let beside = with_block(name, content, true);
+            let inside = with_block(name, content, false);
+            assert_eq!(read(&beside), read(&inside), "{name} = {content}");
+        }
+    }
+}
+
+#[test]
+fn a_block_beside_outputs_is_moved_when_outputs_is_left_out_or_the_return_is_wrapped() {
+    let outcome = json!({"dealt_with": ["request"], "plan": "Greet.", "ok": {"value": "yes", "why": "It says how."}});
+    let form = json!({"outcome": outcome});
+    for r in [
+        form.clone(),
+        json!({"return": form.clone()}),
+        json!({"return": form.to_string()}),
+        json!(form.to_string()),
+        json!({"outcome": outcome.to_string()}),
+    ] {
+        let came = read(&r).expect("it is read");
+        assert_eq!(came.writes.len(), 2, "{r}");
+        assert_eq!(came.writes[0], handed("plan", "Greet.", true, None), "{r}");
+        assert_eq!(came.writes[1], handed("ok", "It says how.", true, Some("yes")), "{r}");
+        assert!(came.found.is_empty(), "{r}");
+    }
+}
+
+#[test]
+fn a_block_beside_outputs_and_also_in_outputs_written_as_a_string_is_not_read() {
+    let mut r = json!({"outcome": {"dealt_with": ["request"], "plan": "At noon."}});
+    for outputs in [json!({"plan": "Greet."}).to_string(), json!({"plan": null}).to_string()] {
+        r["outcome"]["outputs"] = json!(outputs);
+        let error = read(&r).expect_err("it is taken");
+        assert!(error.contains("plan"), "{error}");
+    }
+}
+
+#[test]
+fn a_block_beside_outputs_in_a_return_that_also_asks_for_tools_is_still_both_kinds() {
+    let mut r = json!({"outcome": {"dealt_with": ["request"], "plan": "Greet."}});
+    r["tools"] = json!({"query": [{"sql": "select 1"}]});
+    let came = read(&r).expect("it is read");
+    assert_eq!(came.writes, [handed("plan", "Greet.", true, None)]);
+    assert_eq!(came.asks.len(), 1);
+    assert_eq!(came.found, [Unmet::AsksAndWorks]);
+}
+
+#[test]
+fn a_block_of_the_cell_beside_a_tool_request_is_not_moved() {
+    // Only the kind that does the work holds blocks.
+    let r = json!({"tools": {"plan": []}});
+    let came = read(&r).expect("it is read");
+    assert!(came.writes.is_empty());
+    assert_eq!(came.found, [Unmet::NotATool { name: "plan".into() }]);
+}
+
+#[test]
+fn a_cell_with_a_block_named_as_a_field_of_the_form_keeps_what_it_wrote_in_outputs() {
+    // Reference: the form (`flow::agents::OUTPUTS` and the kind's fields): the field `outputs` holds the blocks, whatever
+    // the cell's blocks are called. A block named as a field of the form is written inside `outputs`, as before.
+    for field in [
+        "outputs",
+        "observations",
+        "meaning_unchanged",
+        "dealt_with",
+        "protected_changes",
+    ] {
+        let write = WRITE.replace(
+            r#"outputs = ["plan", "ok", "write_words", "write_questions"]"#,
+            &format!(r#"outputs = ["plan", "ok", "{field}", "write_words", "write_questions"]"#),
+        );
+        let block = format!("blocks/{field}.toml");
+        let flow = compiled(FLOW, &write, &[(block.as_str(), "shown = true\n")]);
+        let r = work();
+        let came = came(&r, &flow, cell(&flow), &words()).map(|reading| reading.came);
+        assert_eq!(came, Ok(worked()), "a block named {field}");
+    }
+}

@@ -17,6 +17,9 @@ work = { path = "../work" }
 [dev-dependencies]
 rusqlite.workspace = true
 tempfile.workspace = true
+test_support = { path = "../test_support" }
+third-party = { path = "../third-party" }
+toml.workspace = true
 
 [lints]
 workspace = true

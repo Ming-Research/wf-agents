@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use crate::{Moment, Time, Work, digest};
 
 /// From this place on, the work runs on this version of its flow: none where the version it ran on was not kept, as of
-/// a work that had ended as the engine first kept versions (decision `a-work-kept-before-the-versions-is-on-none`).
+/// a work that had ended as the engine first kept versions.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OnFlow {
     /// The place of the entry in the order of what happened to the work.
@@ -264,10 +264,11 @@ mod tests {
         assert_eq!(once("T5"), 4, "{read:#?}");
         // The block's name is held by the first run's started, finished, put-in and written entries and by its content.
         assert_eq!(once("t5_words"), 5, "{read:#?}");
-        assert!(read.contains(&"started T2 [BlockId(\"t2_words\")] [Changed { block: BlockId(\"t2_words\"), was: None, worked: None, behind: false }]".to_string()), "{read:#?}");
+        assert!(read.contains(&"started T2 [BlockId(\"t2_words\")] [Changed { block: BlockId(\"t2_words\"), was: None, worked: None, behind: false }]".to_string()), "{}", test_support::short(&read));
         assert!(
             !read.iter().any(|n| n.contains("T4") || n.contains("t4_words")),
-            "{read:#?}"
+            "{}",
+            test_support::short(&read)
         );
         assert_eq!(work.given.get(&(RunId(1), 1)), Some(&crate::Given::Task));
         // Read from the records as recorded, through the readings kept, the same.

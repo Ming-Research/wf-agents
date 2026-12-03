@@ -71,7 +71,7 @@ export function cellNowWords(c: CellNow, state: RunState): string {
 
 /// One mark per cell of a work's flow, in the order of the walk, each as its run stands in the work (`cellRunState`):
 /// the cell the work is stopped at as stopped, the cell of a work that waits its turn as queued.
-export function Strip({ work }: { work: Pick<Summary, 'now' | 'cells' | 'waits'> }) {
+export function Strip({ work }: { work: Pick<Summary, 'state' | 'now' | 'cells' | 'waits'> }) {
   const stopped = stoppedAt(work);
   const queued = waitsItsTurn(work);
   const cells = work.cells.map((c) => ({ c, state: cellRunState(c.state, c.cell === stopped, queued) }));
@@ -106,10 +106,9 @@ export const STRIP_MARKS: MarkKey[] = [
 
 /// Whether the owner's pause of a work is to be said beside its state: wherever it holds the work and the state says
 /// something else, a round still under way or whatever it waits for, what waits on the owner among it, so that the head
-/// says each thing that holds it (decision the-owners-pause-stands-beside-the-state). A pause's own states, Paused and
-/// Not started, say it themselves, as does the engine's pause, as what waits on the owner; a work that has ended is held
-/// by no pause of the owner's.
-export function pauseDiffers(work: Pick<Summary, 'now' | 'cells' | 'waits' | 'paused'>): boolean {
+/// says each thing that holds it. A pause's own states, Paused and Not started, say it themselves, as does the engine's
+/// pause, as what waits on the owner; a work that has ended is held by no pause of the owner's.
+export function pauseDiffers(work: Pick<Summary, 'state' | 'now' | 'cells' | 'waits' | 'paused'>): boolean {
   const { which } = stateOf(work);
   const ended = work.now.kind === 'merged' || work.now.kind === 'cancelled';
   return work.paused === 'owner' && !ended && which !== 'paused' && which !== 'notStarted';
@@ -120,7 +119,7 @@ export function pauseDiffers(work: Pick<Summary, 'now' | 'cells' | 'waits' | 'pa
 /// states, which holds the state alone (principle a-column-holds-what-is-alike); and its pause where the state says
 /// something else.
 export function NowLine({ work, why = true }: {
-  work: Pick<Summary, 'now' | 'cells' | 'waits' | 'paused'>;
+  work: Pick<Summary, 'state' | 'now' | 'cells' | 'waits' | 'paused'>;
   why?: boolean;
 }) {
   const now = useNow(callsWaited(work).length > 0);
@@ -158,6 +157,7 @@ export function useWanted<T>(wanted: boolean, load: () => Promise<T>, of: unknow
     if (!asking || (asked.current !== null && Object.is(asked.current.of, of))) return;
     const ask = { of };
     asked.current = ask;
+    // default: a failed read is kept as `failed` and said as `It could not be read`.
     latest.current().then(
       (value) => {
         if (asked.current === ask) setContent({ of, got: { value } });

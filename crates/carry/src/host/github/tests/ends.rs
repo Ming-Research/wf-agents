@@ -4,7 +4,6 @@
 
 use super::super::api::{Check, Outcome};
 use super::*;
-use crate::host::Named;
 
 /// A check of a GitHub Actions job of this id, at its own link.
 fn job(name: &str, id: u64, outcome: Outcome) -> Check {
@@ -138,10 +137,13 @@ async fn the_check_says_how_long_the_jobs_and_tests_of_its_run_took_as_the_full_
         .await)
         .expect("checked")
         .expect("nothing stopped it");
+    // `lint` is a check the fast workflow runs by name, and `test` is no check.
     let job = |name: &str| work::timed::Job {
         name: name.to_string(),
-        millis: 60_000,
+        millis: Some(60_000),
         queued_millis: Some(5_000),
+        passed: Some(true),
+        named_check: name == "lint",
     };
     assert_eq!(
         timed(&mut said),
@@ -155,7 +157,7 @@ async fn the_check_says_how_long_the_jobs_and_tests_of_its_run_took_as_the_full_
                 unit: "carry".to_string(),
                 name: "tools::tests::a".to_string(),
                 passed: true,
-                millis: 120,
+                millis: Some(120),
             }],
         }]
     );
@@ -197,6 +199,169 @@ async fn the_check_says_each_full_workflow_s_run_apart_where_the_project_has_two
         !readings[0].same_run(&readings[1]),
         "two workflows of one check are two runs, none of them dropped as read again"
     );
+}
+
+// A job that failed in each of two full workflows is said, those of the first workflow before those of the second, as
+// the workflows are declared.
+#[tokio::test]
+async fn the_failed_jobs_of_several_full_workflows_are_all_said_in_the_order_the_workflows_are_declared() {
+    let hub = Hub::new().with(super::again::two_full);
+    let head = hub.committed().await;
+    let green = Some(("test-results", super::fast::junit_green()));
+    hub.github()
+        .of_workflow("ci.yml", &head, vec![check("lint", red())], green.clone());
+    hub.github()
+        .of_workflow("slow.yml", &head, vec![check("proof", red())], green);
+    let failed = hub.verdict(&head).await.unwrap().unwrap().failed.expect("it failed");
+    let (lint, proof) = (failed.find("lint"), failed.find("proof"));
+    assert!(lint.is_some() && proof.is_some() && lint < proof, "{failed}");
+}
+
+// A run refused for a full workflow does not keep the others from being waited for and read: the check fails with the
+// refusal of the first workflow, as the workflows are declared, and the run of the workflow that was not refused is read
+// and its time said.
+#[tokio::test]
+async fn a_full_workflow_refused_leaves_the_others_read_and_the_check_failing_with_its_refusal() {
+    let hub = Hub::new().with(|config| {
+        super::again::two_full(config);
+        if let Some(ci) = config.ci.as_mut() {
+            ci.full.workflows.push("proof.yml".to_string());
+        }
+    });
+    let head = hub.committed().await;
+    hub.green(&head);
+    hub.github().refuse_dispatch_of("ci.yml", "HTTP 422: ci.yml is refused");
+    hub.github()
+        .refuse_dispatch_of("proof.yml", "HTTP 422: proof.yml is refused");
+    let (to, mut said) = tokio::sync::mpsc::unbounded_channel();
+    let reply = service::RoundReply::new(WORK, RunId(1), to);
+    let mut stop = Stop::never().hosting(reply.hosting());
+    let (place, main) = (hub.place(), hub.main_on_github());
+    let failed = (hub.host)
+        .verdict(&branch(&place), &head, &main, hub.round(), &Mutex::new(()), &mut stop)
+        .await
+        .expect_err("the refusal fails the check");
+    assert!(failed.why.contains("ci.yml is refused"), "{}", failed.why);
+    assert!(!failed.why.contains("proof.yml"), "{}", failed.why);
+    let readings = timed(&mut said);
+    let of: Vec<&str> = readings.iter().map(|r| r.workflow.as_str()).collect();
+    assert_eq!(of, ["slow.yml"], "the run that was asked for is read");
+}
+
+// The full workflows are said in the order they are declared, not the order their runs end: where the second ends first,
+// the failed jobs, the links of the verdict and the readings of time are still the first's, then the second's. Reference:
+// the decision `the-check-before-the-merge-is-the-full-workflows-once`, which says the check judges them all and the
+// order of the declaration; the same runs one after the other gave this order. A check that gathers what each run came
+// to as it ends would say the second's first.
+#[tokio::test]
+async fn the_full_workflows_are_said_in_the_order_they_are_declared_though_the_second_ends_first() {
+    let hub = Hub::new().with(super::again::two_full);
+    let head = hub.committed().await;
+    let green = Some(("test-results", super::fast::junit_green()));
+    hub.github()
+        .of_workflow("ci.yml", &head, vec![check("lint", red())], green.clone());
+    hub.github()
+        .of_workflow("slow.yml", &head, vec![check("proof", red())], green);
+    hub.github().runs_go_on();
+    let (to, mut said) = tokio::sync::mpsc::unbounded_channel();
+    let reply = service::RoundReply::new(WORK, RunId(1), to);
+    let mut stop = Stop::never().hosting(reply.hosting());
+    let (place, main, repository, round) = (hub.place(), hub.main_on_github(), Mutex::new(()), hub.round());
+    let on_branch = branch(&place);
+    let finishing = async {
+        super::again::asked_for(&hub, 2).await;
+        passed_and_looked_again(&hub, Duration::ZERO).await;
+        hub.github().finish_workflow("slow.yml");
+        passed_and_looked_again(&hub, Duration::ZERO).await;
+        hub.github().finish_workflow("ci.yml");
+    };
+    let (verdict, ()) = tokio::join!(
+        hub.host
+            .verdict(&on_branch, &head, &main, round, &repository, &mut stop),
+        finishing
+    );
+    let verdict = verdict.expect("checked").expect("nothing stopped it");
+    let failed = verdict.failed.expect("it failed");
+    let (lint, proof) = (failed.find("lint"), failed.find("proof"));
+    assert!(lint.is_some() && proof.is_some() && lint < proof, "{failed}");
+    let by = verdict.by.expect("the runs are said");
+    let run = |workflow: &str| by.find(&format!("runs/{}", hub.run_of(workflow)));
+    let (first, second) = (run("ci.yml"), run("slow.yml"));
+    assert!(first.is_some() && second.is_some() && first < second, "{by}");
+    let readings = timed(&mut said);
+    let of: Vec<&str> = readings.iter().map(|r| r.workflow.as_str()).collect();
+    assert_eq!(of, ["ci.yml", "slow.yml"]);
+}
+
+// A refusal keeps its kind through the check, and the first refused workflow, as they are declared, gives it: where the
+// first is refused for good and the second is a fault of GitHub's, the check fails for good; where the first is a fault of
+// GitHub's and the second is refused for good, the check is held. Reference: a fault of GitHub's holds, a refusal does
+// not; and the plan's rule that the first error in the order of the declaration is the one returned. A check that
+// returned the last error, or one that said a held one wherever one workflow's was, would give the other kind.
+#[tokio::test]
+async fn the_kind_of_the_first_refusal_in_declared_order_is_the_kind_the_check_fails_with() {
+    let refused = "HTTP 422: refused for good";
+    let fault = "HTTP 503: Service Unavailable";
+    for (first, second, held) in [(refused, fault, false), (fault, refused, true)] {
+        let hub = Hub::new().with(super::again::two_full);
+        let head = hub.committed().await;
+        hub.green(&head);
+        hub.github().refuse_dispatch_of("ci.yml", first);
+        hub.github().refuse_dispatch_of("slow.yml", second);
+        let failed = hub.failing(&head).await.expect_err("the check fails");
+        assert!(failed.why.contains(first), "{} for {first}", failed.why);
+        assert_eq!(failed.hindrance.is_some(), held, "{failed:?}");
+    }
+}
+
+// The owner's page is told the link of the first full workflow, as they are declared, whose run is not over: it says the
+// run of the first while it goes on, whichever of the two runs the wait found first, and the second's once the first is
+// over, and no other link in between.
+#[tokio::test]
+async fn the_page_is_told_the_first_full_run_not_over_and_the_next_as_it_ends() {
+    let hub = Hub::new().with(super::again::two_full);
+    let head = hub.committed().await;
+    hub.green(&head);
+    hub.github().runs_go_on();
+    let (to, mut came) = tokio::sync::mpsc::unbounded_channel();
+    let reply = service::RoundReply::new(WORK, RunId(1), to);
+    let mut stop = Stop::never().saying(reply.saying(1));
+    let (place, main, repository, round) = (hub.place(), hub.main_on_github(), Mutex::new(()), hub.round());
+    let on_branch = branch(&place);
+    let going = async {
+        super::again::asked_for(&hub, 2).await;
+        passed_and_looked_again(&hub, Duration::ZERO).await;
+        hub.github().finish_workflow("ci.yml");
+        passed_and_looked_again(&hub, Duration::ZERO).await;
+        hub.github().finish_workflow("slow.yml");
+    };
+    let (verdict, ()) = tokio::join!(
+        hub.host
+            .verdict(&on_branch, &head, &main, round, &repository, &mut stop),
+        going
+    );
+    verdict.expect("checked").expect("nothing stopped it");
+    // A run's number is the place of its workflow among those asked for, from 1000.
+    let url = |workflow: &str| {
+        let place = (hub.dispatched().into_iter())
+            .position(|asked| matches!(asked, Asked::Dispatch { workflow: w, .. } if w == workflow))
+            .expect("asked for");
+        format!("https://github.example/actions/runs/{}", 1000 + place)
+    };
+    let mut links = Vec::new();
+    while let Ok(message) = came.try_recv() {
+        if let service::Message::Along {
+            along: Some(service::Along::Runs { at, .. }),
+            ..
+        } = message
+        {
+            links.push(at);
+        }
+    }
+    let (first, second) = (url("ci.yml"), url("slow.yml"));
+    // The second's wait may say its run before the first's has been found, once.
+    let expected = [vec![first.clone(), second.clone()], vec![second.clone(), first, second]];
+    assert!(expected.contains(&links), "{links:?}");
 }
 
 /// The work's branch, its merge named so.
@@ -425,8 +590,7 @@ async fn two_rounds_of_the_check_at_once_go_through_one_pull_request() {
 }
 
 // The work's branches on GitHub under `wf-try/` go when the work ends, merged or not, whatever other works have left: the
-// branch a call of `run_tests` that the engine stopped before it read the result left, and the commit the work published
-// there on purpose, which stays until then.
+// branch a call of `run_tests` that the engine stopped before it read the result left.
 #[tokio::test]
 async fn a_work_that_ended_has_the_branches_it_left_on_github_deleted_merged_or_not() {
     for merged in [true, false] {
@@ -441,27 +605,12 @@ async fn a_work_that_ended_has_the_branches_it_left_on_github_deleted_merged_or_
                 &["push", "-q", &bare, &format!("{head}:refs/heads/{name}")],
             );
         }
-        let published = format!("wf-try/{}/commit/{head}", place.branch);
-        let asked = Named {
-            publish: true,
-            ..Named::default()
-        };
-        hub.named_check(&asked).await.unwrap().expect("it publishes");
-        assert!(
-            hub.trials().contains(&published),
-            "merged: {merged}: {:?}",
-            hub.trials()
-        );
         hub.host.end(&branch(&place), merged).await.expect("it ends");
         let mut deleted: Vec<Asked> = (hub.github().asked().into_iter())
             .filter(|a| matches!(a, Asked::Delete(_)))
             .collect();
         deleted.sort_by_key(|a| format!("{a:?}"));
-        assert_eq!(
-            deleted,
-            [Asked::Delete(left), Asked::Delete(published)],
-            "merged: {merged}"
-        );
+        assert_eq!(deleted, [Asked::Delete(left)], "merged: {merged}");
         assert_eq!(hub.trials(), ["wf-try/another-work/call/1"], "merged: {merged}");
     }
 }

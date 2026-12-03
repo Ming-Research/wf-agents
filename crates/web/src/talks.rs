@@ -30,10 +30,8 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json, Response};
 use axum::routing::get;
-use driver::Failed;
-use engine::Refused;
 use serde::{Deserialize, Serialize};
-use service::{Act, Handle, Refusal};
+use service::{Act, Handle};
 use store::{ItemNumber, TalkListed, TalkStanding, Who};
 
 use crate::fail;
@@ -47,8 +45,8 @@ pub struct Talks {
 }
 
 impl Talks {
-    /// The talks of the store's file at this path. A file that is not the store's, at its version of the schema, is
-    /// refused.
+    /// The talks of the store's file at this path. A file that is not the store's, with the migrations it has done the
+    /// program's, is refused.
     pub fn open(path: impl AsRef<std::path::Path>) -> Result<Talks, store::Fault> {
         Ok(Talks {
             kept: Some(store::Talks::open(path)?),
@@ -395,14 +393,6 @@ async fn say(State(inner): State<Inner>, path: Result<Path<String>, PathRejectio
         Ok(_) => fail(
             StatusCode::INTERNAL_SERVER_ERROR,
             format!("The engine took the message and gave it no number in the talk of item {item}."),
-        ),
-        Err(Refusal::Failed(Failed::Refused(Refused::SaysNothing))) => fail(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "A message says something: give it words.".to_string(),
-        ),
-        Err(Refusal::Failed(Failed::Refused(Refused::ReadTooFar { after, latest }))) => fail(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            format!("The message says it read up to message {after}, and the talk of item {item} holds {latest}."),
         ),
         Err(refusal) => refused(&refusal),
     }

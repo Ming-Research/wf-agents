@@ -1,0 +1,8 @@
+# Why this cell exists: so that a branch that does not merge into main, or whose merge has files of the design tree not
+# in the forms the tree's rules give, is found as the branch or main moves, and the implementation mends it at once,
+# instead of hours later at the check before the merge, after the reviews and the wait for the project's turn.
+title = "Look at whether the work merges"
+kind = "engine"
+act = "mergeable"
+watches = ["head", "main"]
+outputs = ["mergeable_found"]

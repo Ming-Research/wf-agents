@@ -9,26 +9,21 @@
 //! change is a title, a tag come or gone, the item that took it in, or its being deleted, after which no change is
 //! made. It is handled while an item whose work is not cancelled has taken it in.
 //!
-//! The owner reads them on the page and marks each read. Nothing the engine decides reads them and their tables are
-//! only added to, so they are read, added to and changed, and the owner's reading of one is kept, through connections
-//! of their own beside the engine's turn, as the records of the copies are. A connection
-//! is opened for each call, on a file the store has opened already, so the schema is at its version; it waits for a
-//! lock another connection holds rather than failing.
+//! The owner reads them on the page. Nothing the engine decides reads them and their tables are only added to, so they
+//! are read, added to and changed through connections of their own beside the engine's turn, as the records of the
+//! copies are. A connection is opened for each call, on a file the store has opened already, so the schema is at its
+//! version; it waits for a lock another connection holds rather than failing.
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use decide::RunId;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use work::{Back, Time};
 
-use crate::{Fault, ItemNumber, SCHEMA_VERSION, WorkNumber, tag_is_bad};
-
-/// How long a write waits for a lock another connection holds.
-const WAIT: Duration = Duration::from_secs(10);
+use crate::{Fault, ItemNumber, WorkNumber, tag_is_bad};
 
 /// An observation, as the owner's page shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -47,12 +42,13 @@ pub struct Observation {
     pub project: Option<String>,
     /// The project that reported it; for one a run kept, the project of its work's item, as it is.
     pub reported_by: Option<String>,
-    /// Where a run kept it; none for one an architect added.
+    /// Where a run kept it; none for one an architect or the engine added.
     pub round: Option<FromRound>,
+    /// The work the engine added it for, a work that had ended or whose records it could not read as it started, which
+    /// had no pause to say what happened to it; none for every other observation.
+    pub engine_work: Option<WorkNumber>,
     /// When it was kept: as its run finished, or as it was added.
     pub kept: Time,
-    /// When the owner read it; none while it is unread.
-    pub read: Option<Time>,
     /// The item that took it in, the latest to have.
     pub taken_in_by: Option<ItemNumber>,
     /// Whether an item whose work is not cancelled has taken it in.
@@ -74,7 +70,7 @@ pub struct FromRound {
     pub round: usize,
 }
 
-/// An observation as an architect adds it.
+/// An observation as an architect or the engine adds it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NewObservation {
     pub text: String,
@@ -84,6 +80,8 @@ pub struct NewObservation {
     pub project: String,
     /// The project that reported it.
     pub reported_by: String,
+    /// The work the engine adds it for; none where an architect adds it.
+    pub engine_work: Option<WorkNumber>,
 }
 
 /// What a change of an observation does to it.
@@ -192,57 +190,73 @@ struct Row {
     n: Option<usize>,
     back: Option<String>,
     kept: Option<u64>,
-    read: Option<u64>,
     text: Option<String>,
     project: Option<String>,
     reported_by: Option<String>,
     title: Option<String>,
+    engine_work: Option<u64>,
 }
 
 impl Observations {
-    /// Opens the store's file for the observations. The file is the store's: one that is not at this version of the
-    /// schema is refused.
+    /// Opens the store's file for the observations. The file is the store's: one whose migrations done are not the
+    /// program's is refused.
     pub fn open(path: impl AsRef<Path>) -> Result<Observations, Fault> {
         let observations = Observations {
             path: path.as_ref().to_path_buf(),
         };
         let db = observations.connect()?;
-        let found: Option<u32> = db
-            .query_row("SELECT version FROM schema_version", [], |row| row.get(0))
-            .optional()?;
-        if found != Some(SCHEMA_VERSION) {
-            return Err(Fault::Schema {
-                found,
-                expected: SCHEMA_VERSION,
-            });
-        }
+        crate::migrate::check_current(&db)?;
         Ok(observations)
     }
 
-    /// A connection of its own to the file.
+    /// A connection of its own to the file ([`crate::connect`]).
     fn connect(&self) -> Result<Connection, Fault> {
-        let db = Connection::open(&self.path)?;
-        db.busy_timeout(WAIT)?;
-        db.pragma_update(None, "foreign_keys", "ON")?;
-        Ok(db)
+        crate::connect(&self.path)
     }
 
     /// Every observation not deleted, the newest first: in the order they were kept, the last first.
     pub fn all(&self) -> Result<Vec<Observation>, Fault> {
-        let db = self.connect()?;
-        let items: BTreeMap<ItemNumber, (String, Option<String>)> = (crate::items::items(&db)?.into_iter())
-            .map(|item| (item.number, (item.title, item.project)))
-            .collect();
-        let cancelled = cancelled_items(&db)?;
+        Observations::read_kept(&self.connect()?, false)
+    }
+
+    /// [`Observations::all`] on a connection of the caller's, the store's own, through which the engine reads the
+    /// observations it added: only those, as `engine` says, which are not read at all where there are none.
+    pub(crate) fn read_kept(db: &Connection, engine: bool) -> Result<Vec<Observation>, Fault> {
+        if engine {
+            let any: bool = db.query_row(
+                "SELECT EXISTS (SELECT 1 FROM observations WHERE engine_work IS NOT NULL)",
+                [],
+                |row| row.get(0),
+            )?;
+            if !any {
+                return Ok(Vec::new());
+            }
+        }
+        // What the engine added is no run's, and says no item: the items are read for the observations of runs alone, and
+        // the tags and changes of the engine's own only, so that reading them costs what they are, not what is kept.
+        let items: BTreeMap<ItemNumber, (String, Option<String>)> = match engine {
+            true => BTreeMap::new(),
+            false => (crate::items::items(db)?.into_iter())
+                .map(|item| (item.number, (item.title, item.project)))
+                .collect(),
+        };
+        let mut cancelled: Option<BTreeSet<u64>> = None;
         let mut tags: BTreeMap<u64, BTreeSet<String>> = BTreeMap::new();
-        let mut query = db.prepare("SELECT observation, tag FROM observation_tagged")?;
-        for row in query.query_map([], |row| Ok((row.get::<_, u64>(0)?, row.get::<_, String>(1)?)))? {
+        let mut query = db.prepare(
+            "SELECT observation, tag FROM observation_tagged
+             WHERE ?1 = 0 OR observation IN (SELECT number FROM observations WHERE engine_work IS NOT NULL)",
+        )?;
+        for row in query.query_map([engine], |row| Ok((row.get::<_, u64>(0)?, row.get::<_, String>(1)?)))? {
             let (observation, tag) = row?;
             tags.entry(observation).or_default().insert(tag);
         }
         let mut changes: BTreeMap<u64, Vec<ObservationChange>> = BTreeMap::new();
-        let mut query = db.prepare("SELECT observation, change FROM observation_changes ORDER BY observation, n")?;
-        for row in query.query_map([], |row| Ok((row.get::<_, u64>(0)?, row.get::<_, String>(1)?)))? {
+        let mut query = db.prepare(
+            "SELECT observation, change FROM observation_changes
+             WHERE ?1 = 0 OR observation IN (SELECT number FROM observations WHERE engine_work IS NOT NULL)
+             ORDER BY observation, n",
+        )?;
+        for row in query.query_map([engine], |row| Ok((row.get::<_, u64>(0)?, row.get::<_, String>(1)?)))? {
             let (observation, change) = row?;
             changes.entry(observation).or_default().push(parse(&change)?);
         }
@@ -252,17 +266,17 @@ impl Observations {
                       ELSE (SELECT m.time FROM moments m WHERE m.work = o.work AND m.place <= f.at
                             ORDER BY m.place DESC LIMIT 1)
                  END,
-                 r.at, o.text, o.project, o.reported_by, o.title
+                 o.text, o.project, o.reported_by, o.title, o.engine_work
              FROM observations o
              LEFT JOIN works w ON w.number = o.work
              LEFT JOIN started s ON s.work = o.work AND s.run = o.run
              LEFT JOIN finished f ON f.work = o.work AND f.run = o.run
              LEFT JOIN back b ON b.work = o.work AND b.run = o.run AND b.round = o.round
-             LEFT JOIN observations_read r ON r.observation = o.number
+             WHERE ?1 = 0 OR o.engine_work IS NOT NULL
              ORDER BY o.number DESC",
         )?;
         let rows = query
-            .query_map([], |row| {
+            .query_map([engine], |row| {
                 Ok(Row {
                     number: row.get(0)?,
                     work: row.get(1)?,
@@ -273,11 +287,11 @@ impl Observations {
                     n: row.get(6)?,
                     back: row.get(7)?,
                     kept: row.get(8)?,
-                    read: row.get(9)?,
-                    text: row.get(10)?,
-                    project: row.get(11)?,
-                    reported_by: row.get(12)?,
-                    title: row.get(13)?,
+                    text: row.get(9)?,
+                    project: row.get(10)?,
+                    reported_by: row.get(11)?,
+                    title: row.get(12)?,
+                    engine_work: row.get(13)?,
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;
@@ -287,10 +301,12 @@ impl Observations {
         for row in rows {
             let mut standing = Standing {
                 title: row.title.clone(),
+                // default: an observation with no rows of tags has none, which is a legal list.
                 tags: tags.remove(&row.number).unwrap_or_default(),
                 taken_in_by: None,
                 deleted: false,
             };
+            // default: an observation with no rows of changes has none, which is a legal list.
             for change in changes.remove(&row.number).unwrap_or_default() {
                 standing.made(&change);
             }
@@ -344,7 +360,10 @@ impl Observations {
                         ),
                     })?;
                     let item = ItemNumber(item);
-                    let (item_title, project) = items.get(&item).cloned().unwrap_or_default();
+                    let (item_title, project) = items.get(&item).cloned().ok_or_else(|| Fault::Value {
+                        table: "observations",
+                        message: format!("O{}: its item {item} is not held", row.number, item = item.0),
+                    })?;
                     let from = FromRound {
                         work: WorkNumber(work),
                         item,
@@ -356,7 +375,16 @@ impl Observations {
                     (text, Some(from), project.clone(), project, kept)
                 }
             };
-            let handled = standing.taken_in_by.is_some_and(|item| !cancelled.contains(&item.0));
+            // Which items are cancelled is read once, and only where an observation was taken in.
+            let handled = match standing.taken_in_by {
+                None => false,
+                Some(item) => {
+                    if cancelled.is_none() {
+                        cancelled = Some(cancelled_items(db)?);
+                    }
+                    !cancelled.as_ref().is_some_and(|cancelled| cancelled.contains(&item.0))
+                }
+            };
             out.push(Observation {
                 number: row.number,
                 text,
@@ -365,8 +393,8 @@ impl Observations {
                 project,
                 reported_by,
                 round,
+                engine_work: row.engine_work.map(WorkNumber),
                 kept: Time(kept),
-                read: row.read.map(Time),
                 taken_in_by: standing.taken_in_by,
                 handled,
             });
@@ -376,11 +404,24 @@ impl Observations {
 
     /// Adds an observation, and gives its number: the next, after every one kept so far.
     pub fn add(&self, new: &NewObservation, at: Time) -> Result<u64, Fault> {
-        let mut db = self.connect()?;
+        Observations::insert(&mut self.connect()?, new, at)
+    }
+
+    /// [`Observations::add`] on a connection of the caller's: the store's own, through which the engine adds the
+    /// observations it makes.
+    pub(crate) fn insert(db: &mut Connection, new: &NewObservation, at: Time) -> Result<u64, Fault> {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute(
-            "INSERT INTO observations (text, project, reported_by, added_at, title) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![new.text, new.project, new.reported_by, at.0, new.title],
+            "INSERT INTO observations (text, project, reported_by, added_at, title, engine_work)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                new.text,
+                new.project,
+                new.reported_by,
+                at.0,
+                new.title,
+                new.engine_work.map(|work| work.0)
+            ],
         )?;
         let number = u64::try_from(tx.last_insert_rowid()).map_err(|e| Fault::Value {
             table: "observations",
@@ -479,29 +520,6 @@ impl Observations {
                 unhandled,
             })
             .collect())
-    }
-
-    /// Keeps that the owner read the observation of this number at `at`, and gives when it was read: then, or when it
-    /// was read before, which stays as it was; none where there is no observation of this number, as for one past the
-    /// numbers the store can give.
-    pub fn read(&self, number: u64, at: Time) -> Result<Option<Time>, Fault> {
-        if i64::try_from(number).is_err() {
-            return Ok(None);
-        }
-        let db = self.connect()?;
-        db.execute(
-            "INSERT OR IGNORE INTO observations_read (observation, at)
-             SELECT number, ?2 FROM observations WHERE number = ?1",
-            params![number, at.0],
-        )?;
-        let read: Option<u64> = db
-            .query_row(
-                "SELECT at FROM observations_read WHERE observation = ?1",
-                [number],
-                |row| row.get(0),
-            )
-            .optional()?;
-        Ok(read.map(Time))
     }
 }
 

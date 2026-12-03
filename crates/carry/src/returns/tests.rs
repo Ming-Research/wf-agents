@@ -49,9 +49,11 @@ act = "merge"
 watches = ["ok"]
 "#;
 
-/// The small flow, compiled against what it names.
+/// The small flow, compiled against what it names. It is made of the same text every time, so a process compiles it
+/// once, at its first use, and every later use takes a copy.
 pub(crate) fn flow() -> Compiled {
-    compiled(FLOW, WRITE, &[])
+    static ONCE: std::sync::OnceLock<Compiled> = std::sync::OnceLock::new();
+    ONCE.get_or_init(|| compiled(FLOW, WRITE, &[])).clone()
 }
 
 /// A small flow of these definitions of the flow and of `write`, with the merge after it, the files of the small flow
@@ -68,7 +70,18 @@ pub(crate) fn compiled(flow: &str, write: &str, more: &[(&str, &str)]) -> Compil
         ),
         (
             "../data/of_a_cell/questions.toml",
-            "name = \"{cell}_questions\"\nfrom = \"answer\"\nshown = true\n\n[shape]\ntype = \"array\"\n",
+            concat!(
+                "name = \"{cell}_questions\"\nfrom = \"answer\"\nshown = true\n\n[shape]\ntype = \"array\"\n\n[writes]\n",
+                "text = \"`{question}`, version {version}, answered:\\n- option {option}, {does}: {follows}\"\n",
+                "why = \"\\nWhy: {why}\"\n",
+                "asked = \"`{question}`, version {version}, asked: {ask}{options}{recommends}{waits}\"\n",
+                "asked_anew = \"`{question}`, version {version}, asked anew in place of version {was}: {ask}{options}{recommends}{waits}\"\n",
+                "option = \"\\n- option {option}, {does}: {follows}\"\n",
+                "recommends = \"\\nRecommended: option {option}.\"\n",
+                "waits = \"\\nThe work waits for the answer.\"\n",
+                "goes_on = \"\\nThe work goes on by the recommendation.\"\n",
+                "withdrawn = \"`{question}`, version {was}, withdrawn.{reason}\"\n",
+            ),
         ),
         (
             "../agents/waits.toml",
@@ -94,7 +107,8 @@ pub(crate) fn compiled(flow: &str, write: &str, more: &[(&str, &str)]) -> Compil
         tools: names(&["query"]),
         ..Default::default()
     };
-    flow::compile(&source, &has).unwrap_or_else(|faults| panic!("the small flow does not compile: {faults:#?}"))
+    flow::compile(&source, &has)
+        .unwrap_or_else(|faults| panic!("the small flow does not compile: {}", test_support::short(&faults)))
 }
 
 /// The cell `write`.
@@ -104,10 +118,15 @@ pub(crate) fn cell(flow: &Compiled) -> &CellSpec {
         .expect("the cell")
 }
 
-/// What is written beside the flows, as the flow crate's tests have it.
+/// What is written beside the flows, as the flow crate's tests have it. No test changes those files, so a process
+/// reads them once, at its first use, and every later use takes a copy.
 pub(crate) fn words() -> flow::agents::Agents {
-    let beside = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../flow/tests/project");
-    flow::agents::read(&beside).expect("the words beside the flows of the tests are read")
+    static ONCE: std::sync::OnceLock<flow::agents::Agents> = std::sync::OnceLock::new();
+    let read = || {
+        let beside = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../flow/tests/project");
+        flow::agents::read(&beside).expect("the words beside the flows of the tests are read")
+    };
+    ONCE.get_or_init(read).clone()
 }
 
 /// What came back, read against the cell `write`.
@@ -263,7 +282,6 @@ fn what_a_return_says_beside_its_work_is_kept() {
                 Question::Asked {
                     name: "which_name".to_string(),
                     waits: true,
-                    tree: None,
                     recommends: Some(1),
                     ask: "Which name?".to_string(),
                     options: vec![Way {
@@ -304,41 +322,25 @@ fn a_question_is_kept_as_the_agent_wrote_it_and_asks_for_no_call_whether_or_not_
     assert!(came.found.is_empty(), "{:?}", came.found);
 }
 
-// A question says in `tree` whether the option taken goes into the design tree, and is kept with it. One written with
-// no `tree`, or with it null, as by a session whose form was made before questions said it, is kept as not marked; one
-// with a `tree` that is no yes or no is not of the form.
+// A session begun while questions said whether the option taken goes into the design tree has that mark in its form: a
+// question its return marks is read, and kept as one that says nothing of it.
 #[test]
-fn a_question_is_kept_with_its_tree_mark_and_one_written_with_none_as_not_marked() {
+fn a_question_a_session_of_before_marks_for_the_design_tree_is_kept_without_the_mark() {
     let option = json!([{"does": "blue", "follows": "calm"}]);
-    let mut r = work();
-    r["outcome"]["outputs"]["write_questions"] = json!([
-        {"name": "yes", "waits": false, "tree": true, "recommends": 1, "ask": "Which?", "options": option},
-        {"name": "no", "waits": false, "tree": false, "recommends": 1, "ask": "Which?", "options": option},
-        {"name": "before", "waits": false, "recommends": 1, "ask": "Which?", "options": option},
-        {"name": "null", "waits": false, "tree": null, "recommends": 1, "ask": "Which?", "options": option},
-    ]);
-    let came = read(&r).expect("it is read");
-    let marks: Vec<(&str, Option<bool>)> = (came.said.questions.iter())
-        .map(|q| match q {
-            Question::Asked { name, tree, .. } => (name.as_str(), *tree),
-            Question::Withdrawn { name, .. } => panic!("{name} is not withdrawn"),
-        })
-        .collect();
-    assert_eq!(
-        marks,
-        [
-            ("yes", Some(true)),
-            ("no", Some(false)),
-            ("before", None),
-            ("null", None)
-        ]
-    );
-    assert!(came.found.is_empty(), "{:?}", came.found);
-    let mut r = work();
-    r["outcome"]["outputs"]["write_questions"] = json!([
-        {"name": "q", "waits": false, "tree": "yes", "recommends": 1, "ask": "Which?", "options": option},
-    ]);
-    assert!(read(&r).is_err(), "a `tree` that is no yes or no is taken");
+    let asked = |marked: Option<serde_json::Value>| {
+        let mut question = json!({"name": "q", "waits": false, "recommends": 1, "ask": "Which?", "options": option});
+        if let Some(mark) = marked {
+            question["tree"] = mark;
+        }
+        let mut r = work();
+        r["outcome"]["outputs"]["write_questions"] = json!([question]);
+        read(&r).expect("it is read")
+    };
+    let unmarked = asked(None);
+    assert_eq!(unmarked.said.questions.len(), 1);
+    for mark in [json!(true), json!(false), json!(null)] {
+        assert_eq!(asked(Some(mark)), unmarked);
+    }
 }
 
 #[test]
@@ -523,6 +525,96 @@ fn a_form_written_as_a_string_or_wrapped_in_one_key_is_read() {
 }
 
 #[test]
+fn a_block_the_cell_writes_beside_outputs_is_read_as_written_in_them() {
+    let outcome = |outputs: Value, beside: Value| {
+        let mut outcome = json!({"dealt_with": ["request"], "outputs": outputs});
+        outcome
+            .as_object_mut()
+            .unwrap()
+            .extend(beside.as_object().unwrap().clone());
+        json!({"outcome": outcome})
+    };
+    let plan = json!("Greet by name.");
+    let ok = json!({"value": "yes", "why": "It says how."});
+    for r in [
+        outcome(json!({}), json!({"plan": plan, "ok": ok})),
+        outcome(json!({"plan": plan}), json!({"ok": ok})),
+        outcome(json!({"ok": ok}).to_string().into(), json!({"plan": plan})),
+        outcome(json!(null), json!({"plan": plan, "ok": ok})),
+    ] {
+        assert_eq!(read(&r), Ok(worked()), "{r}");
+    }
+    // The cell's questions are read as they are in `outputs`, whatever shape they are written in.
+    let question =
+        json!({"name": "q", "waits": false, "recommends": 1, "ask": "Which?", "options": [], "withdrawn": null});
+    let inside = read(&outcome(
+        json!({"plan": plan, "ok": ok, "write_questions": [question]}),
+        json!({}),
+    ));
+    for questions in [json!([question]), json!([question]).to_string().into()] {
+        let beside = read(&outcome(
+            json!({"plan": plan, "ok": ok}),
+            json!({"write_questions": questions}),
+        ));
+        assert!(beside.is_ok());
+        assert_eq!(beside, inside);
+    }
+}
+
+#[test]
+fn a_block_that_is_none_of_the_cell_s_outputs_beside_outputs_is_not_read() {
+    for beside in [
+        json!({"reply": "Yes."}),
+        json!({"request": "Greet."}),
+        json!({"merge": "x"}),
+    ] {
+        let mut r = work();
+        r["outcome"]
+            .as_object_mut()
+            .unwrap()
+            .extend(beside.as_object().unwrap().clone());
+        assert!(read(&r).is_err(), "{r} is taken");
+    }
+}
+
+#[test]
+fn a_block_written_both_beside_outputs_and_in_them_is_not_read_and_left_as_written() {
+    let mut r = work();
+    r["outcome"]["plan"] = json!("Greet at noon.");
+    let error = read(&r).expect_err("it is taken");
+    assert!(error.contains("plan"), "{error}");
+    let outputs = ["plan", "ok", "write_words", "write_questions"];
+    let normal = normalised(&r, &["write_questions"], &outputs);
+    assert_eq!(normal["outcome"]["plan"], json!("Greet at noon."));
+    assert_eq!(normal["outcome"]["outputs"], r["outcome"]["outputs"]);
+}
+
+#[test]
+fn outputs_that_is_not_an_object_is_left_as_written_with_a_block_beside_it() {
+    let r = json!({"outcome": {"dealt_with": [], "plan": "Greet.", "outputs": "not a table"}});
+    let outputs = ["plan", "ok", "write_words", "write_questions"];
+    let normal = normalised(&r, &["write_questions"], &outputs);
+    assert_eq!(normal["outcome"]["outputs"], json!("not a table"));
+    assert_eq!(normal["outcome"]["plan"], json!("Greet."));
+    let error = read(&r).expect_err("it is taken");
+    assert!(!error.contains("missing field"), "{error}");
+}
+
+#[test]
+fn a_block_beside_outputs_is_moved_as_it_was_written() {
+    let r = json!({"outcome": {"dealt_with": [], "ok": {"value": "yes"}, "outputs": {"plan": "Greet."}}});
+    let outputs = ["plan", "ok", "write_words", "write_questions"];
+    let moved = normalised(&r, &["write_questions"], &outputs);
+    assert_eq!(
+        moved["outcome"]["outputs"],
+        json!({"plan": "Greet.", "ok": {"value": "yes"}})
+    );
+    assert!(moved["outcome"].get("ok").is_none());
+    // The choice is as short as it was written, so it is still found to have no why.
+    assert!(!read(&r).expect("it is read").found.is_empty());
+}
+
+#[test]
 fn a_list_or_the_blocks_left_out_null_or_written_as_a_string_is_read() {
     let r = json!({"outcome": {
         "dealt_with": "[\"request\"]",
@@ -581,9 +673,10 @@ fn a_return_in_its_form_is_read_as_it_was() {
         "protected_changes": {"AGENTS.md": "The guide must say it."},
         "outputs": {"plan": "Greet.", "write_questions": []},
     }});
-    assert_eq!(normalised(&r, &["write_questions"]), r);
+    let outputs = ["plan", "ok", "write_words", "write_questions"];
+    assert_eq!(normalised(&r, &["write_questions"], &outputs), r);
     let tools = json!({"tools": {"query": [{"sql": "select 1"}]}});
-    assert_eq!(normalised(&tools, &["write_questions"]), tools);
+    assert_eq!(normalised(&tools, &["write_questions"], &outputs), tools);
 }
 
 #[test]
@@ -595,7 +688,6 @@ fn a_return_not_of_its_form_is_not_read() {
         json!({"outcome": {"outputs": ["plan"]}}),
         json!({"tools": {"query": {"sql": "select 1"}}}),
         json!({"tools": []}),
-        json!({"outcome": {"write_questions": []}}),
         json!({"outcome": {"reply": "Yes."}}),
         json!("does the work"),
     ] {

@@ -138,10 +138,7 @@ describe('the observations', () => {
   });
 
   it('says of each whether it is handled, as an item says it is done or open, and nothing of whether it was read', async () => {
-    const e = engine();
-    // The engine still says when the owner read one; the page shows none of it.
-    for (const o of e.held) o.read = new Date(2026, 10, 14, 10, 30).getTime();
-    const page = await drawn(e, TAKERS);
+    const page = await drawn(engine(), TAKERS);
     const handled = {
       dot: 'dot dot-added',
       word: 'Handled',
@@ -157,7 +154,6 @@ describe('the observations', () => {
     expect(page.querySelectorAll('.observation button')).toHaveLength(0);
     expect(page.querySelector('.legend')).toBeNull();
     expect(page.querySelector('.dot-unread')).toBeNull();
-    for (const n of [5, 4, 3, 2, 1]) expect(facts(page, n)).not.toContain('read 11-14');
   });
 
   it('names the item that took one in, leading to it, and strikes its title through where its work was cancelled', async () => {
@@ -201,6 +197,19 @@ describe('the observations', () => {
     localStorage.setItem('wf-agents.project-order', JSON.stringify(['wf-agents', 'gone', 'Whitefoot']));
     const page = await drawn(engine());
     expect(groupsOf(page).map((g) => groupOf(g).name)).toEqual(['wf-agents', 'Whitefoot', 'example']);
+  });
+
+  // Fails where a failed read of the projects is taken as no projects with no word of it, or where the message stands
+  // while they are read.
+  it("says, with the reason, that the installation's projects could not be read and that the list holds only the projects of the observations, and nothing where they were read", async () => {
+    const page = await drawn(engine());
+    expect(page.querySelector('.read-failed')?.textContent?.replace(/\s+/g, ' ').trim()).toBe(
+      "The page could not read the installation's projects: not read. A project with no item yet is not listed.",
+    );
+    // The list stands as it did.
+    expect(groupsOf(page).map((g) => groupOf(g).name)).toEqual(['Whitefoot', 'example', 'wf-agents']);
+    const read = await drawn(engine(['Whitefoot', 'example', 'wf-agents']));
+    expect(read.querySelector('.read-failed')).toBeNull();
   });
 
   it('shows a group for every project the installation names, one with no observation saying so', async () => {
@@ -286,6 +295,35 @@ describe('the observations', () => {
     expect((row(page, 2) as HTMLElement).querySelector('.observation-facts a.link')?.getAttribute('href')).toBe(
       '#/works/1/runs/7/rounds/1',
     );
+  });
+
+  // The engine adds an observation for a work that had ended and refused what happened to it, which has no pause to say
+  // it: its row says the engine added it, and leads to that work. Fails where the row shows it as an architect's, whose
+  // source line names neither.
+  it('says of one the engine added that the engine did, leading to the work it was added for', async () => {
+    const e = engine();
+    e.held.unshift({
+      ...e.held[0],
+      number: 6,
+      text: 'The work W9 had ended, so nothing was paused. The end of a round of run 3 was refused by it.',
+      title: 'A work that had ended refused what happened to it',
+      project: 'wf-agents',
+      reportedBy: 'example',
+      round: null,
+      engineWork: 9,
+      takenInBy: null,
+      handled: false,
+    });
+    const page = await drawn(e);
+    const six = row(page, 6) as HTMLElement;
+    expect(facts(page, 6)).toContain('added by engine');
+    const link = six.querySelector('.observation-facts a.link');
+    expect([link?.getAttribute('href'), link?.textContent]).toEqual(['#/works/9', 'W9']);
+    // The project that reported it stays said, as for every other; it names no cell or round, as a run's does.
+    expect(facts(page, 6)).toContain('reported by example');
+    expect(facts(page, 6)).not.toContain('cell');
+    // One a run kept, and one an architect added, say nothing of the engine.
+    for (const n of [5, 4, 2]) expect(facts(page, n)).not.toContain('added by');
   });
 
   it('reads the list again when the stream says an observation was added or changed, and no work changed', async () => {

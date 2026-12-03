@@ -101,8 +101,134 @@ pub const WAITS_FILE: &str = "waits.toml";
 #[serde(deny_unknown_fields)]
 pub struct Waits {
     pub paused: PausedWords,
+    /// Where what a work refused came from, said in [`PausedWords::refused`].
+    pub refused_from: RefusedFrom,
+    /// Why what happened cannot have happened to a work, said in [`PausedWords::refused`].
+    pub refused_why: RefusedWhy,
+    /// What the engine handed out for a work that the work lacks, said in [`PausedWords::stray`].
+    pub stray_todo: StrayTodo,
+    /// Why the work lacks it, said in [`PausedWords::stray`].
+    pub stray_why: StrayWhy,
+    /// What the engine adds as an observation of its own project where a work that had ended refused what happened.
+    pub observed: ObservedWords,
     pub owner: OwnerWords,
     pub stalled: StalledWords,
+}
+
+/// Where what a work refused came from: `{what}` of [`PausedWords::refused`]. The places each says are named in
+/// `waits.toml`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RefusedFrom {
+    pub look: String,
+    pub dependencies: String,
+    pub slot: String,
+    pub together: String,
+    pub start: String,
+    pub outside_write: String,
+    pub round: String,
+    pub call: String,
+    pub fork: String,
+    pub ping: String,
+    pub host: String,
+    pub carrier: String,
+}
+
+/// Why what happened cannot have happened to a work, one clause for each thing the work refuses: `{why}` of
+/// [`PausedWords::refused`], and what the owner's page and the command line tell a person whose request the work
+/// refuses.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RefusedWhy {
+    pub no_such_block: String,
+    pub not_theirs_person: String,
+    pub not_theirs_outside: String,
+    pub no_value: String,
+    pub not_a_value: String,
+    pub not_a_choice: String,
+    pub no_such_cell: String,
+    pub not_at_its_limit: String,
+    pub no_round_under_way: String,
+    pub no_such_round: String,
+    pub no_such_call: String,
+    pub already_done: String,
+    pub no_such_line: String,
+    pub not_to_release: String,
+    pub not_paused: String,
+    pub has_ended_cancelled: String,
+    pub has_ended_merged: String,
+    pub no_such_question: String,
+    pub not_the_latest: String,
+    pub not_the_latest_withdrawn: String,
+    pub already_answered: String,
+    pub no_remark_ended: String,
+    pub no_remark_empty: String,
+    pub no_remark_withdrawn: String,
+    pub no_remark_not_the_latest: String,
+    pub no_remark_no_latest: String,
+    pub no_remark_answered: String,
+    pub no_such_version: String,
+    pub not_an_option: String,
+    pub run_lacks: String,
+    pub no_such_place: String,
+    pub says_nothing: String,
+    pub read_too_far: String,
+    pub not_cancelled: String,
+    pub already_stopped: String,
+    pub no_one_ended: String,
+    pub no_one_none_of_the_line: String,
+    pub no_one_not_reached: String,
+    pub no_one_not_spoken_to: String,
+    pub no_one_skipped: String,
+    pub not_installed: String,
+    pub without_end: String,
+}
+
+/// What the engine handed out for a work that the work lacks: `{todo}` of [`PausedWords::stray`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StrayTodo {
+    pub a_round: String,
+    pub a_call: String,
+    pub a_withdrawing: String,
+    pub a_telling: String,
+    pub a_stopping: String,
+    pub a_letting_go: String,
+    pub a_ping: String,
+}
+
+/// Why a work lacks what the engine handed out for it: `{why}` of [`PausedWords::stray`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StrayWhy {
+    pub no_flow: String,
+    pub no_cell: String,
+    pub no_run: String,
+    pub no_given: String,
+    pub no_call: String,
+}
+
+/// The observation the engine adds where a work that had ended refused what happened to it, lacks what the engine handed
+/// out for it, or was not taken by the store as the engine held it: its title, and its text, with `{work}`, `{what}` and
+/// `{why}` as [`PausedWords::refused`] says them.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ObservedWords {
+    pub title: String,
+    pub text: String,
+    /// The title of the one the engine adds where a work that had ended lacks what the engine handed out for it.
+    pub stray_title: String,
+    /// Its text, with `{work}`, `{todo}` and `{why}` as [`PausedWords::stray`] says them.
+    pub stray_text: String,
+    /// The title of the one the engine adds where the store did not take a work that had ended as the engine held it.
+    pub unsaved_title: String,
+    /// Its text, with `{work}` and `{why}` as [`PausedWords::unsaved`] says them.
+    pub unsaved_text: String,
+    /// The title of the one the engine adds where a work's records cannot be held as the engine started, so that the
+    /// work is held at fault and nothing was paused.
+    pub held_title: String,
+    /// Its text, with `{work}`, `{what}` and `{why}` as [`PausedWords::refused`] says them.
+    pub held_text: String,
 }
 
 /// Why a stalled work rests, made of these in one sentence: what it waits for and which cells could make it hold, then
@@ -133,8 +259,8 @@ pub struct StalledWords {
     pub then: String,
 }
 
-/// Why the engine paused a work, each with `{why}`, what carried the round out, or the act that lets go of what the
-/// work held, said.
+/// Why the engine paused a work, each but the cache misses' with `{why}`, what carried the round out, or the act that
+/// lets go of what the work held, said.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PausedWords {
@@ -153,6 +279,26 @@ pub struct PausedWords {
     /// The service has no model the level a round runs on names: `{model}`, `{level}`, `{work}` the work whose round
     /// found it, `{why}` what the service said.
     pub no_model: String,
+    /// The round's first call read `{read}` tokens from the prompt cache of the `{held}` tokens its session held, and
+    /// nothing that comes before the session's messages differs from the call before: a fault of wf-agents.
+    pub cache_miss_fault: String,
+    /// The same, where the work's records do not say why.
+    pub cache_miss_unknown: String,
+    /// The owner paused every work that was going on, this work among them: `{batch}` the number of that press.
+    pub batch_owner: String,
+    /// The engine paused every work that was going on as it started again, this work among them: `{batch}` the number
+    /// of that press.
+    pub batch_engine: String,
+    /// What joins two reasons the engine pauses a work for, or a reason and why its round failed, where one round gave
+    /// both.
+    pub between: String,
+    /// What happened to the work cannot have happened to it: `{what}` what was refused it and from where, `{why}` the
+    /// cause.
+    pub refused: String,
+    /// The store did not take the work as the engine held it, and nothing of it was saved: `{why}`.
+    pub unsaved: String,
+    /// The engine handed out `{todo}` for the work, which the work lacks: `{why}`.
+    pub stray: String,
 }
 
 /// Why a work waits on the owner, a sentence for each thing it waits for; a question is said by what it asks.
@@ -161,11 +307,16 @@ pub struct PausedWords {
 pub struct OwnerWords {
     pub limit: String,
     pub calls: String,
+    /// `calls` where the line of `{samples}` rows of the cell's own gave the limit.
+    pub calls_own: String,
+    /// `calls` where the line of `{samples}` rows of every cell of the flow gave it.
+    pub calls_flow: String,
     pub returns: String,
     pub made: String,
     pub ruling: String,
     pub paused: String,
     pub no_reason: String,
+    /// The works the engine paused together as it started again, `{works}` how many still are.
     pub held: String,
     pub agents: String,
     /// What the owner does where the agents' command line cannot run, outside the page.
@@ -283,6 +434,8 @@ pub struct ProgramWords {
     pub signal: String,
     /// It ran as the process of the engine that ran it ended, and what it printed until then holds no result.
     pub cut_off: String,
+    /// The engine stopped it, its stream having said it would not end by itself: `{said}` the line that said so.
+    pub stopped: String,
     /// Its stream holds no result.
     pub no_stream_result: String,
     /// Its result cannot be read: `{why}` what the reading said.
@@ -384,7 +537,6 @@ pub struct WorkWords {
     pub unpriced: String,
     pub started: String,
     pub let_on: String,
-    pub between: String,
     /// That the round failed too, where the work is paused for its budget as well: `{why}` its cause.
     pub failed: String,
 }
@@ -393,6 +545,7 @@ impl Agents {
     /// The path of a file of these, from the directory that holds the flows, with that directory's name before it, as
     /// a part names the file it comes from.
     pub fn source(&self, path: &str) -> String {
+        // default: a root with no UTF-8 file name gives an empty prefix, which only labels a file in a message.
         let root = self.root.file_name().and_then(|n| n.to_str()).unwrap_or_default();
         format!("{root}/{path}")
     }
@@ -528,9 +681,10 @@ impl Declaration {
     }
 
     /// What is wrong with the declaration whatever the project's host is, each in words with its key: a format of the
-    /// design tree that is not the flow's, a file the session names that it does not have, a merge method the host
-    /// does not take, a check or a lock command that names none, a lock file that is no path inside the checkout, a workflow's time limit that is not a time, and what is wrong with
-    /// a measurement ([`Measurement::faults`]).
+    /// design tree that is not the flow's, a file the session names that it does not have, a merge method the host does
+    /// not take, a check or a lock command that names none, a lock file that is no path inside the checkout, what is
+    /// wrong with the paths it protects ([`Protected::faults`]), a workflow's time limit that is not a time, and what
+    /// is wrong with a measurement ([`Measurement::faults`]).
     pub fn faults(&self, beside: &Agents) -> Vec<String> {
         let mut faults = Vec::new();
         if let Some(format) = &self.tree_format
@@ -565,6 +719,7 @@ impl Declaration {
         for (n, lock) in self.lock.iter().enumerate() {
             faults.extend(lock.faults(n + 1));
         }
+        faults.extend(self.protected.faults());
         if let Some(ci) = &self.ci {
             for (key, text) in [
                 ("ci.fast.too_long", &ci.fast.too_long),
@@ -582,18 +737,30 @@ impl Declaration {
             {
                 faults.push(format!("ci.fast.budget: {why}"));
             }
+            if let Some(limit) = &ci.test_too_long
+                && let Err(why) = test_limit_of(limit)
+            {
+                faults.push(format!("ci.test_too_long: {why}"));
+            }
+            if let Some(nightly) = &ci.nightly {
+                faults.extend(nightly.faults(&ci.fast, &ci.full));
+            }
         }
         faults
     }
 }
 
-/// A time such as `90m`, `2h`, `30s` or `1d`; or why it is none: one whose seconds do not fit in a `u64` is none, so
-/// that a declaration, which agents write, cannot make the engine overflow or wrap to a short time.
+/// A time such as `200ms`, `90m`, `2h`, `30s` or `1d`; or why it is none: one whose seconds do not fit in a `u64` is
+/// none, so that a declaration, which agents write, cannot make the engine overflow or wrap to a short time.
 pub fn span(text: &str) -> Result<std::time::Duration, String> {
     let text = text.trim();
     let none = || format!("{text:?} is no time such as 90m or 2h");
+    // default: a text with no character that is not a digit is all number, and its missing unit is refused just below.
     let (number, unit) = text.split_at(text.find(|c: char| !c.is_ascii_digit()).unwrap_or(text.len()));
     let number: u64 = number.parse().map_err(|_| none())?;
+    if unit == "ms" {
+        return Ok(std::time::Duration::from_millis(number));
+    }
     let seconds: u64 = match unit {
         "s" => 1,
         "m" => 60,
@@ -606,9 +773,17 @@ pub fn span(text: &str) -> Result<std::time::Duration, String> {
 }
 
 /// The time the tests a request of `run_tests` names may take together in a run of the fast workflow, in whole
-/// seconds: a time as [`span`] reads it, of a second or more; or why it is none.
+/// seconds: a time as [`span`] reads it, of whole seconds and a second or more, since the workflow is given the budget
+/// in whole seconds; or why it is none.
 pub fn budget_of(text: &str) -> Result<u64, String> {
-    let seconds = span(text)?.as_secs();
+    let time = span(text)?;
+    if time.subsec_millis() != 0 {
+        return Err(format!(
+            "{:?} is not whole seconds: a budget is given to the workflow in whole seconds",
+            text.trim()
+        ));
+    }
+    let seconds = time.as_secs();
     if seconds == 0 {
         return Err(format!(
             "{:?} is no time the tests can run in: a budget is a second or more",
@@ -616,6 +791,19 @@ pub fn budget_of(text: &str) -> Result<u64, String> {
         ));
     }
     Ok(seconds)
+}
+
+/// The longest one test run before every merge may take, in whole milliseconds: a time as [`span`] reads it, of a
+/// millisecond or more; or why it is none.
+pub fn test_limit_of(text: &str) -> Result<u64, String> {
+    let millis = u64::try_from(span(text)?.as_millis()).map_err(|_| format!("{:?} is too long a time", text.trim()))?;
+    if millis == 0 {
+        return Err(format!(
+            "{:?} is no time a test can be held to: a limit is a millisecond or more",
+            text.trim()
+        ));
+    }
+    Ok(millis)
 }
 
 /// `[format]` of `agents/tree.toml`: how an entry of a design tree is found and referred to, as the tree's rules write
@@ -776,6 +964,27 @@ pub struct TreeFaults {
 pub struct Protected {
     /// Each path from the root of the checkout: a file, or a directory, ending in `/`, and everything in it.
     pub paths: Vec<String>,
+    /// What a work says of a change under a path of `paths`, besides why the change is needed, by the path, in words
+    /// that follow `say also` ([`YourLine::say`]). Of a change under a path it does not hold, a work says only why.
+    #[serde(default)]
+    pub say: BTreeMap<String, String>,
+}
+
+impl Protected {
+    /// What is wrong with what it has a work say of a change, each in words with its key: a path it does not protect,
+    /// and words that say nothing.
+    fn faults(&self) -> Vec<String> {
+        let mut faults = Vec::new();
+        for (path, say) in &self.say {
+            if !self.paths.contains(path) {
+                faults.push(format!("protected.say: {path:?} is none of protected.paths"));
+            }
+            if say.trim().is_empty() {
+                faults.push(format!("protected.say: {path:?} says nothing"));
+            }
+        }
+        faults
+    }
 }
 
 /// What every agent is refused whatever its project ([`REFUSED_FILE`]).
@@ -844,7 +1053,8 @@ pub struct Tests {
 /// it declares. The two report each test as JUnit XML, named by the one name an agent asks for it by. A declaration
 /// that has `[ci]` has both the fast and the full: the fast one is all that `run_tests` runs for the tests and checks
 /// it is asked for, and the full ones are all that the check before a merge runs; the measurements are all that
-/// `run_tests` runs for the measurements it is asked for.
+/// `run_tests` runs for the measurements it is asked for. The nightly workflows, which the project's schedule runs on
+/// main, are none of what the engine runs: it reads their results ([`CiNightly`]).
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Ci {
@@ -853,6 +1063,69 @@ pub struct Ci {
     /// The measurements an agent may name to `run_tests`, each by its name; none where the project declares none.
     #[serde(default)]
     pub measure: BTreeMap<String, Measurement>,
+    /// The workflows the project's schedule runs on main, which the engine reads and never runs; none where the project
+    /// declares none.
+    #[serde(default)]
+    pub nightly: Option<CiNightly>,
+    /// The longest one test of the tests run before every merge, the fast and the full workflows', may take, such as
+    /// `200ms` or `2s`; none where the project declares no limit. It is not the stop a workflow gives a running test
+    /// (`test_stop_input`): it is what a test's time is judged against.
+    #[serde(default)]
+    pub test_too_long: Option<String>,
+}
+
+impl Ci {
+    /// The longest one test run before every merge may take, in whole milliseconds; none where the project declares no
+    /// limit. Reading the declaration refused one that is no time, so a limit given is a millisecond or more.
+    pub fn test_limit_millis(&self) -> Option<u64> {
+        // default: `Declaration::read` faulted a `test_too_long` that is no time, so the `.ok()` never drops one.
+        (self.test_too_long.as_deref()).and_then(|limit| test_limit_of(limit).ok())
+    }
+}
+
+/// `[ci.nightly]` of the declaration: the workflows GitHub's schedule runs on the main branch, such as a full run of the
+/// checks too slow for every merge. The engine reads the latest result of each on main, now and then, and reports a
+/// failed one as it reports a red main; it never runs one. Each reports its tests as the fast and the full workflows
+/// do, as JUnit XML in an artifact, so that a failed test is said by its name.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CiNightly {
+    /// The workflows, by their files' names.
+    pub workflows: Vec<String>,
+    /// The artifact a run uploads its JUnit files in.
+    #[serde(default = "results")]
+    pub results: String,
+}
+
+impl CiNightly {
+    /// What is wrong with the workflows next to those the fast and the full workflows run, each in words with its key:
+    /// none named, a name that is no file's name, one named twice, and one the project runs for a merge or a request of
+    /// an agent, which would be read as a nightly run of its own.
+    fn faults(&self, fast: &CiFast, full: &CiFull) -> Vec<String> {
+        let key = "ci.nightly.workflows";
+        let mut faults = Vec::new();
+        if self.workflows.is_empty() {
+            faults.push(format!("{key}: names at least one workflow"));
+        }
+        for (n, name) in self.workflows.iter().enumerate() {
+            if name.trim().is_empty() || name.contains('/') || name.contains('\\') {
+                faults.push(format!(
+                    "{key}: {name:?} is no workflow file's name, such as nightly.yml, with no directory"
+                ));
+            } else if self.workflows[..n].contains(name) {
+                faults.push(format!("{key}: names {name} twice"));
+            } else if *name == fast.workflow || full.workflows.contains(name) {
+                faults.push(format!(
+                    "{key}: {name} is the workflow of ci.fast or ci.full, which the engine runs by hand; a nightly \
+                     workflow is one the schedule runs"
+                ));
+            }
+        }
+        if self.results.trim().is_empty() {
+            faults.push("ci.nightly.results: names the artifact the runs upload their JUnit files in".to_string());
+        }
+        faults
+    }
 }
 
 /// What the engine fills in the inputs a measurement's declaration gives its workflow: the commit measured.
@@ -1066,6 +1339,10 @@ pub struct CiFull {
     /// workflows take none.
     #[serde(default = "test_stop_input")]
     pub test_stop_input: String,
+    /// The input that takes the number of the work a run is asked for, as for the fast workflow; empty, as where it is
+    /// left out, where the workflows take none.
+    #[serde(default)]
+    pub work_input: String,
     /// The artifact a run uploads its JUnit files in.
     #[serde(default = "results")]
     pub results: String,
@@ -1225,6 +1502,9 @@ pub struct YourLine {
     /// Of a line that writes, where the project protects paths, after the rest: `{paths}` those paths, each between
     /// backticks, joined by commas, and the last by `and`.
     pub protected: String,
+    /// After `protected`, for each of those paths whose declaration has a work say more of a change there
+    /// ([`Protected::say`]), in the order of the paths: `{path}` the path, between backticks, and `{say}` what to say.
+    pub say: String,
     /// Of a line that only reads, where the project protects paths, after `reads_only`: `{paths}` as in `protected`.
     pub protected_read: String,
     pub and: String,
@@ -1265,12 +1545,14 @@ pub struct Asks {
     pub protected: AskProtected,
 }
 
-/// The question the engine asks where a work's own change touches a path the project protects ([`Protected`]): asked
-/// again under its name where that change is another, or the work gives another reason for it while it stands
-/// unanswered, or it was answered with another option than `merges`; withdrawn once the work touches none. It waits
-/// only where the check before the merge asks it, and recommends the option `merges` names. `ask` is what it asks,
-/// `{files}` the files the change touches, each as `file` says, a blank line between two: `{path}` its path, `{why}`
-/// why the work says the change is needed, or `no_reason` where it says nothing, and `{diff}` the file's change itself.
+/// The question the engine asks where a work's own change touches a path the project protects ([`Protected`]), of the
+/// files whose change the owner has not let merge: asked again under its name where those files or their changes are
+/// others, or the work gives another reason for one while it stands unanswered, or it was answered with another option
+/// than `merges`; withdrawn once the work touches none, or, while it stands unanswered, none but what the owner let
+/// merge. It waits only where the check before the merge asks it, and recommends the option `merges` names. `ask` is
+/// what it asks, `{files}` those files, each as `file` says, a blank line between two: `{path}` its path, `{added}` and
+/// `{removed}` how many words the lines its change adds and those it removes hold, `{why}` why the work says the change
+/// is needed, or `no_reason` where it says nothing, and `{diff}` the file's change itself.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AskProtected {
@@ -1280,10 +1562,10 @@ pub struct AskProtected {
     /// What stands for why, of a file the work changes and says nothing of.
     pub no_reason: String,
     pub options: Vec<AskOption>,
-    /// The number of the option, counted from 1, by which the owner lets the change merge: the check before the merge
-    /// passes a change under the protected paths only where its question was answered so.
+    /// The number of the option, counted from 1, by which the owner lets the change of each file asked about merge: the
+    /// check before the merge passes a change under the protected paths only where each of its files was let merge so.
     pub merges: u64,
-    /// Why it is withdrawn, once the work's change touches no path the project protects.
+    /// Why it is withdrawn, once the work's change touches no path the project protects but what the owner let merge.
     pub withdrawn: String,
 }
 
@@ -1459,12 +1741,15 @@ pub struct SentBackFaults {
     pub dealt_with_nothing: String,
     pub written_over: String,
     pub choice_changed: String,
+    pub unchanged_dialogue: String,
+    pub unchanged_first: String,
     pub asks_and_works: String,
     pub not_watched: String,
     pub not_a_tool: String,
     pub unchanged_not_written: String,
     pub question_taken: String,
     pub no_such_question: String,
+    pub question_answered: String,
     pub question_twice: String,
     pub not_an_option: String,
     /// Of a return read before a cell could ask only where it writes the work's questions.
@@ -1479,9 +1764,8 @@ pub struct SentBackFaults {
     pub uncommitted: String,
     /// `{changes}` the same, where a merge is under way in the worktree, begun and not committed.
     pub merging: String,
-    /// `{name}` a question of the work marked `tree`, with the owner's answer to its latest version, where the return
-    /// writes a block handed in only with the answer in the design tree (`answers_in_the_tree`) and the work's change
-    /// against main changes nothing in the tree.
+    /// Of a return read while a question said whether the option taken goes into the design tree, `{name}` one so marked
+    /// whose answer the work's change had not written there: no return is sent back for it, and one kept is shown so.
     pub tree_unchanged: String,
     /// `{line}` a line of a block whose lines name entries of the design tree (`names_tree_entries`) that is not
     /// written as the tree's format (`agents/tree.toml`) refers to an entry, or names one the tree on the work's branch
@@ -1508,6 +1792,8 @@ impl SentBackFaults {
     /// The words of the thing wrong that `agents/return/sent_back.toml` keeps under this key, as they are written, with
     /// no place filled; none where it keeps none.
     pub fn text(&self, key: &str) -> Option<String> {
+        // default: `.ok()` is on serialising a struct of strings, which cannot fail, and none is the documented answer
+        // for a key the file keeps no words for.
         let fields = serde_json::to_value(self).ok()?;
         fields.get(key)?.as_str().map(str::to_string)
     }
@@ -1571,6 +1857,18 @@ pub struct Tool {
     pub fast: Option<FastRun>,
 }
 
+impl Tool {
+    /// A result of the tool as a round is given it before it is cut at the bound of its `given`: where the tool's file
+    /// says what a test said, with what each test said cut as [`ResultWords::given`] says; any other result as it is.
+    /// The result of a call is given this way wherever it is given, a round and a datum alike.
+    pub fn shortened<'a>(&self, result: &'a str) -> std::borrow::Cow<'a, str> {
+        match &self.result {
+            Some(words) => std::borrow::Cow::Owned(words.given(result)),
+            None => std::borrow::Cow::Borrowed(result),
+        }
+    }
+}
+
 /// `[fast]` of `agents/tools/run_tests.toml`: what every project's fast workflow is run with for a request of
 /// `run_tests`, where its declaration sets nothing else.
 #[derive(Clone, Debug, Deserialize)]
@@ -1610,16 +1908,27 @@ pub struct ResultWords {
     pub time: String,
     pub passed: String,
     pub failed: String,
+    /// A test that failed where its results call the kind of its failure (`type`), said as `{became}` of `test`:
+    /// `{kind}` that word.
+    pub failed_as: String,
     pub skipped: String,
     /// A name asked for that no test of the run has: `{why}`.
     pub not_run: String,
     /// A name asked for, no test of the run has it, and a unit was not built: `{why}`.
     pub not_built: String,
-    /// What a test that failed said, as the results hold it: `{said}`.
+    /// What a test that failed said, as the results hold it, whole: `{said}`.
     pub output: String,
+    /// The most bytes of what a test that failed said that a round is given of a result ([`ResultWords::given`]): its
+    /// beginning and its end, where it is longer, and between them `output_cut`, in which `{lines}` is how many whole
+    /// lines and `{bytes}` how many bytes were left out.
+    pub output_bytes: usize,
+    pub output_cut: String,
     /// Said beneath the line of a test that failed and is red on the main of the project as well, as the engine knows
     /// it from the checks it ran on main's head: `{main}` the main branch's name, `{head}` the head it failed on.
     pub also_on_main: String,
+    /// Said beneath the line of a job that failed and is a check the fast workflow runs by name that is red on the main
+    /// of the project as well: `{main}` the main branch's name, `{head}` the head it failed on.
+    pub also_on_main_check: String,
     /// A job of the workflow: `{name}`, `{how}` one of the following, `{time}` as `time` says it for a job that ran to a
     /// conclusion, or as `job_untimed` says where GitHub gives no time for it, and `{link}` as `link` says it.
     pub job: String,
@@ -1660,6 +1969,76 @@ pub struct ResultWords {
     pub stopped: String,
     /// A test the run did not start, its budget used up, said as `{became}` of `test`.
     pub not_started: String,
+}
+
+impl ResultWords {
+    /// A text made as a result is, as a round is given it: what each test that failed said, which `output` puts in a
+    /// fence after its first words, is given in at most `output_bytes`, its beginning and its end, with `output_cut`
+    /// between them where it is longer; the rest of the text, and what said no more than that, as it is. The records
+    /// keep the text whole, and one test cannot take the room of the others.
+    pub fn given(&self, text: &str) -> String {
+        self.given_marked(text).0
+    }
+
+    /// [`Self::given`], and where in the text given each cut put what it added to what a test said, the marker with
+    /// the line breaks around it, as the byte it begins at and the byte it ends before, in order.
+    pub fn given_marked(&self, text: &str) -> (String, Vec<(usize, usize)>) {
+        let before = match self.output.split_once("{said}") {
+            Some((before, _)) if !before.is_empty() => before,
+            _ => return (text.to_string(), Vec::new()),
+        };
+        let mut out = String::with_capacity(text.len().min(1 << 20));
+        let mut added = Vec::new();
+        let mut rest = text;
+        while let Some(at) = at_a_line_start(rest, before) {
+            let body = &rest[at + before.len()..];
+            out.push_str(&rest[..at + before.len()]);
+            let Some((fence, said, after)) = fenced_after(body) else {
+                // Not what a test said, or never closed: left as it is.
+                rest = body;
+                continue;
+            };
+            out.push_str(fence);
+            out.push('\n');
+            let cut = crate::system::within_cut(said, self.output_bytes, &self.output_cut);
+            if let Some((from, to)) = cut.added() {
+                added.push((out.len() + from, out.len() + to));
+            }
+            out.push_str(&cut.text);
+            rest = after;
+        }
+        out.push_str(rest);
+        (out, added)
+    }
+}
+
+/// What a fenced text, as [`crate::system::fenced`] writes it, is at the start of `body`: its fence, what the fence
+/// holds, and `body` from the line that closes the fence. None where `body` does not begin with one that is closed. The
+/// fence is longer than any run of backquotes in what it holds, so the first line that is the fence closes it.
+fn fenced_after(body: &str) -> Option<(&str, &str, &str)> {
+    let fence = body.split('\n').next()?;
+    if fence.len() < 3 || !fence.bytes().all(|b| b == b'`') {
+        return None;
+    }
+    let held = body[fence.len()..].strip_prefix('\n')?;
+    let end = held.find(&format!("\n{fence}"))?;
+    Some((fence, &held[..end], &held[end..]))
+}
+
+/// Where `words` begin in `text` at the start of a line, the first such place.
+fn at_a_line_start(text: &str, words: &str) -> Option<usize> {
+    let mut from = 0;
+    while let Some(i) = text[from..].find(words) {
+        let at = from + i;
+        if at == 0 || text.as_bytes()[at - 1] == b'\n' {
+            return Some(at);
+        }
+        from = at + 1;
+        while !text.is_char_boundary(from) {
+            from += 1;
+        }
+    }
+    None
 }
 
 /// What a result of `run_tests` says of a measurement it ran: its run, how its jobs ended, as `[result]` says jobs, and
@@ -1705,7 +2084,7 @@ pub struct GithubWords {
     /// Said after a refusal of `[commit]` and of the tool's other checks of a request, since a commit is pushed only once
     /// a request is run.
     pub nothing_pushed: String,
-    /// Neither a test, a check, a measurement nor the publishing of the commit is named, so nothing is run: `{measure}`
+    /// Neither a test, a check nor a measurement is named, so nothing is run: `{measure}`
     /// what `measure` of the tool's places says of naming measurements, where the project declares any.
     pub none_named: String,
     /// Tests or checks are named and the project declares no workflows to run them by.
@@ -1722,8 +2101,6 @@ pub struct GithubWords {
     /// lets an agent set, or `none_open` where it lets none.
     pub not_open: String,
     pub none_open: String,
-    /// The commit is left on GitHub: `{commit}`, and `{branch}` the branch it is on. Said before what the request ran.
-    pub published: String,
     /// The tests named are known by their earlier fast runs to take longer than the budget, so nothing is run:
     /// `{budget}` in seconds, `{tests}` each as a line of `test` of `[result]` with `{became}` one of the following.
     pub over_budget: String,
@@ -1751,8 +2128,6 @@ pub struct LocalWords {
     pub not_apart: String,
     /// Measurements are named, and the command runs the tests alone: nothing was run.
     pub no_measure: String,
-    /// A commit is to be published, and there is no host to leave it on: nothing was run.
-    pub no_publish: String,
 }
 
 /// What `run_tests` says of a request for the lock files (`lock`), whatever the host. `{...}` are filled in a run.
@@ -1792,6 +2167,9 @@ pub struct ResultGiven {
     /// What follows a result cut: `{given}` the bytes of it given, `{size}` the bytes it is whole, `{file}` the file
     /// that holds it whole.
     pub cut: String,
+    /// What follows a result in which what a test said was cut and which is not cut at its bound: `{size}` the bytes it
+    /// is whole, `{file}` the file that holds it whole.
+    pub cut_each: String,
 }
 
 impl ResultGiven {
@@ -1958,6 +2336,8 @@ pub struct Given {
     pub by_owner: String,
     /// How a block whose lines name entries of the design tree (`names_tree_entries`) is given in place of its names.
     pub entries: Entries,
+    /// How much of a version's content a round is given.
+    pub bound: Bound,
     pub latest: GivenKind,
     pub last_and_latest: GivenKind,
     pub all: GivenKind,
@@ -1970,6 +2350,26 @@ pub struct Given {
 pub struct Entries {
     pub file: String,
     pub gone: String,
+}
+
+/// How much of a version of a datum, and of what changed in it, a round is given: at most `content_bytes`, its
+/// beginning and its end where it is longer, with `inside` between them (`{lines}` how many whole lines and `{bytes}`
+/// how many bytes were left out), and after it, outside what the datum holds, one line of words: `cut` where the
+/// content is a version's own and no longer than `readable_bytes`, the most the tool `query` reads of a stored value,
+/// `cut_unread` where it is longer, `cut_given` where it is what the carrier gives in place of the version's own, and
+/// `cut_change` where it is what changed. In them `{left}` is the bytes left out, `{size}` the bytes there were,
+/// `{block}` the datum, `{number}` the version's number among the datum's, and, in `cut`, `{place}` the place of the
+/// version in the records, which is `contents.version`.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Bound {
+    pub content_bytes: usize,
+    pub readable_bytes: usize,
+    pub inside: String,
+    pub cut: String,
+    pub cut_unread: String,
+    pub cut_given: String,
+    pub cut_change: String,
 }
 
 /// How a datum given in one kind is put in.
@@ -2121,6 +2521,13 @@ pub struct Merge {
     pub moved: String,
     /// The work's head moved since the check passed: the merge fails in passing, and the review and the check run first.
     pub unreviewed: String,
+    /// What the round says, as an observation, where the commit the merge landed has not the tree of the commit the check
+    /// passed, so that what the check found of the one is kept as no reading of main: `{main}`, `{checked}` the commit
+    /// the check passed, `{commit}` the commit the merge landed.
+    pub different_tree: String,
+    /// What the round says, as an observation, where the trees of the two commits could not be read, so that nothing is
+    /// kept: as `different_tree`, and `{why}` why.
+    pub trees_unread: String,
 }
 
 /// `agents/acts/deliver.toml`.
@@ -2171,9 +2578,14 @@ pub struct Check {
     pub again_on_commit: String,
     pub again_on_main: String,
     pub flaky: String,
+    /// A check that failed and then passed on the commit, in place of `flaky`: `{check}` its name, `{commit}`, `{failed}`
+    /// and `{again}` as in `flaky`.
+    pub flaky_check: String,
     pub only_here: String,
     pub on_main_too: String,
     pub test_named: String,
+    /// A check, as it is named among `{tests}`: `{check}` its name.
+    pub check_named: String,
     pub tests_between: String,
     pub values: CheckValues,
     pub found: Found,
@@ -2193,10 +2605,6 @@ pub struct CheckValues {
 #[serde(deny_unknown_fields)]
 pub struct Found {
     pub conflict: String,
-    /// Questions of the work marked `tree` have the owner's answer to their latest version, and the work's change
-    /// against main changes nothing in the design tree: `{questions}` their names, one to a line, and `{main}` the main
-    /// branch's name. Said after `conflict` where both are found, a blank line between.
-    pub tree_unchanged: String,
     /// The commit that would merge, main taken in, has these faults in the forms of the design tree's files, where the
     /// work's own change against main changes the tree: `{faults}` each, a line to a fault, as `agents/tree.toml` words
     /// it.
@@ -2237,6 +2645,8 @@ pub fn pieces(text: &str) -> Vec<Piece<'_>> {
     let mut at = 0;
     while let Some(open) = text[at..].find('{').map(|o| at + o) {
         if text[open..].starts_with("{{") {
+            // default: a brace that opens no place is sent as written, as the doc says, for every reader of the
+            // engine's words.
             at = text[open..].find("}}").map_or(text.len(), |close| open + close + 2);
             continue;
         }
@@ -2298,6 +2708,7 @@ pub fn read(root: &Path) -> Result<Agents, String> {
     }
     let rules_file = root.join(RULES_FILE);
     let sets: BTreeMap<String, RuleSetFile> = file(&rules_file)?;
+    // default: a rules file under the root always has a parent, so the root is never the answer.
     let beside = rules_file.parent().unwrap_or(root);
     let mut rules = BTreeMap::new();
     for (name, set) in sets {
@@ -2341,6 +2752,8 @@ pub fn read(root: &Path) -> Result<Agents, String> {
     let message_file = at.join("message").join("message.toml");
     let message: Message = file(&message_file)?;
     for part in &message.parts {
+        // default: a part with no `order` names no list, and the context part is then faulted for not naming each list
+        // once.
         let order = part.order.as_deref().unwrap_or_default();
         let wrong = match part.part {
             Part::Context => {
@@ -2361,6 +2774,17 @@ pub fn read(root: &Path) -> Result<Agents, String> {
                 .is_some()
                 .then(|| format!("the part {} has an `order`, which only context has", part.part.name())),
         };
+        // The parts that tell an item for each block taken or each datum new say it in `each`: without it each would be
+        // told as an empty line.
+        let wrong = wrong.or_else(|| {
+            let lists = matches!(part.part, Part::Taken | Part::New);
+            (lists && part.each.as_deref().is_none_or(|each| each.trim().is_empty())).then(|| {
+                format!(
+                    "the part {} has no `each`, the words of each item it tells",
+                    part.part.name()
+                )
+            })
+        });
         if let Some(wrong) = wrong {
             return Err(format!("{}: {wrong}", message_file.display()));
         }
@@ -2423,6 +2847,7 @@ fn cost(path: &Path) -> Result<Cost, String> {
             ("program.not_a_result", &program.not_a_result),
             ("program.no_reason", &program.no_reason),
             ("program.unregistered", &program.unregistered),
+            ("program.stopped", &program.stopped),
             ("check.request", &check.request),
             ("work.failed", &work.failed),
         ],

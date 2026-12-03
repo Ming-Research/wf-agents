@@ -7,12 +7,13 @@
 -- `Engine`). A boolean
 -- is 0 or 1.
 
--- The version of this schema, as the code that made the database numbers it: one row, written when the database is
--- made and replaced by each migration that brings it to a later version, the one row in the store that is changed. A
--- database of an earlier version is brought to this one by the migrations of `migrations/` as it is opened; one of any
--- other version is not opened.
-CREATE TABLE schema_version (
-    version INTEGER PRIMARY KEY
+-- The migrations of `migrations/` that were done to this database, one row each, by the name of the migration's file
+-- (twelve digits for the minute it was written, and words). A new database holds a row for every migration there is,
+-- since this schema is what they come to. A database that lacks the row of a migration is brought to this schema by it
+-- as it is opened, each in the order of the names; one that holds the row of a migration the program does not have was
+-- made by another program and is not opened.
+CREATE TABLE migrations (
+    name TEXT PRIMARY KEY
 );
 
 -- An item: a thing to be done, as it was added. Its number is given by the store, counting from one, one sequence
@@ -162,11 +163,19 @@ CREATE TABLE rounds (
     FOREIGN KEY (work, run) REFERENCES started (work, run)
 );
 
--- The round of a run that was under way ended.
+-- The round of a run that was under way ended. `calls_allowed` is the line the history of the run's cell gave, as the
+-- round ended, for the most runs in a row of the cell, each asking for calls and dealing with nothing, that are usual,
+-- at least one: the cell waits for the owner at the first run past it. `calls_samples` is how many such rows of runs
+-- gave it, and `calls_whole_flow` is 1 where they are those of every cell of the flow and 0 where they are the cell's
+-- own. All three are null where the history gave no line, and the flow's limit of calls stands.
 CREATE TABLE returned (
     work INTEGER NOT NULL,
     at INTEGER NOT NULL,
     run INTEGER NOT NULL,
+    calls_allowed INTEGER CHECK (calls_allowed IS NULL OR calls_allowed >= 1),
+    calls_samples INTEGER CHECK ((calls_samples IS NULL) = (calls_allowed IS NULL)),
+    calls_whole_flow INTEGER CHECK ((calls_whole_flow IS NULL) = (calls_allowed IS NULL)
+        AND (calls_whole_flow IS NULL OR calls_whole_flow IN (0, 1))),
     PRIMARY KEY (work, at),
     FOREIGN KEY (work, run) REFERENCES started (work, run)
 );
@@ -318,6 +327,19 @@ CREATE TABLE answers (
     FOREIGN KEY (work, version) REFERENCES questions (work, at)
 );
 
+-- The architect's remark on a version of a question (`version`, its place), such as which option to take and why, for
+-- the owner to read with the question; the last on a version is the one that stands. It answers nothing.
+-- Hidden from agents: a remark is no cell's input and no agent's to read.
+CREATE TABLE remarks (
+    work INTEGER NOT NULL REFERENCES works (number),
+    at INTEGER NOT NULL,
+    question TEXT NOT NULL,
+    version INTEGER NOT NULL,
+    text TEXT NOT NULL,
+    PRIMARY KEY (work, at),
+    FOREIGN KEY (work, version) REFERENCES questions (work, at)
+);
+
 -- The owner let a cell go on after it reached its limit.
 CREATE TABLE let_go (
     work INTEGER NOT NULL REFERENCES works (number),
@@ -352,14 +374,25 @@ CREATE TABLE clears (
     PRIMARY KEY (work, at)
 );
 
+-- A press of Pause all, or the engine's pause of the works going on as it started, at `time`, `n` counting from one.
+-- The pauses it wrote are the rows of `pauses` that name it in `batch`, one for each work it paused, by the pauser
+-- each row says; a batch has no pauser of its own. Start all lets on the works whose latest pause is one of a batch.
+CREATE TABLE pause_batches (
+    n INTEGER PRIMARY KEY,
+    time INTEGER NOT NULL
+);
+
 -- The work was paused (1) or let on again (0), by `pauser` (`Owner` or `Engine`), and why where it was paused with a
--- reason: the engine always gives one, the owner where they will.
+-- reason: the engine always gives one, the owner where they will. `batch` is the batch the pause was written in, where
+-- it was one of the pauses of a press of Pause all or of the engine's pause as it started; none for a pause of the work
+-- alone and for a letting on.
 CREATE TABLE pauses (
     work INTEGER NOT NULL REFERENCES works (number),
     at INTEGER NOT NULL,
     paused INTEGER NOT NULL CHECK (paused IN (0, 1)),
     pauser TEXT NOT NULL,
     why TEXT,
+    batch INTEGER REFERENCES pause_batches (n),
     PRIMARY KEY (work, at)
 );
 
@@ -401,24 +434,19 @@ CREATE TABLE merged_outside (
     PRIMARY KEY (work, at)
 );
 
--- Every work was paused (1) or that pause lifted (0), by `pauser` (`Owner`, or `Engine` as it started with works going
--- on), at `time`, `n` counting from one: the latest row says whether the pause holds and whose it is, and none that it
--- does not hold. While it holds no work begins a round but those of a run that answers a note, as the work's own pause
--- holds them back. It is the installation's, not a work's.
-CREATE TABLE everything_paused (
+-- A switch of the installation was turned on (1) or off (0) at `time`, by `by` (`Owner`, or `Engine` as it started with
+-- works going on), `n` counting from one over every switch: the latest row of a switch says how it stands, and none
+-- says its default. `keep_warm`: the sessions of works that wait are kept warm; on by default. `moving_on`: the engine
+-- may move to another account at the usage limit of the one in use; off by default. Only the owner turns them on or
+-- off. `everything_paused` is retired: every work was paused, and no work began a round but those of a run that
+-- answers a note, as a work's own pause holds them back. Its rows are kept as what was, and the one row written now is
+-- an off row, as the engine turns the pause that stood into a batch of pauses of the works. The switches are the
+-- installation's, not a work's, and the engine's own state and no setting, so that a change takes effect at once.
+CREATE TABLE switches (
     n INTEGER PRIMARY KEY,
-    paused INTEGER NOT NULL CHECK (paused IN (0, 1)),
-    pauser TEXT NOT NULL,
-    time INTEGER NOT NULL
-);
-
--- The sessions of works that wait were kept warm (1) or were not (0), as the owner switched it on their page, at
--- `time`, `n` counting from one: the latest row says whether they are kept warm now, and none that they are, which is
--- how an installation whose owner never switched it stands. It is the installation's, not a work's, and it is the
--- engine's own state and no setting, so that a switch takes effect at once.
-CREATE TABLE keep_warm (
-    n INTEGER PRIMARY KEY,
-    warm INTEGER NOT NULL CHECK (warm IN (0, 1)),
+    switch TEXT NOT NULL CHECK (switch IN ('keep_warm', 'moving_on', 'everything_paused')),
+    is_on INTEGER NOT NULL CHECK (is_on IN (0, 1)),
+    by TEXT NOT NULL CHECK (by IN ('Owner', 'Engine')),
     time INTEGER NOT NULL
 );
 
@@ -458,14 +486,30 @@ CREATE TABLE slots_set (
     time INTEGER NOT NULL
 );
 
--- The engine's moving to another account at the usage limit of the one in use was switched on (1) or off (0), as the
--- owner switched it on the page, at `time`, `n` counting from one: the latest row says whether it may now, and none
--- that it may not, which is how an installation whose owner never switched it stands. It is the installation's, not a
--- work's, and it is the engine's own state and no setting, so that a switch takes effect at once.
-CREATE TABLE moving_on (
+-- What the engine read of a nightly workflow of a project (`[ci.nightly]` of its declaration) on the main branch, at
+-- `read_at`, `n` counting from one: a row is kept only where the reading differs from the one before it of the same
+-- project and workflow, so the latest row of a workflow says how it stands. `state` is `Passed`, `Failed` (the latest
+-- run that judged anything failed), `NotRun` (it never ran, ran less lately than it usually does, or its recent runs were
+-- cancelled or skipped and judged nothing; `why` says which), `CadenceUnknown` (it ran once and passed, so there is no
+-- gap to tell by) or `Unreadable` (GitHub could not be read for it: `why` says why, `held` whether the cause passes by
+-- itself). `run`, `url` and `head` are the run the reading rests on, its number, its address and the commit of main it
+-- ran on, and `at` when it ended where it failed and else when it began; all four are null where the workflow never ran
+-- or could not be read. `found` is JSON: for a failed run each job that failed with its address and, for a job with no
+-- failed test of its own, the end of its failed step, and the tests that failed or why they could not be read. It is the
+-- installation's, not a work's, so that a failed nightly run is known on a night when no work is going on.
+CREATE TABLE nightly_reads (
     n INTEGER PRIMARY KEY,
-    moving INTEGER NOT NULL CHECK (moving IN (0, 1)),
-    time INTEGER NOT NULL
+    project TEXT NOT NULL,
+    workflow TEXT NOT NULL,
+    read_at INTEGER NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('Passed', 'Failed', 'NotRun', 'CadenceUnknown', 'Unreadable')),
+    run INTEGER,
+    url TEXT,
+    head TEXT,
+    at INTEGER,
+    why TEXT, -- Hidden from agents.
+    held INTEGER NOT NULL CHECK (held IN (0, 1)),
+    found TEXT -- Hidden from agents.
 );
 
 -- What the work held outside the engine was let go, once it had ended and nothing of it was under way: a row each time
@@ -725,29 +769,46 @@ CREATE TABLE timed (
     PRIMARY KEY (work, at)
 );
 
--- How long each job of a run kept in `timed` took from its start to its end, in milliseconds, as the host records it,
--- and how long it waited for a runner from when the host created it to when it started (`queued_millis`, NULL where
--- the host gave no usable time of either, and for a job kept before that was kept).
+-- Each job of a run kept in `timed` that came to a conclusion: how long it took from its start to its end, in
+-- milliseconds, as the host records it (`millis`, NULL where the host gave no time), how long it waited for a runner from
+-- when the host created it to when it started (`queued_millis`, NULL where the host gave no usable time of either, and
+-- for a job kept before that was kept), whether it passed (`passed`, 1 for passed, 0 for failed, NULL where it came to
+-- neither, as one cancelled or skipped, and for a job kept before its conclusion was kept: not known), and whether its
+-- name was one of the checks the project's fast workflow runs by name when the host read it (`named_check`, a fact apart
+-- from `passed`, 0 for a job kept before it was kept).
 CREATE TABLE timed_jobs (
     work INTEGER NOT NULL,
     at INTEGER NOT NULL,
     name TEXT NOT NULL,
-    millis INTEGER NOT NULL,
+    millis INTEGER,
     queued_millis INTEGER,
+    passed INTEGER,
+    named_check INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (work, at, name),
     FOREIGN KEY (work, at) REFERENCES timed (work, at)
 );
 
--- How long each test of a run kept in `timed` took, in milliseconds, as the run's results give it, and whether it
--- passed. A test the run did not run is not here.
+-- Each test of a run kept in `timed` that the run ran: whether it passed, and how long it took, in milliseconds, as the
+-- run's results give it (`millis`, NULL where the results give no time). A test the run did not run is not here.
 CREATE TABLE timed_tests (
     work INTEGER NOT NULL,
     at INTEGER NOT NULL,
     test INTEGER NOT NULL REFERENCES test_names (test),
     passed INTEGER NOT NULL,
-    millis INTEGER NOT NULL,
+    millis INTEGER,
     PRIMARY KEY (work, at, test),
     FOREIGN KEY (work, at) REFERENCES timed (work, at)
+);
+
+-- A merge the engine made of the work's branch: the commit the check before the merge judged (`checked`) and the commit
+-- the merge landed on main (`commit_id`), both whole. Kept only where the two have the same tree, so that what the check
+-- found of the first holds of the second; a merge whose trees differ, or cannot be read, has no row.
+CREATE TABLE merges (
+    work INTEGER NOT NULL REFERENCES works (number),
+    at INTEGER NOT NULL,
+    checked TEXT NOT NULL,
+    commit_id TEXT NOT NULL,
+    PRIMARY KEY (work, at)
 );
 
 -- A call of `run_tests` whose tests the budget of the project's fast workflow kept from running to their end: the
@@ -787,15 +848,17 @@ CREATE TABLE moments (
     PRIMARY KEY (work, place)
 );
 
--- An observation: one a run kept as it finished, or one an architect added; numbered by the store as it is kept,
--- counting from one, as the installation's. One a run kept is the `n`th text, counting from one, of the
+-- An observation: one a run kept as it finished, one an architect added, or one the engine added; numbered by the store
+-- as it is kept, counting from one, as the installation's. One a run kept is the `n`th text, counting from one, of the
 -- `observations` of what came back at the end of a round of the run, of the return the run was taken on or of one
 -- sent back that no later return was made in a session holding: its text, its cell and when it was kept are in the
 -- work's records, and are not kept again here, and the project it is of and the one that reported it are its work's
 -- item's. One an architect added has no work, run, round or `n`; it has its `text`, `project` (the project it is of:
 -- whose items may take it in), `reported_by` (the project that reported it), `added_at` and, where it was given one,
--- the `title` it was added with. The tags it was added with are in `observation_tagged`, each change made to it since
--- in `observation_changes`.
+-- the `title` it was added with. One the engine added is shaped as an architect's, and has in `engine_work` the work it
+-- was added for, a work that had ended or whose records the engine could not read as it started, which had no pause to
+-- say what happened to it; it is null for every other. The tags it was added with are in `observation_tagged`, each
+-- change made to it since in `observation_changes`.
 CREATE TABLE observations (
     number INTEGER PRIMARY KEY,
     work INTEGER,
@@ -807,6 +870,7 @@ CREATE TABLE observations (
     reported_by TEXT,
     added_at INTEGER,
     title TEXT,
+    engine_work INTEGER REFERENCES works (number) CHECK (engine_work IS NULL OR work IS NULL),
     UNIQUE (work, run, round, n),
     FOREIGN KEY (work, run, round) REFERENCES back (work, run, round),
     CHECK (
@@ -815,12 +879,6 @@ CREATE TABLE observations (
         OR (work IS NULL AND run IS NULL AND round IS NULL AND n IS NULL
             AND text IS NOT NULL AND project IS NOT NULL AND reported_by IS NOT NULL AND added_at IS NOT NULL)
     )
-);
-
--- The owner read the observation, at `at`: one row for one that was read, and none for one still unread.
-CREATE TABLE observations_read (
-    observation INTEGER PRIMARY KEY REFERENCES observations (number),
-    at INTEGER NOT NULL
 );
 
 -- An observation carries a tag, which classifies it, as it is added.

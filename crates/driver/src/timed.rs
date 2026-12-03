@@ -25,7 +25,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use flow::Texts;
-use flow::agents::{ResultGiven, fill};
+use flow::agents::{Tool, fill};
 use store::WorkNumber;
 use work::timed::{Reading, Source};
 use work::{Ask, Call, Time, Work};
@@ -108,12 +108,17 @@ impl Merge {
             .map(|t| &t.reading)
             .filter(|r| r.source == Source::Full && r.asking == check.asking && r.commit == check.commit);
         for reading in runs {
+            // A job or a test the run gave no time for is no time.
             for job in &reading.jobs {
-                jobs.insert(job_name(&reading.workflow, &job.name), job.millis);
+                if let Some(millis) = job.millis {
+                    jobs.insert(job_name(&reading.workflow, &job.name), millis);
+                }
             }
             for test in reading.tests.iter().filter(|t| t.passed) {
-                let slowest = tests.entry((test.unit.clone(), test.name.clone())).or_insert(0);
-                *slowest = (*slowest).max(test.millis);
+                if let Some(millis) = test.millis {
+                    let slowest = tests.entry((test.unit.clone(), test.name.clone())).or_insert(0);
+                    *slowest = (*slowest).max(millis);
+                }
             }
         }
         Some(Merge {
@@ -205,6 +210,8 @@ pub fn slowed(history: &[Merge], samples: usize) -> Vec<Slowed> {
                 unit: key.0.clone(),
                 name: key.1.clone(),
                 millis: *millis,
+                // default: a test missing from the earlier check, or with fewer than `samples` earlier times, is not
+                // judged (documented); the median is of a non-empty list.
                 median: median(&own).unwrap_or_default(),
                 line: limit,
             });
@@ -328,6 +335,8 @@ pub fn growth(history: &[Merge], samples: usize) -> Vec<Growth> {
             of,
             work: history[merge].work,
             before: earlier,
+            // default: a series shorter than 2n is not judged (documented), and the median of the last n values is of a
+            // non-empty list since n is above 0.
             after: median(last).unwrap_or_default(),
             above,
             n,
@@ -368,16 +377,22 @@ pub fn tested(project: Option<String>, history: &[Merge], samples: usize) -> Tes
     }
 }
 
-/// How long one test of the project's CI may run before it is stopped, in milliseconds: the line of every passed test's
-/// time in the latest `samples` merged checks, past the largest of them by as much as that is past their median. None
-/// with fewer merged checks than that, or none that read a test's time.
+/// How long one test of the project's CI may run before it is stopped, in milliseconds: the line of the slowest passed
+/// test of each of the latest `samples` merged checks, one value to a check, since what is judged is how slow the
+/// slowest test of a check may be, not how slow a test is among the thousands each check runs. A merged check that read
+/// no passed test's time has no value and is passed over: the history is the latest `samples` checks that have one, and
+/// there is no line from fewer.
 pub fn test_time(history: &[Merge], samples: usize) -> Option<f64> {
-    if samples == 0 || history.len() < samples {
+    if samples == 0 {
         return None;
     }
-    let values: Vec<f64> = (history[history.len() - samples..].iter())
-        .flat_map(|merge| merge.tests.values().map(|millis| *millis as f64))
+    let values: Vec<f64> = (history.iter().rev())
+        .filter_map(|merge| merge.tests.values().max().map(|millis| *millis as f64))
+        .take(samples)
         .collect();
+    if values.len() < samples {
+        return None;
+    }
     line(&values).filter(|line| *line > 0.0)
 }
 
@@ -389,8 +404,9 @@ pub fn fast_medians<'a>(readings: impl Iterator<Item = &'a Reading>) -> BTreeMap
     let mut times: BTreeMap<String, Vec<f64>> = BTreeMap::new();
     for reading in readings.filter(|r| r.source == Source::Fast) {
         let mut took: BTreeMap<&str, u64> = BTreeMap::new();
-        for test in &reading.tests {
-            *took.entry(test.name.as_str()).or_default() += test.millis;
+        // A test the run gave no time for has no reading.
+        for (test, millis) in reading.tests.iter().filter_map(|t| t.millis.map(|millis| (t, millis))) {
+            *took.entry(test.name.as_str()).or_default() += millis;
         }
         for (name, millis) in took {
             times.entry(name.to_string()).or_default().push(millis as f64);
@@ -448,10 +464,13 @@ pub fn facts(work: &Work, history: &[Merge], samples: usize) -> Facts {
     let mut readings: BTreeMap<Key, Vec<u64>> = BTreeMap::new();
     for timed in reading(Source::Fast).chain(reading(Source::Full)) {
         for test in timed.reading.tests.iter().filter(|t| t.passed) {
-            readings
-                .entry((test.unit.clone(), test.name.clone()))
-                .or_default()
-                .push(test.millis);
+            // A test the run gave no time for has no reading.
+            if let Some(millis) = test.millis {
+                readings
+                    .entry((test.unit.clone(), test.name.clone()))
+                    .or_default()
+                    .push(millis);
+            }
         }
     }
     if readings.is_empty() {
@@ -462,6 +481,8 @@ pub fn facts(work: &Work, history: &[Merge], samples: usize) -> Facts {
     let last: &[Merge] = &history[history.len().saturating_sub(samples.max(1))..];
     // Each test's median over the latest merged checks, for where a test stands in the suite.
     let typical: Vec<u64> = if compared {
+        // default: medians are of non-empty lists, and with no comparison the share and the added-merges figures are
+        // left out, or shown with their count of zero beside them.
         let keys: BTreeSet<&Key> = history.last().map(|m| m.tests.keys().collect()).unwrap_or_default();
         keys.into_iter()
             .filter_map(|key| median(&values(last, key)).map(|m| m.round() as u64))
@@ -475,6 +496,8 @@ pub fn facts(work: &Work, history: &[Merge], samples: usize) -> Facts {
     for (key, millis) in &readings {
         let mut sorted = millis.clone();
         sorted.sort_unstable();
+        // default: medians are of non-empty lists, and with no comparison the share and the added-merges figures are
+        // left out, or shown with their count of zero beside them.
         let own = median(&sorted.iter().map(|m| *m as f64).collect::<Vec<_>>()).unwrap_or_default();
         let millis = own.round() as u64;
         let listed = |share: Option<u64>, before: Option<(u64, u64)>| Listed {
@@ -519,6 +542,8 @@ pub fn facts(work: &Work, history: &[Merge], samples: usize) -> Facts {
         let largest = added.iter().cloned().fold(0.0, f64::max);
         (
             added.len(),
+            // default: medians are of non-empty lists, and with no comparison the share and the added-merges figures
+            // are left out, or shown with their count of zero beside them.
             median(&added).unwrap_or_default().round() as u64,
             largest.round() as u64,
         )
@@ -538,7 +563,7 @@ pub fn facts(work: &Work, history: &[Merge], samples: usize) -> Facts {
 /// The datum in the words its definition gives (`texts`, its `writes`), each filled with the facts and none written
 /// here.
 pub fn render(facts: &Facts, texts: &Texts) -> String {
-    let says = |name: &str| texts.get(name).unwrap_or_default();
+    let says = |name: &str| texts.must(name);
     match facts {
         Facts::NoTimes => says("no_times").to_string(),
         Facts::NoneRead => says("none_read").to_string(),
@@ -619,10 +644,11 @@ pub fn render(facts: &Facts, texts: &Texts) -> String {
 /// The versions of the datum `test_runs` as the work's records now say them: one for each call of `run_tests` that has
 /// a result, in the order the results were recorded, in the words of the datum's definition (`texts`), each filled with
 /// the call's number among them, what it asked for as the agent wrote it, and its result as a round of the engineer is
-/// given it: its end of whitespace left off, and cut where the tool's words (`given`) say, with the datum's own `cut`
-/// words, which name no file. Nothing of the result is read here.
-pub fn runs(work: &Work, texts: &Texts, given: Option<&ResultGiven>) -> Vec<String> {
-    let says = |name: &str| texts.get(name).unwrap_or_default();
+/// given it: with what each test said cut where the tool's words (`result`) say, its end of whitespace left off, and cut
+/// where the tool's `given` says, with the datum's own `cut` words, which name no file, and the bytes the record holds
+/// as its size. Nothing of the result is read here.
+pub fn runs(work: &Work, texts: &Texts, tool: Option<&Tool>) -> Vec<String> {
+    let says = |name: &str| texts.must(name);
     let asked = work
         .records
         .done
@@ -634,12 +660,20 @@ pub fn runs(work: &Work, texts: &Texts, given: Option<&ResultGiven>) -> Vec<Stri
     asked
         .enumerate()
         .map(|(i, (call, input))| {
+            // default: the engine writes a call's `done` and its result in one step (`Event::Done`), and a result may
+            // be empty, which is a result; the missing words of the report are refused by `texts.must`.
             let result = work.results.get(&call).map(String::as_str).unwrap_or_default();
-            let result = match given {
-                Some(given) => given.cut_with(result, |kept, size| {
-                    fill(says("cut"), &[("given", kept), ("size", size)])
-                }),
+            let result = match tool {
                 None => result.trim_end().to_string(),
+                Some(tool) => {
+                    let shown = tool.shortened(result);
+                    match &tool.given {
+                        Some(given) => given.cut_with(&shown, |kept, _| {
+                            fill(says("cut"), &[("given", kept), ("size", &result.len().to_string())])
+                        }),
+                        None => shown.trim_end().to_string(),
+                    }
+                }
             };
             fill(
                 says("call"),
@@ -657,8 +691,14 @@ fn test_slots(t: &Listed) -> Vec<(&'static str, String)> {
         ("unit", t.unit.clone()),
         ("millis", t.millis.to_string()),
         ("readings", t.readings.to_string()),
+        // default: empty `share`, `before` and `line` slots go only to texts that do not use them (`test_plain`,
+        // `test_new`, `test_slowed` each use their own).
         ("share", t.share.map(|s| s.to_string()).unwrap_or_default()),
+        // default: empty `share`, `before` and `line` slots go only to texts that do not use them (`test_plain`,
+        // `test_new`, `test_slowed` each use their own).
         ("before", before.map(|b| b.to_string()).unwrap_or_default()),
+        // default: empty `share`, `before` and `line` slots go only to texts that do not use them (`test_plain`,
+        // `test_new`, `test_slowed` each use their own).
         ("line", line.map(|l| l.to_string()).unwrap_or_default()),
     ]
 }
@@ -699,13 +739,27 @@ mod tests {
     }
 
     #[test]
-    fn a_tests_stop_is_the_line_of_every_tests_time_in_the_latest_checks_and_none_for_a_short_history() {
-        let checks: Vec<Merge> = (1..=4)
+    fn a_tests_stop_is_the_line_of_the_slowest_test_of_each_of_the_latest_checks_and_none_for_a_short_history() {
+        let checks: Vec<Merge> = (1..=5)
             .map(|n| merge(n, &[("a", 1_000), ("b", 3_000), ("c", 2_000 * n), ("d", 5_000)], &[]))
             .collect();
-        // The latest three checks: the values 1, 3, 4, 5, 1, 3, 6, 5, 1, 3, 8, 5 seconds: largest 8, median 3.5.
-        assert_eq!(test_time(&checks, 3), Some(12_500.0));
-        assert_eq!(test_time(&checks[..2], 3), None, "fewer checks than values asked for");
+        // The slowest test of each of the five checks: 5, 5, 6, 8, 10 seconds. The largest is set aside, 8 is what is
+        // left, and the median is 6.
+        assert_eq!(test_time(&checks, 5), Some(10_000.0));
+        // The few tests that are slow, among the many that are not, are what is judged: more quick tests change
+        // nothing.
+        let more: Vec<Merge> = checks
+            .iter()
+            .map(|check| {
+                let mut check = check.clone();
+                for n in 0..50 {
+                    check.tests.insert(("unit".to_string(), format!("quick{n}")), 20);
+                }
+                check
+            })
+            .collect();
+        assert_eq!(test_time(&more, 5), Some(10_000.0));
+        assert_eq!(test_time(&checks[..2], 5), None, "fewer checks than values asked for");
         assert_eq!(test_time(&checks, 0), None, "no number of values to judge by");
         assert_eq!(test_time(&[merge(1, &[], &[])], 1), None, "no test's time read");
     }
@@ -777,15 +831,17 @@ mod tests {
                 workflow: "w.yml".to_string(),
                 jobs: vec![Job {
                     name: "test".to_string(),
-                    millis: 1,
+                    millis: Some(1),
                     queued_millis: None,
+                    passed: Some(true),
+                    named_check: false,
                 }],
                 tests: (tests.iter())
                     .map(|(n, m)| Test {
                         unit: "unit".to_string(),
                         name: n.to_string(),
                         passed: true,
-                        millis: *m,
+                        millis: Some(*m),
                     })
                     .collect(),
             },
@@ -813,8 +869,10 @@ mod tests {
                 jobs: (jobs.iter())
                     .map(|(name, millis)| Job {
                         name: name.to_string(),
-                        millis: *millis,
+                        millis: Some(*millis),
                         queued_millis: None,
+                        passed: Some(true),
+                        named_check: false,
                     })
                     .collect(),
                 tests: (tests.iter())
@@ -822,7 +880,7 @@ mod tests {
                         unit: "unit".to_string(),
                         name: name.to_string(),
                         passed: *passed,
-                        millis: *millis,
+                        millis: Some(*millis),
                     })
                     .collect(),
             },
@@ -986,12 +1044,18 @@ mod tests {
             ("call".to_string(), "#{n} {request}: {result}".to_string()),
             ("cut".to_string(), "(cut: {given} of {size})".to_string()),
         ]);
-        let given = ResultGiven {
+        let mut run_tests: Tool = toml::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../flow/agents/tools/run_tests.toml"
+        )))
+        .expect("the file of run_tests reads");
+        run_tests.given = Some(flow::agents::ResultGiven {
             bound: 16,
             cut: "(cut: {given} of {size}, in {file})".to_string(),
-        };
+            cut_each: "(cut above, in {file})".to_string(),
+        });
         assert_eq!(
-            runs(&work, &texts, Some(&given)),
+            runs(&work, &texts, Some(&run_tests)),
             [
                 "#1 second asked: ended first {n}".to_string(),
                 "#2 first asked: xxxxxxxxxééé\n\n(cut: 15 of 19)".to_string(),
@@ -1019,7 +1083,14 @@ mod tests {
             unit: "other".to_string(),
             name: "both".to_string(),
             passed: false,
-            millis: 6,
+            millis: Some(6),
+        });
+        // A failed test the run gave no time for has no reading, and adds nothing to a name's time.
+        two_units.reading.tests.push(Test {
+            unit: "third".to_string(),
+            name: "both".to_string(),
+            passed: false,
+            millis: None,
         });
         let timed = [
             reading(Source::Fast, &[("a", 10), ("b", 10)]),

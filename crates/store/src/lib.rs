@@ -13,17 +13,19 @@
 //! Every table is only inserted into (decision `tables-only-added-to`): a work is saved by inserting the entries it has
 //! that the store does not hold yet, after checking that what the store holds is where the work begins. A work changed
 //! where it may only be added to is a fault of the engine, and is refused rather than written over what was kept
-//! (principle `nothing-passes-for-normal`). The schema is [`SCHEMA`], kept in SQLite. A database made with an earlier
-//! version of it is brought to this one as it is opened, by the migrations of `db/migrations/`, each in its turn and
-//! all of them in one transaction with the opening, so that a database is either opened at this version or left as it
-//! was. Before that it is copied whole, so that a migration that goes wrong loses nothing ([`before_migration`]). A
+//! (principle `nothing-passes-for-normal`). The schema is [`SCHEMA`], kept in SQLite. A database made before a
+//! migration that the program has is brought to it as it is opened, by the migrations of `db/migrations/` that it
+//! lacks, each in the order of its name and all of them in one transaction with the opening, so that a database is
+//! either opened current or left as it was (decision `migrations-are-found-by-name-and-the-store-records-which-were-done`).
+//! Before that it is copied whole, so that a migration that goes wrong loses nothing ([`before_migration`]). A
 //! migration that gives the rows kept before a value makes the table anew and carries each row across whole, with the
-//! value, in a step of the store after its SQL.
+//! value, in SQL.
 //!
-//! The store also keeps what is the installation's and no work's: the pause of everything, set and lifted, with who set
-//! it: the owner, or the engine as it started with works going on; whether the sessions of works that wait are kept
-//! warm; the accounts the agents' program may run under, each added, removed and taken by the owner, by its name,
-//! whose token is kept outside the store; and each version of a flow a work runs on.
+//! The store also keeps what is the installation's and no work's: the batches of pauses (a press of Pause all, or the
+//! engine's pause of the works going on as it started, each pause of which is a work's own); the pause of everything
+//! that was kept before the batches, as what was; whether the sessions of works that wait are kept warm; the accounts the agents' program may run under, each added, removed and taken by the owner, by its name,
+//! whose token is kept outside the store; what the engine read of the projects' nightly workflows on main, each time a
+//! reading differed from the one before; and each version of a flow a work runs on.
 //!
 //! - `items`: the items and the works done for them.
 //! - `mains`: the main dependency of each item some item depends on, which the store keeps in every write that can
@@ -34,32 +36,52 @@
 //!   to no work, and the backup's own task keeps them through a connection of its own ([`Backups`]).
 //! - `observations`: what agents came across beyond their works, the observations each run kept as it finished, which
 //!   are kept with the rest of the work and numbered as the installation's, and those an architect adds; each one's
-//!   title, tags and later changes; and the owner's reading of each. They are read for the page, added to, changed and
-//!   marked read through a connection of their own ([`Observations`]).
+//!   title, tags and later changes. They are read for the page, added to and changed through a connection of their own
+//!   ([`Observations`]).
 //! - `talks`: the talk between the owner and the architect in each item, a message at a time, with who said it and how
 //!   far into the talk they had read, each message an entry of the item's work that is kept with the rest of it; read
 //!   through a connection of their own ([`Talks`]).
+
+#[cfg(test)]
+#[macro_use]
+extern crate test_support;
 
 mod backups;
 pub mod before_migration;
 mod flows;
 mod items;
 mod mains;
+mod migrate;
+mod nightly;
 mod observations;
 pub mod repair;
 mod tables;
 mod talks;
 
+#[cfg(test)]
+mod tests;
+
+// The build script's own code, which the tests of the crate hold to what it should do: it is not part of the crate.
+#[cfg(test)]
+#[path = "../build_support/migrations.rs"]
+mod migrations_build;
+
 use std::path::Path;
+use std::time::Duration;
 
 use decide::{BlockId, CallId, Pauser, RunId, Seq};
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
+use rusqlite::config::DbConfig;
+use rusqlite::{CachedStatement, Connection, OptionalExtension, Params, TransactionBehavior};
 use work::{Time, Work};
 
 pub use backups::{Backups, Failure, Kept, Records};
 pub use flows::{KeptFlow, KeptOutline};
 pub use items::{Change, Continues, First, Item, ItemChange, ItemNumber, TAG_CHARS, WorkHead, WorkNumber, tag_is_bad};
-pub use mains::{Mains, settled};
+pub use mains::{Detour, Mains, detours, settled};
+pub use migrate::{LEGACY_LAST, Migration, Step, bring, known, names as migration_names};
+pub use nightly::{
+    NightlyFound, NightlyJob, NightlyRead, NightlyRun, NightlyState, NightlyTest, NightlyTests, NightlyUnbuilt,
+};
 pub use observations::{
     FromRound, NewObservation, NotMade, Observation, ObservationChange, Observations, Refusal, TagCount,
 };
@@ -71,181 +93,53 @@ pub const FILE: &str = "store.sqlite";
 /// The schema of the store, as SQL.
 pub const SCHEMA: &str = include_str!("../../../db/schema.sql");
 
-/// The version of [`SCHEMA`]. A database made with an earlier one is migrated to it as it is opened; one made with
-/// any other is not opened.
-pub const SCHEMA_VERSION: u32 = 44;
-
-/// A step of the store after a migration's SQL.
-type Step = fn(&Connection) -> Result<(), Fault>;
-
-/// A migration: the SQL that brings a database one version further, replacing the version's one row last, and the step
-/// of the store that runs after it, where it has one.
-struct Migration {
-    sql: &'static str,
-    then: Option<Step>,
+/// A switch of the installation, which the store keeps as the rows of one table, each switch standing as its latest
+/// row says. A switch added here is also added to the name check of the table `switches`, by a migration.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Switch {
+    /// Whether the sessions of works that wait are kept warm.
+    KeepWarm,
+    /// Whether the engine may move to another account at the usage limit of the one in use.
+    MovingOn,
 }
 
-impl Migration {
-    const fn sql(sql: &'static str) -> Self {
-        Migration { sql, then: None }
+/// The name the table `switches` keeps the retired switch under, whether every work is paused: the rows of it stay as
+/// what was, and a row is written only to turn it off.
+const RETIRED_PAUSE: &str = "everything_paused";
+
+impl Switch {
+    /// Every switch.
+    pub const ALL: [Switch; 2] = [Switch::KeepWarm, Switch::MovingOn];
+
+    /// The name the table `switches` keeps the switch under.
+    pub fn name(self) -> &'static str {
+        match self {
+            Switch::KeepWarm => "keep_warm",
+            Switch::MovingOn => "moving_on",
+        }
+    }
+
+    /// How the switch stands where the store holds no row of it, as in a store that never kept one.
+    fn default(self) -> bool {
+        match self {
+            Switch::KeepWarm => true,
+            Switch::MovingOn => false,
+        }
     }
 }
 
-/// The migrations, in order: the first brings a database of version 1 of the schema to version 2, and each after it
-/// one version further, replacing the version's one row last. Each file is named by the minute it was written and
-/// what it does.
-const MIGRATIONS: &[Migration] = &[
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611101530-say-who-paused-a-work-and-why.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611102304-give-items-a-level.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611111400-say-when-a-work-let-go-of-what-it-held.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611111401-keep-the-owners-pause-of-everything.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611111600-record-the-sessions-of-lines-and-the-context-of-rounds.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611111830-keep-each-change-of-an-item-and-why-it-was-cancelled.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611112000-say-who-paused-everything.sql"
-    )),
-    Migration::sql(include_str!("../../../db/migrations/202611112100-record-backups.sql")),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611131500-keep-what-a-return-dealt-with-what-reached-a-round-and-what-filled-it.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611141600-keep-the-observations-the-returns-taken-carry.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611141700-give-items-a-project.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611141900-keep-the-questions-put-to-the-owner-and-the-answers.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611142000-say-why-each-change-of-an-item-was-made-tag-items-and-reopen-them.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611142100-keep-what-the-calls-of-a-round-came-to-and-the-pings-of-sessions.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611142300-keep-the-cell-an-entry-of-what-is-said-is-said-to.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611151200-say-what-a-finished-run-waits-for-from-outside.sql"
-    )),
-    Migration {
-        sql: include_str!("../../../db/migrations/202611151600-say-whether-a-version-holds-anything.sql"),
-        then: Some(tables::fill_empty),
-    },
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611171900-keep-the-pull-request-of-each-work.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611182200-keep-whether-the-sessions-of-works-that-wait-are-kept-warm.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611191200-keep-the-accounts-the-agents-run-under.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611211200-keep-the-versions-of-the-flows-works-run-on.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611221200-keep-when-a-round-was-told-to-hand-in-what-it-has.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611221500-keep-what-the-forks-of-rounds-cost.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611221600-record-who-took-an-account-and-keep-the-switch-that-moves-on.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611231000-let-an-item-continue-a-branch-or-pull-request.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611231230-keep-what-the-programs-run-for-works-left-running.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611231231-keep-the-engine-s-stops.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611231400-keep-the-observations-an-architect-adds-and-what-is-done-to-each.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611231500-keep-how-long-the-tests-and-jobs-of-each-run-took.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611231513-keep-how-much-of-what-was-sent-was-written-to-the-cache.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611231600-keep-what-a-pause-of-the-owner-waits-for.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611231620-keep-when-an-ended-work-held-its-project-s-turn.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611250900-keep-the-calls-the-host-could-not-carry-out-for-now.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611261200-keep-the-calls-whose-tests-the-fast-check-s-budget-kept-from-their-end.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611261300-say-where-a-cost-is-not-known.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611261400-keep-what-the-owner-read.sql"
-    )),
-    Migration {
-        sql: include_str!("../../../db/migrations/202611261700-keep-the-main-dependency-of-each-item.sql"),
-        then: Some(mains::mark),
-    },
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611261800-keep-the-slots-and-how-long-jobs-waited-for-a-runner.sql"
-    )),
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611281000-keep-the-talk-between-the-owner-and-the-architect-in-each-item.sql"
-    )),
-    Migration {
-        sql: include_str!(
-            "../../../db/migrations/202611281200-keep-what-the-owner-follows-and-clears-in-place-of-what-the-owner-read.sql"
-        ),
-        then: Some(tables::follow_what_has_unread_replies),
-    },
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611281400-keep-what-merged-outside-the-engine.sql"
-    )),
-    Migration {
-        sql: include_str!(
-            "../../../db/migrations/202611281510-place-each-message-of-a-talk-in-the-order-of-its-items-work.sql"
-        ),
-        then: Some(tables::place_the_talks_messages),
-    },
-    Migration::sql(include_str!(
-        "../../../db/migrations/202611281952-keep-the-program-of-each-try-and-the-session-it-said.sql"
-    )),
-];
-
-// The migrations bring a database of every earlier version to this one.
-const _: () = assert!(MIGRATIONS.len() as u32 + 1 == SCHEMA_VERSION);
-
-/// The pause of everything, while it holds: when it began, and who set it, the owner or the engine as it started with
-/// works going on.
+/// A batch of pauses: a press of Pause all, or the engine's pause of the works going on as it started, at this time.
+/// The pauses it wrote name its number in their records ([`decide::Pause::batch`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct EverythingPaused {
-    pub since: Time,
-    pub by: Pauser,
+pub struct PauseBatch {
+    pub n: u64,
+    pub time: Time,
 }
 
-/// A pause of everything set, or lifted, at this time, by this pauser: what the store keeps of it, every one in order.
+/// A pause of everything, which the installation kept before Pause all became a batch of pauses of the works, set or
+/// lifted at this time by this pauser: what the store keeps of it, every one in order. Nothing sets it now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PauseOfEverything {
+pub struct RetiredPause {
     pub paused: bool,
     pub by: Pauser,
     pub at: Time,
@@ -318,9 +212,15 @@ pub struct Store {
 pub enum Fault {
     /// The database failed, in its own words.
     Database(String),
-    /// The database was made with another version of the schema than this code's; `found` is none where it has
-    /// tables but no version at all.
-    Schema { found: Option<u32>, expected: u32 },
+    /// The database holds the names of migrations the program does not have: another program made it.
+    UnknownMigrations(Vec<String>),
+    /// The database lacks the names of migrations the program has, and was not opened by the store to be migrated.
+    MigrationsNotDone(Vec<String>),
+    /// The database has tables and no record of the migrations done to them.
+    NoMigrationRecord,
+    /// The database holds a version of the numbering the migrations had before they had names, which the program does
+    /// not have.
+    SchemaVersion(u32),
     /// The store has no work of this number.
     NoSuchWork(WorkNumber),
     /// An item was to depend on one the store does not have: an item is added depending only on items added before it.
@@ -360,6 +260,58 @@ pub enum Divergence {
     Changed,
     /// The work lacks the entry.
     Missing,
+}
+
+/// Why the store failed, as a clause.
+impl std::fmt::Display for Fault {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Fault::Database(words) => write!(f, "the database failed: {words}"),
+            Fault::UnknownMigrations(names) => write!(
+                f,
+                "the database holds migrations this program does not have, so another program made it: {}",
+                names.join(", ")
+            ),
+            Fault::MigrationsNotDone(names) => write!(
+                f,
+                "the database lacks migrations this program has, and has not been opened to be migrated: {}",
+                names.join(", ")
+            ),
+            Fault::NoMigrationRecord => write!(
+                f,
+                "the database has tables and no record of the migrations done to them, and has not been opened to be migrated"
+            ),
+            Fault::SchemaVersion(version) => write!(
+                f,
+                "the database was made with version {version} of the numbering of the migrations, which this program does not have"
+            ),
+            Fault::NoSuchWork(work) => write!(f, "it has no work {work}"),
+            Fault::NoSuchDependency(item) => write!(f, "an item was to depend on {item}, which it does not have"),
+            Fault::NoSuchItem(item) => write!(f, "it has no item {item}"),
+            Fault::Diverged { table, entry, how } => {
+                let how = match how {
+                    Divergence::Changed => "holds something else",
+                    Divergence::Missing => "lacks",
+                };
+                let entry = match entry {
+                    Entry::At(at) => format!("place {}", at.0),
+                    Entry::Version { block, at } => format!("the version of {block} at place {}", at.0),
+                    Entry::Round { run, round } => format!("round {round} of run {}", run.0),
+                    Entry::Call(call) => format!("call {}", call.0),
+                };
+                write!(
+                    f,
+                    "the work given to be saved {how} {entry} in the table {table}, and nothing was saved"
+                )
+            }
+            Fault::Value { table, message } => {
+                write!(
+                    f,
+                    "a value of the table {table} could not be read or written: {message}"
+                )
+            }
+        }
+    }
 }
 
 impl From<rusqlite::Error> for Fault {
@@ -419,15 +371,19 @@ pub trait Storage {
     /// nothing.
     fn save(&mut self, work: WorkNumber, given: &Work) -> Result<(), Fault>;
 
-    /// The pause of everything, where it holds: when it began and who set it; none where it does not, as in a store
-    /// that never kept one.
-    fn everything_paused(&self) -> Result<Option<EverythingPaused>, Fault>;
+    /// Keeps a new batch of pauses at this time, and gives its number, one more than the latest's.
+    fn keep_pause_batch(&mut self, at: Time) -> Result<u64, Fault>;
 
-    /// Keeps that everything was paused, or that pause lifted, by this pauser at this time.
-    fn pause_everything(&mut self, paused: bool, by: Pauser, at: Time) -> Result<(), Fault>;
+    /// Every batch of pauses, in the order of their numbers.
+    fn pause_batches(&self) -> Result<Vec<PauseBatch>, Fault>;
 
-    /// Every pause of everything set or lifted, in the order they were kept.
-    fn everything_pauses(&self) -> Result<Vec<PauseOfEverything>, Fault>;
+    /// Every pause of everything the store kept before the batches, set or lifted, in the order they were kept; none in
+    /// a store that never kept one, and none that was kept since the retired pause was turned off.
+    fn retired_pauses(&self) -> Result<Vec<RetiredPause>, Fault>;
+
+    /// Keeps that the retired pause of everything is turned off at this time, by the engine, as it turns the pause that
+    /// stood into a batch of pauses of the works.
+    fn end_retired_pause(&mut self, at: Time) -> Result<(), Fault>;
 
     /// Whether the sessions of works that wait are kept warm, as it was last switched; they are where it was never
     /// switched, as in a store that never kept it.
@@ -456,17 +412,104 @@ pub trait Storage {
     /// Keeps that the engine was asked to stop, or started again after a stop.
     fn keep_stop(&mut self, record: &StopRecord) -> Result<(), Fault>;
 
+    /// Adds an observation the engine makes, as [`Observations::add`] adds one, and gives its number.
+    fn add_observation(&mut self, new: &NewObservation, at: Time) -> Result<u64, Fault>;
+
+    /// Every observation the engine added, as [`Observations::all`] gives them: those not deleted, the newest first.
+    /// Nothing but those is read.
+    fn engine_observations(&self) -> Result<Vec<Observation>, Fault>;
+
     /// Every number the slots were set to, in the order they were kept; none in a store that never kept one.
     fn slots_set(&self) -> Result<Vec<SlotsRecord>, Fault>;
 
     /// Keeps that the slots were set to this number at this time.
     fn keep_slots(&mut self, record: &SlotsRecord) -> Result<(), Fault>;
+
+    /// Every reading of a nightly workflow of a project that was kept, in the order they were kept; none in a store that
+    /// never kept one.
+    fn nightly_reads(&self) -> Result<Vec<NightlyRead>, Fault>;
+
+    /// Keeps a reading of a nightly workflow of a project. Whether it differs from the one before it is not the store's
+    /// to judge ([`NightlyRead::same_as`]).
+    fn keep_nightly(&mut self, read: &NightlyRead) -> Result<(), Fault>;
+}
+
+/// How long a connection of the store's waits for another that holds the file before it gives up.
+pub(crate) const WAIT: Duration = Duration::from_secs(10);
+
+/// How many statements a connection of the store's keeps prepared ([`cached`]): several times the statements the store
+/// has, which are fixed text. Past it the one used longest ago is dropped and compiled again when next run.
+const KEPT: usize = 512;
+
+/// Sets up a connection to the store's file as the store's every connection is: foreign keys checked; the statements
+/// [`cached`] gives kept, up to [`KEPT`]; and the query planner holding one plan for a statement whatever values are
+/// bound to it. SQLite, built with STAT4, otherwise compiles a statement again at its first run after a bound value
+/// changes where the value is compared with an indexed column, which is every load of another work; the store runs no
+/// `ANALYZE`, so the planner has no samples of values that a plan could take from them.
+pub(crate) fn set_up(db: &Connection) -> rusqlite::Result<()> {
+    db.pragma_update(None, "foreign_keys", "ON")?;
+    db.set_prepared_statement_cache_capacity(KEPT);
+    db.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_QPSG, true)?;
+    Ok(())
+}
+
+/// A connection of its own to the store's file, set up as every connection of the store's is ([`set_up`]), which waits
+/// for one that holds the file ([`WAIT`]).
+pub(crate) fn connect(path: &Path) -> Result<Connection, Fault> {
+    let db = Connection::open(path)?;
+    db.busy_timeout(WAIT)?;
+    set_up(&db)?;
+    Ok(db)
+}
+
+/// A statement of the store's own, prepared once in the connection and kept there for the next call, so that SQLite does
+/// not compile it again. It is for the fixed text of a statement: one made at run time, which differs from call to
+/// call, would only push the others out. A statement kept across a change of the schema is compiled again by SQLite at
+/// its next run.
+pub(crate) fn cached<'c>(db: &'c Connection, sql: &str) -> rusqlite::Result<CachedStatement<'c>> {
+    let statement = db.prepare_cached(sql)?;
+    // How often SQLite compiled the statement again at a run since it was last taken out, which the tests read.
+    #[cfg(test)]
+    tests::RECOMPILED
+        .with(|count| count.set(count.get() + statement.reset_status(rusqlite::StatementStatus::RePrepare)));
+    Ok(statement)
+}
+
+/// Runs a statement of the store's own, kept prepared as [`cached`] keeps it.
+pub(crate) fn execute(db: &Connection, sql: &str, params: impl Params) -> rusqlite::Result<usize> {
+    cached(db, sql)?.execute(params)
 }
 
 impl Store {
+    /// The latest row of a switch: whether it is on, who turned it so and when; none where it has no row.
+    fn latest(&self, switch: Switch) -> Result<Option<(bool, Pauser, Time)>, Fault> {
+        let latest = cached(
+            &self.db,
+            "SELECT is_on, by, time FROM switches WHERE switch = ?1 ORDER BY n DESC LIMIT 1",
+        )?
+        .query_row([switch.name()], |row| {
+            Ok((row.get::<_, bool>(0)?, row.get::<_, String>(1)?, row.get::<_, u64>(2)?))
+        })
+        .optional()?;
+        latest
+            .map(|(on, by, time)| Ok((on, tables::from_name("switches", by)?, Time(time))))
+            .transpose()
+    }
+
+    /// Keeps a switch as turned on or off by this person at this time.
+    fn keep_switch(&mut self, switch: Switch, on: bool, by: Pauser, at: Time) -> Result<(), Fault> {
+        execute(
+            &self.db,
+            "INSERT INTO switches (switch, is_on, by, time) VALUES (?1, ?2, ?3, ?4)",
+            rusqlite::params![switch.name(), on, tables::name("switches", &by)?, at.0],
+        )?;
+        Ok(())
+    }
+
     /// Opens the database at this path, making it with the schema where it is new or empty, and migrating it where it
-    /// was made with an earlier version of the schema; refuses one made with any other version. One that is to be
-    /// migrated is copied whole first ([`before_migration`]), and is refused where the copy cannot be taken.
+    /// lacks migrations the program has; refuses one that holds a migration the program does not have, and one with
+    /// tables and no record of any. One that is to be migrated is copied whole first ([`before_migration`]), and is
+    /// refused where the copy cannot be taken.
     pub fn open(path: impl AsRef<Path>) -> Result<Store, Fault> {
         let store = Store::start(Connection::open(path)?)?;
         // A write-ahead log, so that what reads the database is not held up by what writes it. It is set once the
@@ -481,70 +524,18 @@ impl Store {
     }
 
     fn start(mut db: Connection) -> Result<Store, Fault> {
-        db.pragma_update(None, "foreign_keys", "ON")?;
-        // A database made with an earlier version is copied whole before it is migrated. SQLite takes no such copy
-        // inside a transaction, so it is taken ahead of the one that migrates, which reads the version again.
-        if let Some(earlier @ 1..SCHEMA_VERSION) = version(&db)? {
-            before_migration::copy(&db, earlier)?;
+        set_up(&db)?;
+        let known = known();
+        // A database that is to be changed by the opening is copied whole before it is. SQLite takes no such copy
+        // inside a transaction, so it is taken ahead of the one that migrates, which reads what was done again.
+        if let Some(done) = migrate::to_do(&db, &known)? {
+            before_migration::copy(&db, done)?;
         }
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let objects: u64 = tx.query_row("SELECT count(*) FROM sqlite_master", [], |row| row.get(0))?;
-        if objects == 0 {
-            tx.execute_batch(SCHEMA)?;
-            tx.execute("INSERT INTO schema_version (version) VALUES (?1)", [SCHEMA_VERSION])?;
-        } else {
-            let found = version(&tx)?;
-            match found {
-                Some(SCHEMA_VERSION) => {}
-                // Made with an earlier version: each migration from it on is run, in this transaction, each replacing
-                // the version's one row with its own.
-                Some(earlier @ 1..SCHEMA_VERSION) => {
-                    migrate(&tx, earlier, SCHEMA_VERSION)?;
-                }
-                _ => {
-                    return Err(Fault::Schema {
-                        found,
-                        expected: SCHEMA_VERSION,
-                    });
-                }
-            }
-        }
+        bring(&tx, &known, None)?;
         tx.commit()?;
         Ok(Store { db })
     }
-}
-
-/// Brings a database of version `from` of the schema to version `to`, by the migrations between, each with its step.
-/// A test makes a database of an earlier version by it.
-pub fn migrate(db: &Connection, from: u32, to: u32) -> Result<(), Fault> {
-    let between = (from as usize)
-        .checked_sub(1)
-        .zip((to as usize).checked_sub(1))
-        .and_then(|(start, end)| MIGRATIONS.get(start..end))
-        .ok_or_else(|| Fault::Database(format!("there are no migrations from version {from} to version {to}")))?;
-    for migration in between {
-        db.execute_batch(migration.sql)?;
-        if let Some(then) = migration.then {
-            then(db)?;
-        }
-    }
-    Ok(())
-}
-
-/// The version of the schema a database says it was made with; none where it has no table of the version, as a new
-/// one, or no row in it.
-fn version(db: &Connection) -> Result<Option<u32>, Fault> {
-    let has_version: bool = db.query_row(
-        "SELECT count(*) > 0 FROM sqlite_master WHERE type = 'table' AND name = 'schema_version'",
-        [],
-        |row| row.get(0),
-    )?;
-    if !has_version {
-        return Ok(None);
-    }
-    Ok(db
-        .query_row("SELECT version FROM schema_version", [], |row| row.get(0))
-        .optional()?)
 }
 
 impl Storage for Store {
@@ -626,68 +617,58 @@ impl Storage for Store {
         Ok(())
     }
 
-    fn everything_paused(&self) -> Result<Option<EverythingPaused>, Fault> {
-        let latest = (self.db)
-            .query_row(
-                "SELECT paused, pauser, time FROM everything_paused ORDER BY n DESC LIMIT 1",
-                [],
-                |row| Ok((row.get::<_, bool>(0)?, row.get::<_, String>(1)?, row.get::<_, u64>(2)?)),
-            )
-            .optional()?;
-        let Some((true, pauser, time)) = latest else {
-            return Ok(None);
-        };
-        Ok(Some(EverythingPaused {
-            since: Time(time),
-            by: tables::from_name("everything_paused", pauser)?,
-        }))
+    fn keep_pause_batch(&mut self, at: Time) -> Result<u64, Fault> {
+        execute(&self.db, "INSERT INTO pause_batches (time) VALUES (?1)", [at.0])?;
+        Ok((self.db).last_insert_rowid() as u64)
     }
 
-    fn pause_everything(&mut self, paused: bool, by: Pauser, at: Time) -> Result<(), Fault> {
-        let pauser = tables::name("everything_paused", &by)?;
-        (self.db).execute(
-            "INSERT INTO everything_paused (paused, pauser, time) VALUES (?1, ?2, ?3)",
-            rusqlite::params![paused, pauser, at.0],
+    fn pause_batches(&self) -> Result<Vec<PauseBatch>, Fault> {
+        let mut query = cached(&self.db, "SELECT n, time FROM pause_batches ORDER BY n")?;
+        let rows = query.query_map([], |row| Ok((row.get::<_, u64>(0)?, row.get::<_, u64>(1)?)))?;
+        let mut batches = Vec::new();
+        for row in rows {
+            let (n, time) = row?;
+            batches.push(PauseBatch { n, time: Time(time) });
+        }
+        Ok(batches)
+    }
+
+    fn end_retired_pause(&mut self, at: Time) -> Result<(), Fault> {
+        execute(
+            &self.db,
+            "INSERT INTO switches (switch, is_on, by, time) VALUES (?1, 0, ?2, ?3)",
+            rusqlite::params![RETIRED_PAUSE, tables::name("switches", &Pauser::Engine)?, at.0],
         )?;
         Ok(())
     }
 
     fn keeping_warm(&self) -> Result<bool, Fault> {
-        let latest = (self.db)
-            .query_row("SELECT warm FROM keep_warm ORDER BY n DESC LIMIT 1", [], |row| {
-                row.get::<_, bool>(0)
-            })
-            .optional()?;
-        Ok(latest.unwrap_or(true))
+        Ok(self
+            .latest(Switch::KeepWarm)?
+            // default: a switch that was never switched stands at its documented default.
+            .map_or(Switch::KeepWarm.default(), |(on, ..)| on))
     }
 
     fn keep_warm(&mut self, warm: bool, at: Time) -> Result<(), Fault> {
-        (self.db).execute(
-            "INSERT INTO keep_warm (warm, time) VALUES (?1, ?2)",
-            rusqlite::params![warm, at.0],
-        )?;
-        Ok(())
+        self.keep_switch(Switch::KeepWarm, warm, Pauser::Owner, at)
     }
 
     fn moving_on(&self) -> Result<bool, Fault> {
-        let latest = (self.db)
-            .query_row("SELECT moving FROM moving_on ORDER BY n DESC LIMIT 1", [], |row| {
-                row.get::<_, bool>(0)
-            })
-            .optional()?;
-        Ok(latest.unwrap_or(false))
+        Ok(self
+            .latest(Switch::MovingOn)?
+            // default: a switch that was never switched stands at its documented default.
+            .map_or(Switch::MovingOn.default(), |(on, ..)| on))
     }
 
     fn set_moving_on(&mut self, moving: bool, at: Time) -> Result<(), Fault> {
-        (self.db).execute(
-            "INSERT INTO moving_on (moving, time) VALUES (?1, ?2)",
-            rusqlite::params![moving, at.0],
-        )?;
-        Ok(())
+        self.keep_switch(Switch::MovingOn, moving, Pauser::Owner, at)
     }
 
     fn accounts(&self) -> Result<Vec<AccountRecord>, Fault> {
-        let mut query = (self.db).prepare("SELECT name, what, time, taker, left_resets FROM accounts ORDER BY n")?;
+        let mut query = cached(
+            &self.db,
+            "SELECT name, what, time, taker, left_resets FROM accounts ORDER BY n",
+        )?;
         let rows = query.query_map([], |row| {
             Ok((
                 row.get::<_, String>(0)?,
@@ -714,7 +695,8 @@ impl Storage for Store {
     fn keep_account(&mut self, record: &AccountRecord) -> Result<(), Fault> {
         let what = tables::name("accounts", &record.what)?;
         let taker = tables::name("accounts", &record.taker)?;
-        (self.db).execute(
+        execute(
+            &self.db,
             "INSERT INTO accounts (name, what, time, taker, left_resets) VALUES (?1, ?2, ?3, ?4, ?5)",
             rusqlite::params![record.name, what, record.at.0, taker, record.left_resets.map(|t| t.0)],
         )?;
@@ -722,7 +704,7 @@ impl Storage for Store {
     }
 
     fn stops(&self) -> Result<Vec<StopRecord>, Fault> {
-        let mut query = (self.db).prepare("SELECT what, time FROM stops ORDER BY n")?;
+        let mut query = cached(&self.db, "SELECT what, time FROM stops ORDER BY n")?;
         let rows = query.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, u64>(1)?)))?;
         let mut records = Vec::new();
         for row in rows {
@@ -737,15 +719,24 @@ impl Storage for Store {
 
     fn keep_stop(&mut self, record: &StopRecord) -> Result<(), Fault> {
         let what = tables::name("stops", &record.what)?;
-        (self.db).execute(
+        execute(
+            &self.db,
             "INSERT INTO stops (what, time) VALUES (?1, ?2)",
             rusqlite::params![what, record.at.0],
         )?;
         Ok(())
     }
 
+    fn add_observation(&mut self, new: &NewObservation, at: Time) -> Result<u64, Fault> {
+        Observations::insert(&mut self.db, new, at)
+    }
+
+    fn engine_observations(&self) -> Result<Vec<Observation>, Fault> {
+        Observations::read_kept(&self.db, true)
+    }
+
     fn slots_set(&self) -> Result<Vec<SlotsRecord>, Fault> {
-        let mut query = (self.db).prepare("SELECT slots, time FROM slots_set ORDER BY n")?;
+        let mut query = cached(&self.db, "SELECT slots, time FROM slots_set ORDER BY n")?;
         let rows = query.query_map([], |row| Ok((row.get::<_, usize>(0)?, row.get::<_, u64>(1)?)))?;
         let mut records = Vec::new();
         for row in rows {
@@ -756,24 +747,36 @@ impl Storage for Store {
     }
 
     fn keep_slots(&mut self, record: &SlotsRecord) -> Result<(), Fault> {
-        (self.db).execute(
+        execute(
+            &self.db,
             "INSERT INTO slots_set (slots, time) VALUES (?1, ?2)",
             rusqlite::params![record.slots, record.at.0],
         )?;
         Ok(())
     }
 
-    fn everything_pauses(&self) -> Result<Vec<PauseOfEverything>, Fault> {
-        let mut query = (self.db).prepare("SELECT paused, pauser, time FROM everything_paused ORDER BY n")?;
-        let rows = query.query_map([], |row| {
+    fn nightly_reads(&self) -> Result<Vec<NightlyRead>, Fault> {
+        nightly::all(&self.db)
+    }
+
+    fn keep_nightly(&mut self, read: &NightlyRead) -> Result<(), Fault> {
+        nightly::keep(&self.db, read)
+    }
+
+    fn retired_pauses(&self) -> Result<Vec<RetiredPause>, Fault> {
+        let mut query = cached(
+            &self.db,
+            "SELECT is_on, by, time FROM switches WHERE switch = ?1 ORDER BY n",
+        )?;
+        let rows = query.query_map([RETIRED_PAUSE], |row| {
             Ok((row.get::<_, bool>(0)?, row.get::<_, String>(1)?, row.get::<_, u64>(2)?))
         })?;
         let mut pauses = Vec::new();
         for row in rows {
             let (paused, pauser, time) = row?;
-            pauses.push(PauseOfEverything {
+            pauses.push(RetiredPause {
                 paused,
-                by: tables::from_name("everything_paused", pauser)?,
+                by: tables::from_name("switches", pauser)?,
                 at: Time(time),
             });
         }

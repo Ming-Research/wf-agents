@@ -185,10 +185,11 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
         };
         // What the block of main says as a watch reads its head, in the words its definition gives: the same in every
         // flow, whose engine's data are shared. Filled with the name of the project's main branch, which the settings give.
-        let main_says = (flows.iter().flat_map(|flow| flow.blocks.values()))
+        // The compiler refuses a block of main that gives none; where no flow has a block of main, the head is said as it
+        // is, and no block takes it.
+        let main_says: Option<String> = (flows.iter().flat_map(|flow| flow.blocks.values()))
             .find(|block| block.writers.outside.as_deref() == Some(carry::MAIN))
-            .and_then(|block| block.writes.get("text").map(str::to_string))
-            .unwrap_or_default();
+            .map(|block| block.writes.must(driver::TEXT).to_string());
         // The copies of the database are kept where the real carriers are, as the settings say; a script keeps none.
         let mut copies: Option<Keeping> = None;
         // The settings as the page shows them, beside those the engine runs with; a script has none.
@@ -239,12 +240,34 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
             }
         };
         // The watch of each project's main writes, through the loop, the block of main of each work of its items: the
-        // check before a merge then runs again when main has moved since it passed.
-        for carry::ProjectWatch { project, main, watch } in watches {
+        // check before a merge then runs again when main has moved since it passed. A head it cannot read is said to the
+        // loop as well, which keeps it for the owner's page.
+        for carry::ProjectWatch {
+            project,
+            main,
+            watch,
+            nightly,
+        } in watches
+        {
             let (handle, main_says) = (service.handle(), main_says.clone());
-            tokio::spawn(watch.run(move |head| {
-                let says = flow::agents::fill(&main_says, &[("main", &main), ("head", &head)]);
-                handle.outside(&project, carry::MAIN, &says);
+            // The nightly workflows the project's declaration names are read beside main, and the loop is told which
+            // they are, so that what it kept of a workflow the declaration no longer names is not shown.
+            if let Some(nightly) = nightly {
+                handle.nightly_declared(&project, nightly.workflows.clone());
+                let handle = handle.clone();
+                tokio::spawn(nightly.run(move |read| handle.nightly(read)));
+            }
+            tokio::spawn(watch.run(move |head| match head {
+                Ok(head) => {
+                    let says = match &main_says {
+                        Some(text) => flow::agents::fill(text, &[("main", &main), ("head", &head)]),
+                        None => head,
+                    };
+                    handle.outside(&project, carry::MAIN, &says);
+                }
+                // The block of main keeps the last head that was read, which holds back no work: what is not read is
+                // kept for the owner's page.
+                Err(why) => handle.main_unread(&project, &why),
             }));
         }
         // The page lays out what an agent is sent as a cell is entered, read from beside each flow, with the project's own
@@ -282,8 +305,7 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
             }
         };
         let router = web::with_works_and_copies(flows_shown, handle, levels, projects, times, talks, about);
-        // The observations are read, added to, changed and marked read through connections of their own to the store's
-        // file.
+        // The observations are read, added to and changed through connections of their own to the store's file.
         let router = router.merge(web::observations::router(
             service.handle(),
             data.join(store::FILE),
@@ -296,14 +318,13 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
         };
         println!("The owner's pages are at {}", works_page(address));
         println!("wf-agents {}", crate::VERSION);
-        let held = web::works::Engine::of(service.driver()).paused.map(|paused| paused.by);
-        if held == Some(web::works::Pauser::Engine) {
+        if web::works::Engine::of(service.driver()).paused_together.by_engine > 0 {
             println!(
-                "Works were going on when the engine stopped: every work is held until the owner has looked and lets \
-                 them go on with `wf-agents resume --all`."
+                "Works were going on when the engine stopped: each is paused until the owner has looked and lets them \
+                 go on with `wf-agents resume --all`."
             );
         }
-        match loop_and_server(service.run(inbox), web::serve(listener, router)).await {
+        match loop_and_server(service.run(inbox), web::serve(listener, router, page::FILES)).await {
             Ended::Loop(Ok(())) => {
                 println!("The engine stopped, as it was asked to. Started again, it goes on from the store.");
                 return ExitCode::SUCCESS;
@@ -359,7 +380,11 @@ fn installed(file: PathBuf, settings: &carry::Settings) -> Result<web::settings:
         }),
         running,
         declarations: BTreeMap::new(),
-        git: &carry::git::SAFE,
+        git: Box::new(carry::git::blocking_text),
+        priced: (crate::programs().programs())
+            .filter(|program| !program.reports_cost())
+            .map(|program| program.name().to_string())
+            .collect(),
     })
 }
 
@@ -482,11 +507,15 @@ fn script_projects(with: &With) -> Projects {
         With::Script(script) => script.file_stem().map(|stem| stem.to_string_lossy().into_owned()),
         With::Settings(_) => None,
     };
+    // default: the name is used only for a script, and a script path with no file stem cannot be read as a file, so
+    // `read_script` refuses it before the empty name is used; for settings the value is unused.
     Projects::one(&name.unwrap_or_default())
 }
 
 /// The checkout of the project whose repository holds this directory of a flow, where one does.
 fn holding(settings: &carry::Settings, shown: &Path) -> Option<PathBuf> {
+    // default: none is the answer where no project's checkout holds the flow's directory (as with a script), and the
+    // page says it has no checkout to read the declaration from.
     let shown = std::fs::canonicalize(shown).ok()?;
     (settings.projects.values())
         .map(|project| &project.repo)
@@ -732,6 +761,7 @@ fn read_script(script: &Path, flows: &[Compiled], compiled_all: bool, wrong: &mu
 #[cfg(test)]
 mod tests {
     use super::*;
+    use test_support::without_tables;
 
     #[test]
     fn a_second_engine_leaves_the_flows_of_the_first_as_they_are() {
@@ -810,11 +840,13 @@ mod tests {
         );
     }
 
-    /// The repository's own declaration, `wf-agents.toml`, with the command that checks the sample's project appended,
-    /// which is hosted in its local repository.
+    /// The repository's own declaration, `wf-agents.toml`, less its table of nightly workflows, which a project hosted
+    /// in its local repository cannot have (it has no schedule to read), with the command that checks the sample's
+    /// project appended, which is hosted in its local repository.
     fn declaration() -> String {
         let text = std::fs::read_to_string(flows().join("../wf-agents.toml")).expect("the declaration is read");
-        format!("{text}\n[local]\ncheck = \"./test.sh\"\n")
+        let own = without_tables(&text, &["[ci.nightly]"]);
+        format!("{own}\n[local]\ncheck = \"./test.sh\"\n")
     }
 
     /// A repository whose main holds the files the declaration names, and the declaration where one is given.
@@ -875,21 +907,6 @@ mod tests {
             git(&project.repo, &["update-ref", &kept, "refs/heads/main"]);
         }
         settings.projects.insert(name.to_string(), project);
-    }
-
-    /// The declaration less the tables headed by these lines, each with its keys.
-    fn without(text: &str, headers: &[&str]) -> String {
-        let mut kept = Vec::new();
-        let mut dropping = false;
-        for line in text.lines() {
-            if line.starts_with('[') {
-                dropping = headers.contains(&line.trim_end());
-            }
-            if !dropping {
-                kept.push(line);
-            }
-        }
-        kept.join("\n") + "\n"
     }
 
     // A variable the flows give every agent's program that the installation's settings also keep of the engine's
@@ -1031,19 +1048,19 @@ mod tests {
             &mut settings,
             dir.path(),
             "nolocal",
-            Some(&without(&good, &["[local]"])),
+            Some(&without_tables(&good, &["[local]"])),
             false,
         );
         with_project(
             &mut settings,
             dir.path(),
             "nopull",
-            Some(&without(&good, &["[pull_request]"])),
+            Some(&without_tables(&good, &["[pull_request]"])),
             true,
         );
         with_project(&mut settings, dir.path(), "unprotected", Some(&unprotected), false);
         // A GitHub project that declares no workflows is carried.
-        let no_ci = without(&good, &["[ci.fast]", "[ci.full]"]);
+        let no_ci = without_tables(&good, &["[ci.fast]", "[ci.full]"]);
         assert!(!no_ci.contains("[ci."), "{no_ci}");
         with_project(&mut settings, dir.path(), "noci", Some(&no_ci), true);
         // A fast workflow given less time than the CI is given to start (the settings' `github.start_minutes`, 10 for a

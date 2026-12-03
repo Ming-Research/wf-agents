@@ -19,6 +19,7 @@ import type {
   Pauser,
   Question,
   Region,
+  Remark,
   Spent,
   Summary,
   TalkMessage,
@@ -28,7 +29,7 @@ import type {
   Waited,
   WorkPage,
 } from '../works-api';
-import { outlineOf } from '../testing';
+import { outlineOf, stateKeyOf } from '../testing';
 import { itemName, workName } from '../works/words';
 import { MOCK_REPLY, MOCK_SECTIONS } from './mock';
 import type { Source } from './source';
@@ -301,6 +302,7 @@ export function fixtureItems(start = Date.now()): Items {
       added: start - hours * HOUR,
       paused: o.paused ?? null,
       now,
+      state: stateKeyOf({ now, cells, waits: o.waits ?? [] }),
       cells,
       waits: o.waits ?? [],
       spent: spentOf(o.dollars ?? 1.2, Math.min(hours, 1.5), o.rounds ?? 9),
@@ -685,50 +687,59 @@ export function stateItems(start = Date.now()): {
       until: { kind: 'checked', at: start + 2 * HOUR },
       holds: true,
       mayMove: false,
+      unchecked: false,
     },
   };
   /// How a work stands, and the question it waits for the owner to answer, where it waits for one.
   type State = { now: Now; cells: CellNow[]; waits?: Wait[]; paused?: Pauser; asks?: Question };
-  /// A work that waits at `cell` for the owner's answer to the question `q`, its first version, which recommends the
-  /// first option; `why` is what the wait says.
+  /// A work that waits at `cell` for the owner's answer to the question `q`, as it stands at its version, which
+  /// recommends the first option; `why` is what the wait says.
   const asking = (
     cell: string,
     why: string,
-    q: { name: string; engine: boolean; ask: string; options: [string, string][] },
+    q: { name: string; version: number; engine: boolean; ask: string; options: [string, string][]; remark?: Remark },
   ): State => ({
     now: { kind: 'waits', at: cell, on: [{ kind: 'answer', question: q.name }] },
     cells: cellsAt(cell, 'resting'),
-    waits: [wait(`answer-${q.name}`, why, { kind: 'answer', question: q.name, version: 1 })],
+    waits: [wait(`answer-${q.name}`, why, { kind: 'answer', question: q.name, version: q.version })],
     asks: {
       name: q.name,
       cell,
-      version: 1,
+      version: q.version,
       engine: q.engine,
       waits: true,
-      tree: false,
       withdrawn: null,
       ask: q.ask,
       options: q.options.map(([does, follows]) => ({ does, follows })),
       recommends: 1,
       answer: null,
+      ...(q.remark === undefined ? {} : { remark: q.remark }),
     },
   });
   /// How a work stands, by a name of the state the owner reads.
   const states: Record<string, State> = {
     问题等你回答: asking('research', 'Which of two scopes should the work take?', {
       name: 'scope',
+      version: 1,
       engine: false,
       ask: 'Which of two scopes should the work take?',
       options: [
         ['The console alone', 'the console takes the counts from the event; the works list keeps its timer.'],
         ['The console and the works list', 'both drop the timer, and the work changes twice as many files.'],
       ],
+      remark: {
+        version: 1,
+        at: start - 12 * MINUTE,
+        text:
+          '建议选 1。两处都改要动一倍的文件，works list 的定时器没有坏；#57「在工作页显示各评审的结论和对话」正要改它，到时一起去掉。',
+      },
     }),
     // As the engine asks it (`flow/agents/asks.toml`).
     改了受保护文件等你批准: asking('merge', 'This work changes files the project protects.', {
       name: 'protected_files',
+      version: 2,
       engine: true,
-      ask: 'This work changes files the project protects.\n\n`flow/agents/rules/general.md`: it gives none.',
+      ask: 'This work changes files the project protects.\n\n`flow/agents/rules/general.md` (+12 −9 words): it gives none.',
       options: [
         ['Let it merge', 'the change merges with the work as it stands.'],
         [
@@ -736,6 +747,12 @@ export function stateItems(start = Date.now()): {
           'the work takes the change back. It does not merge while it changes these files, unless you let a change to them merge.',
         ],
       ],
+      // Asked anew since the remark was written.
+      remark: {
+        version: 1,
+        at: start - 3 * HOUR,
+        text: '建议选 1。general.md 加的 12 个词只有一句，说的是以前每轮都有人做错的事；少的 9 个词是它替掉的。',
+      },
     }),
     退回到了上限等你放行: {
       now: { kind: 'waits', at: 'review_plan', on: [{ kind: 'limit', runs: 3 }] },
@@ -843,6 +860,7 @@ export function stateItems(start = Date.now()): {
       added: start - 5 * HOUR,
       paused: state.paused ?? null,
       now: state.now,
+      state: stateKeyOf({ now: state.now, cells: state.cells, waits: state.waits ?? [] }),
       cells: state.cells,
       waits: state.waits ?? [],
       spent: spentOf(1.5, 1, 12),
@@ -952,10 +970,10 @@ export function stateItems(start = Date.now()): {
   const [, , plan] = MOCK_SECTIONS;
   over('跟进的条目', [
     follow(s('代理这一轮在跑'), [
-      { kind: 'section', block: plan },
-      { kind: 'reply', block: MOCK_REPLY.block, at: MOCK_REPLY.at },
+      { kind: 'section', block: plan, read: FOLLOWED_READ },
+      { kind: 'reply', block: MOCK_REPLY.block, at: MOCK_REPLY.at, version: MOCK_REPLY.version },
     ]),
-    follow(s('合并了'), [{ kind: 'section', block: plan }]),
+    follow(s('合并了'), [{ kind: 'section', block: plan, read: null }]),
     follow(s('取消了')),
     answered,
     waiting,
@@ -968,6 +986,10 @@ export function stateItems(start = Date.now()): {
 /// The latest place of each made-up work the owner follows: the areas new in it stand before it, and a clear up to it
 /// clears them all.
 const FOLLOWED_SEEN = 20;
+
+/// The place of the version of the made-up plan that a made-up work counts as read: the plan of the work under way is
+/// new with an earlier version to be compared with, and the plan of the work merged has none, so that it is lit whole.
+const FOLLOWED_READ = 12;
 
 /// The made-up items, each some item depends on given its main dependent, which the engine's store keeps of real
 /// items: here the first by number of the items that depend on it.
@@ -1028,7 +1050,6 @@ const QUESTIONS: Record<number, Question[]> = {
       version: 2,
       engine: false,
       waits: true,
-      tree: true,
       withdrawn: null,
       ask: 'Should a stale run be abandoned at once or kept a day?',
       options: [
@@ -1044,7 +1065,6 @@ const QUESTIONS: Record<number, Question[]> = {
       version: 1,
       engine: false,
       waits: false,
-      tree: false,
       withdrawn: null,
       ask: 'How long may a run rest before it is stale?',
       options: [
@@ -1131,7 +1151,7 @@ export function fixtureSource(start = Date.now(), projects = 1, states = false):
     const c: Changed = { works: [work], items: true, copies: false, accounts: false, observations: false };
     window.setTimeout(() => listeners.forEach((on) => on(c)), 0);
   };
-  const change = (s: Summary, what: Act) => {
+  const apply = (s: Summary, what: Act) => {
     const ended = s.now.kind === 'merged' || s.now.kind === 'cancelled';
     switch (what.kind) {
       case 'answer': {
@@ -1190,6 +1210,11 @@ export function fixtureSource(start = Date.now(), projects = 1, states = false):
         throw new Error(`The made-up items do not take ${what.kind}`);
     }
   };
+  /// An act on a made-up work, after which its state is the one the engine would give it.
+  const change = (s: Summary, what: Act) => {
+    apply(s, what);
+    s.state = stateKeyOf({ now: s.now, cells: s.cells, waits: s.waits ?? [] });
+  };
   return {
     items: {
       // Each work with the questions the owner may answer ahead counted as the engine counts them, from the questions
@@ -1239,10 +1264,10 @@ export function fixtureSource(start = Date.now(), projects = 1, states = false):
       try {
         const s = itemFound(item).work;
         const kept = talks.get(item) ?? [];
-        if (said.text.trim() === '') throw new Error('A message says something: give it words.');
+        if (said.text.trim() === '') throw new Error("A message of the item's talk says nothing.");
         if (said.after > kept.length)
           throw new Error(
-            `The message says it read up to message ${said.after}, and the talk of item ${itemName(item)} holds ${kept.length}.`,
+            `The message says the talk was read up to message ${said.after}, and the talk holds ${kept.length}.`,
           );
         const n = kept.length + 1;
         talks.set(item, [...kept, { n, at: Date.now(), from: said.from, after: said.after, text: said.text }]);

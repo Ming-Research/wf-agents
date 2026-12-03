@@ -14,9 +14,9 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use driver::red_main::RedTest;
+use driver::red_main::{Known, RedCheck, RedTest};
 use service::{Along, Hosting, Saying};
-use tokio::sync::oneshot;
+use tokio::sync::watch;
 use work::Left;
 
 use crate::host::Asking;
@@ -31,7 +31,7 @@ struct Slot<R> {
     /// The reply, until it is used.
     reply: Option<R>,
     /// The way to tell what carries it out to stop, until it is told.
-    stop: Option<oneshot::Sender<()>>,
+    stop: Option<watch::Sender<bool>>,
 }
 
 /// What a carrier does with a round that could not be carried out.
@@ -43,15 +43,16 @@ pub(crate) enum Failing<R> {
 }
 
 /// What carries a round or a call out is told by this to stop. It may be waited for again and again, as between the
-/// looks of a wait: once told, it comes at once each time. Through it, too, what carries it out says where it stands as
-/// it goes, and what the host found of the work, where it was given the way to.
+/// looks of a wait, and by several waits at once: once told, it comes at once each time. Through it, too, what carries
+/// it out says where it stands as it goes, and what the host found of the work, where it was given the way to; all of
+/// it is used through a shared reference, so that waits that go on together share one.
 pub(crate) struct Stop {
-    /// The way it is told, until it was told or can no longer be.
-    told: Option<oneshot::Receiver<()>>,
-    /// Whether it was told.
-    stopped: bool,
-    /// The way to say where it stands, and what was said last; none where nobody listens.
-    saying: Option<(Saying, Option<Along>)>,
+    /// Where it is told: true once it was. Never told where the way to tell it was dropped.
+    told: watch::Receiver<bool>,
+    /// The way to say where it stands; none where nobody listens.
+    saying: Option<Saying>,
+    /// What each part of what is carried out says it stands at, and what was said last.
+    says: Mutex<Says>,
     /// The way to say what the host found of the work; none where nobody listens.
     hosting: Option<Hosting>,
     /// How long one test of the project's CI may run before it is stopped, in milliseconds, as the history of the
@@ -63,29 +64,49 @@ pub(crate) struct Stop {
     /// The tests that are red on the main of the work's project, which a failed test of a result of the tests an agent
     /// asked for is said to be among.
     red_on_main: Vec<RedTest>,
+    /// The named checks that are red on the main of the work's project, which a failed check of a result is said to be
+    /// among.
+    red_checks_on_main: Vec<RedCheck>,
+    /// What the readings on the heads of main said of each test and each named check when the round began.
+    known_on_main: Vec<Known>,
+    /// When what is carried out began, as the work's records say it, so that a host that looks for what it began for it
+    /// before finds it however long ago, and the engine started again since; none where nothing says.
+    began: Option<work::Time>,
+}
+
+/// Where what is carried out stands, as it says it, and what was said last of it.
+#[derive(Default)]
+struct Says {
+    /// Where each part of what is carried out stands, by its place among the parts, where it says.
+    parts: Vec<Option<Along>>,
+    /// What was said last; none where nothing was said yet, or it was said not to stand anywhere.
+    said: Option<Along>,
 }
 
 impl Stop {
     /// A stop that is never told: of what runs to its end once begun, as a keep-warm ping does.
     pub(crate) fn never() -> Stop {
-        Stop::new(oneshot::channel().1)
+        Stop::new(watch::channel(false).1)
     }
 
-    fn new(told: oneshot::Receiver<()>) -> Stop {
+    fn new(told: watch::Receiver<bool>) -> Stop {
         Stop {
-            told: Some(told),
-            stopped: false,
+            told,
             saying: None,
+            says: Mutex::new(Says::default()),
             hosting: None,
             test_time: None,
             fast_medians: Arc::default(),
             red_on_main: Vec::new(),
+            red_checks_on_main: Vec::new(),
+            known_on_main: Vec::new(),
+            began: None,
         }
     }
 
     /// The stop, through which where it stands is said this way.
     pub(crate) fn saying(mut self, saying: Saying) -> Stop {
-        self.saying = Some((saying, None));
+        self.saying = Some(saying);
         self
     }
 
@@ -113,6 +134,17 @@ impl Stop {
         self.fast_medians.get(test).copied()
     }
 
+    /// The stop, which gives the host the time what is carried out began, as the work's records say it.
+    pub(crate) fn began(mut self, began: Option<work::Time>) -> Stop {
+        self.began = began;
+        self
+    }
+
+    /// When what is carried out began, as the work's records say it; none where they do not.
+    pub(crate) fn began_at(&self) -> Option<work::Time> {
+        self.began
+    }
+
     /// The stop, which gives the host the tests that are red on the main of the work's project.
     pub(crate) fn red_on_main(mut self, red: Vec<RedTest>) -> Stop {
         self.red_on_main = red;
@@ -122,6 +154,29 @@ impl Stop {
     /// The tests that are red on the main of the work's project.
     pub(crate) fn red_tests(&self) -> &[RedTest] {
         &self.red_on_main
+    }
+
+    /// The stop, which gives the host the named checks that are red on the main of the work's project.
+    pub(crate) fn red_checks_on_main(mut self, red: Vec<RedCheck>) -> Stop {
+        self.red_checks_on_main = red;
+        self
+    }
+
+    /// The named checks that are red on the main of the work's project.
+    pub(crate) fn red_checks(&self) -> &[RedCheck] {
+        &self.red_checks_on_main
+    }
+
+    /// The stop, which gives the host what the readings on the heads of main said of each test and each named check.
+    pub(crate) fn known_on_main(mut self, known: Vec<Known>) -> Stop {
+        self.known_on_main = known;
+        self
+    }
+
+    /// What the readings on the head of main `head` said of each test and each named check, when the round began; none
+    /// where no reading ran on that head.
+    pub(crate) fn known_on(&self, head: &str) -> Option<&Known> {
+        self.known_on_main.iter().find(|known| known.head == head)
     }
 
     /// How long one test may run before it is stopped, in whole seconds rounded up, at least one; none where the
@@ -135,6 +190,14 @@ impl Stop {
     pub(crate) fn pulled(&self, number: u64, url: &str) {
         if let Some(hosting) = &self.hosting {
             hosting.pulled(number, url.to_string());
+        }
+    }
+
+    /// Says that the engine merged the work's branch, landing `commit` on main, whose tree is that of `checked`, the
+    /// commit the check judged.
+    pub(crate) fn merged(&self, checked: &str, commit: &str) {
+        if let Some(hosting) = &self.hosting {
+            hosting.merged(checked.to_string(), commit.to_string());
         }
     }
 
@@ -169,29 +232,60 @@ impl Stop {
         }
     }
 
+    fn says(&self) -> MutexGuard<'_, Says> {
+        // What is kept stays whole whatever panicked while it was held: each change is one assignment.
+        // default: `unwrap_or_else(PoisonError::into_inner)` takes the lock of a mutex a panicking thread poisoned,
+        // whose data are plain says that a panic cannot leave half written.
+        self.says.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// Says where what is carried out stands now, or that it no longer stands anywhere it says; said once for each
     /// change.
-    pub(crate) fn say(&mut self, along: Option<Along>) {
-        if let Some((saying, said)) = self.saying.as_mut()
-            && *said != along
+    pub(crate) fn say(&self, along: Option<Along>) {
+        let mut says = self.says();
+        self.say_once(&mut says, along);
+    }
+
+    /// Says where the part of what is carried out, among the parts that go on together, stands now: what is said is
+    /// where the first part that says it stands stands, so that what goes on together says one place, and it goes on to
+    /// the next part as that one ends ([`Stop::part_ended`]).
+    pub(crate) fn say_part(&self, part: usize, along: Along) {
+        let mut says = self.says();
+        if says.parts.len() <= part {
+            says.parts.resize(part + 1, None);
+        }
+        says.parts[part] = Some(along);
+        let first = says.parts.iter().flatten().next().cloned();
+        self.say_once(&mut says, first);
+    }
+
+    /// The part of what is carried out has ended, and stands nowhere: where another part says where it stands, that is
+    /// what is said now; where none does, nothing is said, so that the place the last stood at stays.
+    pub(crate) fn part_ended(&self, part: usize) {
+        let mut says = self.says();
+        if let Some(slot) = says.parts.get_mut(part) {
+            *slot = None;
+        }
+        if let Some(first) = says.parts.iter().flatten().next().cloned() {
+            self.say_once(&mut says, Some(first));
+        }
+    }
+
+    fn say_once(&self, says: &mut Says, along: Option<Along>) {
+        if let Some(saying) = &self.saying
+            && says.said != along
         {
             saying.say(along.clone());
-            *said = along;
+            says.said = along;
         }
     }
 
     /// Comes once the round or the call is to stop, and at once each time after; never, where it is not.
-    pub(crate) async fn told(&mut self) {
-        if self.stopped {
+    pub(crate) async fn told(&self) {
+        // Each wait looks at its own copy of where it is told, so that waits that go on together do not share a place in
+        // it; a way to tell it that was dropped without telling it never tells it.
+        if self.told.clone().wait_for(|told| *told).await.is_ok() {
             return;
-        }
-        if let Some(told) = self.told.as_mut() {
-            let said = told.await;
-            self.told = None;
-            if said.is_ok() {
-                self.stopped = true;
-                return;
-            }
         }
         std::future::pending::<()>().await;
     }
@@ -206,6 +300,7 @@ impl<K: Ord + Copy, R> Held<K, R> {
 
     fn slots(&self) -> MutexGuard<'_, BTreeMap<K, Slot<R>>> {
         // What is held stays whole whatever panicked while it was held: each change is one insert, take or remove.
+        // default: a poisoned lock is taken as it is because each change to the slots is one insert, take or remove.
         self.slots.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -216,7 +311,7 @@ impl<K: Ord + Copy, R> Held<K, R> {
         if slots.contains_key(&key) {
             return None;
         }
-        let (stop, told) = oneshot::channel();
+        let (stop, told) = watch::channel(false);
         let slot = Slot {
             reply: Some(reply),
             stop: Some(stop),
@@ -270,8 +365,10 @@ impl<K: Ord + Copy, R> Held<K, R> {
             );
             return Some((reply, false));
         };
-        match slot.stop.take().map(|stop| stop.send(())) {
+        match slot.stop.take().map(|stop| stop.send(true)) {
             Some(Ok(())) => None,
+            // default: a stop that cannot be sent has no receiver: what carried it out has ended, and the reply still
+            // held is the one given, as the comment above says.
             _ => slot.reply.take().map(|reply| (reply, true)),
         }
     }
@@ -312,17 +409,19 @@ mod tests {
         assert!(held.hold(1, "again").is_some(), "its answer taken, it is forgotten");
     }
 
-    #[tokio::test]
+    // A stop not yet told does not come within a time, and one told comes at once each time it is waited for. The
+    // runtime's clock is stopped, so that each time passes at once.
+    #[tokio::test(start_paused = true)]
     async fn a_stop_may_be_waited_for_again_and_comes_at_once_once_told() {
         let held: Held<u8, ()> = Held::new();
-        let mut stop = held.hold(1, ()).expect("held");
+        let stop = held.hold(1, ()).expect("held");
         let soon = std::time::Duration::from_millis(50);
         assert!(tokio::time::timeout(soon, stop.told()).await.is_err(), "not yet told");
         held.stop(1, ());
         for _ in 0..3 {
             assert!(tokio::time::timeout(soon, stop.told()).await.is_ok(), "told");
         }
-        let mut never = Stop::never();
+        let never = Stop::never();
         for _ in 0..3 {
             assert!(tokio::time::timeout(soon, never.told()).await.is_err(), "never told");
         }
@@ -334,7 +433,7 @@ mod tests {
         let reply = service::CallReply::new(store::WorkNumber(1), decide::CallId(2), to);
         let saying = reply.saying();
         let held: Held<u8, service::CallReply> = Held::new();
-        let mut stop = held.hold(1, reply).expect("held").saying(saying);
+        let stop = held.hold(1, reply).expect("held").saying(saying);
         let first = Along::Runs {
             at: "https://github.example/actions/runs/1".to_string(),
             queued_for: None,
@@ -361,6 +460,37 @@ mod tests {
         assert_eq!(said, [Some(first.clone()), None, Some(runs)]);
         // Where nobody listens, nothing is said.
         Stop::never().say(Some(first));
+    }
+
+    #[test]
+    fn parts_that_go_on_together_say_the_place_of_the_first_that_says_one_and_nothing_where_all_have_ended() {
+        let (to, mut came) = tokio::sync::mpsc::unbounded_channel();
+        let reply = service::CallReply::new(store::WorkNumber(1), decide::CallId(2), to);
+        let saying = reply.saying();
+        let held: Held<u8, service::CallReply> = Held::new();
+        let stop = held.hold(1, reply).expect("held").saying(saying);
+        let at = |run: u64| Along::Runs {
+            at: format!("https://github.example/actions/runs/{run}"),
+            queued_for: None,
+        };
+        // The second part says first: it is the only one that says where it stands. The first says next, and its place
+        // is said as it comes before the second's; the second saying again changes nothing said.
+        stop.say_part(1, at(2));
+        stop.say_part(0, at(1));
+        stop.say_part(1, at(2));
+        // The first ends: the place of the second is said. It ends too: nothing is said, the last place stays.
+        stop.part_ended(0);
+        stop.part_ended(1);
+        stop.part_ended(1);
+        // A part that says again after the others ended says its place, and one that ended is said no more.
+        stop.say_part(0, at(3));
+        let mut said = Vec::new();
+        while let Ok(message) = came.try_recv() {
+            if let service::Message::Along { along, .. } = message {
+                said.push(along);
+            }
+        }
+        assert_eq!(said, [Some(at(2)), Some(at(1)), Some(at(2)), Some(at(3))]);
     }
 
     #[test]

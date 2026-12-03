@@ -14,16 +14,18 @@ engine = { path = "../engine" }
 flow = { path = "../flow" }
 serde.workspace = true
 store = { path = "../store" }
-tokio = { version = "1.53.1", features = ["rt", "sync", "time"] }
+tokio = { workspace = true, features = ["rt", "sync", "time"] }
 toml.workspace = true
 # How many columns a character of a title takes (UAX #11, East Asian Width).
-unicode-width = "0.2.3"
+unicode-width.workspace = true
 work = { path = "../work" }
 
 [dev-dependencies]
 tempfile.workspace = true
+test_support = { path = "../test_support" }
+third-party = { path = "../third-party" }
 # Time paused in the tests, so that the rounds the script times end in a known order at known times.
-tokio = { version = "1.53.1", features = ["macros", "rt", "sync", "test-util", "time"] }
+tokio = { workspace = true, features = ["macros", "rt", "sync", "test-util", "time"] }
 
 [lints]
 workspace = true

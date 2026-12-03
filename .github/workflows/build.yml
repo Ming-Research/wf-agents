@@ -10,8 +10,7 @@ name: build
 # Where that run is not there, is still going or is red, there is nothing to install, and the install says so.
 #
 # It is the one job that builds off the owner's own machine: it runs on GitHub's macOS machine on arm64, because the
-# program is for that machine and the runners of the owner's build machine are Linux (decision
-# `wf-agents-ci-runs-on-the-owners-machine`).
+# program is for that machine and the runners of the owner's build machine are Linux.
 # The repository is public, so such a run costs nothing. It reads the repository and nothing else: it has no token that
 # writes, and the artifact holds only what the repository holds.
 run-name: build ${{ github.sha }}
@@ -47,7 +46,7 @@ jobs:
           node-version: 24
           cache: npm
           cache-dependency-path: client/package-lock.json
-      # The page is built into the program (crates/web/build.rs), so it is built before the program is.
+      # The page is built into the program (crates/page/build.rs), so it is built before the program is.
       - name: Build the page
         working-directory: client
         run: |

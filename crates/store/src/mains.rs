@@ -8,13 +8,20 @@
 //! - A dependency chosen as the main one ([`ItemChange::Main`](crate::ItemChange::Main)) takes the place of the one
 //!   before it.
 //! - The main one goes when its dependency is taken away, or the item it is of is cancelled, and one of those left is
-//!   chosen. A cancel takes no dependency away (decision `a-cancelled-item-keeps-its-place`): where every item that
-//!   depends on the item is cancelled, the main one stays where it was, and goes as soon as an item not cancelled comes
-//!   to depend on the item, or one that does is reopened.
+//!   chosen. A cancel takes no dependency away: where every item that depends on the item is cancelled, the main one
+//!   stays where it was, and goes as soon as an item not cancelled comes to depend on the item, or one that does is
+//!   reopened.
 //!
-//! Where one is chosen, it is of the dependencies on the item one of an item not cancelled before one of a cancelled
-//! item, then one of an item of the item's own project before one of another, as the page draws each project's tree
-//! apart, then the earliest made, then that of the item of the lowest number ([`settled`]).
+//! Where one is chosen, it is of the dependencies on the item one that goes round no other ([`detours`]), then one of
+//! an item not cancelled before one of a cancelled item, then one of an item of the item's own project before one of
+//! another, as the page draws each project's tree apart, then the earliest made, then that of the item of the lowest
+//! number ([`settled`]).
+//!
+//! A main dependency goes round where the item it is of reaches the item depended on through another item that depends
+//! on it too and is of the same project: the item would stand beside the one it waits for, under the same item. Some
+//! dependent of an item never goes round, as there is no cycle, so the choice always has one to take. A main dependency
+//! that stays is not looked at again, so one that goes round stays until it is changed: the driver refuses an act that
+//! would make one, and the store keeps what it is given.
 //!
 //! The store keeps a row each time the main dependency of an item changes (`mains`), so that its rows are only added
 //! to: the latest row of an item names its main dependency, or none once nothing depends on it.
@@ -24,11 +31,109 @@ use std::collections::{BTreeMap, BTreeSet};
 use rusqlite::{Connection, params};
 use work::Time;
 
-use crate::{Fault, Item, ItemNumber, WorkNumber, items};
+use crate::{Fault, Item, ItemNumber, WorkNumber, cached, execute, items};
 
 /// The main dependency of each item that some item depends on: by that item, the item whose dependency on it is the
 /// main one.
 pub type Mains = BTreeMap<ItemNumber, ItemNumber>;
+
+/// A main dependency that goes round: the main dependency of `of` is that of `main`, which reaches `of` through
+/// `through`, another item of `of`'s project that depends on `of`. `of` is to stand under `through`, the one of those
+/// `main` reaches that reaches no other.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Detour {
+    pub of: ItemNumber,
+    pub main: ItemNumber,
+    pub through: ItemNumber,
+}
+
+/// What each item reaches through what it depends on, worked out once for each item asked.
+struct Reach<'a> {
+    depends_on: BTreeMap<ItemNumber, &'a [ItemNumber]>,
+    reached: BTreeMap<ItemNumber, BTreeSet<ItemNumber>>,
+}
+
+impl<'a> Reach<'a> {
+    fn new(items: &'a [Item]) -> Self {
+        Reach {
+            depends_on: items
+                .iter()
+                .map(|item| (item.number, item.depends_on.as_slice()))
+                .collect(),
+            reached: BTreeMap::new(),
+        }
+    }
+
+    /// The items `item` depends on, and those they depend on, and so on; not `item`, there being no cycle.
+    fn from(&mut self, item: ItemNumber) -> &BTreeSet<ItemNumber> {
+        if !self.reached.contains_key(&item) {
+            let mut seen = BTreeSet::new();
+            let mut left = vec![item];
+            while let Some(next) = left.pop() {
+                // default: an item that depends on none is an empty list of the items it depends on.
+                for on in self.depends_on.get(&next).copied().unwrap_or_default() {
+                    if seen.insert(*on) {
+                        left.push(*on);
+                    }
+                }
+            }
+            self.reached.insert(item, seen);
+        }
+        &self.reached[&item]
+    }
+
+    /// Where `main`, a dependent of an item whose dependents of its own project are `siblings`, reaches the item through
+    /// one of them: the lowest-numbered of those it reaches that reaches no other. None where it reaches none, and for
+    /// a dependent of another project, which stands in another tree.
+    fn round(&mut self, main: ItemNumber, siblings: &[ItemNumber]) -> Option<ItemNumber> {
+        if siblings.len() < 2 || !siblings.contains(&main) {
+            return None;
+        }
+        let reached: Vec<ItemNumber> = (siblings.iter().copied())
+            .filter(|other| *other != main && self.from(main).contains(other))
+            .collect();
+        reached
+            .into_iter()
+            .find(|other| !siblings.iter().any(|third| self.from(*other).contains(third)))
+    }
+}
+
+/// Of the items that depend on `of`, those of the project `of` is of: the items that stand beside one another under the
+/// item `of` stands under.
+fn siblings(
+    of: ItemNumber,
+    by: impl Iterator<Item = ItemNumber>,
+    project: &BTreeMap<ItemNumber, Option<&str>>,
+) -> Vec<ItemNumber> {
+    by.filter(|dependent| project.get(dependent) == project.get(&of))
+        .collect()
+}
+
+/// Each main dependency of `mains`, of an item, that goes round, in the order of the items. Of the dependencies a main
+/// dependency is of, one of an item that does not depend on it, or of another project than the item's, goes round none.
+pub fn detours(items: &[Item], mains: &Mains) -> Vec<Detour> {
+    let project: BTreeMap<ItemNumber, Option<&str>> = (items.iter())
+        .map(|item| (item.number, item.project.as_deref()))
+        .collect();
+    let mut by: BTreeMap<ItemNumber, Vec<ItemNumber>> = BTreeMap::new();
+    for item in items {
+        for on in &item.depends_on {
+            by.entry(*on).or_default().push(item.number);
+        }
+    }
+    let mut reach = Reach::new(items);
+    (mains.iter())
+        .filter_map(|(of, main)| {
+            let siblings = siblings(*of, by.get(of)?.iter().copied(), &project);
+            let through = reach.round(*main, &siblings)?;
+            Some(Detour {
+                of: *of,
+                main: *main,
+                through,
+            })
+        })
+        .collect()
+}
 
 /// The main dependencies as a write leaves them. `kept` holds them as they stood before the write, with each one the
 /// write chose set over them in turn; `items`, and `cancelled`, the items whose works are cancelled, are as the write
@@ -48,6 +153,7 @@ pub fn settled(items: &[Item], cancelled: &BTreeSet<ItemNumber>, kept: &Mains) -
         }
     }
     let is_cancelled = |item: &ItemNumber| cancelled.contains(item);
+    let mut reach = Reach::new(items);
     (on.into_iter())
         .filter_map(|(of, by)| {
             let every_one_cancelled = by.iter().all(|(dependent, _)| is_cancelled(dependent));
@@ -55,7 +161,9 @@ pub fn settled(items: &[Item], cancelled: &BTreeSet<ItemNumber>, kept: &Mains) -
                 by.iter().any(|(dependent, _)| dependent == *main) && (every_one_cancelled || !is_cancelled(main))
             });
             let chosen = || {
+                let siblings = siblings(of, by.iter().map(|(dependent, _)| *dependent), &project);
                 (by.iter())
+                    .filter(|(dependent, _)| reach.round(*dependent, &siblings).is_none())
                     .min_by_key(|(dependent, made)| {
                         let other_project = project.get(dependent) != project.get(&of);
                         (is_cancelled(dependent), other_project, *made, *dependent)
@@ -118,11 +226,11 @@ pub(crate) fn settle(db: &Connection, at: Option<Time>, chosen: &[(ItemNumber, I
 /// How many cancels and how many reopens the store keeps of the work: a save that adds to either may change which
 /// dependency is the main one.
 pub(crate) fn ends(db: &Connection, work: WorkNumber) -> Result<(u64, u64), Fault> {
-    Ok(db.query_row(
+    Ok(cached(
+        db,
         "SELECT (SELECT count(*) FROM cancelled WHERE work = ?1), (SELECT count(*) FROM reopened WHERE work = ?1)",
-        [work.0],
-        |row| Ok((row.get(0)?, row.get(1)?)),
-    )?)
+    )?
+    .query_row([work.0], |row| Ok((row.get(0)?, row.get(1)?)))?)
 }
 
 /// Marks the main dependency of each item some item depends on, as the store first keeps them: each chosen as the
@@ -133,7 +241,8 @@ pub(crate) fn mark(db: &Connection) -> Result<(), Fault> {
 
 /// The main dependencies the store keeps: of each item, the one its latest row names, where that names one.
 fn kept(db: &Connection) -> Result<Mains, Fault> {
-    let mut query = db.prepare(
+    let mut query = cached(
+        db,
         "SELECT on_item, item FROM mains AS latest \
          WHERE n = (SELECT max(n) FROM mains WHERE on_item = latest.on_item)",
     )?;
@@ -149,7 +258,8 @@ fn kept(db: &Connection) -> Result<Mains, Fault> {
 
 /// The items whose works are cancelled: cancelled, and not reopened since.
 fn cancelled(db: &Connection) -> Result<BTreeSet<ItemNumber>, Fault> {
-    let mut query = db.prepare(
+    let mut query = cached(
+        db,
         "SELECT works.item FROM works \
          WHERE (SELECT max(at) FROM cancelled WHERE work = works.number) \
              > coalesce((SELECT max(at) FROM reopened WHERE work = works.number), -1)",
@@ -164,7 +274,8 @@ fn cancelled(db: &Connection) -> Result<BTreeSet<ItemNumber>, Fault> {
 
 /// Keeps that the main dependency of `of` is that of `main` from this time on, or that it has none.
 fn keep(db: &Connection, of: ItemNumber, main: Option<ItemNumber>, at: Option<Time>) -> Result<(), Fault> {
-    db.execute(
+    execute(
+        db,
         "INSERT INTO mains (on_item, item, at) VALUES (?1, ?2, ?3)",
         params![of.0, main.map(|main| main.0), at.map(|at| at.0)],
     )?;

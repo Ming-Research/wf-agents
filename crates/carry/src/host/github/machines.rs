@@ -67,6 +67,7 @@ impl Drop for Turn {
 
 impl std::fmt::Debug for Machines {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // default: a poisoned lock is taken over to print the names of the machines, a debug text.
         let of = self.of.lock().unwrap_or_else(PoisonError::into_inner);
         f.debug_struct("Machines")
             .field("of", &of.keys().collect::<Vec<_>>())
@@ -85,6 +86,7 @@ impl Machines {
 
     /// The machine of this label, made the first time it is named.
     fn machine(&self, label: &str) -> Arc<Machine> {
+        // default: a poisoned lock is taken over because the map of machines it guards is only added to and is sound.
         let mut of = self.of.lock().unwrap_or_else(PoisonError::into_inner);
         (of.entry(label.to_string()).or_insert_with(|| {
             Arc::new(Machine {
@@ -99,6 +101,7 @@ impl Machines {
     /// Whether a measurement holds the turn on the machine of this label: no machine is held that no measurement ever
     /// asked for.
     pub(crate) fn held(&self, label: &str) -> bool {
+        // default: a poisoned lock is taken over to read the map of machines, which is sound.
         let of = self.of.lock().unwrap_or_else(PoisonError::into_inner);
         of.get(label)
             .is_some_and(|machine| machine.turn.available_permits() == 0)
@@ -110,6 +113,7 @@ impl Machines {
         machine
             .sharing
             .lock()
+            // default: a poisoned lock is taken over to add to the list of projects sharing a machine, which is sound.
             .unwrap_or_else(PoisonError::into_inner)
             .push(busy);
     }
@@ -124,7 +128,7 @@ impl Machines {
         label: &str,
         work: WorkNumber,
         poll: Duration,
-        stop: &mut Stop,
+        stop: &Stop,
     ) -> Result<Option<Turn>, Failed> {
         let since = self
             .clock
@@ -159,6 +163,8 @@ impl Machines {
             _permit: permit,
         };
         loop {
+            // default: a poisoned lock is taken over, and a project that has been dropped (its weak link gone) has no
+            // runs to wait for, so leaving it out is correct.
             let sharing: Vec<Arc<dyn Busy>> = (machine.sharing.lock().unwrap_or_else(PoisonError::into_inner))
                 .iter()
                 .filter_map(Weak::upgrade)
@@ -217,13 +223,13 @@ mod tests {
     const POLL: Duration = Duration::from_millis(5);
 
     // Three requests for one machine take their turns one at a time in the order they came, each turn given only once
-    // the one before it is let go of; a request for another machine waits for none of them. Milliseconds alone; the one
-    // test of the order of the turns.
-    #[tokio::test]
+    // the one before it is let go of; a request for another machine waits for none of them. Nothing here runs a
+    // program, so its waits pass on the stopped clock; the one test of the order of the turns.
+    #[tokio::test(start_paused = true)]
     async fn requests_for_one_machine_take_their_turns_one_at_a_time_in_the_order_they_came() {
         let machines = Arc::new(Machines::new(Arc::new(Still(7))));
         let first = machines
-            .turn("14900k", WorkNumber(1), POLL, &mut Stop::never())
+            .turn("14900k", WorkNumber(1), POLL, &Stop::never())
             .await
             .unwrap()
             .expect("a turn");
@@ -231,9 +237,7 @@ mod tests {
         for n in 1..=2 {
             let (machines, to) = (machines.clone(), to.clone());
             tokio::spawn(async move {
-                let turn = machines
-                    .turn("14900k", WorkNumber(10 + n), POLL, &mut Stop::never())
-                    .await;
+                let turn = machines.turn("14900k", WorkNumber(10 + n), POLL, &Stop::never()).await;
                 to.send((n, "turn")).expect("sent");
                 tokio::time::sleep(Duration::from_millis(20)).await;
                 to.send((n, "done")).expect("sent");
@@ -243,7 +247,7 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         let other = machines
-            .turn("other", WorkNumber(2), POLL, &mut Stop::never())
+            .turn("other", WorkNumber(2), POLL, &Stop::never())
             .await
             .unwrap();
         assert!(other.is_some(), "another machine waits for none");
@@ -259,8 +263,8 @@ mod tests {
 
     // The one whose turn it is waits while a project sharing the machine lists a run there that has not completed, of
     // whichever project, looking again until none is; a project that measures on another machine is not looked at.
-    // Milliseconds alone; the one test that a run the turns do not know of holds the machine.
-    #[tokio::test]
+    // Its waits pass on the stopped clock; the one test that a run the turns do not know of holds the machine.
+    #[tokio::test(start_paused = true)]
     async fn the_turn_waits_while_any_project_lists_a_run_on_the_machine_that_has_not_completed() {
         let machines = Machines::new(Arc::new(Still(7)));
         let (firn, whitefoot, elsewhere) = (
@@ -273,8 +277,8 @@ mod tests {
         machines.share("14900k", weak(&whitefoot));
         machines.share("other", weak(&elsewhere));
         whitefoot.going.store(1, Ordering::SeqCst);
-        let mut stop = Stop::never();
-        let waiting = machines.turn("14900k", WorkNumber(1), POLL, &mut stop);
+        let stop = Stop::never();
+        let waiting = machines.turn("14900k", WorkNumber(1), POLL, &stop);
         tokio::pin!(waiting);
         tokio::select! {
             _ = &mut waiting => panic!("the turn is given while a run of whitefoot's is on the machine"),
@@ -288,20 +292,20 @@ mod tests {
 
     // A request that waits says that it waits for the machine, since when and behind which work, and says it again as
     // the work that has the turn changes; told to stop, it leaves the line and the next request is given the turn in
-    // its place. Milliseconds alone; the one test of what a wait says and of a stop while it waits.
-    #[tokio::test]
+    // its place. Its waits pass on the stopped clock; the one test of what a wait says and of a stop while it waits.
+    #[tokio::test(start_paused = true)]
     async fn a_request_says_behind_which_work_it_waits_and_leaves_the_line_when_told_to_stop() {
         let machines = Arc::new(Machines::new(Arc::new(Still(1_700_000_000_000))));
         let held: Held<u8, service::CallReply> = Held::new();
         let (to, mut came) = tokio::sync::mpsc::unbounded_channel();
         let reply = service::CallReply::new(WorkNumber(3), decide::CallId(4), to);
         let saying = reply.saying();
-        let mut stop = held.hold(1, reply).expect("held").saying(saying);
-        let first = (machines.turn("14900k", WorkNumber(9), POLL, &mut Stop::never()).await).unwrap();
+        let stop = held.hold(1, reply).expect("held").saying(saying);
+        let first = (machines.turn("14900k", WorkNumber(9), POLL, &Stop::never()).await).unwrap();
         let second = {
             let machines = machines.clone();
             tokio::spawn(async move {
-                let turn = machines.turn("14900k", WorkNumber(4), POLL, &mut Stop::never()).await;
+                let turn = machines.turn("14900k", WorkNumber(4), POLL, &Stop::never()).await;
                 tokio::time::sleep(Duration::from_secs(60)).await;
                 drop(turn);
             })
@@ -310,7 +314,7 @@ mod tests {
         let waits = {
             let machines = machines.clone();
             tokio::spawn(
-                async move { (machines.turn("14900k", WorkNumber(3), POLL, &mut stop).await).map(|t| t.is_some()) },
+                async move { (machines.turn("14900k", WorkNumber(3), POLL, &stop).await).map(|t| t.is_some()) },
             )
         };
         tokio::time::sleep(Duration::from_millis(10)).await;
@@ -334,7 +338,7 @@ mod tests {
         assert!(!waits.await.expect("ends").unwrap(), "told to stop, it has no turn");
         second.abort();
         let _ = second.await;
-        let next = (machines.turn("14900k", WorkNumber(5), POLL, &mut Stop::never()).await).unwrap();
+        let next = (machines.turn("14900k", WorkNumber(5), POLL, &Stop::never()).await).unwrap();
         assert!(next.is_some(), "the line goes on without the one that left it");
     }
 }
