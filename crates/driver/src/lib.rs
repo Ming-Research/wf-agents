@@ -1240,12 +1240,12 @@ impl Driver {
                     // version not kept; else it goes on, on the installed one.
                     None => match standing_of(&installed.flow, &work) {
                         Standing::Ended(end) => {
-                            work.onto(driver.taken(now), None, decide::Reading::default());
+                            work.onto(driver.taken_at(now), None, decide::Reading::default());
                             On::NotKept { end }
                         }
                         Standing::Going | Standing::AtFault => {
                             work.onto(
-                                driver.taken(now),
+                                driver.taken_at(now),
                                 Some(installed.version.clone()),
                                 decide::Reading::default(),
                             );
@@ -1269,7 +1269,7 @@ impl Driver {
                                 }
                             }
                             None => {
-                                versions::put_on(&mut work, driver.taken(now), Some(&*outline), &installed);
+                                versions::put_on(&mut work, driver.taken_at(now), Some(&*outline), &installed);
                                 installed.on()
                             }
                         }
@@ -1365,7 +1365,7 @@ impl Driver {
     }
 
     /// The time as a thing taken by the launch this driver runs on.
-    fn taken(&self, now: Time) -> Taken {
+    fn taken_at(&self, now: Time) -> Taken {
         Taken {
             at: now,
             launch: Some(self.launched.id),
@@ -1478,13 +1478,13 @@ impl Driver {
         let gate = self.holding();
         for event in first {
             effects.extend(
-                handle_held(&flow, &mut work, self.taken(now), event, taking, gate)
+                handle_held(&flow, &mut work, self.taken_at(now), event, taking, gate)
                     .map_err(|refused| Failed::refused(&flow, refused))?,
             );
         }
         let room = self.room(None, true, now);
         effects.extend(
-            handle_held(&flow, &mut work, self.taken(now), Event::Look, room, gate)
+            handle_held(&flow, &mut work, self.taken_at(now), Event::Look, room, gate)
                 .map_err(|refused| Failed::refused(&flow, refused))?,
         );
         let first = First {
