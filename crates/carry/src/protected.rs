@@ -53,6 +53,7 @@ use serde_json::{Value, json};
 use work::{Question, Way, Work};
 
 use crate::git::{self, Place};
+use crate::programs::Git;
 
 /// The options every diff of the look is given, so that it says the same whatever the repository's configuration and
 /// attributes say: no program the configuration names, no conversion an attribute names, every file shown as text, no
@@ -176,7 +177,7 @@ pub(crate) async fn change(place: &Place, base: &str, head: &str, paths: &[Strin
     args.extend(SAFE_DIFF);
     args.extend(["--raw", "-z", "--no-abbrev", base, head, "--"]);
     args.extend(paths.iter().map(String::as_str));
-    let raw = git::git(&place.dir, &args).await?;
+    let raw = git::git(Git::Read, &place.dir, &args).await?;
     let mut files = Vec::new();
     for (blobs, path) in raw_files(&raw)? {
         let literal = format!(":(literal){path}");
@@ -482,7 +483,7 @@ pub(crate) mod tests {
         if paths.is_empty() {
             return Ok(Change::default());
         }
-        let base = git::git(&place.dir, &["merge-base", main, head]).await?;
+        let base = git::git(Git::Read, &place.dir, &["merge-base", main, head]).await?;
         change(place, &base, head, paths).await
     }
 
@@ -510,9 +511,34 @@ pub(crate) mod tests {
         vec!["AGENTS.md".to_string(), "flow/".to_string()]
     }
 
-    /// The question's words, as the flow crate's tests write them.
+    /// The question's words, as the repository's flow files write them.
     fn words() -> AskProtected {
-        crate::returns::tests::words().asks.protected
+        crate::acts::beside().asks.protected
+    }
+
+    /// What the question says of a file before its change, by the words: the part of `file` up to `{diff}`, filled with
+    /// the file's path, the words the lines its change adds and those it removes hold, and why.
+    fn file_head(path: &str, added: usize, removed: usize, why: &str) -> String {
+        let (added, removed) = (added.to_string(), removed.to_string());
+        let words = words();
+        let head = words.file.split("{diff}").next().expect("the words give the change");
+        let places = [
+            ("path", path),
+            ("added", added.as_str()),
+            ("removed", removed.as_str()),
+            ("why", why),
+        ];
+        fill(head, &places)
+    }
+
+    /// What the question says before its files, by the words.
+    fn opening() -> String {
+        words()
+            .ask
+            .split("{files}")
+            .next()
+            .expect("the words give the files")
+            .to_string()
     }
 
     /// Why a return says the work changes each of these files, by its path.
@@ -555,7 +581,12 @@ pub(crate) mod tests {
         work: &Work,
         given: Option<&BTreeMap<String, String>>,
     ) -> Result<Looked, String> {
-        let base = git::git(&repo.project.repo, &["merge-base", "main", &place.reference()]).await?;
+        let base = git::git(
+            Git::Read,
+            &repo.project.repo,
+            &["merge-base", "main", &place.reference()],
+        )
+        .await?;
         look(place, Some(&base), &paths(), &words(), work, given).await
     }
 
@@ -619,6 +650,7 @@ pub(crate) mod tests {
                 engine: vec![question.clone()],
                 waits_for: None,
                 read: Vec::new(),
+                seen: Vec::new(),
                 protected: Default::default(),
             };
             work.back.insert((run, 1), back);
@@ -708,12 +740,13 @@ pub(crate) mod tests {
             "it recommends letting the change merge"
         );
         // Each file, with its reason in the work's words, and then its own change.
+        let guide_head = file_head("AGENTS.md", 1, 0, "The guide must say it.");
         let (guide, cell) = (
-            ask.find("- AGENTS.md. Why: The guide must say it.\n").expect(&ask),
-            ask.find("- flow/cell.toml. Why: The flow needs the cell.\n")
+            ask.find(&guide_head).expect(&ask),
+            ask.find(&file_head("flow/cell.toml", 3, 0, "The flow needs the cell."))
                 .expect(&ask),
         );
-        assert!(ask.starts_with("May this merge?\n\n- AGENTS.md. "), "{ask}");
+        assert!(ask.starts_with(&format!("{}{guide_head}", opening())), "{ask}");
         let (rules, title) = (
             ask.find("+Rules.").expect(&ask),
             ask.find("+title = \"A cell\"").expect(&ask),
@@ -812,7 +845,10 @@ pub(crate) mod tests {
         let Some(Question::Asked { ask, reasons, .. }) = anew.asks else {
             panic!("the change made again is not asked: {anew:?}");
         };
-        assert!(ask.contains("Why: The rules changed again.\n"), "{ask}");
+        assert!(
+            ask.contains(&file_head("AGENTS.md", 2, 0, "The rules changed again.")),
+            "{ask}"
+        );
         assert!(!ask.contains("The guide must say it."), "{ask}");
         assert_eq!(reasons, second);
     }
@@ -837,9 +873,8 @@ pub(crate) mod tests {
         let Some(question @ Question::Asked { .. }) = anew else {
             panic!("another reason is not asked: {anew:?}");
         };
-        assert!(
-            matches!(&question, Question::Asked { ask, .. } if ask.contains("Why: The guide must say it, and why."))
-        );
+        let again = file_head("AGENTS.md", 1, 0, "The guide must say it, and why.");
+        assert!(matches!(&question, Question::Asked { ask, .. } if ask.contains(&again)));
         assert_eq!(
             holds(&place, &asked_with(question, None)).await,
             ["AGENTS.md"],
@@ -866,7 +901,8 @@ pub(crate) mod tests {
         else {
             panic!("nothing is asked");
         };
-        assert!(ask.contains("- AGENTS.md. Why: none.\ndiff --git"), "{ask}");
+        let says_none = format!("{}diff --git", file_head("AGENTS.md", 1, 0, &words().no_reason));
+        assert!(ask.contains(&says_none), "{ask}");
         assert!(reasons.is_empty());
         // The owner's yes to it as it is needs no reason after it: a later round is not sent back, and nothing is asked.
         let backstop = asking(&Work::default(), &words(), &change, &BTreeMap::new()).unwrap();
@@ -897,7 +933,10 @@ pub(crate) mod tests {
         let Some(Question::Asked { ask, .. }) = asking(&taken_back, &words(), &change, &BTreeMap::new()) else {
             panic!("the change is not asked anew");
         };
-        assert!(ask.contains("- AGENTS.md. Why: The guide must say it.\n"), "{ask}");
+        assert!(
+            ask.contains(&file_head("AGENTS.md", 1, 0, "The guide must say it.")),
+            "{ask}"
+        );
     }
 
     #[tokio::test]
@@ -1244,8 +1283,8 @@ pub(crate) mod tests {
             panic!("nothing is asked: {asked:?}");
         };
         let (star, plain) = (
-            ask.find("- flow/a*.toml. Why").expect(&ask),
-            ask.find("- flow/ab.toml").expect(&ask),
+            ask.find(&file_head("flow/a*.toml", 2, 0, "A star.")).expect(&ask),
+            ask.find(&file_head("flow/ab.toml", 2, 0, "Plain.")).expect(&ask),
         );
         let shown = &ask[star..plain];
         assert!(

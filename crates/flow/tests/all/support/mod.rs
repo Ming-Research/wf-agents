@@ -11,9 +11,16 @@ pub fn small_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/project/small")
 }
 
-/// The small flow's files.
+/// The small flow's files, and beside them the sets of rules for the agents that a line may name: the repository's own
+/// (`flow/agents/rules/rules.toml`), put where `flow::read` finds that file beside a flow's directory.
 pub fn valid() -> Source {
-    flow::read(&small_dir()).expect("the small flow is read")
+    let mut source = flow::read(&small_dir()).expect("the small flow is read");
+    let rules = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../flow")
+        .join(flow::agents::RULES_FILE);
+    let rules = std::fs::read_to_string(&rules).expect("the repository's sets of rules are read");
+    source.files.insert(flow::rules_file(), rules);
+    source
 }
 
 /// What the engine has: the source outside a work and the acts the small flow names, two tools, and two parts of a

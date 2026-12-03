@@ -35,6 +35,7 @@ use tokio::sync::Mutex;
 use crate::commit_lines::Whose;
 use crate::git::Place;
 use crate::held::Stop;
+use crate::programs::Git;
 
 pub use github::GitHub;
 pub use local::Local;
@@ -250,11 +251,14 @@ pub trait Host: Send + Sync + 'static {
     /// Merges the work's branch into main, by a commit named by the branch's title, and gives the commit the merge made
     /// main's head with. Where `checked` names the commit the check passed, only that commit is merged, and only onto
     /// a main it holds ([`NotMerged::Moved`]); a merge made already, before the engine stopped, is found first and
-    /// gives its commit. With none, the flow has no check, and what the branch holds is merged.
+    /// gives its commit. With none, the flow has no check, and what the branch holds is merged. The request to merge is
+    /// kept by the `stop` before it is sent, and what comes of it is said to the `stop` as it is known for certain
+    /// ([`Stop::merge_sent`], [`Stop::merge_settled`]): a request the engine did not keep is not sent.
     fn merge(
         &self,
         branch: &Branch<'_>,
         checked: Option<&str>,
+        stop: &mut Stop,
     ) -> impl Future<Output = Result<String, NotMerged>> + Send;
 
     /// The head of the branch, or of the pull request, that an item continues, as a work that continues it starts from
@@ -301,6 +305,16 @@ pub trait Host: Send + Sync + 'static {
     /// The pull requests open on the host, whatever their branch; none where the host has no pull requests, as the
     /// local repository. An `Err` is why the host could not say, which says nothing of there being none.
     fn open_pulls(&self) -> impl Future<Output = Result<Option<Vec<OpenPull>>, String>> + Send;
+
+    /// For each of these commits of main, the numbers of the pull requests merged into main that it is part of, as the
+    /// host says them: none for a commit that was not merged by one (pushed to main alone). None where the host has no
+    /// pull requests, as the local repository. An `Err` is why the host could not say, which says nothing of a commit
+    /// being in none; a commit the host does not know is one it could not say of. A commit named is answered, whatever
+    /// the number of commits.
+    fn main_pulls(
+        &self,
+        commits: &[String],
+    ) -> impl Future<Output = Result<Option<std::collections::BTreeMap<String, Vec<u64>>>, String>> + Send;
 }
 
 /// The commit a call of `run_tests` runs, and what the worktree holds that is not in it.
@@ -355,7 +369,7 @@ pub(crate) async fn commit_to_run(
             return Ok(Err(Refusal::Uncommitted(changes)));
         }
         let untracked = git::untracked(&dir).await?;
-        let commit = git::git(&project.repo, &["rev-parse", &place.reference()]).await?;
+        let commit = git::git(Git::Read, &project.repo, &["rev-parse", &place.reference()]).await?;
         return Ok(Ok(ToRun { commit, untracked }));
     };
     // A name that begins with a dash would be read as an option by git, whatever follows it.
@@ -365,7 +379,12 @@ pub(crate) async fn commit_to_run(
         ))));
     }
     let spec = format!("{name}^{{commit}}");
-    let found = git::said(&dir, &["rev-parse", "--verify", "--quiet", "--end-of-options", &spec]).await?;
+    let found = git::said(
+        Git::Read,
+        &dir,
+        &["rev-parse", "--verify", "--quiet", "--end-of-options", &spec],
+    )
+    .await?;
     if found.ok && !found.out.is_empty() {
         return Ok(Ok(ToRun {
             commit: found.out,
@@ -444,8 +463,8 @@ impl<H: Host> Host for Arc<H> {
         (**self).verdict(branch, commit, main, asking, repository, stop).await
     }
 
-    async fn merge(&self, branch: &Branch<'_>, checked: Option<&str>) -> Result<String, NotMerged> {
-        (**self).merge(branch, checked).await
+    async fn merge(&self, branch: &Branch<'_>, checked: Option<&str>, stop: &mut Stop) -> Result<String, NotMerged> {
+        (**self).merge(branch, checked, stop).await
     }
 
     async fn continued(&self, what: &Continues) -> Result<String, Failed> {
@@ -481,5 +500,12 @@ impl<H: Host> Host for Arc<H> {
 
     async fn open_pulls(&self) -> Result<Option<Vec<OpenPull>>, String> {
         (**self).open_pulls().await
+    }
+
+    async fn main_pulls(
+        &self,
+        commits: &[String],
+    ) -> Result<Option<std::collections::BTreeMap<String, Vec<u64>>>, String> {
+        (**self).main_pulls(commits).await
     }
 }

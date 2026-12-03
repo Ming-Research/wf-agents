@@ -57,12 +57,16 @@ impl Source {
             Event::Done { call, .. } | Event::Held { call, .. } | Event::ShortOfTime { call, .. } => {
                 Source::Call { call: *call }
             }
-            Event::Forked { run, round, .. } => Source::Fork {
+            Event::ForkBegan { run, round, .. } | Event::Forked { run, round, .. } => Source::Fork {
                 run: *run,
                 round: *round,
             },
             Event::Pinged { line, .. } => Source::Ping { line: line.clone() },
-            Event::Pulled { .. } | Event::Merged { .. } | Event::Timed { .. } => Source::Host,
+            Event::Pulled { .. }
+            | Event::Merged { .. }
+            | Event::MergeSent { .. }
+            | Event::MergeSettled { .. }
+            | Event::Timed { .. } => Source::Host,
             _ => Source::Carrier,
         }
     }

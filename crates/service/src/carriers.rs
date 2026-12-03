@@ -19,6 +19,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use decide::run::Failure;
@@ -28,7 +29,7 @@ use driver::{Accounts, Along, Found, Going, Instead, Limit, Policy, Said, Under}
 use engine::{Came, Event};
 use flow::{CellSpec, Compiled, Kind};
 use store::{AccountKind, Item, WorkNumber};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot, watch};
 use work::{Fill, Given, Left, Measures, RanOn, Spent, Time, Why, Work};
 
 use crate::Message;
@@ -130,6 +131,14 @@ pub trait Rounds: Send + Sync {
         })
     }
 
+    /// What a fork took that began and was not recorded as ended ([`ForkLeft`]): its program was stopped with the
+    /// process of the engine that ended, and what it took is what its stream says, as far as the carrier kept it; not
+    /// known where that cannot be read. It is called off the loop, as [`Rounds::fork`] is, once as the engine starts for
+    /// each such fork. Rounds carried out in no session have no fork, and say what they took is not known, as by default.
+    fn fork_left(&self, _left: ForkLeft) -> Pin<Box<dyn Future<Output = Spent> + Send + '_>> {
+        Box::pin(async { Spent::not_known() })
+    }
+
     /// Sends the session a keep-warm ping, which only keeps its prompt cache from letting it go while its line waits:
     /// the reply says once what it took, or why it failed. Rounds carried out in no session are given none; by default
     /// a ping fails, saying so.
@@ -163,6 +172,85 @@ pub struct Fork {
     pub ended: bool,
     pub accounts: Accounts,
     pub limits: BTreeMap<String, Limit>,
+    /// The way to say to the loop that the fork began, which it records before the fork's program is started.
+    pub began: ForkBegins,
+    /// Told, by being set, once whoever asked has given the fork up, or never where the way to tell it was dropped: the
+    /// fork's program is stopped, and the fork ends having taken what its stream says.
+    pub cut: watch::Receiver<bool>,
+}
+
+/// The way for a fork to say to the loop that it began, and to wait for the loop to have recorded it ([`Event::ForkBegan`]).
+#[derive(Clone, Debug)]
+pub struct ForkBegins {
+    work: WorkNumber,
+    /// The loop's channel; none where no loop records what a fork says, as where a carrier is tested alone.
+    to: Option<mpsc::UnboundedSender<Message>>,
+    /// Whether the loop recorded that the fork began, which every copy of this says: a fork it recorded is ended by
+    /// an entry of what it took, whatever it took ([`ForkBegins::recorded`]).
+    recorded: Arc<AtomicBool>,
+}
+
+impl ForkBegins {
+    /// The way that says it down this channel, as the loop makes it.
+    pub fn new(work: WorkNumber, to: mpsc::UnboundedSender<Message>) -> Self {
+        ForkBegins {
+            work,
+            to: Some(to),
+            recorded: Arc::default(),
+        }
+    }
+
+    /// The way that says it to none, which agrees to every fork at once: for whoever tests a carrier with no loop to
+    /// record the forks it asks.
+    pub fn to_none(work: WorkNumber) -> Self {
+        ForkBegins {
+            work,
+            to: None,
+            recorded: Arc::default(),
+        }
+    }
+
+    /// Says that the fork of the round of this number of the run, the fork of this number of that round, begins, and
+    /// waits until the loop has recorded it. The loop refuses it, saying why, while the engine is to stop; so does
+    /// this where the loop has ended.
+    pub async fn begins(&self, run: RunId, round: usize, n: usize) -> Result<(), String> {
+        let Some(to) = &self.to else {
+            return Ok(());
+        };
+        let (reply, answer) = oneshot::channel();
+        let message = Message::ForkBegins {
+            work: self.work,
+            run,
+            round,
+            n,
+            reply,
+        };
+        to.send(message)
+            .map_err(|_| "The engine has ended: no fork begins.".to_string())?;
+        answer
+            .await
+            .map_err(|_| "The engine has ended: no fork begins.".to_string())??;
+        self.recorded.store(true, Ordering::Relaxed);
+        Ok(())
+    }
+
+    /// Whether the loop has recorded that the fork began.
+    pub fn recorded(&self) -> bool {
+        self.recorded.load(Ordering::Relaxed)
+    }
+}
+
+/// A fork that began and was not recorded as ended, which the engine's process before this one ended before it
+/// recorded: the work as it is kept, the outline of the version of its flow it is on, by which its rounds are placed in
+/// their sessions, and which fork it is ([`work::unended_forks`]).
+#[derive(Clone, Debug)]
+pub struct ForkLeft {
+    pub work: WorkNumber,
+    pub outline: Arc<flow::Outline>,
+    pub kept: Arc<Work>,
+    pub run: RunId,
+    pub round: usize,
+    pub n: usize,
 }
 
 /// Why a fork could not be asked or gave no answer, what its program cost where it ran, and how many processes it
@@ -729,6 +817,8 @@ pub struct KeptTokens {
     refusing: Mutex<Option<String>>,
     /// Why no token can be let go of, where a test says so.
     holding: Mutex<Option<String>>,
+    /// Why a token cannot be kept, where a test says so, though the tokens are open and give those they hold.
+    failing: Mutex<Option<String>>,
     /// Whether a token has no end, as an API key has none, where a test says so; else it lasts a year.
     endless: bool,
     /// The sentence the page shows under the form that adds an account, where a test gives the program's own.
@@ -799,6 +889,11 @@ impl KeptTokens {
         *locked(&self.holding) = why.map(str::to_string);
     }
 
+    /// From now on no token can be kept, for this reason, or, with none, every one can; those held are given still.
+    pub fn fail_keeping(&self, why: Option<&str>) {
+        *locked(&self.failing) = why.map(str::to_string);
+    }
+
     /// The names tokens are kept under.
     pub fn names(&self) -> Vec<String> {
         locked(&self.kept).keys().cloned().collect()
@@ -807,6 +902,9 @@ impl KeptTokens {
 
 impl Tokens for KeptTokens {
     fn keep(&self, name: &str, token: &Token) -> Result<(), String> {
+        if let Some(why) = locked(&self.failing).clone() {
+            return Err(why);
+        }
         locked(&self.kept).insert(name.to_string(), token.clone());
         Ok(())
     }
@@ -1190,6 +1288,34 @@ impl Hosting {
     pub fn merged(&self, checked: String, commit: String) {
         let event = Event::Merged { checked, commit };
         // default: where the loop has ended, the process is stopping: what is given again finds the merge made already.
+        let _ = self.to.send(Message::Happened { work: self.work, event });
+    }
+
+    /// The engine is about to send a merge request for the work's pull request of this number, asking to merge the
+    /// commit `checked`. Gives whether the work kept the request, which is waited for: a request that is not kept is not
+    /// sent, so that one sent is always known to have been (decision `a-merge-request-is-kept-before-it-is-sent`). It
+    /// gives `false` where the loop has ended, and where the work did not keep it.
+    pub async fn merge_sent(&self, pull: u64, checked: String) -> bool {
+        let (reply, kept) = oneshot::channel();
+        let event = Event::MergeSent { pull, checked };
+        let message = Message::HappenedAndKept {
+            work: self.work,
+            event,
+            kept: reply,
+        };
+        if self.to.send(message).is_err() {
+            return false;
+        }
+        // default: where the loop ends before it answers, the sender is dropped and the request was not kept.
+        kept.await.unwrap_or(false)
+    }
+
+    /// The engine learned for certain whether a merge request it sent for this pull request landed: the one that asked
+    /// to merge `checked` where that is named, else the latest sent for the pull request that has no answer; said where
+    /// no request waits for its answer, it is kept for none.
+    pub fn merge_settled(&self, pull: u64, checked: Option<String>, landed: bool) {
+        let event = Event::MergeSettled { pull, checked, landed };
+        // default: where the loop has ended, the process is stopping: what is given again reads the pull request again.
         let _ = self.to.send(Message::Happened { work: self.work, event });
     }
 

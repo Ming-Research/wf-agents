@@ -29,6 +29,10 @@ struct Kept {
     pulls: Vec<(String, Pull)>,
     /// Why a merge is refused, where it is.
     refuses: Option<String>,
+    /// Why the deletion of a branch is refused, where it is.
+    refuses_delete: Option<String>,
+    /// Whether a merge request, once asked, is never answered.
+    hangs_merge: bool,
     /// Why the list of every open pull request is refused, where it is.
     refuses_listing: Option<String>,
     /// How many of the next lists of pull requests leave out those opened already, as a list read just before another
@@ -96,6 +100,10 @@ struct Kept {
     rate: Option<Result<RateLimit, String>>,
     /// Every request of the host, by the name of what it asks, in order, whatever it was answered.
     calls: Vec<&'static str>,
+    /// The pull requests into main that GitHub says each commit is part of, by commit; a commit not here has none.
+    commits_pulled: BTreeMap<String, Vec<u64>>,
+    /// Why saying which pull requests commits are part of is refused, where it is.
+    refuses_commit_pulls: Option<String>,
 }
 
 /// A run another request than the host's started, as a schedule does: of which workflow, on which branch, as GitHub
@@ -172,6 +180,11 @@ pub(crate) const CLOCK_START: u64 = 1_796_040_000_000;
 pub(crate) enum Asked {
     Pulls(String),
     OpenPulls,
+    /// Which pull requests into the branch these commits are part of.
+    CommitPulls {
+        base: String,
+        commits: Vec<String>,
+    },
     Open {
         branch: String,
         base: String,
@@ -483,6 +496,16 @@ impl Fake {
         self.kept().pulls.iter().map(|(_, p)| p.clone()).collect()
     }
 
+    /// Says that these commits are part of these pull requests, and any other commit of none.
+    pub(crate) fn commits_pulled(&self, by: BTreeMap<String, Vec<u64>>) {
+        self.kept().commits_pulled = by;
+    }
+
+    /// Refuses to say which pull requests commits are part of, with these words.
+    pub(crate) fn refuse_commit_pulls(&self, why: &str) {
+        self.kept().refuses_commit_pulls = Some(why.to_string());
+    }
+
     /// Refuses the list of every open pull request, with these words.
     pub(crate) fn refuse_listing(&self, why: &str) {
         self.kept().refuses_listing = Some(why.to_string());
@@ -491,6 +514,16 @@ impl Fake {
     /// Refuses every merge, with these words.
     pub(crate) fn refuse_merges(&self, why: &str) {
         self.kept().refuses = Some(why.to_string());
+    }
+
+    /// Refuses every deletion of a branch, with these words.
+    pub(crate) fn refuse_deletes(&self, why: &str) {
+        self.kept().refuses_delete = Some(why.to_string());
+    }
+
+    /// Leaves every merge request unanswered, as one whose answer never comes.
+    pub(crate) fn hang_merges(&self) {
+        self.kept().hangs_merge = true;
     }
 
     /// Leaves the pull requests opened already out of the next list of them, as one read just before another check
@@ -726,6 +759,27 @@ impl Api for Fake {
         Ok(self.of(branch))
     }
 
+    async fn commit_pulls(&self, base: &str, commits: &[String]) -> Result<BTreeMap<String, Vec<u64>>, Failed> {
+        self.kept().calls.push("commit_pulls");
+        let mut kept = self.kept();
+        kept.asked.push(Asked::CommitPulls {
+            base: base.to_string(),
+            commits: commits.to_vec(),
+        });
+        if let Some(why) = &kept.refuses_commit_pulls {
+            return Err(answered(why));
+        }
+        Ok(commits
+            .iter()
+            .map(|commit| {
+                (
+                    commit.clone(),
+                    kept.commits_pulled.get(commit).cloned().unwrap_or_default(),
+                )
+            })
+            .collect())
+    }
+
     async fn open_pulls(&self) -> Result<Vec<Pull>, Failed> {
         self.kept().calls.push("open_pulls");
         let mut kept = self.kept();
@@ -778,14 +832,21 @@ impl Api for Fake {
 
     async fn merge(&self, number: u64, head: &str, method: &str, title: &str, message: &str) -> Result<String, Failed> {
         self.kept().calls.push("merge");
+        let hangs = {
+            let mut kept = self.kept();
+            kept.asked.push(Asked::Merge {
+                number,
+                head: head.to_string(),
+                method: method.to_string(),
+                title: title.to_string(),
+                message: message.to_string(),
+            });
+            kept.hangs_merge
+        };
+        if hangs {
+            std::future::pending::<()>().await;
+        }
         let mut kept = self.kept();
-        kept.asked.push(Asked::Merge {
-            number,
-            head: head.to_string(),
-            method: method.to_string(),
-            title: title.to_string(),
-            message: message.to_string(),
-        });
         if let Some(why) = &kept.refuses {
             return Err(answered(why));
         }
@@ -809,6 +870,9 @@ impl Api for Fake {
     async fn delete(&self, branch: &str) -> Result<(), Failed> {
         self.kept().calls.push("delete");
         self.kept().asked.push(Asked::Delete(branch.to_string()));
+        if let Some(why) = &self.kept().refuses_delete {
+            return Err(answered(why));
+        }
         // GitHub's deletion leaves no branch of that name, as a branch it has none of is answered as deleted.
         let reference = format!("refs/heads/{branch}");
         let dropped = std::process::Command::new("git")

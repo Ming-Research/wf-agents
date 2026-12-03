@@ -10,9 +10,11 @@ use std::time::Duration;
 use driver::{Asked, Failed, Fault};
 use engine::Event;
 use service::{Act, Inbox, Message, Refusal, Scripted, Service, TokioClock};
-use store::{Item, ItemChange, ItemNumber, Observations, Storage, Store, WorkHead, WorkNumber};
+use store::{
+    AccountAct, AccountKind, Item, ItemChange, ItemNumber, Observations, Storage, Store, WorkHead, WorkNumber,
+};
 use tokio::sync::oneshot;
-use work::{Time, Work};
+use work::{Spent, Time, Work};
 
 use crate::works::{START, act_on, add_to, deliver_flow, new_item, trial_flow};
 
@@ -26,6 +28,8 @@ struct Failing {
     diverge: Arc<AtomicBool>,
     /// Whether every observation the engine adds fails to be written.
     observations: Arc<AtomicBool>,
+    /// Whether every record of what the owner did to an account fails to be kept.
+    accounts: Arc<AtomicBool>,
     /// The contents a save of a work that holds one of them is refused for, as the store refuses a work that differs
     /// from the rows it keeps, every time.
     refuse: Arc<Mutex<Vec<String>>>,
@@ -39,6 +43,7 @@ struct Rigs {
     saves: Arc<Mutex<Option<usize>>>,
     diverge: Arc<AtomicBool>,
     observations: Arc<AtomicBool>,
+    accounts: Arc<AtomicBool>,
     refuse: Arc<Mutex<Vec<String>>>,
     untimed: Arc<Mutex<Option<WorkNumber>>>,
 }
@@ -135,6 +140,9 @@ impl Storage for Failing {
     }
 
     fn keep_account(&mut self, record: &store::AccountRecord) -> Result<(), store::Fault> {
+        if self.accounts.load(Ordering::SeqCst) {
+            return Err(full());
+        }
         self.store.keep_account(record)
     }
 
@@ -163,6 +171,19 @@ impl Storage for Failing {
 
     fn keep_slots(&mut self, record: &store::SlotsRecord) -> Result<(), store::Fault> {
         self.store.keep_slots(record)
+    }
+
+    fn add_slow_step_observation(
+        &mut self,
+        new: &store::NewObservation,
+        at: Time,
+        said: &store::SlowStep,
+    ) -> Result<u64, store::Fault> {
+        self.store.add_slow_step_observation(new, at, said)
+    }
+
+    fn slow_steps_said(&self) -> Result<std::collections::BTreeSet<store::SlowStep>, store::Fault> {
+        self.store.slow_steps_said()
     }
 
     fn nightly_reads(&self) -> Result<Vec<store::NightlyRead>, store::Fault> {
@@ -213,6 +234,7 @@ fn rigged_with_inbox() -> (Service, Inbox, Rigs, tempfile::TempDir) {
         saves: Arc::new(Mutex::new(None)),
         diverge: Arc::new(AtomicBool::new(false)),
         observations: Arc::new(AtomicBool::new(false)),
+        accounts: Arc::new(AtomicBool::new(false)),
         refuse: Arc::default(),
         untimed: Arc::default(),
     };
@@ -227,6 +249,7 @@ fn opened_on(dir: &tempfile::TempDir, rigs: &Rigs) -> Result<(Service, Inbox), s
         saves: rigs.saves.clone(),
         diverge: rigs.diverge.clone(),
         observations: rigs.observations.clone(),
+        accounts: rigs.accounts.clone(),
         refuse: rigs.refuse.clone(),
         untimed: rigs.untimed.clone(),
     };
@@ -405,6 +428,49 @@ async fn what_a_carrier_gave_that_the_store_did_not_take_is_given_again_once_the
     assert!(service.driver().fault().is_none());
 }
 
+// A carrier that waits to see its event kept before it goes on, as the host does before it sends a request to merge, is
+// answered that it was kept once the work keeps it, and that it was not where the store did not take it: it does not
+// send the request then, and the work is not given the request again once it is let on. Fails where the answer is `true`
+// for an event the store did not take, or before it is kept, or where the request is kept all the same once the work is let on.
+#[tokio::test(start_paused = true)]
+async fn a_carrier_waiting_to_see_a_merge_request_kept_is_answered_that_it_was_and_that_it_was_not_where_the_store_did_not_take_it()
+ {
+    let (mut service, rigs, _dir) = rigged();
+    let (_, work) = add_to(&mut service, new_item("Greet the user", &[]));
+    assert!(act_on(&mut service, work, Act::Resume).0.is_ok());
+    let asks = |service: &mut Service| {
+        let (kept, answer) = oneshot::channel();
+        let event = Event::MergeSent {
+            pull: 7,
+            checked: "0123abc".to_string(),
+        };
+        service
+            .take(Message::HappenedAndKept { work, event, kept })
+            .expect("the loop takes it");
+        answer
+    };
+    let sent = |service: &Service| service.driver().work(work).expect("the work").work.merge_sent.len();
+    let mut answer = asks(&mut service);
+    assert_eq!(answer.try_recv(), Ok(true), "the work kept it");
+    assert_eq!(sent(&service), 1);
+    // The next save is what the store does not take: the request is not kept, and the carrier is told so.
+    rigs.diverge.store(true, Ordering::SeqCst);
+    let mut answer = asks(&mut service);
+    assert_eq!(answer.try_recv(), Ok(false), "the store did not take it");
+    assert_eq!(sent(&service), 1, "no second request is kept");
+    let (by, _) = pause_of(&service, work).expect("the work is paused, as for any event the store did not take");
+    assert_eq!(by, decide::Pauser::Engine);
+    assert!(service.driver().fault().is_none());
+    // Let on, the work is not given the request again: the carrier was told it was not kept, and sent nothing.
+    let (answer, taken) = act_on(&mut service, work, Act::Resume);
+    assert!(answer.is_ok() && taken.is_ok());
+    assert_eq!(
+        sent(&service),
+        1,
+        "a request that was never sent is not kept once the work is let on"
+    );
+}
+
 // What the store did not take is given again in the order it came: where the first is not taken again, what came after
 // it waits behind it, and is not kept before it. Fails where an event is given again while one that came before it is
 // held, which keeps the later one first.
@@ -554,4 +620,96 @@ async fn an_observation_of_the_engine_the_store_fails_to_keep_stops_the_engine()
     };
     let taken = service.take(Message::Happened { work, event: late });
     assert_eq!(taken, Err(service::Fault::Driver(Fault::Store(full()))));
+}
+
+// A record of an account the store cannot keep stops the engine as any record it cannot keep does: the owner's act is
+// refused saying it was not kept, no account stands that was not recorded, and the engine stays stopped for the next act
+// though the store would keep it. Fails where an account is listed that the store lacks, or the engine goes on.
+#[tokio::test(start_paused = true)]
+async fn an_account_the_store_could_not_record_stops_the_engine_and_is_not_listed() {
+    let (mut service, _inbox, rigs, _dir) = rigged_with_inbox();
+    rigs.accounts.store(true, Ordering::SeqCst);
+    let account = |name: &str| {
+        let (reply, answer) = oneshot::channel();
+        let message = Message::Account {
+            name: name.to_string(),
+            what: AccountAct::Added,
+            kind: Some(AccountKind::Token),
+            reply,
+        };
+        (message, answer)
+    };
+    let (message, mut answer) = account("work");
+    assert_eq!(service.take(message), Err(service::Fault::Driver(Fault::Store(full()))));
+    assert_eq!(answer.try_recv().expect("answered"), Err(stopped(false)));
+    assert!(!service.driver().accounts().is_live("work"), "listed, not recorded");
+    rigs.accounts.store(false, Ordering::SeqCst);
+    let (message, mut answer) = account("home");
+    assert!(service.take(message).is_err(), "the engine goes on");
+    assert_eq!(answer.try_recv().expect("answered"), Err(stopped(false)));
+    assert!(!service.driver().accounts().is_live("home"));
+}
+
+// A beginning of a fork that the store did not keep is answered as none, and is not among what the store did not keep
+// that is given again once the owner lets the work on: no fork began, and the one asked after it takes the same number.
+// Fails where it is given again, which keeps a beginning of a fork that never ran beside the next fork's own, so that
+// one of the two is left unended and its cost is recorded again as the engine starts.
+#[tokio::test(start_paused = true)]
+async fn a_beginning_the_store_did_not_keep_is_not_given_again_and_the_next_fork_at_its_number_is_alone() {
+    let (mut service, mut inbox, rigs, _dir) = rigged_with_inbox();
+    let (_, work) = add_to(&mut service, new_item("Greet the user", &[]));
+    assert!(act_on(&mut service, work, Act::Resume).0.is_ok());
+    // A round of the work that began, which a fork is asked of.
+    let run = loop {
+        if let Some(began) = service
+            .driver()
+            .work(work)
+            .expect("the work")
+            .work
+            .records
+            .rounds
+            .first()
+        {
+            break began.run;
+        }
+        let message = tokio::time::timeout(Duration::from_secs(3600), inbox.recv())
+            .await
+            .expect("something comes")
+            .expect("the loop's channel stays open");
+        service.take(message).expect("the loop takes it");
+    };
+    let begins = |service: &mut Service, n: usize| {
+        let (reply, mut answer) = oneshot::channel();
+        let message = Message::ForkBegins {
+            work,
+            run,
+            round: 1,
+            n,
+            reply,
+        };
+        service.take(message).expect("the loop takes it");
+        answer.try_recv().expect("the loop answers at once")
+    };
+    let kept_begun = |service: &Service| service.driver().work(work).expect("the work").work.fork_began.len();
+    rigs.diverge.store(true, Ordering::SeqCst);
+    assert!(begins(&mut service, 1).is_err(), "the store did not keep it");
+    assert_eq!(kept_begun(&service), 0);
+    assert_eq!(pause_of(&service, work).map(|(by, _)| by), Some(decide::Pauser::Engine));
+    // Let on, what the store did not keep is given again: this is not.
+    let (answer, taken) = act_on(&mut service, work, Act::Resume);
+    assert!(answer.is_ok() && taken.is_ok());
+    assert_eq!(kept_begun(&service), 0, "no fork began, and none is kept as begun");
+    // The fork asked next, at the same number, begins and is ended by its own entry, and none is left unended.
+    assert_eq!(begins(&mut service, 1), Ok(()));
+    let ends = Event::Forked {
+        run,
+        round: 1,
+        spent: Spent::NOTHING,
+    };
+    service
+        .take(Message::Happened { work, event: ends })
+        .expect("the loop takes it");
+    let kept = service.driver().work(work).expect("the work");
+    assert_eq!((kept.work.fork_began.len(), kept.work.forked.len()), (1, 1));
+    assert!(work::unended_forks(kept.work).is_empty());
 }

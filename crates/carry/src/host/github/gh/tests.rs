@@ -1491,6 +1491,76 @@ fn gh_whose_download_fails(dir: &std::path::Path, said: &str) -> Gh {
     )
 }
 
+// A run's results are in the artifact of the declared name and in the artifacts its other jobs upload under it, such as
+// the lint job's `test-results-lint`. Where several match, `gh run download` puts each artifact in a directory of its own,
+// and each file is given as its path under its artifact's directory, as in an artifact downloaded alone.
+#[tokio::test]
+async fn the_artifacts_of_a_name_and_of_the_jobs_under_it_are_read_each_by_its_path_under_its_own_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let asked = dir.path().join("asked");
+    let text = format!(
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\nwhile [ $# -gt 0 ]; do [ \"$1\" = -D ] && out=\"$2\"; shift; done\n\
+         mkdir -p \"$out/test-results/test\" \"$out/test-results-lint/lint\"\n\
+         printf tests > \"$out/test-results/test/rust.xml\"\nprintf seconds > \"$out/test-results-lint/lint/lint.seconds.csv\"\n",
+        asked.display()
+    );
+    let script = dir.path().join("gh");
+    std::fs::write(&script, text).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let gh = Gh::new(
+        &script.display().to_string(),
+        "o/r",
+        Credential::Given("the-token".to_string()),
+        dir.path(),
+    );
+    let mut files = gh.artifact(9, "test-results").await.unwrap().expect("downloaded");
+    files.sort();
+    assert_eq!(
+        files,
+        vec![
+            ("lint/lint.seconds.csv".to_string(), b"seconds".to_vec()),
+            ("test/rust.xml".to_string(), b"tests".to_vec()),
+        ]
+    );
+    let asked = std::fs::read_to_string(asked).unwrap();
+    let asked: Vec<&str> = asked.lines().collect();
+    for pair in [["-p", "test-results"], ["-p", "test-results-*"]] {
+        assert!(asked.windows(2).any(|w| w == pair), "{pair:?} not asked: {asked:?}");
+    }
+    assert!(!asked.contains(&"-n"), "{asked:?}");
+}
+
+// Where only one artifact matches, `gh run download` may put its files in the directory itself, not in a directory of its
+// own: each file is then given as its path under the directory, which is its path under its artifact, and a job's
+// directory is not taken for an artifact's.
+#[tokio::test]
+async fn the_files_of_the_one_artifact_that_matches_are_read_by_their_path_under_the_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let text = "#!/bin/sh\nwhile [ $# -gt 0 ]; do [ \"$1\" = -D ] && out=\"$2\"; shift; done\n\
+                mkdir -p \"$out/test\" \"$out/lint\"\nprintf tests > \"$out/test/rust.xml\"\n\
+                printf seconds > \"$out/lint/lint.seconds.csv\"\n";
+    let script = dir.path().join("gh");
+    std::fs::write(&script, text).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let gh = Gh::new(
+        &script.display().to_string(),
+        "o/r",
+        Credential::Given("the-token".to_string()),
+        dir.path(),
+    );
+    let mut files = gh.artifact(9, "test-results").await.unwrap().expect("downloaded");
+    files.sort();
+    assert_eq!(
+        files,
+        vec![
+            ("lint/lint.seconds.csv".to_string(), b"seconds".to_vec()),
+            ("test/rust.xml".to_string(), b"tests".to_vec()),
+        ]
+    );
+}
+
 // What a run uploaded is fetched by `gh run download`, which says what GitHub refused in words on its standard error and
 // no headers. GitHub's limit and its 5xx pass by themselves (GitHub's guide to its rate limits, and RFC 9110 on 5xx), so
 // a fetch they keep from being done is held, as the same refusal to any other request is, and not a failure of the
@@ -2054,4 +2124,103 @@ async fn a_run_is_read_by_its_number_and_a_304_to_its_tag_is_unchanged() {
     let gh = gh_with_body(dir.path(), &no_time);
     let refused = gh.one_run(11, None).await.expect_err("a run with no time it was made");
     assert!(refused.why.contains("time to read the run by"), "{}", refused.why);
+}
+
+// The question of which pull requests commits are part of is one GraphQL request, with an aliased lookup of each commit
+// and the commits as variables, never in the text of the query; more commits than a request holds, and a repository that
+// is not `owner/name`, are refused, saying so.
+#[test]
+fn the_request_that_asks_which_pull_requests_commits_are_part_of_names_them_as_variables() {
+    let commits = vec!["a".repeat(40), "b".repeat(40)];
+    let (method, path, body) = pulling("o/r", &commits).expect("a request");
+    assert_eq!((method, path.as_str()), ("POST", "graphql"));
+    assert_eq!(
+        body["variables"],
+        json!({ "owner": "o", "name": "r", "c0": "a".repeat(40), "c1": "b".repeat(40) })
+    );
+    let query = body["query"].as_str().unwrap();
+    for part in [
+        "query($owner: String!, $name: String!, $c0: GitObjectID!, $c1: GitObjectID!)",
+        "c0: object(oid: $c0)",
+        "c1: object(oid: $c1)",
+        "associatedPullRequests(first: 10)",
+        "pageInfo { hasNextPage }",
+        "nodes { number merged baseRefName }",
+    ] {
+        assert!(query.contains(part), "{part} is in {query}");
+    }
+    assert!(
+        !query.contains(&commits[0]),
+        "a commit's name is a variable, not text of the query"
+    );
+    let many: Vec<String> = (0..=COMMITS).map(|n| format!("{n:040x}")).collect();
+    assert!(pulling("o/r", &many).expect_err("too many").why.contains("at once"));
+    assert!(
+        pulling("orphan", &commits)
+            .expect_err("no owner")
+            .why
+            .contains("owner/name")
+    );
+}
+
+/// An answer of GitHub's GraphQL for the commits `commits`, each with these nodes, as GitHub gives it.
+fn pulls_answer(nodes: &[Value]) -> Value {
+    let mut repository = serde_json::Map::new();
+    for (i, one) in nodes.iter().enumerate() {
+        repository.insert(format!("c{i}"), one.clone());
+    }
+    json!({ "data": { "repository": repository } })
+}
+
+fn commit_of(nodes: Value, more: bool) -> Value {
+    json!({ "associatedPullRequests": { "pageInfo": { "hasNextPage": more }, "nodes": nodes } })
+}
+
+// The answer is read as the numbers of the pull requests that are merged and into the branch asked for, the smallest
+// first, none for a commit with none: a pull request not merged, one into another branch, and one twice listed, are
+// each handled; an answer that lacks what it should hold, a commit GitHub has not and a list cut short are each a
+// failure that says which, never a commit with no pull request. (The shape is GitHub's documented one: the real
+// answers for the same commits by the REST API are in `research/commit-pulls-read.md`.)
+#[test]
+fn the_answer_is_read_as_the_merged_pull_requests_into_the_branch_and_what_it_lacks_is_a_failure() {
+    let commits: Vec<String> = ["a", "b", "c"].iter().map(|c| c.repeat(40)).collect();
+    let answer = pulls_answer(&[
+        commit_of(
+            json!([
+                { "number": 9, "merged": true, "baseRefName": "main" },
+                { "number": 4, "merged": true, "baseRefName": "main" },
+                { "number": 9, "merged": true, "baseRefName": "main" },
+                { "number": 5, "merged": false, "baseRefName": "main" },
+                { "number": 6, "merged": true, "baseRefName": "release" },
+            ]),
+            false,
+        ),
+        commit_of(json!([]), false),
+        commit_of(json!([{ "number": 12, "merged": true, "baseRefName": "main" }]), false),
+    ]);
+    let read = read_pulls(&answer, "main", &commits).expect("read");
+    assert_eq!(read[&commits[0]], [4, 9]);
+    assert_eq!(read[&commits[1]], Vec::<u64>::new());
+    assert_eq!(read[&commits[2]], [12]);
+
+    let failure = |answer: Value| read_pulls(&answer, "main", &commits[..1]).expect_err("a failure").why;
+    let refused = json!({ "errors": [{ "message": "Could not resolve to a Repository" }] });
+    assert!(failure(refused).contains("Could not resolve to a Repository"));
+    assert!(failure(json!({ "data": {} })).contains("data.repository"));
+    assert!(
+        failure(pulls_answer(&[Value::Null])).contains(&commits[0]),
+        "a commit GitHub has not"
+    );
+    assert!(
+        failure(pulls_answer(&[json!({})])).contains("no commit"),
+        "an object that is no commit"
+    );
+    assert!(failure(pulls_answer(&[commit_of(json!([]), true)])).contains("only some"));
+    let cut = json!({ "associatedPullRequests": { "nodes": [] } });
+    assert!(
+        failure(pulls_answer(&[cut])).contains("only some"),
+        "no word of whether it is the whole"
+    );
+    let lacking = commit_of(json!([{ "number": 3, "baseRefName": "main" }]), false);
+    assert!(failure(pulls_answer(&[lacking])).contains("`merged`"));
 }

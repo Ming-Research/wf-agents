@@ -153,6 +153,8 @@ async fn the_check_says_how_long_the_jobs_and_tests_of_its_run_took_as_the_full_
             commit: head,
             workflow: "ci.yml".to_string(),
             again: 0,
+            base: None,
+            steps: Vec::new(),
             jobs: vec![job("lint"), job("test")],
             tests: vec![work::timed::Test {
                 unit: "carry".to_string(),
@@ -557,7 +559,10 @@ async fn the_pull_request_is_named_as_the_works_merge_is_and_follows_it_to_the_c
     // Named anew after its check, it merges by the name it has now.
     let place = hub.place();
     let name = "Greet the user by name, and by title where one is known";
-    (hub.host.merge(&named(&place, name), Some(&checked)).await).expect("it merges");
+    (hub.host
+        .merge(&named(&place, name), Some(&checked), &mut Stop::never())
+        .await)
+        .expect("it merges");
     assert_eq!(hub.github().pull_requests()[0].title, name);
     assert_eq!(
         run(&hub.github().bare, &["log", "-1", "--format=%s", "main"]),
@@ -912,7 +917,10 @@ async fn what_the_engine_writes_on_the_pull_request_is_the_words_of_its_file_and
     assert!(body.starts_with("ABOUT\n```text\nSee <D>/x. word"), "{body}");
     assert!(body.ends_with("\nCUT\n```\nEND\nBODY W1."), "{body}");
     assert!(!body.contains(&data), "{body}");
-    (hub.host.merge(&named(&place, "Greet"), Some(&head)).await).expect("it merges");
+    (hub.host
+        .merge(&named(&place, "Greet"), Some(&head), &mut Stop::never())
+        .await)
+        .expect("it merges");
     assert_eq!(
         run(&hub.github().bare, &["log", "-1", "--format=%s", "main"]),
         "MERGED Greet no.1"

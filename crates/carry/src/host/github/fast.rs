@@ -56,9 +56,10 @@ use super::{GitHub, log, output};
 use crate::git;
 use crate::held::Stop;
 use crate::host::{Asking, Failed, Measure, Named, Verdict};
+use crate::programs::Git;
 use decide::Obstacle;
 use service::Along;
-use work::timed::{Job, Reading, Source, Test};
+use work::timed::{Base, Job, Reading, Source, Step, Test};
 
 /// A request for runs of the workflows: the commit they run on, and which of the work's asks it is, by which its runs
 /// are found again.
@@ -229,6 +230,9 @@ struct Ran<T = results::Run> {
     run: Run,
     jobs: Vec<Check>,
     results: Result<T, String>,
+    /// What each step of the commands the jobs ran took, as their files of seconds report it; none where the run
+    /// uploaded none or its results could not be read.
+    steps: Vec<results::Seconds>,
     ends: Vec<StepEnd>,
 }
 
@@ -238,6 +242,12 @@ trait Reader: Sync {
 
     /// What the files of the artifact say, or why they say nothing.
     fn read(&self, files: &[File]) -> Result<Self::Read, String>;
+
+    /// What each step of the commands the run's jobs ran took, as the files of seconds of the artifact say; none for a
+    /// reader whose artifact has none.
+    fn seconds(&self, _files: &[File]) -> Result<Vec<results::Seconds>, String> {
+        Ok(Vec::new())
+    }
 
     /// The ids of the jobs that failed with nothing in what was read to say why, whose logs are read.
     fn unexplained(&self, jobs: &[Check], read: &Result<Self::Read, String>) -> Vec<u64>;
@@ -251,6 +261,10 @@ impl Reader for Junit {
 
     fn read(&self, files: &[File]) -> Result<results::Run, String> {
         results::read(files)
+    }
+
+    fn seconds(&self, files: &[File]) -> Result<Vec<results::Seconds>, String> {
+        results::seconds(files)
     }
 
     fn unexplained(&self, jobs: &[Check], read: &Result<results::Run, String>) -> Vec<u64> {
@@ -650,16 +664,34 @@ fn reading(
         // its jobs, while the verdict says the results were unread elsewhere.
         Err(_) => Vec::new(),
     };
+    let steps = (ran.steps.iter())
+        .map(|seconds| Step {
+            command: seconds.command.clone(),
+            step: seconds.step.clone(),
+            unit: seconds.unit.clone(),
+            machine: machine_of(ran.jobs.iter().find(|job| job.name == seconds.job), declared, None),
+            millis: seconds.millis,
+        })
+        .collect();
     Reading {
         asking: request.asking.name(),
         source,
         commit: request.commit.to_string(),
         workflow: workflow.to_string(),
         again: request.again,
+        base: None,
+        steps,
         jobs,
         tests,
     }
     .normalised()
+}
+
+/// The number of the work the message of a merge names, in its last line `Work: W<n>`; none where it has none.
+pub(super) fn work_line(message: &str) -> Option<u64> {
+    let line = message.lines().rev().find(|line| !line.trim().is_empty())?;
+    // default: a work line that holds no number names no work, as a message with none does.
+    line.strip_prefix("Work: W")?.trim().parse().ok()
 }
 
 /// The input that says how long one test may run before it is stopped, in whole seconds, where the project's workflows
@@ -1114,13 +1146,44 @@ impl<A: Api> GitHub<A> {
             let file = format!("{main}:.github/workflows/{workflow}");
             // default: a workflow file that cannot be read lets no job through as a summing-up job, so the commit stays
             // judged by its red jobs.
-            if let Ok(said) = git::said(&self.project.repo, &["show", &file]).await
+            if let Ok(said) = git::said(Git::Read, &self.project.repo, &["show", &file]).await
                 && said.ok
             {
                 accounted.extend(super::workflow::summing(&said.out));
             }
         }
         accounted
+    }
+
+    /// The commit of main the commit stands on: the newest commit of main it contains, when it was made and the work
+    /// named by the `Work: W<n>` line of its message, as git in the project's clone says, main being as it was last
+    /// fetched. None where git says no commit of main is in it, or cannot be asked.
+    ///
+    /// It starts git twice for a request, a median of 24.7 ms together (`research/fast-step-bases-measured.md`): the
+    /// second read needs the commit the first names, so one start cannot give both, and no read of the engine's records
+    /// names the newest commit of main a work's commit contains, which a commit made outside the flow also has.
+    pub(super) async fn base_of(&self, commit: &str) -> Option<Base> {
+        let main = super::kept_main(&self.config.remote, &self.project.main);
+        let found = git::said(Git::Read, &self.project.repo, &["merge-base", commit, &main]).await;
+        // default: a commit that has no merge base with main, or a clone git cannot be asked in, stands on no known
+        // commit of main, and its run is not judged by the commit it stood on.
+        let base = found.ok().filter(|said| said.ok).map(|said| said.out)?;
+        let shown = git::said(
+            Git::Read,
+            &self.project.repo,
+            &["show", "-s", "--format=%ct%n%B", &base],
+        )
+        .await;
+        // default: as above, a commit git cannot show is no known commit of main.
+        let shown = shown.ok().filter(|said| said.ok)?.out;
+        let (time, message) = shown.split_once('\n')?;
+        // default: a time git does not give as a number is no known commit of main, as above.
+        let time: u64 = time.trim().parse().ok()?;
+        Some(Base {
+            commit: base,
+            time: time * 1000,
+            work: work_line(message),
+        })
     }
 
     /// The checks the project's fast workflow runs by name, as its declaration says; none where it declares no workflows.
@@ -1192,6 +1255,9 @@ impl<A: Api> GitHub<A> {
                     inputs.push((fast.checks_input.clone(), checks));
                 }
                 inputs.extend(test_stop(&fast.test_stop_input, stop));
+                // The commit of main it stands on is read before the run is asked, so that no program is started while
+                // the run is waited on: a test that stops the clock once the run is asked relies on that.
+                let base = self.base_of(commit).await;
                 let budget = self.budget(request.asking)?;
                 if let Some(budget) = budget
                     && !fast.budget_input.is_empty()
@@ -1212,7 +1278,7 @@ impl<A: Api> GitHub<A> {
                 };
                 match self.execute(&plan, commit, stop, &Junit).await? {
                     Some(one) => {
-                        stop.timed(reading(
+                        let mut read = reading(
                             &one,
                             Source::Fast,
                             &fast.workflow,
@@ -1220,7 +1286,9 @@ impl<A: Api> GitHub<A> {
                             request,
                             self.fast_checks(),
                             judging,
-                        ));
+                        );
+                        read.base = base;
+                        stop.timed(read);
                         // default: a run whose results could not be read has no tests to count as short of time; the
                         // failure to read them is told in the result the agent gets.
                         if let (Some(budget), Ok(run)) = (budget, &one.results) {
@@ -2007,13 +2075,26 @@ impl<A: Api> GitHub<A> {
             .as_ref()
             .ok_or("the words of run_tests have no [result]")?;
         // A run that ended cancelled by the engine, or that GitHub had not ended, found nothing: no result is known.
+        let mut steps = Vec::new();
         let results = if cancelled_at.is_some() && (unended || run.cancelled) {
             let unended = if unended { words.over_limit_unended.as_str() } else { "" };
             let limit = super::span(plan.limit);
             Err(fill(&words.over_limit, &[("limit", &limit), ("unended", unended)]))
         } else {
             match self.api.artifact(run.id, plan.results).await {
-                Ok(Some(files)) => (reader.read(&files)).map_err(|why| format!("the artifact {}: {why}", plan.results)),
+                Ok(Some(files)) => {
+                    // The seconds of the steps are read whether or not the tests' results are, as a run that only linted
+                    // has none of the tests'; a file of seconds that cannot be read fails the reading of the artifact, as a
+                    // JUnit file does.
+                    let read = (reader.read(&files)).map_err(|why| format!("the artifact {}: {why}", plan.results));
+                    match reader.seconds(&files) {
+                        Ok(found) => {
+                            steps = found;
+                            read
+                        }
+                        Err(why) => Err(format!("the artifact {}: {why}", plan.results)),
+                    }
+                }
                 Ok(None) => Err(format!("the run uploaded no artifact {}", plan.results)),
                 // GitHub's limit, or its own fault, keeps the results from being read for now: not a run without
                 // results.
@@ -2026,6 +2107,7 @@ impl<A: Api> GitHub<A> {
             run,
             jobs,
             results,
+            steps,
             ends,
         }))
     }
@@ -2674,6 +2756,7 @@ mod machines {
                 job("elsewhere", &["self-hosted", "other"]),
                 job("tree", &["ubuntu-24.04"]),
             ],
+            steps: Vec::new(),
             results: Ok(results::Run {
                 cases: vec![
                     case("test 1 of 3", "a", Some("said by its own file")),

@@ -158,6 +158,11 @@ async fn the_agents_run_says_how_long_its_jobs_and_tests_took_as_the_fast_workfl
         over_line: false,
         machine: None,
     };
+    // The run stood on the commit of main the work began from, which git says when it was made.
+    let began = run(&hub.repo.project.repo, &["rev-parse", &format!("{head}^")]);
+    let began_at: u64 = run(&hub.repo.project.repo, &["show", "-s", "--format=%ct", &began])
+        .parse()
+        .expect("a number");
     assert_eq!(
         super::ends::timed(&mut said),
         [work::Reading {
@@ -166,6 +171,12 @@ async fn the_agents_run_says_how_long_its_jobs_and_tests_took_as_the_fast_workfl
             commit: head,
             workflow: "fast.yml".to_string(),
             again: 0,
+            base: Some(work::timed::Base {
+                commit: began,
+                time: began_at * 1000,
+                work: None,
+            }),
+            steps: Vec::new(),
             jobs: vec![work::timed::Job {
                 name: "test".to_string(),
                 millis: Some(60_000),

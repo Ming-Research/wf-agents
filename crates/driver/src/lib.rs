@@ -93,6 +93,10 @@
 //!
 //! It keeps, while a round or a call is under way, where it stands as what carries it out says as it goes ([`along`]).
 
+#![cfg_attr(
+    test,
+    allow(clippy::disallowed_methods, reason = "the tests start programs of their own")
+)]
 #[cfg(test)]
 #[macro_use]
 extern crate test_support;
@@ -112,6 +116,8 @@ pub mod changes;
 pub mod history;
 
 pub mod judged;
+
+pub mod main_line;
 
 pub mod nightly;
 
@@ -368,6 +374,9 @@ pub fn faults(flow: &Compiled) -> Vec<String> {
         ("observed.unsaved_text", &waits.observed.unsaved_text),
         ("observed.held_title", &waits.observed.held_title),
         ("observed.held_text", &waits.observed.held_text),
+        ("observed.slower_title", &waits.observed.slower_title),
+        ("observed.slower_text", &waits.observed.slower_text),
+        ("observed.slower_text_unowned", &waits.observed.slower_text_unowned),
         ("paused.cache_miss_fault", &waits.paused.cache_miss_fault),
         ("paused.cache_miss_unknown", &waits.paused.cache_miss_unknown),
         ("paused.batch_owner", &waits.paused.batch_owner),
@@ -487,6 +496,10 @@ pub struct Driver {
     /// memory and read by nothing that decides. A head read ends it ([`Driver::outside`]); lost in a stop, it is said
     /// again at the next look.
     unread_main: BTreeMap<String, (Time, String)>,
+    /// What the watch of each project's main last said of its first-parent commits ([`main_line`]): what the outside
+    /// says at a moment, kept only in memory and read by nothing that decides; lost in a stop, it is said again at the
+    /// next look.
+    main_lines: BTreeMap<String, main_line::Line>,
     /// What the agents' service last said of each account's usage, and the looks under way ([`usage`]). What the
     /// outside says at a moment, kept only in memory and read by nothing that decides: lost in a stop, it is said again
     /// at the next call under each account, or the next look.
@@ -730,6 +743,9 @@ struct Held {
     /// The work's rows of runs that each asked for calls and dealt with nothing, which the limit of calls of every work
     /// on its flow is drawn from ([`history::calls_line`]). Worked out again each time the work grows.
     streaks: Vec<history::Streaked>,
+    /// The work's rounds that came back, with how long each took, which the line a round of an engine act is stopped at
+    /// is drawn from ([`history::act_line`]). Worked out again each time the work grows.
+    act_rounds: Vec<history::ActRound>,
     /// How the work stands as to the turn of its project to check and merge. Worked out again each time the work grows.
     turned: Turned,
     /// The work's rounds as the waits every work shares read them, on the version it is on ([`outage::Rounds`]). Worked
@@ -1113,6 +1129,7 @@ impl Driver {
             checked: BTreeMap::new(),
             looked_at_host: None,
             unread_main: BTreeMap::new(),
+            main_lines: BTreeMap::new(),
             ticked: None,
             answered: BTreeSet::new(),
             pinging: BTreeSet::new(),
@@ -1408,6 +1425,9 @@ impl Driver {
                 Planned {
                     item: Item::new(adding, now, first.clone(), Vec::new()),
                     merging: false,
+                    merge_may_have_landed: false,
+                    merge_landed: false,
+                    merge_under_way: false,
                     ended: None,
                     letting_go: false,
                     placed: false,
@@ -1494,6 +1514,9 @@ impl Driver {
                 let planned = Planned {
                     item: held.item.clone(),
                     merging: changes::merging(&held.flow, &held.work),
+                    merge_under_way: changes::merge_under_way(&held.flow, &held.work),
+                    merge_may_have_landed: changes::merge_may_have_landed(&held.flow, &held.work),
+                    merge_landed: changes::merge_landed(&held.flow, &held.work),
                     ended: match held.standing {
                         Standing::Ended(end) => Some(end),
                         _ => None,
@@ -2643,11 +2666,24 @@ impl Driver {
         lines.work_time = history::works_line(&time, policy.samples);
         // The engine's own rounds run the project's tests, which a test past its own history's line is stopped in.
         if cell.kind == flow::Kind::Engine {
+            lines.act_time = self.act_time(work, &cell.id);
             lines.test_time = self.test_time(work);
             lines.suites = self.suites(work);
             lines.on_main = self.known_on_main(work);
         }
         lines
+    }
+
+    /// How long a round of the cell's engine act may run before it is stopped, in milliseconds, by the history of the
+    /// cell's own rounds on every work of the work's flow ([`history::act_line`]): none without a policy, or where fewer
+    /// of the cell's rounds than the policy asks for are history.
+    pub fn act_time(&self, work: WorkNumber, cell: &CellId) -> Option<f64> {
+        let (policy, held) = (self.policy.as_ref()?, self.works.get(&work)?);
+        let rounds: Vec<&history::ActRound> = (self.works.values())
+            .filter(|other| other.head.flow == held.head.flow)
+            .flat_map(|other| other.act_rounds.iter())
+            .collect();
+        history::act_line(&rounds, cell, policy.samples)
     }
 
     /// How long one test of the work's project may run in the project's CI before it is stopped, in milliseconds, as
@@ -3228,6 +3264,19 @@ impl Driver {
             .collect()
     }
 
+    /// Takes what the watch of the main branch of the project of this name read of its first-parent commits at the
+    /// time the caller's clock gives, or why it could not ([`main_line::Line::after`]): it holds back no work and
+    /// writes nothing.
+    pub fn main_line(&mut self, now: Time, project: &str, read: Result<Option<Vec<main_line::MainCommit>>, String>) {
+        let line = main_line::Line::after(self.main_lines.get(project), now, read);
+        self.main_lines.insert(project.to_string(), line);
+    }
+
+    /// What the watch of each project's main last said of its first-parent commits, by the project's name.
+    pub fn main_lines(&self) -> &BTreeMap<String, main_line::Line> {
+        &self.main_lines
+    }
+
     /// Takes what a source outside the works says now of the project of this name, such as the head of its main
     /// branch, at the time the caller's clock gives: it is written into the block of that source of each work of an
     /// item of that project that has not ended, where the block does not say it already, as a change of its meaning;
@@ -3476,6 +3525,80 @@ impl Driver {
             self.add_observed(now, work, project, said, engine_project)?;
         }
         Ok(noted)
+    }
+
+    /// Says, in one observation of the engine's own project for each, every step of the work's last fast run that became
+    /// slower and was not said before ([`timed::steps_slower`]), and gives how many it said: what a run adds to the
+    /// history can change what is said of its own steps alone. The observation is of the work whose merge made the commit
+    /// the step became slower from, where the commit names one the engine has; else it is shaped as an architect's, with
+    /// no work. What it said is kept with it, in the same transaction, so that it is not said again. Where the store
+    /// fails, the driver stops.
+    pub fn note_slow_steps(&mut self, now: Time, engine_project: &str, work: WorkNumber) -> Result<usize, Fault> {
+        let Some(held) = self.works.get(&work) else {
+            return Ok(0);
+        };
+        let Some(last) = held.work.timed.last() else {
+            return Ok(0);
+        };
+        let only = (held.item.project.as_deref(), &last.reading);
+        let slower = timed::steps_slower(
+            self.works.values().flat_map(|held| {
+                let project = held.item.project.as_deref();
+                held.work.timed.iter().map(move |t| (project, &t.reading))
+            }),
+            Some(only),
+        );
+        if slower.is_empty() {
+            return Ok(0);
+        }
+        let said = match self.store.slow_steps_said() {
+            Ok(said) => said,
+            Err(fault) => {
+                let fault = Fault::Store(fault);
+                self.stop(fault.clone(), true);
+                return Err(fault);
+            }
+        };
+        let mut added = 0;
+        for slower in slower {
+            let key = store::SlowStep {
+                base: slower.base.clone(),
+                command: slower.command.clone(),
+                step: slower.step.clone(),
+                unit: slower.unit.clone(),
+                machine: slower.machine.clone(),
+            };
+            if said.contains(&key) {
+                continue;
+            }
+            // A work the engine has not, as one whose records it does not hold, cannot be the work an observation is of.
+            let engine_work = slower.work.map(WorkNumber).filter(|work| self.works.contains_key(work));
+            // The words are the flow's, of a work of the project whose runs were slower.
+            let Some(words) = (self.works.values())
+                .find(|held| held.item.project == slower.project)
+                .map(|held| held.flow.waits.observed.clone())
+            else {
+                continue;
+            };
+            let (title, text) = timed::say_slower(&words, &slower, engine_work);
+            let new = NewObservation {
+                text,
+                title: Some(title),
+                tags: Vec::new(),
+                project: engine_project.to_string(),
+                // default: runs of a work of no project are compared with the runs of works of no project, which have no
+                // project to say it by, so the engine's project, the one the observation is added to, reports it.
+                reported_by: slower.project.clone().unwrap_or_else(|| engine_project.to_string()),
+                engine_work,
+            };
+            if let Err(fault) = self.store.add_slow_step_observation(&new, now, &key) {
+                let fault = Fault::Store(fault);
+                self.stop(fault.clone(), true);
+                return Err(fault);
+            }
+            added += 1;
+        }
+        Ok(added)
     }
 
     /// What was to be done for the works and is not yet known as done, in the order of the works.
@@ -4054,6 +4177,7 @@ impl Held {
             standing: Standing::Going,
             samples: Vec::new(),
             streaks: Vec::new(),
+            act_rounds: Vec::new(),
             turned: Turned::default(),
             rounds: outage::Rounds::default(),
             warm: Vec::new(),
@@ -4101,6 +4225,7 @@ impl Held {
         };
         self.samples = samples_of(&self.flow, &self.on, &self.work, model_of(policy));
         self.streaks = history::streaks_read(&self.work, &|cell| cell_now(&self.flow, &self.on, cell));
+        self.act_rounds = history::act_rounds_read(&self.work, &|cell| cell_now(&self.flow, &self.on, cell));
         self.rounds = outage::Rounds::of(self.head.number, self.on.outline(), &self.work)?;
         if self.on.installed() {
             self.turned
@@ -4706,6 +4831,8 @@ mod tests {
             commit: "c0ffee".to_string(),
             workflow: "ci.yml".to_string(),
             again: 0,
+            base: None,
+            steps: Vec::new(),
             jobs: Vec::new(),
             tests: vec![work::timed::Test {
                 unit: "unit".to_string(),

@@ -39,7 +39,7 @@ No cell of a flow runs the tests a cell asks for: they stay a call within that c
 - rejected: an agent proposed a cell of the engine that runs the tests each cell asks for, with the request and the result as data; the owner rejected it, because it was there only to show a cell's CI run on the page, and a row for each tool on the chart shows that just as well.
 
 ### decision every-project-meets-one-contract-for-its-tests
-A project's tests meet one contract: JUnit results, one name each, a fast and a full workflow with declared inputs, the full one listing nightly tests, nightly ones reporting so; CSV for measurements.
+A project's tests meet one contract: JUnit results, one name each, a fast and a full workflow with declared inputs, nightly tests listed; CSV for measurements and for a fast run's step seconds.
 - rejected: an agent proposed that each project describe its own CI (its workflows, and how they are dispatched, read and name their tests) and the engine run it as described; the owner rejected it, because the projects are all his, and any of them can be changed to one general, reasonable design.
 - replaced: Matching a named test to a log's tests by its whole name, a `::` ending or its binary's name was on main; the owner changed it, because the name the results give a test is the name an agent asks for it by and the name the fast workflow filters by.
 - replaced: The fast workflow running lint besides the named tests was on main; the owner changed it, because a fast run should only build and run the tests needed, and everything else goes to the full workflows, run once at the end.
@@ -47,6 +47,9 @@ A project's tests meet one contract: JUnit results, one name each, a fast and a 
 - rejected: an agent proposed having no fast workflow, with every check running the whole suite, which took two or three minutes; the owner rejected it, because much work had gone into the fast CI, with a machine of his kept to run what an agent needs within half a minute.
 - replaced: A contract of workflows that take only a commit, a call, tests and checks was on main; the owner changed it, because how long a test may run comes from the history of the tests' times, which only the engine holds.
 - replaced: A fast workflow that takes a commit, a call, the tests, the checks and a test's stop was on main; the owner changed it, because a fast run must keep to the budget the engine gives it, and keep what it builds for a work across that work's runs.
+- replaced: A fast run's results only in one artifact, with no step seconds, was on main; the owner changed it, because the seconds of a lint's steps, as the 82 to 424 s of one request, could not be read by the engine, so a slower step was seen only by reading logs afterwards.
+- rejected: an agent proposed reading only the seconds of the Rust and page commands, the lint uploading nothing; the owner rejected it, because a slower lint, which the real example was, would be told to no one.
+- rejected: an agent proposed a job that merges the artifacts of the jobs into one, as the full workflow does; the owner rejected it, because every request that lints would wait for one more job to start: a median of 2 s, one in ten 236 s (data: `research/fast-step-bases-measured.md`).
 - replaced: A declaration that may leave out the fast or the full workflow was on main; the owner changed it, because `run_tests` runs only the fast workflow and the check before the merge only the full ones, so a project without one cannot have its tests run or its work checked.
 
 ### decision agents-read-the-records-by-one-query

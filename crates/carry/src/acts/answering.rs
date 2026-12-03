@@ -62,8 +62,8 @@ impl<H: Host> Host for Answering<H> {
         verdict
     }
 
-    async fn merge(&self, branch: &Branch<'_>, checked: Option<&str>) -> Result<String, NotMerged> {
-        let merged = self.host.merge(branch, checked).await;
+    async fn merge(&self, branch: &Branch<'_>, checked: Option<&str>, stop: &mut Stop) -> Result<String, NotMerged> {
+        let merged = self.host.merge(branch, checked, stop).await;
         self.tell(merged.is_ok());
         merged
     }
@@ -105,6 +105,13 @@ impl<H: Host> Host for Answering<H> {
 
     fn pull_at(&self, number: u64) -> Option<String> {
         self.host.pull_at(number)
+    }
+
+    async fn main_pulls(
+        &self,
+        commits: &[String],
+    ) -> Result<Option<std::collections::BTreeMap<String, Vec<u64>>>, String> {
+        self.host.main_pulls(commits).await
     }
 
     async fn open_pulls(&self) -> Result<Option<Vec<OpenPull>>, String> {

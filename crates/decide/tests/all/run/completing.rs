@@ -30,6 +30,7 @@ fn saying(protected: &[(&str, &str)]) -> Round {
             waits: false,
             questions: Vec::new(),
             read: Vec::new(),
+            seen: Vec::new(),
             protected: (protected.iter())
                 .map(|(file, why)| (file.to_string(), why.to_string()))
                 .collect(),
@@ -179,6 +180,7 @@ fn nothing_is_carried_out_of_a_return_that_asks_for_calls_beside_work() {
             waits: false,
             questions: Vec::new(),
             read: Vec::new(),
+            seen: Vec::new(),
             protected: Default::default(),
         }),
         sent_back: vec![Unmet::AsksAndWorks],
@@ -253,6 +255,7 @@ fn a_return_that_asks_for_calls_and_writes_beside_them_is_still_sent_back_where_
             waits: false,
             questions: Vec::new(),
             read: Vec::new(),
+            seen: Vec::new(),
             protected: Default::default(),
         }),
         sent_back: Vec::new(),

@@ -21,6 +21,16 @@ const STREAM: &str = include_str!("../fixtures/stream.jsonl");
 /// The real stream of a round the command line gave up on: two calls and a result.
 const GAVE_UP: &str = include_str!("../fixtures/gave-up.jsonl");
 
+/// The lines of a real stream of a round that was stopped while its program ran, which carry what its two calls took:
+/// the start and the end of the first call and the start of the second, which was still being written when the round was
+/// stopped. Its other lines, and the session's and the machine's names, are left out.
+const STOPPED: &str = include_str!("../fixtures/stopped.jsonl");
+
+/// The lines of a real stream of a round that called a subagent three times, cut before its result, which carry what its
+/// calls took: the session's own two calls, each with its start and its end, and the subagent's three, each as its first
+/// message tells it. What the messages of a subagent hold is left out, and the session's and the machine's names.
+const SUBAGENT: &str = include_str!("../fixtures/subagent-cut.jsonl");
+
 /// The words beside the flows of this repository, which the sentences of a result are in.
 fn program() -> flow::agents::ProgramWords {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
@@ -275,4 +285,136 @@ fn a_call_no_report_prices_has_a_cost_that_is_not_known() {
     other.line(message.as_bytes());
     assert_eq!(other.cost(), (0, true));
     assert!(other.unpriced());
+}
+
+/// What each call of these lines took by the lines' own usage, independent of how the engine reads them: the tokens sent
+/// fresh or written to the cache, the tokens read from it and the tokens that came back, as the largest of what the
+/// lines of the call say, since a call's lines say its output as it grows, the last as it ended. A stream that has a
+/// result is cut before it.
+fn by_the_lines_own_usage(lines: &[String]) -> (u64, u64, u64) {
+    let mut calls: BTreeMap<String, [u64; 3]> = BTreeMap::new();
+    for line in lines {
+        let v: Value = serde_json::from_str(line).expect("JSON");
+        let (id, usage) = match (v["type"].as_str(), v["event"]["type"].as_str()) {
+            (Some("assistant"), _) => (v["message"]["id"].clone(), v["message"]["usage"].clone()),
+            (Some("stream_event"), Some("message_start")) => (
+                v["event"]["message"]["id"].clone(),
+                v["event"]["message"]["usage"].clone(),
+            ),
+            (Some("stream_event"), Some("message_delta")) => (v["api_message_id"].clone(), v["event"]["usage"].clone()),
+            _ => continue,
+        };
+        let call = calls.entry(id.as_str().expect("an id").to_string()).or_default();
+        let at = |key: &str| usage[key].as_u64().unwrap_or(0);
+        let sent = at("input_tokens") + at("cache_creation_input_tokens");
+        let said = [sent, at("cache_read_input_tokens"), at("output_tokens")];
+        for (kept, said) in call.iter_mut().zip(said) {
+            *kept = (*kept).max(said);
+        }
+    }
+    calls
+        .values()
+        .fold((0, 0, 0), |(a, b, c), [x, y, z]| (a + x, b + y, c + z))
+}
+
+// A round stopped while its program ran, or cut off before its result, took what its calls took: the real stream of a
+// stopped round gives two calls, the second still being written, and the tokens it took are those the lines of its calls
+// say, with no result to say them, so that the round is recorded as taking them and not nothing; at the prices of its
+// model its cost is known, and with none it is said not to be. Fails where a stream with no result takes nothing. A few
+// milliseconds, in memory; the engineer's tests stop a round of a stand-in program.
+#[test]
+fn a_real_stream_of_a_round_stopped_before_its_result_took_what_its_calls_took() {
+    let all = lines(STOPPED);
+    let (sent, read, output) = by_the_lines_own_usage(&all);
+    // The reference for the lines themselves, from the round's record in the engine's store: the round read 355,361
+    // tokens from the cache in its two calls, and sent 15,213 that were not.
+    assert_eq!((sent, read, output), (15_213, 355_361, 295));
+    let mut stream = claude();
+    for line in &all {
+        stream.line(line.as_bytes());
+    }
+    let spent = stream.what_it_took();
+    assert_eq!(
+        (spent.uncached_tokens, spent.cached_tokens, spent.output_tokens),
+        (sent, read, output)
+    );
+    assert!(spent.unpriced, "no report prices its model: what it cost is not known");
+    stream.learned = [(
+        ("claude".to_string(), "claude-sonnet-5-5".to_string()),
+        driver::prices::Prices {
+            input: 3.0,
+            read: 0.3,
+            output: None,
+        },
+    )]
+    .into();
+    let priced = stream.what_it_took();
+    assert!(!priced.unpriced && priced.usd_micros > 0, "{priced:?}");
+}
+
+// A round cut before its result that had a subagent make calls took them too: their lines are counted with the session's
+// own, and, as the stream gives a subagent's call as its first message alone, with the few output tokens that message
+// began with (17, 6 and 16 where the subagent's own record of its calls says 544, 637 and 546), the round is said to have
+// cost more than what is counted, not what is counted. Fails where a subagent's calls are left out, or counted as if
+// their count were whole. A few milliseconds, in memory.
+#[test]
+fn a_stream_cut_before_its_result_counts_the_calls_a_subagent_made_and_says_their_count_is_not_whole() {
+    let all = lines(SUBAGENT);
+    let (sent, read, output) = by_the_lines_own_usage(&all);
+    // The session's own calls end with 1,234 and 301 tokens out, and the subagent's three say 17, 6 and 16.
+    assert_eq!(output, 1_234 + 301 + 17 + 6 + 16);
+    let mut stream = claude();
+    stream.learned = [
+        (
+            ("claude".to_string(), "claude-opus-5-5".to_string()),
+            driver::prices::Prices {
+                input: 5.0,
+                read: 0.5,
+                output: None,
+            },
+        ),
+        (
+            ("claude".to_string(), "claude-sonnet-5-5".to_string()),
+            driver::prices::Prices {
+                input: 3.0,
+                read: 0.3,
+                output: None,
+            },
+        ),
+    ]
+    .into();
+    for line in &all {
+        stream.line(line.as_bytes());
+    }
+    let took = stream.took_or_not_known().expect("calls");
+    assert_eq!(
+        (took.uncached_tokens, took.cached_tokens, took.output_tokens),
+        (sent, read, output)
+    );
+    assert!(
+        took.unpriced,
+        "the subagent's calls were counted by their first message"
+    );
+    assert!(took.usd_micros > 0);
+}
+
+// A stream cut before its result, as the real stream of a round the command line gave up on is when its result is taken
+// away, counts both its calls, the second of which the program's own result leaves out, and every one is priced.
+// Fails where only the calls its result counts are, or one is left unpriced. A few milliseconds, in memory.
+#[test]
+fn a_stream_cut_before_its_result_counts_every_call_it_holds_including_the_one_the_result_leaves_out() {
+    let cut: Vec<String> = lines(GAVE_UP).into_iter().filter(|line| !is_result(line)).collect();
+    let (sent, read, output) = by_the_lines_own_usage(&cut);
+    let stream = feed(&cut);
+    let spent = stream.what_it_took();
+    assert_eq!(
+        (spent.uncached_tokens, spent.cached_tokens, spent.output_tokens),
+        (sent, read, output)
+    );
+    assert!(!spent.unpriced, "every call is of a model its reports price");
+    // The result counts the first call alone, as its `iterations` hold one: the second is not in it.
+    let counted: Value =
+        serde_json::from_str(lines(GAVE_UP).iter().find(|l| is_result(l)).expect("the result")).expect("JSON");
+    assert_eq!(counted["usage"]["iterations"].as_array().map(Vec::len), Some(1));
+    assert!(spent.cached_tokens > counted["usage"]["cache_read_input_tokens"].as_u64().expect("a count"));
 }

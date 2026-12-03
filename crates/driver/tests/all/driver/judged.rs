@@ -148,6 +148,43 @@ fn a_round_is_judged_by_the_rounds_that_had_ended_as_it_began_and_going_past_its
     assert!(own.rounds.keys().all(|(w, ..)| *w == third));
 }
 
+/// A work let on whose writer takes five seconds and whose merge takes `ms`: it merges.
+fn through_merging(h: &mut H, ms: u64) -> WorkNumber {
+    let (_, work) = h.add_let_on(new_item("a", &[], "plain"));
+    ends(h, work, 5_000, 1_000, hands_in(&[("text", None)]));
+    merges(h, work, ms);
+    assert_eq!(h.decision(work), Decision::Ended(End::Merged));
+    work
+}
+
+// The line a round of the engine's act is stopped at, as the driver gives it a round: drawn from how long the merge
+// rounds of the flow's works took that came back, none from fewer than the policy's two, and none for an agent's cell,
+// whose round the run guard judges. The arithmetic of the line is `history::tests`'; this is its wiring. Reference: the
+// line of a history, `2 × x − median` with x the largest value left once the top one in twenty is set aside, at least
+// one, worked out by hand: of 4 and 5 seconds it is 2 × 4 − 4.5 = 3.5 seconds. Fails where the wiring of the history to
+// the round's lines is missing, or draws on another cell's rounds or on the writer's time.
+#[test]
+fn the_line_a_round_of_the_merge_is_stopped_at_is_drawn_from_the_merge_rounds_that_came_back() {
+    let mut h = harness();
+    let flow = plain();
+    let find = |id: &str| flow.cells.iter().find(|c| c.id.as_str() == id).expect("the cell");
+    let (merge, write) = (find("merge"), find("write"));
+    through_merging(&mut h, 4_000);
+    let (_, fresh) = h.add_let_on(new_item("a", &[], "plain"));
+    assert_eq!(
+        h.d().lines(fresh, merge).act_time,
+        None,
+        "one round is too few to draw a line from"
+    );
+    through_merging(&mut h, 5_000);
+    assert_eq!(h.d().lines(fresh, merge).act_time, Some(3_500.0));
+    assert_eq!(
+        h.d().lines(fresh, write).act_time,
+        None,
+        "an agent's round is judged by the run guard, and has no line of an act's"
+    );
+}
+
 #[test]
 fn a_round_under_way_is_judged_by_how_long_it_has_taken_so_far_against_the_line_the_run_guard_got_for_it() {
     let mut h = harness();

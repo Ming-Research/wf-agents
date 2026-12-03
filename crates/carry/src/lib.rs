@@ -1,7 +1,12 @@
 //! The real carriers of what the engine gives to be done: the engine's own acts with plain `git` in the project's
 //! repository and its host, the agents' rounds with the agents' program the installation names in each work's
-//! worktree, reached through its interface (crate `program`), and the tools agents ask for. They are what `wf-agents run` carries the works out with where no script is given, as the
-//! installation's settings say.
+//! worktree, reached through its interface (crate `program`), and the tools agents ask for. They are what
+//! `wf-agents run` carries the works out with where no script is given, as the installation's settings say.
+//!
+//! The modules of the carriers that, with their tests, use nothing of the carriers outside them are the crate
+//! `carry_base` beneath this one, and its public modules are named again here as this crate's own: [`settings`],
+//! [`returns`], [`cli`], [`permissions`], [`failure`], [`session`], [`account`], [`keychain`], [`guard`] and
+//! [`programs`].
 //!
 //! - [`settings`]: the installation's settings, read from `install.toml`, and the settings a text names given with
 //!   their values.
@@ -34,37 +39,30 @@
 //!   or the login directory of the account in use, the program's directory, and the usage its stream says.
 //! - [`keychain`]: the tokens of the accounts, kept in the login keychain.
 
+#![cfg_attr(
+    test,
+    allow(clippy::disallowed_methods, reason = "the tests start programs of their own")
+)]
 #[cfg(test)]
 #[macro_use]
 extern crate test_support;
 
-pub mod account;
 mod acts;
 mod agents;
 mod branch;
 pub mod catch_up;
 mod changed;
-pub mod cli;
 pub mod commit_lines;
-mod cost;
-pub mod failure;
 pub mod git;
-pub mod guard;
 pub mod head;
 mod held;
 mod host;
 mod kept;
-pub mod keychain;
 pub mod look;
 pub mod outside;
-pub mod permissions;
 mod process;
-mod programs;
 pub mod projects;
 mod protected;
-pub mod returns;
-pub mod session;
-pub mod settings;
 pub mod system;
 mod tests_only;
 mod tools;
@@ -75,6 +73,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use acts::Acts;
+pub use carry_base::{account, cli, failure, guard, keychain, permissions, programs, returns, session, settings};
 use host::Host;
 pub use program::Registry;
 use projects::ByProject;
@@ -82,7 +81,7 @@ use service::{Carriers, Rounds, Tools as ToolsTrait};
 use settings::Project;
 use tools::Tools;
 
-pub use acts::{Head, MAIN, WATCH, Watch, Words, faults, main_faults, word_faults};
+pub use acts::{Head, Line, LineWatch, MAIN, RECENT, WATCH, Watch, Words, faults, main_faults, word_faults};
 pub use agents::{Agents, Of, ROUNDS};
 pub use branch::compared;
 pub use host::github::{GhOffsite, NIGHTLY_EVERY, Nightly, UPLOAD_RATE, building};
@@ -123,12 +122,17 @@ pub fn carriers_keeping(
     carry_keeping(settings, programs, data, beside, flows, Some(tokens)).map(|(carriers, _, _)| carriers)
 }
 
-/// The watch of main of a project's acts, with the project's name and the name of its main branch, and the watch of the
-/// nightly workflows its declaration names, where it names any.
+/// The watches of a project's acts: of main's head, and of main's first-parent commits.
+type Watches = (Watch, LineWatch);
+
+/// The watch of main of a project's acts, with the project's name and the name of its main branch, the watch of its
+/// first-parent commits, and the watch of the nightly workflows its declaration names, where it names any.
 pub struct ProjectWatch {
     pub project: String,
     pub main: String,
     pub watch: Watch,
+    /// The watch of main's first-parent commits, with the pull requests the host says each came in by.
+    pub line: LineWatch,
     pub nightly: Option<Nightly>,
 }
 
@@ -249,7 +253,8 @@ fn carry_keeping(
     let mut declarations = projects::Declarations::new();
     // The network reaches a project's host on GitHub, one look for every such project, and no network a local one.
     let mut host_look: Option<Arc<dyn service::Network>> = None;
-    // The clock the hosts on GitHub read: the machines' turns, and when a token of the engine's GitHub App expires.
+    // The clock the hosts on GitHub read: the machines' turns, and when a token of the engine's GitHub App expires; and
+    // the watch of main's commits, to tell how young a commit is.
     let clock: Arc<dyn service::Clock> = Arc::new(service::SystemClock);
     // The machines the projects' measurements run on, whose turns every project's host on GitHub shares.
     let machines = Arc::new(host::github::Machines::new(clock.clone()));
@@ -300,6 +305,7 @@ fn carry_keeping(
                     &tag,
                     (words.clone(), protecting, None),
                     (query.clone(), said, lock),
+                    clock.clone(),
                 );
                 (rounds, answers, watch, main, None)
             }
@@ -322,16 +328,19 @@ fn carry_keeping(
                     &tag,
                     (words.clone(), protecting, Some(look)),
                     (query.clone(), said, lock),
+                    clock.clone(),
                 );
                 (rounds, answers, watch, main, nightly)
             }
         };
         acts.insert(name.clone(), Ok(rounds));
         tools.insert(name.clone(), Ok(answers));
+        let (watch, line) = watch;
         watches.push(ProjectWatch {
             project: name.clone(),
             main: project.main.clone(),
             watch,
+            line,
             nightly,
         });
         of.insert(name, Ok(agents::Of::new(&settings, project, beside, declaration, main)));
@@ -416,8 +425,9 @@ fn on<H: Host>(
     tag: &str,
     given: (Words, acts::Protecting, Option<Arc<dyn service::Network>>),
     with: (Querying, tools::Said, tools::Locking),
-) -> (Arc<dyn Rounds>, Arc<dyn ToolsTrait>, Watch, String) {
-    let (acts, tools, watch, main) = parts(host, project, data, tag, given, with);
+    clock: Arc<dyn service::Clock>,
+) -> (Arc<dyn Rounds>, Arc<dyn ToolsTrait>, Watches, String) {
+    let (acts, tools, watch, main) = parts(host, project, data, tag, given, with, clock);
     (Arc::new(acts), Arc::new(tools), watch, main)
 }
 
@@ -430,7 +440,8 @@ fn parts<H: Host>(
     tag: &str,
     (words, protecting, look): (Words, acts::Protecting, Option<Arc<dyn service::Network>>),
     (query, said, lock): (Querying, tools::Said, tools::Locking),
-) -> (Acts<H>, Tools<Arc<H>>, Watch, String) {
+    clock: Arc<dyn service::Clock>,
+) -> (Acts<H>, Tools<Arc<H>>, Watches, String) {
     let main = host.kept_main();
     let host = Arc::new(host);
     let acts = Acts::new(
@@ -445,7 +456,7 @@ fn parts<H: Host>(
         Some(look) => acts.looking(look),
         None => acts,
     };
-    let watch = acts.watch(WATCH);
+    let watch = (acts.watch(WATCH), acts.line_watch(WATCH, clock));
     let locking = lock.holding(acts.repository());
     let tools = Tools::new(
         host,
@@ -495,6 +506,24 @@ mod tests {
         assert!(super::shared_app(&mut none, None, &clock).unwrap().is_none());
         let refused = super::shared_app(&mut none, Some(&named), &clock).expect_err("no key");
         assert!(refused.starts_with("github_app.private_key: "), "{refused}");
+    }
+
+    // The keychain of an installation is told by the program in use how a token is got, how long it lasts and whether it
+    // says the usage of an account: Claude's tokens last a year and its usage is said; Codex has logins, no token that
+    // ends and no usage. Fails where the page would show an end date for a login, or a usage the program does not say.
+    #[test]
+    fn the_login_keychain_is_told_by_the_program_how_long_a_token_lasts_and_whether_its_usage_is_said() {
+        let (data, id) = (tempfile::tempdir().unwrap(), uuid::Uuid::nil());
+        let claude: Arc<dyn program::Program> = Arc::new(claude::Claude);
+        let keychain = super::login_keychain(&id, data.path(), &claude, "claude");
+        assert_eq!(keychain.life_ms(), Some(claude::account::LIFE_MS));
+        assert!(keychain.usage_reported());
+        assert_eq!(keychain.login_command(), None);
+        let codex: Arc<dyn program::Program> = Arc::new(codex::Codex);
+        let keychain = super::login_keychain(&id, data.path(), &codex, "codex");
+        assert_eq!(keychain.life_ms(), None);
+        assert!(!keychain.usage_reported());
+        assert!(keychain.login_command().is_some());
     }
 
     use crate::{account, settings};
@@ -631,6 +660,7 @@ mod tests {
                 crate::tools::Said::of(&beside).expect("the files say what the tools tell"),
                 lock,
             ),
+            Arc::new(service::SystemClock),
         );
         let (to, mut came) = tokio::sync::mpsc::unbounded_channel();
         let call = crate::tools::tests::lock_call(r#"{"lock": true}"#, false, false);

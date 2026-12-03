@@ -14,3 +14,12 @@ The engine has no kinds of item: an item is added on a flow, and one that only d
 An act that newly leaves an item with no parent of its own project, or an unended one with none unended, is refused on any flow; a new root is only added with `--root`, on a flow with no agent's cell.
 - rejected: the owner proposed leaving the items on the flow that only delivers out of the check of a change; the owner rejected it, because a new root is named only with the owner, and a nested deliver item left at a root by a change would be one no one named.
 - replaced: An item of any project counted as a parent, in the line of `wait` that names the items at a root, was on main; the owner changed it, because a project's own page draws an item that only items of other projects depend on at a root, and nothing stopped such roots or named them.
+
+### decision a-cancel-meeting-a-merge-under-way-is-refused
+A cancel is refused while a round of the work's last cell is under way or the merge request the engine sent has no answer or landed; once it is answered as not landed, a cancel is judged as any other.
+- rejected: an agent proposed taking the cancel and keeping the last cell's round until it ends; the owner rejected it, because the walk would need an exception for the last cell, a failed round would pause the work, and whoever cancelled learns the result only when the round ends.
+- rejected: an agent proposed taking a cancel while the merge request has no answer and letting the merge round, once it has read GitHub, end the work as merged or as cancelled; the owner rejected it, because the work would hold a cancel pending whose end another cell decides, a new mechanism.
+
+### decision a-merge-outside-the-engine-is-refused-only-while-a-round-is-under-way-or-the-engines-merge-landed
+A work is ended as merged outside the engine unless a round of its last cell is under way or the engine's own merge landed; a work whose merge failed, waiting or paused, takes it.
+- replaced: Refusing it whenever the last cell had a run not abandoned was on main; the owner changed it, because that is wider than a merge under way: a work whose merge failed and waits for the owner could not be ended as merged outside the engine.

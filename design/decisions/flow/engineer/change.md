@@ -13,3 +13,12 @@ In every work, three cells on one line review the change, T1 the code, T2 the te
 The reviews of the change take `head`, the work's head, as part of the change they watch, and read the diff from main to it; the head, not what a block names, runs the check before the merge.
 - replaced: Agents naming commits in blocks, with the check matching the head against any block that named it, was on main; the owner changed it, because what matters is that what merges was reviewed: the review reviews the branch's head, and the head reviewed is the one merged.
 - rejected: an agent proposed counting only the blocks marked as naming the head, `code` and `tests`; the owner rejected it, because reviewing the branch's head is enough, and the marks made the design complex and full of holes.
+
+### decision adversarial-testing-follows-the-projects-own-rule
+T2 judges whether a change needs adversarial testing by the project's design tree principle `adversarial-testing` where it has one, and by a general list in its own task where it has none.
+- rejected: an agent proposed an optional text setting in the project's declaration, which the engine writes into T2's message where it has a value; the owner rejected it, because it adds a new engine rule, an optional setting, where a project's design tree already holds its own rules.
+- rejected: an agent proposed a required text setting in the project's declaration, which names its threshold or says it has none; the owner rejected it, because a project that leaves it out is refused, while a project that writes none should be judged by the general list.
+
+### decision no-list-of-the-codes-own-decisions
+A choice the code needs that the plan does not make goes to the plan's writer in `plan_doubts` and into the plan; the implementation hands in no list of such decisions beside the plan.
+- replaced: The implementation handing in a `decisions` block of what the code decided beyond the plan, and the code review judging it, was on main; the owner changed it, because when the plan and what was done differ, the plan should be put right, not a list of departures hung beside it.

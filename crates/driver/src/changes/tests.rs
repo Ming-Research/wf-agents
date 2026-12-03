@@ -10,12 +10,31 @@ fn n(numbers: &[u64]) -> Vec<ItemNumber> {
 }
 
 /// How far an item's work has gone, as far as a change of the item is judged: its last cell has no run open, one is
-/// open, or it has ended.
+/// open with no round under way and no merge request sent, one is open with a round under way, one is open with a merge
+/// request sent that has no answer or whose answer is that it landed, or it has ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Gone {
     Going,
     Merging,
+    MergeUnderWay,
+    MergeInDoubt,
+    MergeLanded,
     Ended(End),
+}
+
+impl Gone {
+    /// Whether a run of the last cell is open.
+    fn merging(self) -> bool {
+        matches!(
+            self,
+            Gone::Merging | Gone::MergeUnderWay | Gone::MergeInDoubt | Gone::MergeLanded
+        )
+    }
+
+    /// Whether the merge may be on main: the request has no answer, or its answer is that it landed.
+    fn may_have_landed(self) -> bool {
+        matches!(self, Gone::MergeInDoubt | Gone::MergeLanded)
+    }
 }
 
 fn planned(number: u64, on: &[u64], gone: Gone) -> Planned {
@@ -29,7 +48,10 @@ fn planned(number: u64, on: &[u64], gone: Gone) -> Planned {
     };
     Planned {
         item: Item::new(ItemNumber(number), Time(0), first, Vec::new()),
-        merging: gone == Gone::Merging,
+        merging: gone.merging(),
+        merge_under_way: gone == Gone::MergeUnderWay,
+        merge_may_have_landed: gone.may_have_landed(),
+        merge_landed: gone == Gone::MergeLanded,
         ended: match gone {
             Gone::Ended(end) => Some(end),
             _ => None,
@@ -54,7 +76,10 @@ fn graph() -> BTreeMap<ItemNumber, Planned> {
 
 fn with(mut items: BTreeMap<ItemNumber, Planned>, number: u64, gone: Gone) -> BTreeMap<ItemNumber, Planned> {
     let p = items.get_mut(&ItemNumber(number)).expect("the item is there");
-    p.merging = gone == Gone::Merging;
+    p.merging = gone.merging();
+    p.merge_under_way = gone == Gone::MergeUnderWay;
+    p.merge_may_have_landed = gone.may_have_landed();
+    p.merge_landed = gone == Gone::MergeLanded;
     p.ended = match gone {
         Gone::Ended(end) => Some(end),
         _ => None,
@@ -311,10 +336,42 @@ fn an_ended_work_takes_no_change_and_no_second_cancel() {
 }
 
 #[test]
-fn an_item_is_merged_outside_the_engine_unless_its_own_merge_is_under_way_or_no_pull_request_is_named() {
+fn a_cancel_is_refused_while_a_round_of_the_last_cell_is_under_way_or_its_merge_may_be_on_main() {
+    let cancel = |gone| one(&with(graph(), 5, gone), 5, Asked::Cancel);
+    assert_eq!(cancel(Gone::MergeUnderWay), unchangeable(Unchangeable::MergeUnderWay));
+    // The merge request the engine sent has no answer, or its answer is that it landed: the merge may be on main.
+    assert_eq!(cancel(Gone::MergeInDoubt), unchangeable(Unchangeable::MergeInDoubt));
+    assert_eq!(cancel(Gone::MergeLanded), unchangeable(Unchangeable::MergeLanded));
+    // A run of the last cell open with no round under way and no merge request that may have landed (its round failed
+    // before it sent one, or its request was answered as not landed, and the work is paused or waits to try again) is
+    // cancelled.
+    assert_eq!(cancel(Gone::Merging), Ok(true));
+    assert_eq!(cancel(Gone::Going), Ok(true));
+    // An item that has ended answers that it has, whatever its last cell was doing.
+    for end in [End::Merged, End::Cancelled, End::MergedOutside] {
+        let mut items = with(graph(), 5, Gone::Ended(end));
+        items
+            .get_mut(&ItemNumber(5))
+            .expect("the item is there")
+            .merge_under_way = true;
+        assert_eq!(one(&items, 5, Asked::Cancel), unchangeable(Unchangeable::Ended(end)));
+    }
+}
+
+#[test]
+fn an_item_is_merged_outside_the_engine_unless_a_round_of_its_merge_is_under_way_or_its_own_merge_landed() {
     let merged = |gone, pull| one(&with(graph(), 5, gone), 5, Asked::MergedOutside(pull));
     assert_eq!(merged(Gone::Going, 9), Ok(true));
-    assert_eq!(merged(Gone::Merging, 9), unchangeable(Unchangeable::MergingItself));
+    // A run of the last cell open with no round under way is no reason to refuse it: a merge that failed and waits to
+    // try again, or that the owner is to let go on, is merged outside as any other.
+    assert_eq!(merged(Gone::Merging, 9), Ok(true));
+    // A request with no answer may be the very pull request the owner names: the owner's word is the one to go by.
+    assert_eq!(merged(Gone::MergeInDoubt, 9), Ok(true));
+    assert_eq!(
+        merged(Gone::MergeUnderWay, 9),
+        unchangeable(Unchangeable::MergeUnderWay)
+    );
+    assert_eq!(merged(Gone::MergeLanded, 9), unchangeable(Unchangeable::MergeLanded));
     assert_eq!(merged(Gone::Going, 0), Err(Refused::BadPull));
 }
 

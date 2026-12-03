@@ -1,0 +1,40 @@
+[package]
+name = "carry_base"
+description = "The modules of the carriers that, with their tests, use nothing of the carriers above them: the installation's settings, the accounts, the command line of a round and what is read of its stream and its return"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+decide = { path = "../decide" }
+driver = { path = "../driver" }
+engine = { path = "../engine" }
+flow = { path = "../flow" }
+# The agents' program, reached through its interface alone: no program's own crate is a dependency.
+program = { path = "../program" }
+serde.workspace = true
+serde_json.workspace = true
+service = { path = "../service" }
+store = { path = "../store" }
+# The files a round's hooks read and write, the children the engine starts, and the keychain's calls off the loop.
+tokio = { workspace = true, features = ["fs", "process", "rt"] }
+toml.workspace = true
+uuid.workspace = true
+work = { path = "../work" }
+
+[dev-dependencies]
+# The tests of the settings, the accounts and the streams of the rounds that `claude` runs, which the binary registers.
+claude = { path = "../claude" }
+# The tests of the accounts, the streams and the variables of the rounds that `codex` runs, which the binary registers.
+codex = { path = "../codex" }
+# The look in the keychain's test whether a program that did not answer is still running, by the system's call itself.
+rustix = { workspace = true, features = ["process"] }
+tempfile.workspace = true
+test_support = { path = "../test_support" }
+third-party = { path = "../third-party" }
+tokio = { workspace = true, features = ["fs", "macros", "process", "rt"] }
+
+[lints]
+workspace = true

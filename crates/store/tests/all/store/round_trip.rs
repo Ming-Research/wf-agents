@@ -349,6 +349,7 @@ fn a_question_kept_with_its_tree_mark_loads_back_without_it_and_its_row_stays_as
             engine: vec![],
             waits_for: None,
             read: vec![],
+            seen: vec![],
             protected: BTreeMap::new(),
         },
     );
@@ -532,6 +533,58 @@ fn a_reason_kept_before_it_named_its_blocks_reads_back_naming_none_and_one_kept_
     assert_eq!(serde_json::from_str::<Unmet>(&kept).expect("it reads"), named);
 }
 
+// A reason of `unanswered` kept before it named the blocks the act reads reads back naming none; a return kept before the
+// carrier saw what a held branch holds reads back having seen nothing, and one kept with it, in the shape of what it
+// read, reads back as written (records are only added to, so those of before are read all the same).
+#[test]
+fn a_return_and_its_reason_kept_before_a_held_branch_was_looked_at_read_back_with_none() {
+    use decide::run::Unmet;
+    let before: Unmet = serde_json::from_str(r#"{"Unanswered":{"block":"check"}}"#).expect("a reason kept before");
+    assert_eq!(
+        before,
+        Unmet::Unanswered {
+            block: "check".into(),
+            runs: Vec::new(),
+        }
+    );
+    let named = Unmet::Unanswered {
+        block: "check".into(),
+        runs: vec!["head".into(), "main".into()],
+    };
+    let kept = serde_json::to_string(&named).expect("it is JSON");
+    assert_eq!(serde_json::from_str::<Unmet>(&kept).expect("it reads"), named);
+
+    let old: Back =
+        serde_json::from_str(r#"{"Returned":{"dealt_with":[],"handed":[],"asks":[]}}"#).expect("a return kept before");
+    assert!(matches!(&old, Back::Returned { seen, read, .. } if seen.is_empty() && read.is_empty()));
+    let seen = engine::Handed {
+        block: "head".into(),
+        content: "c2".to_string(),
+        matters: true,
+        value: None,
+    };
+    let returned = |seen: Vec<engine::Handed>| Back::Returned {
+        dealt_with: Vec::new(),
+        handed: Vec::new(),
+        asks: Vec::new(),
+        found: Vec::new(),
+        said: Default::default(),
+        engine: Vec::new(),
+        waits_for: None,
+        read: Vec::new(),
+        seen,
+        protected: BTreeMap::new(),
+    };
+    let saw = returned(vec![seen]);
+    let kept = serde_json::to_string(&saw).expect("it is JSON");
+    assert_eq!(serde_json::from_str::<Back>(&kept).expect("it reads"), saw);
+    let kept = serde_json::to_string(&returned(Vec::new())).expect("it is JSON");
+    assert!(
+        !kept.contains("seen"),
+        "a return that saw nothing keeps no field of it: {kept}"
+    );
+}
+
 // A failed round that the host only kept from running for now is kept with what kept it and when it may be asked again,
 // beside its kind, which stays a plain word in the file; one kept before it said so has none and reads back as it was
 // (records are only added to, so those of before are read all the same).
@@ -661,6 +714,89 @@ fn a_call_short_of_time_loads_back_with_its_budget_and_each_test_in_the_order_na
     );
 }
 
+// The commit of main a fast run stood on, with its time and the work that made it, and the seconds each step of its
+// commands took, with the machine, load back as they were kept; a run that stood on no commit and took no step loads back
+// with none, a base whose message named no work with none, and a step with no machine and one with a unit of a comma.
+#[test]
+fn the_commit_a_run_stood_on_and_the_seconds_of_its_steps_load_back_as_they_were_kept() {
+    let mut d = Driver::saved();
+    let step = |step: &str, unit: &str, machine: Option<&str>, millis| work::timed::Step {
+        command: "rust".to_string(),
+        step: step.to_string(),
+        unit: unit.to_string(),
+        machine: machine.map(str::to_string),
+        millis,
+    };
+    let reading = |asking: &str, base: Option<work::timed::Base>, steps| work::Reading {
+        asking: asking.to_string(),
+        source: work::Source::Fast,
+        commit: "0123abc".to_string(),
+        workflow: "fast.yml".to_string(),
+        again: 0,
+        base,
+        steps,
+        jobs: Vec::new(),
+        tests: Vec::new(),
+    };
+    let base = |work| work::timed::Base {
+        commit: "89abcde".to_string(),
+        time: 1_796_040_000_000,
+        work,
+    };
+    d.on(Event::Timed {
+        reading: reading(
+            "call/1",
+            Some(base(Some(12))),
+            vec![
+                step("cargo", "", Some("14900k"), 500),
+                step("compiling", "a, b (tests)", Some("14900k"), 3_250),
+                step("finding", "", None, 100),
+            ],
+        ),
+    });
+    d.on(Event::Timed {
+        reading: reading("call/2", Some(base(None)), Vec::new()),
+    });
+    d.on(Event::Timed {
+        reading: reading("call/3", None, Vec::new()),
+    });
+    // The commit, its time and its work; and the step, the unit, the machine and the milliseconds of each step.
+    type Stood = (String, u64, Option<u64>);
+    type Took = (String, String, Option<String>, u64);
+    let kept: Vec<(Option<Stood>, Vec<Took>)> = (d.work.timed.iter())
+        .map(|t| {
+            let r = &t.reading;
+            (
+                r.base.as_ref().map(|b| (b.commit.clone(), b.time, b.work)),
+                (r.steps.iter())
+                    .map(|s| (s.step.clone(), s.unit.clone(), s.machine.clone(), s.millis))
+                    .collect(),
+            )
+        })
+        .collect();
+    let on = |work| Some(("89abcde".to_string(), 1_796_040_000_000, work));
+    assert_eq!(
+        kept,
+        [
+            (
+                on(Some(12)),
+                vec![
+                    ("cargo".to_string(), String::new(), Some("14900k".to_string()), 500),
+                    (
+                        "compiling".to_string(),
+                        "a, b (tests)".to_string(),
+                        Some("14900k".to_string()),
+                        3_250
+                    ),
+                    ("finding".to_string(), String::new(), None, 100),
+                ]
+            ),
+            (on(None), Vec::new()),
+            (None, Vec::new()),
+        ]
+    );
+}
+
 // Reference: the records a store keeps are what the work's tables give back whole (principle state-from-records), so a
 // follow of each cause and each reason, with its baseline or none, an unfollow with a reason and one with none, and the
 // clears, load back as they were: the driver saves after each event and compares what it loads.
@@ -758,6 +894,8 @@ fn a_run_again_of_a_commit_and_a_test_judged_over_the_line_load_back_as_kept() {
         commit: "0123abc".to_string(),
         workflow: "fast.yml".to_string(),
         again,
+        base: None,
+        steps: Vec::new(),
         jobs: Vec::new(),
         tests: vec![work::timed::Test {
             unit: "carry".to_string(),
@@ -815,6 +953,8 @@ fn a_jobs_conclusion_a_test_with_no_time_and_a_merge_load_back_as_they_were() {
         commit: "0123abc".to_string(),
         workflow: "fast.yml".to_string(),
         again: 0,
+        base: None,
+        steps: Vec::new(),
         jobs: vec![
             job("lint", None, Some(false), true),
             job("test", Some(9_000), Some(true), false),
@@ -832,6 +972,25 @@ fn a_jobs_conclusion_a_test_with_no_time_and_a_merge_load_back_as_they_were() {
     };
     d.on(merged());
     d.on(merged());
+    // A merge request sent and its answer, and a second request with none, load back as they were.
+    let sent = || Event::MergeSent {
+        pull: 7,
+        checked: "0123abc".to_string(),
+    };
+    d.on(sent());
+    d.on(Event::MergeSettled {
+        pull: 7,
+        checked: Some("0123abc".to_string()),
+        landed: false,
+    });
+    d.on(sent());
+    let requests: Vec<(u64, &str)> = (d.work.merge_sent.iter())
+        .map(|m| (m.pull, m.checked.as_str()))
+        .collect();
+    assert_eq!(requests, [(7, "0123abc"), (7, "0123abc")]);
+    let answers: Vec<(decide::Seq, bool)> = (d.work.merge_settled.iter()).map(|s| (s.sent, s.landed)).collect();
+    assert_eq!(answers, [(d.work.merge_sent[0].at, false)]);
+    assert!(d.work.merge_may_have_landed(), "the second request has no answer");
     let kept = &d.work.timed[0].reading;
     let jobs: Vec<(&str, Option<u64>, Option<bool>, bool)> = (kept.jobs.iter())
         .map(|j| (j.name.as_str(), j.millis, j.passed, j.named_check))

@@ -11,7 +11,7 @@ extern crate test_support;
 use std::collections::BTreeMap;
 
 use decide::run::{Failure, Limit, Unmet};
-use decide::{BlockId, CallId, Hindrance, Records, RunId, Seq, Who};
+use decide::{BlockId, CallId, CellId, Hindrance, Records, RunId, Seq, Who};
 use serde::{Deserialize, Serialize};
 
 pub mod filled;
@@ -28,7 +28,7 @@ pub mod timed;
 pub use filled::{Fill, FillFault, Filled};
 pub use flows::{OnFlow, Read, Version, version_of};
 pub use gave::{Gave, VERSION};
-pub use measured::{BesideKind, Forked, Measured, Measures, Pinged, SpentBeside};
+pub use measured::{BesideKind, ForkBegan, Forked, Measured, Measures, Pinged, SpentBeside, unended_forks};
 pub use observations::Observed;
 pub use remark::Remark;
 pub use sessions::{Left, LeftBehind, Ran, RanOn, SaidSession, Session, Why};
@@ -76,6 +76,8 @@ pub struct Work {
     pub pinged: Vec<Pinged>,
     /// Each fork of a round's session asked a question, in order.
     pub forked: Vec<Forked>,
+    /// Each fork of a round's session that began, before its program was started, in order ([`unended_forks`]).
+    pub fork_began: Vec<ForkBegan>,
     /// What each run of the project's CI said of how long its tests and jobs took, in order (module [`timed`]).
     pub timed: Vec<Timed>,
     /// Each call of `run_tests` whose tests the budget of the fast workflow kept from their end, in order (module
@@ -87,6 +89,10 @@ pub struct Work {
     /// Each merge the engine made of the work's branch, with the commit the check judged and the commit the merge
     /// landed, in order.
     pub merges: Vec<Merged>,
+    /// Each merge request the engine sent for the work's pull request, in order, kept before the request was sent.
+    pub merge_sent: Vec<MergeSent>,
+    /// Each time the engine learned for certain whether a merge request it sent landed, in order.
+    pub merge_settled: Vec<MergeSettled>,
     /// Why the work's item was cancelled, by the place of each cancel, as whoever cancelled it said; none for a cancel
     /// where nothing was said, as one kept before a cancel said why.
     pub why_cancelled: BTreeMap<Seq, String>,
@@ -128,10 +134,13 @@ impl Work {
             said_sessions,
             pinged,
             forked,
+            fork_began,
             timed,
             short_of_time,
             pulls,
             merges,
+            merge_sent,
+            merge_settled,
             why_cancelled,
             why_reopened,
             flows,
@@ -158,10 +167,13 @@ impl Work {
             said_sessions: said_sessions.clone(),
             pinged: pinged.clone(),
             forked: forked.clone(),
+            fork_began: fork_began.clone(),
             timed: timed.clone(),
             short_of_time: short_of_time.clone(),
             pulls: pulls.clone(),
             merges: merges.clone(),
+            merge_sent: merge_sent.clone(),
+            merge_settled: merge_settled.clone(),
             why_cancelled: why_cancelled.clone(),
             why_reopened: why_reopened.clone(),
             flows: flows.clone(),
@@ -221,10 +233,13 @@ impl Work {
             .chain(self.said_sessions.iter().map(|s| s.at))
             .chain(self.pinged.iter().map(|p| p.at))
             .chain(self.forked.iter().map(|f| f.at))
+            .chain(self.fork_began.iter().map(|f| f.at))
             .chain(self.timed.iter().map(|t| t.at))
             .chain(self.short_of_time.iter().map(|s| s.at))
             .chain(self.pulls.iter().map(|p| p.at))
             .chain(self.merges.iter().map(|m| m.at))
+            .chain(self.merge_sent.iter().map(|m| m.at))
+            .chain(self.merge_settled.iter().map(|m| m.at))
             .chain(self.flows.iter().map(|f| f.at))
             .chain(self.kept_time.iter().map(|k| k.at))
             .chain(self.talked.iter().map(|t| t.at))
@@ -273,6 +288,41 @@ impl Work {
         let names = (r.started.iter().map(|s| s.run.0)).chain(r.called.iter().map(|c| c.call.0));
         // default: a work with no run or call has no name taken, so the first name is one.
         names.max().unwrap_or(0) + 1
+    }
+
+    /// The run of the cell whose round is under way, where one is: a run that has neither finished nor been abandoned
+    /// and has begun more rounds than have ended.
+    pub fn run_under_way(&self, cell: &CellId) -> Option<RunId> {
+        let r = &self.records;
+        (r.started.iter())
+            .filter(|s| s.cell == *cell)
+            .map(|s| s.run)
+            .find(|run| {
+                let open = !r.finished.iter().any(|f| f.run == *run) && !r.abandoned.iter().any(|a| a.run == *run);
+                let began = r.rounds.iter().filter(|x| x.run == *run).count();
+                let ended = r.returned.iter().filter(|x| x.run == *run).count();
+                open && began > ended
+            })
+    }
+
+    /// Whether a merge request the engine sent for the work may be on main: the latest has no answer yet, or its answer
+    /// is that it landed. A request answered as not landed is no longer in doubt, and a work that sent none has none.
+    pub fn merge_may_have_landed(&self) -> bool {
+        let Some(sent) = self.merge_sent.last() else {
+            return false;
+        };
+        self.merge_settled
+            .iter()
+            .find(|s| s.sent == sent.at)
+            .is_none_or(|s| s.landed)
+    }
+
+    /// Whether the latest merge request the engine sent for the work is known to have landed.
+    pub fn merge_landed(&self) -> bool {
+        let Some(sent) = self.merge_sent.last() else {
+            return false;
+        };
+        self.merge_settled.iter().any(|s| s.sent == sent.at && s.landed)
     }
 
     /// Whether a round of the work or a tool run for it is under way: a round began and has not ended, whatever became
@@ -328,6 +378,30 @@ pub struct Merged {
     pub checked: String,
     /// The commit the merge landed on main, whole.
     pub commit: String,
+}
+
+/// A merge request the engine sent for the work's pull request, kept before the request was sent: the pull request's
+/// number on the host and the commit the check judged, which the request asks to merge. What came of it is in
+/// [`MergeSettled`], once the engine knows for certain. A [`Merged`] is another thing: the commit main came to, kept
+/// once main's head was read.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MergeSent {
+    /// The place of the entry in the order of what happened to the work.
+    pub at: Seq,
+    pub pull: u64,
+    /// The commit the check judged, whole.
+    pub checked: String,
+}
+
+/// The engine learned for certain whether the merge request kept at `sent` landed: the host answered that it merged or
+/// refused it, or a later read of the pull request found it merged, or not merged.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MergeSettled {
+    /// The place of the entry in the order of what happened to the work.
+    pub at: Seq,
+    /// The place of the merge request it answers.
+    pub sent: Seq,
+    pub landed: bool,
 }
 
 /// A time, as whatever drives the engine reads its clock: milliseconds since the start of 1970. The engine reads no
@@ -446,6 +520,11 @@ pub enum Back {
         waits_for: Option<BlockId>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         read: Vec<Handed>,
+        /// What the carrier saw the branch hold new, and did not read, as the round ended, because another cell that
+        /// may change the work waited for the results of calls: it answers the act the return dealt with, and is
+        /// written as no version. Returns kept before it was kept have none.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        seen: Vec<Handed>,
         /// Why the return says the work changes each file the project protects, by the file's path, where it says; a
         /// return sent back is completed by the returns after it, which need not say it again. Returns kept before it
         /// was kept have none.
@@ -671,6 +750,82 @@ mod tests {
         assert_eq!(work.tick(), Seq(9), "a fork's place is one the next entry follows");
     }
 
+    // A merge request the engine sent may be on main until it is answered as not landed: unanswered, or answered as
+    // landed; a request answered as not landed is no doubt, and the latest request is the one that counts.
+    #[test]
+    fn a_merge_request_may_have_landed_until_it_is_answered_as_not_landed() {
+        let sent = |at, pull| MergeSent {
+            at: Seq(at),
+            pull,
+            checked: "abc".to_string(),
+        };
+        let settled = |at, sent, landed| MergeSettled {
+            at: Seq(at),
+            sent: Seq(sent),
+            landed,
+        };
+        let mut work = Work::default();
+        assert!(!work.merge_may_have_landed(), "no request was sent");
+        assert!(!work.merge_landed());
+        work.merge_sent.push(sent(3, 7));
+        assert!(work.merge_may_have_landed(), "no answer");
+        assert!(!work.merge_landed(), "no answer is no landing known");
+        work.merge_settled.push(settled(4, 3, false));
+        assert!(!work.merge_may_have_landed(), "answered as not landed");
+        // A second request is unanswered: it is the latest, and the answer to the first does not count for it.
+        work.merge_sent.push(sent(5, 7));
+        assert!(work.merge_may_have_landed());
+        work.merge_settled.push(settled(6, 5, true));
+        assert!(work.merge_may_have_landed(), "answered as landed");
+        assert!(work.merge_landed());
+        assert_eq!(
+            work.tick(),
+            Seq(7),
+            "a request and its answer are places as any other entry is"
+        );
+    }
+
+    // A fork that began is unended until a fork of its run and round is kept after it, which ends the earliest begun
+    // fork of the round still unended; a fork kept before beginnings were kept, with none begun before it, ends none, and
+    // a fork of another round ends none of this one's. Each begun fork has the one entry that ends it: where the engine
+    // ended with two begun and the first is recorded as ended as it starts, the second is the one left.
+    #[test]
+    fn a_fork_that_began_is_unended_until_a_fork_of_its_round_is_kept_after_it() {
+        let mut work = Work::default();
+        let began = |at, run, round, n| ForkBegan {
+            at: Seq(at),
+            run: RunId(run),
+            round,
+            n,
+        };
+        let ended = |at, run, round| Forked {
+            at: Seq(at),
+            run: RunId(run),
+            round,
+            usd_micros: 1,
+            unpriced: false,
+            uncached_tokens: 1,
+            cache_written_tokens: Some(1),
+            cached_tokens: 1,
+            output_tokens: 1,
+        };
+        let open = |work: &Work| -> Vec<(u64, usize)> { unended_forks(work).iter().map(|f| (f.run.0, f.n)).collect() };
+        assert_eq!(open(&work), Vec::<(u64, usize)>::new(), "no fork began");
+        // Kept before beginnings were kept: it ends nothing, begun after it.
+        work.forked = vec![ended(2, 1, 1)];
+        work.fork_began = vec![began(4, 1, 1, 1), began(6, 1, 1, 2), began(8, 2, 1, 1)];
+        assert_eq!(open(&work), [(1, 1), (1, 2), (2, 1)], "none ended after its beginning");
+        // One of the round ends the earliest still open of it, and none of another round.
+        work.forked.push(ended(10, 1, 1));
+        assert_eq!(open(&work), [(1, 2), (2, 1)]);
+        work.forked.push(ended(12, 1, 1));
+        assert_eq!(open(&work), [(2, 1)]);
+        work.forked.push(ended(14, 3, 1));
+        assert_eq!(open(&work), [(2, 1)], "a fork of a round none began of ends none");
+        work.forked.push(ended(16, 2, 1));
+        assert_eq!(open(&work), Vec::<(u64, usize)>::new());
+    }
+
     // A follow and a clear are places in the order of what happened as any other entry is: the next entry follows each.
     #[test]
     fn a_follow_and_a_clear_are_places_the_next_entry_follows() {
@@ -784,5 +939,46 @@ mod tests {
             at: Seq(9),
         });
         assert!(!work.under_way(), "the tool has its result");
+    }
+
+    // The run of a cell whose round is under way is found for a run that is open with a round begun and not ended, and
+    // for no other: not one at rest, finished or abandoned, and not one of another cell.
+    #[test]
+    fn the_run_of_a_cell_with_a_round_under_way_is_found_only_while_the_run_is_open() {
+        let cell = |name: &str| CellId::from(name);
+        let mut work = Work::default();
+        for (run, name) in [(1, "write"), (2, "merge")] {
+            work.records.started.push(decide::Started {
+                run: RunId(run),
+                cell: cell(name),
+                at: Seq(run),
+                because: Vec::new(),
+                basis: BTreeMap::new(),
+            });
+        }
+        assert_eq!(work.run_under_way(&cell("merge")), None, "no round has begun");
+        work.records.rounds.push(decide::Round {
+            run: RunId(2),
+            at: Seq(3),
+        });
+        assert_eq!(work.run_under_way(&cell("merge")), Some(RunId(2)));
+        assert_eq!(work.run_under_way(&cell("write")), None, "not this cell's");
+        work.records.returned.push(decide::Returned {
+            run: RunId(2),
+            at: Seq(4),
+            calls_line: None,
+        });
+        assert_eq!(work.run_under_way(&cell("merge")), None, "the round has ended");
+        // A second round begun is under way again, until its run is abandoned or finished.
+        work.records.rounds.push(decide::Round {
+            run: RunId(2),
+            at: Seq(5),
+        });
+        assert_eq!(work.run_under_way(&cell("merge")), Some(RunId(2)));
+        work.records.abandoned.push(decide::Abandoned {
+            run: RunId(2),
+            at: Seq(6),
+        });
+        assert_eq!(work.run_under_way(&cell("merge")), None, "its run was abandoned");
     }
 }

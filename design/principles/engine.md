@@ -12,7 +12,7 @@ Why: A stored position, a cell and its callers, had to be read rightly by every 
 
 ### principle outside-behind-interfaces
 Everything the engine reaches outside itself (running an agent, a tool, the clock, a notice to a person, storage) is reached through an interface with a real implementation and one for tests.
-Why: The engine, its stops at any step included, can then be run thousands of times in memory with no agent paid for; and where the agents run, or which command line runs them, can change without the engine changing. (Article 1)
+Why: Reached directly, the outside ties the engine to one agent program, clock and store: it is tested only by paying for real agents, and a change of where or how agents run changes the engine. Behind interfaces, the engine, its stops at any step included, runs thousands of times in memory. (Article 1)
 
 ### principle effects-known-as-done
 Every effect the engine causes is recorded under a key of what it is about and the version it was for, so that it is recognised as done and not done again. An agent's round cut off goes on from its run's record. The engine may stop at any step and goes on from the records.
@@ -24,7 +24,7 @@ Why: The engine's deciding, acting and storing grew in one part, so that the rul
 
 ### principle records-are-formed-for-every-use
 What is recorded is given a form for every use from the start, not only for the use that first writes it.
-Why: Records outlive the code that wrote them, and changing their form means rewriting the past.
+Why: Records outlive the code that wrote them: one shaped only for the use that first writes it cannot serve a later use without changing its form, which means rewriting the past.
 
 ### principle agents-get-only-what-the-flow-gives
 The engine starts an agent with a configuration directory of its own, which loads none of the owner's own tools, memory or settings: what an agent sees and may use is decided by the flow and the project's declaration alone.
@@ -36,7 +36,7 @@ Why: The worktree is the agent's own, and what it does there changes nobody else
 
 ### principle stored-content-is-kept-small
 What is stored is kept under control: no large content is stored more than once.
-Why: Without that the size of the store grows very fast.
+Why: A large content stored again in each record that mentions it makes the store grow very fast, and the cost of keeping and reading it grows with it.
 
 ### principle a-look-brings-back-little
 What the assistant reads of the system is as small as it can be at each look without losing what matters: every command's output has a bound that a test holds, says what it left out and how to get it, and is never raw JSON.
@@ -44,11 +44,11 @@ Why: The assistant's context must stay on what it discusses with the owner: a lo
 
 ### principle engine-knows-no-cell
 Neither the engine's code nor the page's names a particular cell or a particular block: each carries out, and draws, whatever the flow's definition holds.
-Why: What is in the definition the owner can read on the chart and the compiler can check before anything runs (Article 7).
+Why: What is in the definition the owner can read on the chart and the compiler can check before anything runs (Article 7). A cell or block named in code is behaviour found only by reading the code: the chart does not show it, no check of the definition sees it, and it breaks when the flow changes.
 
 ### principle no-tool-opens-a-browser
 No tool an agent is given opens a page in a browser or takes a picture of one; searching the web and fetching its pages are another matter.
-Why: The project's pages are tested with a browser in CI, so an agent needs no browser on its own machine.
+Why: The project's pages are tested with a browser in CI, so a browser opened by an agent repeats that test on the machine the agents run on, competing with the owner for the processor and filling the agent's context with a picture, for a result CI already gives.
 
 ### principle agents-run-apart-from-the-engine
 What runs the agents is apart from what decides which cell runs, and may be on another machine: an agent's program never reaches the engine's records, files or machine, and what it needs from the engine it asks for in its return, answered in the next round.
