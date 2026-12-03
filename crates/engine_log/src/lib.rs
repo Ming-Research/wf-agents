@@ -147,7 +147,7 @@ pub fn left_out() {
     // default: as in `say`, a lock a panic left held is taken as it is.
     let count = SAID.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).left_out();
     if count > 0 {
-        write(&format!("{count} lines said before were left out as repeats"));
+        write(&format!("lines said before and left out as repeats: {count}"));
     }
 }
 
@@ -251,6 +251,43 @@ mod tests {
                 "a line without its time: {line:?} in {said:?}"
             );
         }
+    }
+
+    // A text said twice is written once, and an orderly end says how many lines were left out, only where there were any.
+    // The test runs itself again in a process of its own, as the engine's process says things and ends, and reads what
+    // that process wrote to its standard error. Fails where a repeat is written, a text said once is not, the end does not
+    // say the count, or says one where none was left out.
+    #[test]
+    fn a_text_said_twice_is_written_once_and_the_end_says_how_many_were_left_out() {
+        const CHILD: &str = "ENGINE_LOG_TEST_REPEATS";
+        if let Ok(mode) = std::env::var(CHILD) {
+            say("one");
+            if mode == "repeats" {
+                say("one");
+            }
+            say("two");
+            left_out();
+            return;
+        }
+        let said = |mode: &str| -> Vec<String> {
+            let out = std::process::Command::new(std::env::current_exe().expect("the test's own program"))
+                .args([
+                    "--exact",
+                    "tests::a_text_said_twice_is_written_once_and_the_end_says_how_many_were_left_out",
+                ])
+                .env(CHILD, mode)
+                .output()
+                .expect("the test runs again");
+            let log = String::from_utf8(out.stderr).expect("the log is text");
+            log.lines()
+                .map(|line| line.split_once(' ').map_or(line, |(_, rest)| rest).to_string())
+                .collect()
+        };
+        assert_eq!(
+            said("repeats"),
+            ["one", "two", "lines said before and left out as repeats: 1"]
+        );
+        assert_eq!(said("none"), ["one", "two"]);
     }
 
     // What the log remembers is bounded: past the number of texts it keeps it lets them go and says so, and a text said

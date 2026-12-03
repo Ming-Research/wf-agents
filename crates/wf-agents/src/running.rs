@@ -1234,6 +1234,35 @@ mod tests {
         );
     }
 
+    // Where the server of the pages ends first, the loop is told why, through the way the launch is ended, and is waited
+    // for, so that how the launch ended is kept before the process ends; what is given is that the server ended. Fails
+    // where the loop is not told, is not waited for, or the end given is the loop's.
+    #[test]
+    fn a_server_that_ends_first_is_told_to_the_loop_which_is_waited_for_before_the_end_is_given() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let told = Arc::new(std::sync::Mutex::new(None::<String>));
+        let looped = Arc::new(AtomicBool::new(false));
+        let (loop_told, loop_looped, tells) = (told.clone(), looped.clone(), told.clone());
+        let ended = runtime.block_on(loop_and_server(
+            // The loop ends only once it was told, and notes that it ended.
+            async move {
+                while loop_told.lock().unwrap().is_none() {
+                    tokio::task::yield_now().await;
+                }
+                loop_looped.store(true, Ordering::SeqCst);
+            },
+            async { Ok(()) },
+            move |why| *tells.lock().unwrap() = Some(why.to_string()),
+        ));
+        assert!(matches!(&ended, Ended::Server(why) if why == "it ended"), "{ended:?}");
+        assert_eq!(told.lock().unwrap().as_deref(), Some("it ended"));
+        assert!(looped.load(Ordering::SeqCst), "the loop was not waited for");
+    }
+
     // The first signal is given to the engine's way of ending the launch, and a second, which comes where the loop has not
     // stopped, ends the program with the status a program ended by it has: the loop may be held in one long call or have
     // failed and not returned, and takes no message then. Fails where the second is not taken, which leaves a program
