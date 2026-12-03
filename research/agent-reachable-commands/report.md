@@ -197,7 +197,8 @@ What the rows mean:
 
 **The executable bit.** A stand-in must be executable, and the Write tool leaves a file at `-rw-r--r--` (run, in this work's
 round). `chmod +x` in the agent's shell is refused with `This command requires approval` (run, in this work's round; no
-rule allows it, and the docs' list for `acceptEdits` does not hold it). `Bash(git *)` is allowed (read). On the runner,
+rule allows it, and the program starts in default permission mode now, which asks for what no rule allows (docs; decision
+permissions-are-rules-not-a-mode)). `Bash(git *)` is allowed (read). On the runner,
 `git update-index --chmod=+x`, a commit and `git checkout` turned a file that was not executable into one that is, with
 no `chmod` (run). So the bit is within reach by git alone (inferred; not run in an agent's shell).
 
@@ -428,7 +429,7 @@ ssh -T git@github.com
 | The uses of those refused again | `--disallowedTools Bash(npm install *=*)` and the rest | `locks_except` |
 | Lines that only read edit nothing and commit nothing | `--disallowedTools Edit`, `Bash(git commit *)` and the rest | `read_only`, `EDIT_TOOLS`, `GIT_CHANGES` |
 | `sqlite3` only with `-safe -readonly`; `find` without `-exec`, `-ok`, `-delete`, `-fprint` | `--allowedTools`, `--disallowedTools` | The CLI's own arguments, read by `Cli::allows` |
-| Which commands run at all; edits taken without asking; which tools exist | `--allowedTools`, `--permission-mode acceptEdits`, `--tools` | The CLI's own arguments |
+| Which commands run at all; which tools exist | `--allowedTools`, `--tools`; no `--permission-mode`: the program starts in default mode (decision permissions-are-rules-not-a-mode) | The CLI's own arguments |
 | Directories outside the worktree read and not edited | `--add-dir`, `Edit(//...)` | `command_line`, `readable` |
 | No Rust toolchain downloaded | `RUSTUP_AUTO_INSTALL=0` | `ENVIRONMENT`, `Claude::command` |
 

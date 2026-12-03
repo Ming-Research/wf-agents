@@ -165,8 +165,8 @@ fn scope_says_only_the_design_tree_changed_only_where_every_file_listed_is_in_it
     let cases: [(&str, Option<String>, &str); 14] = [
         ("one file of the tree", Some(files(&["design/decisions/a.md"])), "true"),
         (
-            "several, one the check's own",
-            Some(files(&["design/README.md", "design/lint.py"])),
+            "several, in both directories of the tree",
+            Some(files(&["design/principles/a.md", "design/decisions/b.md"])),
             "true",
         ),
         (

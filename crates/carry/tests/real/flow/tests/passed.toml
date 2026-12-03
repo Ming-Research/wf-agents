@@ -1,0 +1,4 @@
+says = "The check passed"
+kind = "all"
+reads = ["passed"]
+is = "yes"

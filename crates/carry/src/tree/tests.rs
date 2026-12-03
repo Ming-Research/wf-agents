@@ -604,9 +604,9 @@ fn write_bytes(dir: &Path, file: &str, bytes: &[u8]) -> String {
 
 const OPENING_FAULT: &str = "a file opens with `# <title>`, a blank line and one line of what it covers";
 
-// A file of the tree that is not text is told at its first line, and one that holds nothing is told, as
-// `design/lint.py` told it, as not opening as a file should. Well under a second alone, on a repository of three
-// commits; no other test takes a file's bytes from git to the check.
+// A file of the tree that is not text is told at its first line, and one that holds nothing is told, as the script the
+// check replaced told it, as not opening as a file should. Well under a second alone, on a repository of three commits;
+// no other test takes a file's bytes from git to the check.
 #[tokio::test]
 async fn a_file_of_the_tree_that_is_not_text_or_holds_nothing_is_a_fault_at_its_first_line() {
     let (_repo, place) = started().await;
