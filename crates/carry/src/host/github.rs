@@ -182,14 +182,15 @@ const GITHUB: &str = "github.com";
 impl GitHub<Gh> {
     /// GitHub as the installation's settings and the project's declaration say (its workflows `ci` and how its pull
     /// requests are merged, `merging`), for the installation of this id, reached with `gh` and git as the engine's
-    /// GitHub App the settings name (`app`), whose tokens are judged by the time the clock reads; `env` gives the
-    /// engine's environment, of which the home directory is read. `gh` keeps its configuration in the data directory,
-    /// which is an absolute path. Says why where the settings name no App or its private key cannot be read.
+    /// GitHub App (`app`), the one App every project on GitHub shares, made from the settings, so that its
+    /// installation's token is got once for all of them. `env` gives the engine's environment, of which the home
+    /// directory is read. `gh` keeps its configuration in the data directory, which is an absolute path. Says why where
+    /// the settings name no App.
     pub fn from_settings(
-        (github, app): (&settings::GitHub, Option<&settings::GitHubApp>),
+        (github, app): (&settings::GitHub, Option<Arc<App>>),
         project: &Project,
         data: &Path,
-        (installation, machines, clock): (Uuid, Arc<Machines>, Arc<dyn service::Clock>),
+        (installation, machines): (Uuid, Arc<Machines>),
         env: impl Fn(&str) -> Option<String>,
         (ci, merging): (Option<flow::agents::Ci>, &flow::agents::Merging),
         (tool, check, words): (
@@ -201,7 +202,7 @@ impl GitHub<Gh> {
         let app = app.ok_or(NO_APP)?;
         let dir = data.join("gh");
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        let credential = Credential::App(Arc::new(App::new(app, clock)?));
+        let credential = Credential::App(app);
         let config = Config {
             url: github.url(),
             remote: github.remote.clone(),
@@ -276,7 +277,8 @@ impl<A: Api> GitHub<A> {
     /// HTTP goes (`http.*`: a proxy, the checking of certificates), or is set for an address itself (`remote.<address>.*`:
     /// another address, a program to run for the transfer) could send the token to another server or run a program
     /// with it, and is refused. The token is the one the credential gives now; where it gives none, git is not run,
-    /// and why is said.
+    /// and why is said. The configuration is read here at each use of the token, and not taken from the act's own
+    /// read of it: this is the check nearest to the token.
     async fn network(&self) -> Result<With, Failed> {
         let listed = git::git(&self.project.repo, &["config", "--list", "--show-scope", "--includes"]).await?;
         let found: Vec<String> = (listed.lines())
@@ -401,7 +403,9 @@ impl<A: Api> GitHub<A> {
         }
         let args = [
             "fetch",
-            "--quiet",
+            // `--verbose`: the line of a reference already up to date is printed only with it.
+            "--porcelain",
+            "--verbose",
             "--no-tags",
             "--no-recurse-submodules",
             url,
@@ -409,15 +413,15 @@ impl<A: Api> GitHub<A> {
         ];
         let fetched = git::said_with(repo, &with, &args).await?;
         if !fetched.ok {
-            let words = if fetched.err.is_empty() {
-                fetched.out
-            } else {
-                fetched.err
-            };
-            return Err(format!("{reference} could not be fetched from GitHub: {words}").into());
+            return Err(format!(
+                "{reference} could not be fetched from GitHub: {}",
+                fetch_failed(fetched)
+            )
+            .into());
         }
-        let head = git::git(repo, &["rev-parse", "--verify", "FETCH_HEAD^{commit}"]).await?;
-        Ok(Some(head))
+        // What was fetched is the commit the reference holds: git writes no other object to a branch, and a pull
+        // request's head is a branch's.
+        Ok(Some(fetched_into(&fetched.out, "FETCH_HEAD")?))
     }
 
     /// The head of the branch for a work that continues it: what the local repository and GitHub hold of it, as
@@ -555,7 +559,9 @@ impl<A: Api> Host for GitHub<A> {
         let spec = format!("+refs/heads/{main}:{tracking}");
         let args = [
             "fetch",
-            "--quiet",
+            // `--verbose`: the line of a reference already up to date is printed only with it.
+            "--porcelain",
+            "--verbose",
             "--no-tags",
             "--no-recurse-submodules",
             &self.config.url,
@@ -565,14 +571,10 @@ impl<A: Api> Host for GitHub<A> {
         if !fetched.ok {
             return Err(format!(
                 "{main} could not be fetched from GitHub: {}",
-                if fetched.err.is_empty() {
-                    fetched.out
-                } else {
-                    fetched.err
-                }
+                fetch_failed(fetched)
             ));
         }
-        git::git(&self.project.repo, &["rev-parse", "--verify", &tracking]).await
+        fetched_into(&fetched.out, &tracking)
     }
 
     async fn verdict(
@@ -786,6 +788,39 @@ fn push_fault(words: &str) -> Option<decide::Obstacle> {
 /// this name.
 pub(crate) fn kept_main(remote: &str, main: &str) -> String {
     format!("refs/remotes/{remote}/{main}")
+}
+
+/// The commit a fetch run with `--porcelain --verbose` left at `reference`, the local reference or `FETCH_HEAD` it
+/// wrote, as the line it printed for it says: `<flag> <old> <new> <reference>`, the new commit the third word. Why where
+/// it printed no such line, with what it printed.
+fn fetched_into(out: &str, reference: &str) -> Result<String, String> {
+    // The flag is one character, a space for a fast-forward, and a space follows it.
+    let written = out.lines().find_map(|line| {
+        let (flag, rest) = (line.get(..1)?, line.get(1..)?.strip_prefix(' ')?);
+        let mut words = rest.split(' ');
+        let (_, new, at) = (words.next()?, words.next()?, words.next()?);
+        (at == reference && flag != "!" && flag != "-").then_some(new)
+    });
+    match written {
+        Some(new) if !new.is_empty() => Ok(new.to_string()),
+        _ => Err(format!(
+            "the fetch printed no line that says what it wrote at {reference}; it printed: {out:?}"
+        )),
+    }
+}
+
+/// What a fetch that failed said, saying where git did not know an option the fetch is given, as a git older than
+/// 2.41, which has no `--porcelain`, exits with 129 and says.
+fn fetch_failed(fetched: git::Said) -> String {
+    let words = if fetched.err.is_empty() {
+        fetched.out
+    } else {
+        fetched.err
+    };
+    match fetched.code == Some(129) && words.contains("unknown option") {
+        true => format!("{words} (the fetch is run with --porcelain, which needs git 2.41 or newer)"),
+        false => words,
+    }
 }
 
 /// Whether the key is one of a remote named by an address rather than a name, `remote.<address>.<name>`, which git

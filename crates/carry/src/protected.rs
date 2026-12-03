@@ -38,8 +38,8 @@
 //! owner's answer before the merge.
 //!
 //! Git is run with no program the repository's configuration or attributes could name, and so that neither can keep a
-//! file's content out of the change shown and told: the configuration is refused first as the acts refuse it, and the
-//! diff is given as text, with no external diff, no conversion and no colour. A change is told by the bytes git gives,
+//! file's content out of the change shown and told: each diff compares two commits and is given as text, with no
+//! external diff, no conversion and no colour, so that it runs no program and needs no look at the configuration first. A change is told by the bytes git gives,
 //! never by a text made of them, which may be the same of two. Each path git gives is taken as it is, never as a
 //! pattern.
 
@@ -53,7 +53,6 @@ use serde_json::{Value, json};
 use work::{Question, Way, Work};
 
 use crate::git::{self, Place};
-use crate::settings::Project;
 
 /// The options every diff of the look is given, so that it says the same whatever the repository's configuration and
 /// attributes say: no program the configuration names, no conversion an attribute names, every file shown as text, no
@@ -167,18 +166,12 @@ pub(crate) struct Change {
 }
 
 /// The change under the paths between `base` and `head`, as the work's worktree holds the repository; empty where the
-/// project protects no path. The configuration that could make git run a program is refused first.
-pub(crate) async fn change(
-    project: &Project,
-    place: &Place,
-    base: &str,
-    head: &str,
-    paths: &[String],
-) -> Result<Change, String> {
+/// project protects no path. Both diffs compare two commits, with no external diff and no conversion ([`SAFE_DIFF`]),
+/// so that no program the repository's configuration names can run, and no look at the configuration is needed first.
+pub(crate) async fn change(place: &Place, base: &str, head: &str, paths: &[String]) -> Result<Change, String> {
     if paths.is_empty() {
         return Ok(Change::default());
     }
-    git::configuration(project, place).await?;
     let mut args: Vec<&str> = vec!["diff"];
     args.extend(SAFE_DIFF);
     args.extend(["--raw", "-z", "--no-abbrev", base, head, "--"]);
@@ -222,21 +215,6 @@ fn raw_files(raw: &str) -> Result<Vec<RawFile<'_>>, String> {
         files.push(((from, to), path));
     }
     Ok(files)
-}
-
-/// The work's own change under the protected paths at this commit, against where it left main as `main` holds it.
-pub(crate) async fn change_at(
-    project: &Project,
-    place: &Place,
-    main: &str,
-    head: &str,
-    paths: &[String],
-) -> Result<Change, String> {
-    if paths.is_empty() {
-        return Ok(Change::default());
-    }
-    let base = git::git(&place.dir, &["merge-base", main, head]).await?;
-    change(project, place, &base, head, paths).await
 }
 
 /// A file's change as a version of the question keeps it.
@@ -448,17 +426,23 @@ pub(crate) struct Looked {
 /// only asks for calls: the early notice of what the check before the merge holds the work to. Where a file the owner
 /// has not let merge has no reason ([`reasons`]), nothing is asked, and a return that does the cell's work is sent back
 /// for each such file; one that asks for calls cannot say why, and the round of its run that does the cell's work is
-/// held to it.
+/// held to it. The change is taken from `base`, where the work's branch left main, which a project that protects no
+/// path is not given.
 pub(crate) async fn look(
-    project: &Project,
     place: &Place,
-    main: &str,
+    base: Option<&str>,
     paths: &[String],
     words: &AskProtected,
     work: &Work,
     given: Option<&BTreeMap<String, String>>,
 ) -> Result<Looked, String> {
-    let change = change_at(project, place, main, &place.reference(), paths).await?;
+    let change = match base {
+        Some(base) => change(place, base, &place.reference(), paths).await?,
+        None if paths.is_empty() => Change::default(),
+        None => {
+            return Err("the protected paths were to be looked at without where the work's branch left main".into());
+        }
+    };
     let none = BTreeMap::new();
     let standing = standing(work, words);
     let held = held(work, words, &change);
@@ -492,6 +476,15 @@ pub(crate) mod tests {
     use crate::git::tests::{Repo, commit, marking, run};
 
     const WORK: WorkNumber = WorkNumber(1);
+
+    /// The work's own change under the protected paths at this commit, against where it left main as `main` holds it.
+    pub(crate) async fn change_at(place: &Place, main: &str, head: &str, paths: &[String]) -> Result<Change, String> {
+        if paths.is_empty() {
+            return Ok(Change::default());
+        }
+        let base = git::git(&place.dir, &["merge-base", main, head]).await?;
+        change(place, &base, head, paths).await
+    }
 
     // What `git diff --raw -z` printed is read whole: an entry with no blob, or a field with no path after it, is an
     // error, and no file is left out of what the owner is asked. Fails where such an entry is skipped.
@@ -562,7 +555,8 @@ pub(crate) mod tests {
         work: &Work,
         given: Option<&BTreeMap<String, String>>,
     ) -> Result<Looked, String> {
-        look(&repo.project, place, "main", &paths(), &words(), work, given).await
+        let base = git::git(&repo.project.repo, &["merge-base", "main", &place.reference()]).await?;
+        look(place, Some(&base), &paths(), &words(), work, given).await
     }
 
     /// What the engine asks as a round ends with the work's branch as it is, its return saying why of every file the
@@ -639,9 +633,9 @@ pub(crate) mod tests {
     }
 
     /// The path of each file of the work's change the owner has not let merge, as the check before the merge looks.
-    async fn holds(repo: &Repo, place: &Place, work: &Work) -> Vec<String> {
+    async fn holds(place: &Place, work: &Work) -> Vec<String> {
         let head = place.reference();
-        let change = change_at(&repo.project, place, "main", &head, &paths()).await.unwrap();
+        let change = change_at(place, "main", &head, &paths()).await.unwrap();
         let held = held(work, &words(), &change);
         held.into_iter().map(|file| file.path.clone()).collect()
     }
@@ -847,15 +841,15 @@ pub(crate) mod tests {
             matches!(&question, Question::Asked { ask, .. } if ask.contains("Why: The guide must say it, and why."))
         );
         assert_eq!(
-            holds(&repo, &place, &asked_with(question, None)).await,
+            holds(&place, &asked_with(question, None)).await,
             ["AGENTS.md"],
             "asked anew, it stands unanswered"
         );
         let let_it = asked_with(asked, Some(words().merges));
         assert_eq!(found(&repo, &place, &let_it, Some(&other)).await, Ok(Looked::default()));
-        assert_eq!(holds(&repo, &place, &let_it).await, Vec::<String>::new());
+        assert_eq!(holds(&place, &let_it).await, Vec::<String>::new());
         let head = place.reference();
-        let change = change_at(&repo.project, &place, "main", &head, &paths()).await.unwrap();
+        let change = change_at(&place, "main", &head, &paths()).await.unwrap();
         // The check's question says no reason: a reason a round gives after the owner's yes to it asks nothing.
         let unexplained = asking(&Work::default(), &words(), &change, &BTreeMap::new()).unwrap();
         let let_it = asked_with(unexplained, Some(words().merges));
@@ -867,7 +861,7 @@ pub(crate) mod tests {
         let (repo, place) = started().await;
         commits(&place.dir, "AGENTS.md", "Rules.\n");
         let head = place.reference();
-        let change = change_at(&repo.project, &place, "main", &head, &paths()).await.unwrap();
+        let change = change_at(&place, "main", &head, &paths()).await.unwrap();
         let Some(Question::Asked { ask, reasons, .. }) = asking(&Work::default(), &words(), &change, &BTreeMap::new())
         else {
             panic!("nothing is asked");
@@ -925,7 +919,7 @@ pub(crate) mod tests {
             "main's change is no change of the work's to explain"
         );
         let head = place.reference();
-        let change = change_at(&repo.project, &place, "main", &head, &paths()).await.unwrap();
+        let change = change_at(&place, "main", &head, &paths()).await.unwrap();
         let files: Vec<&str> = change.files.iter().map(|file| file.path.as_str()).collect();
         assert_eq!(files, ["flow/cell.toml"], "main's own change is not the work's");
     }
@@ -964,21 +958,21 @@ pub(crate) mod tests {
         commits(&place.dir, "AGENTS.md", "Rules.\n");
         let asked = looked(&repo, &place, &Work::default()).await.unwrap().unwrap();
         let head = place.reference();
-        let change = change_at(&repo.project, &place, "main", &head, &paths()).await.unwrap();
+        let change = change_at(&place, "main", &head, &paths()).await.unwrap();
         let (words, none) = (words(), BTreeMap::new());
         let unanswered = asked_with(asked.clone(), None);
-        assert_eq!(holds(&repo, &place, &unanswered).await, ["AGENTS.md"], "not answered");
+        assert_eq!(holds(&place, &unanswered).await, ["AGENTS.md"], "not answered");
         assert_eq!(
             asking(&unanswered, &words, &change, &none),
             None,
             "it stands unanswered"
         );
         let let_it = asked_with(asked.clone(), Some(words.merges));
-        assert_eq!(holds(&repo, &place, &let_it).await, Vec::<String>::new());
+        assert_eq!(holds(&place, &let_it).await, Vec::<String>::new());
         assert_eq!(asking(&let_it, &words, &change, &none), None);
         let taken_back = asked_with(asked, Some(options().1));
         assert_eq!(
-            holds(&repo, &place, &taken_back).await,
+            holds(&place, &taken_back).await,
             ["AGENTS.md"],
             "another option is no yes"
         );
@@ -989,7 +983,7 @@ pub(crate) mod tests {
         );
         // A yes to this change lets no other merge.
         commits(&place.dir, "AGENTS.md", "Other rules.\n");
-        assert_eq!(holds(&repo, &place, &let_it).await, ["AGENTS.md"]);
+        assert_eq!(holds(&place, &let_it).await, ["AGENTS.md"]);
     }
 
     // Main changing the file the work's change is in, above it and below it, asks nothing again, whether the question
@@ -1012,10 +1006,10 @@ pub(crate) mod tests {
             assert_eq!(nothing, Ok(Looked::default()), "{answer:?}");
         }
         let let_it = asked_with(asked, Some(merges));
-        assert_eq!(holds(&repo, &place, &let_it).await, Vec::<String>::new());
+        assert_eq!(holds(&place, &let_it).await, Vec::<String>::new());
         let another = lines_with(&[(1, "main's\nand more"), (6, "six "), (11, "eleven")]);
         commits(&place.dir, "flow/cell.toml", &another);
-        assert_eq!(holds(&repo, &place, &let_it).await, ["flow/cell.toml"]);
+        assert_eq!(holds(&place, &let_it).await, ["flow/cell.toml"]);
         assert_eq!(files_of(&question(&repo, &place, &let_it).await), ["flow/cell.toml"]);
     }
 
@@ -1026,9 +1020,9 @@ pub(crate) mod tests {
         let (repo, place) = started_on("flow/cell.toml", &lines_with(&[])).await;
         commits(&place.dir, "flow/cell.toml", &lines_with(&[(3, "3\nlimit = 5")]));
         let let_it = asked_with(question(&repo, &place, &Work::default()).await, Some(options().0));
-        assert_eq!(holds(&repo, &place, &let_it).await, Vec::<String>::new());
+        assert_eq!(holds(&place, &let_it).await, Vec::<String>::new());
         commits(&place.dir, "flow/cell.toml", &lines_with(&[(9, "9\nlimit = 5")]));
-        assert_eq!(holds(&repo, &place, &let_it).await, ["flow/cell.toml"]);
+        assert_eq!(holds(&place, &let_it).await, ["flow/cell.toml"]);
     }
 
     // Each file is let merge on its own: one let merge is not shown again beside another, the merge is held for the
@@ -1041,7 +1035,7 @@ pub(crate) mod tests {
         let first = question(&repo, &place, &Work::default()).await;
         commits(&place.dir, "flow/cell.toml", "title = \"A cell\"\n");
         let work = asked_with(first.clone(), Some(merges));
-        assert_eq!(holds(&repo, &place, &work).await, ["flow/cell.toml"]);
+        assert_eq!(holds(&place, &work).await, ["flow/cell.toml"]);
         // Only the file not let merge needs a reason, and is asked about.
         let none = found(&repo, &place, &work, Some(&BTreeMap::new())).await.unwrap();
         assert_eq!(none.unexplained, ["flow/cell.toml"]);
@@ -1053,10 +1047,10 @@ pub(crate) mod tests {
         assert!(!ask.contains("AGENTS.md"), "{ask}");
         assert_eq!(reasons.keys().collect::<Vec<_>>(), ["flow/cell.toml"]);
         let waiting = asked_in_turn(&[(first.clone(), Some(merges)), (second.clone(), None)]);
-        assert_eq!(holds(&repo, &place, &waiting).await, ["flow/cell.toml"]);
+        assert_eq!(holds(&place, &waiting).await, ["flow/cell.toml"]);
         assert_eq!(looked(&repo, &place, &waiting).await, Ok(None), "asked once");
         let both = asked_in_turn(&[(first.clone(), Some(merges)), (second.clone(), Some(merges))]);
-        assert_eq!(holds(&repo, &place, &both).await, Vec::<String>::new());
+        assert_eq!(holds(&place, &both).await, Vec::<String>::new());
         assert_eq!(
             found(&repo, &place, &both, Some(&BTreeMap::new())).await,
             Ok(Looked::default())
@@ -1088,11 +1082,11 @@ pub(crate) mod tests {
         let second = (more, Some(takes_back));
         commits(&place.dir, "AGENTS.md", "Rules.\n");
         let taken_back = asked_in_turn(&[first.clone(), second.clone()]);
-        assert_eq!(holds(&repo, &place, &taken_back).await, ["AGENTS.md"]);
+        assert_eq!(holds(&place, &taken_back).await, ["AGENTS.md"]);
         let again = question(&repo, &place, &taken_back).await;
         assert_eq!(files_of(&again), ["AGENTS.md"]);
         let let_it = asked_in_turn(&[first, second, (again, Some(merges))]);
-        assert_eq!(holds(&repo, &place, &let_it).await, Vec::<String>::new());
+        assert_eq!(holds(&place, &let_it).await, Vec::<String>::new());
     }
 
     // A version asked before changes were told by their lines keeps each file's path and the content it ended with:
@@ -1114,9 +1108,9 @@ pub(crate) mod tests {
             *about = Some(lines.join("\n"));
         }
         let work = asked_with(asked, Some(options().0));
-        assert_eq!(holds(&repo, &place, &work).await, Vec::<String>::new());
+        assert_eq!(holds(&place, &work).await, Vec::<String>::new());
         commits(&place.dir, "AGENTS.md", "Other rules.\n");
-        assert_eq!(holds(&repo, &place, &work).await, ["AGENTS.md"]);
+        assert_eq!(holds(&place, &work).await, ["AGENTS.md"]);
     }
 
     // What tells a file's change, against what git's diff format says of each line: the lines removed and added and
@@ -1177,7 +1171,7 @@ pub(crate) mod tests {
         run(&place.dir, &["commit", "-q", "-m", "Add a submodule"]);
         let change = || async {
             let head = place.reference();
-            change_at(&repo.project, &place, "main", &head, &paths()).await.unwrap()
+            change_at(&place, "main", &head, &paths()).await.unwrap()
         };
         let first = change().await;
         let lines: Vec<&str> = first
@@ -1200,38 +1194,10 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn a_project_that_protects_no_path_asks_nothing() {
-        let (repo, place) = started().await;
+        let (_repo, place) = started().await;
         commits(&place.dir, "AGENTS.md", "Rules.\n");
-        let asked = look(
-            &repo.project,
-            &place,
-            "main",
-            &[],
-            &words(),
-            &Work::default(),
-            Some(&BTreeMap::new()),
-        )
-        .await;
+        let asked = look(&place, None, &[], &words(), &Work::default(), Some(&BTreeMap::new())).await;
         assert_eq!(asked, Ok(Looked::default()));
-    }
-
-    #[tokio::test]
-    async fn a_configuration_that_names_a_program_is_refused_before_the_look() {
-        let (repo, place) = started().await;
-        commits(&place.dir, "AGENTS.md", "Rules.\n");
-        let marked = repo.data.join("external-ran");
-        let program = repo.data.join("external");
-        marking(&program, &marked);
-        run(
-            &repo.project.repo,
-            &["config", "diff.external", &program.display().to_string()],
-        );
-        let refused = looked(&repo, &place, &Work::default()).await;
-        assert!(
-            matches!(&refused, Err(why) if why.contains("diff.external")),
-            "{refused:?}"
-        );
-        assert!(!marked.exists(), "the external diff was run");
     }
 
     #[tokio::test]

@@ -1,0 +1,398 @@
+//! How often each operation of the engine's starts git. Every start is made by `build`, which records it here in the
+//! tests with its directory and its arguments; a test of each operation does it in a repository made for the test and
+//! fails where it starts git another number of times than the number written in the test, saying each start. A change
+//! that adds a start to an operation changes that number, where its review sees it.
+
+use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use tokio::sync::Mutex as Held;
+
+use super::{Repo, WHOSE, WORK, commit, run};
+use crate::git::{self, Place};
+use crate::host::fake::Fake;
+use crate::host::{Asking, Branch, Host, Local, Named};
+
+/// Every start of git `build` made in this process, by its directory and its arguments.
+static STARTS: Mutex<Vec<(PathBuf, String)>> = Mutex::new(Vec::new());
+
+/// Records a start of git in the directory with these arguments.
+pub(crate) fn record(dir: &Path, args: &[&str]) {
+    let mut starts = STARTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    // A line break in an argument, as in a commit's message, is shown escaped, so that each start is one line.
+    starts.push((dir.to_path_buf(), args.join(" ").replace('\n', "\\n")));
+}
+
+/// The starts made so far in a directory under `root`, in order.
+fn under(root: &Path) -> Vec<String> {
+    let starts = STARTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    (starts.iter())
+        .filter(|(dir, _)| dir.starts_with(root))
+        .map(|(_, args)| args.clone())
+        .collect()
+}
+
+/// What the operation gives, and the starts of git it made in the repository's directory or beside it: only the test
+/// that made the repository works there, so the starts of the tests that run beside it are not among them.
+pub(crate) async fn counted<T>(repo: &Repo, operation: impl Future<Output = T>) -> (T, Vec<String>) {
+    let root = repo
+        .project
+        .repo
+        .parent()
+        .expect("the repository is in the test's directory");
+    let before = under(root).len();
+    let made = operation.await;
+    (made, under(root).split_off(before))
+}
+
+/// Fails where the operation started git another number of times than `times`, saying each start.
+#[track_caller]
+pub(crate) fn made(starts: &[String], times: usize) {
+    assert!(
+        starts.len() == times,
+        "git was started {} times, not {times}:\n{}",
+        starts.len(),
+        starts.join("\n")
+    );
+}
+
+fn branch(place: &Place) -> Branch<'_> {
+    Branch {
+        work: WORK,
+        item: store::ItemNumber(36),
+        title: "Greet the user",
+        about: "",
+        place,
+        continues: None,
+    }
+}
+
+/// The work started in the repository, with a commit of its own on its branch, and main moved on with a commit of its
+/// own: main's head.
+async fn begun(repo: &Repo) -> String {
+    git::start(&repo.project, &repo.place(WORK), "main", "main")
+        .await
+        .expect("the work starts");
+    commit(&repo.place(WORK).dir, "farewell.txt", "Bye.\n");
+    commit(&repo.project.repo, "weather.txt", "Sunny.\n")
+}
+
+/// The local host as the installation makes it, with the words of this repository's file of the tool.
+fn local(repo: &Repo) -> Local {
+    let text = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../flow/agents/tools/run_tests.toml"
+    ));
+    let tool: flow::agents::Tool = toml::from_str(text).expect("the file of run_tests reads");
+    Local::new(repo.project.clone(), repo.check.clone()).saying(Some(&tool))
+}
+
+#[tokio::test]
+async fn the_start_of_a_new_work() {
+    let repo = Repo::new("true");
+    let main = run(&repo.project.repo, &["rev-parse", "main"]);
+    let place = repo.place(WORK);
+    let (started, starts) = counted(
+        &repo,
+        crate::acts::start(&repo.project, &Fake::new(&main), &branch(&place), &Held::new(())),
+    )
+    .await;
+    started.expect("the work starts");
+    made(&starts, 5);
+}
+
+#[tokio::test]
+async fn the_start_of_a_work_given_again() {
+    let repo = Repo::new("true");
+    let main = run(&repo.project.repo, &["rev-parse", "main"]);
+    let place = repo.place(WORK);
+    let host = Fake::new(&main);
+    crate::acts::start(&repo.project, &host, &branch(&place), &Held::new(()))
+        .await
+        .expect("the work starts");
+    let (started, starts) = counted(
+        &repo,
+        crate::acts::start(&repo.project, &host, &branch(&place), &Held::new(())),
+    )
+    .await;
+    started.expect("the work starts again");
+    made(&starts, 7);
+}
+
+/// The check of a work whose branch merges, main taken in by the check's own merge, the work's change holding a
+/// protected file, which the owner has not let merge.
+#[tokio::test]
+async fn the_check_that_takes_main_in() {
+    let repo = Repo::new("true");
+    let main = begun(&repo).await;
+    let place = repo.place(WORK);
+    commit(&place.dir, "AGENTS.md", "Rules.\n");
+    let host = Fake::new(&main);
+    let (checked, starts) = counted(&repo, checked(&repo, &host, &place)).await;
+    let checked = checked.expect("the work is checked").expect("it is not stopped");
+    assert!(checked.took_in && checked.asks.is_some(), "{checked:?}");
+    made(&starts, 20);
+}
+
+/// The check given again after its merge of main was made: the merge is found, and not made again.
+#[tokio::test]
+async fn the_check_given_again() {
+    let repo = Repo::new("true");
+    let main = begun(&repo).await;
+    let place = repo.place(WORK);
+    commit(&place.dir, "AGENTS.md", "Rules.\n");
+    let host = Fake::new(&main);
+    checked(&repo, &host, &place).await.expect("the work is checked");
+    let (checked, starts) = counted(&repo, checked(&repo, &host, &place)).await;
+    let checked = checked.expect("the work is checked").expect("it is not stopped");
+    assert!(checked.took_in && checked.asks.is_some(), "{checked:?}");
+    made(&starts, 23);
+}
+
+/// The check refused for a merge left unfinished in the worktree.
+#[tokio::test]
+async fn the_check_refused_for_a_merge_under_way() {
+    let repo = Repo::new("true");
+    let main = begun(&repo).await;
+    let place = repo.place(WORK);
+    run(&place.dir, &["merge", "--no-commit", "--no-ff", &main]);
+    let host = Fake::new(&main);
+    let (checked, starts) = counted(&repo, checked(&repo, &host, &place)).await;
+    checked.expect_err("the check is refused");
+    made(&starts, 8);
+}
+
+/// The check of the work, as a flow with the design tree and the work's head reads its branch, in a project that
+/// protects `AGENTS.md`.
+async fn checked(repo: &Repo, host: &Fake, place: &Place) -> Result<Option<crate::acts::Checked>, crate::host::Failed> {
+    let protecting = crate::acts::Protecting {
+        paths: vec!["AGENTS.md".to_string()],
+        words: Some(crate::returns::tests::words().asks.protected),
+    };
+    let work = work::Work::default();
+    let tree = crate::acts::words().tree;
+    let reading = crate::branch::Reading {
+        tree: repo.project.tree.clone(),
+        main: host.kept_main(),
+    };
+    let mut looking = crate::branch::Looking::tree_and_head(reading);
+    let mut gate = crate::acts::Gate {
+        branch: &mut looking,
+        wrote: &|_, _| {},
+        reviewed: None,
+        protecting: &protecting,
+        work: &work,
+        tree: &tree,
+    };
+    let mut stop = crate::held::Stop::never();
+    crate::acts::check(
+        &repo.project,
+        host,
+        &branch(place),
+        &Held::new(()),
+        (Asking::Round(decide::RunId(1), 1), &mut stop, &|_| {}),
+        &crate::acts::words().check,
+        &mut gate,
+    )
+    .await
+}
+
+/// The look at whether a work's branch merges into main, as the branch or main moves.
+#[tokio::test]
+async fn the_look_at_whether_a_branch_merges() {
+    let repo = Repo::new("true");
+    begun(&repo).await;
+    let place = repo.place(WORK);
+    let words = crate::acts::words();
+    let (found, starts) = counted(
+        &repo,
+        crate::acts::mergeable(
+            &repo.project,
+            &place,
+            "refs/heads/main",
+            &Held::new(()),
+            &words.check,
+            &words.tree,
+        ),
+    )
+    .await;
+    assert_eq!(found.expect("the branch is looked at"), None);
+    made(&starts, 6);
+}
+
+/// The merge of a checked work into main by the local host, and the read of main's head after it.
+#[tokio::test]
+async fn the_merge_on_the_local_host() {
+    let repo = Repo::new("true");
+    let place = repo.place(WORK);
+    git::start(&repo.project, &place, "main", "main")
+        .await
+        .expect("the work starts");
+    commit(&place.dir, "farewell.txt", "Bye.\n");
+    let checked = run(&repo.project.repo, &["rev-parse", &place.reference()]);
+    let host = local(&repo);
+    let (merged, starts) = counted(
+        &repo,
+        crate::acts::merge(&host, &branch(&place), Some(&checked), &Held::new(())),
+    )
+    .await;
+    merged.expect("the work merges");
+    made(&starts, 11);
+}
+
+/// The worktree of an ended work taken away.
+#[tokio::test]
+async fn the_removal_of_a_works_worktree() {
+    let repo = Repo::new("true");
+    begun(&repo).await;
+    let place = repo.place(WORK);
+    let (removed, starts) = counted(&repo, git::remove(&repo.project, &place)).await;
+    removed.expect("the worktree is taken away");
+    made(&starts, 5);
+}
+
+/// One look of the watch of main on the local host: the repository's configuration, then main's head.
+#[tokio::test]
+async fn a_look_of_the_watch_of_main() {
+    let repo = Repo::new("true");
+    let host = local(&repo);
+    let look = async {
+        git::repository_configuration(&repo.project).await?;
+        host.main().await
+    };
+    let (head, starts) = counted(&repo, look).await;
+    head.expect("main's head is read");
+    made(&starts, 2);
+}
+
+/// Main taken into the work's branch as a run starts.
+#[tokio::test]
+async fn main_taken_in_as_a_run_starts() {
+    let repo = Repo::new("true");
+    begun(&repo).await;
+    let place = repo.place(WORK);
+    let (caught, starts) = counted(
+        &repo,
+        crate::catch_up::take_in(&repo.project, &place, "refs/heads/main", decide::RunId(1), WHOSE),
+    )
+    .await;
+    assert!(
+        matches!(caught.outcome, crate::catch_up::Outcome::TookIn { .. }),
+        "{caught:?}"
+    );
+    made(&starts, 11);
+}
+
+/// Main looked at as a run starts, where the branch holds it already.
+#[tokio::test]
+async fn main_found_held_as_a_run_starts() {
+    let repo = Repo::new("true");
+    git::start(&repo.project, &repo.place(WORK), "main", "main")
+        .await
+        .expect("the work starts");
+    let place = repo.place(WORK);
+    let (caught, starts) = counted(
+        &repo,
+        crate::catch_up::take_in(&repo.project, &place, "refs/heads/main", decide::RunId(1), WHOSE),
+    )
+    .await;
+    assert!(
+        matches!(caught.outcome, crate::catch_up::Outcome::Holds { .. }),
+        "{caught:?}"
+    );
+    made(&starts, 8);
+}
+
+/// A call of `run_tests` on the local host that names no commit: the commit it runs, its checkout, the command and the
+/// checkout taken away.
+#[tokio::test]
+async fn a_call_of_run_tests_on_the_local_host() {
+    let repo = Repo::new("true");
+    begun(&repo).await;
+    let place = repo.place(WORK);
+    let host = local(&repo);
+    let mut stop = crate::held::Stop::never();
+    let asking = Asking::Call(decide::CallId(2));
+    let (said, starts) = counted(
+        &repo,
+        host.run_tests(&branch(&place), &Named::default(), asking, &Held::new(()), &mut stop),
+    )
+    .await;
+    said.expect("the tests are run").expect("they are not stopped");
+    made(&starts, 11);
+}
+
+/// The local host's verdict on a commit: its checkout, the command and the checkout taken away.
+#[tokio::test]
+async fn the_verdict_of_the_local_host() {
+    let repo = Repo::new("true");
+    let main = begun(&repo).await;
+    let place = repo.place(WORK);
+    let commit = run(&repo.project.repo, &["rev-parse", &place.reference()]);
+    let host = local(&repo);
+    let mut stop = crate::held::Stop::never();
+    let (verdict, starts) = counted(
+        &repo,
+        host.verdict(
+            &branch(&place),
+            &commit,
+            &main,
+            Asking::Round(decide::RunId(1), 1),
+            &Held::new(()),
+            &mut stop,
+        ),
+    )
+    .await;
+    verdict.expect("the check runs").expect("it is not stopped");
+    made(&starts, 5);
+}
+
+/// The read of the work's head, as a flow with the work's head alone has it, where the branch holds a commit of its own:
+/// the head kept as it is read.
+#[tokio::test]
+async fn the_read_of_a_works_head() {
+    let repo = Repo::new("true");
+    begun(&repo).await;
+    let place = repo.place(WORK);
+    let reading = crate::branch::Reading {
+        tree: "design/".to_string(),
+        main: "refs/heads/main".to_string(),
+    };
+    let mut looking = crate::branch::Looking::head_only(reading, None);
+    let (read, starts) = counted(&repo, looking.read(&place)).await;
+    assert_eq!(read.expect("the branch is read").len(), 1, "the head is new");
+    made(&starts, 4);
+}
+
+/// The read of the branch's data as a flow with the design tree and the work's head has them, where the branch holds a
+/// commit of its own: the head kept as it is read.
+#[tokio::test]
+async fn the_read_of_a_works_design_tree_and_head() {
+    let repo = Repo::new("true");
+    begun(&repo).await;
+    let place = repo.place(WORK);
+    let reading = crate::branch::Reading {
+        tree: "design/".to_string(),
+        main: "refs/heads/main".to_string(),
+    };
+    let mut looking = crate::branch::Looking::tree_and_head(reading);
+    let (read, starts) = counted(&repo, looking.read(&place)).await;
+    assert_eq!(
+        read.expect("the branch is read").len(),
+        1,
+        "the head is new, the tree absent as ever"
+    );
+    made(&starts, 4);
+}
+
+/// What of the work the worktree holds uncommitted, as the round of an agent ends.
+#[tokio::test]
+async fn the_look_at_a_worktree_as_a_round_ends() {
+    let repo = Repo::new("true");
+    begun(&repo).await;
+    let place = repo.place(WORK);
+    let (unmet, starts) = counted(&repo, crate::agents::uncommitted_in(&place)).await;
+    assert!(unmet.expect("the worktree is looked at").is_empty());
+    made(&starts, 2);
+}
