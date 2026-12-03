@@ -757,6 +757,14 @@ CREATE TABLE test_names (
     UNIQUE (unit, name)
 );
 
+-- A machine the project's CI ran tests on, by the name its jobs gave it (a self-hosted runner's declared name, or the
+-- model and image a job on a machine of the host's said it ran on), kept once for every test that ran on it. Its number
+-- is given by the store, counting from one.
+CREATE TABLE machines (
+    machine INTEGER PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE
+);
+
 -- A run of the project's CI that the host read, and how it came to the work: `asking` is what asked for it (`call/<call>`
 -- of `run_tests`, or `run/<run>/round/<round>` of the check before the merge), `source` is `fast` (the fast workflow),
 -- `full` (the full workflows) or `command` (a host's run of the project's check command, which has no job and no
@@ -793,13 +801,15 @@ CREATE TABLE timed_jobs (
 );
 
 -- Each test of a run kept in `timed` that the run ran: whether it passed, and how long it took, in milliseconds, as the
--- run's results give it (`millis`, NULL where the results give no time). A test the run did not run is not here.
+-- run's results give it (`millis`, NULL where the results give no time), and the machine it ran on (`machine`, NULL where
+-- the run did not say, and for a test kept before that was kept). A test the run did not run is not here.
 CREATE TABLE timed_tests (
     work INTEGER NOT NULL,
     at INTEGER NOT NULL,
     test INTEGER NOT NULL REFERENCES test_names (test),
     passed INTEGER NOT NULL,
     millis INTEGER,
+    machine INTEGER REFERENCES machines (machine),
     PRIMARY KEY (work, at, test),
     FOREIGN KEY (work, at) REFERENCES timed (work, at)
 );

@@ -18,6 +18,7 @@ use flow::Compiled;
 use work::{Back, Measures, Spent, Work};
 
 use crate::prices::ModelOf;
+use crate::timed::Suites;
 
 /// How many values a history needs at least before it gives a line: 19, of which a value of the same kind is the largest
 /// one time in twenty, so that a line from fewer would stand on too little. It is the same for every installation, and
@@ -305,6 +306,9 @@ pub struct Lines {
     /// For the engine's own rounds: how long one test of the project's CI may run before it is stopped, in
     /// milliseconds, as the history of the project's merged checks says it ([`crate::timed::test_time`]).
     pub test_time: Option<f64>,
+    /// For the engine's own rounds: the merged checks of the project by machine, which the check before a merge judges
+    /// the tests' times in by ([`crate::timed::slower`]).
+    pub suites: Suites,
     /// For the engine's own rounds: what the readings on the heads of main say of each test and each named check of the
     /// project, which the check before a merge reads before it runs anything on main ([`crate::red_main::Known`]).
     pub on_main: Vec<crate::red_main::Known>,
@@ -350,6 +354,7 @@ impl Lines {
             work_spent: None,
             work_time: None,
             test_time: None,
+            suites: Suites::default(),
             on_main: Vec::new(),
         }
     }
