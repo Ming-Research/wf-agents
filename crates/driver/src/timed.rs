@@ -1960,6 +1960,24 @@ mod tests {
         assert_eq!(steps_slower(readings.iter().map(|r| (Some("p"), r)), None), Vec::new());
     }
 
+    // The two lower bounds of a judgment hold from both sides, by the numbers the design fixes: 19 groups before the rise,
+    // which is the fewest a line is drawn from, and two groups past it. Exactly so many are enough, and one group fewer of
+    // either is not, so that neither bound can move a group either way and leave the others as they are.
+    #[test]
+    fn a_step_is_judged_with_just_nineteen_groups_before_and_two_past_the_line_and_not_with_one_fewer() {
+        let enough = history("carry", 19, 1_000, 2, 4_000);
+        let slower = steps_slower(enough.iter().map(|r| (Some("p"), r)), None);
+        assert_eq!(slower.len(), 1, "{slower:?}");
+        assert_eq!(slower[0].base, "c019");
+        let short_history = history("carry", 18, 1_000, 2, 4_000);
+        assert_eq!(
+            steps_slower(short_history.iter().map(|r| (Some("p"), r)), None),
+            Vec::new()
+        );
+        let short_run = history("carry", 19, 1_000, 1, 4_000);
+        assert_eq!(steps_slower(short_run.iter().map(|r| (Some("p"), r)), None), Vec::new());
+    }
+
     // The same rise on another unit or machine is another step: each step is judged by its own history, and what it names
     // is the unit and the machine.
     #[test]
