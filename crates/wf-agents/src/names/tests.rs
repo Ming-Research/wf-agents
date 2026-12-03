@@ -192,3 +192,55 @@ fn a_marker_lists_a_name_written_between_backticks_in_a_longer_text() {
     ]);
     assert_eq!(faults_of(&other, true), ["x:2: plan_a in \"the `plan_a` of it\""]);
 }
+
+// Reference: the ECMAScript specification, "IfStatement" and "TryStatement": `if (..) {..} else {..}` and
+// `try {..} catch {..}` are each one statement, and a marker before a statement covers all of it.
+#[test]
+fn a_marker_in_the_pages_code_covers_an_if_statement_with_its_else_and_a_try_with_its_catch() {
+    let branches = lines(&[
+        "function f(c: boolean, x: any) {",
+        "  // external-format(found): a made-up file",
+        "  if (c) {",
+        "    return x['found'];",
+        "  } else {",
+        "    return x['found'];",
+        "  }",
+        "  return x['found'];",
+        "}",
+    ]);
+    assert_eq!(faults_of(&branches, false), ["x:8: found in \"found\""]);
+    let attempt = lines(&[
+        "function f(x: any) {",
+        "  // external-format(found): a made-up file",
+        "  try {",
+        "    use(x['found']);",
+        "  } catch (e) {",
+        "    use(x['found']);",
+        "  }",
+        "  use(x['found']);",
+        "}",
+    ]);
+    assert_eq!(faults_of(&attempt, false), ["x:8: found in \"found\""]);
+}
+
+// Reference: the TypeScript handbook, "Object Types" and "Generics": an object type stands in a generic argument, in a
+// union, in an intersection and in another object type, before the body of the function that returns it.
+#[test]
+fn a_marker_in_the_pages_code_covers_a_function_whose_object_type_stands_in_a_longer_type() {
+    for head in [
+        "function f(x: any): Promise<{ a: string }> {",
+        "function f(x: any): { a: string } | null {",
+        "function f(x: any): { a: string } & { b: string } {",
+        "function f(x: any): { a: string; b: { c: string } } {",
+        "const f = (x: any): { a: string } => {",
+    ] {
+        let text = lines(&[
+            "// external-format(found): a made-up file",
+            head,
+            "  return x['found'];",
+            "};",
+            "const g = (x: any) => x['found'];",
+        ]);
+        assert_eq!(faults_of(&text, false), ["x:5: found in \"found\""], "{head}");
+    }
+}
