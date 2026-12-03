@@ -161,7 +161,8 @@ const OTHER: &str = "sk-ant-oat01-the-second-account";
 // The account is taken while the work waits for the owner's answer: the build entered again for the answer goes on in
 // the session its first run began, with the stand-in given the second account's token and not the first's, and each try
 // records the account it ran under. Fails where a line begins a new session for another account, or its round is given
-// the token of the account in use when the line began. Three calls of the stand-in, with git.
+// the token of the account in use when the line began. The plan's, the build's and the build's second run: about 120 ms
+// in the CI's own times.
 #[tokio::test]
 async fn a_line_goes_on_in_its_session_under_the_account_taken_while_the_work_waited() {
     let fake = Fake {

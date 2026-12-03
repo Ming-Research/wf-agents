@@ -25,7 +25,7 @@ fn said(data: &Path, settings: &Path, account: Option<&str>) -> String {
 // The account the check is asked under is the store's: with `--account` the one named, which must have been added and not
 // removed; without it the one in use; and with none in use, none, said so. Each is in the words of the check. Fails where
 // an account that was never added is asked under, the account in use is not the one asked under, or an account added but
-// never taken is run under.
+// never taken is run under. The command is run four times: about 80 ms in the CI's own times.
 #[test]
 fn the_check_asks_the_program_under_the_account_named_else_the_one_in_use_else_none() {
     let dir = tempfile::tempdir().expect("a directory");

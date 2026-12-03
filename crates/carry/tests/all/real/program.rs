@@ -1325,15 +1325,37 @@ fn signed_in_as_plan(fake: Fake) -> (Real, Arc<carry::account::Logins>) {
 
 // A round under an account of a login directory, through the loop and the carriers, with the keychain made with the
 // program's login directories: every start of the work is given the account's own directory as the program's directory
-// and none of the token's variable, each try records the directory it ran in, and the directory is let go of once the
-// work has ended, so that the account can be removed. The program's `sessions` are linked to the engine's. Fails where a
-// login account is run in the engine's directory or under a token, the try records the engine's directory, or the
-// directory is held after its rounds. Three rounds of the stand-in, with git: about a second.
+// and none of the token's variable, each try records the directory it ran in, the directory is held while a start runs
+// in it, so that the account cannot be removed under the round (the program is held at its first call until the test
+// lets it go), and let go of once the work has ended, so that the account can be removed. The program's `sessions` are
+// linked to the engine's. Fails where a login account is run in the engine's directory or under a token, the try
+// records the engine's directory, the directory is not held while a start runs in it, or it is held after its rounds.
+// Three rounds of the stand-in, with git: about 180 ms in the CI's own times.
 #[tokio::test]
-async fn a_round_under_an_account_of_a_login_runs_in_its_directory_records_it_and_lets_it_go_as_it_ends() {
+async fn a_round_under_an_account_of_a_login_runs_in_its_directory_records_it_holds_it_and_lets_it_go_as_it_ends() {
     let (mut real, logins) = signed_in_as_plan(Fake::default());
+    std::fs::write(calls(&real).join("hold"), "").expect("the script is told to hold");
     let work = real.add().await;
     real.act(work, Act::Resume);
+    // The held program says nothing more to the loop, so the loop is taken from for a few milliseconds at a time until
+    // the program has begun (taking only the messages the loop is sent would wait for one that never comes).
+    let held = calls(&real).join("1.held");
+    for _ in 0..500 {
+        if held.exists() {
+            break;
+        }
+        let _ = tokio::time::timeout(Duration::from_millis(20), real.until(|_| held.exists())).await;
+    }
+    assert!(held.exists(), "the program did not begin");
+    let removed = logins.remove("plan");
+    let stays = logins.dir("plan").join("auth.json").exists();
+    // The round is let go before the answers are judged, so that a wrong one does not leave it held.
+    std::fs::write(calls(&real).join("go"), "").expect("the script is let go");
+    assert_eq!(
+        removed,
+        Err("the login directory of plan is in use by a round".to_string())
+    );
+    assert!(stays, "the directory stays");
     real.until(|real| ended(&real.decision(work))).await;
     // Each of the flow's three rounds starts the program at least once.
     let starts = starts(&real);
@@ -1369,42 +1391,10 @@ async fn a_round_under_an_account_of_a_login_runs_in_its_directory_records_it_an
     );
 }
 
-// A directory a round runs in is held while it runs, so that the account cannot be removed under it: the removal is
-// refused saying a round uses it, the directory stays, and once the round has ended the removal goes through. The
-// program is held at its first call until the test lets it go. About a second, with git.
-#[tokio::test]
-async fn the_login_directory_a_round_runs_in_is_held_until_the_round_ends() {
-    let (mut real, logins) = signed_in_as_plan(Fake::default());
-    std::fs::write(calls(&real).join("hold"), "").expect("the script is told to hold");
-    let work = real.add().await;
-    real.act(work, Act::Resume);
-    // The held program says nothing more to the loop, so the loop is taken from for a few milliseconds at a time until
-    // the program has begun.
-    let held = calls(&real).join("1.held");
-    for _ in 0..500 {
-        if held.exists() {
-            break;
-        }
-        let _ = tokio::time::timeout(Duration::from_millis(20), real.until(|_| held.exists())).await;
-    }
-    assert!(held.exists(), "the program did not begin");
-    let removed = logins.remove("plan");
-    let stays = logins.dir("plan").join("auth.json").exists();
-    // The round is let go before the answers are judged, so that a wrong one does not leave it held.
-    std::fs::write(calls(&real).join("go"), "").expect("the script is let go");
-    assert_eq!(
-        removed,
-        Err("the login directory of plan is in use by a round".to_string())
-    );
-    assert!(stays, "the directory stays");
-    real.until(|real| ended(&real.decision(work))).await;
-    assert_eq!(logins.remove("plan"), Ok(()));
-    assert!(!logins.dir("plan").exists());
-}
-
 // The directory of an account of a login is gone, as when it was taken away by hand: the round does not run the
 // program, and fails as a command line that cannot run, saying to sign in again. Fails where the program is run
-// without its directory, or the failure says a token could not be read. About a second, with git.
+// without its directory, or the failure says a token could not be read. About 80 ms in the CI's own times: git and the
+// loop, no start of the program.
 #[tokio::test]
 async fn a_round_under_a_login_whose_directory_is_gone_fails_saying_to_sign_in_again_and_runs_nothing() {
     let (mut real, logins) = signed_in_as_plan(Fake::default());
