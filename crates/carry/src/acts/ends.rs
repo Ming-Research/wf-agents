@@ -1106,6 +1106,32 @@ async fn a_merge_round_held_past_the_line_of_its_cells_history_is_stopped_and_fa
     );
 }
 
+// The same limit stops the round of another act that waits for no CI run: `mergeable`, held by the repository past the
+// line, fails in passing saying so. Fails where the limit is put in the arm of the merge alone.
+#[tokio::test]
+async fn a_round_of_the_act_that_looks_at_the_merge_is_stopped_at_the_line_of_its_cells_history_too() {
+    let repo = Repo::new("true");
+    started(&repo).await;
+    let main = run(&repo.project.repo, &["rev-parse", "main"]);
+    let acts = acts(&repo, Fake::new(&main));
+    let _held = acts.inner.repository.lock().await;
+    let mut round = merging("abc");
+    round.cell.act = Some("mergeable".to_string());
+    round.lines.act_time = Some(100.0);
+    let (to, mut told) = tokio::sync::mpsc::unbounded_channel();
+    acts.give(round, RoundReply::new(WORK, RunId(5), to));
+    let why = loop {
+        if let service::Message::Happened {
+            event: engine::Event::Failed { why, .. },
+            ..
+        } = told.recv().await.expect("the round ends")
+        {
+            break why;
+        }
+    };
+    assert!(why.contains("the mergeable did not end within 1 seconds"), "{why}");
+}
+
 // The check's round is not stopped at the line of its cell, though the line is a millisecond: it hands in what it found.
 // Fails where the check is given the limit the other acts are. Well under a second alone: a repository on disk and the
 // fake host.

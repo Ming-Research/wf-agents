@@ -282,26 +282,39 @@ pub struct ActRound {
 /// measure of what is usual.
 pub fn act_rounds_read(work: &Work, now: &dyn Fn(&CellId) -> Option<CellId>) -> Vec<ActRound> {
     let r = &work.records;
-    let mut counted: Vec<RunId> = Vec::new();
+    // How many rounds of each run began so far, which is the number of the round being read.
+    let mut counted: std::collections::BTreeMap<RunId, usize> = std::collections::BTreeMap::new();
+    let mut cells: std::collections::BTreeMap<RunId, &CellId> = std::collections::BTreeMap::new();
+    for started in &r.started {
+        cells.entry(started.run).or_insert(&started.cell);
+    }
+    // The returns of each run, in order, so that the nth round of a run is paired with its nth return.
+    let mut returns: std::collections::BTreeMap<RunId, Vec<decide::Seq>> = std::collections::BTreeMap::new();
+    for ended in &r.returned {
+        returns.entry(ended.run).or_default().push(ended.at);
+    }
     let mut out = Vec::new();
     for round in &r.rounds {
-        counted.push(round.run);
-        let number = counted.iter().filter(|run| **run == round.run).count();
+        let number = {
+            let n = counted.entry(round.run).or_default();
+            *n += 1;
+            *n
+        };
         // A round dropped with its run has nothing kept of what came back, and a failed one is no measure either.
         if matches!(work.back.get(&(round.run, number)), None | Some(Back::Failed { .. })) {
             continue;
         }
-        let Some(started) = r.started.iter().find(|s| s.run == round.run) else {
+        let (Some(cell), Some(ended)) = (
+            cells.get(&round.run),
+            returns.get(&round.run).and_then(|e| e.get(number - 1)),
+        ) else {
             continue;
         };
-        let Some(ended) = (r.returned.iter()).filter(|e| e.run == round.run).nth(number - 1) else {
-            continue;
-        };
-        let (Some(from), Some(to)) = (work.time_of(round.at), work.time_of(ended.at)) else {
+        let (Some(from), Some(to)) = (work.time_of(round.at), work.time_of(*ended)) else {
             continue;
         };
         out.push(ActRound {
-            cell: now(&started.cell),
+            cell: now(cell),
             ms: to.0.saturating_sub(from.0),
         });
     }

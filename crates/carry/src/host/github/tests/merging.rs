@@ -175,3 +175,66 @@ async fn a_request_with_no_answer_is_settled_as_landed_by_the_next_round_that_fi
     merged.expect("the merge is found made");
     assert_eq!(told, [settled(pull, Some(&head), true)]);
 }
+
+// The request landed and the branch could not be deleted after it: the round fails, and the request is settled as
+// landed before the failure, so that a cancel meeting the run left open is refused. Fails where the answer is said only
+// once the branch is deleted, which leaves the request with no answer, or as not landed.
+#[tokio::test]
+async fn a_request_that_landed_is_settled_as_landed_before_the_branch_is_deleted_and_the_deletion_fails() {
+    let (hub, head, pull) = checked().await;
+    hub.github().refuse_deletes("HTTP 500: Internal Server Error");
+    let (merged, told) = merged_told(&hub, &head, true).await;
+    assert!(merged.is_err(), "the deletion failed the round");
+    assert!(
+        (hub.github().asked().iter()).any(|a| matches!(a, Asked::Delete(_))),
+        "the deletion was asked"
+    );
+    assert_eq!(
+        told,
+        [
+            settled(pull, None, false),
+            sent(pull, &head),
+            settled(pull, Some(&head), true)
+        ]
+    );
+}
+
+// A request that is sent and never answered is left as it is when the round is stopped, as a round stopped at its line
+// is: the request is kept and nothing settles it, so that a cancel is refused until a later round reads the pull
+// request. Fails where a stopped request is settled either way.
+#[tokio::test]
+async fn a_merge_request_never_answered_is_kept_and_left_with_no_answer_where_the_round_is_dropped() {
+    let (hub, head, pull) = checked().await;
+    hub.github().hang_merges();
+    let (reply, told) = loop_that(true, hub.host.clone(), merges_asked(&hub));
+    let mut stop = Stop::never().hosting(reply.hosting());
+    let place = hub.place();
+    let branch = branch(&place);
+    // The round is dropped once the request is asked, as the limit of its act drops it.
+    tokio::select! {
+        _ = hub.host.merge(&branch, Some(&head), &mut stop) => panic!("a request left unanswered ended"),
+        () = async {
+            while merges_asked(&hub) == 0 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        } => {}
+    }
+    drop(stop);
+    drop(reply);
+    let told = told.await.expect("the loop ends");
+    assert_eq!(told, [settled(pull, None, false), sent(pull, &head)]);
+}
+
+// The pull request was closed on GitHub, as the owner does to keep a request in doubt from merging: the next round
+// reads it closed and not merged, so the request did not land. Fails where a closed pull request settles nothing.
+#[tokio::test]
+async fn a_request_with_no_answer_is_settled_as_not_landed_by_the_next_round_that_finds_the_pull_request_closed() {
+    let (hub, head, pull) = checked().await;
+    hub.github().refuse_merges("HTTP 502: Bad Gateway");
+    let (merged, _) = merged_told(&hub, &head, true).await;
+    assert!(merged.is_err());
+    hub.github().close(pull);
+    let (merged, told) = merged_told(&hub, &head, true).await;
+    assert!(merged.is_err(), "a closed pull request is not merged");
+    assert_eq!(told, [settled(pull, None, false)]);
+}
