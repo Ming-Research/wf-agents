@@ -792,3 +792,29 @@ AssertionError: expected 1 to be 2 // Object.is equality
         );
     }
 }
+
+#[cfg(test)]
+mod probe_644 {
+    #[test]
+    fn probe_644_thread_panic() {
+        let handle = std::thread::spawn(|| panic!("the thread's own message"));
+        handle.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn probe_644_async_panic() {
+        tokio::spawn(async { panic!("the task's own message") }).await.unwrap();
+    }
+
+    #[test]
+    fn probe_644_stack_overflow() {
+        fn deeper(n: u64) -> u64 {
+            if std::hint::black_box(n) == u64::MAX {
+                0
+            } else {
+                deeper(n + 1) + std::hint::black_box(1)
+            }
+        }
+        std::hint::black_box(deeper(0));
+    }
+}
