@@ -1729,29 +1729,36 @@ describe('the console page', () => {
   it('dims the tree while it is open, lighting what it finds as round the item under the pointer, and lets the pointer choose a row', async () => {
     const scene = await drawn();
     const near = (id: number, to: number) => Math.abs((scene.brightness(id) ?? -1) - to);
+    /// The brightness of item `id` after frames the test draws by hand, as the tree's own tests draw them: it eases over
+    /// a moment of the scene's own time, which the browser's frames count off at a tenth of a second each in software
+    /// WebGL. Each look draws frames first, so that it is read once the page has set what to ease to.
+    const eases = (id: number, to: number) => () => {
+      for (let k = 0; k < 30; k += 1) scene.step();
+      return near(id, to);
+    };
     // Open, with nothing typed, every item dims.
     key('/');
-    await expect.poll(() => near(1, DIM)).toBeLessThan(0.01);
+    await expect.poll(eases(1, DIM)).toBeLessThan(0.01);
     expect(near(26, DIM)).toBeLessThan(0.01);
     typed(field() as HTMLInputElement, 'Fold the items under');
     await expect.poll(found).toEqual(['#26']);
     // Item 26, found, lights up; item 1, drawn and not found, stays dimmed.
-    await expect.poll(() => near(26, 1)).toBeLessThan(0.01);
+    await expect.poll(eases(26, 1)).toBeLessThan(0.01);
     expect(near(1, DIM)).toBeLessThan(0.01);
     // The pointer chooses the row it is over, as the arrow keys do.
     typed(field() as HTMLInputElement, 'fold');
     await expect.poll(found).toEqual(['#26', '#27', '#30', '#31']);
     const rows = () => [...container.querySelectorAll('.console-found-row')];
-    // The browser's pointer moves onto the row, without the browser first waiting for the row to stand still: that the
-    // pointer arrived is shown by the row it chooses, asserted next.
-    await userEvent.hover(rows()[2] as HTMLElement, { force: true });
+    // The pointer comes onto the row as the page hears it: the browser's own (`userEvent.hover`) takes over a second to
+    // arrive; the browser's own pointer is used in the click of the test below and on the legend's mark.
+    (rows()[2] as HTMLElement).dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
     await expect
       .poll(() => rows().map((r) => r.getAttribute('aria-selected')))
       .toEqual(['false', 'false', 'true', 'false']);
     // Closed, it dims nothing any more.
     key('Escape', {}, field() as HTMLInputElement);
     await expect.poll(field).toBeNull();
-    await expect.poll(() => near(1, 1)).toBeLessThan(0.01);
+    await expect.poll(eases(1, 1)).toBeLessThan(0.01);
     expect(near(26, 1)).toBeLessThan(0.01);
   });
 
