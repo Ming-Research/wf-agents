@@ -69,9 +69,9 @@ fn checked() -> Compiled {
     compile(&source, &has(&["main"])).expect("the definition compiles")
 }
 
-/// A work on the checked flow whose writer wrote the text and whose check dealt with it and handed in nothing: the work
-/// is stalled. The check's one output is a choice, so no block of the check, written, would end the stall, and its
-/// return is taken.
+/// A work on the checked flow whose writer wrote the text and whose check judged it `no`: the work is stalled, since
+/// the merge waits for the check's `yes`, which the check, with nothing new, does not write. A check that handed in
+/// nothing would be sent back instead, for `yes` would let the work go on.
 fn stalled() -> W {
     let mut w = W {
         flow: checked(),
@@ -81,7 +81,7 @@ fn stalled() -> W {
     let (write, ..) = round(&effects);
     let (check, cell, ..) = round(&w.returns(write, hands_in(&[("text", None)])));
     assert_eq!(cell, "check");
-    assert_eq!(w.returns(check, hands_in(&[])), vec![]);
+    assert_eq!(w.returns(check, hands_in(&[("checked", Some("no"))])), vec![]);
     w
 }
 
