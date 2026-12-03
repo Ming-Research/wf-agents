@@ -25,6 +25,19 @@ use work::{Back, Time};
 
 use crate::{Fault, ItemNumber, WorkNumber, tag_is_bad};
 
+/// A step of a fast run that became slower on a machine from a commit of main, as the engine said it in an observation:
+/// kept once, so that what was said is not said again.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct SlowStep {
+    /// The commit of main the slowness began at, whole.
+    pub base: String,
+    pub command: String,
+    pub step: String,
+    pub unit: String,
+    /// The machine's name.
+    pub machine: String,
+}
+
 /// An observation, as the owner's page shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Observation {
@@ -436,6 +449,66 @@ impl Observations {
         }
         tx.commit()?;
         Ok(number)
+    }
+
+    /// Adds an observation that says a step became slower, and, in the same transaction, that it was said: the step
+    /// is kept as said once. Gives the observation's number.
+    pub(crate) fn insert_saying(
+        db: &mut Connection,
+        new: &NewObservation,
+        at: Time,
+        said: &SlowStep,
+    ) -> Result<u64, Fault> {
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute(
+            "INSERT INTO observations (text, project, reported_by, added_at, title, engine_work)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                new.text,
+                new.project,
+                new.reported_by,
+                at.0,
+                new.title,
+                new.engine_work.map(|work| work.0)
+            ],
+        )?;
+        let number = u64::try_from(tx.last_insert_rowid()).map_err(|e| Fault::Value {
+            table: "observations",
+            message: e.to_string(),
+        })?;
+        let tags: BTreeSet<&String> = new.tags.iter().collect();
+        for tag in tags {
+            tx.execute(
+                "INSERT INTO observation_tagged (observation, tag) VALUES (?1, ?2)",
+                params![number, tag],
+            )?;
+        }
+        tx.execute(
+            "INSERT INTO reported_slow_steps (base, command, step, unit, machine, observation)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![said.base, said.command, said.step, said.unit, said.machine, number],
+        )?;
+        tx.commit()?;
+        Ok(number)
+    }
+
+    /// The steps the engine said became slower, each as it was kept.
+    pub(crate) fn said_slow(db: &Connection) -> Result<BTreeSet<SlowStep>, Fault> {
+        let mut query = db.prepare("SELECT base, command, step, unit, machine FROM reported_slow_steps")?;
+        let rows = query.query_map([], |row| {
+            Ok(SlowStep {
+                base: row.get(0)?,
+                command: row.get(1)?,
+                step: row.get(2)?,
+                unit: row.get(3)?,
+                machine: row.get(4)?,
+            })
+        })?;
+        let mut said = BTreeSet::new();
+        for row in rows {
+            said.insert(row?);
+        }
+        Ok(said)
     }
 
     /// Makes changes of observations, for this reason, all of them or none, and says whether each made its observation

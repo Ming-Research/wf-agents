@@ -786,7 +786,11 @@ CREATE TABLE machines (
 -- check before a merge asks for each of the project's full workflows under one asking, so it has a run for each. The
 -- check asks for the same tests of one commit again where a test it is judging for its time took longer than the project's
 -- limit, and each such run is told from the one before it by `again`: none for the run first asked for, and one more for
--- each run again, so that the same asking, source, commit, workflow and `again` is kept once.
+-- each run again, so that the same asking, source, commit, workflow and `again` is kept once. A run of the fast workflow
+-- says the commit of main its commit stood on: the newest commit of main its commit contains, `base_commit`, when that
+-- commit was made, `base_time`, and the work whose merge made it, `base_work`, from the work line of the commit's message;
+-- all three are null for a run that stood on no known commit of main, and `base_work` for a commit whose message names
+-- no work.
 CREATE TABLE timed (
     work INTEGER NOT NULL REFERENCES works (number),
     at INTEGER NOT NULL,
@@ -795,6 +799,9 @@ CREATE TABLE timed (
     commit_id TEXT NOT NULL,
     workflow TEXT NOT NULL,
     again INTEGER NOT NULL DEFAULT 0,
+    base_commit TEXT,
+    base_time INTEGER,
+    base_work INTEGER,
     PRIMARY KEY (work, at)
 );
 
@@ -832,6 +839,36 @@ CREATE TABLE timed_tests (
     over_line INTEGER NOT NULL DEFAULT 0 CHECK (over_line IN (0, 1)),
     PRIMARY KEY (work, at, test),
     FOREIGN KEY (work, at) REFERENCES timed (work, at)
+);
+
+-- Each step of a run kept in `timed` that its commands reported the seconds of: the command (`rust`, `page` or `lint`),
+-- the step, the unit the step worked on (empty for a step that has none, such as the crate a compile built), the machine
+-- the command ran on (null where the run did not say) and the single-thread seconds the step took, in milliseconds. Only
+-- steps whose seconds do not depend on which tests a request names are here, so that the same step and unit of two runs
+-- can be compared; a step a run did not take has no row.
+CREATE TABLE timed_steps (
+    work INTEGER NOT NULL,
+    at INTEGER NOT NULL,
+    command TEXT NOT NULL,
+    step TEXT NOT NULL,
+    unit TEXT NOT NULL,
+    machine INTEGER REFERENCES machines (machine),
+    millis INTEGER NOT NULL,
+    PRIMARY KEY (work, at, command, step, unit, machine),
+    FOREIGN KEY (work, at) REFERENCES timed (work, at)
+);
+
+-- A step that became slower on a machine from a commit of main, which the engine said in an observation: the commit
+-- (`base`), the command, the step, the unit and the machine's name, and the observation that said it. Kept once for each,
+-- so that what the engine said is not said again.
+CREATE TABLE reported_slow_steps (
+    base TEXT NOT NULL,
+    command TEXT NOT NULL,
+    step TEXT NOT NULL,
+    unit TEXT NOT NULL,
+    machine TEXT NOT NULL,
+    observation INTEGER NOT NULL REFERENCES observations (number),
+    PRIMARY KEY (base, command, step, unit, machine)
 );
 
 -- A merge the engine made of the work's branch: the commit the check before the merge judged (`checked`) and the commit
@@ -915,7 +952,8 @@ CREATE TABLE moments (
 -- whose items may take it in), `reported_by` (the project that reported it), `added_at` and, where it was given one,
 -- the `title` it was added with. One the engine added is shaped as an architect's, and has in `engine_work` the work it
 -- was added for, a work that had ended or whose records the engine could not read as it started, which had no pause to
--- say what happened to it; it is null for every other. The tags it was added with are in `observation_tagged`, each
+-- say what happened to it, or the work whose merge made a step of a fast run slower, where its commit names one; it is
+-- null for every other. The tags it was added with are in `observation_tagged`, each
 -- change made to it since in `observation_changes`.
 CREATE TABLE observations (
     number INTEGER PRIMARY KEY,
