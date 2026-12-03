@@ -115,6 +115,17 @@ fn a_commit_seen_and_not_read_answers_the_check_and_leaves_the_head_to_the_run_t
     let effects = w.sees("I1", &["check"], &[("code", None)], &[("head", "c2")]);
     assert_eq!(sent_back(&effects, run), None, "the return is taken");
     assert_eq!(heads(&w), before, "what was seen is no version of the head");
+    // The record of the return keeps the commit that let it pass, in the shape of what a round reads.
+    let seen: Vec<Vec<(&str, &str)>> = (w.work.back.iter())
+        .filter(|((of, _), _)| *of == run)
+        .filter_map(|(_, back)| match back {
+            engine::Back::Returned { seen, .. } => {
+                Some(seen.iter().map(|h| (h.block.as_str(), h.content.as_str())).collect())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(seen, [vec![("head", "c2")]]);
     // The run that ends the waiting hands the branch in, which runs the look at whether the work merges.
     w.commits("T1", &[("review_ok", Some("yes"))], &[("head", "c2")]);
     assert_eq!(heads(&w), before + 1);

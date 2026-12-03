@@ -314,6 +314,17 @@ impl Looking {
         }
     }
 
+    /// The look of a flow whose one block of the branch's data is the work's head, as [`Looking::head_only`], where
+    /// another cell that may change the work waits for the results of calls: the round reads none of the branch.
+    #[cfg(test)]
+    pub(crate) fn head_only_held(reading: Reading) -> Looking {
+        Looking {
+            awaiting: true,
+            held: true,
+            ..Looking::head_only(reading, None)
+        }
+    }
+
     /// The look of a flow with both blocks of the branch's data, the design tree's and the work's head, named after their
     /// sources, neither with a version yet, as the engineer's flow has them.
     #[cfg(test)]
