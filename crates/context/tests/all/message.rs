@@ -1210,14 +1210,15 @@ fn a_round_in_a_new_session_is_given_what_changed_since_the_version_its_cell_las
 }
 
 // A round whose session holds the latest version of a datum given `last_and_latest`, filled for another cell of its
-// line, and not the version its cell last worked from, is given what changed since that one, and not the latest again:
-// here the design tree, what changed in which the carrier says. Fails where it is given nothing of the datum, as it
-// was before.
+// line that never worked from it, and not the version its cell last worked from, is given what changed since that one,
+// and not the latest again: here the design tree, what changed in which the carrier says. The plan's first round
+// begins before the tree is written, so the plan worked from none of it. Fails where it is given nothing of the datum,
+// as it was before.
 #[test]
 fn a_round_whose_session_holds_the_latest_and_not_the_version_last_worked_from_is_given_what_changed_since() {
     let mut sim = support::small();
-    sim.writes("tree", "c1 t1");
     sim.writes("request", "Greet the user.");
+    sim.writes("tree", "c1 t1");
     carry(&mut sim, &[("plan", "Greet by name.", None)]);
     carry(&mut sim, &[("code", CODE, None)]);
     let first = Seq(sim.version("tree"));
@@ -1261,7 +1262,8 @@ fn a_round_whose_session_holds_the_latest_and_not_the_version_last_worked_from_i
 // A round in a session begun anew, which holds none of a datum the carrier compares itself, of a cell that last worked
 // from an earlier version of it, is given its latest whole, saying the session has read none of it, and then what the
 // carrier says changed since that version: here the design tree, as a review of the head would be given the commits
-// since the one it last reviewed. Fails where it is given the latest alone.
+// since the one it last reviewed. The build, entered next in the same session, which last worked from the same version,
+// is given neither again. Fails where the round is given the latest alone, or the build is given the change again.
 #[test]
 fn a_round_in_a_new_session_holding_none_of_a_compared_datum_is_given_its_latest_and_what_changed_since_last_worked() {
     let mut sim = support::small();
@@ -1270,16 +1272,15 @@ fn a_round_in_a_new_session_holding_none_of_a_compared_datum_is_given_its_latest
     carry(&mut sim, &[("plan", "Greet by name.", None)]);
     carry(&mut sim, &[("code", CODE, None)]);
     let first = Seq(sim.version("tree"));
+    sim.writes("tree", "c2 t2");
+    // The engineer's line begins a new session as the plan's round begins: the session holds none of the tree.
+    sim.anew_before_the_next_round("engineer", Why::Owner);
     carry(
         &mut sim,
         &[("opinions", "Name the error.", None), ("verdict", "no", Some("no"))],
     );
-    sim.writes("tree", "c2 t2");
-    carry(&mut sim, &[("plan", "Greet by name, and say why.", None)]);
-    // The engineer's line begins a new session as the build's round begins: the session holds none of the tree.
-    sim.anew_before_the_next_round("engineer", Why::Owner);
-    let round = sim.round().expect("the build is entered again");
-    assert_eq!(round.cell.as_str(), "build");
+    let round = sim.round().expect("the plan is entered again");
+    assert_eq!(round.cell.as_str(), "plan");
     let entered = sim.enter(&round, sim.begins(&round));
     let latest = Seq(sim.version("tree"));
     assert_eq!(
@@ -1307,6 +1308,18 @@ fn a_round_in_a_new_session_holding_none_of_a_compared_datum_is_given_its_latest
     };
     assert_eq!(of_tree, [&whole("tree", latest.0), &change]);
     shown_as_sent(&sim, &round, &entered);
+    sim.tries(&round, 1, entered.fills.clone());
+    sim.hands_in(&round, &[("plan", "Greet by name, and say why.", None)]);
+    let round = sim.round().expect("the build is entered again");
+    assert_eq!(round.cell.as_str(), "build");
+    assert!(!sim.begins(&round), "the build goes on in the session the plan began");
+    let build = sim.enter(&round, false);
+    assert_eq!(build.situation.data["tree"], Stands::HoldsLatest, "{}", build.text);
+    assert!(
+        !build.fills.iter().any(|f| of_block(f, "tree")),
+        "{}",
+        test_support::short(&build.fills)
+    );
 }
 
 // Where what changed since the version the cell last worked from would be longer than the latest, a session that lacks
