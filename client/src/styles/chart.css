@@ -547,12 +547,6 @@ tr.row.chosen > .block-head {
   border-color: var(--option-edge);
 }
 
-/* The title of a cancelled item: grey and struck through. */
-.legend-title.cancelled {
-  color: var(--muted);
-  text-decoration: line-through;
-}
-
 /* The star of an item the owner follows, white with a grey edge, as the console draws it: the card's white where the page
    is light, and near the console's white, the text's, where it is dark. */
 .legend-star {
