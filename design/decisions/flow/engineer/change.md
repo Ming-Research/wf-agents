@@ -13,3 +13,7 @@ In every work, three cells on one line review the change, T1 the code, T2 the te
 The reviews of the change take `head`, the work's head, as part of the change they watch, and read the diff from main to it; the head, not what a block names, runs the check before the merge.
 - replaced: Agents naming commits in blocks, with the check matching the head against any block that named it, was on main; the owner changed it, because what matters is that what merges was reviewed: the review reviews the branch's head, and the head reviewed is the one merged.
 - rejected: an agent proposed counting only the blocks marked as naming the head, `code` and `tests`; the owner rejected it, because reviewing the branch's head is enough, and the marks made the design complex and full of holes.
+
+### decision no-list-of-the-codes-own-decisions
+A choice the code needs that the plan does not make goes to the plan's writer in `plan_doubts` and into the plan; the implementation hands in no list of such decisions beside the plan.
+- replaced: The implementation handing in a `decisions` block of what the code decided beyond the plan, and the code review judging it, was on main; the owner changed it, because when the plan and what was done differ, the plan should be put right, not a list of departures hung beside it.
