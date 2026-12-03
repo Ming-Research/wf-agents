@@ -158,8 +158,182 @@ async fn the_check_says_how_long_the_jobs_and_tests_of_its_run_took_as_the_full_
                 name: "tools::tests::a".to_string(),
                 passed: true,
                 millis: Some(120),
+                machine: None,
             }],
         }]
+    );
+}
+
+/// The merged checks of a machine `m`, each with the one test the full workflows of the tests' project report, which took
+/// 100 ms in each.
+fn history_of_m(checks: u64) -> Vec<driver::timed::Merge> {
+    let key = ("carry".to_string(), "tools::tests::a".to_string());
+    (1..=checks)
+        .map(|n| driver::timed::Merge {
+            work: store::WorkNumber(n),
+            time: None,
+            jobs: std::collections::BTreeMap::new(),
+            tests: std::collections::BTreeMap::from([(key.clone(), 100)]),
+            machines: std::collections::BTreeMap::from([(key.clone(), "m".to_string())]),
+        })
+        .collect()
+}
+
+/// The JUnit of a run whose one test took half a second, in the file of the job `test`, which says its machine is `m`.
+fn on_m() -> Vec<(String, Vec<u8>)> {
+    let xml = r#"<testsuites><properties><property name="machine" value="m"/></properties><testsuite name="carry"><testcase name="tools::tests::a" time="0.5"/></testsuite></testsuites>"#;
+    vec![("test.xml".to_string(), xml.as_bytes().to_vec())]
+}
+
+// Reference: the words of the check (flow/agents/acts/check.toml, `slower`) and the rule of `driver::timed::slower`: a
+// check whose tests all passed fails where the tests it shares with the last merged checks of their machine took more
+// than 1.7 times their median together, and says the tests furthest above their own median; one past it by no more
+// passes. Fails where the check passes a slow machine's tests, fails a fast one's, or says none of the tests.
+#[tokio::test]
+async fn the_check_fails_where_the_tests_that_passed_took_longer_than_their_machines_own_history_says() {
+    let hub = Hub::new();
+    let head = hub.committed().await;
+    hub.github().fast(
+        &head,
+        vec![passed("lint"), passed("test")],
+        Some(("test-results", on_m())),
+    );
+    let place = hub.place();
+    let main = hub.main_on_github();
+    let suites = driver::timed::suites(&history_of_m(20), 19);
+    let mut stop = Stop::never().suites(suites);
+    let verdict = (hub.host)
+        .verdict(&branch(&place), &head, &main, hub.round(), &Mutex::new(()), &mut stop)
+        .await
+        .expect("checked")
+        .expect("nothing stopped it");
+    let failed = verdict
+        .failed
+        .expect("the check fails: 500 ms is past 1.7 times 100 ms");
+    assert!(
+        failed.contains("The tests that ran on the machine m took longer than that machine's own history says"),
+        "{failed}"
+    );
+    assert!(
+        failed.contains("The 1 tests this commit shares with each of the machine's last 20 merged checks took 500 ms together here, and 100 ms at the median in those checks: past the line of 170 ms."),
+        "{failed}"
+    );
+    assert!(
+        failed.contains("`tools::tests::a` (carry) took 500 ms, against a median of 100 ms"),
+        "{failed}"
+    );
+    // The same run on a machine whose history it is no more than 1.7 times of passes.
+    let steady: Vec<driver::timed::Merge> = (history_of_m(20).into_iter())
+        .map(|mut check| {
+            for millis in check.tests.values_mut() {
+                *millis = 400;
+            }
+            check
+        })
+        .collect();
+    let mut stop = Stop::never().suites(driver::timed::suites(&steady, 19));
+    let verdict = (hub.host)
+        .verdict(&branch(&place), &head, &main, hub.round(), &Mutex::new(()), &mut stop)
+        .await
+        .expect("checked")
+        .expect("nothing stopped it");
+    assert_eq!(verdict.failed, None, "500 ms is under 1.7 times 400 ms");
+    assert!(
+        verdict.notes.iter().all(|note| !note.contains("not judged")),
+        "{:?}",
+        verdict.notes
+    );
+}
+
+// Reference: the same words, `not_judged` and `unnamed`: a machine with fewer merged checks than the judgement needs is
+// not judged however slow its tests, and the check says so among its notes with how many it has, as it says how many of
+// its tests named no machine. Fails where the check passes without saying either.
+#[tokio::test]
+async fn the_check_says_which_machine_it_did_not_judge_and_how_many_tests_named_none() {
+    let hub = Hub::new();
+    let head = hub.committed().await;
+    let xml = r#"<testsuites><properties><property name="machine" value="m"/></properties><testsuite name="carry"><testcase name="tools::tests::a" time="0.5"/></testsuite></testsuites>"#;
+    let other =
+        r#"<testsuites><testsuite name="carry"><testcase name="tools::tests::b" time="0.5"/></testsuite></testsuites>"#;
+    let files = vec![
+        ("test.xml".to_string(), xml.as_bytes().to_vec()),
+        ("lint.xml".to_string(), other.as_bytes().to_vec()),
+    ];
+    hub.github().fast(
+        &head,
+        vec![passed("lint"), passed("test")],
+        Some(("test-results", files)),
+    );
+    let place = hub.place();
+    let main = hub.main_on_github();
+    let mut stop = Stop::never().suites(driver::timed::suites(&history_of_m(10), 19));
+    let verdict = (hub.host)
+        .verdict(&branch(&place), &head, &main, hub.round(), &Mutex::new(()), &mut stop)
+        .await
+        .expect("checked")
+        .expect("nothing stopped it");
+    assert_eq!(verdict.failed, None);
+    assert!(
+        verdict.notes.iter().any(|note| note.contains(
+            "The tests that ran on the machine m are not judged by how long they took: it has 10 merged checks of its own, and a judgement needs 19."
+        )),
+        "{:?}",
+        verdict.notes
+    );
+    assert!(
+        verdict
+            .notes
+            .iter()
+            .any(|note| note.starts_with("1 tests did not say what machine they ran on")),
+        "{:?}",
+        verdict.notes
+    );
+}
+
+// Reference: the words `unshared`: a machine with merged checks enough to judge, none of whose tests in the commit is in
+// each of its last merged checks, has nothing compared, however slow the commit's tests are, and the check says so among
+// its notes with how many checks it was to be compared with. Fails where the check passes without saying it, or says
+// that the machine has too few checks.
+#[tokio::test]
+async fn the_check_says_where_a_machines_checks_share_no_test_with_the_commit() {
+    let hub = Hub::new();
+    let head = hub.committed().await;
+    hub.github().fast(
+        &head,
+        vec![passed("lint"), passed("test")],
+        Some(("test-results", on_m())),
+    );
+    let place = hub.place();
+    let main = hub.main_on_github();
+    let key = ("carry".to_string(), "tools::tests::renamed".to_string());
+    let history: Vec<driver::timed::Merge> = history_of_m(20)
+        .into_iter()
+        .map(|mut merge| {
+            merge.tests = std::collections::BTreeMap::from([(key.clone(), 100)]);
+            merge.machines = std::collections::BTreeMap::from([(key.clone(), "m".to_string())]);
+            merge
+        })
+        .collect();
+    let mut stop = Stop::never().suites(driver::timed::suites(&history, 19));
+    let verdict = (hub.host)
+        .verdict(&branch(&place), &head, &main, hub.round(), &Mutex::new(()), &mut stop)
+        .await
+        .expect("checked")
+        .expect("nothing stopped it");
+    assert_eq!(verdict.failed, None);
+    assert!(
+        verdict.notes.iter().any(|note| note
+            == "The tests that ran on the machine m are not judged by how long they took: none of them is in each of its last 20 merged checks."),
+        "{:?}",
+        verdict.notes
+    );
+    assert!(
+        verdict
+            .notes
+            .iter()
+            .all(|note| !note.contains("merged checks of its own")),
+        "the machine has checks enough: {:?}",
+        verdict.notes
     );
 }
 
@@ -817,4 +991,79 @@ async fn a_work_that_wrote_nothing_of_itself_has_a_pull_request_body_of_its_own_
             .unwrap();
         assert_eq!(hub.github().pull_requests()[0].body, "BODY W1.", "{wrote:?}");
     }
+}
+
+// Reference: the words of the check (`slower`) and the rule of `driver::timed::slower`: each machine is judged by its own
+// history, so a check whose tests ran on two machines, both slower than their own checks, fails once for each and names
+// both machines; a machine whose tests are not slower is not named.
+#[tokio::test]
+async fn the_check_names_each_machine_whose_tests_took_longer_than_its_own_history_says() {
+    let hub = Hub::new();
+    let head = hub.committed().await;
+    let on = |machine: &str, test: &str| {
+        format!(
+            r#"<testsuites><properties><property name="machine" value="{machine}"/></properties><testsuite name="carry"><testcase name="{test}" time="0.5"/></testsuite></testsuites>"#
+        )
+    };
+    let files = vec![
+        ("test.xml".to_string(), on("m", "tools::tests::a").into_bytes()),
+        ("lint.xml".to_string(), on("n", "tools::tests::b").into_bytes()),
+        ("page.xml".to_string(), on("o", "tools::tests::c").into_bytes()),
+    ];
+    hub.github().fast(
+        &head,
+        vec![passed("lint"), passed("test"), passed("page")],
+        Some(("test-results", files)),
+    );
+    let place = hub.place();
+    let main = hub.main_on_github();
+    let history: Vec<driver::timed::Merge> = (1..=20)
+        .map(|n| {
+            let rows = [("a", "m", 100), ("b", "n", 100), ("c", "o", 400)];
+            let mut check = driver::timed::Merge {
+                work: store::WorkNumber(n),
+                time: None,
+                jobs: std::collections::BTreeMap::new(),
+                tests: std::collections::BTreeMap::new(),
+                machines: std::collections::BTreeMap::new(),
+            };
+            for (test, machine, millis) in rows {
+                let key = ("carry".to_string(), format!("tools::tests::{test}"));
+                check.tests.insert(key.clone(), millis);
+                check.machines.insert(key, machine.to_string());
+            }
+            check
+        })
+        .collect();
+    let mut stop = Stop::never().suites(driver::timed::suites(&history, 19));
+    let verdict = (hub.host)
+        .verdict(&branch(&place), &head, &main, hub.round(), &Mutex::new(()), &mut stop)
+        .await
+        .expect("checked")
+        .expect("nothing stopped it");
+    let failed = verdict.failed.expect("500 ms is past 1.7 times 100 ms on two machines");
+    assert!(failed.contains("on the machine m took longer"), "{failed}");
+    assert!(failed.contains("on the machine n took longer"), "{failed}");
+    assert!(
+        !failed.contains("machine o"),
+        "500 ms is under 1.7 times 400 ms on o: {failed}"
+    );
+}
+
+// Reference: the convention in results.rs's header: the machine a file says is the value of the property `machine` in
+// the properties of its root element, whichever root it has, and every test of the file is of it; a property inside a test
+// is not the root's and says no machine of the file.
+#[test]
+fn the_machine_of_a_file_is_read_from_the_properties_of_its_root_and_not_from_a_test_in_it() {
+    let suite_root = r#"<testsuite name="u"><properties><property name="machine" value="x"/></properties><testcase name="a" time="0.1"/></testsuite>"#;
+    let in_a_test = r#"<testsuites><testsuite name="u"><testcase name="b" time="0.1"><properties><property name="machine" value="evil"/></properties></testcase></testsuite></testsuites>"#;
+    let run = super::super::results::read(&[
+        ("rooted.xml".to_string(), suite_root.as_bytes().to_vec()),
+        ("inside.xml".to_string(), in_a_test.as_bytes().to_vec()),
+    ])
+    .expect("both are JUnit");
+    let got: Vec<(&str, Option<&str>)> = (run.cases.iter())
+        .map(|c| (c.test.name.as_str(), c.machine.as_deref()))
+        .collect();
+    assert_eq!(got, [("a", Some("x")), ("b", None)]);
 }

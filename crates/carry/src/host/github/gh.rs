@@ -975,6 +975,9 @@ fn job(job: &Value) -> Option<Check> {
         url: job["html_url"].as_str().map(str::to_string),
         took,
         queued,
+        labels: (job["labels"].as_array().into_iter().flatten())
+            .filter_map(|label| label.as_str().map(str::to_string))
+            .collect(),
     })
 }
 

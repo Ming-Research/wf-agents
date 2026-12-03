@@ -175,10 +175,19 @@ jobs:
       - name: Test the fast check of the lint
         id: fast_lint_test
         run: python3 ci/fast_lint_test.py
+      - name: Test the harness of the measurements
+        id: measure_test
+        run: python3 ci/measure_test.py
+      - name: Test the measurement of the Rust build
+        id: measure_rust_build_test
+        run: python3 ci/measure_rust_build_test.py
       # The results of the job, in a file named by it, as the other jobs name theirs (the job `page` says how). Where
       # all its steps passed it has no test to report, and writes a suite of its name with none in it, so that a run
       # of only the tree uploads a result the engine reads; where a step failed it is said as an error of that suite,
       # which the engine reads as a unit not built, and not as a test that failed, which it would run again by name.
+      # The job runs on a machine of GitHub's, which the engine cannot tell from its label alone, so the file says the
+      # machine's processor and image in a property of its root, as every file of a job on such a machine does: tests
+      # that ran on another processor or image are judged by the history of that one.
       - name: Name the results
         if: ${{ !cancelled() }}
         env:
@@ -192,13 +201,19 @@ jobs:
             ${{ steps.fast_rust_tests_test.outcome }} Test the fast check of Rust tests
             ${{ steps.fast_page_tests_test.outcome }} Test the fast check of the page tests
             ${{ steps.fast_lint_test.outcome }} Test the fast check of the lint
+            ${{ steps.measure_test.outcome }} Test the harness of the measurements
+            ${{ steps.measure_rust_build_test.outcome }} Test the measurement of the Rust build
         run: |
           mkdir -p "$(dirname "$RESULTS")"
           failed=$(printf '%s\n' "$STEPS" | awk '$1 == "failure" { $1 = ""; print substr($0, 2); exit }')
+          processor=$(awk -F': *' '$1 ~ /^model name/ { print $2; exit }' /proc/cpuinfo | tr -c 'A-Za-z0-9 ._()-' ' ')
+          [ -n "${processor// /}" ] || processor=$(uname -m)
+          machine="${processor% }, ${ImageOS:-} ${ImageVersion:-}"
+          properties=$(printf '<properties><property name="machine" value="%s"/></properties>' "$machine")
           if [ -n "$failed" ]; then
-            printf '<testsuites><testsuite name="%s"><error message="the step %s of the job failed"/></testsuite></testsuites>\n' "$JOB" "$failed" > "$RESULTS"
+            printf '<testsuites>%s<testsuite name="%s"><error message="the step %s of the job failed"/></testsuite></testsuites>\n' "$properties" "$JOB" "$failed" > "$RESULTS"
           else
-            printf '<testsuites><testsuite name="%s"/></testsuites>\n' "$JOB" > "$RESULTS"
+            printf '<testsuites>%s<testsuite name="%s"/></testsuites>\n' "$properties" "$JOB" > "$RESULTS"
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}

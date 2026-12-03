@@ -10,6 +10,7 @@ import ast
 import contextlib
 import importlib.util
 import io
+import json
 import os
 import subprocess
 import sys
@@ -423,6 +424,39 @@ class Time(unittest.TestCase):
         self.assertAlmostEqual(result["total"], 5.3 - 0.07)
         self.assertEqual(result["cargo_runs"], ["metadata", "test"])
         self.assertIn("upper upper (tests)", fr.time_table(result, Path("/w")))
+
+    def test_the_json_holds_every_piece_and_the_total_the_table_prints_a_piece_of_none_as_zero(self):
+        records = [
+            {"role": "cargo", "command": "test", "child": 4.0, "wrapper": 0.02, "status": 0},
+            {"role": "compile", "crate": "upper", "test": True, "package": "upper", "manifest_dir": "/w/upper",
+             "child": 3.0, "wrapper": 0.01, "status": 0},
+            {"role": "link", "child": 0.8, "wrapper": 0.01, "status": 0},
+        ]
+        result = fr.account(records, own=0.3, children=5.0, finding=0.1, queries=0.0)
+        written = fr.time_json(result)
+        self.assertEqual(set(written["pieces"]),
+                         {"finding", "preparing", "cargo", "compiling", "linking", "tests", "own"})
+        # No preparing command ran: its piece is there, as 0, not left out.
+        self.assertEqual(written["pieces"]["preparing"], 0.0)
+        self.assertAlmostEqual(sum(written["pieces"].values()), written["total"])
+        table = fr.time_table(result, Path("/w"))
+        [total_line] = [line for line in table.splitlines() if line.split()[:1] == ["total"]]
+        self.assertTrue(total_line.endswith(f"{written['total']:>7.2f}"), total_line)
+        self.assertEqual(written["compiled"], [{"package": "upper", "crate": "upper", "test": True, "seconds": 3.0}])
+        self.assertEqual(written["links"], 1)
+
+    def test_json_names_a_file_that_the_request_writes_whatever_ran(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, results, out = Path(tmp) / "w", Path(tmp) / "results", Path(tmp) / "time.json"
+            workspace(root)
+            with contextlib.redirect_stdout(io.StringIO()):
+                code = fr.main(["--root", str(root), "--results", str(results), "--json", str(out), "no::such"])
+            self.assertEqual(code, 0)
+            written = json.loads(out.read_text())
+            self.assertEqual(set(written["pieces"]),
+                             {"finding", "preparing", "cargo", "compiling", "linking", "tests", "own"})
+            self.assertAlmostEqual(sum(written["pieces"].values()), written["total"])
+            self.assertEqual((written["compiled"], written["links"]), ([], 0))
 
 
 class Wrappers(unittest.TestCase):

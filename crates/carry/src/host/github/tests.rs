@@ -9,8 +9,9 @@
 //! - `failures`: what a failed test says and the kind of its failure, as the results of a run write them.
 //! - `found`: a call's run found however many runs were made after it, by its number or in the runs made since the
 //!   call began, and said not to be found where GitHub's list cannot show it.
-//! - `looks`: what the waits for runs of a workflow cost GitHub's limit on requests.
 //! - `looking`: what the check of the settings reads of GitHub for a project, which changes nothing there.
+//! - `looks`: what the waits for runs of a workflow cost GitHub's limit on requests.
+//! - `measured`: the file this repository's measure workflow writes, read as the engine reads a measurement's file.
 //! - `nightly`: the nightly workflows of the project, whose latest runs on main the engine reads.
 //! - `queued`: a run that waits for a runner, which waits on while one is online and is cancelled where none is.
 //! - `pushed`: a push GitHub refuses, which only holds what asked where GitHub fails on its own.
@@ -23,6 +24,7 @@ mod failures;
 mod found;
 mod looking;
 mod looks;
+mod measured;
 mod nightly;
 mod nightly_edges;
 mod pushed;
@@ -326,6 +328,7 @@ fn check(name: &str, outcome: Outcome) -> Check {
         url: Some(format!("https://github.example/checks/{name}")),
         took,
         queued,
+        labels: Vec::new(),
     }
 }
 
