@@ -345,7 +345,7 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
         // A signal that ends the program ends the launch as the loop keeps it, and the process ends as it does where the
         // owner asked it to stop at once. It is taken before the engine says where it serves, which is what whoever starts it
         // waits for, so that none that comes after is left to end the program as it is.
-        let mut signals = match Signals::new() {
+        let signals = match Signals::new() {
             Ok(signals) => signals,
             Err(why) => {
                 engine_log::say!("The engine cannot take the signals that end it: {why}");

@@ -228,9 +228,13 @@ mod tests {
             .expect("the test runs again");
         let said = String::from_utf8(out.stderr).expect("the log is text");
         assert!(said.contains("the panic of the test"), "{said:?}");
+        // The stack is said whether or not the build kept the names of its frames: a frame is a line numbered from 0.
+        let framed = said.lines().any(|line| {
+            let (_, rest) = line.split_once(' ').unwrap_or((line, ""));
+            rest.trim_start().starts_with("0:")
+        });
         assert!(
-            said.contains("stack backtrace:")
-                && said.contains("engine_log::tests::a_panic_is_said_with_its_time_on_each_line"),
+            said.contains("stack backtrace:") && framed,
             "the stack the environment asked for is not said: {said:?}"
         );
         for line in said.lines() {
