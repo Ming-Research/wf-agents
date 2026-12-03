@@ -30,7 +30,10 @@ lower, but for the driver's many_works (86.7 against 85.9 s), and in the next ru
 high as the base (34.8 against 30.9 s, and 31.4 against 30.1 s). The machine's load moves a reading by more than these
 changes did, so only the situations' two are read as anything. The random histories are not in the repository any more
 (#619 replaced them with direct tests), so nothing is left to read them again with. The situations' search could not be
-timed by its own measure: the project declares no `[ci.measure.*]` for it.
+timed by its own measure: `[ci.measure.situations-search]` is declared in wf-agents.toml, yet `run_tests` answered
+`Nothing was run: the project declares no measurement, so none can be named` to the three requests that named it (on
+`7370ba16d`, on `9384c8e80` and once more with the second), so the search was timed by a test instead: see the last
+section.
 
 ## What pricing a stream by the calls a line changed took
 
@@ -98,21 +101,56 @@ about 505,000 entries over its moments and took 0.7 s, so works 45 and 274 would
 work 532 (2.8 million, past the 2.0 million of the 2,000 writes, which took 4.6 s) over 6 s. The profile builds the
 project's own crates without optimisation; no release build was read. The line the plan took is 100 ms for one full
 reading of the largest real work, a release reading being taken only where the test build is within three times it: the
-test build is sixty times it, so **the plan's criterion says to change the reading**, and the code is as it was.
+test build was sixty times it, so the plan's criterion said to change the reading.
 
-Why it is as it was: the only change that takes a moment's cost below the decision's read of all the records is for the
-decision not to read them all again at each moment, which is a reading of the records kept and added to as each record
-comes, or a function of the deciding code that gives the decision at every place in one pass. The owner rejected the
-first for the deciding code (decision `the-deciding-code-reads-the-whole-records`), and the second changes the deciding
-code's interface, which the owner's answer to `incremental-reading` leaves as it is. Which of the two, or neither, is for
-the plan to say; it is put as a doubt of the plan. What the system view keeps already (`driver::time::Decided`,
-`crates/web/src/system.rs`) makes a reading there decide again only the moments after the last reading; the page of one
-work (`crates/web/src/works.rs`) keeps nothing between readings.
+### What was done: looking at the two ends of a run
+
+The kept deciding code is not changed: the owner rejected a reading kept beside the records (decision
+`the-deciding-code-reads-the-whole-records`) and a function of the deciding code that gives the decision at every place
+in one pass, and said the bar is only for a rough look at where the time went and needs no exactness (decision
+`the-time-bar-looks-at-the-ends-of-a-run`). So the bar decides less often. `stretches_to` lists the times at which what
+holds the work may change, as before. Whether something of the work ran at a time, whether the time is inside the work's
+span, what the engine held back for the host, the pause of everything, a stop, what held a service's rounds and the
+turn are still worked out at every time, exactly, since they cost little. What the records decide, which is the dear
+part, is looked at for a run of times in a row that are all waits and are alike but for the records before them: at the
+run's two ends only; where the two ends are the same wait the times between take it; where they differ the run is cut
+at its middle and each half is looked at in the same way, down to two neighbours (`Waits::wents`). The bar of a work going
+on reads the same stretches (`time::stretches`) as the one a work keeps as it ends, where before it asked the exact
+reading for each of its cells.
+
+Readings of the same scratch work as above (a work the engine paused after its second failed round, N writes ten
+milliseconds apart after it), the exact reading (`Waits::at` at every time, which the tests keep as the oracle) and the
+looking (`Waits::wents`) in one test, in three requests on commit `c9ddd3c14` (not kept), in milliseconds:
+
+| writes | exact reading | looking | decided by looking |
+|---|---|---|---|
+| 100 | 4.0, 3.9, 3.9 | 0.1, 0.1, 0.1 | 4 |
+| 1,000 | 708, 1,563, 705 | 2.3, 6.3, 2.2 | 4 |
+| 2,000 | 4,603, 7,796, 4,587 | 7.1, 11.6, 7.1 | 4 |
+
+The criterion written before, at most 100 ms for the 2,000 writes (median of three), holds: 7.1 ms against 4,603. The
+exact reading read the same as before the change at 100 and 1,000 writes (4.0 and 707 against 6.4 and 707), and the
+looking is below it at both. The reading no longer grows with the square of the records: the looking is the same four
+decisions at every size and its time is the read of the times themselves. The exact and the looked wait are equal at
+every time in the tests that build works without a change that comes and goes between two looks (`a_long_wait_of_many_...`,
+`a_wait_between_two_rounds_...`, `a_pause_a_stop_and_a_turn_inside_a_long_wait_...`).
+
+What it gives up: a wait that began and ended between the two ends of a run, leaving the work waiting as it was, is not
+seen; a change that is seen is seen at its time (`a_run_whose_ends_differ_is_cut_down_to_its_change_...` shows both).
+
+The three largest real works were not read: their records cannot be built by a test from the store's tables here. From
+what the store keeps of the works that ended: work 45 kept 23 wait stretches and work 532 kept 87 (472 and 861 stretches
+in all, most of them tools and models); work 274 has not ended and keeps none. A wait stretch is a run, which costs one or
+two decisions, and a change inside it that the records decide a further eleven or so; a change of an outside span, a stop,
+a hold or a turn ends a run without a decision. So work 45 is some 25 to 50 decisions and work 532 some 90 to 200, against
+426 and 1,545 before, which at the cost the table above gives for a decision (3 microseconds an entry) would be under a
+second for the largest in this profile and well under 100 ms in a release build. This is an estimate, not a reading: the
+criterion of 100 ms for the real works is not shown.
 
 ## What this work did not keep
 
-Two attempts to take the waits of tests out of their time were made, and main's own way replaced them before they were
-merged, so neither is in the code:
+Three things were tried and are not in the code. Two attempts to take the waits of tests out of their time were replaced
+by main's own way before they were merged, and a third gained nothing:
 
 - The four tests of carry's `real` module that waited ten seconds for a round tried again: a clock that passed the loop's
   waits of ten seconds or less at once, through a new `sleep` of `service::Clock`. They read 10.5 s each before, and
@@ -123,3 +161,18 @@ merged, so neither is in the code:
   wait. Main's tests now stop the runtime's clock once the runs are asked for, after which the host runs no git. The host
   reads the runtime's own monotonic time, which is the right one for a time a run may take; the wall clock of
   `Clock::now` can jump.
+- The key of the witness search read the records twice where no round is under way (`decide` and then `decide::versions`);
+  taking both from one `decide::view` was tried, with a test that the view's latest version of each block was the records'
+  alone at every step of the decide tests, and taken back, because it gained nothing the search shows. A scratch test ran
+  `witness::search` on the engineer's flow with 3,000 rounds (2,412 states kept), in three requests on each commit, in seconds:
+
+  | commit | total | key | enter | engine |
+  |---|---|---|---|---|
+  | `4d130b7a1`, the key as it was | 13.107, 12.807, 17.512 | 2.446, 2.410, 3.277 | 3.556, 3.506, 4.731 | 0.735, 0.702, 0.923 |
+  | `2c6609434`, the key from one view | 12.873, 13.017, 13.004 | 2.496, 2.522, 2.511 | 3.526, 3.518, 3.492 | 0.705, 0.714, 0.709 |
+
+  The key is 19 % of the search (2.446 of 13.107 s at the median), over the 5 % under which the step was to be dropped, and
+  the criterion written first, the head's total at most 80 % of the base's, was not met: 13.004 against 13.107 s. It
+  could not have been met by the key alone, whose whole time is 19 %. Most keys are made where a round is under way, which
+  the change leaves, and in which `situation`, `begins` and the version reads each read the records. `enter` is 27 % of the
+  search and was not looked at. The measure `situations-search` was refused by the engine, as above.

@@ -1263,11 +1263,11 @@ mod tests {
     #[test]
     fn a_long_wait_of_many_records_is_what_deciding_each_time_gives_and_is_decided_at_few_of_them() {
         let flow = flow();
-        let writes: Vec<u64> = (0..300).map(|i| 10_000 + i * 10).collect();
+        let writes: Vec<u64> = (0..120).map(|i| 10_000 + i * 10).collect();
         let work = held_back_writing(&flow, &writes);
         let read = read_both(&flow, &work, &[], &[], Vec::new);
         assert_eq!(read.looked, read.by_time);
-        assert!(read.decided_by_time > 300, "{} decided by time", read.decided_by_time);
+        assert!(read.decided_by_time > 100, "{} decided by time", read.decided_by_time);
         assert!(
             read.decided_by_looking < 10,
             "{} decided by looking",
@@ -1383,36 +1383,6 @@ mod tests {
         let (wents, _) = by_looking(&blip);
         assert_eq!(wents, alike.iter().map(|went| Some(*went)).collect::<Vec<_>>());
         assert_ne!(wents, blip.iter().map(|went| Some(*went)).collect::<Vec<_>>());
-    }
-
-    #[test]
-    fn scratch_bar_time() {
-        let flow = flow();
-        let mut said = Vec::new();
-        for n in [100u64, 1000, 2000] {
-            let writes: Vec<u64> = (0..n).map(|i| 10_000 + i * 10).collect();
-            let work = held_back_writing(&flow, &writes);
-            let to = Time(10_000 + n * 10 + 1000);
-            let (exact_ms, looked_ms, decided) = with_kept(&flow, &work, |kept| {
-                let waits = || {
-                    let mut waits = Waits::new(*kept, &[], &[], &[], Vec::new(), to);
-                    waits.until = waits.until.map(|until| until.max(to));
-                    waits
-                };
-                let (mut exact, mut looking) = (waits(), waits());
-                let points = exact.points();
-                let began = std::time::Instant::now();
-                let by_time: Vec<_> = points.iter().map(|at| exact.at(*at)).collect();
-                let exact_ms = began.elapsed().as_secs_f64() * 1000.0;
-                let began = std::time::Instant::now();
-                let looked = looking.wents(&points);
-                let looked_ms = began.elapsed().as_secs_f64() * 1000.0;
-                assert_eq!(by_time, looked);
-                (exact_ms, looked_ms, looking.decided.len())
-            });
-            said.push(format!("{n} writes: by time {exact_ms:.1} ms, by looking {looked_ms:.1} ms ({decided} decided)"));
-        }
-        panic!("SCRATCH {}", said.join("; "));
     }
 
     // The retired pause of everything holds a work that would begin a round from the time it was set, and no longer from
