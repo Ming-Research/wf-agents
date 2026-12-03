@@ -37,7 +37,7 @@ The walk learns whether the items a work depends on have merged or been cancelle
 - rejected: an agent proposed a named test that reads in memory whether the items the work depends on merged; the owner rejected it, because then a replay of the work's records could not reach the same decision.
 
 ### decision a-work-is-ended-only-when-no-round-of-it-is-under-way
-A cancelled work, or one merged outside the engine, has ended only once no run of it is open and no round of it is under way, a round being stopped included; until then it is shown as still moving.
+A cancelled work, or one merged outside the engine, has ended only once no run of it is open and no round of it is under way; until then it is shown as moving, and no pause is added to it.
 - replaced: Ending a cancelled work at once, the round being stopped finishing after, was on main; the owner changed it, because ended should mean that nothing of the work is running, in the walk, the reading and the release of the workspace alike.
 
 ### decision a-work-at-its-last-cell-waits-for-the-people-who-write-what-runs-it
