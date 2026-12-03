@@ -9,6 +9,7 @@
 use decide::Holder;
 use driver::{NewItem, PausedTogether, Span};
 use engine::Work;
+use engine::spoken::To;
 
 use super::*;
 
@@ -25,7 +26,7 @@ fn noted() -> flow::Compiled {
     let parts = [
         ("lines/main.toml", ""),
         ("blocks/request.toml", "from = \"owner\"\n"),
-        ("blocks/words.toml", "from = \"owner\"\nnote = true\n"),
+        ("blocks/note.toml", "from = \"owner\"\nnote = true\n"),
         ("blocks/text.toml", ""),
         ("blocks/merged.toml", "shown = true\n"),
     ];
@@ -35,12 +36,62 @@ fn noted() -> flow::Compiled {
         effort = "high"
         line = "main"
         task = "Write the text the request asks for."
-        watches = ["request", "words"]
+        watches = ["request", "note"]
         outputs = ["text"]
 
         [kinds]
         request = "last_and_latest"
-        words = "last_and_latest"
+        note = "last_and_latest"
+    "#;
+    let merge = r#"
+        title = "Merge"
+        kind = "engine"
+        act = "merge"
+        watches = ["text"]
+        outputs = ["merged"]
+    "#;
+    compiled(flow, &parts, &[("write", write), ("merge", merge)])
+}
+
+/// A writer that has the questions it asks the owner and the owner's words to it in data of its own, as each agent's cell
+/// of the repository's flows has, beside a request that people write, and the merge. The two data are made from the
+/// files `flow/data/of_a_cell/` holds, which every flow of the repository takes them from.
+fn spoken_to() -> flow::Compiled {
+    let flow = r#"
+        name = "spoken"
+        order = ["write", "merge"]
+        [limits]
+        runs = 2
+        returns = 2
+        calls = 3
+    "#;
+    let parts = [
+        ("lines/main.toml", ""),
+        ("blocks/request.toml", "from = \"owner\"\n"),
+        ("blocks/text.toml", ""),
+        ("blocks/merged.toml", "shown = true\n"),
+        (
+            "../data/of_a_cell/questions.toml",
+            include_str!("../../../../../flow/data/of_a_cell/questions.toml"),
+        ),
+        (
+            "../data/of_a_cell/words.toml",
+            include_str!("../../../../../flow/data/of_a_cell/words.toml"),
+        ),
+    ];
+    let write = r#"
+        title = "Write"
+        kind = "agent"
+        effort = "high"
+        line = "main"
+        task = "Write the text the request asks for."
+        watches = ["request", "write_questions", "write_words"]
+        outputs = ["text", "write_questions", "write_words"]
+
+        [kinds]
+        request = "last_and_latest"
+        write_questions = "all"
+        write_words = "all"
     "#;
     let merge = r#"
         title = "Merge"
@@ -318,8 +369,33 @@ fn a_note_written_while_the_drivers_own_pause_holds_has_its_round() {
     // The writer's round ends; the merge waits for the pause to be lifted.
     assert_eq!(rounds(&h.hands_in(work, &[("text", None)])), []);
     let before = begun(h.d().work(work).expect("the work").work);
-    // A person's words to the writer are answered under the pause.
-    let todos = h.on(work, wrote("words", Outsider::Person, None));
+    // A person's note to the writer is answered under the pause.
+    let todos = h.on(work, wrote("note", Outsider::Person, None));
+    assert_eq!(rounds(&todos), [(work, "write".to_string(), 1)]);
+    assert_eq!(begun(h.d().work(work).expect("the work").work), before + 1);
+}
+
+#[test]
+fn the_owners_words_to_a_cell_are_answered_under_the_drivers_own_pause_as_a_note_is() {
+    let mut h = H::with(vec![spoken_to()]);
+    let (_, work) = h.add_let_on(NewItem {
+        writes: vec![first_write("request", None)],
+        ..new_item("spoken", &[], "spoken")
+    });
+    h.reopen();
+    assert_eq!(h.d().paused_together(), the_starts(&h, 1));
+    // The writer's round ends; the merge waits for the pause to be lifted.
+    assert_eq!(rounds(&h.hands_in(work, &[("text", None)])), []);
+    let before = begun(h.d().work(work).expect("the work").work);
+    // The owner speaks to the writer: the engine writes the words as it does for a person, and they are answered under
+    // the pause.
+    let todos = h.on(
+        work,
+        Event::Said {
+            to: To::Cell("write".into()),
+            words: "Look at it again.".to_string(),
+        },
+    );
     assert_eq!(rounds(&todos), [(work, "write".to_string(), 1)]);
     assert_eq!(begun(h.d().work(work).expect("the work").work), before + 1);
 }

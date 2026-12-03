@@ -142,7 +142,7 @@ pub(crate) fn said(
     let number = work.records.next_number([&block]);
     let at = write(work, &block, entry.clone());
     // A round of the cell under way is told of them as it runs; they are put into it once it was.
-    if let Some(run) = under_way(work, &cell) {
+    if let Some(run) = work.run_under_way(&cell) {
         let watched = (flow.cells.iter())
             .find(|c| c.id == cell)
             .and_then(|c| c.watches.iter().find(|w| w.name == block.as_str()));
@@ -233,20 +233,6 @@ pub(crate) fn heard(
         });
     }
     Ok(())
-}
-
-/// The run of the cell whose round is under way, where one is.
-fn under_way(work: &Work, cell: &CellId) -> Option<RunId> {
-    let r = &work.records;
-    (r.started.iter())
-        .filter(|s| s.cell == *cell)
-        .map(|s| s.run)
-        .find(|run| {
-            let open = !r.finished.iter().any(|f| f.run == *run) && !r.abandoned.iter().any(|a| a.run == *run);
-            let began = r.rounds.iter().filter(|x| x.run == *run).count();
-            let ended = r.returned.iter().filter(|x| x.run == *run).count();
-            open && began > ended
-        })
 }
 
 /// Writes a version of the block with this content, as the engine's source of the owner's words, and gives its place.
