@@ -8,8 +8,12 @@ name: ci
 # value only its request knows, which the run's name holds, and judges the run by the jobs'
 # conclusions and by the JUnit of every test in the artifact `test-results`: nextest's of the Rust tests and vitest's of
 # the page's tests, each in a file named by its job, and the file of `tree`, which holds no test. It runs
-# on each pull request into `main` as well, except one from the branch of a work of the engine (`work-…`), whose result
-# the engine does not read: it reads the run it asked for. It does not run on a push to `main`, which nothing reads.
+# once for a pull request into `main` as well, when the pull request is opened as ready for review or is made ready for
+# review, and not for one from the branch of a work of the engine (`work-…`), whose result the engine does not read: it
+# reads the run it asked for. A draft pull request is opened with its run skipped as a whole, and a push to a pull
+# request starts no run, since each push would run the whole of it again before anyone means to merge. To run it again
+# after a fix, convert the pull request to a draft and make it ready for review again. A head pushed to after its run
+# shows no check, which is how a head that no run read looks. It does not run on a push to `main`, which nothing reads.
 # What an agent names to `run_tests` while it works, the fast CI runs instead (fast.yml).
 #
 # The tests of the groups in `.config/nightly.toml` run before a merge only where the change touches what the group reads:
@@ -29,8 +33,8 @@ name: ci
 # jobs in the checkout their runner keeps. `scope`, `tree` and `check`, which build nothing and take seconds, run on
 # GitHub's machines, and hold none of the eight runners. A pull request from a fork runs none of the jobs of the code, since the
 # repository is public and its code would run on the owner's machine: the run is red, with those jobs skipped, until one
-# who may write to the repository pushes the branch itself. A pull request from a work's branch runs none of the jobs,
-# and its run is skipped as a whole.
+# who may write to the repository pushes the branch itself. A pull request from a work's branch, or one that is a draft,
+# runs none of the jobs, and its run is skipped as a whole.
 run-name: ${{ inputs.call && format('ci {0}', inputs.call) || '' }}
 
 on:
@@ -60,14 +64,16 @@ on:
         required: false
         default: ''
   pull_request:
+    # `synchronize`, a push to a pull request, is not among them: see the head of this file.
+    types: [opened, ready_for_review]
     branches:
       - main
 
 permissions:
   contents: read
 
-# A newer push to the same pull request makes the older run pointless; every run an engine asked for by hand is kept,
-# and a merge waits for it.
+# Making a pull request ready for review again makes its older run pointless; every run an engine asked for by hand is
+# kept, and a merge waits for it.
 concurrency:
   group: ci-${{ github.event_name == 'workflow_dispatch' && inputs.call || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -82,8 +88,9 @@ jobs:
   scope:
     runs-on: ubuntu-24.04
     # Not for a work's branch of this repository, whose run is skipped as a whole, as `check` is; a fork's pull request
-    # still gets it.
-    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || !startsWith(github.head_ref, 'work-') }}
+    # still gets it. Nor for a draft pull request, which runs when it is made ready for review: the jobs of the code
+    # need this job, and are skipped with it.
+    if: ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || !startsWith(github.head_ref, 'work-')) }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -144,7 +151,7 @@ jobs:
   tree:
     runs-on: ubuntu-24.04
     # As for `scope`.
-    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || !startsWith(github.head_ref, 'work-') }}
+    if: ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || !startsWith(github.head_ref, 'work-')) }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -665,8 +672,8 @@ jobs:
   check:
     needs: [scope, tree, page, page-tests, lint, test]
     # Not for a work's branch of this repository, whose run is skipped as a whole: a pull request from a fork still gets
-    # it, red, whatever its branch is called.
-    if: ${{ always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || !startsWith(github.head_ref, 'work-')) }}
+    # it, red, whatever its branch is called. Nor for a draft pull request, which runs when it is made ready for review.
+    if: ${{ always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || !startsWith(github.head_ref, 'work-')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
