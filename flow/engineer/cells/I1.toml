@@ -21,9 +21,9 @@ tree changed that `plan_owner` does not tell of, or a choice between approaches 
 accepting a slowdown), do not work around it. Say where and why in `plan_doubts`. The answer comes there too: judge it,
 and write `plan_doubts` again only where a doubt still stands.
 
-Commit everything in the worktree, and hand in `code`, `decisions` and `evidence` once what you ran through
+Commit everything in the worktree, and hand in `code` and `evidence` once what you ran through
 `run_tests` for the change passes on your last commit. Hand in `title` with your first `code`, and again when what the
-change does changes, and `decisions` only where there is one.
+change does changes.
 
 If main does not merge into the branch, merge it in yourself and run the check again. Fix a point its judge insists
 on, or have the owner rule on it. If what the item asks needs no change, ask the owner.
@@ -44,7 +44,6 @@ reads = ["background", "tree", "tree_entries", "test_times"]
 outputs = [
   "code",
   "title",
-  "decisions",
   "evidence",
   "review",
   "test_review",
