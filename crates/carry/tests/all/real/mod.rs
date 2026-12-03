@@ -143,6 +143,9 @@ pub struct Fake {
     /// Whether the build, once, commits a file of the project's expected values ([`EXPECTED_FILE`]), saying why only in
     /// a round told its return was sent back for it.
     pub build_changes_expected_values: bool,
+    /// Whether the build, with [`Fake::build_changes_expected_values`], says why in the first round that changes the
+    /// file, and in no later round, whatever the round is told.
+    pub build_explains_the_expected_values: bool,
     /// Whether the build, once, commits a file of the design tree to main.
     pub moves_main: bool,
     /// Whether the build, once, commits to main the file it then commits itself, with other content, so that its
@@ -276,6 +279,7 @@ impl Default for Fake {
             build_changes_guide: false,
             build_explains_the_guide: false,
             build_changes_expected_values: false,
+            build_explains_the_expected_values: false,
             moves_main: false,
             moves_main_into_a_conflict: false,
             build_beside_tests: false,
@@ -958,6 +962,10 @@ case "$first" in
             if [ '{changes_expected}' = yes ] && [ "$expects" = yes ]; then
                 said_expected='"expected_changes":{{"{expected_file}":"The plan says the new value."}},'
             fi
+            if [ '{explains_expected}' = yes ] && [ ! -f "$log/expected_explained" ]; then
+                : > "$log/expected_explained"
+                said_expected='"expected_changes":{{"{expected_file}":"The plan says the new value."}},'
+            fi
             if [ '{explains}' = yes ] && [ ! -f "$log/explained" ]; then
                 : > "$log/explained"
                 protected='"protected_changes":{{"{guide}":"The build needs the line."}},'
@@ -1061,6 +1069,7 @@ fi
         changes_guide = yes(fake.build_changes_guide),
         explains = yes(fake.build_explains_the_guide),
         changes_expected = yes(fake.build_changes_expected_values),
+        explains_expected = yes(fake.build_explains_the_expected_values),
         expected_file = EXPECTED_FILE,
         moves = yes(fake.moves_main),
         conflicts = yes(fake.moves_main_into_a_conflict),

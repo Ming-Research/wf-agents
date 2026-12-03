@@ -56,3 +56,58 @@ async fn a_build_that_changes_an_expected_value_is_sent_back_until_it_says_why_a
     let line = format!("{EXPECTED_FILE} (+3 -0 words): The plan says the new value.");
     assert_eq!(said, [&line]);
 }
+
+// A reason the build gave in a return that was sent back for something else stands for the same change in the return
+// after it, which does not say it again: the reason is read from the work's records, as acceptance 4 of the item says.
+// Reference: the item's background, "the work says why, and the reviewer judges", and the sent-back words of the flow,
+// which name `expected_changes` only for a file nothing says why of. It catches a reason that is kept only with the
+// return it was given in, and so asked for again; the unit tests give it only with a hand-made record of the work. It
+// needs two returns of one build round, which is why it is a test of its own.
+#[tokio::test]
+async fn a_reason_given_in_a_return_sent_back_for_something_else_stands_in_the_return_after_it() {
+    let fake = Fake {
+        build_changes_expected_values: true,
+        build_explains_the_expected_values: true,
+        build_leaves_an_edit: true,
+        ..Fake::default()
+    };
+    let mut real = Real::open(On::Expected, fake, None, "true");
+    let work = real.add().await;
+    real.act(work, Act::Resume);
+    let returns = |real: &Real| -> Vec<Back> {
+        let kept = real.work(work);
+        let Some(started) = kept.records.started.iter().find(|s| s.cell.as_str() == "build") else {
+            return Vec::new();
+        };
+        let ours = kept.back.iter().filter(|((run, _), _)| *run == started.run);
+        ours.map(|(_, back)| back.clone()).collect()
+    };
+    real.until(|real| returns(real).len() >= 2).await;
+    let backs = returns(&real);
+    let [Back::Returned { found: first, .. }, Back::Returned { found: second, expected, .. }, ..] = &backs[..] else {
+        panic!("the build's first two returns were not kept: {backs:?}");
+    };
+    // The first return said why and left an edit uncommitted: it was sent back for that alone.
+    let left = Unmet::Uncommitted {
+        changes: " M greeting.txt".to_string(),
+    };
+    assert_eq!(first, &vec![left]);
+    // The second said nothing of the file and was sent back for nothing; the reason of the first stands, and is kept
+    // with it.
+    assert_eq!(second, &Vec::<Unmet>::new());
+    assert_eq!(expected.len(), 1, "{expected:?}");
+    assert_eq!(expected[EXPECTED_FILE].why, "The plan says the new value.");
+    let calls = real.calls();
+    let builds: Vec<_> = calls.iter().filter(|call| call.of("Build")).collect();
+    assert!(builds.len() >= 2, "the build ran again after the first was sent back");
+    let asked = "holds expected values of the project";
+    assert!(!builds[1].stdin.contains(asked), "{}", builds[1].stdin);
+    // The datum says the file with the reason once, the second return having the same change as the first.
+    let kept = real.work(work);
+    let said: Vec<&String> = (kept.contents.iter())
+        .filter(|((block, _), _)| block.as_str() == "expected_files")
+        .map(|(_, content)| content)
+        .collect();
+    let line = format!("{EXPECTED_FILE} (+3 -0 words): The plan says the new value.");
+    assert_eq!(said, [&line]);
+}
