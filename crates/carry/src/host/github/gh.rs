@@ -994,6 +994,7 @@ fn read_all<T>(path: &str, key: &str, entries: &[Value], read: fn(&Value) -> Opt
     }
 }
 
+// external-format(conclusion): GitHub's REST API
 /// A run of a workflow, as GitHub's REST API lists it; none for one with no number, title, status, address or time it
 /// was made.
 fn run(run: &Value) -> Option<Run> {
@@ -1018,6 +1019,7 @@ fn run(run: &Value) -> Option<Run> {
     })
 }
 
+// external-format(conclusion): GitHub's REST API
 /// A run of a workflow, whatever started it, as GitHub's REST API lists it; none for one with no number, address,
 /// commit or time it began, nor, where it has completed, time it ended.
 fn past(run: &Value) -> Option<Past> {
@@ -1045,6 +1047,7 @@ fn runner(runner: &Value) -> Runner {
     }
 }
 
+// external-format(conclusion): GitHub's REST API
 /// A job of a run as a check; none for a job that has no id or no name. A job that did not run is a check that was
 /// skipped; one that no runner has taken is queued.
 fn job(job: &Value) -> Option<Check> {
