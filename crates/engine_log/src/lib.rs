@@ -6,6 +6,10 @@
 //! The engine's code writes here and never to standard error itself: the lint `clippy::print_stderr` refuses it in every
 //! crate that runs in the engine's process.
 
+#![cfg_attr(
+    test,
+    allow(clippy::disallowed_methods, reason = "the tests start programs of their own")
+)]
 #[cfg(test)]
 #[macro_use]
 extern crate test_support;

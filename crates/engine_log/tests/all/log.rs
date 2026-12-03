@@ -195,7 +195,7 @@ fn a_run_that_says_more_texts_than_the_log_remembers_says_it_forgot_once_and_say
 // all the repeats there were. Fails where a decision differs from the model's, or a repeat is counted in no line or in two.
 #[test]
 fn the_decisions_of_a_long_run_agree_with_a_plain_model_and_no_repeat_is_lost_or_counted_twice() {
-    use engine_log::{AN_HOUR, Say, Said};
+    use engine_log::{AN_HOUR, Said, Say};
     use std::collections::BTreeMap;
 
     let steps = [0, 1, 600_000, AN_HOUR - 1, AN_HOUR, 2 * AN_HOUR];
@@ -239,7 +239,7 @@ fn the_decisions_of_a_long_run_agree_with_a_plain_model_and_no_repeat_is_lost_or
 // forgotten, so that a fault which repeated and then was forgotten is not counted anywhere.
 #[test]
 fn repeats_of_a_text_the_log_then_forgot_are_still_counted_at_the_end() {
-    use engine_log::{Say, Said};
+    use engine_log::{Said, Say};
 
     let mut said = Said::new();
     assert_eq!(said.take(0, "the fault"), Say::It { again: 0 });

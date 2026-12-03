@@ -8,3 +8,11 @@ disallowed-macros = [
 
 # The tests print what they like.
 allow-print-in-tests = true
+
+# A start of an outside program costs milliseconds, so the engine starts every program from one entry, for a purpose
+# that says why it must be started and why no cheaper way does (`crates/carry_base/src/programs.rs`). The tests start
+# programs of their own to make what they test, and allow it at the root of their crate.
+disallowed-methods = [
+  { path = "std::process::Command::new", reason = "start a program by `carry_base::programs`, for a purpose of its list; a crate's tests allow it at the crate's root" },
+  { path = "tokio::process::Command::new", reason = "start a program by `carry_base::programs`, for a purpose of its list; a crate's tests allow it at the crate's root", allow-invalid = true },
+]

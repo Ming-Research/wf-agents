@@ -52,7 +52,7 @@ fn a_program_is_found_in_the_first_directory_that_holds_it_as_a_file_that_may_be
 
 #[test]
 fn a_program_on_the_engines_path_is_started_by_its_path_and_said_by_its_name() {
-    let started = command("sh");
+    let started = command(Purpose::Declared);
     let program = Path::new(started.as_std().get_program());
     assert!(program.is_absolute(), "{}", program.display());
     assert_eq!(program.file_name(), Some(OsStr::new("sh")));
@@ -80,4 +80,40 @@ fn a_child_is_given_of_the_engines_environment_only_what_is_kept() {
     let home = engine().iter().find(|(name, _)| name == "HOME");
     assert!(home.is_some(), "the engine of the test has a home");
     assert_eq!(kept().iter().find(|(name, _)| name == "HOME"), home);
+}
+
+// Every git command the entry makes, whatever its purpose, is given the settings of `SAFE` before its own arguments, an
+// environment cleared first and then given only what is kept, `GIT_TERMINAL_PROMPT=0`, and git by its path. The
+// environment's clear is read from the command's alternate `Debug`, which shows the standard library's record of it:
+// `get_envs` gives only what is set. It builds the commands and starts nothing.
+#[test]
+fn every_git_command_is_given_safe_and_only_what_is_kept_of_a_cleared_environment() {
+    for purpose in [Git::Read, Git::Change, Git::Remote, Git::Settings] {
+        let settings = ["core.quotepath=off".to_string()];
+        let git = git(purpose, Path::new("/"), &settings, &["status"]);
+        let program = Path::new(git.get_program());
+        assert!(program.is_absolute(), "{purpose:?}: {}", program.display());
+        assert_eq!(named(program.as_os_str()), "git");
+        let args: Vec<String> = git.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        let safe = SAFE;
+        assert_eq!(args[..safe.len()], safe, "{purpose:?}: {args:?}");
+        let rest = &args[safe.len()..];
+        assert_eq!(rest, ["-C", "/", "-c", "core.quotepath=off", "status"], "{purpose:?}");
+        let shown = format!("{git:#?}");
+        assert!(
+            shown.contains("clear: true"),
+            "{purpose:?}: the environment is not cleared first: {shown}"
+        );
+        let given: Vec<(String, Option<String>)> = (git.get_envs())
+            .map(|(name, value)| {
+                let value = value.map(|value| value.to_string_lossy().into_owned());
+                (name.to_string_lossy().into_owned(), value)
+            })
+            .collect();
+        let kept_given = kept().iter().map(|(name, value)| (name.clone(), Some(value.clone())));
+        let mut wanted: Vec<(String, Option<String>)> = kept_given.collect();
+        wanted.push(("GIT_TERMINAL_PROMPT".to_string(), Some("0".to_string())));
+        wanted.sort();
+        assert_eq!(given, wanted, "{purpose:?}");
+    }
 }

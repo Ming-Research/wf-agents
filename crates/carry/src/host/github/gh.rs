@@ -23,6 +23,7 @@ use super::api::{
 };
 use crate::acts::failing::told_by_its_words;
 use crate::host::Failed;
+use crate::programs::Purpose;
 use decide::{Obstacle, Retry};
 
 /// GitHub's REST API, through `gh`, in one repository.
@@ -129,7 +130,7 @@ impl Gh {
         if body.is_some() {
             args.extend(["--input", "-"]);
         }
-        let mut child = crate::programs::command(&self.command)
+        let mut child = crate::programs::command(Purpose::GitHub(&self.command))
             .args(&args)
             .env_clear()
             .envs(self.env.iter().cloned())
@@ -179,7 +180,7 @@ impl Gh {
     /// where it failed, or why the credential gave no token, in which case `gh` is not run.
     async fn output(&self, args: &[&str], limit: Duration) -> Result<String, Failed> {
         let token = self.credential.token().await?;
-        let child = crate::programs::command(&self.command)
+        let child = crate::programs::command(Purpose::GitHub(&self.command))
             .args(args)
             .env_clear()
             .envs(self.env.iter().cloned())
