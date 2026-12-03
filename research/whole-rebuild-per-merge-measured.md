@@ -168,7 +168,9 @@ total above 5 in a hundred, or more than one in ten of the units whose median is
 in a hundred. Where it is rejected, no way of measuring the whole rebuild once per merge on the build machine is left
 that these measurements support.
 
-What it sets, where it is not rejected: the line a reading is judged by stands at the median of the piece's earlier
-readings times one plus `rise`. `rise` is the smallest multiple of 0.05 that is at least twice the largest reading over
-its median, of any piece whose median is at least one hundredth of the total's, over the 15 readings. A piece smaller
-than that is not judged: doubled, it moves the whole rebuild by less than one in a hundred.
+It sets nothing. The engine judges each reading of the nightly measurement as it judges a step of a fast request: by the
+line of the history of the same step and unit (decisions `a-line-comes-from-the-history-of-its-kind` and
+`the-seconds-of-each-step-are-judged-by-the-history-of-the-same-step-and-unit`). Where it is not rejected, the
+measurement reports, for the total and for each unit of 0.5 s or more, its largest reading over its median. That says
+how far above the usual readings the line drawn from the history will stand, so it says which rises the nightly
+measurement can show.
