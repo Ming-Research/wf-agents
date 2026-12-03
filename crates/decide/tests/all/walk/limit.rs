@@ -60,6 +60,60 @@ fn a_pass_of_a_cell_starts_its_count_anew_and_the_cells_counts_are_apart() {
     );
 }
 
+/// The implementation, skipped, while an audit and a review each say no, in every one of these rounds, to the code a
+/// person writes, the audit missing the round named; then the implementation applies again with both their opinions
+/// new. The audit comes first of the two in the flow.
+fn said_no_while_skipped(rounds: usize, audit_misses: Option<usize>) -> World {
+    let cells = vec![
+        with_limit(
+            3,
+            on_test(
+                "implementing",
+                cell("implement", &["brief", "opinions", "notes"], &["code"]),
+            ),
+        ),
+        on_test("auditing", cell("audit", &["code"], &["notes"])),
+        cell("review", &["code"], &["opinions"]),
+    ];
+    let mut w = World::with_gate(cells);
+    w.person_writes("brief");
+    w.run("implement", &[("code", Matters)]);
+    w.says("implementing", false);
+    for round in 0..rounds {
+        let audits = audit_misses != Some(round);
+        w.says("auditing", audits);
+        w.person_writes("code");
+        if audits {
+            w.run("audit", &[("notes", Matters)]);
+        }
+        w.run("review", &[("opinions", Matters)]);
+    }
+    w.says("implementing", true);
+    w
+}
+
+#[test]
+fn of_several_cells_at_the_limit_the_one_with_the_longest_row_is_named_and_the_earlier_one_where_they_tie() {
+    // Three rounds each: both rows are as long as the limit, and the audit is the first in the flow.
+    let tie = wait(
+        "implement",
+        vec![Waited::Limit {
+            runs: 3,
+            by: "audit".into(),
+        }],
+    );
+    assert_eq!(said_no_while_skipped(3, None).decide(), tie);
+    // Four rounds, the audit missing one: the review's row is four and the audit's three, and the review is named.
+    let longest = wait(
+        "implement",
+        vec![Waited::Limit {
+            runs: 4,
+            by: "review".into(),
+        }],
+    );
+    assert_eq!(said_no_while_skipped(4, Some(2)).decide(), longest);
+}
+
 #[test]
 fn a_run_of_the_sender_that_dealt_with_nothing_is_passed_over() {
     let (mut w, ..) = judged();

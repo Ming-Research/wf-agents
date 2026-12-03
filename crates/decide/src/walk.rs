@@ -1765,7 +1765,7 @@ impl<'a> Walk<'a> {
     /// of a block that runs this one; a run of it that dealt with something and wrote none is a pass, which starts its
     /// count anew, and a run that dealt with nothing is passed over. Only runs after the cut count: the owner's last
     /// letting the cell go on, and the start of the cell's latest run with a reason from before it. Of several
-    /// senders at the limit, the first in the order of the flow.
+    /// senders at the limit, the one with the longest row, the first in the order of the flow where they tie.
     fn sent_back_to_the_limit(
         &self,
         cell: &Cell,
@@ -1796,24 +1796,28 @@ impl<'a> Walk<'a> {
             .collect();
         senders.sort();
         senders.dedup();
-        senders.into_iter().find_map(|(_, sender)| {
-            let mut runs: Vec<(Seq, &RunView<'a>)> = (self.runs.values())
-                .filter(|r| &r.started.cell == sender)
-                .filter_map(|r| r.finished.map(|f| (f, r)))
-                .filter(|(f, _)| cut.is_none_or(|at| f.at > at))
-                // A run that dealt with nothing is passed over.
-                .filter(|(f, _)| f.dealt_with.as_ref().is_none_or(|d| !d.is_empty()))
-                .map(|(f, r)| (f.at, r))
-                .collect();
-            runs.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
-            let row = (runs.iter())
-                .take_while(|(_, r)| sending.contains(&r.started.run))
-                .count() as u32;
-            (row >= cell.limit).then(|| Waited::Limit {
+        (senders.into_iter())
+            .map(|(place, sender)| {
+                let mut runs: Vec<(Seq, &RunView<'a>)> = (self.runs.values())
+                    .filter(|r| &r.started.cell == sender)
+                    .filter_map(|r| r.finished.map(|f| (f, r)))
+                    .filter(|(f, _)| cut.is_none_or(|at| f.at > at))
+                    // A run that dealt with nothing is passed over.
+                    .filter(|(f, _)| f.dealt_with.as_ref().is_none_or(|d| !d.is_empty()))
+                    .map(|(f, r)| (f.at, r))
+                    .collect();
+                runs.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+                let row = (runs.iter())
+                    .take_while(|(_, r)| sending.contains(&r.started.run))
+                    .count() as u32;
+                (row, place, sender)
+            })
+            .filter(|(row, ..)| *row >= cell.limit)
+            .max_by_key(|(row, place, _)| (*row, std::cmp::Reverse(*place)))
+            .map(|(row, _, sender)| Waited::Limit {
                 runs: row,
                 by: sender.clone(),
             })
-        })
     }
 }
 
