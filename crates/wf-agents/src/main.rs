@@ -2,6 +2,7 @@
 //!
 //! - `reference`: `wf-agents help`, the whole reference of the command line.
 //! - `running`: `wf-agents run`, the engine as a process.
+//! - `installing`: `wf-agents install`, the build of main's head put in the place of this program.
 //! - `carried`: the flows the program carries, which `wf-agents run` takes out to run.
 //! - `talk`: the commands that talk to a running engine.
 //! - `situations`: `wf-agents flow situations`, what each agent's cell is sent in every situation a search of works of
@@ -20,6 +21,7 @@ extern crate test_support;
 mod carried;
 #[cfg(test)]
 mod git_sites;
+mod installing;
 #[cfg(test)]
 mod names;
 mod reference;
@@ -51,6 +53,9 @@ const PORT: u16 = 7470;
 /// to the build, or `unknown`.
 pub const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " (", env!("WF_COMMIT"), ")");
 
+/// The commit the program was built from, as `wf-agents --version` says it; `unknown` where the build was given none.
+pub const COMMIT: &str = env!("WF_COMMIT");
+
 /// Runs coding agents through a defined flow.
 #[derive(Parser)]
 #[command(version = VERSION, disable_help_subcommand = true)]
@@ -75,6 +80,27 @@ enum Command {
     /// The installation's settings, which the engine reads as it starts.
     #[command(subcommand)]
     Settings(SettingsCommand),
+    /// Installs the build of main's head in the place of this program, and starts the engine on it, in one command: it
+    /// finds the build of main's head on GitHub and takes it only where it succeeded; checks the installation's
+    /// settings, the flows and the declarations with the new program, and goes on only where nothing is wrong; has the
+    /// engine stop once the rounds under way have ended and waits until its process has ended, which is when the data
+    /// directory's lock is let go; puts the new program in place and keeps this one beside it as `<program>.before-<its
+    /// commit>`; and waits for the engine, which the system's own restart starts again, to answer as the new program.
+    /// It never rolls back: where the engine does not start, it says what it sees and where the kept program is.
+    Install {
+        /// The data directory the engine runs on.
+        #[arg(long)]
+        data: PathBuf,
+        /// The installation's settings; `install.toml` in the data directory where none is given.
+        #[arg(long)]
+        settings: Option<PathBuf>,
+        /// The name of a flow the engine runs, which the new program's check is given; given once for each flow. Read
+        /// from the engine's own answer where one answers, so that it is needed only where none does.
+        #[arg(long = "program-flow", value_name = "NAME")]
+        program_flows: Vec<String>,
+        #[command(flatten)]
+        at: At,
+    },
     /// Runs the engine: drives every work of the store in the data directory on the flows given, and serves the
     /// owner's pages on the loopback address. Its agents run with the command line, its acts with git in the project's
     /// repository, as the installation's settings say; or, with a script, the agents, the acts and the tools follow
@@ -883,6 +909,16 @@ fn main() -> ExitCode {
             // default: an omitted `--settings` is the `install.toml` of the data directory, as the option documents.
             let settings = settings.unwrap_or_else(|| data.join(carry::settings::FILE));
             running::check(&data, &flows, &settings, account.as_deref())
+        }
+        Command::Install {
+            data,
+            settings,
+            program_flows,
+            at,
+        } => {
+            // default: an omitted `--settings` is the `install.toml` of the data directory, as the option documents.
+            let settings = settings.unwrap_or_else(|| data.join(carry::settings::FILE));
+            installing::run(&data, &settings, &program_flows, at.port)
         }
         Command::Run {
             data,
