@@ -82,7 +82,7 @@ fn told(diff: &[u8]) -> Vec<&[u8]> {
     lines
 }
 
-/// A file of the work's own change under the protected paths.
+/// A file of the work's own change under the paths a look is given.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct File {
     pub(crate) path: String,
@@ -123,15 +123,15 @@ impl File {
     }
 }
 
-/// The work's own change under the protected paths, between where it left main and its head.
+/// The work's own change under the paths a look is given, between where it left main and its head.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Change {
     /// Each file it touches, in the order git gives them.
     pub(crate) files: Vec<File>,
 }
 
-/// The change under the paths between `base` and `head`, as the work's worktree holds the repository; empty where the
-/// project protects no path. Both diffs compare two commits, with no external diff and no conversion ([`SAFE_DIFF`]),
+/// The change under the paths between `base` and `head`, as the work's worktree holds the repository; empty where it
+/// is given no path. Both diffs compare two commits, with no external diff and no conversion ([`SAFE_DIFF`]),
 /// so that no program the repository's configuration names can run, and no look at the configuration is needed first.
 pub(crate) async fn change(place: &Place, base: &str, head: &str, paths: &[String]) -> Result<Change, String> {
     if paths.is_empty() {
