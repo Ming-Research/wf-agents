@@ -325,7 +325,7 @@ fn a_flow_that_does_not_compile_keeps_the_engine_from_starting() {
     assert_eq!(
         String::from_utf8_lossy(&out.stderr),
         format!(
-            "{}/merge.toml watches[0]: the block kode is not declared in flow.toml\n",
+            "{}/merge.toml watches[0]: the block kode is defined by no file of the flow: it has no blocks/kode.toml and is not among the engine's data the flow names\n",
             flow.display()
         )
     );

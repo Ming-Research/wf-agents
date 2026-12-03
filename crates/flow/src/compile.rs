@@ -439,7 +439,7 @@ pub enum FaultKind {
     NoLine,
     /// An engine cell names a line: it runs in no session.
     EngineHasLine { line: String },
-    /// The line is not declared in `flow.toml`.
+    /// The flow has no file `lines/<line>.toml`.
     NoSuchLine { line: String },
     /// An agent cell has no task, or one of no words: its agent would be told nothing to do.
     NoTask,
@@ -480,7 +480,7 @@ pub enum FaultKind {
     NoteIsAChoice { block: String },
     /// The block says who changes what a source outside the work writes of it, and no such source writes it.
     ChangedByWithoutSource { block: String },
-    /// The block is not declared in `flow.toml`.
+    /// The flow has no file for the block: none in `blocks/`, and none beside the flows that the flow names.
     NoSuchBlock { block: String },
     /// The cell must write the block each time, and it is not among its outputs.
     NotAnOutput { block: String },
@@ -599,7 +599,7 @@ pub enum FaultKind {
     ConditionNotWrittenBefore { block: String },
     /// The last cell has a condition: a work ends when its last cell has a record, so the last cell always runs.
     LastHasCondition,
-    /// A cell uses a test that `flow.toml` does not declare.
+    /// A cell uses a test the flow has no file `tests/<test>.toml` for.
     UndeclaredTest { test: String },
     /// A declared test reads no block.
     ReadsEmpty { test: String },

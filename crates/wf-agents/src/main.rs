@@ -1297,7 +1297,7 @@ fn words(what: &FaultKind, field: &str) -> String {
         }
         F::NoLine => "an agent's cell names no line to run in".to_string(),
         F::EngineHasLine { line } => format!("an engine's cell runs in no session, but names the line {line}"),
-        F::NoSuchLine { line } => format!("the line {line} is not declared in flow.toml"),
+        F::NoSuchLine { line } => format!("the line {line} has no file lines/{line}.toml"),
         F::NoTask => {
             "an agent's cell has no task, or one of no words: its agent would be told nothing to do".to_string()
         }
@@ -1328,7 +1328,9 @@ fn words(what: &FaultKind, field: &str) -> String {
         F::ChangedByWithoutSource { block } => {
             format!("{block} says who changes what its source writes, but no source outside the work writes it")
         }
-        F::NoSuchBlock { block } => format!("the block {block} is not declared in flow.toml"),
+        F::NoSuchBlock { block } => format!(
+            "the block {block} is defined by no file of the flow: it has no blocks/{block}.toml and is not among the engine's data the flow names"
+        ),
         F::NotAnOutput { block } => {
             format!("the cell must write {block} every time, but {block} is not among the blocks it may write")
         }
@@ -1438,7 +1440,7 @@ fn words(what: &FaultKind, field: &str) -> String {
             "the last cell has a condition, but a work ends when its last cell has a record, so it always runs"
                 .to_string()
         }
-        F::UndeclaredTest { test } => format!("the test {test} is not declared in flow.toml"),
+        F::UndeclaredTest { test } => format!("the test {test} has no file tests/{test}.toml"),
         F::ReadsEmpty { test } => format!("the test {test} reads no block"),
         F::TestNamesNoValue { test } => format!("the test {test} names no value to look for: it has no is"),
         F::ContentTestNamesValue { test } => {

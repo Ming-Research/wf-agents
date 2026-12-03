@@ -49,13 +49,13 @@ describe('the words of the page', () => {
     };
     expect(writersBesideCells(block)).toEqual(['people', 'note']);
     expect(
-      faultWords({ file: 'flow.toml', field: 'blocks.plan.note', what: { kind: 'noteNotByPeople', block: 'plan' } }),
+      faultWords({ file: 'blocks/plan.toml', field: 'note', what: { kind: 'noteNotByPeople', block: 'plan' } }),
     ).toBe('plan is a note, but people do not write it.');
   });
 
   it('say what is wrong with a definition from the data of the fault', () => {
     expect(faultWords({ file: 'plan.toml', field: 'watches[2]', what: { kind: 'noSuchBlock', block: 'ghost' } })).toBe(
-      'The block ghost is not declared in flow.toml.',
+      "The block ghost is defined by no file of the flow: it has no blocks/ghost.toml and is not among the engine's data the flow names.",
     );
     expect(
       faultWords({ file: 'flow.toml', field: 'order', what: { kind: 'flowRefused', reason: 'twice', cell: 'a' } }),

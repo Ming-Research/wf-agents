@@ -130,7 +130,7 @@ export function faultWords(fault: Fault): string {
     case 'engineHasLine':
       return `An engine's cell runs in no session, but names the line ${w.line}.`;
     case 'noSuchLine':
-      return `The line ${w.line} is not declared in flow.toml.`;
+      return `The line ${w.line} has no file lines/${w.line}.toml.`;
     case 'noTask':
       return "An agent's cell has no task, or one of no words: its agent would be told nothing to do.";
     case 'noTaskFile':
@@ -186,7 +186,7 @@ export function faultWords(fault: Fault): string {
     case 'noteIsAChoice':
       return `${w.block} is a note, but it is a choice, and a note is words to a cell.`;
     case 'noSuchBlock':
-      return `The block ${w.block} is not declared in flow.toml.`;
+      return `The block ${w.block} is defined by no file of the flow: it has no blocks/${w.block}.toml and is not among the engine's data the flow names.`;
     case 'notAnOutput':
       return `The cell must write ${w.block} every time, but ${w.block} is not among the blocks it may write.`;
     case 'noSuchData':
@@ -248,7 +248,7 @@ export function faultWords(fault: Fault): string {
     case 'lastHasCondition':
       return 'The last cell has a condition, but a work ends when its last cell has a record, so it always runs.';
     case 'undeclaredTest':
-      return `The test ${w.test} is not declared in flow.toml.`;
+      return `The test ${w.test} has no file tests/${w.test}.toml.`;
     case 'readsEmpty':
       return `The test ${w.test} reads no block.`;
     case 'testNamesNoValue':
