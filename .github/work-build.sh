@@ -28,7 +28,12 @@
 # and the steps that make the box and give it back, the checkout of `.github` and the uploads run outside it, on paths
 # outside the directory.
 #
-# It runs on Linux, with util-linux's flock, rsync, and bubblewrap allowed to make a user namespace.
+# After a merge, main's directory for a role becomes the merged work's, which the check before the merge built at the
+# tree the merge landed (adopt): the two are exchanged by one call, and main builds nothing the check built. Where there
+# is none such, main's own is moved to the merge and builds it. Main keeps only what its own job makes (prune), so that
+# what a work's tests and requests kept in its directory is not copied into every new work.
+#
+# It runs on Linux, with util-linux's flock, rsync, python3, and bubblewrap allowed to make a user namespace.
 set -euo pipefail
 
 root="$HOME/work-builds/wf-agents"
@@ -163,6 +168,83 @@ behind() {
     git -C "$dir" merge-base --is-ancestor "$head" "$commit" 2> /dev/null
 }
 
+# Makes main's directory DIR for ROLE the one the check of the work that merged COMMIT built, where that one is at
+# COMMIT's tree: a squash merge lands the tree the check judged, and the check builds with the commands, the settings
+# and at the path main's job builds with, so main's build of COMMIT is what the check built. Says which it took, or why it
+# took none, and ends well only where it took one. The two directories are exchanged by one call, renameat2 with
+# RENAME_EXCHANGE, through python3, as this machine's mv may lack the option and util-linux's exch is packaged apart: at
+# no time is main's directory missing, and no file is written, so the files the two share with other works' directories
+# by their links stay as they are. Main's old directory takes the work's place, and goes with it when `clean` finds the
+# work merged. The work's directory is taken only where no job holds it, as main's job does not wait for a work's.
+adopt() {
+    local dir=$1 role=$2 commit=$3 tree n work
+    # Called where a failure ends nothing (`||`), so each step that can fail says so itself.
+    if ! fetch "$dir" "$commit" || ! tree=$(git -C "$dir" rev-parse "$commit^{tree}"); then
+        echo "Builds again: $commit could not be fetched"
+        return 1
+    fi
+    if [ "$(git -C "$dir" rev-parse 'HEAD^{tree}')" = "$tree" ]; then
+        echo "Main's directory is at $tree already"
+        return 1
+    fi
+    n=$(git -C "$dir" log -1 --format=%B "$commit" | sed -n 's/^Work: W\([0-9][0-9]*\)$/\1/p' | sed -n 1p)
+    if [ -z "$n" ]; then
+        echo "Builds again: $commit names no work"
+        return 1
+    fi
+    work="$root/$n/$role"
+    if [ ! -d "$work/.git" ]; then
+        echo "Builds again: W$n's directory is not there"
+        return 1
+    fi
+    (
+        if ! flock -n 9; then
+            echo "Builds again: a job holds W$n's directory"
+            exit 1
+        fi
+        if [ "$(git -C "$work" rev-parse 'HEAD^{tree}' 2> /dev/null)" != "$tree" ]; then
+            echo "Builds again: W$n's directory is at another tree"
+            exit 1
+        fi
+        if ! said=$(python3 -I -c '
+import ctypes, os, sys
+libc = ctypes.CDLL(None, use_errno=True)
+if not hasattr(libc, "renameat2"):
+    sys.exit("the C library has no renameat2")
+# AT_FDCWD, and RENAME_EXCHANGE.
+if libc.renameat2(-100, os.fsencode(sys.argv[1]), -100, os.fsencode(sys.argv[2]), 2) != 0:
+    sys.exit(os.strerror(ctypes.get_errno()))
+' "$work" "$dir" 2>&1); then
+            echo "::warning::Builds again: the exchange of $dir and $work failed:" \
+                "${said:-python3 failed and said nothing}"
+            exit 1
+        fi
+        echo "Took W$n's directory, which its check built at $tree"
+    ) 9> "$(lock_of "$n" "$role")"
+}
+
+# Removes from main's directory DIR what main's own job does not make, saying what, so that a new work's copy does not
+# take it: in `target`, each directory that is not one cargo builds a profile in (which holds `.fingerprint`), such as
+# what tests keep in `tmp`, nextest's records and those of the fast checks; and in the page's `node_modules`, each
+# directory named with a dot but npm's `.bin`, which is a tool's cache, as Vite's and Vitest's `.vite`. A cache there is
+# written where it stands, and main's `node_modules` is linked into every work's whole: a work's tool would write into
+# main's file. Main's job makes none of these, but a directory it took from a work holds them. An empty one holds
+# nothing a copy could take, and is left.
+prune() {
+    local dir=$1 kept removed=()
+    for kept in "$dir"/target/* "$dir"/target/.[!.]* "$dir"/client/node_modules/.[!.]*; do
+        [ -d "$kept" ] && [ ! -L "$kept" ] || continue
+        case $kept in
+        "$dir"/target/*) [ ! -d "$kept/.fingerprint" ] || continue ;;
+        "$dir"/client/node_modules/.bin) continue ;;
+        esac
+        [ -n "$(ls -A "$kept")" ] || continue
+        rm -rf "$kept"
+        removed+=("${kept#"$dir"/}")
+    done
+    [ ${#removed[@]} -eq 0 ] || echo "Removed from main's directory what main's job does not make: ${removed[*]}"
+}
+
 # Moves a checkout to a commit, and removes what the last job left in it but for what was built.
 move() {
     local dir=$1 commit=$2
@@ -227,7 +309,12 @@ take)
         echo "$commit holds main's head, which $dir was not made from: it is made again from main's"
         rm -rf "$dir"
     fi
+    if [ "$name" = main ] && [ -d "$dir/.git" ]; then
+        adopt "$dir" "$role" "$commit" || :
+    fi
     [ -d "$dir/.git" ] || make "$dir" "$role"
+    # Every time, not only after `adopt` took a work's directory: a job stopped between the two leaves it to the next.
+    if [ "$name" = main ]; then prune "$dir"; fi
     move "$dir" "$commit"
     echo "It is at $commit after $SECONDS s"
     mkdir -p "$box"
