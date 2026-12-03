@@ -585,6 +585,9 @@ async fn a_failed_look_says_whether_the_program_could_not_run_under_the_account(
     for (name, token) in [("lapsed", "sk-ant-oat01-good"), ("away", "sk-ant-oat01-good2")] {
         assert_eq!(post(&router, PATH, &add(name, token)).await.0, StatusCode::OK);
     }
+    // What the check said of the last account's usage is sent to the loop as the add returns; reading the page goes
+    // through the loop behind it, so that it is heard before the clock moves and not after.
+    get_json(&router, PATH).await;
     tokio::time::advance(std::time::Duration::from_millis(LOOK_AFTER_MS + 1)).await;
     assert_eq!(
         post(&router, LOOK, &json!({})).await,
