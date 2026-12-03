@@ -25,6 +25,7 @@
 //!
 //! - `app`: the engine's GitHub App, as which every call of GitHub is made, pushes and fetches as well.
 //! - `api`: what is asked of GitHub besides pushing and fetching, and `gh`, which asks it with the `gh` command line.
+//! - `building`: the build of the program the engine's own project's main made, which installing a new build reads.
 //! - `output`: what a test said, as a reader wants it.
 //! - `log`: what a job's log says of the step that failed it, which is said of a job that failed with no failed test
 //!   of its own to say why.
@@ -37,6 +38,7 @@
 
 mod api;
 mod app;
+pub mod building;
 mod fast;
 mod gh;
 mod log;

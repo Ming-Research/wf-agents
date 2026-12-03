@@ -88,6 +88,8 @@ struct Kept {
     scheduled: Vec<Scheduled>,
     /// Why the latest runs of a workflow are refused, where they are.
     refuses_latest: Option<String>,
+    /// The commit each branch is at on GitHub, where a test gave one.
+    heads: BTreeMap<String, String>,
     /// The looks at the latest runs of a workflow, in order.
     latest_looked: Vec<Looked>,
     /// What GitHub says of the requests the App may still make, or why it refuses to; none where nothing was given.
@@ -610,6 +612,11 @@ impl Fake {
         });
     }
 
+    /// Puts the branch at this commit, as far as GitHub says where a branch is.
+    pub(crate) fn branch_at(&self, branch: &str, commit: &str) {
+        self.kept().heads.insert(branch.to_string(), commit.to_string());
+    }
+
     /// Refuses the latest runs of every workflow, with these words, until it is told otherwise.
     pub(crate) fn refuse_latest(&self, why: Option<&str>) {
         self.kept().refuses_latest = why.map(str::to_string);
@@ -888,6 +895,11 @@ impl Api for Fake {
             true => One::Run { run, tag: Some(now) },
             false => One::Unchanged,
         })
+    }
+
+    async fn branch_head(&self, branch: &str) -> Result<String, Failed> {
+        self.kept().calls.push("branch_head");
+        (self.kept().heads.get(branch).cloned()).ok_or_else(|| answered("HTTP 404: Not Found"))
     }
 
     async fn latest_runs(&self, workflow: &str, branch: &str, tag: Option<&str>) -> Result<Latest, Failed> {
