@@ -86,6 +86,12 @@ export default defineConfig({
     ],
   },
   server: {
+    // The page's own directory and the repository's root above it, which the dev server and the tests may read: the
+    // settings page's fixtures take the project's declaration, `wf-agents.toml` at the root, as it is written
+    // (`src/system/fixtures.ts`), where `?fixtures` shows them and in the tests. The directory is named and not the file,
+    // as a test that draws in happy-dom is asked for the file with `?raw` after its name, which no one file in the list
+    // matches. The build does not read it.
+    fs: { allow: ['.', '..'] },
     proxy: {
       '/api': { target, changeOrigin: true, headers: { origin: new URL(target).origin } },
     },

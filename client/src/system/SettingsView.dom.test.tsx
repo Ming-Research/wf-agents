@@ -18,8 +18,10 @@ import type {
   SystemSource,
 } from './api';
 import { SystemSourceContext } from './api';
+import declarationFile from '../../../wf-agents.toml?raw';
 import { fixtureAccounts, fixtureProjects, fixtureSettings, fixtureSystem } from './fixtures';
 import { SettingsView } from './SettingsView';
+import { writtenValue } from './written';
 
 let unmounts: (() => void)[] = [];
 afterEach(() => {
@@ -429,9 +431,12 @@ describe('the Settings view', () => {
       ['main', '"main"'],
       ['allowed_config', 'left out · runs with []'],
     ]);
-    expect(pairs(tables[2])).toEqual([['tree', '"design/"']]);
-    expect(pairs(tables[6])).toEqual([['paths', '[\n  ":(glob)crates/**/tests/**",\n  ":(glob)client/**/*.test.ts",\n]']]);
-    expect(pairs(tables[9])).toEqual([['merge_method', '"squash"'], ['delete_branch', 'true']]);
+    const written = (table: string, key: string) => [key, writtenValue(declarationFile, table, key)];
+    expect(pairs(tables[2])).toEqual([written('', 'tree')]);
+    expect(pairs(tables[6])).toEqual([written('tests', 'paths')]);
+    expect(pairs(tables[6])[0][1], 'the paths of the tests are written over lines in the file, and shown so').toContain('\n');
+    expect(pairs(tables[9])).toEqual([written('pull_request', 'merge_method'), written('pull_request', 'delete_branch')]);
+    expect(pairs(tables[10]), 'the paths the project protects are those of the file').toEqual([written('protected', 'paths')]);
     expect(own.querySelector('input, select, button')).toBeNull();
   });
 

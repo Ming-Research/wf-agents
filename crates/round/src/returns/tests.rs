@@ -2,7 +2,7 @@
 //! people ask for (`request`), its own words with the owner (`write_words`) and its own questions (`write_questions`),
 //! and writes the plan, a choice `ok` it hands in every time, its words and its questions, and may ask for one tool,
 //! `query`; and the merge after it, which `ok` runs, so that the work does not end with a run of `write`. What is
-//! written beside the flows is in the words of the flow crate's tests.
+//! written beside the flows is the repository's own.
 
 mod adversarial;
 mod checks;
@@ -116,13 +116,13 @@ pub(crate) fn cell(flow: &Compiled) -> &CellSpec {
         .expect("the cell")
 }
 
-/// What is written beside the flows, as the flow crate's tests have it. No test changes those files, so a process
-/// reads them once, at its first use, and every later use takes a copy.
+/// What is written beside the repository's flows. No test changes those files, so a process reads them once, at its
+/// first use, and every later use takes a copy.
 pub(crate) fn words() -> flow::agents::Agents {
     static ONCE: std::sync::OnceLock<flow::agents::Agents> = std::sync::OnceLock::new();
     let read = || {
-        let beside = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../flow/tests/project");
-        flow::agents::read(&beside).expect("the words beside the flows of the tests are read")
+        let beside = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
+        flow::agents::read(&beside).expect("the words beside the repository's flows are read")
     };
     ONCE.get_or_init(read).clone()
 }
@@ -415,10 +415,15 @@ fn a_return_of_both_kinds_is_found_so_whatever_each_holds() {
 
 #[test]
 fn why_what_came_back_cannot_be_read_is_said_in_the_words_of_the_files() {
+    let unread = words().sent_back.unread;
     let why = read(&json!("does the work")).unwrap_err();
-    assert!(why.starts_with("Not of its form: "), "{why}");
+    let (opening, _) = unread
+        .not_of_its_form
+        .split_once("{error}")
+        .expect("the words say what the reading said");
+    assert!(why.starts_with(opening), "{why}");
     let why = read(&json!({"tools": {"query": {"sql": "select 1"}}})).unwrap_err();
-    assert_eq!(why, "`query` has no list");
+    assert_eq!(why, unread.requests_not_a_list.replace("{name}", "query"));
 }
 
 #[test]

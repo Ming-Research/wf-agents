@@ -7,6 +7,7 @@
 // The settings are a file like the sample's, with a value the engine runs at another and a table left out, and four
 // projects, each in a state the engine may hold its declaration in.
 
+import declarationFile from '../../../wf-agents.toml?raw';
 import { fixtureItems, fixtureProjects as worksProjects } from '../works/fixtures';
 import type { Line, Spent } from '../works-api';
 import type {
@@ -21,6 +22,7 @@ import type {
   System,
   Week,
 } from './api';
+import { writtenValue } from './written';
 
 const nothing = (): Spent => ({
   usdMicros: 0,
@@ -314,6 +316,9 @@ export function fixtureSettings(): SettingsPage {
 /// started, which the engine runs with none of and read no declaration of.
 export function fixtureProjects(): ProjectSettings[] {
   const leftOut = (name: string, running: string) => ({ key: name, written: null, running, change: null });
+  // A key of this repository's own declaration, with its value as `wf-agents.toml` writes it: the project `wf-agents`
+  // is the one whose repository holds that file.
+  const own = (table: string, name: string) => key(name, writtenValue(declarationFile, table, name));
   return [
     {
       name: 'wf-agents',
@@ -337,41 +342,29 @@ export function fixtureProjects(): ProjectSettings[] {
         kind: 'read',
         at: 'refs/remotes/origin/main:wf-agents.toml',
         tables: [
-          { name: '', leftOut: false, keys: [key('tree', '"design/"')] },
-          { name: 'files.guide', leftOut: false, keys: [key('path', '"AGENTS.md"')] },
-          { name: 'files.constitution', leftOut: false, keys: [key('path', '"design/constitution.md"')] },
-          {
-            name: 'project',
-            leftOut: false,
-            keys: [key('research', '"research/"'), key('test_names', '"a Rust test as nextest names it"')],
-          },
-          {
-            name: 'tests',
-            leftOut: false,
-            keys: [key('paths', '[\n  ":(glob)crates/**/tests/**",\n  ":(glob)client/**/*.test.ts",\n]')],
-          },
+          { name: '', leftOut: false, keys: [own('', 'tree')] },
+          { name: 'files.guide', leftOut: false, keys: [own('files.guide', 'path')] },
+          { name: 'files.constitution', leftOut: false, keys: [own('files.constitution', 'path')] },
+          { name: 'project', leftOut: false, keys: [own('project', 'research'), own('project', 'test_names')] },
+          { name: 'tests', leftOut: false, keys: [own('tests', 'paths')] },
           {
             name: 'ci.fast',
             leftOut: false,
-            keys: [key('workflow', '"fast.yml"'), key('runner', '"14900k"'), key('too_long', '"2h"')],
+            keys: [own('ci.fast', 'workflow'), own('ci.fast', 'runner'), own('ci.fast', 'too_long')],
           },
           {
             name: 'ci.full',
             leftOut: false,
-            keys: [key('workflows', '["ci.yml"]'), key('runner', '"14900k"'), key('too_long', '"2h"')],
+            keys: [own('ci.full', 'workflows'), own('ci.full', 'runner'), own('ci.full', 'too_long')],
           },
           {
             name: 'pull_request',
             leftOut: false,
-            keys: [key('merge_method', '"squash"'), key('delete_branch', 'true')],
+            keys: [own('pull_request', 'merge_method'), own('pull_request', 'delete_branch')],
           },
-          {
-            name: 'protected',
-            leftOut: false,
-            keys: [key('paths', '["AGENTS.md", "design/constitution.md", "flow/", "wf-agents.toml"]')],
-          },
-          { name: 'heavy', leftOut: false, keys: [key('commands', '["cargo", "npm", "npx"]')] },
-          { name: 'environment', leftOut: false, keys: [key('RUSTUP_AUTO_INSTALL', '"0"')] },
+          { name: 'protected', leftOut: false, keys: [own('protected', 'paths')] },
+          { name: 'heavy', leftOut: false, keys: [own('heavy', 'commands')] },
+          { name: 'environment', leftOut: false, keys: [own('environment', 'RUSTUP_AUTO_INSTALL')] },
         ],
       },
     },
