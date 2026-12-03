@@ -1373,7 +1373,8 @@ async fn the_login_directory_a_round_runs_in_is_held_until_the_round_ends() {
     });
     let work = real.add().await;
     real.act(work, Act::Resume);
-    real.until(|real| !real.calls().is_empty()).await;
+    // The round was handed to the carrier as the work was let on; the loop takes nothing while the call starts.
+    real.wait(|real| !real.calls().is_empty()).await;
     let removed = logins.remove("plan");
     let stays = logins.dir("plan").join("auth.json").exists();
     // The plan's call is let go before the answers are judged, so that a wrong one does not leave it held.
