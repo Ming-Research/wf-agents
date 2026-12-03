@@ -564,7 +564,9 @@ impl Service {
                 // The work keeps the request where its list of merge requests grew and the event was not held to be
                 // given again: a work that refused it or a store that did not take it leaves it as it was.
                 let counted = |this: &Self| {
+                    // default: a work the driver does not hold has kept no request.
                     let sent = (this.driver.work(work)).map_or(0, |held| held.work.merge_sent.len());
+                    // default: a work with no entry has no event held for it, which is how the map keeps that.
                     (sent, this.held_events.get(&work).map_or(0, Vec::len))
                 };
                 let before = counted(self);

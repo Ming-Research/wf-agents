@@ -290,15 +290,15 @@ impl<H: Host> Rounds for Acts<H> {
             .known_on_main(round.lines.on_main.clone())
             .began(began(&round));
         let inner = self.inner.clone();
-        let limit = act_limit(&round);
+        // A cell with no act is an agent's and has no such line; the act goes with its limit, for the words of a stop.
+        let limit = act_limit(&round).zip(round.cell.act.clone());
         tokio::spawn(async move {
             let done = match limit {
-                Some(limit) => match tokio::time::timeout(limit, inner.act(&round, &teller, &mut stop)).await {
+                Some((limit, act)) => match tokio::time::timeout(limit, inner.act(&round, &teller, &mut stop)).await {
                     Ok(done) => done,
                     Err(_) => Err(Failed::passing(format!(
-                        "the {} did not end within {} seconds, the line of what the rounds of its cell took before, and \
-                         was stopped",
-                        round.cell.act.as_deref().unwrap_or_default(),
+                        "the {act} did not end within {} seconds, the line of what the rounds of its cell took before, \
+                         and was stopped",
                         limit.as_secs().max(1)
                     ))),
                 },

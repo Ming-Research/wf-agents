@@ -710,12 +710,14 @@ impl<A: Api> Host for GitHub<A> {
             ))));
         }
         let merged = self.api.merge(open.number, checked, method, &title, &message).await;
-        match &merged {
-            Ok(_) => stop.merge_settled(open.number, Some(checked), true),
-            Err(failed) if answered_not_merged(failed) => stop.merge_settled(open.number, Some(checked), false),
-            // An answer that is cut off, a fault of the host's own or a command that did not end says nothing of whether
-            // it merged: the next round reads the pull request.
-            Err(_) => {}
+        // An answer that is cut off, a fault of the host's own or a command that did not end says nothing of whether it
+        // merged, so it settles nothing: the next round reads the pull request.
+        let settled = match &merged {
+            Ok(_) => Some(true),
+            Err(failed) => answered_not_merged(failed).then_some(false),
+        };
+        if let Some(landed) = settled {
+            stop.merge_settled(open.number, Some(checked), landed);
         }
         let commit = match merged {
             Ok(commit) => commit,
