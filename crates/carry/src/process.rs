@@ -1387,7 +1387,7 @@ mod tests {
         let pace = Pace {
             stop_wait: Duration::from_millis(50),
             note_every: Duration::from_secs(3600),
-            ending: Duration::from_millis(200),
+            ending: Duration::from_millis(50),
             lister: "ps",
         };
         let program = |text: &str| {
@@ -1439,7 +1439,8 @@ mod tests {
     // and none starts `kill`. A look at a file a process of the engine left, naming the engine's own group, starts
     // nothing. The engine is the test binary run again with only counting stand-ins on its path. Fails where any of
     // them starts a program more or less, as a listing at every end, a `kill` for each signal, or a `ps` asked for the
-    // engine's own group. Under half a second alone, most of it the case that leaves a process.
+    // engine's own group. The case that leaves a process waits the pace's ending out, 50 ms: more than a hundred
+    // times what a group whose last members ended with the program takes to be gone, 0.4 ms at the most in 699 ends.
     #[tokio::test]
     async fn a_run_of_a_program_starts_the_programs_counted_and_no_more() {
         let dir = tempfile::tempdir().unwrap();
