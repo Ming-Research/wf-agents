@@ -680,6 +680,47 @@ async fn a_loop_that_stops_on_a_store_that_fails_under_it_ends_its_launch_as_a_f
     assert!(ends[0].2.contains("the disk is full"), "{ends:?}");
 }
 
+// The loop starts by recording what the forks the engine ended on took, and a store that fails there stops it before it
+// takes anything: the launch ends as a fault, with the fault in its words, as it does for a store that fails in what the
+// loop takes. Fails where the failure of that recovery returns the fault and leaves the launch with no end.
+#[tokio::test(start_paused = true)]
+async fn a_loop_whose_recovery_of_the_forks_the_engine_ended_on_fails_on_the_store_ends_its_launch_as_a_fault() {
+    let (mut service, mut inbox, rigs, dir) = rigged_with_inbox();
+    let (_, work) = add_to(&mut service, new_item("Greet the user", &[]));
+    assert!(act_on(&mut service, work, Act::Resume).0.is_ok());
+    // A round of the work runs, and a fork of it begins that the engine ends on.
+    let run = loop {
+        let kept = service.driver().work(work).expect("the work");
+        if let Some(ran) = kept.work.ran.first() {
+            break ran.run;
+        }
+        let message = tokio::time::timeout(Duration::from_secs(3600), inbox.recv())
+            .await
+            .expect("something comes")
+            .expect("the loop's channel stays open");
+        service.take(message).expect("the loop takes it");
+    };
+    let (reply, mut answer) = oneshot::channel();
+    let begins = Message::ForkBegins {
+        work,
+        run,
+        round: 1,
+        n: 1,
+        reply,
+    };
+    service.take(begins).expect("the loop takes it");
+    assert_eq!(answer.try_recv().expect("the loop answered at once"), Ok(()));
+    drop(service);
+    let (service, inbox) = opened_on(&dir, &rigs).expect("the loop opens");
+    *rigs.saves.lock().unwrap() = Some(0);
+    let ended = service.run(inbox).await;
+    assert_eq!(ended, Err(service::Fault::Driver(Fault::Store(full()))));
+    let ends = launch_ends(&dir);
+    assert_eq!(ends.len(), 1, "{ends:?}");
+    assert_eq!((ends[0].0, ends[0].1.as_str()), (2, "Fault"), "{ends:?}");
+    assert!(ends[0].2.contains("the disk is full"), "{ends:?}");
+}
+
 // A record of an account the store cannot keep stops the engine as any record it cannot keep does: the owner's act is
 // refused saying it was not kept, no account stands that was not recorded, and the engine stays stopped for the next act
 // though the store would keep it. Fails where an account is listed that the store lacks, or the engine goes on.
