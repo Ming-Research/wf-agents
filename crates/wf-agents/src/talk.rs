@@ -3963,6 +3963,7 @@ fn outside_said(system: &System, limit: usize, more: &dyn Fn(usize) -> String) -
             }
             None => {}
         }
+        // default: a project with no work has no time to count from, and is said so in words, not given a time.
         let from = main.since.map_or_else(|| "no time".to_string(), utc);
         lines.push(format!(
             "The main branch of {project}, counted from {from}: {} commits did not come in through the flow, and {} merges \
@@ -4006,6 +4007,8 @@ fn outside_said(system: &System, limit: usize, more: &dyn Fn(usize) -> String) -
                 By::Engine => "merged by the engine",
                 By::Outside => "ended as merged outside the engine",
             };
+            // default: a merge the engine made has no word of whoever recorded it, and one ended outside the engine may
+            // have none: the line then says nothing more, as there is nothing more to say.
             let why = merge.why.as_deref().map_or_else(String::new, |why| format!(" ({why})"));
             lines.push(format!(
                 "  {} of {}, {how} {}: pull request {} is the pull request of no commit of main{why}",

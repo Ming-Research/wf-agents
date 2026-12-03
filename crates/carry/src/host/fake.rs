@@ -48,6 +48,9 @@ pub(crate) struct Fake {
     pulling: Mutex<Option<Pulling>>,
     /// What lets each answer of the pull requests commits came in by go, where it is held until then.
     pulls_held: Option<Arc<Notify>>,
+    /// The commits it leaves out of its answer of the pull requests commits came in by, as a host that does not say
+    /// each commit it is asked of.
+    pulls_left_out: Mutex<Vec<String>>,
 }
 
 /// What the stop a host was given told it of the head of main.
@@ -116,6 +119,7 @@ impl Fake {
             told: Mutex::new(Vec::new()),
             pulling: Mutex::new(None),
             pulls_held: None,
+            pulls_left_out: Mutex::new(Vec::new()),
         }
     }
 
@@ -128,6 +132,11 @@ impl Fake {
     /// Says that these commits of main came in by these pull requests, and any other by none, until it is told otherwise.
     pub(crate) fn pulled(&self, by: BTreeMap<String, Vec<u64>>) {
         *lock(&self.pulling) = Some(Ok(by));
+    }
+
+    /// Leaves this commit out of its answers of the pull requests commits of main came in by, saying nothing of it.
+    pub(crate) fn pulls_leaving_out(&self, commit: &str) {
+        lock(&self.pulls_left_out).push(commit.to_string());
     }
 
     /// Fails to say which pull requests the commits of main came in by, with these words, until it is told otherwise.
@@ -304,6 +313,7 @@ impl Host for Fake {
             Some(Ok(by)) => Ok(Some(
                 commits
                     .iter()
+                    .filter(|commit| !lock(&self.pulls_left_out).contains(commit))
                     .map(|commit| (commit.clone(), by.get(commit).cloned().unwrap_or_default()))
                     .collect(),
             )),

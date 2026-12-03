@@ -3616,6 +3616,24 @@ pub(crate) mod tests {
         watching.abort();
     }
 
+    // A host that leaves a commit it was asked of out of its answer has not said that the commit came in by no pull
+    // request: the look says so, with the commit, and does not give the commit as one with none. Fails where a commit
+    // the host said nothing of is given with no pull request.
+    #[tokio::test]
+    async fn the_line_watch_says_it_when_the_host_leaves_a_commit_out_of_its_answer() {
+        let repo = Repo::new("true");
+        let main = run(&repo.project.repo, &["rev-parse", "main"]);
+        let host = Arc::new(Fake::new(&main));
+        host.pulled(std::collections::BTreeMap::new());
+        host.pulls_leaving_out(&main);
+        let (_, watching, _, first) = first_look(&repo, &host, still()).await;
+        let Err(why) = first else {
+            panic!("a commit the host said nothing of is not given: {first:?}");
+        };
+        assert!(why.contains(&main), "{why}");
+        watching.abort();
+    }
+
     // A host that has no pull requests is said so, not as commits that came in by none; one that cannot say is said with
     // why at each look, and once it can, the commits.
     #[tokio::test]

@@ -66,6 +66,8 @@ pub(super) struct Kept {
 }
 
 fn held<T>(mutex: &Std<T>) -> std::sync::MutexGuard<'_, T> {
+    // default: a lock poisoned by a panic still holds the whole value it held, which is only ever replaced or extended
+    // whole, and it holds only what git and the host said, which the next look reads again where it is lost.
     mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
@@ -107,15 +109,21 @@ impl<H: Host> Inner<H> {
             held(&self.line.answered).extend(said);
         }
         let answered = held(&self.line.answered);
-        Ok(Some(
-            commits
-                .into_iter()
-                .map(|commit| MainCommit {
-                    pulls: answered.get(&commit.sha).cloned().unwrap_or_default(),
+        // A host that says nothing of a commit it was asked of has not said that the commit came in by no pull request.
+        let said: Result<Vec<MainCommit>, String> = commits
+            .into_iter()
+            .map(|commit| match answered.get(&commit.sha) {
+                Some(pulls) => Ok(MainCommit {
+                    pulls: pulls.clone(),
                     ..commit
-                })
-                .collect(),
-        ))
+                }),
+                None => Err(format!(
+                    "the host said nothing of the commit {} it was asked the pull requests of",
+                    commit.sha
+                )),
+            })
+            .collect();
+        said.map(Some)
     }
 
     /// The first-parent commits of the kept head of main, the earliest first, with no pull request said of them: read
