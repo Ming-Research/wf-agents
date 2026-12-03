@@ -330,7 +330,7 @@ fn the_reasons_a_return_gave_for_expected_files_are_kept_with_it_and_load_back()
             handed: vec![],
             asks: vec![],
             found: vec![],
-            said: work::Said::default(),
+            said: Default::default(),
             engine: vec![],
             waits_for: None,
             read: vec![],
@@ -388,10 +388,10 @@ fn a_question_kept_with_its_tree_mark_loads_back_without_it_and_its_row_stays_as
             handed: vec![],
             asks: vec![],
             found: vec![],
-            said: work::Said {
+            said: Box::new(work::Said {
                 questions: vec![asked("marked"), asked("marked_not"), asked("unmarked")],
                 observations: vec![],
-            },
+            }),
             engine: vec![],
             waits_for: None,
             read: vec![],

@@ -5227,7 +5227,7 @@ pub(crate) mod tests {
                 handed: Vec::new(),
                 asks: Vec::new(),
                 found: Vec::new(),
-                said: work::Said {
+                said: Box::new(work::Said {
                     questions: vec![work::Question::Asked {
                         name: name.to_string(),
                         waits: true,
@@ -5238,7 +5238,7 @@ pub(crate) mod tests {
                         reasons: BTreeMap::new(),
                     }],
                     observations: Vec::new(),
-                },
+                }),
                 engine: Vec::new(),
                 waits_for: None,
                 read: Vec::new(),

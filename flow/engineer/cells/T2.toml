@@ -7,9 +7,9 @@ kind = "agent"
 line = "code_reviewer"
 effort = "high"
 task = '''
-Review the tests and the evidence of the change in `code`, in a session of your own. Read the
-diff from main to `head`. Judge only by what the implementation was asked to do (`plan_agent`, `acceptance`) and by the
-repository's rules. Do not review the code or the design tree.
+Review the tests and the evidence of the change in `code`. Read the diff from main to `head`. Judge only by what the
+implementation was asked to do (`plan_agent`, `acceptance`) and by the repository's rules. Do not review the code or the
+design tree.
 
 1. Does `evidence` show each condition of `acceptance` on the change? Check each run it names in `test_runs`; a work
    with no `test_runs` made no call of `run_tests`.
@@ -17,13 +17,16 @@ repository's rules. Do not review the code or the design tree.
    shows?
 3. For each test the change removes, skips, narrows or weakens: is what it checked still checked, or is a technical
    reason given?
-4. Is the time of the change's tests worth a question? Judge it from `test_times`: it says what the CI measured of the
-   tests the work's runs reported and where they stand among the project's tests. Where it shows time worth asking
+4. Is the time of the change's tests worth a question? Judge it from `test_times`. Where it shows time worth asking
    about, list the tests in one point, each with what it must show it catches that no other test catches and why it
-   cannot be smaller, faster or folded into another. A test in the diff that `test_times` does not list was not
-   measured: say what must be shown. Where `test_times` says the host gives no test's time, ask nothing about time.
+   cannot be smaller, faster or folded into another. Where `test_times` says the host gives no test's time, ask nothing
+   about time.
 5. Where the cost per operation or request can change, is what could get slower measured?
-6. Does the change touch a kind that `needs_testing` names?
+6. Does the change need adversarial testing? Where the project's design tree has a principle `adversarial-testing`,
+   take it as the standard. Otherwise: yes where the change decides what a program accepts, rejects or produces for
+   inputs too many to list (a parser, a checker, a compiler, a runtime, the reading of a data format, concurrency,
+   security) and a wrong result would pass the engineer's own tests; no for wording, comments, documents, dead code
+   removed, renames, layout, and a fixed set of forms or cases that tests list.
 7. Does the reason of each file in `expected_files` show that the new value is what the plan or a specification gives,
    not what the code prints? Read the file's change with git, from main to `head`.
 

@@ -467,8 +467,9 @@ pub enum Back {
         asks: Vec<Ask>,
         #[serde(default)]
         found: Vec<Unmet>,
+        /// Boxed, so that the variant is not much larger than the others (the lint `large_enum_variant`).
         #[serde(default)]
-        said: Said,
+        said: Box<Said>,
         #[serde(default)]
         engine: Vec<Question>,
         /// A block a source outside the work writes, a new version of which what it writes waits for, where the

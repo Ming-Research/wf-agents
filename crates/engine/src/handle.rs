@@ -636,7 +636,7 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
                     handed: came.writes,
                     asks: came.asks,
                     found: came.found,
-                    said: came.said,
+                    said: Box::new(came.said),
                     engine: came.engine,
                     waits_for: came.waits_for,
                     read: came.read,
