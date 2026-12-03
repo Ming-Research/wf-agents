@@ -156,6 +156,10 @@ piece of code will change often, so this is not a principle. The measure of prin
 - A request that compiles a crate writes that crate's whole cache, and every crate above it writes its own. The bytes
   follow the lines of code the change reaches, not the size of the change. Only less code above the change, or
   storage that takes the bytes without a disk, lowers this bound.
+- Each test program holds its own copy of every library it uses, and three quarters of the programs' machine code
+  is such copies. What would hold the code once, a dynamic library, is paid for at every start of a program, and the
+  test runner starts one for each test. The copies stay; fewer bytes come from building fewer programs for a request
+  (principle 1) and from what each program carries (principle 6).
 - Another language does not remove the bound by itself. Go was measured the same way: it also compiles again every
   package above a change, and it keeps no cache inside a package.
 
@@ -287,6 +291,31 @@ The test programs linked with line tables, taken apart: debug sections were 70 i
 code 14, the names of symbols 10. Of the records of functions in one such program, 63 in a hundred belonged to the
 workspace's own crates, 14 to the bundled SQLite, 12 to third-party crates and 9 to the standard library. A program of
 ten lines built with no debug information still held 4.1 MB of the standard library's.
+
+What the static linking of the test programs costs, measured the same day on the 28 test programs of one whole build,
+without symbol names. Of their 282 MB of machine code, 217 MB stands in two or more programs; held once it would be
+24 MB. One low crate of 7.7 MB of code stands in the programs as 88 MB; the bundled SQLite as 21 MB, the standard
+library as 18 MB. Each way of copying less was built and run, every test one at a time on one core:
+
+| Way | The 28 programs, MB | Their links | The two programs of a request that changes the lowest crate | Every test run | One start of a test program, ms |
+|---|---|---|---|---|---|
+| As built now | 397 | 2.74 | 0.30 for 45.7 MB | 60.7 | 0.59 |
+| The standard library linked dynamically | 383 | 2.60 | 0.29 for 44.7 MB | 61.5 | 0.77 |
+| The workspace's crates as one dynamic library | 84, and the library 84 | 1.71 | 0.60 for 107 MB | 129.7 | 14.4 |
+| The same, the library's symbols bound inside it (`-Bsymbolic`) | the same | the same | the same | 69.1 | 1.68 |
+| The linker folds identical functions (`--icf=all`) | 361 | 3.52 | 0.39 for 42.1 MB | 59.2 | 0.59 |
+| The linker packs relative relocations (`-z pack-relative-relocs`) | 375 | 2.78 | 0.30 for 43.6 MB | 60.6 | 0.60 |
+| Both of the last two | 341 | 3.59 | 0.39 for 40.1 MB | 59.0 | 0.60 |
+| GNU ld in place of the toolchain's lld | 385 | 13.63 | 1.52 for 45.0 MB | 61.4 | 0.58 |
+
+One dynamic library removes the copies and costs more than it saves. The test runner starts a process for each test,
+3,987 of them, and each start of a program that uses the library resolves its symbols again: 96,524 of them, 87 in a
+hundred of the start. Bound inside the library that is 2,561 and the run is still 8.5 seconds longer, against 1
+second of links saved; and a request that changes any crate then links the whole library again, 107 MB where it
+writes 46 now. rustc also refuses a dynamic library for each crate (a third-party crate would be in two of them), and
+one library for all crates does not export the C functions of SQLite that the test programs call. One test program
+for the workspace was worked out and not built: it would hold 90 MB of machine code, and every request would link it,
+where the request above links 46 MB.
 
 A second Rust project of another shape, measured the same way on 2 December 2026: Whitefoot's compiler, 345,000
 lines in one crate, built optimised with debug assertions. Its fast check kept a directory for each work, copied from
