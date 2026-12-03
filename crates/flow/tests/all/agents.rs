@@ -4,12 +4,43 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use flow::InputKind;
-use flow::agents::{self, Declaration, OfTheLine, OfTheReturn, Only, Part, SessionPart, ToldAs};
+use flow::agents::{self, Declaration, OfTheLine, OfTheReturn, SessionPart, ToldAs};
 
-/// The directory of the tests' flows, beside which the files are.
+/// The directory of the repository's flows, beside which the files are: the one place what the engine says to every
+/// agent is written, which every test of it reads.
 fn beside() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/project")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow")
+}
+
+/// A file of `agents/` beside the repository's flows as the TOML reader alone reads it, the reference that the engine's
+/// reading of it is held to.
+fn raw(file: &str) -> toml::Value {
+    let text = fs::read_to_string(beside().join("agents").join(file)).unwrap();
+    toml::Value::Table(text.parse().unwrap_or_else(|e| panic!("{file}: {e}")))
+}
+
+/// The strings of a TOML array.
+fn list_of(value: &toml::Value) -> Vec<String> {
+    (value.as_array().unwrap().iter())
+        .map(|v| v.as_str().unwrap().to_string())
+        .collect()
+}
+
+/// Whether a name as a Rust variant says it (`TempFiles`) is the name a file writes it as (`temp_files`).
+fn same_name(variant: &dyn std::fmt::Debug, file: &str) -> bool {
+    format!("{variant:?}").to_lowercase() == file.replace('_', "")
+}
+
+/// The stems of the `.toml` files of a directory under `agents/`, in order: the names of the things that directory
+/// defines, one to a file.
+fn stems(dir: &str) -> Vec<String> {
+    let mut found: Vec<String> = (fs::read_dir(beside().join("agents").join(dir)).unwrap())
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|e| e == "toml"))
+        .map(|path| path.file_stem().unwrap().to_str().unwrap().to_string())
+        .collect();
+    found.sort();
+    found
 }
 
 /// The text of the declaration of the tests' project.
@@ -22,7 +53,8 @@ fn declared(text: &str) -> Result<Declaration, String> {
     Declaration::read(text, "main:wf-agents.toml", &agents::read(&beside()).unwrap())
 }
 
-/// A copy of the files beside the flows, in a directory of the test's own, which the test may change.
+/// A copy of the files beside the repository's flows, in a directory of the test's own, which the test may change: its
+/// `agents/`, which is all a read of them takes.
 fn copy(name: &str) -> PathBuf {
     fn copy_dir(from: &Path, to: &Path) {
         fs::create_dir_all(to).unwrap();
@@ -38,175 +70,239 @@ fn copy(name: &str) -> PathBuf {
     }
     let dir = std::env::temp_dir().join(format!("flow-agents-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
-    copy_dir(&beside(), &dir);
+    copy_dir(&beside().join(agents::AGENTS_DIR), &dir.join(agents::AGENTS_DIR));
     dir
 }
 
+// Each file beside the flows is read into the shape the engine uses it by, and each value in the shape is the one the
+// file holds: the reference is the files themselves, read by the TOML reader alone, so that a field the reading drops,
+// renames or takes from another file fails here, and no test holds a copy of the words.
 #[test]
 fn what_the_engine_says_to_every_agent_is_read_from_its_files_beside_the_flows() {
     let read = agents::read(&beside()).unwrap();
     assert_eq!(read.root, beside());
-    assert_eq!(read.installation.names, ["owner.language"]);
+    assert_eq!(read.installation.names, list_of(&raw("installation.toml")["names"]));
 
+    let session = raw("session.toml");
+    let named: Vec<String> = (session["parts"].as_array().unwrap().iter())
+        .map(|part| {
+            let (kind, name) = part.as_table().unwrap().iter().next().unwrap();
+            match kind.as_str() {
+                "line" | "returns" => kind.clone(),
+                _ => format!("{kind} {}", name.as_str().unwrap()),
+            }
+        })
+        .collect();
     let parts: Vec<String> = (read.session.parts.iter())
         .map(|part| match part {
             SessionPart::Project(p) => format!("project {}", p.project),
-            SessionPart::Line(l) => format!("line {:?}", l.line),
+            SessionPart::Line(_) => "line".to_string(),
             SessionPart::Words(w) => format!("words {}", w.words),
-            SessionPart::Returns(r) => format!("returns {:?}", r.returns),
+            SessionPart::Returns(_) => "returns".to_string(),
         })
         .collect();
-    assert_eq!(
-        parts,
-        [
-            "project guide",
-            "project constitution",
-            "line Rules",
-            "words how_you_work_here.md",
-            "returns HowYouReturn",
-        ]
+    assert_eq!(parts, named);
+    assert!(
+        (read.session.parts.iter())
+            .any(|p| matches!(p, SessionPart::Returns(r) if r.returns == OfTheReturn::HowYouReturn))
     );
-    assert!(matches!(&read.session.parts[4], SessionPart::Returns(r) if r.returns == OfTheReturn::HowYouReturn));
-    assert!(matches!(&read.session.parts[2], SessionPart::Line(l) if l.line == OfTheLine::Rules));
-    assert_eq!(read.session.heading, "# `{path}`\n\n{text}");
-    assert_eq!(
-        read.words["how_you_work_here.md"],
-        "Work in the engine as these words say.\n"
-    );
-    assert_eq!(read.your_line.reads_only, "You only read.");
-    assert_eq!(read.refused.commands, ["git push", agents::PROGRAM_SLOT]);
-    assert_eq!(
-        read.refused.environment,
-        std::collections::BTreeMap::from([("GIT_ALLOW_PROTOCOL".to_string(), "none".to_string())])
-    );
-    assert_eq!(
-        read.allowed.may,
-        [
-            agents::Ability::Shell,
-            agents::Ability::Files,
-            agents::Ability::TempFiles,
-            agents::Ability::Web,
-            agents::Ability::Subagents
-        ]
-    );
-    assert_eq!(read.your_line.tests_only, " Tests only: {paths}.");
-    assert_eq!(read.your_line.protected_read, " Read protected: {paths}.");
-    assert_eq!(read.your_line.expected, " Expected: {paths}.");
-    assert_eq!(read.your_line.say, " Of {path} say {say}.");
+    assert!((read.session.parts.iter()).any(|p| matches!(p, SessionPart::Line(l) if l.line == OfTheLine::Rules)));
+    assert_eq!(read.session.heading, session["heading"].as_str().unwrap());
+    let mut words = 0;
+    for part in &read.session.parts {
+        if let SessionPart::Words(w) = part {
+            let file = fs::read_to_string(beside().join("agents").join(&w.words)).unwrap();
+            assert_eq!(read.words[&w.words], file, "{}", w.words);
+            words += 1;
+        }
+    }
+    assert!(words > 0, "the session names words");
 
-    let rules: Vec<(&str, &str, &str)> = (read.rules.iter())
-        .map(|(name, set)| (name.as_str(), set.file.as_str(), set.text.as_str()))
+    let line = raw("your_line.toml");
+    for (said, key) in [
+        (&read.your_line.reads_only, "reads_only"),
+        (&read.your_line.tests_only, "tests_only"),
+        (&read.your_line.expected, "expected"),
+        (&read.your_line.protected_read, "protected_read"),
+        (&read.your_line.say, "say"),
+    ] {
+        assert_eq!(said, line[key].as_str().unwrap(), "{key}");
+    }
+    let refused = raw("refused.toml");
+    assert_eq!(read.refused.commands, list_of(&refused["commands"]));
+    assert!(read.refused.commands.iter().any(|c| c == agents::PROGRAM_SLOT));
+    let environment: BTreeMap<String, String> = (refused["environment"].as_table().unwrap().iter())
+        .map(|(name, value)| (name.clone(), value.as_str().unwrap().to_string()))
         .collect();
-    assert_eq!(
-        rules,
-        [
-            ("engineering", "engineering.md", "Test what you change.\n"),
-            ("general", "general.md", "Say one thing per sentence.\n"),
-        ]
-    );
+    assert_eq!(read.refused.environment, environment);
+    let may: Vec<String> = (read.allowed.may.iter())
+        .map(|a| format!("{a:?}").to_lowercase())
+        .collect();
+    let allowed: Vec<String> = list_of(&raw("allowed.toml")["may"])
+        .iter()
+        .map(|a| a.replace('_', ""))
+        .collect();
+    assert_eq!(may, allowed);
 
+    let mut rules: Vec<(String, String, String)> = (read.rules.iter())
+        .map(|(name, set)| (name.clone(), set.file.clone(), set.text.clone()))
+        .collect();
+    let mut written: Vec<(String, String, String)> = (raw("rules/rules.toml").as_table().unwrap().iter())
+        .map(|(name, set)| {
+            let file = set["file"].as_str().unwrap();
+            let text = fs::read_to_string(beside().join("agents/rules").join(file)).unwrap();
+            (name.clone(), file.to_string(), text)
+        })
+        .collect();
+    rules.sort();
+    written.sort();
+    assert!(!rules.is_empty());
+    assert_eq!(rules, written);
+
+    let returns = raw("return/return.toml");
+    assert_eq!(read.returns.form.outcome, list_of(&returns["form"]["outcome"]));
     assert_eq!(
-        read.returns.form.outcome,
-        ["dealt_with", "summary", "meaning_unchanged", agents::OUTPUTS]
+        read.returns.form.outcome.last().map(String::as_str),
+        Some(agents::OUTPUTS),
+        "the blocks a cell writes come last"
     );
-    assert_eq!(read.returns.how_you_return.listed, ["summary"]);
-    assert_eq!(read.returns.how_you_return.reads, ["summary"]);
-    assert_eq!(read.returns.how_you_return.tools, "## What you may ask the engine for");
-    assert_eq!(read.returns.outputs.none, "This cell writes no block.");
-    assert_eq!(read.sent_back.heading, "## Sent back");
-    assert_eq!(read.sent_back.item, "- {text}");
-    assert_eq!(read.sent_back.faults.not_watched, "`{name}` does not run this cell.");
-    assert_eq!(read.sent_back.unread.requests_not_a_list, "`{name}` has no list");
+    let how = &returns["how_you_return"];
+    assert_eq!(read.returns.how_you_return.listed, list_of(&how["listed"]));
+    assert_eq!(read.returns.how_you_return.reads, list_of(&how["reads"]));
+    assert_eq!(read.returns.how_you_return.tools, how["tools"].as_str().unwrap());
+    assert_eq!(read.returns.outputs.none, returns["outputs"]["none"].as_str().unwrap());
+    let sent = raw("return/sent_back.toml");
+    assert_eq!(read.sent_back.heading, sent["heading"].as_str().unwrap());
+    assert_eq!(read.sent_back.item, sent["item"].as_str().unwrap());
+    assert_eq!(
+        read.sent_back.faults.not_watched,
+        sent["faults"]["not_watched"].as_str().unwrap()
+    );
     assert_eq!(
         read.sent_back.faults.not_answerable,
-        "`{name}` cannot be answered here."
+        sent["faults"]["not_answerable"].as_str().unwrap()
     );
-    assert_eq!(read.asks.protected.name, "protected_files");
-    assert_eq!(read.asks.protected.options.len(), 2);
     assert_eq!(
-        read.fields.keys().map(String::as_str).collect::<Vec<_>>(),
-        ["dealt_with", "meaning_unchanged", "outputs", "summary"]
+        read.sent_back.unread.requests_not_a_list,
+        sent["unread"]["requests_not_a_list"].as_str().unwrap()
     );
-    let dealt_with = &read.fields["dealt_with"];
-    assert!(dealt_with.required);
-    assert_eq!(dealt_with.told, ToldAs::Alone);
-    assert_eq!(dealt_with.shape["type"].as_str(), Some("array"));
-    let summary = &read.fields["summary"];
-    assert!(!summary.required);
+    let asks = raw("asks.toml");
+    assert_eq!(read.asks.protected.name, asks["protected"]["name"].as_str().unwrap());
+    assert_eq!(
+        read.asks.protected.options.len(),
+        asks["protected"]["options"].as_array().unwrap().len()
+    );
+
+    assert_eq!(read.fields.keys().cloned().collect::<Vec<_>>(), stems("return/fields"));
+    for (name, field) in &read.fields {
+        let file = raw(&format!("return/fields/{name}.toml"));
+        let required = file.get("required").and_then(toml::Value::as_bool).unwrap_or(false);
+        assert_eq!(field.required, required, "{name}");
+        assert!(same_name(&field.told, file["told"].as_str().unwrap()), "{name}");
+        assert_eq!(field.shape["type"].as_str(), file["shape"]["type"].as_str(), "{name}");
+    }
+    assert!(read.fields["dealt_with"].required);
+    assert_eq!(read.fields["dealt_with"].told, ToldAs::Alone);
     assert_eq!(read.fields["meaning_unchanged"].told, ToldAs::WithOutputs);
 
-    assert_eq!(
-        read.tools.keys().map(String::as_str).collect::<Vec<_>>(),
-        ["answers", "query"]
-    );
-    assert_eq!(read.tools["query"].request["required"][0].as_str(), Some("sql"));
-    assert_eq!(read.tools["query"].defines, ["rows", "cut", "substr"]);
-    assert!(read.tools["answers"].defines.is_empty());
-    let given = read.tools["answers"]
-        .given
-        .as_ref()
-        .expect("how much of a result is given");
-    assert_eq!(
-        (given.bound, given.cut.as_str()),
-        (40, "(Cut: {given} of {size} bytes.)")
-    );
-    assert_eq!(read.tools["answers"].unread, None);
+    assert_eq!(read.tools.keys().cloned().collect::<Vec<_>>(), stems("tools"));
+    for (name, tool) in &read.tools {
+        let file = raw(&format!("tools/{name}.toml"));
+        assert_eq!(tool.words, file["words"].as_str().unwrap(), "{name}");
+        assert_eq!(
+            tool.defines,
+            file.get("defines").map(list_of).unwrap_or_default(),
+            "{name}"
+        );
+        let bytes = file.get("given_bytes").map(|v| v.as_integer().unwrap());
+        assert_eq!(tool.given_bytes.map(|b| b as i64), bytes, "{name}");
+        assert_eq!(tool.request, file["request"], "{name}");
+        assert_eq!(
+            tool.unread.as_deref(),
+            file.get("unread").map(|v| v.as_str().unwrap()),
+            "{name}"
+        );
+        assert_eq!(tool.given.is_some(), file.get("given").is_some(), "{name}");
+        if let Some(given) = &tool.given {
+            assert_eq!(
+                given.bound as i64,
+                file["given"]["bound"].as_integer().unwrap(),
+                "{name}"
+            );
+            assert_eq!(given.cut, file["given"]["cut"].as_str().unwrap(), "{name}");
+        }
+    }
+    assert!(read.tools["query"].given_bytes.is_some());
+    assert!(read.tools["run_tests"].given.is_some());
 
-    let message: Vec<(Part, Option<InputKind>, Option<Only>)> = (read.message.parts.iter())
-        .map(|part| (part.part, part.kind, part.only))
-        .collect();
+    let message = raw("message/message.toml");
+    let written = message["parts"].as_array().unwrap();
+    assert_eq!(read.message.parts.len(), written.len());
+    for (part, file) in read.message.parts.iter().zip(written) {
+        let name = file["part"].as_str().unwrap();
+        assert!(same_name(&part.part, name), "{name}");
+        let kind = part.kind.map(|k| format!("{k:?}").to_lowercase());
+        assert_eq!(
+            kind,
+            file.get("kind").map(|k| k.as_str().unwrap().replace('_', "")),
+            "{name}"
+        );
+        let only = part.only.map(|o| format!("{o:?}").to_lowercase());
+        assert_eq!(
+            only,
+            file.get("only").map(|o| o.as_str().unwrap().replace('_', "")),
+            "{name}"
+        );
+        for (said, key) in [
+            (&part.text, "text"),
+            (&part.conflict, "conflict"),
+            (&part.set_aside, "set_aside"),
+            (&part.uncommitted, "uncommitted"),
+            (&part.merging, "merging"),
+            (&part.failed, "failed"),
+            (&part.each, "each"),
+            (&part.between, "between"),
+            (&part.held, "held"),
+            (&part.since, "since"),
+            (&part.changed_one, "changed_one"),
+            (&part.changed_many, "changed_many"),
+            (&part.does, "do"),
+            (&part.after, "after"),
+        ] {
+            let held = file.get(key).map(|v| v.as_str().unwrap());
+            assert_eq!(said.as_deref(), held, "{name} {key}");
+        }
+    }
+    for (said, key) in [
+        (&read.message.compacted, "compacted"),
+        (&read.message.said, "said"),
+        (&read.message.hurried, "hurried"),
+    ] {
+        assert_eq!(said, message[key].as_str().unwrap(), "{key}");
+    }
+    assert_eq!(read.results.none, raw("message/results.toml")["none"].as_str().unwrap());
+    let given = raw("message/given.toml");
+    assert_eq!(read.given.choice, given["choice"].as_str().unwrap());
     assert_eq!(
-        message,
-        [
-            (Part::Taken, None, Some(Only::AfterHandIn)),
-            (Part::Heading, None, None),
-            (Part::Main, Some(InputKind::Latest), Some(Only::TakesMain)),
-            (Part::Context, None, None),
-            (Part::Outputs, Some(InputKind::Latest), None),
-            (Part::Task, Some(InputKind::Latest), None),
-            (Part::Results, None, None),
-            (Part::SentBack, None, None),
-            (Part::New, None, None),
-        ]
-    );
-    assert_eq!(read.message.parts[8].does.as_deref(), Some(": {do}"));
-    // What the line of a datum new to the cell says of its versions: the one last consumed, and each that changed its
-    // meaning, one or several.
-    let new = &read.message.parts[8];
-    assert_eq!(new.since.as_deref(), Some(", new since version {last}"));
-    assert_eq!(
-        new.changed_one.as_deref(),
-        Some(", version {changed} changed its meaning")
+        read.given.last_and_latest.text,
+        given["last_and_latest"]["text"].as_str().unwrap()
     );
     assert_eq!(
-        new.changed_many.as_deref(),
-        Some(", versions {changed} changed their meaning")
+        read.given.last_and_latest.whole.as_deref(),
+        given["last_and_latest"].get("whole").map(|v| v.as_str().unwrap())
     );
-    assert_eq!(new.between.as_deref(), Some(", "));
-    assert_eq!(read.message.parts[0].between.as_deref(), Some(", "));
-    assert_eq!(read.message.compacted, "Compacted: the round again.");
-    assert_eq!(read.results.none, "(none)");
-    let main = read
-        .message
-        .parts
-        .iter()
-        .find(|p| p.part == Part::Main)
-        .expect("the part main");
-    assert!(main.text.as_deref().is_some_and(|t| t.contains("{merge}")));
-    assert_eq!(read.given.choice, ", with the value `{value}`");
-    assert!(read.given.last_and_latest.text.contains("{diff}"));
-    assert!(
-        read.given
-            .last_and_latest
-            .whole
-            .as_deref()
-            .is_some_and(|w| w.contains("{content}"))
+    assert_eq!(
+        read.given.latest.whole.as_deref(),
+        given["latest"].get("whole").map(|v| v.as_str().unwrap())
     );
-    assert_eq!(read.given.latest.whole, None);
 
-    assert_eq!(read.acts.check.values.passed, "yes");
-    assert!(read.acts.merge.text.contains("{branch}"));
-    assert_eq!(read.commits.name, "wf-agents");
+    let check = raw("acts/check.toml");
+    assert_eq!(
+        read.acts.check.values.passed,
+        check["values"]["passed"].as_str().unwrap()
+    );
+    assert_eq!(read.acts.merge.text, raw("acts/merge.toml")["text"].as_str().unwrap());
+    assert_eq!(read.commits.name, raw("commits.toml")["name"].as_str().unwrap());
 }
 
 #[test]
@@ -430,8 +526,8 @@ fn what_agents_may_do_and_are_refused_is_read_from_words_and_one_slot_and_nothin
         ),
         (
             "refused.toml",
-            "GIT_ALLOW_PROTOCOL",
-            "\"A-B\"",
+            "GIT_ALLOW_PROTOCOL = ",
+            "\"A-B\" = ",
             "\"A-B\" is no name of a variable",
         ),
         (
@@ -1218,9 +1314,9 @@ fn a_part_of_the_session_that_names_a_datum_is_refused() {
 #[test]
 fn each_field_the_form_and_told_name_is_a_field_of_the_return() {
     for (name, from, to) in [
-        ("form", "\"meaning_unchanged\", \"outputs\"", "\"answer\", \"outputs\""),
-        ("listed", "listed = [\"summary\"]", "listed = [\"summary\", \"notes\"]"),
-        ("reads", "reads = [\"summary\"]", "reads = [\"words\"]"),
+        ("form", "\"meaning_unchanged\"", "\"answer\""),
+        ("listed", "listed = [", "listed = [\"notes\", "),
+        ("reads", "reads = [\"protected_changes\"]", "reads = [\"words\"]"),
     ] {
         let dir = copy(name);
         let returns = dir.join("agents/return/return.toml");

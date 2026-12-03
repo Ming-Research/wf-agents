@@ -4008,7 +4008,7 @@ mod tests {
         };
         let mut table = settings.program().clone();
         table.prices = [("claude-sonnet-5-5".to_string(), prices)].into();
-        settings.agents.programs.insert("uncached".to_string(), table);
+        settings.agents.programs.insert("codex".to_string(), table);
         let in_use = settings.in_use(programs()).expect("the sample names Claude");
         let agents = Agents::with_clock(
             settings,
@@ -4019,8 +4019,8 @@ mod tests {
             Arc::new(service::KeptTokens::new()),
             Arc::new(service::TokioClock::new(work::Time(0))),
         );
-        let given = (agents.inner.given_prices(&crate::settings::tests::Uncached)).expect("it reports no cost");
-        let priced = ("uncached".to_string(), "claude-sonnet-5-5".to_string());
+        let given = (agents.inner.given_prices(&codex::Codex)).expect("it reports no cost");
+        let priced = ("codex".to_string(), "claude-sonnet-5-5".to_string());
         assert_eq!(given.get(&priced), Some(&prices.prices()));
         assert_eq!(
             agents.inner.given_prices(&claude::Claude),
@@ -5105,7 +5105,8 @@ mod tests {
         // The program's first partial message of a call of its own agent, which tells the call's prompt.
         const CALL: &str = r#"{"type":"stream_event","event":{"type":"message_start","message":{"usage":{"input_tokens":2,"cache_read_input_tokens":90,"cache_creation_input_tokens":8}}},"parent_tool_use_id":null}"#;
         let before_of = |init: serde_json::Value| {
-            let mut stream = cli::Stream::default();
+            let claude: Arc<dyn program::Program> = Arc::new(claude::Claude);
+            let mut stream = cli::Stream::of(&claude);
             stream.line(init.to_string().as_bytes());
             stream.line(CALL.as_bytes());
             measures(&stream, 10, BTreeMap::new(), false, false)

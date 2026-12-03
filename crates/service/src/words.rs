@@ -290,6 +290,10 @@ fn unchangeable_words(item: ItemNumber, why: &Unchangeable) -> String {
         Unchangeable::MergingItself => format!(
             "the work of {item} is merging, and a merge outside the engine would end it twice: wait until it has merged"
         ),
+        Unchangeable::MergeUnderWay => format!(
+            "the merge of the work of {item} is under way and counts if it lands, so it is not cancelled now: cancel \
+             again if the work does not merge"
+        ),
         Unchangeable::Merging(on) => format!(
             "the work of {item} is merging, and a merged item depends on nothing that has not ended: {item} cannot \
              depend on {on}, which has not ended"
@@ -466,7 +470,7 @@ mod tests {
         let item = ItemNumber(7);
         let on = ItemNumber(3);
         let n = |numbers: &[u64]| numbers.iter().map(|n| ItemNumber(*n)).collect::<Vec<_>>();
-        let cases: [(Unchangeable, &[&str]); 15] = [
+        let cases: [(Unchangeable, &[&str]); 16] = [
             (Unchangeable::Ended(End::Merged), &["#7 has merged", "takes no change"]),
             (
                 Unchangeable::Ended(End::MergedOutside),
@@ -475,6 +479,14 @@ mod tests {
             (
                 Unchangeable::MergingItself,
                 &["work of #7 is merging", "merge outside the engine would end it twice"],
+            ),
+            (
+                Unchangeable::MergeUnderWay,
+                &[
+                    "merge of the work of #7 is under way",
+                    "counts if it lands",
+                    "cancel again",
+                ],
             ),
             (
                 Unchangeable::Ended(End::Cancelled),
@@ -525,7 +537,7 @@ mod tests {
             says(&words, parts);
             all.insert(words);
         }
-        assert_eq!(all.len(), 15, "two reasons are said alike: {all:?}");
+        assert_eq!(all.len(), 16, "two reasons are said alike: {all:?}");
     }
 
     #[test]

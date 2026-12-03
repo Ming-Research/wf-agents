@@ -40,6 +40,9 @@ mod answering;
 #[cfg(test)]
 mod ends;
 pub(crate) mod failing;
+mod line;
+
+pub use line::{Line, LineWatch, RECENT};
 
 use answering::Answering;
 
@@ -142,6 +145,10 @@ struct Inner<H> {
     held: Held<(WorkNumber, RunId, usize), RoundReply>,
     /// Told after each merge, so that the watch of main looks at once.
     merged: Notify,
+    /// Told after each merge, so that the watch of main's first-parent commits looks at once.
+    lined: Notify,
+    /// What the watch of main's first-parent commits keeps between its looks.
+    line: line::Kept,
     protecting: Protecting,
     /// The look at the network to the host; none where no network reaches it.
     look: Option<Arc<dyn service::Network>>,
@@ -170,6 +177,8 @@ impl<H: Host> Acts<H> {
                 repository: Arc::new(Mutex::new(())),
                 held: Held::new(),
                 merged: Notify::new(),
+                lined: Notify::new(),
+                line: line::Kept::default(),
                 protecting: Protecting::default(),
                 look: None,
                 known: changed::Known::default(),
@@ -510,8 +519,9 @@ impl<H: Host> Inner<H> {
                 }
                 let checked = passed(&round.flow, &round.kept, &words.check)?;
                 let merged = merge(&host, &branch, checked.as_deref(), &self.repository).await;
-                // Merged or refused for a moved main, the watch looks at main at once.
+                // Merged or refused for a moved main, the watches look at main at once.
                 self.merged.notify_one();
+                self.lined.notify_one();
                 let merged = merged_or_failed(merged, &project.main, &words.merge);
                 let merged = merged?;
                 // What the check found of the commit it judged holds of the commit the merge landed where the two have
@@ -2054,6 +2064,13 @@ pub(crate) mod tests {
         async fn open_pulls(&self) -> Result<Option<Vec<service::OpenPull>>, String> {
             self.fake.open_pulls().await
         }
+
+        async fn main_pulls(
+            &self,
+            commits: &[String],
+        ) -> Result<Option<std::collections::BTreeMap<String, Vec<u64>>>, String> {
+            self.fake.main_pulls(commits).await
+        }
     }
 
     // Making the worktree runs the filters the repository's configuration names for the files checked out, whatever the
@@ -2536,17 +2553,18 @@ pub(crate) mod tests {
         }
     }
 
-    /// A repository whose main holds this repository's own design tree, and the research the tree names as its data, as
-    /// the checkout the tests run in has them, and a work started on it that adds an entry of its own to the tree: the
-    /// size, the nested directories and the rules of a real tree, which the small trees of the other tests have none of.
+    /// A repository whose main holds this repository's own design tree, and the research and the documents the tree
+    /// names as its data, as the checkout the tests run in has them, and a work started on it that adds an entry of its
+    /// own to the tree: the size, the nested directories and the rules of a real tree, which the small trees of the
+    /// other tests have none of.
     async fn adding_to_the_design_tree_of_this_repository(repo: &Repo) -> (Place, String) {
         let dir = &repo.project.repo;
         // The tree's rules want the files its entries name as their data to be in the repository too.
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        for part in ["design", "research"] {
+        for part in ["design", "research", "docs"] {
             copy_dir(&root.join(part), &dir.join(part));
         }
-        run(dir, &["add", "design", "research"]);
+        run(dir, &["add", "design", "research", "docs"]);
         run(dir, &["commit", "-q", "-m", "The design tree"]);
         let main = run(dir, &["rev-parse", "main"]);
         let started = start_with(repo, &Fake::new(&main)).await.unwrap();
@@ -3437,6 +3455,236 @@ pub(crate) mod tests {
             .await
             .expect("said after the merge");
         assert_eq!(again, first);
+        watching.abort();
+    }
+
+    /// Commits the file in the repository at the time, a stretch of seconds since 1970: its author and its committer.
+    fn commit_at(dir: &std::path::Path, file: &str, seconds: u64) -> String {
+        std::fs::write(dir.join(file), file).expect("the file is written");
+        run(dir, &["add", file]);
+        let date = format!("{seconds} +0000");
+        let committed = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(["commit", "-q", "-m", &format!("Write {file}")])
+            .env("GIT_AUTHOR_DATE", &date)
+            .env("GIT_COMMITTER_DATE", &date)
+            .output()
+            .expect("git runs");
+        assert!(
+            committed.status.success(),
+            "{}",
+            String::from_utf8_lossy(&committed.stderr)
+        );
+        run(dir, &["rev-parse", "HEAD"])
+    }
+
+    /// A clock that reads the same time at every look, or fails to read.
+    struct Still(Result<u64, String>);
+
+    impl service::Clock for Still {
+        fn now(&self) -> Result<work::Time, String> {
+            self.0.clone().map(work::Time)
+        }
+    }
+
+    /// The seconds since 1970 that the still clock of the line watch's tests reads.
+    const NOW_SECONDS: u64 = 2_000_000_000;
+
+    fn still() -> Arc<dyn service::Clock> {
+        Arc::new(Still(Ok(NOW_SECONDS * 1000)))
+    }
+
+    /// The acts of the repository on this host, and the first look of the watch of its first-parent commits, by this
+    /// clock.
+    async fn first_look(
+        repo: &Repo,
+        host: &Arc<Fake>,
+        clock: Arc<dyn service::Clock>,
+    ) -> (
+        Acts<Fake>,
+        tokio::task::JoinHandle<()>,
+        tokio::sync::mpsc::UnboundedReceiver<Line>,
+        Line,
+    ) {
+        let acts = Acts::new(
+            host.clone(),
+            repo.project.clone(),
+            repo.data.clone(),
+            "0a1b2c3d".to_string(),
+            words(),
+        );
+        let (said, mut heard) = tokio::sync::mpsc::unbounded_channel();
+        let watching = tokio::spawn(acts.line_watch(Duration::from_secs(3600), clock).run(move |line| {
+            let _ = said.send(line);
+        }));
+        let first = next_line(&mut heard).await;
+        (acts, watching, heard, first)
+    }
+
+    /// What the watch says next, within ten seconds of real time.
+    async fn next_line(heard: &mut tokio::sync::mpsc::UnboundedReceiver<Line>) -> Line {
+        tokio::time::timeout(Duration::from_secs(10), heard.recv())
+            .await
+            .expect("the watch says something")
+            .expect("the watch is going")
+    }
+
+    /// The commits the fake host was asked the pull requests of, one list for each time it was asked.
+    fn pull_asks(host: &Fake) -> Vec<Vec<String>> {
+        (host.asked().into_iter())
+            .filter_map(|asked| match asked {
+                Asked::MainPulls(commits) => Some(commits),
+                _ => None,
+            })
+            .collect()
+    }
+
+    // The watch of main's first-parent commits says each commit of the kept head of main, the earliest first, with its
+    // author and its first line, and the pull requests the host says it came in by: none for a commit it says none of.
+    // A few hundred milliseconds: a repository on disk and the fake host.
+    #[tokio::test]
+    async fn the_line_watch_says_the_first_parent_commits_with_the_pull_requests_the_host_says() {
+        let repo = Repo::new("true");
+        let base = run(&repo.project.repo, &["rev-parse", "main"]);
+        let next = commit(&repo.project.repo, "next.txt", "Next.\n");
+        let host = Arc::new(Fake::new(&next));
+        host.pulled(std::collections::BTreeMap::from([(next.clone(), vec![7, 9])]));
+        let (_, watching, _, first) = first_look(&repo, &host, still()).await;
+        let Ok(Some(commits)) = first else {
+            panic!("the commits are said: {first:?}");
+        };
+        assert_eq!(
+            commits.iter().map(|c| c.sha.as_str()).collect::<Vec<_>>(),
+            [base.as_str(), next.as_str()]
+        );
+        assert_eq!(commits[1].pulls, [7, 9]);
+        assert_eq!(commits[0].pulls, Vec::<u64>::new());
+        assert_eq!(commits[1].subject, "Write next.txt");
+        watching.abort();
+    }
+
+    // A commit the host answered a pull request for is asked of it once, and one it answered none for is asked again at the
+    // next look while its time is within the bound before the look, to the second, and not once it is a second past it:
+    // the host may not have tied a young commit to its pull request yet, an old one it has. The clock reads one time, so
+    // that the bound is tried at its edge. Fails where every commit is asked at each look, where none is asked again, or
+    // where the bound is off by a second.
+    #[tokio::test]
+    async fn the_line_watch_asks_again_only_of_a_young_commit_the_host_said_no_pull_request_of() {
+        let repo = Repo::new("true");
+        let bound = RECENT.as_secs();
+        let old = commit_at(&repo.project.repo, "old.txt", 1_000_000_000);
+        let past = commit_at(&repo.project.repo, "past.txt", NOW_SECONDS - bound - 1);
+        let edge = commit_at(&repo.project.repo, "edge.txt", NOW_SECONDS - bound);
+        let answered = commit_at(&repo.project.repo, "answered.txt", NOW_SECONDS);
+        let host = Arc::new(Fake::new(&answered));
+        host.pulled(std::collections::BTreeMap::from([(answered.clone(), vec![3])]));
+        let (acts, watching, mut heard, first) = first_look(&repo, &host, still()).await;
+        assert!(matches!(first, Ok(Some(_))), "{first:?}");
+        acts.inner.lined.notify_one();
+        let second = next_line(&mut heard).await;
+        assert!(matches!(second, Ok(Some(_))), "{second:?}");
+        let asks = pull_asks(&host);
+        assert_eq!(asks.len(), 2, "each look asks: {asks:?}");
+        for sha in [&old, &past, &edge, &answered] {
+            assert!(asks[0].contains(sha), "the first look asks of {sha}");
+        }
+        assert!(
+            asks[1].contains(&edge),
+            "a commit with no pull request, as young as the bound, is asked again"
+        );
+        assert!(!asks[1].contains(&past), "one a second older is not");
+        assert!(!asks[1].contains(&old), "an old one is not");
+        assert!(!asks[1].contains(&answered), "one with a pull request is not");
+        watching.abort();
+    }
+
+    // A clock that cannot be read is said with why at each look, never read as the start of 1970, which would take every
+    // commit for a young one; once it reads, the commits are said.
+    #[tokio::test]
+    async fn the_line_watch_says_why_a_look_cannot_tell_the_time() {
+        let repo = Repo::new("true");
+        let main = run(&repo.project.repo, &["rev-parse", "main"]);
+        let host = Arc::new(Fake::new(&main));
+        host.pulled(std::collections::BTreeMap::new());
+        let broken: Arc<dyn service::Clock> = Arc::new(Still(Err("the clock is set before 1970".to_string())));
+        let (_, watching, _, first) = first_look(&repo, &host, broken).await;
+        assert_eq!(first, Err("the clock is set before 1970".to_string()));
+        assert!(
+            pull_asks(&host).is_empty(),
+            "no commit is asked of while the time is not known"
+        );
+        watching.abort();
+    }
+
+    // A host that leaves a commit it was asked of out of its answer has not said that the commit came in by no pull
+    // request: the look says so, with the commit, and does not give the commit as one with none. Fails where a commit
+    // the host said nothing of is given with no pull request.
+    #[tokio::test]
+    async fn the_line_watch_says_it_when_the_host_leaves_a_commit_out_of_its_answer() {
+        let repo = Repo::new("true");
+        let main = run(&repo.project.repo, &["rev-parse", "main"]);
+        let host = Arc::new(Fake::new(&main));
+        host.pulled(std::collections::BTreeMap::new());
+        host.pulls_leaving_out(&main);
+        let (_, watching, _, first) = first_look(&repo, &host, still()).await;
+        let Err(why) = first else {
+            panic!("a commit the host said nothing of is not given: {first:?}");
+        };
+        assert!(why.contains(&main), "{why}");
+        watching.abort();
+    }
+
+    // A host that has no pull requests is said so, not as commits that came in by none; one that cannot say is said with
+    // why at each look, and once it can, the commits.
+    #[tokio::test]
+    async fn the_line_watch_says_a_host_with_no_pull_requests_and_why_a_host_cannot_say() {
+        let repo = Repo::new("true");
+        let main = run(&repo.project.repo, &["rev-parse", "main"]);
+        let host = Arc::new(Fake::new(&main));
+        let (acts, watching, mut heard, first) = first_look(&repo, &host, still()).await;
+        assert_eq!(first, Ok(None));
+        host.pulls_unsaid("GitHub is not reached");
+        acts.inner.lined.notify_one();
+        assert_eq!(next_line(&mut heard).await, Err("GitHub is not reached".to_string()));
+        host.pulled(std::collections::BTreeMap::new());
+        acts.inner.lined.notify_one();
+        assert!(matches!(next_line(&mut heard).await, Ok(Some(_))));
+        watching.abort();
+    }
+
+    // The watch asks the host with the repository let go, so that a host slow to answer holds no act and no tool of the
+    // repository. Fails where the lock is held while the host is asked.
+    #[tokio::test]
+    async fn the_line_watch_does_not_hold_the_repository_while_the_host_answers() {
+        let repo = Repo::new("true");
+        let main = run(&repo.project.repo, &["rev-parse", "main"]);
+        let until = Arc::new(Notify::new());
+        let host = Arc::new(Fake::new(&main).holding_pulls(until.clone()));
+        host.pulled(std::collections::BTreeMap::new());
+        let acts = Acts::new(
+            host.clone(),
+            repo.project.clone(),
+            repo.data.clone(),
+            "0a1b2c3d".to_string(),
+            words(),
+        );
+        let (said, mut heard) = tokio::sync::mpsc::unbounded_channel();
+        let watching = tokio::spawn(acts.line_watch(Duration::from_secs(3600), still()).run(move |line| {
+            let _ = said.send(line);
+        }));
+        let began = std::time::Instant::now();
+        while pull_asks(&host).is_empty() {
+            assert!(began.elapsed() < Duration::from_secs(10), "the host is asked");
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        let free = acts.repository();
+        assert!(
+            free.try_lock().is_ok(),
+            "the repository is free while the host is asked"
+        );
+        until.notify_one();
+        assert!(matches!(next_line(&mut heard).await, Ok(Some(_))));
         watching.abort();
     }
 
