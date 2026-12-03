@@ -1,0 +1,251 @@
+//! The tool `version` on a work of a small flow taken through the engine's loop, in the words beside the repository's
+//! flows: what a call gives, what its result keeps, and what a round is given of it.
+
+use std::path::Path;
+
+use context::sim::{Given, Sim};
+use flow::{Has, Source};
+
+use super::*;
+
+const FLOW: &str = r#"
+name = "versions"
+order = ["plan", "review"]
+
+[limits]
+runs = 100
+returns = 100
+calls = 100
+
+[lines.engineer]
+[lines.reviewer]
+
+[blocks.request]
+people = true
+
+[blocks.notes]
+people = true
+
+[blocks.plan]
+
+[blocks.verdict]
+values = ["yes", "no"]
+
+[every_agent]
+reads = ["notes"]
+
+[every_agent.kinds]
+notes = "latest"
+"#;
+
+const PLAN: &str = r#"
+title = "Plan"
+kind = "agent"
+effort = "high"
+line = "engineer"
+task = "Write the plan."
+watches = ["request", "verdict"]
+outputs = ["plan"]
+tools = ["version"]
+
+[kinds]
+request = "latest"
+verdict = "latest"
+"#;
+
+const REVIEW: &str = r#"
+title = "Review"
+kind = "agent"
+effort = "high"
+line = "reviewer"
+task = "Review the plan."
+watches = ["plan"]
+outputs = ["verdict"]
+tools = ["version"]
+
+[kinds]
+plan = "last_and_latest"
+"#;
+
+/// The words beside the repository's flows, the tool's own file among them.
+fn beside() -> Agents {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
+    flow::agents::read(&root).expect("the files beside the flows are read")
+}
+
+/// A work of the small flow: the plan run by the request and the verdict, given the notes as every agent is; the
+/// review run by the plan.
+fn sim() -> Sim {
+    let source = Source {
+        flow: FLOW.to_string(),
+        cells: [("plan", PLAN), ("review", REVIEW)]
+            .map(|(id, text)| (id.to_string(), text.to_string()))
+            .into(),
+        ..Default::default()
+    };
+    let has = Has {
+        tools: [VERSION.to_string()].into(),
+        ..Has::default()
+    };
+    Sim::of(flow::compile(&source, &has).expect("the flow compiles"), beside())
+}
+
+/// Carries the round under way out: it is tried, and hands these blocks in. Gives the round.
+fn carry(sim: &mut Sim, blocks: &[(&str, &str, Option<&str>)]) -> Given {
+    let round = sim.round().expect("a round is under way");
+    sim.tries(&round, 1, Vec::new());
+    sim.hands_in(&round, blocks);
+    round
+}
+
+/// The work as far as the review's second round: the owner's notes and request, two plans and the review's verdict on
+/// the first. Gives the plan's second round and the review's.
+fn reviewed(second: &str) -> (Sim, Given, Given) {
+    let mut sim = sim();
+    sim.writes("notes", "Keep it short.");
+    sim.writes("request", "Greet the user.");
+    carry(&mut sim, &[("plan", "Greet by name.", None)]);
+    carry(&mut sim, &[("verdict", "Say why.", Some("no"))]);
+    let plan = carry(&mut sim, &[("plan", second, None)]);
+    let review = sim.round().expect("the review is entered again");
+    assert_eq!(review.cell.as_str(), "review");
+    (sim, plan, review)
+}
+
+/// The words of the tool, as its file beside the flows defines them.
+fn words() -> Words {
+    (Words::of(&beside()).expect("the tool's file says what it says")).expect("the files define the tool")
+}
+
+/// What the call of this round's run, of this request, gives, as its result keeps it.
+fn asked(sim: &Sim, round: &Given, input: &str) -> String {
+    words().answer(&sim.flow, &sim.work, round.run, input)
+}
+
+/// What a round is given of a call of the tool with this result, the call's whole kept in `dir`.
+async fn given_of(sim: &Sim, result: &str, dir: &Path) -> String {
+    let mut work = sim.work.clone();
+    let ask = Ask::Tool {
+        name: VERSION.to_string(),
+        input: String::new(),
+    };
+    work.calls.insert(CallId(900), Call::Asked(ask));
+    work.results.insert(CallId(900), result.to_string());
+    let given = super::given(&sim.flow, &beside(), &work, dir)
+        .await
+        .expect("the results are given");
+    given[&CallId(900)].clone()
+}
+
+// A request for a version of a datum the asking cell is given, by its number among the datum's versions, keeps that
+// version by the place that wrote it, not its content; and a round is given it under the heading a message gives a
+// datum given `latest`: a block the cell watches, a choice with its value and its why, and a block every agent cell
+// reads. Fails where the tool does not exist, keeps the content, counts the versions otherwise than a message does, or
+// gives a version under other words.
+#[tokio::test]
+async fn a_version_of_a_datum_the_cell_is_given_is_kept_by_its_place_and_given_as_a_message_gives_it() {
+    let (sim, plan, review) = reviewed("Greet by name, and say why.");
+    let dir = tempfile::tempdir().expect("a directory");
+    let plans = sim.versions("plan");
+    let kept = asked(&sim, &review, r#"{"block": "plan", "version": 1}"#);
+    let first = Gave::Version {
+        block: BlockId::from("plan"),
+        at: plans[0],
+    };
+    assert_eq!(Gave::read(&kept), Some(first));
+    assert!(!kept.contains("Greet by name"), "{kept}");
+    assert_eq!(
+        given_of(&sim, &kept, dir.path()).await,
+        "## `plan`, version 1, written on the line `engineer`\n\n```\nGreet by name.\n```"
+    );
+    let verdict = asked(&sim, &plan, r#"{"block": "verdict", "version": 1}"#);
+    assert_eq!(
+        given_of(&sim, &verdict, dir.path()).await,
+        "## `verdict`, version 1, with the value `no`, written on the line `reviewer`\n\n```\nSay why.\n```"
+    );
+    let notes = asked(&sim, &review, r#"{"block": "notes", "version": 1}"#);
+    assert_eq!(
+        given_of(&sim, &notes, dir.path()).await,
+        "## `notes`, version 1, written by the owner\n\n```\nKeep it short.\n```"
+    );
+}
+
+// A request that names a datum the cell is not given, a number no version of the datum has, at either end, or that is
+// not of the tool's shape, gives no version: the round is told why in the tool's own words, and nothing of any
+// version. Fails where any of them gives a version, or says it otherwise.
+#[tokio::test]
+async fn a_request_for_a_datum_not_given_a_number_no_version_has_or_of_another_shape_is_told_why() {
+    let (sim, _, review) = reviewed("Greet by name, and say why.");
+    let dir = tempfile::tempdir().expect("a directory");
+    let said = |input: &str| {
+        let kept = asked(&sim, &review, input);
+        let dir = dir.path().to_path_buf();
+        let sim = &sim;
+        async move { given_of(sim, &kept, &dir).await }
+    };
+    let not_given = said(r#"{"block": "request", "version": 1}"#).await;
+    assert!(
+        not_given.starts_with("No version was given: this cell is not given `request`. It is given ")
+            && not_given.contains("`plan`")
+            && not_given.contains("`notes`"),
+        "{not_given}"
+    );
+    for number in [0, 3] {
+        let none = said(&format!(r#"{{"block": "plan", "version": {number}}}"#)).await;
+        assert_eq!(
+            none,
+            format!("No version was given: `plan` has no version {number}; it has 2.")
+        );
+    }
+    for unread in [
+        r#"{"block": "plan"}"#,
+        r#"{"block": "plan", "version": 1, "more": 2}"#,
+        "plan 1",
+    ] {
+        let told = said(unread).await;
+        assert!(
+            told.starts_with("No version was given: the request is not `{\"block\": \"...\", \"version\": n}`"),
+            "{told}"
+        );
+    }
+}
+
+// A version as long as a plan of twenty thousand bytes is given whole, as a message gives one; one longer than a message
+// gives a version whole is given cut, with the file that holds it whole. Fails where the tool cuts at a bound of its own
+// below the message's, or gives a long version whole.
+#[tokio::test]
+async fn a_version_is_given_whole_as_far_as_a_message_gives_one_and_past_that_cut_with_its_file() {
+    let bound = beside().given.bound.content_bytes;
+    let dir = tempfile::tempdir().expect("a directory");
+    let line = "A line of the plan.\n";
+    let middle = line.repeat(20_000 / line.len());
+    let (sim, _, review) = reviewed(&middle);
+    let kept = asked(&sim, &review, r#"{"block": "plan", "version": 2}"#);
+    let whole = given_of(&sim, &kept, dir.path()).await;
+    assert!(
+        whole.ends_with(&format!("{}\n```", middle.trim_end())) && !whole.contains("cut here"),
+        "{}",
+        &whole[whole.len() - 200..]
+    );
+    let long = line.repeat(bound / line.len() + 100);
+    let (sim, _, review) = reviewed(&long);
+    let kept = asked(&sim, &review, r#"{"block": "plan", "version": 2}"#);
+    let given = given_of(&sim, &kept, dir.path()).await;
+    let file = super::super::file_of(dir.path(), CallId(900));
+    assert!(given.len() < bound + 1_000, "{} bytes", given.len());
+    assert!(
+        given.starts_with("## `plan`, version 2, written on the line `engineer`\n\n```\nA line of the plan.\n")
+            && given.ends_with(&format!(
+                "(The version is cut here: {bound} of its {} bytes are given. The whole is in the file {}.)",
+                std::fs::metadata(&file).expect("the file holds the whole").len(),
+                file.display()
+            )),
+        "{}",
+        &given[given.len() - 300..]
+    );
+    let held = std::fs::read_to_string(&file).expect("the file is read");
+    assert!(
+        held.ends_with(&format!("{}\n```", long.trim_end())),
+        "the file holds the version whole"
+    );
+}

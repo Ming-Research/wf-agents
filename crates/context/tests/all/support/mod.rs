@@ -200,6 +200,31 @@ pub fn branched() -> Compiled {
     flow::compile(&source, &has).expect("the small flow with what the branch holds compiles")
 }
 
+/// The small flow with the review run by the group `change`, of the code and the plan, in place of the code alone: a
+/// version of either is a version of the group, so the group's numbers are not the code's.
+pub fn grouped() -> Compiled {
+    let flow = format!("{FLOW}\n[groups]\nchange = [\"code\", \"plan\"]\n");
+    let cells = (CELLS.iter()).map(|(id, text)| {
+        let text = match *id {
+            "review" => text
+                .replace("watches = [\"code\"]", "watches = [\"change\"]")
+                .replace("reads = [\"plan\", \"notes\"]", "reads = [\"notes\"]"),
+            _ => text.to_string(),
+        };
+        (id.to_string(), text)
+    });
+    let source = Source {
+        flow,
+        cells: cells.collect::<BTreeMap<_, _>>(),
+        ..Default::default()
+    };
+    let has = Has {
+        tools: [TOOL.to_string()].into(),
+        ..Has::default()
+    };
+    flow::compile(&source, &has).expect("the small flow with the review run by a group compiles")
+}
+
 // Each test binary uses some of these.
 #[allow(unused_imports)]
 pub use context::sim::{FOR, Given, Sim, changed};
@@ -280,7 +305,7 @@ pub fn compiled_as(name: &str, source: &flow::Source) -> Compiled {
             "words",
         ]),
         acts: names(&["start", "check", "mergeable", "merge", "deliver", "conclude"]),
-        tools: names(&["query", "run_tests"]),
+        tools: names(&["query", "run_tests", "version"]),
         system: flow::system::reserved(&beside).into_iter().collect(),
         ..Default::default()
     };

@@ -1,0 +1,151 @@
+//! The tool `version`: a version of a datum the asking cell is given, by the datum's name and the version's number among
+//! its versions, the number a message tells it by (decision a-version-is-numbered-within-its-datum). It is answered at
+//! once from the work as it was kept when the call was handed out, with no host. Its result is what it gave
+//! ([`work::Gave`]): the version by the place that wrote it, whose content the records hold already, or what it said in
+//! place of one. A round is given it as [`given`] says: the version as a message gives a datum given `latest`, whole as
+//! far as a message gives a version whole, and past that cut, with the file that holds it whole.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::Arc;
+
+use decide::{BlockId, CallId, RunId};
+use flow::Compiled;
+use flow::agents::{Agents, ResultGiven, fill};
+use serde::Deserialize;
+use work::{Ask, Call, Gave, VERSION};
+
+/// The names of the tool's texts, each of which its file must give: where the request cannot be read, where it names a
+/// datum the cell is not given, where it names a number the datum has no version of, and after a version given cut.
+const TEXTS: [&str; 4] = ["unreadable", "not_given", "no_version", "cut"];
+
+/// What the tool answers by: the files beside the flows, whose `agents/tools/version.toml` gives its texts and whose
+/// message says what a cell is given.
+#[derive(Clone, Debug)]
+pub struct Words {
+    beside: Arc<Agents>,
+}
+
+impl Words {
+    /// The tool as these files beside the flows define it: none where they define no tool `version`; why not, where its
+    /// file lacks a text it says.
+    pub fn of(beside: &Agents) -> Result<Option<Words>, String> {
+        let Some(tool) = beside.tools.get(VERSION) else {
+            return Ok(None);
+        };
+        let file = beside.root.join("agents/tools").join(format!("{VERSION}.toml"));
+        for name in TEXTS {
+            if tool.texts.get(name).is_none_or(|text| text.trim().is_empty()) {
+                return Err(format!(
+                    "{}: [texts] {name} must not be missing or empty",
+                    file.display()
+                ));
+            }
+        }
+        Ok(Some(Words {
+            beside: Arc::new(beside.clone()),
+        }))
+    }
+
+    /// What the call of the run asking for this, of a work of this flow as it is kept, gave, as its result keeps it.
+    pub fn answer(&self, flow: &Compiled, kept: &work::Work, run: RunId, input: &str) -> String {
+        self.gave(flow, kept, run, input).kept()
+    }
+
+    fn gave(&self, flow: &Compiled, kept: &work::Work, run: RunId, input: &str) -> Gave {
+        let said = |name: &str, places: &[(&str, &str)]| Gave::Said(fill(text(&self.beside, name), places));
+        let request: Request = match serde_json::from_str(input) {
+            Ok(request) => request,
+            Err(e) => return said("unreadable", &[("error", &e.to_string())]),
+        };
+        let records = &kept.records;
+        let started = records.started.iter().find(|started| started.run == run);
+        let cell = started.and_then(|started| flow.cells.iter().find(|cell| cell.id == started.cell));
+        // What a round of the cell is given, as its message gives it: a run whose cell the flow does not hold is given
+        // nothing, and so may ask for nothing.
+        let given: Vec<BlockId> = cell.map_or_else(Vec::new, |cell| {
+            (context::message::given(flow, &self.beside, cell).into_iter())
+                .map(|given| given.block)
+                .collect()
+        });
+        let block = BlockId::from(request.block.as_str());
+        if !given.contains(&block) {
+            let names: Vec<String> = given.iter().map(|b| format!("`{}`", b.as_str())).collect();
+            return said("not_given", &[("block", &request.block), ("given", &names.join(", "))]);
+        }
+        match records.place([&block], request.version) {
+            Some(at) => Gave::Version { block, at },
+            None => {
+                let count = (records.next_number([&block]) - 1).to_string();
+                let number = request.version.to_string();
+                said(
+                    "no_version",
+                    &[("block", &request.block), ("number", &number), ("count", &count)],
+                )
+            }
+        }
+    }
+}
+
+/// The text of this name in the tool's file beside the flows, which [`Words::of`] finds there.
+fn text<'a>(beside: &'a Agents, name: &str) -> &'a str {
+    // default: `Words::of` refuses a file that lacks any of `TEXTS`, the only names asked for, and files that define no
+    // such tool answer no call of it with what it gave.
+    (beside.tools.get(VERSION)).map_or("", |tool| tool.texts.get(name).map_or("", String::as_str))
+}
+
+/// What a round is given of each call of the tool the work holds a result of, and the whole of each it is given cut,
+/// written to the file in `dir` it names: a version as a message gives a datum given `latest`, whole as far as a message
+/// gives a version whole and past that cut, with the tool's `cut` words; what the tool said, as it said it. The files
+/// are written each time, so that those of a work going on are as young as its last round, as the other tools' are
+/// ([`super::keep_wholes`]).
+pub async fn given(
+    flow: &Compiled,
+    beside: &Agents,
+    work: &work::Work,
+    dir: &Path,
+) -> Result<BTreeMap<CallId, String>, String> {
+    let bound = ResultGiven {
+        bound: beside.given.bound.content_bytes,
+        cut: text(beside, "cut").to_string(),
+        cut_each: String::new(),
+    };
+    let mut out = BTreeMap::new();
+    for (call, asked) in &work.calls {
+        let Call::Asked(Ask::Tool { name, .. }) = asked else {
+            continue;
+        };
+        let Some(result) = (name == VERSION).then(|| work.results.get(call)).flatten() else {
+            continue;
+        };
+        let text = match Gave::read(result) {
+            Some(Gave::Version { block, at }) => context::given_version(flow, beside, work, &block, at)?,
+            Some(Gave::Said(said)) => said,
+            // A call the engine ended itself, as one withdrawn, or answered as no tool it has, has those words.
+            None => result.clone(),
+        };
+        let file = super::file_of(dir, *call);
+        if text.len() > bound.bound {
+            tokio::fs::create_dir_all(dir)
+                .await
+                .map_err(|e| format!("{}: {e}", dir.display()))?;
+            tokio::fs::write(&file, &text)
+                .await
+                .map_err(|e| format!("{}: {e}", file.display()))?;
+        }
+        let shown = super::cut(&text, text.len(), false, Some(&bound), &file.display().to_string());
+        out.insert(*call, shown);
+    }
+    Ok(out)
+}
+
+/// A request of the tool.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Request {
+    block: String,
+    version: u64,
+}
+
+#[cfg(test)]
+mod tests;

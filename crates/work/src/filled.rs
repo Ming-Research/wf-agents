@@ -32,7 +32,8 @@ pub enum Fill {
     Part { part: String, digest: String },
     /// A version of a block, whole: the version is named by the place of the entry that wrote it.
     Whole { block: BlockId, version: Seq },
-    /// A version of a block, as what changed in it since an earlier version, which the session held.
+    /// A version of a block, as what changed in it since an earlier version: one the session held, or the one the cell
+    /// last worked from, which it lacked; the session holds the version and the change after it.
     Change { block: BlockId, version: Seq, since: Seq },
     /// The results of these calls: those the cell's last round asked for (design document `data-and-context`, 28).
     Results(Vec<CallId>),
