@@ -433,8 +433,6 @@ error[E0599]: no method named `rounds_mark` found
         );
     }
 
-    // Each test is of the job its file is named by, the file's name without its directories and `.xml`, and each job
-    // that reported a file is said once, in the order of the files.
     // A testcase that names no test, or that no named testsuite holds, is no test read as passed: the file is refused,
     // saying which.
     #[test]
@@ -455,22 +453,42 @@ error[E0599]: no method named `rounds_mark` found
         );
     }
 
+    // A file is of the job its name or its directory's name gives: a file at the top of the artifact by its name without
+    // `.xml`, and a file in a directory by the directory's name, whatever the file is called.
     #[test]
-    fn each_test_is_of_the_job_its_file_is_named_by() {
+    fn a_file_is_of_the_job_its_name_or_its_directorys_name_gives() {
+        assert_eq!(job_of("page tests.xml"), "page tests");
+        assert_eq!(job_of("test.xml"), "test");
+        assert_eq!(job_of("test/rust-1.xml"), "test");
+        assert_eq!(job_of("test/more/rust.xml"), "test");
+        assert_eq!(job_of("page tests/page.xml"), "page tests");
+    }
+
+    // Each test is of the job its file is of, and each job that reported a file is said once, in the order of the
+    // files; a unit not built is of the job its file is of as well.
+    #[test]
+    fn each_test_and_each_unit_not_built_is_of_the_job_its_file_is_of() {
         let xml = |name: &str| {
             format!(r#"<testsuites><testsuite name="u"><testcase name="{name}"/></testsuite></testsuites>"#)
         };
+        let gone = r#"<testsuites><testsuite name="g"><error message="could not compile"/></testsuite></testsuites>"#;
         let files = [
             file("page.xml", &xml("a")),
             file("test 1 of 3.xml", &xml("b")),
-            file("more/test 1 of 3.xml", &xml("c")),
+            file("test/rust-1.xml", &xml("c")),
+            file("test/rust-2.xml", &xml("d")),
+            file("test/rust-unbuilt.xml", gone),
         ];
         let run = read(&files).unwrap();
         let jobs: Vec<(&str, &str)> = (run.cases.iter())
             .map(|c| (c.test.name.as_str(), c.job.as_str()))
             .collect();
-        assert_eq!(jobs, [("a", "page"), ("b", "test 1 of 3"), ("c", "test 1 of 3")]);
-        assert_eq!(run.reported, ["page", "test 1 of 3"]);
+        assert_eq!(
+            jobs,
+            [("a", "page"), ("b", "test 1 of 3"), ("c", "test"), ("d", "test")]
+        );
+        assert_eq!(run.reported, ["page", "test 1 of 3", "test"]);
+        assert_eq!(run.unbuilt.len(), 1);
     }
 
     // A testcase is of the innermost testsuite it is in, and an outer testsuite that holds testcases only in inner
