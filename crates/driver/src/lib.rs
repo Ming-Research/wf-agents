@@ -3345,6 +3345,61 @@ impl Driver {
         Ok(noted)
     }
 
+    /// Says, in one observation of the engine's own project for each, every step of the fast runs that became slower and
+    /// was not said before ([`timed::steps_slower`]), and gives how many it said. The observation is of the work whose
+    /// merge made the commit the step became slower from, where the commit names one the engine has; else it is shaped
+    /// as an architect's, with no work. What it said is kept with it, in the same transaction, so that it is not said
+    /// again. Where the store fails, the driver stops.
+    pub fn note_slow_steps(&mut self, now: Time, engine_project: &str) -> Result<usize, Fault> {
+        let slower = timed::steps_slower(
+            self.works
+                .values()
+                .flat_map(|held| held.work.timed.iter().map(|t| &t.reading)),
+        );
+        if slower.is_empty() {
+            return Ok(0);
+        }
+        let said = match self.store.slow_steps_said() {
+            Ok(said) => said,
+            Err(fault) => {
+                let fault = Fault::Store(fault);
+                self.stop(fault.clone(), true);
+                return Err(fault);
+            }
+        };
+        let mut added = 0;
+        for slower in slower {
+            let key = store::SlowStep {
+                base: slower.base.clone(),
+                command: slower.command.clone(),
+                step: slower.step.clone(),
+                unit: slower.unit.clone(),
+                machine: slower.machine.clone(),
+            };
+            if said.contains(&key) {
+                continue;
+            }
+            let (title, text) = timed::say_slower(&slower);
+            // A work the engine has not, as one whose records it does not hold, cannot be the work an observation is of.
+            let engine_work = slower.work.map(WorkNumber).filter(|work| self.works.contains_key(work));
+            let new = NewObservation {
+                text,
+                title: Some(title),
+                tags: Vec::new(),
+                project: engine_project.to_string(),
+                reported_by: engine_project.to_string(),
+                engine_work,
+            };
+            if let Err(fault) = self.store.add_slow_step_observation(&new, now, &key) {
+                let fault = Fault::Store(fault);
+                self.stop(fault.clone(), true);
+                return Err(fault);
+            }
+            added += 1;
+        }
+        Ok(added)
+    }
+
     /// What was to be done for the works and is not yet known as done, in the order of the works.
     pub fn pending(&self) -> Vec<Todo> {
         self.shown()
@@ -4544,6 +4599,8 @@ mod tests {
             commit: "c0ffee".to_string(),
             workflow: "ci.yml".to_string(),
             again: 0,
+            base: None,
+            steps: Vec::new(),
             jobs: Vec::new(),
             tests: vec![work::timed::Test {
                 unit: "unit".to_string(),

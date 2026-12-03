@@ -8,6 +8,9 @@ use work::timed::{Reading, Test};
 
 use super::*;
 
+/// The engine's own project, as the service names it.
+const ENGINE: &str = "engine";
+
 /// A flow of a cell that asks for the tests and reads the datum of their times, and the merge after it: a run that asks
 /// for a call finishes, and a flow whose last cell finished has ended.
 fn timed() -> Compiled {
@@ -80,6 +83,8 @@ fn reading(asking: &str) -> Reading {
         commit: "c0ffee".to_string(),
         workflow: "fast.yml".to_string(),
         again: 0,
+        base: None,
+        steps: Vec::new(),
         jobs: Vec::new(),
         tests: vec![Test {
             unit: "carry".to_string(),
@@ -178,10 +183,126 @@ fn a_host_that_gives_no_time_is_said_so_and_a_call_that_read_none_says_none_read
         commit: String::new(),
         workflow: String::new(),
         again: 0,
+        base: None,
+        steps: Vec::new(),
         jobs: Vec::new(),
         tests: Vec::new(),
     };
     h.on(work, Event::Timed { reading: none });
     runs_tests(&mut h, work);
     assert_eq!(versions(&h, work), ["None read.", "No time is given."]);
+}
+
+/// A run of the fast workflow that stood on the commit `c<n>` of main, made at `n` and merged by the work `merged`, whose
+/// steps took these milliseconds, the crate each compiled named, on the machine `m`.
+fn stepped(asking: &str, n: u64, merged: Option<u64>, steps: &[(&str, u64)]) -> Reading {
+    Reading {
+        base: Some(work::timed::Base {
+            commit: format!("c{n:03}"),
+            time: n,
+            work: merged,
+        }),
+        steps: (steps.iter())
+            .map(|(unit, millis)| work::timed::Step {
+                command: "rust".to_string(),
+                step: "compiling".to_string(),
+                unit: unit.to_string(),
+                machine: Some("m".to_string()),
+                millis: *millis,
+            })
+            .collect(),
+        tests: Vec::new(),
+        ..reading(asking)
+    }
+}
+
+/// Gives the work `groups` more commits of main, each with two fast runs that stood on it, whose steps took these
+/// milliseconds; the first of them is merged by the work `merged`. `n` is the number of the next commit.
+fn give_groups(h: &mut H, work: WorkNumber, n: &mut u64, groups: u64, merged: Option<u64>, steps: &[(&str, u64)]) {
+    for group in 0..groups {
+        for run in 0..2 {
+            let merged = merged.filter(|_| group == 0);
+            h.on(
+                work,
+                Event::Timed {
+                    reading: stepped(&format!("call/{n}/{run}"), *n, merged, steps),
+                },
+            );
+        }
+        *n += 1;
+    }
+}
+
+// A step of the fast runs that became slower from a commit of main is said once, to the engine's own project, as an
+// observation of the work whose merge made the commit, and said no more as more runs come. Fails where the history is
+// read as fewer values than it holds, where the step is said twice, or where the observation is of the work whose run was
+// read last.
+#[test]
+fn a_step_that_became_slower_is_said_once_in_an_observation_of_the_work_that_merged_the_commit() {
+    let mut h = H::with(vec![timed()]);
+    let (_, work) = h.add_let_on(new_item("Greet", &[], "timed"));
+    let (_, merged) = h.add_let_on(new_item("Merged", &[], "timed"));
+    let mut n = 0;
+    give_groups(&mut h, work, &mut n, 24, None, &[("carry", 1_000)]);
+    let now = h.now();
+    assert_eq!(h.dm().note_slow_steps(now, ENGINE), Ok(0), "nothing is slower yet");
+    // The commit that made the step slower names the work `merged`; the runs of the work `work` that stand on it and
+    // after it were read last.
+    give_groups(&mut h, work, &mut n, 1, Some(merged.0), &[("carry", 4_000)]);
+    give_groups(&mut h, work, &mut n, 2, None, &[("carry", 4_000)]);
+    let now = h.now();
+    assert_eq!(h.dm().note_slow_steps(now, ENGINE), Ok(1));
+    let kept = h.reader.engine_observations().expect("the observations are read");
+    assert_eq!(kept.len(), 1);
+    let o = &kept[0];
+    assert_eq!(o.engine_work, Some(merged));
+    assert_eq!(o.project.as_deref(), Some(ENGINE));
+    assert!(
+        o.text.contains("c024") && o.text.contains("compiling") && o.text.contains("carry"),
+        "{}",
+        o.text
+    );
+    // More runs on the slow commits say it no more.
+    give_groups(&mut h, work, &mut n, 2, None, &[("carry", 4_000)]);
+    let now = h.now();
+    assert_eq!(h.dm().note_slow_steps(now, ENGINE), Ok(0));
+    assert_eq!(h.reader.engine_observations().expect("read").len(), 1);
+}
+
+// A step that became slower from a commit whose message names no work, or a work the engine has none of, is said with no
+// work of its own, in an observation the engine's list of those of a work does not give; and the engine's starting again,
+// which loads the runs from the store, says nothing of either again. Fails where a commit with no work is given the work
+// of the run read last, where a work the engine does not hold is named all the same, or where a step said before the
+// engine started again is said again.
+#[test]
+fn a_step_slower_from_a_commit_of_no_known_work_is_said_with_none_and_no_step_is_said_again_after_a_restart() {
+    let mut h = H::with(vec![timed()]);
+    let (_, work) = h.add_let_on(new_item("Greet", &[], "timed"));
+    let mut n = 0;
+    let usual = [("store", 1_000), ("carry", 1_000)];
+    give_groups(&mut h, work, &mut n, 24, None, &usual);
+    // The store's crate is slower from the commit `c024`, whose message names no work; the carry's from `c027`, whose
+    // message names the work 9999, which the engine has not.
+    let (store, carry) = (
+        [("store", 4_000), ("carry", 1_000)],
+        [("store", 4_000), ("carry", 4_000)],
+    );
+    give_groups(&mut h, work, &mut n, 3, None, &store);
+    give_groups(&mut h, work, &mut n, 1, Some(9_999), &carry);
+    give_groups(&mut h, work, &mut n, 2, None, &carry);
+    let now = h.now();
+    assert_eq!(h.dm().note_slow_steps(now, ENGINE), Ok(2));
+    let said = h.reader.slow_steps_said().expect("the steps said are read");
+    let said: Vec<(&str, &str)> = said.iter().map(|s| (s.base.as_str(), s.unit.as_str())).collect();
+    assert_eq!(said, [("c024", "store"), ("c027", "carry")]);
+    assert_eq!(
+        h.reader.engine_observations(),
+        Ok(Vec::new()),
+        "neither is of a work the engine holds"
+    );
+    // The engine starts again: the runs it loads show the same, and nothing is said of it again.
+    h.restart();
+    let now = h.now();
+    assert_eq!(h.dm().note_slow_steps(now, ENGINE), Ok(0));
+    assert_eq!(h.reader.slow_steps_said().expect("read").len(), 2);
 }

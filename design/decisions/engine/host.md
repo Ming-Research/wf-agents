@@ -68,3 +68,7 @@ The check before a merge sends a work back where its tests that main has took pa
 - replaced: Only reporting the tests that got slower and the series of the CI's times that grew, holding no work, was on main; the owner changed it, because the tests main already has slower as a whole should hold the work that makes them so.
 - rejected: an agent proposed running the full workflows again where the first check is past the line, and holding the work only where both are; the owner rejected it, because a check judged once costs no further run (data: `research/merge-check-time-by-machine.md`).
 - rejected: an agent proposed judging by processor time and instruction counts and by another run of the full workflows on main's head; the owner rejected it, because it is too complex, and the machine is stable: what is slow is the eight runners competing for the processor.
+
+### decision the-seconds-of-each-step-of-a-fast-run-are-judged-by-the-history-of-the-same-step-and-unit
+The engine keeps each fast run's step seconds, machine and main commit, and says in an observation a step slower on a machine from a main commit than the history of the same step and unit says.
+- rejected: an agent proposed sending the work back at the check before the merge where its own fast requests are slower than that history; the owner rejected it, because a request's seconds follow what the work changed, such as the lowest crate, so a work would be held for what it must do.

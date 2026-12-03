@@ -445,6 +445,76 @@ class Time(unittest.TestCase):
         self.assertEqual(written["compiled"], [{"package": "upper", "crate": "upper", "test": True, "seconds": 3.0}])
         self.assertEqual(written["links"], 1)
 
+    def test_the_seconds_file_has_a_row_for_each_crate_and_file_and_the_rows_of_a_step_add_up_to_it(self):
+        records = [
+            {"role": "cargo", "command": "test", "child": 4.0, "wrapper": 0.02, "status": 0},
+            {"role": "compile", "crate": "upper", "test": True, "package": "upper", "manifest_dir": "/w/upper",
+             "child": 3.0, "wrapper": 0.01, "status": 0},
+            {"role": "compile", "crate": "upper", "test": False, "package": "upper", "manifest_dir": "/w/upper",
+             "child": 1.0, "wrapper": 0.01, "status": 0},
+            {"role": "compile", "crate": "lower", "test": False, "package": "lower", "manifest_dir": "/w/lower",
+             "child": 0.5, "wrapper": 0.01, "status": 0},
+            {"role": "link", "package": "upper", "crate": "upper", "output": "/w/target/deps/all-0123456789abcdef",
+             "child": 0.8, "wrapper": 0.01, "status": 0},
+            {"role": "link", "package": "upper", "crate": "upper", "output": "/w/target/deps/all-fedcba9876543210",
+             "child": 0.2, "wrapper": 0.01, "status": 0},
+        ]
+        result = fr.account(records, own=0.3, children=6.0, finding=0.1, queries=0.0)
+        text = fr.seconds_csv(result)
+        lines = text.splitlines()
+        self.assertEqual(lines[0], "command,step,unit,seconds")
+        rows = [line.split(",") for line in lines[1:]]
+        self.assertTrue(all(row[0] == "rust" and len(row) == 4 for row in rows), lines)
+
+        def step(name):
+            return {unit: float(seconds) for _, s, unit, seconds in rows if s == name}
+
+        # The crates compiled each have a row, and the links rustc started are taken from the crate that linked them.
+        compiling = step("compiling")
+        self.assertEqual(set(compiling), {"upper upper (tests)", "upper upper", "lower lower"})
+        self.assertAlmostEqual(compiling["upper upper (tests)"], 3.0 - 0.8 - 0.01 - 0.2 - 0.01, places=3)
+        self.assertAlmostEqual(compiling["upper upper"], 1.0, places=3)
+        self.assertAlmostEqual(sum(compiling.values()), result["pieces"]["compiling"], places=3)
+        # Two files of the same name and different hashes are one unit.
+        self.assertEqual(step("linking"), {"upper all": 1.0})
+        self.assertAlmostEqual(sum(step("linking").values()), result["pieces"]["linking"], places=3)
+        # A step with no unit has one row with the unit empty; what the tests take is not in the file.
+        for name in ("finding", "cargo", "own"):
+            self.assertEqual(list(step(name)), [""], name)
+        # The preparing command did not run: it has no row, not a row of none.
+        self.assertEqual(step("preparing"), {})
+        self.assertNotIn("tests", [row[1] for row in rows])
+        self.assertNotIn("total", [row[1] for row in rows])
+
+    def test_a_link_no_compile_claims_is_taken_from_the_largest_crate_so_that_the_rows_still_add_up(self):
+        records = [
+            {"role": "compile", "crate": "big", "test": False, "package": "big", "manifest_dir": "/w/big",
+             "child": 3.0, "wrapper": 0.0, "status": 0},
+            {"role": "compile", "crate": "small", "test": False, "package": "small", "manifest_dir": "/w/small",
+             "child": 0.5, "wrapper": 0.0, "status": 0},
+            {"role": "link", "child": 0.4, "wrapper": 0.0, "status": 0},
+        ]
+        result = fr.account(records, own=0.1, children=3.5, finding=0.0, queries=0.0)
+        rows = fr.seconds_rows(result)
+        compiling = {unit: seconds for step, unit, seconds in rows if step == "compiling"}
+        self.assertAlmostEqual(compiling["big big"], 2.6, places=6)
+        self.assertAlmostEqual(compiling["small small"], 0.5, places=6)
+        self.assertAlmostEqual(sum(compiling.values()), result["pieces"]["compiling"], places=6)
+        self.assertEqual([(step, unit) for step, unit, _ in rows if step == "linking"], [("linking", "")])
+
+    def test_a_request_writes_the_seconds_file_beside_the_junit_whatever_ran(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, results = Path(tmp) / "w", Path(tmp) / "results"
+            workspace(root)
+            with contextlib.redirect_stdout(io.StringIO()):
+                code = fr.main(["--root", str(root), "--results", str(results), "no::such"])
+            self.assertEqual(code, 0)
+            lines = (results / "rust.seconds.csv").read_text().splitlines()
+            self.assertEqual(lines[0], "command,step,unit,seconds")
+            # Nothing was built or run, so only what the tool itself did has a row.
+            self.assertEqual([line.split(",")[1] for line in lines[1:]], ["finding", "own"])
+            self.assertTrue((results / "rust.xml").is_file())
+
     def test_json_names_a_file_that_the_request_writes_whatever_ran(self):
         with tempfile.TemporaryDirectory() as tmp:
             root, results, out = Path(tmp) / "w", Path(tmp) / "results", Path(tmp) / "time.json"

@@ -166,6 +166,8 @@ async fn the_agents_run_says_how_long_its_jobs_and_tests_took_as_the_fast_workfl
             commit: head,
             workflow: "fast.yml".to_string(),
             again: 0,
+            base: None,
+            steps: Vec::new(),
             jobs: vec![work::timed::Job {
                 name: "test".to_string(),
                 millis: Some(60_000),

@@ -1377,6 +1377,76 @@ fn gh_whose_download_fails(dir: &std::path::Path, said: &str) -> Gh {
     )
 }
 
+// A run's results are in the artifact of the declared name and in the artifacts its other jobs upload under it, such as
+// the lint job's `test-results-lint`. Where several match, `gh run download` puts each artifact in a directory of its own,
+// and each file is given as its path under its artifact's directory, as in an artifact downloaded alone.
+#[tokio::test]
+async fn the_artifacts_of_a_name_and_of_the_jobs_under_it_are_read_each_by_its_path_under_its_own_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let asked = dir.path().join("asked");
+    let text = format!(
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\nwhile [ $# -gt 0 ]; do [ \"$1\" = -D ] && out=\"$2\"; shift; done\n\
+         mkdir -p \"$out/test-results/test\" \"$out/test-results-lint/lint\"\n\
+         printf tests > \"$out/test-results/test/rust.xml\"\nprintf seconds > \"$out/test-results-lint/lint/lint.seconds.csv\"\n",
+        asked.display()
+    );
+    let script = dir.path().join("gh");
+    std::fs::write(&script, text).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let gh = Gh::new(
+        &script.display().to_string(),
+        "o/r",
+        Credential::Given("the-token".to_string()),
+        dir.path(),
+    );
+    let mut files = gh.artifact(9, "test-results").await.unwrap().expect("downloaded");
+    files.sort();
+    assert_eq!(
+        files,
+        vec![
+            ("lint/lint.seconds.csv".to_string(), b"seconds".to_vec()),
+            ("test/rust.xml".to_string(), b"tests".to_vec()),
+        ]
+    );
+    let asked = std::fs::read_to_string(asked).unwrap();
+    let asked: Vec<&str> = asked.lines().collect();
+    for pair in [["-p", "test-results"], ["-p", "test-results-*"]] {
+        assert!(asked.windows(2).any(|w| w == pair), "{pair:?} not asked: {asked:?}");
+    }
+    assert!(!asked.contains(&"-n"), "{asked:?}");
+}
+
+// Where only one artifact matches, `gh run download` may put its files in the directory itself, not in a directory of its
+// own: each file is then given as its path under the directory, which is its path under its artifact, and a job's
+// directory is not taken for an artifact's.
+#[tokio::test]
+async fn the_files_of_the_one_artifact_that_matches_are_read_by_their_path_under_the_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let text = "#!/bin/sh\nwhile [ $# -gt 0 ]; do [ \"$1\" = -D ] && out=\"$2\"; shift; done\n\
+                mkdir -p \"$out/test\" \"$out/lint\"\nprintf tests > \"$out/test/rust.xml\"\n\
+                printf seconds > \"$out/lint/lint.seconds.csv\"\n";
+    let script = dir.path().join("gh");
+    std::fs::write(&script, text).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let gh = Gh::new(
+        &script.display().to_string(),
+        "o/r",
+        Credential::Given("the-token".to_string()),
+        dir.path(),
+    );
+    let mut files = gh.artifact(9, "test-results").await.unwrap().expect("downloaded");
+    files.sort();
+    assert_eq!(
+        files,
+        vec![
+            ("lint/lint.seconds.csv".to_string(), b"seconds".to_vec()),
+            ("test/rust.xml".to_string(), b"tests".to_vec()),
+        ]
+    );
+}
+
 // What a run uploaded is fetched by `gh run download`, which says what GitHub refused in words on its standard error and
 // no headers. GitHub's limit and its 5xx pass by themselves (GitHub's guide to its rate limits, and RFC 9110 on 5xx), so
 // a fetch they keep from being done is held, as the same refusal to any other request is, and not a failure of the

@@ -3,13 +3,15 @@
 says where its time went. It carries out principle 1 of `docs/fast-checks.md` for the lint, as `ci/fast_rust_tests.py`
 does for the Rust tests.
 
-    fast_lint.py [--base COMMIT] [--root DIR]
+    fast_lint.py [--base COMMIT] [--root DIR] [--results DIR]
     fast_lint.py --page-for CRATE... [--root DIR]
 
     --base COMMIT  a commit whose lint passed whole, such as the commit of the main branch the work's directory was
                    made from; the lint then checks only what differs from it. Without it, every step checks everything,
                    and the first line says so
     --root DIR     the checkout; by default the directory above the one that holds this file
+    --results DIR  the directory the file of each step's seconds, `lint.seconds.csv`, is written to; it is made where
+                   missing
     --page-for     builds the page alone, where one of the crates named uses the crate that carries it, by the rule
                    step 5 builds it by, so that what builds those crates' tests has the page it needs; nothing else
 
@@ -79,6 +81,10 @@ keeps none.
 How the time is counted. Every time is single-thread seconds: the processor time of this tool and of every program it
 waited for, taken from the operating system as each step ends. The table at the end gives each step's seconds, and the
 tool's own start, finding of the change and report; the rows add up to the total.
+
+The seconds file. With `--results` the tool writes `lint.seconds.csv`, which the engine reads to judge each step by the
+history of the same step: the header `command,step,unit,seconds`, then a row, with no unit, for each step that ran, and
+the tool's start and report, so that the rows add up to the total the table gives.
 
 It exits with 0 when every step that ran passed, with 1 when one found a fault, and with 2 when it could not run, saying
 why. It needs Python 3.11 or later (`tomllib`), git, and the tools each step that runs uses.
@@ -630,6 +636,16 @@ def seconds() -> float:
     return own.ru_utime + own.ru_stime + children.ru_utime + children.ru_stime
 
 
+# The name of the file in the results directory that holds the seconds of the steps, and its header.
+SECONDS_FILE = "lint.seconds.csv"
+SECONDS_HEADER = "command,step,unit,seconds"
+
+
+def csv_field(text: str) -> str:
+    """A value of a CSV line, quoted where it holds a comma, a quote or a line break."""
+    return '"' + text.replace('"', '""') + '"' if any(c in text for c in ',"\n') else text
+
+
 class Clock:
     """The seconds of each piece of the tool's work, in the order they were done."""
 
@@ -643,6 +659,15 @@ class Clock:
             yield
         finally:
             self.pieces.append((name, seconds() - start))
+
+    def csv(self, total: float) -> str:
+        """The seconds of each step as the file the engine reads holds them: the header `command,step,unit,seconds`
+        and a row, with no unit, for each step that ran and for the tool's start and report."""
+        counted = sum(s for _, s in self.pieces)
+        rows = self.pieces + [("the tool's start and report", total - counted)]
+        lines = [SECONDS_HEADER]
+        lines += [f"lint,{csv_field(name)},,{s:.4f}" for name, s in rows]
+        return "\n".join(lines) + "\n"
 
     def table(self, total: float) -> str:
         counted = sum(s for _, s in self.pieces)
@@ -719,7 +744,7 @@ def page_for(root: Path, crates: list, out) -> int:
     return 0 if run_step(step, root, out) else 1
 
 
-def lint(root: Path, base, out) -> int:
+def lint(root: Path, base, out, results: Path | None = None) -> int:
     clock = Clock()
     with clock.piece("finding the change and what it needs"):
         built = target_directory(root, os.environ)
@@ -775,7 +800,14 @@ def lint(root: Path, base, out) -> int:
                 # Without the page, the crates that carry it cannot be checked: the build's fault is the finding.
                 print(f"{step.name}: not run: the page it needs did not build.", file=out)
                 break
-    print(clock.table(seconds()), file=out)
+    total = seconds()
+    print(clock.table(total), file=out)
+    if results is not None:
+        try:
+            results.mkdir(parents=True, exist_ok=True)
+            (results / SECONDS_FILE).write_text(clock.csv(total), encoding="utf-8")
+        except OSError as why:
+            raise Failure(f"the seconds of the steps cannot be written to {results / SECONDS_FILE}: {why}")
     return 0 if passed else 1
 
 
@@ -784,12 +816,13 @@ def main(argv=None) -> int:
     parser.add_argument("--base", help="the commit whose lint passed whole, which the change is measured against")
     parser.add_argument("--root", type=Path, help="the checkout; by default the directory above this file's")
     parser.add_argument("--page-for", nargs="+", metavar="CRATE", help="builds the page alone, where these crates need it")
+    parser.add_argument("--results", type=Path, help="the directory the seconds file is written to")
     options = parser.parse_args(argv)
     root = (options.root or Path(__file__).resolve().parent.parent).resolve()
     try:
         if options.page_for:
             return page_for(root, options.page_for, sys.stdout)
-        return lint(root, options.base, sys.stdout)
+        return lint(root, options.base, sys.stdout, options.results)
     except Failure as why:
         print(f"fast_lint: {why}", file=sys.stderr)
         return 2

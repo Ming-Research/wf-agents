@@ -24,6 +24,10 @@ of each part.
    main's head too, the work waits for main instead, and main is reported red. The answer is to make the test
    faster, do its work in memory, or move it to a nightly group.
 
+   What each step of a fast request took is kept with the request, and a step that a merge made slower is said by the
+   history of the same step on the same machine (`docs/fast-checks.md`, the last section; decision
+   `the-seconds-of-each-step-of-a-fast-run-are-judged-by-the-history-of-the-same-step-and-unit`).
+
    The tests are compiled and run on the owner's machine, in a checkout and a build it keeps for the work, begun as a
    copy of main's whole build and seen at one path in a box (`.github/work-build.sh`, decision
    a-work-has-a-checkout-and-a-build-of-its-own). The script has tests of its own in

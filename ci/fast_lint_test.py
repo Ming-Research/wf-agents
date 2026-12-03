@@ -127,9 +127,9 @@ def clippy_crates(runs) -> list:
     return []
 
 
-def lint(root: Path, base):
+def lint(root: Path, base, results=None):
     out = io.StringIO()
-    code = fl.lint(root, base, out)
+    code = fl.lint(root, base, out, results)
     return code, out.getvalue()
 
 
@@ -349,6 +349,34 @@ class Running(unittest.TestCase):
         self.assertEqual(names[1:-2], steps)
         seconds = [float(line.rsplit(None, 1)[1]) for line in table]
         self.assertAlmostEqual(sum(seconds[:-1]), seconds[-1], delta=0.01 * len(seconds))
+
+    def test_the_seconds_of_each_step_are_written_to_the_results_directory_and_add_up_to_the_total_the_table_gives(self):
+        with checkout() as (root, base), tools(root), tempfile.TemporaryDirectory() as tmp:
+            write(root, {"crates/low/src/lib.rs": "pub fn low() {}\n", "client/src/a.tsx": "export const a = 2;\n"})
+            results = Path(tmp) / "made" / "results"
+            code, out = lint(root, base, results)
+            rows = [line.split(",") for line in (results / "lint.seconds.csv").read_text().splitlines()]
+        self.assertEqual(code, 0, out)
+        self.assertEqual(rows[0], ["command", "step", "unit", "seconds"])
+        table = out.split("Where the time went, in single-thread seconds:\n")[1].splitlines()
+        # Each row of the table but the total is a row of the file, in its order, with no unit.
+        self.assertEqual([r[1] for r in rows[1:]], [line.rsplit(None, 1)[0].strip() for line in table[:-1]])
+        self.assertTrue(all(r[0] == "lint" and r[2] == "" for r in rows[1:]), rows)
+        self.assertAlmostEqual(sum(float(r[3]) for r in rows[1:]), float(table[-1].rsplit(None, 1)[1]), delta=0.01)
+
+    def test_the_option_results_of_the_command_names_the_directory_the_seconds_file_is_written_to(self):
+        with checkout() as (root, base), tools(root), tempfile.TemporaryDirectory() as tmp:
+            write(root, {"docs/notes.md": "# Notes\n"})
+            results = Path(tmp) / "lint-results"
+            with contextlib.redirect_stdout(io.StringIO()):
+                code = fl.main(["--root", str(root), "--base", base, "--results", str(results)])
+            self.assertEqual(code, 0)
+            lines = (results / "lint.seconds.csv").read_text().splitlines()
+            self.assertEqual(lines[0], "command,step,unit,seconds")
+            # Only the steps that ran have a row: with a note changed, the citations step, the finding and the report.
+            self.assertEqual([line.split(",")[1] for line in lines[1:]],
+                             ["finding the change and what it needs", "citations", "the tool's start and report"])
+            self.assertEqual(list(results.iterdir()), [results / "lint.seconds.csv"])
 
     def test_a_step_with_nothing_to_check_says_why_and_runs_nothing(self):
         with checkout() as (root, base), tools(root) as runs:

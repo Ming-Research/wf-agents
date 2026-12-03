@@ -539,20 +539,26 @@ impl Api for Gh {
     async fn artifact(&self, run: u64, name: &str) -> Result<Option<Vec<File>>, Failed> {
         let dir = std::env::temp_dir().join(format!("wf-agents-artifact-{}", uuid::Uuid::new_v4().simple()));
         let (run, dir_text) = (run.to_string(), dir.to_string_lossy().into_owned());
+        // The artifact of this name and the artifacts the run's other jobs upload under it, `<name>-<job>`. Where the
+        // download is of several, `gh` puts each in a directory of its own, named by the artifact, and where it is of
+        // one, in the directory itself: [`artifact_files`] reads either.
+        let more = format!("{name}-*");
         let args = [
             "run",
             "download",
             run.as_str(),
             "-R",
             self.repository.as_str(),
-            "-n",
+            "-p",
             name,
+            "-p",
+            more.as_str(),
             "-D",
             &dir_text,
         ];
         let ran = self.run(&args).await;
         let files = match ran {
-            Ok(()) => files_under(&dir, "").map_err(Failed::from),
+            Ok(()) => artifact_files(&dir, name).map_err(Failed::from),
             Err(why) if why.why.contains("no artifact") || why.why.contains("no valid artifact") => Ok(Vec::new()),
             // The credential gave no token, and said of what kind its failure is.
             Err(why) if why.kind.is_some() => Err(why),
@@ -1047,6 +1053,31 @@ pub(super) fn epoch(stamp: &str) -> Option<i64> {
     let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
     let days = era * 146_097 + day_of_era - 719_468;
     Some(days * 86_400 + hour * 3600 + minute * 60 + second)
+}
+
+/// The files of the artifacts `gh run download` put in a directory, each as its path under its artifact, so that it reads as
+/// it does in an artifact downloaded alone. Where the download is of several artifacts, `gh` puts each in a directory of
+/// its own named by the artifact, `name` or `name-<job>`; where it is of one, it puts its files in the directory
+/// itself, and what is in it is that artifact's.
+fn artifact_files(dir: &Path, name: &str) -> Result<Vec<File>, String> {
+    let mine = format!("{name}-");
+    let mut artifacts = Vec::new();
+    for entry in std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))? {
+        let entry = entry.map_err(|e| format!("{}: {e}", dir.display()))?;
+        let named = entry.file_name().to_string_lossy().into_owned();
+        if entry.path().is_dir() && (named == name || named.starts_with(&mine)) {
+            artifacts.push(entry.path());
+        }
+    }
+    if artifacts.is_empty() {
+        return files_under(dir, "");
+    }
+    artifacts.sort();
+    let mut out = Vec::new();
+    for artifact in artifacts {
+        out.extend(files_under(&artifact, "")?);
+    }
+    Ok(out)
 }
 
 /// Every file under a directory, each as its path under it with `/` between its parts, after `prefix`, and its bytes.

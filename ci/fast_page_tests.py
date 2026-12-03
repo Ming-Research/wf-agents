@@ -64,6 +64,11 @@ own work (its main process: starting, reading the configuration, transforming th
 browser); the test processes (loading the test files and running the tests in Node); other programs, as the browser
 and esbuild, which Vite starts to transform the files (what is left); and the tool's own work after the finding.
 
+The seconds file. Besides `page.xml` the tool writes `DIR/page.seconds.csv`, which the engine reads to judge each step by
+the history of the same step: the header `command,step,unit,seconds`, then a row, with no unit, for each piece of the
+time that does not depend on which tests were named: `finding`, `vitest`, `rest` and `own`, a piece that did not run
+having none. The piece of the test processes is not in it; each test's own time is in the JUnit.
+
 Why not Vitest alone: `vitest list` loads every test file to list its tests, which principle 8 rules out, and Vitest
 says its time as wall-clock time.
 
@@ -688,6 +693,23 @@ def account(records: list, vitest: str, own: float, children: float, finding: fl
     return {"pieces": pieces, "total": own + children, "processes": len(records)}
 
 
+# The name of the file in the results directory that holds the seconds of the steps, and its header.
+SECONDS_FILE = "page.seconds.csv"
+SECONDS_HEADER = "command,step,unit,seconds"
+# The pieces of the time that are the same kind of work whatever tests a request names. The piece `workers` is left out:
+# loading the files and running the tests depends on which were named, and each test's own time is in the JUnit.
+SECONDS_PIECES = ("finding", "vitest", "rest", "own")
+
+
+def seconds_csv(result: dict) -> str:
+    """The text of the seconds file: a row for each step a request can be compared by with another that named other
+    tests, none with a unit, from the pieces the table prints; a step that did not run, whose seconds are none, has no
+    row."""
+    lines = [SECONDS_HEADER]
+    lines += [f"page,{step},,{result['pieces'][step]:.4f}" for step in SECONDS_PIECES if result["pieces"][step] != 0.0]
+    return "\n".join(lines) + "\n"
+
+
 def time_table(result: dict, left: int) -> str:
     p = result["pieces"]
     rows = [
@@ -839,7 +861,12 @@ def answer(root: Path, names: list, results: Path, logs: Path) -> int:
             said = "no test of the files run has it"
         print(f"  {name}: {said}")
     print()
-    print(time_table(account(records, vitest, own_seconds(), children_seconds(), finding), left))
+    spent = account(records, vitest, own_seconds(), children_seconds(), finding)
+    print(time_table(spent, left))
+    try:
+        (results / SECONDS_FILE).write_text(seconds_csv(spent), encoding="utf-8")
+    except OSError as why:
+        raise Failure(f"the seconds of the steps cannot be written to {results / SECONDS_FILE}: {why}")
     return 1 if bad else 0
 
 

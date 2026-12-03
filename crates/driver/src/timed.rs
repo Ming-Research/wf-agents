@@ -34,7 +34,7 @@ use store::WorkNumber;
 use work::timed::{Reading, Source};
 use work::{Ask, Call, Time, Work};
 
-use crate::history::{line, median};
+use crate::history::{HISTORY_SAMPLES, line, line_of_sorted, median};
 
 /// The tool whose calls the work's times are told after.
 pub const RUN_TESTS: &str = "run_tests";
@@ -575,6 +575,152 @@ pub fn fast_medians<'a>(readings: impl Iterator<Item = &'a Reading>) -> BTreeMap
         .collect()
 }
 
+/// How many groups of fast runs, from the one a step became slower at on, must all be past the line of the groups before
+/// them for the step to be slower: one group's median may be one run's alone, and a step that is slower stays slower in
+/// the next.
+pub const STEP_RUN_OF: usize = 2;
+
+/// A step of the fast workflow's commands that became slower on a machine from a commit of main, as the history of its
+/// own runs says ([`steps_slower`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct StepSlower {
+    /// The commit of main the runs that were slower stood on, from which the step is slower, whole.
+    pub base: String,
+    /// The work whose merge made that commit, where its message names one.
+    pub work: Option<u64>,
+    pub command: String,
+    pub step: String,
+    pub unit: String,
+    pub machine: String,
+    /// The median of the step's groups before it became slower, in milliseconds.
+    pub before: f64,
+    /// The median of its groups since, in milliseconds.
+    pub after: f64,
+    /// The line of the groups before it became slower, in milliseconds.
+    pub line: f64,
+}
+
+/// The steps of the fast runs that became slower. The runs are grouped by the commit of main they stood on, and the
+/// commits ordered by when they were made; a step's value in a group is the median of what it took in the group's runs,
+/// and a run that took no such step on that machine has no value there, never none seconds. A step on a machine is
+/// slower from a group where every group from it on, at least [`STEP_RUN_OF`] of them, is past the line of the groups
+/// before it ([`crate::history::line`]): the earliest such group, taken back over the groups right before it that are
+/// past that line too, which began the run. It is found the same whenever the runs are looked at, however long the step
+/// has been slower. A step is not judged where fewer than [`HISTORY_SAMPLES`] groups are before the run, and the line it
+/// is given is that of those groups. A run that stood on no known commit of main, and a step with no machine, are not
+/// judged. In the order of the steps' machines, commands, names and units.
+pub fn steps_slower<'a>(readings: impl Iterator<Item = &'a Reading>) -> Vec<StepSlower> {
+    type Key = (String, String, String, String);
+    // For each step and machine, each commit of main with its time and work, and what the step took in the runs on it.
+    let mut found: BTreeMap<Key, BTreeMap<(u64, String), (Option<u64>, Vec<f64>)>> = BTreeMap::new();
+    for reading in readings.filter(|r| r.source == Source::Fast) {
+        let Some(base) = &reading.base else {
+            continue;
+        };
+        for step in &reading.steps {
+            let Some(machine) = &step.machine else {
+                continue;
+            };
+            let key = (
+                machine.clone(),
+                step.command.clone(),
+                step.step.clone(),
+                step.unit.clone(),
+            );
+            let group = found.entry(key).or_default();
+            let (_, took) = group
+                .entry((base.time, base.commit.clone()))
+                .or_insert((base.work, Vec::new()));
+            took.push(step.millis as f64);
+        }
+    }
+    let mut slower = Vec::new();
+    for ((machine, command, step, unit), groups) in found {
+        let ordered: Vec<(&(u64, String), &(Option<u64>, Vec<f64>))> = groups.iter().collect();
+        let values: Vec<f64> = ordered.iter().filter_map(|(_, (_, took))| median(took)).collect();
+        if values.len() < HISTORY_SAMPLES + STEP_RUN_OF {
+            continue;
+        }
+        // The smallest value from each group to the end, which a line must be under for every group from it to be past.
+        let mut least_from = vec![f64::INFINITY; values.len() + 1];
+        for at in (0..values.len()).rev() {
+            least_from[at] = least_from[at + 1].min(values[at]);
+        }
+        // The groups before the one looked at, in order of size, as the line is drawn from them.
+        let mut before: Vec<f64> = values[..HISTORY_SAMPLES].to_vec();
+        before.sort_by(f64::total_cmp);
+        let mut start = None;
+        for at in HISTORY_SAMPLES..=values.len() - STEP_RUN_OF {
+            // default: groups before the first look at are not empty, so that they have a line.
+            let line = line_of_sorted(before.as_slice()).unwrap_or(f64::INFINITY);
+            if least_from[at] > line {
+                start = Some((at, line));
+                break;
+            }
+            let place = before.partition_point(|value| *value < values[at]);
+            before.insert(place, values[at]);
+        }
+        let Some((at, past)) = start else {
+            continue;
+        };
+        // The run began with the groups right before the one found that are past its line as well.
+        let mut run = at;
+        while run > 0 && values[run - 1] > past {
+            run -= 1;
+        }
+        // The groups before the run are the history the step is slower than: fewer than a line needs, and it is not judged.
+        let Some(line) = line(&values[..run]).filter(|_| run >= HISTORY_SAMPLES) else {
+            continue;
+        };
+        let at = run;
+        let ((_, base), (work, _)) = ordered[at];
+        slower.push(StepSlower {
+            base: base.clone(),
+            work: *work,
+            command,
+            step,
+            unit,
+            machine,
+            // default: the groups before the start are not empty, as the start is past the first groups.
+            before: median(&values[..at]).unwrap_or_default(),
+            // default: the groups from the start are not empty, as the latest groups are among them.
+            after: median(&values[at..]).unwrap_or_default(),
+            line,
+        });
+    }
+    slower
+}
+
+/// What the engine says to the architect of a step that became slower, as the title and the text of an observation.
+pub fn say_slower(slower: &StepSlower) -> (String, String) {
+    let unit = if slower.unit.is_empty() {
+        String::new()
+    } else {
+        format!(" for {}", slower.unit)
+    };
+    let step = format!("the step {} of the command {}{unit}", slower.step, slower.command);
+    let work = match slower.work {
+        Some(work) => format!(", which W{work} merged"),
+        None => ", whose message names no work".to_string(),
+    };
+    let title = format!(
+        "A step of the fast check became slower: {} ({})",
+        slower.step, slower.command
+    );
+    let text = format!(
+        "On the machine {}, {step} took a median of {:.1} s in the fast runs that stood on commits of main before {}, \
+         and takes {:.1} s in the runs that stood on it and after it (the line of the history of the earlier ones is \
+         {:.1} s). {} is the commit of main{work}.",
+        slower.machine,
+        slower.before / 1000.0,
+        slower.base,
+        slower.after / 1000.0,
+        slower.line / 1000.0,
+        slower.base,
+    );
+    (title, text)
+}
+
 /// One test of the work's runs, for the datum.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Listed {
@@ -936,6 +1082,8 @@ mod tests {
             commit: "c".to_string(),
             workflow: workflow.to_string(),
             again: 0,
+            base: None,
+            steps: Vec::new(),
             jobs: Vec::new(),
             tests: (tests.iter())
                 .map(|(name, millis, machine)| Test {
@@ -1232,6 +1380,8 @@ mod tests {
                 commit: "c".to_string(),
                 workflow: "w.yml".to_string(),
                 again: 0,
+                base: None,
+                steps: Vec::new(),
                 jobs: vec![Job {
                     name: "test".to_string(),
                     millis: Some(1),
@@ -1272,6 +1422,8 @@ mod tests {
                 commit: commit.to_string(),
                 workflow: workflow.to_string(),
                 again: 0,
+                base: None,
+                steps: Vec::new(),
                 jobs: (jobs.iter())
                     .map(|(name, millis)| Job {
                         name: name.to_string(),
@@ -1536,5 +1688,187 @@ mod tests {
                 ("both".to_string(), 10.0),
             ])
         );
+    }
+
+    /// A fast run that stood on the commit `base` (made at `time`, merged by `work`), whose steps took these milliseconds
+    /// on the machine `m`.
+    fn stepped(base: (&str, u64, Option<u64>), steps: &[(&str, &str, u64)]) -> Reading {
+        Reading {
+            asking: "call/1".to_string(),
+            source: Source::Fast,
+            commit: "c".to_string(),
+            workflow: "fast.yml".to_string(),
+            again: 0,
+            base: Some(work::timed::Base {
+                commit: base.0.to_string(),
+                time: base.1,
+                work: base.2,
+            }),
+            steps: (steps.iter())
+                .map(|(step, unit, millis)| work::timed::Step {
+                    command: "rust".to_string(),
+                    step: step.to_string(),
+                    unit: unit.to_string(),
+                    machine: Some("m".to_string()),
+                    millis: *millis,
+                })
+                .collect(),
+            jobs: Vec::new(),
+            tests: Vec::new(),
+        }
+    }
+
+    /// `groups` commits of main, each with two runs of a step of this unit that took `usual` milliseconds, then `slower`
+    /// commits whose runs took `after`; the commits are named `c<n>` and made at `n`, the one that begins the slower ones
+    /// by work 900.
+    fn history(unit: &str, groups: u64, usual: u64, slower: u64, after: u64) -> Vec<Reading> {
+        let mut readings = Vec::new();
+        for n in 0..groups + slower {
+            let took = if n < groups { usual + n % 3 } else { after + n % 3 };
+            let work = if n == groups { Some(900) } else { Some(n) };
+            for _ in 0..2 {
+                readings.push(stepped((&format!("c{n:03}"), n, work), &[("compiling", unit, took)]));
+            }
+        }
+        readings
+    }
+
+    // A step whose seconds rise from a commit of main on, and stay risen in the commits after it, is slower from that
+    // commit, which is named with the work that made it and the medians on both sides.
+    #[test]
+    fn a_step_that_rose_from_a_commit_and_stayed_is_slower_from_that_commit() {
+        let readings = history("carry", 25, 1_000, 3, 4_000);
+        let slower = steps_slower(readings.iter());
+        assert_eq!(slower.len(), 1, "{slower:?}");
+        let one = &slower[0];
+        assert_eq!((one.base.as_str(), one.work), ("c025", Some(900)));
+        assert_eq!(
+            (
+                one.machine.as_str(),
+                one.command.as_str(),
+                one.step.as_str(),
+                one.unit.as_str()
+            ),
+            ("m", "rust", "compiling", "carry")
+        );
+        assert!((one.before - 1_001.0).abs() < 1.0, "{}", one.before);
+        assert!((one.after - 4_001.0).abs() < 2.0, "{}", one.after);
+        assert!(one.line < 4_000.0, "{}", one.line);
+        let (title, text) = say_slower(one);
+        assert!(title.contains("compiling") && title.contains("rust"), "{title}");
+        assert!(
+            text.contains("c025") && text.contains("W900") && text.contains("carry"),
+            "{text}"
+        );
+    }
+
+    // However long a step has been slower when the runs are looked at, it is slower from the commit it began at: the
+    // groups since do not lift the line it is judged by, as they would were it drawn from every group but the latest.
+    #[test]
+    fn a_step_slower_for_many_groups_is_slower_from_the_commit_it_began_at() {
+        let readings = history("carry", 25, 1_000, 12, 4_000);
+        let slower = steps_slower(readings.iter());
+        assert_eq!(slower.len(), 1, "{slower:?}");
+        assert_eq!((slower[0].base.as_str(), slower[0].work), ("c025", Some(900)));
+        assert!((slower[0].before - 1_001.0).abs() < 1.0, "{}", slower[0].before);
+    }
+
+    // A step that rose in two steps is slower from the commit of the first: the groups after it are past the line of the
+    // groups before it, as the first is.
+    #[test]
+    fn a_step_that_rose_in_two_steps_is_slower_from_the_commit_of_the_first() {
+        let mut readings = history("carry", 25, 1_000, 3, 4_000);
+        // The runs on c024 took 1,500 ms, past the line of the groups before it, and the groups after it took 4,000.
+        for reading in readings
+            .iter_mut()
+            .filter(|r| r.base.as_ref().is_some_and(|b| b.commit == "c024"))
+        {
+            reading.steps[0].millis = 1_500;
+        }
+        let slower = steps_slower(readings.iter());
+        assert_eq!(slower.len(), 1, "{slower:?}");
+        assert_eq!(slower[0].base, "c024");
+    }
+
+    // One group past the line is one group: a step is slower only where the latest groups, as many as a run of them
+    // needs to be, are all past it.
+    #[test]
+    fn a_step_past_the_line_in_one_group_only_is_not_slower() {
+        let readings = history("carry", 25, 1_000, 1, 4_000);
+        assert_eq!(steps_slower(readings.iter()), Vec::new());
+    }
+
+    // The same rise on another unit or machine is another step: each step is judged by its own history, and what it names
+    // is the unit and the machine.
+    #[test]
+    fn a_rise_of_one_unit_says_that_unit_and_leaves_the_others_unsaid() {
+        let mut readings = history("slow unit", 25, 1_000, 3, 4_000);
+        let steady = history("steady unit", 25, 1_000, 3, 1_000);
+        let mut other_machine = history("slow unit", 25, 1_000, 3, 1_000);
+        for reading in &mut other_machine {
+            for step in &mut reading.steps {
+                step.machine = Some("other".to_string());
+            }
+        }
+        // Both units' steps are in the same runs, as one request's are.
+        for (reading, (steady, other)) in readings.iter_mut().zip(steady.into_iter().zip(other_machine)) {
+            reading.steps.extend(steady.steps);
+            reading.steps.extend(other.steps);
+        }
+        let slower = steps_slower(readings.iter());
+        let said: Vec<(&str, &str)> = slower.iter().map(|s| (s.machine.as_str(), s.unit.as_str())).collect();
+        assert_eq!(said, [("m", "slow unit")]);
+    }
+
+    // A history of fewer groups than a line needs is not judged, and a run that stood on no known commit of main or
+    // reported no machine is not in any group.
+    #[test]
+    fn a_step_with_too_short_a_history_or_a_run_with_no_commit_or_machine_is_not_judged() {
+        let few = history("carry", HISTORY_SAMPLES as u64 - 1, 1_000, 3, 4_000);
+        assert_eq!(steps_slower(few.iter()), Vec::new());
+        let mut readings = history("carry", 25, 1_000, 3, 4_000);
+        for reading in &mut readings {
+            reading.base = None;
+        }
+        assert_eq!(steps_slower(readings.iter()), Vec::new());
+        let mut readings = history("carry", 25, 1_000, 3, 4_000);
+        for reading in &mut readings {
+            for step in &mut reading.steps {
+                step.machine = None;
+            }
+        }
+        assert_eq!(steps_slower(readings.iter()), Vec::new());
+    }
+
+    // A run that took no such step has no value in its group, never none seconds: a step that only half of the runs of
+    // each commit take is judged by the runs that took it.
+    #[test]
+    fn a_run_without_the_step_has_no_value_and_is_not_taken_for_none_seconds() {
+        let mut readings = history("carry", 25, 1_000, 3, 4_000);
+        // A run of each commit that did not compile the crate, among the runs that did.
+        let others: Vec<Reading> = (readings.iter())
+            .map(|r| Reading {
+                steps: Vec::new(),
+                ..r.clone()
+            })
+            .collect();
+        readings.extend(others);
+        let slower = steps_slower(readings.iter());
+        assert_eq!(slower.len(), 1, "{slower:?}");
+        assert!((slower[0].before - 1_001.0).abs() < 1.0, "{}", slower[0].before);
+    }
+
+    // A commit that names no work is named by itself: the step says so and is not given to the work before it.
+    #[test]
+    fn a_commit_that_names_no_work_is_said_without_one() {
+        let mut readings = history("carry", 25, 1_000, 3, 4_000);
+        for reading in &mut readings {
+            if let Some(base) = reading.base.as_mut() {
+                base.work = None;
+            }
+        }
+        let slower = steps_slower(readings.iter());
+        assert_eq!((slower[0].base.as_str(), slower[0].work), ("c025", None));
+        assert!(say_slower(&slower[0]).1.contains("names no work"));
     }
 }
