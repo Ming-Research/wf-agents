@@ -287,7 +287,8 @@ pub fn act_rounds_read(work: &Work, now: &dyn Fn(&CellId) -> Option<CellId>) -> 
     for round in &r.rounds {
         counted.push(round.run);
         let number = counted.iter().filter(|run| **run == round.run).count();
-        if !matches!(work.back.get(&(round.run, number)), Some(Back::Returned { .. })) {
+        // A round dropped with its run has nothing kept of what came back, and a failed one is no measure either.
+        if matches!(work.back.get(&(round.run, number)), None | Some(Back::Failed { .. })) {
             continue;
         }
         let Some(started) = r.started.iter().find(|s| s.run == round.run) else {
@@ -726,6 +727,133 @@ mod tests {
             calls_line(&refs[..18], &CellId::from("plan"), 19),
             None,
             "fewer rows than are needed"
+        );
+    }
+
+    /// A work whose runs each began one round at the places and times given, and whose round came back as it says:
+    /// `Some(true)` returned, `Some(false)` failed, none still under way. Each entry is a run of the cell, the time the
+    /// round began, and how many milliseconds it took.
+    fn rounds_of(cell: &str, rounds: &[(u64, u64, Option<bool>)]) -> Work {
+        let mut work = Work::default();
+        let mut place = 1u64;
+        for (n, (began, took, back)) in rounds.iter().enumerate() {
+            let run = RunId(n as u64 + 1);
+            let mut moment = |place: u64, time: u64| {
+                work.moments.push(work::Moment {
+                    from: decide::Seq(place),
+                    at: work::Time(time),
+                })
+            };
+            work.records.started.push(decide::Started {
+                run,
+                cell: CellId::from(cell),
+                at: decide::Seq(place),
+                because: Vec::new(),
+                basis: Default::default(),
+            });
+            work.records.rounds.push(decide::Round {
+                run,
+                at: decide::Seq(place + 1),
+            });
+            moment(place, *began);
+            if let Some(returned) = back {
+                work.records.returned.push(decide::Returned {
+                    run,
+                    at: decide::Seq(place + 2),
+                    calls_line: None,
+                });
+                moment(place + 2, began + took);
+                let kept = if *returned {
+                    Back::Returned {
+                        dealt_with: Vec::new(),
+                        handed: Vec::new(),
+                        asks: Vec::new(),
+                        found: Vec::new(),
+                        said: work::Said::default(),
+                        engine: Vec::new(),
+                        waits_for: None,
+                        read: Vec::new(),
+                        protected: Default::default(),
+                    }
+                } else {
+                    Back::Failed {
+                        why: "the host did not answer".to_string(),
+                        failure: Failure::Passing,
+                        resets: None,
+                        hindrance: None,
+                    }
+                };
+                work.back.insert((run, 1), kept);
+            }
+            place += 3;
+        }
+        work
+    }
+
+    #[test]
+    fn a_round_of_an_act_is_history_by_how_long_it_took_only_where_it_came_back() {
+        let work = rounds_of(
+            "merge",
+            &[
+                (1_000, 40, Some(true)),
+                (2_000, 70, Some(false)),
+                (3_000, 90, None),
+                (4_000, 55, Some(true)),
+            ],
+        );
+        let read = act_rounds_read(&work, &|cell| Some(cell.clone()));
+        let merge = Some(CellId::from("merge"));
+        assert_eq!(
+            read,
+            vec![
+                ActRound {
+                    cell: merge.clone(),
+                    ms: 40
+                },
+                ActRound { cell: merge, ms: 55 },
+            ],
+            "a round that failed, as one stopped at the line does, and one under way are no measure of what is usual"
+        );
+        let gone = act_rounds_read(&work, &|_| None);
+        assert!(
+            gone.iter().all(|round| round.cell.is_none()),
+            "a cell the flow installed lacks is the flow's alone"
+        );
+    }
+
+    #[test]
+    fn the_line_a_round_of_an_act_is_stopped_at_is_the_line_of_its_cells_own_rounds_and_none_for_too_few() {
+        let round = |cell: &str, ms| ActRound {
+            cell: Some(CellId::from(cell)),
+            ms,
+        };
+        // 19 rounds of the cell `merge`: 18 that took 100 milliseconds and one that took 900,000, which no line follows.
+        let mut rounds: Vec<ActRound> = (0..18).map(|_| round("merge", 100)).collect();
+        rounds.push(round("merge", 900_000));
+        rounds.push(round("deliver", 50_000));
+        let refs: Vec<&ActRound> = rounds.iter().collect();
+        let merge = CellId::from("merge");
+        assert_eq!(
+            act_line(&refs, &merge, 19),
+            Some(100.0),
+            "the largest of the 19 is set aside"
+        );
+        assert_eq!(
+            act_line(&refs[..18], &merge, 19),
+            None,
+            "18 rounds are fewer than a line is drawn from"
+        );
+        assert_eq!(
+            act_line(&refs, &CellId::from("deliver"), 19),
+            None,
+            "a cell's line is drawn from its own rounds, never from another cell's"
+        );
+        let instant: Vec<ActRound> = (0..19).map(|_| round("merge", 0)).collect();
+        let refs: Vec<&ActRound> = instant.iter().collect();
+        assert_eq!(
+            act_line(&refs, &merge, 19),
+            None,
+            "rounds that took no time give no scale to a line"
         );
     }
 

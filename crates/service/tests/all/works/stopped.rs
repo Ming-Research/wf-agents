@@ -415,6 +415,40 @@ async fn what_a_carrier_gave_that_the_store_did_not_take_is_given_again_once_the
     assert!(service.driver().fault().is_none());
 }
 
+// A carrier that waits to see its event kept before it goes on, as the host does before it sends a request to merge, is
+// answered that it was kept once the work keeps it, and that it was not where the store did not take it: it does not
+// send the request then. Fails where the answer is `true` for an event the store did not take, or before it is kept.
+#[tokio::test(start_paused = true)]
+async fn a_carrier_waiting_to_see_a_merge_request_kept_is_answered_that_it_was_and_that_it_was_not_where_the_store_did_not_take_it()
+ {
+    let (mut service, rigs, _dir) = rigged();
+    let (_, work) = add_to(&mut service, new_item("Greet the user", &[]));
+    assert!(act_on(&mut service, work, Act::Resume).0.is_ok());
+    let asks = |service: &mut Service| {
+        let (kept, answer) = oneshot::channel();
+        let event = Event::MergeSent {
+            pull: 7,
+            checked: "0123abc".to_string(),
+        };
+        service
+            .take(Message::HappenedAndKept { work, event, kept })
+            .expect("the loop takes it");
+        answer
+    };
+    let sent = |service: &Service| service.driver().work(work).expect("the work").work.merge_sent.len();
+    let mut answer = asks(&mut service);
+    assert_eq!(answer.try_recv(), Ok(true), "the work kept it");
+    assert_eq!(sent(&service), 1);
+    // The next save is what the store does not take: the request is not kept, and the carrier is told so.
+    rigs.diverge.store(true, Ordering::SeqCst);
+    let mut answer = asks(&mut service);
+    assert_eq!(answer.try_recv(), Ok(false), "the store did not take it");
+    assert_eq!(sent(&service), 1, "no second request is kept");
+    let (by, _) = pause_of(&service, work).expect("the work is paused, as for any event the store did not take");
+    assert_eq!(by, decide::Pauser::Engine);
+    assert!(service.driver().fault().is_none());
+}
+
 // What the store did not take is given again in the order it came: where the first is not taken again, what came after
 // it waits behind it, and is not kept before it. Fails where an event is given again while one that came before it is
 // held, which keeps the later one first.

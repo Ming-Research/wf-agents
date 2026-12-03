@@ -543,17 +543,19 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
             }
         }
         Event::MergedOutside { pull, why } => {
-            // A work that is stopped takes no merge outside the engine: it has ended. Nor does one whose last cell has a
-            // round under way, which merges the work as it ends, or whose merge the engine made and landed, which ends
-            // the work as merged once its round has finished. One whose merge failed and waits, or whose request has no
-            // answer, takes it: its run is abandoned, as a cancel's is.
-            let r = &work.records;
+            // A work that has ended, or is stopped, takes no merge outside the engine. Nor does one whose last cell has
+            // a round under way, which merges the work as it ends, or whose merge the engine made and landed, which
+            // ends the work as merged once its round has finished. One whose merge failed and waits, or whose request
+            // has no answer, takes it: its run is abandoned, as a cancel's is.
             let last = flow.flow.cells().last();
-            let merging = last.is_some_and(|last| {
-                (r.started.iter()).any(|s| s.cell == last.id && !r.abandoned.iter().any(|a| a.run == s.run))
-            });
             let under_way = last.is_some_and(|last| work.run_under_way(&last.id).is_some());
-            if work.records.stopped().is_some() || under_way || (merging && work.merge_landed()) {
+            let landed = last.is_some_and(|last| {
+                let r = &work.records;
+                (r.started.iter()).any(|s| s.cell == last.id && !r.abandoned.iter().any(|a| a.run == s.run))
+                    && work.merge_landed()
+            });
+            let ended = matches!(decide(&flow.flow, &work.records), Decision::Ended(_));
+            if work.records.stopped().is_some() || ended || under_way || landed {
                 return Err(Refused::AlreadyStopped);
             }
             let at = work.tick();
