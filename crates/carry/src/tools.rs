@@ -948,6 +948,7 @@ pub(crate) mod tests {
             withdrawn: "Dropped, no answer came.".to_string(),
             no_such_tool: "{name} is no tool here; the tools are {tools}.".to_string(),
             lock: lock_said(),
+            version: None,
         }
     }
 

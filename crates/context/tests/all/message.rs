@@ -1141,9 +1141,9 @@ fn of_block(fill: &Fill, name: &str) -> bool {
 
 // A round in a session begun anew, of a cell that last worked from an earlier version of a datum given
 // `last_and_latest`, is given the latest whole, saying which version the cell last worked from, and then what changed
-// since that one. The next round of its run, in the same session after a return that asked for a tool, is given
-// neither again. Fails where the round is given the latest alone, as a session begun anew was before, or where the
-// change is given again.
+// since that one. The run that the result of `version` it asked for begins, in the same session, is given neither
+// again, and is given the version it asked for. Fails where the round is given the latest alone, as a session begun
+// anew was before, where the change is given again, or where the result is given as it is kept.
 #[test]
 fn a_round_in_a_new_session_is_given_what_changed_since_the_version_its_cell_last_worked_from_once() {
     let mut sim = reviewed();
@@ -1178,23 +1178,34 @@ fn a_round_in_a_new_session_is_given_what_changed_since_the_version_its_cell_las
     };
     assert_eq!(of_code, [&whole("code", code.0), &change]);
     shown_as_sent(&sim, &round, &entered);
-    // The round asks for a tool; the next round of its run runs in the same session, which holds the latest and the
-    // change.
+    // The round asks for the version it last worked from; the run the result begins runs in the same session, which
+    // holds the latest and the change. With no result given by a carrier, it is given the version's content, not what
+    // the result keeps in its place.
     sim.tries(&round, 1, entered.fills);
     let ask = Ask::Tool {
-        name: "query".to_string(),
-        input: "{}".to_string(),
+        name: work::VERSION.to_string(),
+        input: r#"{"block": "code", "version": 1}"#.to_string(),
     };
     sim.returns(&round, Came::asks(vec![ask]), 0);
-    sim.done(sim.calls()[0], "1");
+    let gave = work::Gave::Version {
+        block: BlockId::from("code"),
+        at: first,
+    };
+    sim.done(sim.calls()[0], &gave.kept());
     let next = sim.round().expect("the review is entered for the result of its call");
-    assert_eq!((next.run, next.number), (round.run, 2));
+    assert_eq!(next.cell.as_str(), "review");
+    assert!(!sim.begins(&next), "the review goes on in the session it began");
     let again = sim.enter(&next, false);
     assert_eq!(again.situation.data["code"], Stands::HoldsLatest, "{}", again.text);
     assert!(
         !again.fills.iter().any(|f| of_block(f, "code")),
         "{}",
         test_support::short(&again.fills)
+    );
+    assert!(
+        again.text.contains(CODE.trim_end()) && !again.text.contains(&gave.kept()),
+        "{}",
+        test_support::cut(&again.text, 3_000)
     );
 }
 
