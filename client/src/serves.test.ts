@@ -18,18 +18,18 @@ describe('opening on the flow', () => {
 });
 
 describe('what the server gives', () => {
-  it('is the flow alone when the server has no path for the levels', async () => {
+  it('is the flow alone when the server has no path for the projects', async () => {
     const asked: string[] = [];
     const ask = async (path: string) => {
       asked.push(path);
       return { status: 404 };
     };
     expect(await askServes('', ask)).toBe('flow');
-    // The levels, which a server with the items answers without reading a work; the items it would build whole.
-    expect(asked).toEqual(['/api/v1/levels']);
+    // The projects, which a server with the items answers without reading a work; the items it would build whole.
+    expect(asked).toEqual(['/api/v1/projects']);
   });
 
-  it('is every view when the server answers for the levels, whatever it answers', async () => {
+  it('is every view when the server answers for the projects, whatever it answers', async () => {
     expect(await askServes('', async () => ({ status: 200 }))).toBe('all');
     expect(await askServes('', async () => ({ status: 500 }))).toBe('all');
   });

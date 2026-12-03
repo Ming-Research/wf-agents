@@ -24,7 +24,7 @@ fn takes_turn(flow: &flow::Compiled, id: &str) -> bool {
 fn a_cell_that_says_so_takes_the_turn_and_no_other_does() {
     let source = edit(
         valid(),
-        "check.toml",
+        "cells/check.toml",
         "act = \"check\"",
         "act = \"check\"\ntakes_turn = true",
     );
@@ -37,7 +37,7 @@ fn a_cell_that_says_so_takes_the_turn_and_no_other_does() {
     );
     let source = edit(
         valid(),
-        "plan.toml",
+        "cells/plan.toml",
         "effort = \"high\"",
         "effort = \"high\"\ntakes_turn = true",
     );

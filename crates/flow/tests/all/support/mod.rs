@@ -1,178 +1,19 @@
-//! A small valid flow, written as its files would be, for the tests of the compile to break one place at a time; and
-//! its twin laid out one thing to a file, in `tests/project/`.
+//! A small valid flow, as the files of a directory hold it, for the tests of the compile to break one place at a time.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use flow::{CELLS_DIR, Compiled, FLOW_FILE, Fault, FaultKind, Has, Source};
 
-const FLOW: &str = r#"
-name = "small"
-order = ["plan", "judge", "design", "answer", "check", "merge"]
-
-[limits]
-runs = 3
-returns = 2
-calls = 40
-
-[lines.engineer]
-[lines.review]
-
-[blocks.request]
-people = true
-
-[blocks.plan]
-
-[blocks.opinions]
-people = true
-
-[blocks.needs_design]
-values = ["yes", "no"]
-
-[blocks.design]
-
-[blocks.comments]
-people = true
-
-[blocks.reply]
-shown = true
-
-[blocks.main]
-outside = "main"
-
-[blocks.main.writes]
-text = "The main branch {main} is at {head}."
-
-[blocks.ci]
-values = ["green", "red"]
-
-[blocks.commented]
-values = ["yes", "no"]
-people = true
-
-[blocks.confirmed]
-values = ["yes", "no"]
-people = true
-
-[tests.has_comment]
-says = "The item has a comment"
-kind = "any"
-reads = ["commented"]
-is = "yes"
-
-[tests.plan_confirmed]
-says = "The owner confirmed the plan"
-kind = "all"
-reads = ["confirmed"]
-is = "yes"
-
-[tests.may_merge]
-says = "The work may merge"
-kind = "none"
-reads = ["ci"]
-is = "red"
-"#;
-
-/// A cell that reads what people asked for and the opinions on its plan, and writes the plan.
-const PLAN: &str = r#"
-title = "Plan"
-kind = "agent"
-effort = "high"
-line = "engineer"
-task = "Write the plan from the request."
-watches = ["request", "opinions"]
-outputs = ["plan"]
-
-[kinds]
-request = "last_and_latest"
-opinions = "last_and_latest"
-"#;
-
-/// A cell that judges the plan: it writes a choice and its opinions, which the planning cell reads.
-const JUDGE: &str = r#"
-title = "Judge the plan"
-kind = "agent"
-effort = "high"
-line = "review"
-task = "Judge the plan, and say whether it needs a design."
-watches = ["plan"]
-outputs = ["needs_design", "opinions"]
-
-[kinds]
-plan = "last_and_latest"
-"#;
-
-/// A cell that runs when the judge chose yes.
-const DESIGN: &str = r#"
-title = "Design"
-kind = "agent"
-effort = "high"
-line = "engineer"
-task = "Design what the plan asks for."
-when = { needs_design = "yes" }
-watches = ["plan"]
-outputs = ["design"]
-
-[kinds]
-plan = "last_and_latest"
-"#;
-
-/// A cell that runs when a test holds, waits on another and sets a limit of its own; its task has more than one line.
-const ANSWER: &str = r#"
-title = "Answer comments"
-kind = "agent"
-effort = "high"
-line = "engineer"
-task = """
-Answer the comments on the plan.
-Say what you changed for each.
-"""
-when = { test = "has_comment" }
-requires = { test = "plan_confirmed" }
-watches = ["comments", "plan"]
-outputs = ["reply"]
-limit = 5
-
-[kinds]
-comments = "last_and_latest"
-plan = "last_and_latest"
-"#;
-
-/// An engine cell that reads what the outside writes, carried out by the engine's act `check`.
-const CHECK: &str = r#"
-title = "Check with the latest main"
-kind = "engine"
-act = "check"
-watches = ["main", "design"]
-outputs = ["ci"]
-"#;
-
-/// The last cell, which the engine carries out by its act `merge`.
-const MERGE: &str = r#"
-title = "Merge"
-kind = "engine"
-act = "merge"
-requires = { test = "may_merge" }
-watches = ["ci"]
-"#;
+/// The directory of the small flow, laid out one thing to a file, beside what it shares with any flow
+/// (`tests/project/data`).
+pub fn small_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/project/small")
+}
 
 /// The small flow's files.
 pub fn valid() -> Source {
-    let mut source = Source {
-        flow: FLOW.to_string(),
-        ..Source::default()
-    };
-    for (id, text) in [
-        ("plan", PLAN),
-        ("judge", JUDGE),
-        ("design", DESIGN),
-        ("answer", ANSWER),
-        ("check", CHECK),
-        ("merge", MERGE),
-    ] {
-        source.cells.insert(id.to_string(), text.to_string());
-    }
-    source
+    flow::read(&small_dir()).expect("the small flow is read")
 }
 
 /// What the engine has: the source outside a work and the acts the small flow names, two tools, and two parts of a
@@ -192,26 +33,12 @@ pub fn names(names: &[&str]) -> BTreeSet<String> {
     names.iter().map(|n| n.to_string()).collect()
 }
 
-/// The directory of the small flow laid out one thing to a file, beside what it shares with any flow.
-pub fn laid_out_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/project/small")
-}
-
-/// The small flow laid out one thing to a file: the twin of [`valid`].
-pub fn laid_out() -> Source {
-    flow::read(&laid_out_dir()).expect("the small flow laid out one thing to a file is read")
-}
-
 /// The text of a file of the source, by its path from the flow's directory.
 fn text<'a>(source: &'a mut Source, file: &str) -> &'a mut String {
     if file == FLOW_FILE {
         return &mut source.flow;
     }
-    let cell = if source.laid_out {
-        file.strip_prefix(&format!("{CELLS_DIR}/"))
-    } else {
-        Some(file)
-    };
+    let cell = file.strip_prefix(&format!("{CELLS_DIR}/"));
     match cell.and_then(|name| name.strip_suffix(".toml")) {
         Some(id) => source.cells.entry(id.to_string()).or_default(),
         None => source.files.entry(file.to_string()).or_default(),

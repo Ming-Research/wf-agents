@@ -12,17 +12,17 @@ use flow::agents::{self, Agents};
 use flow::{Compiled, FLOW_FILE, Has, Kind, form};
 use serde_json::{Value, json};
 
-use support::{compiled, edit, laid_out};
+use support::{compiled, edit, valid};
 
 /// What is written beside the tests' flows.
 fn beside() -> Agents {
     agents::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/project")).expect("the files are read")
 }
 
-/// The small flow laid out one thing to a file, its flow naming these tools.
+/// The small flow, its `flow.toml` naming these tools.
 fn small_with_tools(tools: &str) -> Compiled {
     let source = edit(
-        laid_out(),
+        valid(),
         FLOW_FILE,
         "data = [\"request\", \"main\"]",
         &format!("data = [\"request\", \"main\"]\ntools = {tools}"),
@@ -83,7 +83,7 @@ fn choice(values: &[&str]) -> Value {
 
 #[test]
 fn a_line_s_form_lists_in_outputs_exactly_the_blocks_its_cells_write_each_in_its_shape() {
-    let flow = compiled(&laid_out());
+    let flow = compiled(&valid());
     let review = form::form(&flow, &beside(), "review").expect("the form is made");
     assert_eq!(
         parsed(&review),
@@ -239,27 +239,23 @@ fn the_form_is_two_spaces_to_a_level_and_the_same_each_time_it_is_made() {
 }
 
 // The form a session is given is a function of its line alone: a cell of another line writing other blocks leaves it
-// as it is, and one of the line's own cells writing another block changes it. Nor does how a flow is laid out change it.
+// as it is, and one of the line's own cells writing another block changes it.
 #[test]
 fn a_line_s_form_is_the_same_whatever_the_cells_of_other_lines_write() {
-    let flow = compiled(&laid_out());
+    let flow = compiled(&valid());
     let engineer = form::form(&flow, &beside(), "engineer").expect("the form is made");
     let review = form::form(&flow, &beside(), "review").expect("the form is made");
     // The judge, of the review's line, writes no opinions, which people still write.
     let fewer = compiled(&edit(
-        laid_out(),
+        valid(),
         "cells/judge.toml",
         "outputs = [\"needs_design\", \"opinions\"]",
         "outputs = [\"needs_design\"]",
     ));
-    assert_eq!(form::form(&fewer, &beside(), "engineer"), Ok(engineer.clone()));
+    assert_eq!(form::form(&fewer, &beside(), "engineer"), Ok(engineer));
     let narrower = form::form(&fewer, &beside(), "review").expect("the form is made");
     assert_ne!(narrower, review);
     assert_eq!(listed(&narrower), ["needs_design"]);
-    // Its twin written before it was laid out has the same forms.
-    let twin = compiled(&support::valid());
-    assert_eq!(form::form(&twin, &beside(), "engineer"), Ok(engineer));
-    assert_eq!(form::form(&twin, &beside(), "review"), Ok(review));
 }
 
 // The form is made in three parts, which together are the form as it is sent: the engine's fields, with the kind that
@@ -285,7 +281,7 @@ fn the_three_parts_of_a_line_s_form_together_are_the_form_and_none_holds_what_an
         assert_eq!(whole, form, "{line}");
     }
     // A flow that names no tool has no part of tools, and no kind that asks for them.
-    let parts = form::parts(&compiled(&laid_out()), &beside(), "review").expect("the parts are made");
+    let parts = form::parts(&compiled(&valid()), &beside(), "review").expect("the parts are made");
     assert_eq!(parts.tools, None);
     assert!(parsed(&parts.fields)["properties"].get("tools").is_none());
 }

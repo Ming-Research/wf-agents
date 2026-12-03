@@ -1,9 +1,9 @@
 //! The blocks: each is declared, each a cell reads has a writer, each a cell writes has a reader, and a choice has
 //! values.
 
-use flow::{FLOW_FILE, FaultKind::*, Has};
+use flow::{FaultKind::*, Has};
 
-use crate::support::{at, compiled, edit, faults, faults_with, has, unreadable, valid};
+use crate::support::{at, compiled, edit, faults, faults_with, has, set, unreadable, valid};
 
 const PLAN_WATCHES: &str = r#"watches = ["request", "opinions"]"#;
 
@@ -11,12 +11,7 @@ const PLAN_WATCHES: &str = r#"watches = ["request", "opinions"]"#;
 // compiled so; a block that says nothing of it does not.
 #[test]
 fn a_block_that_holds_test_results_is_compiled_so() {
-    let source = edit(
-        valid(),
-        FLOW_FILE,
-        "[blocks.design]\n",
-        "[blocks.design]\nholds_test_results = true\n",
-    );
+    let source = set(valid(), "blocks/design.toml", "holds_test_results = true\n");
     let compiled = compiled(&source);
     assert!(compiled.blocks[&"design".into()].holds_test_results);
     assert!(!compiled.blocks[&"plan".into()].holds_test_results);
@@ -27,25 +22,12 @@ fn a_block_that_holds_test_results_is_compiled_so() {
 // is given it only as its latest version, since what changed in the names is not what changed in the entries' text.
 #[test]
 fn a_block_naming_entries_of_the_tree_needs_the_tree_and_is_given_only_as_its_latest_version() {
-    let names = edit(
-        valid(),
-        FLOW_FILE,
-        "[blocks.design]\n",
-        "[blocks.design]\nnames_tree_entries = true\n",
-    );
+    let names = set(valid(), "blocks/design.toml", "names_tree_entries = true\n");
     let what = EntriesWithoutTree {
         block: "design".to_string(),
     };
-    assert_eq!(
-        faults(&names),
-        [at(FLOW_FILE, "blocks.design.names_tree_entries", what)]
-    );
-    let with_tree = edit(
-        names,
-        FLOW_FILE,
-        "[blocks.main]\n",
-        "[blocks.tree]\noutside = \"tree\"\nshown = true\n\n[blocks.main]\n",
-    );
+    assert_eq!(faults(&names), [at("blocks/design.toml", "names_tree_entries", what)]);
+    let with_tree = set(names, "blocks/tree.toml", "from = \"tree\"\nshown = true\n");
     let mut has = has();
     has.sources.insert("tree".to_string());
     let compiled = flow::compile(&with_tree, &has).expect("the flow compiles");
@@ -53,13 +35,13 @@ fn a_block_naming_entries_of_the_tree_needs_the_tree_and_is_given_only_as_its_la
     assert!(!compiled.blocks[&"plan".into()].names_tree_entries);
     let read = edit(
         with_tree,
-        "answer.toml",
+        "cells/answer.toml",
         "outputs = [\"reply\"]",
         "reads = [\"design\"]\noutputs = [\"reply\"]",
     );
     let latest = edit(
         read.clone(),
-        "answer.toml",
+        "cells/answer.toml",
         "plan = \"last_and_latest\"",
         "plan = \"last_and_latest\"\ndesign = \"latest\"",
     );
@@ -67,7 +49,7 @@ fn a_block_naming_entries_of_the_tree_needs_the_tree_and_is_given_only_as_its_la
     for kind in ["last_and_latest", "all"] {
         let taken = edit(
             read.clone(),
-            "answer.toml",
+            "cells/answer.toml",
             "plan = \"last_and_latest\"",
             &format!("plan = \"last_and_latest\"\ndesign = \"{kind}\""),
         );
@@ -76,7 +58,7 @@ fn a_block_naming_entries_of_the_tree_needs_the_tree_and_is_given_only_as_its_la
         };
         assert_eq!(
             faults_with(&taken, &has),
-            [at("answer.toml", "kinds.design", what)],
+            [at("cells/answer.toml", "kinds.design", what)],
             "{kind}"
         );
     }
@@ -86,13 +68,13 @@ fn a_block_naming_entries_of_the_tree_needs_the_tree_and_is_given_only_as_its_la
 fn every_block_a_cell_reads_or_writes_is_declared() {
     let source = edit(
         valid(),
-        "plan.toml",
+        "cells/plan.toml",
         PLAN_WATCHES,
         r#"watches = ["request", "opinions", "nothing"]"#,
     );
     let source = edit(
         source,
-        "plan.toml",
+        "cells/plan.toml",
         r#"outputs = ["plan"]"#,
         r#"outputs = ["plan", "nowhere"]"#,
     );
@@ -102,8 +84,8 @@ fn every_block_a_cell_reads_or_writes_is_declared() {
     assert_eq!(
         faults(&source),
         [
-            at("plan.toml", "watches[2]", no_such("nothing")),
-            at("plan.toml", "outputs[1]", no_such("nowhere")),
+            at("cells/plan.toml", "watches[2]", no_such("nothing")),
+            at("cells/plan.toml", "outputs[1]", no_such("nowhere")),
         ]
     );
 }
@@ -112,13 +94,13 @@ fn every_block_a_cell_reads_or_writes_is_declared() {
 fn a_cell_names_a_block_once_among_what_it_watches_and_once_among_its_outputs() {
     let source = edit(
         valid(),
-        "plan.toml",
+        "cells/plan.toml",
         PLAN_WATCHES,
         r#"watches = ["request", "opinions", "request"]"#,
     );
     let source = edit(
         source,
-        "plan.toml",
+        "cells/plan.toml",
         r#"outputs = ["plan"]"#,
         r#"outputs = ["plan", "plan"]"#,
     );
@@ -126,40 +108,35 @@ fn a_cell_names_a_block_once_among_what_it_watches_and_once_among_its_outputs() 
     assert_eq!(
         faults(&source),
         [
-            at("plan.toml", "watches[2]", twice("request")),
-            at("plan.toml", "outputs[1]", twice("plan")),
+            at("cells/plan.toml", "watches[2]", twice("request")),
+            at("cells/plan.toml", "outputs[1]", twice("plan")),
         ]
     );
 }
 
 #[test]
 fn every_block_is_written_by_a_cell_people_or_the_outside() {
-    let source = edit(valid(), FLOW_FILE, "[blocks.plan]", "[blocks.notes]\n\n[blocks.plan]");
+    let source = set(valid(), "blocks/notes.toml", "");
     let source = edit(
         source,
-        "plan.toml",
+        "cells/plan.toml",
         PLAN_WATCHES,
         r#"watches = ["request", "opinions", "notes"]"#,
     );
-    let source = edit(source, "plan.toml", "[kinds]", "[kinds]\nnotes = \"latest\"");
+    let source = edit(source, "cells/plan.toml", "[kinds]", "[kinds]\nnotes = \"latest\"");
     let what = NoWriter {
         block: "notes".to_string(),
     };
-    assert_eq!(faults(&source), [at(FLOW_FILE, "blocks.notes", what)]);
+    assert_eq!(faults(&source), [at("blocks/notes.toml", "", what)]);
 }
 
 #[test]
 fn a_block_shown_on_the_page_still_has_a_writer() {
-    let source = edit(
-        valid(),
-        FLOW_FILE,
-        "[blocks.plan]",
-        "[blocks.notes]\nshown = true\n\n[blocks.plan]",
-    );
+    let source = set(valid(), "blocks/notes.toml", "shown = true\n");
     let what = NoWriter {
         block: "notes".to_string(),
     };
-    assert_eq!(faults(&source), [at(FLOW_FILE, "blocks.notes", what)]);
+    assert_eq!(faults(&source), [at("blocks/notes.toml", "", what)]);
 }
 
 #[test]
@@ -172,22 +149,17 @@ fn a_block_a_cell_reads_may_be_written_by_a_cell_after_it() {
 
 #[test]
 fn every_block_is_read_by_a_cell_a_condition_the_page_or_a_named_test() {
-    let source = edit(valid(), FLOW_FILE, "[blocks.plan]", "[blocks.log]\n\n[blocks.plan]");
+    let source = set(valid(), "blocks/log.toml", "");
     let outputs = r#"outputs = ["needs_design", "opinions"]"#;
     let with_log = r#"outputs = ["needs_design", "opinions", "log"]"#;
-    let source = edit(source, "judge.toml", outputs, with_log);
+    let source = edit(source, "cells/judge.toml", outputs, with_log);
     let what = NoReader {
         block: "log".to_string(),
     };
-    assert_eq!(faults(&source), [at(FLOW_FILE, "blocks.log", what)]);
+    assert_eq!(faults(&source), [at("blocks/log.toml", "", what)]);
 
-    let shown = edit(
-        valid(),
-        FLOW_FILE,
-        "[blocks.plan]",
-        "[blocks.log]\nshown = true\n\n[blocks.plan]",
-    );
-    compiled(&edit(shown, "judge.toml", outputs, with_log));
+    let shown = set(valid(), "blocks/log.toml", "shown = true\n");
+    compiled(&edit(shown, "cells/judge.toml", outputs, with_log));
 
     // A choice that only a named test reads has a reader too.
     let commented = &compiled(&valid()).blocks[&"commented".into()];
@@ -201,12 +173,12 @@ fn every_block_is_read_by_a_cell_a_condition_the_page_or_a_named_test() {
 
 #[test]
 fn a_block_the_outside_writes_names_a_source_the_engine_has() {
-    let source = edit(valid(), FLOW_FILE, "outside = \"main\"", "outside = \"mirror\"");
+    let source = edit(valid(), "../data/main.toml", "from = \"main\"", "from = \"mirror\"");
     let what = UnknownSource {
         block: "main".to_string(),
         source: "mirror".to_string(),
     };
-    assert_eq!(faults(&source), [at(FLOW_FILE, "blocks.main.outside", what)]);
+    assert_eq!(faults(&source), [at("../data/main.toml", "from", what)]);
 
     let what = UnknownSource {
         block: "main".to_string(),
@@ -218,12 +190,12 @@ fn a_block_the_outside_writes_names_a_source_the_engine_has() {
     };
     assert_eq!(
         faults_with(&valid(), &no_sources),
-        [at(FLOW_FILE, "blocks.main.outside", what)]
+        [at("../data/main.toml", "from", what)]
     );
 
     // That the outside writes a block is said by naming what writes it.
-    let source = edit(valid(), FLOW_FILE, "outside = \"main\"", "outside = true");
-    assert!(!unreadable(&source, FLOW_FILE).is_empty());
+    let source = edit(valid(), "../data/main.toml", "from = \"main\"", "from = true");
+    assert!(!unreadable(&source, "../data/main.toml").is_empty());
 }
 
 // The texts the engine fills for the blocks of a source are given in the block's `writes`, which the compiler checks
@@ -244,22 +216,22 @@ fn a_block_of_a_source_the_engine_fills_texts_for_gives_each_text() {
     // The flow gives `text` for `main` and not `between`; with its `writes` taken out it gives neither.
     let none = edit(
         valid(),
-        FLOW_FILE,
-        "\n[blocks.main.writes]\ntext = \"The main branch {main} is at {head}.\"\n",
+        "../data/main.toml",
+        "\n[writes]\ntext = \"The main branch {main} is at {head}.\"\n",
         "",
     );
     assert_eq!(
         faults_with(&none, &needs),
-        [at(FLOW_FILE, "blocks.main.writes", lacking(&["text", "between"]))]
+        [at("../data/main.toml", "writes", lacking(&["text", "between"]))]
     );
     // One given leaves the other lacking; both given compile.
     assert_eq!(
         faults_with(&valid(), &needs),
-        [at(FLOW_FILE, "blocks.main.writes", lacking(&["between"]))]
+        [at("../data/main.toml", "writes", lacking(&["between"]))]
     );
     let both = edit(
         valid(),
-        FLOW_FILE,
+        "../data/main.toml",
         "text = \"The main branch {main} is at {head}.\"\n",
         "text = \"The main branch {main} is at {head}.\"\nbetween = \", \"\n",
     );
@@ -290,51 +262,46 @@ fn a_block_of_a_source_the_engine_writes_values_into_offers_each_value() {
     // The block of main is a text, no choice: it offers none of them.
     assert_eq!(
         faults_with(&valid(), &writing(&["moved", "same"])),
-        [at(FLOW_FILE, "blocks.main.values", lacking(&["moved", "same"]))]
+        [at("../data/main.toml", "values", lacking(&["moved", "same"]))]
     );
     // As a choice it lacks the one it does not offer, and with both it compiles.
     let one = edit(
         valid(),
-        FLOW_FILE,
-        "outside = \"main\"",
-        "outside = \"main\"\nvalues = [\"moved\"]",
+        "../data/main.toml",
+        "from = \"main\"",
+        "from = \"main\"\nvalues = [\"moved\"]",
     );
     assert_eq!(
         faults_with(&one, &writing(&["moved", "same"])),
-        [at(FLOW_FILE, "blocks.main.values", lacking(&["same"]))]
+        [at("../data/main.toml", "values", lacking(&["same"]))]
     );
     let both = edit(
         valid(),
-        FLOW_FILE,
-        "outside = \"main\"",
-        "outside = \"main\"\nvalues = [\"moved\", \"same\"]",
+        "../data/main.toml",
+        "from = \"main\"",
+        "from = \"main\"\nvalues = [\"moved\", \"same\"]",
     );
     assert!(flow::compile(&both, &writing(&["moved", "same"])).is_ok());
 }
 
 #[test]
 fn a_block_people_write_still_has_a_reader() {
-    let source = edit(
-        valid(),
-        FLOW_FILE,
-        "[blocks.plan]",
-        "[blocks.notes]\npeople = true\n\n[blocks.plan]",
-    );
+    let source = set(valid(), "blocks/notes.toml", "from = \"owner\"\n");
     let what = NoReader {
         block: "notes".to_string(),
     };
-    assert_eq!(faults(&source), [at(FLOW_FILE, "blocks.notes", what)]);
+    assert_eq!(faults(&source), [at("blocks/notes.toml", "", what)]);
 }
 
 #[test]
 fn a_block_that_nothing_writes_and_nothing_reads_has_both_faults_the_writer_first() {
-    let source = edit(valid(), FLOW_FILE, "[blocks.plan]", "[blocks.spare]\n\n[blocks.plan]");
+    let source = set(valid(), "blocks/spare.toml", "");
     let block = || "spare".to_string();
     assert_eq!(
         faults(&source),
         [
-            at(FLOW_FILE, "blocks.spare", NoWriter { block: block() }),
-            at(FLOW_FILE, "blocks.spare", NoReader { block: block() }),
+            at("blocks/spare.toml", "", NoWriter { block: block() }),
+            at("blocks/spare.toml", "", NoReader { block: block() }),
         ]
     );
 }
@@ -342,7 +309,7 @@ fn a_block_that_nothing_writes_and_nothing_reads_has_both_faults_the_writer_firs
 #[test]
 fn a_choice_has_values_each_given_once() {
     let ci = "values = [\"green\", \"red\"]";
-    let source = edit(valid(), FLOW_FILE, ci, "values = []");
+    let source = edit(valid(), "blocks/check/ci.toml", ci, "values = []");
     // The test that reads ci then looks for a value it does not offer.
     let red = NotAValue {
         block: "ci".to_string(),
@@ -351,24 +318,28 @@ fn a_choice_has_values_each_given_once() {
     assert_eq!(
         faults(&source),
         [
-            at(FLOW_FILE, "blocks.ci.values", ValuesEmpty),
-            at(FLOW_FILE, "tests.may_merge.reads[0]", red),
+            at("blocks/check/ci.toml", "values", ValuesEmpty),
+            at("tests/may_merge.toml", "reads[0]", red),
         ]
     );
 
-    let source = edit(valid(), FLOW_FILE, ci, "values = [\"green\", \"red\", \"green\"]");
+    let source = edit(
+        valid(),
+        "blocks/check/ci.toml",
+        ci,
+        "values = [\"green\", \"red\", \"green\"]",
+    );
     let what = Twice {
         name: "green".to_string(),
     };
-    assert_eq!(faults(&source), [at(FLOW_FILE, "blocks.ci.values[2]", what)]);
+    assert_eq!(faults(&source), [at("blocks/check/ci.toml", "values[2]", what)]);
 }
 
 #[test]
 fn a_cell_that_writes_its_questions_watches_them_and_its_own_words() {
-    let asks = "[blocks.plan]\n\n[blocks.asks]\noutside = \"answer\"\nshown = true\n";
-    let source = edit(valid(), FLOW_FILE, "[blocks.plan]\n", asks);
+    let source = set(valid(), "blocks/asks.toml", "from = \"answer\"\nshown = true\n");
     let outputs = r#"outputs = ["plan", "asks"]"#;
-    let source = edit(source, "plan.toml", r#"outputs = ["plan"]"#, outputs);
+    let source = edit(source, "cells/plan.toml", r#"outputs = ["plan"]"#, outputs);
     let mut has = has();
     has.sources.insert("answer".to_string());
     has.sources.insert("words".to_string());
@@ -381,26 +352,30 @@ fn a_cell_that_writes_its_questions_watches_them_and_its_own_words() {
     assert_eq!(
         faults_with(&source, &has),
         [
-            at("plan.toml", "outputs[1]", no_answer),
-            at("plan.toml", "outputs[1]", not_spoken_to.clone()),
+            at("cells/plan.toml", "outputs[1]", no_answer),
+            at("cells/plan.toml", "outputs[1]", not_spoken_to.clone()),
         ]
     );
 
     // Watching its questions alone, it can ask and cannot be spoken to about what it asks: refused still.
     let watches = r#"watches = ["request", "opinions", "asks"]"#;
-    let source = edit(source, "plan.toml", PLAN_WATCHES, watches);
-    let source = edit(source, "plan.toml", "[kinds]", "[kinds]\nasks = \"all\"");
+    let source = edit(source, "cells/plan.toml", PLAN_WATCHES, watches);
+    let source = edit(source, "cells/plan.toml", "[kinds]", "[kinds]\nasks = \"all\"");
     assert_eq!(
         faults_with(&source, &has),
-        [at("plan.toml", "outputs[1]", not_spoken_to)]
+        [at("cells/plan.toml", "outputs[1]", not_spoken_to)]
     );
 
-    let words = format!("{asks}\n[blocks.words]\noutside = \"words\"\n");
-    let source = edit(source, FLOW_FILE, asks, &words);
-    let source = edit(source, "plan.toml", outputs, r#"outputs = ["plan", "asks", "words"]"#);
+    let source = set(source, "blocks/words.toml", "from = \"words\"\n");
+    let source = edit(
+        source,
+        "cells/plan.toml",
+        outputs,
+        r#"outputs = ["plan", "asks", "words"]"#,
+    );
     let watches_words = r#"watches = ["request", "opinions", "asks", "words"]"#;
-    let source = edit(source, "plan.toml", watches, watches_words);
-    let source = edit(source, "plan.toml", "[kinds]", "[kinds]\nwords = \"all\"");
+    let source = edit(source, "cells/plan.toml", watches, watches_words);
+    let source = edit(source, "cells/plan.toml", "[kinds]", "[kinds]\nwords = \"all\"");
     let compiled = flow::compile(&source, &has);
     assert!(compiled.is_ok(), "{:?}", compiled.err());
 }

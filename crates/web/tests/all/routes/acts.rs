@@ -7,7 +7,7 @@ use store::Store;
 
 use crate::routes::{
     add_item, edit, get_json, greeted, not_homes, pass, post, post_text, running, running_compiled, running_scripted,
-    trial_flow, trial_has_with_words, trial_script,
+    set, trial_flow, trial_has_with_words, trial_script,
 };
 
 const ACTS: &str = "/api/v1/works/2/acts";
@@ -60,15 +60,10 @@ async fn an_act_that_cannot_be_taken_is_refused_with_why() {
     greeted(router).await;
     let error = |words: &str| json!({ "error": words });
     let unprocessable = StatusCode::UNPROCESSABLE_ENTITY;
-    let answer = |call: u64| json!({ "kind": "result", "call": call, "result": "Yes." });
     let go_on = |call: u64| json!({ "kind": "goOn", "call": call });
     assert_eq!(
         post(router, "/api/v1/works/9/acts", &json!({ "kind": "pause" })).await,
         (StatusCode::NOT_FOUND, error("There is no work W9."))
-    );
-    assert_eq!(
-        post(router, ACTS, &answer(9)).await,
-        (unprocessable, error("The work has no call 9."))
     );
     let write = json!({ "kind": "write", "block": "code", "content": "fn main() {}", "value": null });
     assert_eq!(
@@ -109,28 +104,14 @@ async fn an_act_that_cannot_be_taken_is_refused_with_why() {
         "{json}"
     );
 
-    // The plan's run at its limit is let go on, and takes no words of a person as its result.
-    assert_eq!(
-        post(router, ACTS, &answer(2)).await,
-        (
-            unprocessable,
-            error("Call 2 is a run at its limit: it is let go on and takes no words, and words are said to its cell.")
-        )
-    );
+    // The plan's run at its limit is let go on.
     assert_eq!(post(router, ACTS, &go_on(2)).await.0, StatusCode::NO_CONTENT);
     assert_eq!(
         post(router, ACTS, &go_on(2)).await,
         (unprocessable, error("Call 2 has its result already."))
     );
-    // The plan hands in and the build asks for the CI: a tool's call, which no person answers and is no run at a limit.
+    // The plan hands in and the build asks for the CI: a tool's call, which is no run at a limit.
     pass(4000).await;
-    assert_eq!(
-        post(router, ACTS, &answer(4)).await,
-        (
-            unprocessable,
-            error("Call 4 is a tool's: the tool gives its result, not a person.")
-        )
-    );
     assert_eq!(
         post(router, ACTS, &go_on(4)).await,
         (
@@ -138,6 +119,24 @@ async fn an_act_that_cannot_be_taken_is_refused_with_why() {
             error("Call 4 is no run at its limit, which is all that is let go on.")
         )
     );
+}
+
+// Deleting `wf-agents result` took the act that gave a call its result: the page's route no longer reads it, so a post
+// of it is an act that cannot be read, and the call it names is left as it was (the reference is the route's own words
+// for an act of a kind it has none of, as for `jump` above).
+#[tokio::test(start_paused = true)]
+async fn an_act_that_gives_a_call_its_result_cannot_be_read() {
+    let running = running();
+    let router = &running.router;
+    greeted(router).await;
+    let before = get_json(router, "/api/v1/works/2").await;
+    let (status, json) = post(router, ACTS, &json!({ "kind": "result", "call": 2, "result": "yes" })).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{json}");
+    assert!(
+        json["error"].as_str().unwrap().starts_with("The act cannot be read: "),
+        "{json}"
+    );
+    assert_eq!(get_json(router, "/api/v1/works/2").await, before);
 }
 
 /// The trial's script with the review objecting to each of the first four builds: the build goes round three times,
@@ -314,37 +313,42 @@ async fn a_follow_an_unfollow_and_a_clear_are_taken_and_the_page_marks_what_is_n
 /// a reply, and the item's card shows the plan.
 pub(crate) fn trial_with_words() -> (flow::Compiled, service::Script) {
     // A cell that can be spoken to may ask, so the plan has its questions beside its words.
-    let own = "[blocks.plan]\n\n[blocks.plan_questions]\noutside = \"answer\"\nshown = true\n\
-        [blocks.plan_questions.writes]\n\
+    let questions = "from = \"answer\"\nshown = true\n\n[writes]\n\
         text = \"{question}, {version}: {option}, {does}.\"\n\
         asked = \"{question}, {version}: {ask}{options}{recommends}{waits}\"\n\
         asked_anew = \"{question}, {version} for {was}: {ask}{options}{recommends}{waits}\"\n\
         option = \" [{option}. {does}]\"\nrecommends = \" Recommends {option}.\"\nwaits = \" Waits.\"\n\
         goes_on = \" Goes on.\"\nwithdrawn = \"{question}, {version}: {was} withdrawn.{reason}\"\n\
-        why = \" Why: {why}\"\n\
-        [blocks.plan_words]\noutside = \"words\"\n[blocks.plan_words.writes]\n\
-        owner = \"The owner: {words}\"\nreply = \"{reply}\"\n";
-    let source = edit(trial_flow(), None, "[blocks.plan]\n", own);
+        why = \" Why: {why}\"\n";
+    let words = "from = \"words\"\n\n[writes]\nowner = \"The owner: {words}\"\nreply = \"{reply}\"\n";
+    let source = set(trial_flow(), "blocks/plan_questions.toml", questions);
+    let source = set(source, "blocks/plan_words.toml", words);
+    // The item's card shows the plan.
     let source = edit(
         source,
-        Some("plan"),
+        "flow.toml",
+        "order = [\"plan\", \"build\", \"review\", \"merge\"]",
+        "order = [\"plan\", \"build\", \"review\", \"merge\"]\ncard = [\"plan\"]",
+    );
+    let source = edit(
+        source,
+        "cells/plan.toml",
         "watches = [\"request\"]",
         "watches = [\"request\", \"plan_questions\", \"plan_words\"]",
     );
     let source = edit(
         source,
-        Some("plan"),
+        "cells/plan.toml",
         "outputs = [\"plan\"]",
         "outputs = [\"plan\", \"plan_questions\", \"plan_words\"]",
     );
     let source = edit(
         source,
-        Some("plan"),
+        "cells/plan.toml",
         "request = \"last_and_latest\"",
         "request = \"last_and_latest\"\nplan_questions = \"all\"\nplan_words = \"all\"",
     );
-    let mut flow = flow::compile(&source, &trial_has_with_words(&source)).unwrap();
-    flow.card = vec!["plan".into()];
+    let flow = flow::compile(&source, &trial_has_with_words(&source)).unwrap();
     let script = service::Script::read(
         r#"
         [[flows.trial.rounds]]

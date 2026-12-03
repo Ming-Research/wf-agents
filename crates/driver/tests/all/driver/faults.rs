@@ -413,8 +413,8 @@ fn a_pause_reason_the_words_beside_the_flows_lack_is_refused_as_the_flow_is_read
 }
 
 #[test]
-fn a_flow_written_before_flows_were_laid_out_takes_the_words_beside_it_and_without_them_is_not_run() {
-    let flow = "name = \"small\"\norder = [\"merge\"]\n[limits]\nruns = 1\nreturns = 1\ncalls = 1\n[blocks.go]\npeople = true\n";
+fn a_flow_takes_the_words_beside_it_and_without_them_is_not_run() {
+    let flow = "name = \"small\"\norder = [\"merge\"]\n[limits]\nruns = 1\nreturns = 1\ncalls = 1\n";
     let merge = "title = \"Merge\"\nkind = \"engine\"\nact = \"merge\"\nwatches = [\"go\"]\n";
     let has = Has {
         acts: ["merge".to_string()].into(),
@@ -423,8 +423,11 @@ fn a_flow_written_before_flows_were_laid_out_takes_the_words_beside_it_and_witho
     let source = |files: &[(String, String)]| flow::Source {
         flow: flow.to_string(),
         cells: [("merge".to_string(), merge.to_string())].into(),
-        files: files.iter().cloned().collect(),
-        ..Default::default()
+        files: files
+            .iter()
+            .cloned()
+            .chain([("blocks/go.toml".to_string(), "from = \"owner\"\n".to_string())])
+            .collect(),
     };
     let bare = flow::compile(&source(&[]), &has).expect("the flow compiles");
     assert_eq!(driver::faults(&bare).len(), 1, "{:?}", driver::faults(&bare));

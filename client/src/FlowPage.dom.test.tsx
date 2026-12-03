@@ -949,7 +949,11 @@ describe('a definition that does not compile', () => {
       faults: [{ file: 'plan.toml', field: 'inputs[2]', what: { kind: 'noSuchBlock', block: 'ghost' } }],
     });
     expect(page.querySelector('.matrix')).toBeNull();
-    expect(texts(page, '.faults tbody td')).toEqual(['plan.toml', 'inputs[2]', 'The block ghost is not declared in flow.toml.']);
+    expect(texts(page, '.faults tbody td')).toEqual([
+      'plan.toml',
+      'inputs[2]',
+      "The block ghost is defined by no file of the flow: it has no blocks/ghost.toml and is not among the engine's data the flow names.",
+    ]);
   });
 });
 

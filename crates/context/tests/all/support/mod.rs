@@ -29,33 +29,21 @@ runs = 1000
 returns = 1000
 calls = 1000
 
-[lines.engineer]
-[lines.reviewer]
-
-[blocks.request]
-people = true
-
-[blocks.notes]
-people = true
-
-[blocks.finish]
-people = true
-
-[blocks.tree]
-people = true
-
-[blocks.plan]
-people = true
-
-[blocks.code]
-
-[blocks.opinions]
-people = true
-
-[blocks.verdict]
-values = ["yes", "no"]
-people = true
 "#;
+
+/// The small flow's lines and blocks, each in a file of its own.
+const PARTS: [(&str, &str); 10] = [
+    ("lines/engineer.toml", ""),
+    ("lines/reviewer.toml", ""),
+    ("blocks/request.toml", "from = \"owner\"\n"),
+    ("blocks/notes.toml", "from = \"owner\"\n"),
+    ("blocks/finish.toml", "from = \"owner\"\n"),
+    ("blocks/tree.toml", "from = \"owner\"\n"),
+    ("blocks/plan.toml", "from = \"owner\"\n"),
+    ("blocks/code.toml", ""),
+    ("blocks/opinions.toml", "from = \"owner\"\n"),
+    ("blocks/verdict.toml", "values = [\"yes\", \"no\"]\nfrom = \"owner\"\n"),
+];
 
 const CELLS: [(&str, &str); 4] = [
     (
@@ -154,7 +142,7 @@ fn compiled(flow: &str) -> Compiled {
         cells: (CELLS.iter())
             .map(|(id, text)| (id.to_string(), text.to_string()))
             .collect::<BTreeMap<_, _>>(),
-        ..Default::default()
+        files: test_support::texts(&PARTS),
     };
     let has = Has {
         tools: [TOOL.to_string()].into(),
@@ -174,7 +162,8 @@ pub const BRANCH: &str = "branch";
 
 /// The small flow with `branch`, written from outside, which the plan reads, given its latest.
 pub fn branched() -> Compiled {
-    let flow = format!("{FLOW}\n[blocks.branch]\noutside = \"{BRANCH}\"\n");
+    let mut files = test_support::texts(&PARTS);
+    files.insert("blocks/branch.toml".to_string(), format!("from = \"{BRANCH}\"\n"));
     let cells = (CELLS.iter()).map(|(id, text)| {
         let text = match *id {
             "plan" => text
@@ -188,9 +177,9 @@ pub fn branched() -> Compiled {
         (id.to_string(), text)
     });
     let source = Source {
-        flow,
+        flow: FLOW.to_string(),
         cells: cells.collect::<BTreeMap<_, _>>(),
-        ..Default::default()
+        files,
     };
     let has = Has {
         sources: [BRANCH.to_string()].into(),
