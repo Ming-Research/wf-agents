@@ -186,3 +186,66 @@ fn a_run_that_says_more_texts_than_the_log_remembers_says_it_forgot_once_and_say
         Some("lines left out as repeats and said in no line above: 1")
     );
 }
+
+// What the log decides for each saying is judged against a plain model written here from the owner's rule (a text is
+// written the first time; said again it is counted and left out until an hour has passed since it was last written; the
+// next saying then writes it with the count), over a long run of sayings of five texts at times chosen to sit on each side
+// of the hour: the same instant, a millisecond on, ten minutes on, an hour less a millisecond on, exactly an hour on, and
+// two hours on. Nothing may be lost: the repeats counted in the lines written, and those `left_out` says at the end, are
+// all the repeats there were. Fails where a decision differs from the model's, or a repeat is counted in no line or in two.
+#[test]
+fn the_decisions_of_a_long_run_agree_with_a_plain_model_and_no_repeat_is_lost_or_counted_twice() {
+    use engine_log::{AN_HOUR, Say, Said};
+    use std::collections::BTreeMap;
+
+    let steps = [0, 1, 600_000, AN_HOUR - 1, AN_HOUR, 2 * AN_HOUR];
+    let mut said = Said::new();
+    // For each text: when it was last written and how many times it came again since.
+    let mut model: BTreeMap<u64, (u64, u64)> = BTreeMap::new();
+    let (mut now, mut seed, mut repeats, mut counted_in_lines) = (1_000_000u64, 12345u64, 0u64, 0u64);
+    for n in 0..5000 {
+        // A linear congruential generator, so that the run is the same each time.
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        now += steps[(seed >> 33) as usize % steps.len()];
+        let text = (seed >> 41) % 5;
+        let wanted = match model.get_mut(&text) {
+            None => {
+                model.insert(text, (now, 0));
+                Say::It { again: 0 }
+            }
+            Some((at, again)) if now - *at < AN_HOUR => {
+                *again += 1;
+                repeats += 1;
+                Say::NotAgain
+            }
+            Some((at, again)) => {
+                let counted = std::mem::take(again);
+                *at = now;
+                counted_in_lines += counted;
+                Say::It { again: counted }
+            }
+        };
+        assert_eq!(said.take(now, &format!("fault {text}")), wanted, "saying {n} at {now}");
+    }
+    assert!(repeats > 100 && counted_in_lines > 0, "the run exercised both arms");
+    assert_eq!(said.left_out(), repeats - counted_in_lines);
+    assert_eq!(said.left_out(), 0, "what was said is counted once");
+}
+
+// What the log lets go of when it passes its bound it does not count as written: a text said again many times and then
+// forgotten has those repeats in no line, so the end still says them. Fails where forgetting drops the count of the texts
+// forgotten, so that a fault which repeated and then was forgotten is not counted anywhere.
+#[test]
+fn repeats_of_a_text_the_log_then_forgot_are_still_counted_at_the_end() {
+    use engine_log::{Say, Said};
+
+    let mut said = Said::new();
+    assert_eq!(said.take(0, "the fault"), Say::It { again: 0 });
+    for _ in 0..7 {
+        assert_eq!(said.take(1, "the fault"), Say::NotAgain);
+    }
+    for n in 0..REMEMBERED {
+        said.take(2, &format!("other {n}"));
+    }
+    assert_eq!(said.left_out(), 7);
+}
