@@ -165,6 +165,25 @@ pub fn unmade(settings: &Settings, programs: &Registry, data: &Path) -> Vec<Stri
     faults
 }
 
+/// The engine's GitHub App the settings name, for a project on GitHub: the one made for the first such project, which
+/// every other shares, so that the installation's token, the same for each, is got once with `openssl` and `curl`, not
+/// once for each project; none where the settings name none. Why, where its private key cannot be read.
+fn shared_app(
+    made: &mut Option<Arc<host::github::App>>,
+    named: Option<&settings::GitHubApp>,
+    clock: &Arc<dyn service::Clock>,
+) -> Result<Option<Arc<host::github::App>>, String> {
+    if let Some(app) = made {
+        return Ok(Some(app.clone()));
+    }
+    let Some(named) = named else {
+        return Ok(None);
+    };
+    let app = Arc::new(host::github::App::new(named, clock.clone())?);
+    *made = Some(app.clone());
+    Ok(Some(app))
+}
+
 /// The carriers, the watches and the declarations [`carry`] gives, the tokens of the accounts kept by what is given,
 /// or, with none, in the login keychain under the installation's id; the agents' program's directory, `profile` in the
 /// data directory, made where it is missing, whose settings files there the program in use finds no fault with.
@@ -218,6 +237,8 @@ fn carry_keeping(
     let clock: Arc<dyn service::Clock> = Arc::new(service::SystemClock);
     // The machines the projects' measurements run on, whose turns every project's host on GitHub shares.
     let machines = Arc::new(host::github::Machines::new(clock.clone()));
+    // The engine's GitHub App, once a project on GitHub has made it, which every project on GitHub shares.
+    let mut github_app: Option<Arc<host::github::App>> = None;
     let (declared, faults) = projects::declared(&settings, programs.registered(), &beside, flows);
     if !faults.is_empty() {
         return Err(faults.join("; "));
@@ -268,16 +289,11 @@ fn carry_keeping(
             }
             Some(github) => {
                 let gh_dir = data.join("gh");
-                let ids = (installation, machines.clone(), clock.clone());
+                let ids = (installation, machines.clone());
                 let at = (&project, &declaration, &beside);
-                let host = github_host(
-                    &name,
-                    (github, settings.github_app.as_ref()),
-                    at,
-                    &words.check,
-                    (&data, &gh_dir),
-                    ids,
-                )?;
+                let app = (shared_app(&mut github_app, settings.github_app.as_ref(), &clock))
+                    .map_err(|why| format!("projects.{name}: {why}"))?;
+                let host = github_host(&name, (github, app), at, &words.check, (&data, &gh_dir), ids)?;
                 let host = Arc::new(host);
                 host::GitHub::share_machines(&host);
                 let look = (host_look.get_or_insert_with(|| Arc::new(failure::LookAt(host::github::LOOK.to_string()))))
@@ -345,11 +361,11 @@ fn carry_keeping(
 /// way.
 fn github_host(
     name: &str,
-    (github, app): (&settings::GitHub, Option<&settings::GitHubApp>),
+    (github, app): (&settings::GitHub, Option<Arc<host::github::App>>),
     (project, declaration, beside): (&Project, &flow::agents::Declaration, &flow::agents::Agents),
     check: &flow::agents::Check,
     (data, gh_dir): (&Path, &Path),
-    ids: (uuid::Uuid, Arc<host::github::Machines>, Arc<dyn service::Clock>),
+    ids: (uuid::Uuid, Arc<host::github::Machines>),
 ) -> Result<host::GitHub<host::github::Gh>, String> {
     // default: no tokens given means use the login keychain, which the doc says, and an unset `HOME` means there is no
     // home directory to withhold from the agents' view.
@@ -432,6 +448,39 @@ fn parts<H: Host>(
 #[cfg(test)]
 mod tests {
     use std::path::Path;
+    use std::sync::Arc;
+
+    // Every project on GitHub is given the one App made for the first, so that its installation's token is got once
+    // for all of them and not once for each with `openssl` and `curl`: the second project's App is the first's, made
+    // from no key, as the key is taken away between the two. Settings that name no App give none. A few microseconds.
+    #[test]
+    fn every_project_on_github_shares_the_one_app_the_first_made() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = dir.path().join("app.pem");
+        std::fs::write(&key, "a key").unwrap();
+        let named = super::settings::GitHubApp {
+            app_id: 1,
+            installation_id: 2,
+            private_key: key.clone(),
+        };
+        let clock: Arc<dyn service::Clock> = Arc::new(service::SystemClock);
+        let mut made = None;
+        let first = super::shared_app(&mut made, Some(&named), &clock)
+            .unwrap()
+            .expect("an App");
+        std::fs::remove_file(&key).unwrap();
+        let second = super::shared_app(&mut made, Some(&named), &clock)
+            .unwrap()
+            .expect("an App");
+        assert!(
+            Arc::ptr_eq(&first, &second),
+            "the second project made an App of its own"
+        );
+        let mut none = None;
+        assert!(super::shared_app(&mut none, None, &clock).unwrap().is_none());
+        let refused = super::shared_app(&mut none, Some(&named), &clock).expect_err("no key");
+        assert!(refused.starts_with("github_app.private_key: "), "{refused}");
+    }
 
     use crate::{account, settings};
 

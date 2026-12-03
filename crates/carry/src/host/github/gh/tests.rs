@@ -178,9 +178,11 @@ fn the_seconds_between_two_stamps_hold_across_days_months_years_and_leap_days() 
 }
 
 // Reference: the Unix time of a day is 86 400 s times the days counted from 1970-01-01 on the Gregorian calendar, which
-// this walk counts one day at a time, with no formula, and a day past a month's last is no day.
+// this walk counts a month at a time, with no formula, and a day past a month's last is no day. The day of the month
+// enters the time as it is counted, one day one more, so the first and the last day of a month hold every day between:
+// each month of every year from 1970 to 2400, the leap years of each kind among them, is looked at at both ends.
 #[test]
-fn the_epoch_of_every_day_from_1970_to_2400_is_what_counting_the_days_one_by_one_gives() {
+fn the_epoch_of_the_first_and_the_last_day_of_every_month_from_1970_to_2400_is_what_counting_the_days_gives() {
     let leap = |year: i64| (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
     let mut days = 0i64;
     for year in 1970..=2400i64 {
@@ -190,13 +192,14 @@ fn the_epoch_of_every_day_from_1970_to_2400_is_what_counting_the_days_one_by_one
             .enumerate()
         {
             let month = month + 1;
-            for day in 1..=length {
+            for day in [1, length] {
                 let at = |time: &str| epoch(&format!("{year:04}-{month:02}-{day:02}T{time}Z"));
-                assert_eq!(at("00:00:00"), Some(days * 86_400), "{year}-{month}-{day}");
-                assert_eq!(at("23:59:59"), Some(days * 86_400 + 86_399), "{year}-{month}-{day}");
-                assert_eq!(at("12:34:56"), Some(days * 86_400 + 45_296), "{year}-{month}-{day}");
-                days += 1;
+                let from = (days + day - 1) * 86_400;
+                assert_eq!(at("00:00:00"), Some(from), "{year}-{month}-{day}");
+                assert_eq!(at("23:59:59"), Some(from + 86_399), "{year}-{month}-{day}");
+                assert_eq!(at("12:34:56"), Some(from + 45_296), "{year}-{month}-{day}");
             }
+            days += length;
             let past = epoch(&format!("{year:04}-{month:02}-{:02}T00:00:00Z", length + 1));
             assert_eq!(past, None, "{year}-{month} has no day {}", length + 1);
         }
@@ -564,7 +567,10 @@ fn gh_is_given_nothing_of_the_engines_environment_but_what_git_is() {
     assert!(!format!("{gh:?}").contains("the engine's"), "the token is not shown");
 }
 
-#[tokio::test]
+// A `gh` that never answers is given up at its limit, and its words say so. The runtime's clock is stopped, and moves on
+// to the limit as soon as the call has nothing else to do: the limit passes at once, a call given up at another time is
+// told by that clock, and a call without one would wait out the stand-in's half a minute and fail.
+#[tokio::test(start_paused = true)]
 async fn a_gh_that_never_answers_is_given_up_within_its_limit() {
     let dir = tempfile::tempdir().unwrap();
     let script = dir.path().join("gh");
@@ -579,7 +585,13 @@ async fn a_gh_that_never_answers_is_given_up_within_its_limit() {
     )
     .within(std::time::Duration::from_millis(500));
     let began = std::time::Instant::now();
+    let clock = tokio::time::Instant::now();
     let given_up = gh.pulls("work-1").await.expect_err("given up");
+    let waited = clock.elapsed();
+    assert!(
+        std::time::Duration::from_millis(500) <= waited && waited < std::time::Duration::from_secs(1),
+        "given up {waited:?} after it began, not at its limit of half a second"
+    );
     assert!(given_up.why.contains("did not end within"), "{given_up}");
     assert_eq!(
         given_up.kind, None,
@@ -1351,7 +1363,8 @@ fn none_listed() -> String {
 }
 
 // An organisation's runners are listed beside the repository's, each by what it says of itself: its status, busy or
-// not, and its labels. The repository here has none and its organisation has two, as this project's do.
+// not, and its labels. The repository here has none and its organisation has two, as this project's do. Whose the
+// repository is is asked of GitHub once, however often the runners are listed.
 #[tokio::test]
 async fn the_runners_of_an_organisation_are_listed_beside_the_repositorys_each_with_its_status_and_labels() {
     let dir = tempfile::tempdir().unwrap();
@@ -1367,6 +1380,20 @@ async fn the_runners_of_an_organisation_are_listed_beside_the_repositorys_each_w
         labels: vec!["14900k".to_string()],
     };
     assert_eq!(runners.organisation, Some(Ok(vec![busy, offline])));
+    // Listed again, the runners take one start of `gh` for each layer, and whose the repository is is not asked again:
+    // GitHub has said it.
+    let again = gh.runners().await;
+    assert_eq!(
+        again.organisation.map(|layer| layer.map(|list| list.len())),
+        Some(Ok(2))
+    );
+    let asked = std::fs::read_to_string(dir.path().join("asked")).unwrap();
+    assert_eq!(
+        asked.lines().filter(|line| line.ends_with("repos/o/r")).count(),
+        1,
+        "{asked}"
+    );
+    assert_eq!(asked.lines().count(), 5, "{asked}");
 }
 
 // A repository owned by a person has the one layer, and the organisation's is not asked for: GitHub has none to answer.

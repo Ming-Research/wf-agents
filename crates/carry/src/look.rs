@@ -154,9 +154,12 @@ async fn on_github(against: &Against<'_>, flows: &[flow::Compiled], clock: Arc<d
     let machines = Arc::new(Machines::new(clock.clone()));
     // What is wrong with the declarations is said by the settings' own check, and a held project's, with it.
     let (declared, _) = projects::declared(settings, programs, beside, flows);
-    // That the settings name no App, or that its key cannot be read, is said once by the settings' own check, and no
-    // project on GitHub can be read for it.
-    let app = settings.github_app.as_ref().filter(|app| app.key_fault().is_none());
+    // default: that the settings name no App, or that its key cannot be read, is said once by the settings' own check,
+    // and no project on GitHub can be read for it. Where there is one, it is the one every project is read as, so
+    // that its installation's token is got once, as the engine does.
+    let app = crate::shared_app(&mut None, settings.github_app.as_ref(), &clock)
+        .ok()
+        .flatten();
     let mut hosts = Vec::new();
     for (name, declared) in declared {
         // default: a project held for its declaration is said by the settings' own check, and none of it is read.
@@ -169,11 +172,11 @@ async fn on_github(against: &Against<'_>, flows: &[flow::Compiled], clock: Arc<d
             continue;
         };
         // default: the settings' own check says why there is no App to read as, once and not for each project.
-        let Some(app) = app else { continue };
+        let Some(app) = app.clone() else { continue };
         // default: a data directory with no installation id has started no round, so no run was made by one for a
         // value to find, and the id only names the space that search is made in, which these reads make none in.
         let id = installation.unwrap_or_else(Uuid::nil);
-        let ids = (id, machines.clone(), clock.clone());
+        let ids = (id, machines.clone());
         let project = (&declared.settings, &declared.declaration, &declared.beside);
         match crate::github_host(
             &name,

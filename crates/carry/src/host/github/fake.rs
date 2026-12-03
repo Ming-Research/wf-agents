@@ -1008,7 +1008,7 @@ impl Api for Fake {
         self.kept().calls.push("runners");
         self.kept().asked.push(Asked::Runners);
         while self.kept().holds_runners {
-            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
         }
         self.kept().runners.clone().unwrap_or(Runners {
             repository: Ok(Vec::new()),

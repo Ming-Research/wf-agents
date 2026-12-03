@@ -283,13 +283,20 @@ pub struct Planned {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ends {
     /// This comes back.
-    Came(Came),
+    Came(Box<Came>),
     /// It fails, for this reason, of this kind of cause: nothing comes back.
     Fails {
         why: String,
         failure: Failure,
         resets: Option<Time>,
     },
+}
+
+impl Ends {
+    /// A round that ends by this coming back.
+    pub fn came(came: Came) -> Ends {
+        Ends::Came(Box::new(came))
+    }
 }
 
 impl Script {
@@ -577,7 +584,7 @@ impl Script {
             None => Vec::new(),
         };
         Planned {
-            ends: Ends::Came(came),
+            ends: Ends::came(came),
             spent,
             ms: or(took.ms, self.took.ms, ROUND_MS),
             at: entry.and_then(|entry| entry.at.clone()),

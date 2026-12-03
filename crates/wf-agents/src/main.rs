@@ -11,6 +11,9 @@
 //! - `names`, a test: no source names a cell, a line, a group or a block of a flow.
 //! - `git_sites`, a test: git is started from one place, which gives every command the engine's settings for it.
 //! - `silent`, a test: no source takes a failed or missing value for a default without saying why beside the code.
+//! - `test_programs`, a test: each crate has one test program, built from its `tests/` directory.
+//! - `third_party`, a test: every crate has the crate `third-party` as a dev-dependency, which names each third-party
+//!   crate with every feature the crates ask for.
 
 #[cfg(test)]
 #[macro_use]
@@ -28,6 +31,10 @@ mod running;
 mod silent;
 mod situations;
 mod talk;
+#[cfg(test)]
+mod test_programs;
+#[cfg(test)]
+mod third_party;
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
@@ -1707,7 +1714,7 @@ fn page(dirs: Vec<PathBuf>, port: u16) -> ExitCode {
             }
         };
         println!("The flow page of {shown} is at {}", flow_page(address));
-        match web::serve(listener, web::router(flows)).await {
+        match web::serve(listener, web::router(flows), page::FILES).await {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("the server stopped: {e}");
