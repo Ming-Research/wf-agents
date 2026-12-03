@@ -172,8 +172,8 @@ pub struct Fake {
     /// Whether the plan writes, in `found` ([`On::Entries`]), what the CI found of two tests that failed, one of which
     /// said a great deal ([`tests_said`]).
     pub says_tests: bool,
-    /// Whether the plan writes, in `long` ([`On::Entries`]), a version longer than a round is given of one and no
-    /// longer than `query` reads ([`long_said`]).
+    /// Whether the plan writes, in `long` ([`On::Entries`]), a version longer than a round is given of one
+    /// ([`long_said`]).
     pub says_long: bool,
     /// Whether the build writes a decision of the design tree that is not in the forms of the tree's rules, until a
     /// round of it is told its return was sent back for that, when it writes it as they say.
@@ -187,8 +187,8 @@ pub struct Fake {
 pub const LONG_LINES: usize = 5910;
 
 /// A version of 65,010 bytes, one line of eleven bytes to each of [`LONG_LINES`] numbers: longer than the 64,000 bytes a
-/// round is given of a version, and no longer than the 65,536 bytes `query` reads, so that what a round is given of it
-/// names the place of the whole in the records.
+/// round is given of a version, so that what a round is given of it is cut and names the version the tool `version`
+/// gives whole.
 pub fn long_said() -> String {
     (0..LONG_LINES).map(|n| format!("line {n:05}\n")).collect()
 }
@@ -606,7 +606,7 @@ fn compiled(on: On) -> Compiled {
             "main",
         ]),
         acts: names(&["start", "check", "mergeable", "merge", "deliver", "conclude"]),
-        tools: names(&["query", "run_tests"]),
+        tools: names(&["query", "run_tests", "version"]),
         ..Default::default()
     };
     flow::compile(&source, &has).expect("the flow compiles")

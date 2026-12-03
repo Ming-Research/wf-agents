@@ -1,20 +1,22 @@
 //! The tools an agent may ask for: `query`, one read-only SQL query on the store, run in a thread of its own and
-//! interrupted where it is withdrawn (the module `query`); and `run_tests`, which runs the tests and checks the request
-//! names, as the host runs them ([`Host::run_tests`]): the project's check command where the local repository is the
-//! host, the fast workflow of the project's CI where GitHub is, each on the commit the request names or else the last
-//! commit of the work's branch, which the local host checks out; a request that names neither a test nor a check runs
-//! nothing on GitHub. A tool's result is all an agent learns of it, so what goes wrong in running it is said in its result, once:
-//! it is not tried again here, and the agent may ask again. What only keeps the host from running it for now, GitHub's
-//! limit or fault, a run no machine takes or a fault of the network ([`Failed::held`]), is no result: the call is said
-//! to be held, the engine waits, and the same call is given again. Withdrawn, what runs it is stopped. A `run_tests` of
-//! a branch that does not merge into main's head is answered at once with the files in conflict (the module
-//! `conflict`). The result is kept whole in the records, and a result too long for a message in a file of the temporary
-//! directory ([`keep_wholes`], removed by [`sweep`]); what a message gives of it is cut as the tool's words say
-//! ([`given`]).
+//! interrupted where it is withdrawn (the module `query`); `version`, a version of a datum the asking cell is given,
+//! answered at once from the work as it is kept (the module `version`); and `run_tests`, which runs the tests and checks
+//! the request names, as the host runs them ([`Host::run_tests`]): the project's check command where the local
+//! repository is the host, the fast workflow of the project's CI where GitHub is, each on the commit the request names
+//! or else the last commit of the work's branch, which the local host checks out; a request that names neither a test
+//! nor a check runs nothing on GitHub. A tool's result is all an agent learns of it, so what goes wrong in running it is
+//! said in its result, once: it is not tried again here, and the agent may ask again. What only keeps the host from
+//! running it for now, GitHub's limit or fault, a run no machine takes or a fault of the network ([`Failed::held`]), is
+//! no result: the call is said to be held, the engine waits, and the same call is given again. Withdrawn, what runs it
+//! is stopped. A `run_tests` of a branch that does not merge into main's head is answered at once with the files in
+//! conflict (the module `conflict`). The result is kept whole in the records, and a result too long for a message in a
+//! file of the temporary directory ([`keep_wholes`], removed by [`sweep`]); what a message gives of it is cut as the
+//! tool's words say ([`given`]), and of `version`, as [`given_versions`] says.
 
 mod conflict;
 pub(crate) mod lock;
 mod query;
+mod version;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -36,6 +38,8 @@ pub use lock::Locking;
 #[cfg(test)]
 pub(crate) use query::tables;
 pub use query::{Cancel, Limits, QUERY, Querying};
+pub use version::{Words as VersionWords, given as given_versions};
+pub use work::VERSION;
 
 /// The name of the tool that runs the work's tests and checks.
 pub const RUN_TESTS: &str = "run_tests";
@@ -88,6 +92,8 @@ pub struct Said {
     pub no_such_tool: String,
     /// What it says of a request for the lock files, from `agents/tools/run_tests.toml`.
     pub lock: LockWords,
+    /// The tool `version`, as `agents/tools/version.toml` defines it; none where the files define no such tool.
+    pub version: Option<VersionWords>,
 }
 
 impl Said {
@@ -107,6 +113,7 @@ impl Said {
         })?;
         Ok(Said {
             lock,
+            version: VersionWords::of(beside)?,
             unread: tool.and_then(|tool| tool.unread.clone()),
             could_not,
             withdrawn: beside.calls.withdrawn.clone(),
@@ -183,6 +190,8 @@ impl<H: Host> ToolsTrait for Tools<H> {
                         Answer::Withdrawn
                     }
                 }
+            } else if let (VERSION, Some(words)) = (call.name.as_str(), &inner.said.version) {
+                Answer::Result(words.answer(&call.flow, &call.kept, call.run, &call.input))
             } else {
                 let place = git::place(&inner.data, &inner.tag, call.work);
                 // What the work says of itself and the name of its merge, as the acts work them out, so that the pull
@@ -258,13 +267,17 @@ impl<H> Tools<H> {
 /// result of the tool `query` longer than its file says a message gives, cut as the tool cuts it; one of a tool whose
 /// file says what a test said ([`flow::agents::ResultWords::given`]), with what each test said cut as those words say;
 /// one of a tool whose file gives a bound, cut at it, with the words that follow a cut one; and any, its end of
-/// whitespace left off. A cut one says which file of `dir` holds its whole ([`keep_wholes`]).
+/// whitespace left off. A cut one says which file of `dir` holds its whole ([`keep_wholes`]). A result of `version` is
+/// not among them: [`given_versions`] gives it.
 pub fn given(work: &work::Work, tools: &BTreeMap<String, Tool>, dir: &Path) -> BTreeMap<CallId, String> {
     (work.calls.iter())
         .filter_map(|(call, asked)| {
             let work::Call::Asked(work::Ask::Tool { name, input }) = asked else {
                 return None;
             };
+            if name == VERSION {
+                return None;
+            }
             let result = work.results.get(call)?;
             let tool = tools.get(name);
             let file = file_of(dir, *call).display().to_string();
@@ -332,7 +345,7 @@ pub fn wholes<'a>(work: &'a work::Work, tools: &BTreeMap<String, Tool>, dir: &Pa
             let work::Call::Asked(work::Ask::Tool { name, .. }) = asked else {
                 return None;
             };
-            let result = work.results.get(call)?;
+            let result = (name != VERSION).then(|| work.results.get(call)).flatten()?;
             is_cut(name, result, tools.get(name)).then(|| (file_of(dir, *call), result.as_str()))
         })
         .collect()
@@ -935,6 +948,7 @@ pub(crate) mod tests {
             withdrawn: "Dropped, no answer came.".to_string(),
             no_such_tool: "{name} is no tool here; the tools are {tools}.".to_string(),
             lock: lock_said(),
+            version: None,
         }
     }
 
