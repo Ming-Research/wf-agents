@@ -908,6 +908,7 @@ impl Api for Fake {
                     url: None,
                     took: None,
                     queued: None,
+                    labels: Vec::new(),
                 }]
             }
             Some(asked) => {
