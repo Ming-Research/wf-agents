@@ -1318,6 +1318,8 @@ dependencies = [
  "page",
  "proc-macro2",
  "program",
+ "rusqlite",
+ "rustix",
  "serde",
  "serde_json",
  "service",
