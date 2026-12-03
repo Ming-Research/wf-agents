@@ -7,18 +7,19 @@
 //! questions, the block the engine's source of answers writes ([`flow::ANSWER`]), read as the questions it asks, which
 //! are kept with it and, once its run finishes, become data of their own and versions of the cell's questions; the
 //! tools it asks for, each request of a tool one call; what it says beside its work, its observations, which are kept
-//! with it; and why it says the work changes each file the project protects, which the engine's look at the work's
-//! branch takes as the round ends and asks the owner with, and which is not kept with the return
-//! ([`crate::protected`]). What only its reading can see wrong with it against the cell is found as it is read and kept
-//! with it: a return of both kinds, a name in `dealt_with` that is none of what the cell is given, a tool the cell may
-//! not ask for, a name in `meaning_unchanged` that is none of the cell's blocks, a block it writes in `outputs` that is
-//! not among the cell's outputs or in a shape it does not take, and a question that recommends none of its options or
-//! has the name of a question the engine itself asks. What a return names as dealt with that the cell is given and
-//! that did not run the round, or names twice, and a block of the cell's that it names as written with its meaning
-//! unchanged and does not write, change nothing, and are no fault; the run's check leaves them out, and finds the
-//! cell's own words named and not answered in them (crate `decide`, module `run`). The run's
-//! check names these with everything else wrong with the return, in one send-back (crate `decide`, module `run`). Why
-//! what came back cannot be read at all is said in the words of `agents/return/sent_back.toml`.
+//! with it; and why it says the work changes each file the project protects, and each file of its expected values,
+//! which the engine's look at the work's branch takes as the round ends, to ask the owner with and to give the test
+//! review, and which are kept with the return ([`crate::protected`], [`crate::expected`]). What only its reading can
+//! see wrong with it against the cell is found as it is read and kept with it: a return of both kinds, a name in
+//! `dealt_with` that is none of what the cell is given, a tool the cell may not ask for, a name in `meaning_unchanged`
+//! that is none of the cell's blocks, a block it writes in `outputs` that is not among the cell's outputs or in a shape
+//! it does not take, and a question that recommends none of its options or has the name of a question the engine itself
+//! asks. What a return names as dealt with that the cell is given and that did not run the round, or names twice, and a
+//! block of the cell's that it names as written with its meaning unchanged and does not write, change nothing, and are
+//! no fault; the run's check leaves them out, and finds the cell's own words named and not answered in them (crate
+//! `decide`, module `run`). The run's check names these with everything else wrong with the return, in one send-back
+//! (crate `decide`, module `run`). Why what came back cannot be read at all is said in the words of
+//! `agents/return/sent_back.toml`.
 
 use std::collections::BTreeMap;
 
