@@ -3083,14 +3083,18 @@ fn bar(kept: Kept<'_>, all: &HeldAll, now: Time) -> String {
     // that the reading of a work going on looks at the ends of a run of them and decides at most once for each wait, as
     // the reading a work that ended keeps its stretches by does.
     let mut cells: Vec<char> = (in_cell.iter())
-        .map(|&(model, tool)| match (model + tool) * 2 < span {
-            true => '.',
-            false if model >= tool => 'm',
-            false => 't',
+        .map(|&(model, tool)| {
+            if (model + tool) * 2 < span {
+                '.'
+            } else if model >= tool {
+                'm'
+            } else {
+                't'
+            }
         })
         .collect();
     let waiting: Vec<usize> = (in_cell.iter().enumerate())
-        .filter(|(_, &(model, tool))| (model + tool) * 2 < span)
+        .filter(|&(_, &(model, tool))| (model + tool) * 2 < span)
         .map(|(i, _)| i)
         .collect();
     let middles: Vec<Time> = (waiting.iter())

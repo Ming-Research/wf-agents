@@ -1298,6 +1298,38 @@ mod tests {
         assert!(turns.len() >= 4, "the times go {turns:?} in turn");
     }
 
+    // The bar of a work going on is read at the middle of each of its 96 cells, times that are no moment of the work, with
+    // a record every hundred milliseconds in its rounds and its waits: each is what deciding that time on its own gives,
+    // and the waits are decided at fewer of them than there are. Fails where a time between two moments is put in the
+    // wrong place, or where each of the cells is decided.
+    #[test]
+    fn the_waits_at_the_middles_of_a_bars_cells_are_what_deciding_each_of_them_gives_and_are_decided_at_fewer() {
+        let flow = flow();
+        let writes: Vec<u64> = (1..90)
+            .map(|i| i * 100)
+            .filter(|at| ![1000, 3000, 6000, 7000].contains(at))
+            .collect();
+        let work = held_back_writing(&flow, &writes);
+        with_kept(&flow, &work, |kept| {
+            let waits = || Waits::new(*kept, &[], &[], &[], Vec::new(), Time(9000));
+            let (mut exact, mut looking) = (waits(), waits());
+            let (from, until) = (exact.from.expect("a time").0, exact.until.expect("a time").0);
+            let middles: Vec<Time> = (0..96u64)
+                .map(|i| Time(from + (until - from) * (2 * i + 1) / 192))
+                .collect();
+            let by_time: Vec<Option<Went>> = middles.iter().map(|at| exact.at(*at)).collect();
+            assert_eq!(looking.wents(&middles), by_time);
+            let waiting = by_time.iter().flatten().count();
+            assert!(waiting > 40, "{waiting} of the cells wait");
+            assert!(
+                looking.decided.len() * 4 <= exact.decided.len(),
+                "{} decided by looking, {} by time",
+                looking.decided.len(),
+                exact.decided.len()
+            );
+        });
+    }
+
     // A pause, a stop and another work's turn inside a long wait cut it, each at its own time, and what each holds is read
     // as deciding each time reads it: the work here, whose cell takes the turn, would begin its round from 3000 to
     // 6000, with a record every hundred, the pause of everything from 4000 to 5000, a stop from 3500 to 4500 and
@@ -2310,149 +2342,5 @@ mod tests {
         engine::handle(flow, &mut work, Time(7000), failed()).expect("the round fails again");
         write_before(&mut work, u64::MAX);
         work
-    }
-
-    /// The same flow as `flow`, its limits high, so that a work can fail and be let on many times.
-    fn scratch_flow() -> Compiled {
-        let text = r#"
-            name = "small"
-            order = ["write", "merge"]
-            [limits]
-            runs = 1000
-            returns = 1000
-            calls = 1000
-            [lines.main]
-            [blocks.request]
-            people = true
-            [blocks.text]
-            [blocks.merged]
-            shown = true
-        "#;
-        let write = "title = \"Write\"\nkind = \"agent\"\neffort = \"high\"\nline = \"main\"\ntask = \"Write.\"\n\
-                     watches = [\"request\"]\noutputs = [\"text\"]\n[kinds]\nrequest = \"last_and_latest\"\n";
-        let merge =
-            "title = \"Merge\"\nkind = \"engine\"\nact = \"merge\"\nwatches = [\"text\"]\noutputs = [\"merged\"]\n";
-        let source = Source {
-            flow: text.to_string(),
-            cells: [("write", write), ("merge", merge)]
-                .iter()
-                .map(|(id, text)| (id.to_string(), text.to_string()))
-                .collect(),
-            files: [(
-                flow::waits_file(),
-                include_str!("../../../flow/agents/waits.toml").to_string(),
-            )]
-            .into(),
-            ..Source::default()
-        };
-        let has = Has {
-            acts: ["merge".to_string()].into(),
-            ..Has::default()
-        };
-        compile(&source, &has).expect("the definition compiles")
-    }
-
-    /// A work whose round fails and is let on again `cycles` times, a second apart, with `writes` records written in each
-    /// of the waits between: one wait of the owner for each cycle.
-    fn scratch_waits(flow: &Compiled, cycles: u64, writes: u64) -> Work {
-        let mut work = Work::default();
-        let wrote = |content: String| Event::Wrote {
-            block: "request".into(),
-            by: Outsider::Person,
-            content,
-            matters: true,
-            value: None,
-        };
-        let round_of = |effects: &[Effect]| {
-            effects.iter().find_map(|effect| match effect {
-                Effect::Round { run, .. } => Some(*run),
-                _ => None,
-            })
-        };
-        let effects = engine::handle(flow, &mut work, Time(0), wrote("Greet.".to_string())).expect("the request is taken");
-        let mut run = round_of(&effects).expect("the writer's round begins");
-        for i in 0..cycles {
-            let t = 1000 + i * 1000;
-            let failed = Event::Failed {
-                run,
-                why: "it broke".to_string(),
-                failure: Failure::Other,
-                resets: None,
-                hindrance: None,
-                spent: Spent::NOTHING,
-            };
-            engine::handle(flow, &mut work, Time(t), failed).expect("the round fails");
-            for k in 0..writes {
-                let at = t + 100 + k * 300 / writes;
-                engine::handle(flow, &mut work, Time(at), wrote(format!("Greet at {at}."))).expect("it is written");
-            }
-            let effects = engine::handle(flow, &mut work, Time(t + 500), Event::Resumed).expect("the work is let on");
-            run = round_of(&effects).expect("a round begins");
-        }
-        work
-    }
-
-    // Scratch (not kept): what the bar of a work going on takes, asked at each of its 96 cells as it was (`Waits::at`)
-    // and read from the stretches as it is (`points`, `wents`, `join`), on works of many waits. Fails on purpose with the
-    // numbers.
-    #[test]
-    fn scratch_bar_live() {
-        let flow = scratch_flow();
-        let mut report = String::new();
-        for (cycles, writes) in [(87u64, 0u64), (87, 10), (87, 25), (20, 25)] {
-            let built = std::time::Instant::now();
-            let work = scratch_waits(&flow, cycles, writes);
-            let now = Time(1000 + cycles * 1000 + 500);
-            report.push_str(&format!(
-                "\n{cycles} waits, {writes} writes each: {} moments, built in {:.0} ms\n",
-                work.moments.len(),
-                built.elapsed().as_secs_f64() * 1000.0
-            ));
-            with_kept(&flow, &work, |kept| {
-                for _ in 0..3 {
-                    let start = std::time::Instant::now();
-                    let mut old = Waits::new(*kept, &[], &[], &[], Vec::new(), now);
-                    let (from, until) = (old.from.expect("a time").0, old.until.expect("a time").0);
-                    let span = until - from;
-                    let cell = |i: u64| Time(from + span * (2 * i + 1) / (2 * 96));
-                    let by_cell: Vec<Option<Went>> = (0..96u64).map(|i| old.at(cell(i))).collect();
-                    let old_ms = start.elapsed().as_secs_f64() * 1000.0;
-
-                    let start = std::time::Instant::now();
-                    let mut new = Waits::new(*kept, &[], &[], &[], Vec::new(), now);
-                    let points = new.points();
-                    let wents = new.wents(&points);
-                    let stretches = join(&points, &wents);
-                    let by_stretch: Vec<Option<Went>> = (0..96u64)
-                        .map(|i| {
-                            let at = cell(i);
-                            stretches
-                                .iter()
-                                .find(|s| s.from <= at && at < s.until)
-                                .map(|s| s.went)
-                        })
-                        .collect();
-                    let new_ms = start.elapsed().as_secs_f64() * 1000.0;
-                    let differ = by_cell.iter().zip(&by_stretch).filter(|(a, b)| a != b).count();
-
-                    let start = std::time::Instant::now();
-                    let mut looking = Waits::new(*kept, &[], &[], &[], Vec::new(), now);
-                    let middles: Vec<Time> = (0..96u64).map(cell).collect();
-                    let by_look = looking.wents(&middles);
-                    let look_ms = start.elapsed().as_secs_f64() * 1000.0;
-                    let differ_look = by_cell.iter().zip(&by_look).filter(|(a, b)| a != b).count();
-                    report.push_str(&format!(
-                        "  per cell: {} decided, {old_ms:.1} ms; from the stretches: {} points, {} decided, {} stretches, {new_ms:.1} ms, {differ} cells differ; looking at the cells: {} decided, {look_ms:.1} ms, {differ_look} cells differ; {} cells wait\n",
-                        old.decided.len(),
-                        points.len(),
-                        new.decided.len(),
-                        stretches.len(),
-                        looking.decided.len(),
-                        by_cell.iter().filter(|w| w.is_some()).count(),
-                    ));
-                }
-            });
-        }
-        panic!("{report}");
     }
 }
