@@ -459,6 +459,34 @@ textarea:disabled {
   color: var(--muted);
 }
 
+/* The buttons that filter a list by state: drawn as a switch's choices are, side by side, each its state's sign and a
+   count; but each is pressed on its own, so a button pressed, whose state the list hides, takes the fill of a choice
+   taken itself, and is pressed again to show its state, as any button is. */
+.state-choices {
+  display: inline-flex;
+  height: var(--control);
+  gap: var(--space-4);
+  isolation: isolate;
+}
+
+.state-choices .switch-choice {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.state-choices .switch-choice[aria-pressed='true'] {
+  cursor: pointer;
+}
+
+.state-choices .switch-choice[aria-pressed='true']::before {
+  background: var(--taken);
+}
+
+.state-choices .switch-choice[aria-pressed='true']:hover {
+  border-color: var(--accent);
+}
+
 /* A fold's turn under what it folds: a line with a double chevron on it; under the pointer it is in the accent. */
 .fold-line {
   display: flex;
