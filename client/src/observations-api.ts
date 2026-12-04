@@ -2,7 +2,9 @@
 // follow those, field for field. Every time is in milliseconds since the start of 1970.
 //
 // The route the page reads:
-// - `GET  /api/v1/observations`: every observation not deleted, the newest first (`ObservationsPage`).
+// - `GET  /api/v1/observations`: every observation not deleted, the newest first (`ObservationsPage`). The page asks for
+//   none of what the command line asks for (what is left out, a bound, where to begin), so the counts the answer holds of
+//   what was left out are not read here and not typed.
 
 import { read } from './api';
 

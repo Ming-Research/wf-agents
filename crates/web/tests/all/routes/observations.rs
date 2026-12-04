@@ -103,8 +103,47 @@ async fn the_observations_of_a_return_taken_are_listed_newest_first_and_say_noth
         json!({ "observations": [
             of_the_plan(2, "The request names no language."),
             of_the_plan(1, "The greeting has no test."),
-        ] })
+        ], "kept": 2, "matching": 2, "down": 2, "next": null })
     );
+}
+
+// The list is given as it is asked for, with the counts that say what each step left out, so that the command line says
+// what it left out without reading the rest: those carrying a tag, those numbered from a number down, and the first of
+// them that a limit gives, and the number of the first it left out. A query that cannot be read, in a value or a key, is
+// answered with 400 and the reason, and nothing is listed.
+#[tokio::test(start_paused = true)]
+async fn the_list_is_given_as_asked_for_with_the_counts_of_what_each_step_left_out() {
+    let running = planned().await;
+    let router = &running.router;
+    assert_eq!(
+        post(router, "/api/v1/observations", &architects("trial", "other"))
+            .await
+            .0,
+        StatusCode::OK
+    );
+    let asked = |query: &str| {
+        let path = format!("/api/v1/observations?{query}");
+        async move {
+            let page = get_json(router, &path).await;
+            let numbers: Vec<u64> = (page["observations"].as_array().unwrap().iter())
+                .map(|o| o["number"].as_u64().unwrap())
+                .collect();
+            let counts = ["kept", "matching", "down"].map(|count| page[count].as_u64().unwrap());
+            (numbers, counts, page["next"].as_u64())
+        }
+    };
+    assert_eq!(asked("limit=1").await, (vec![3], [3, 3, 3], Some(2)));
+    assert_eq!(asked("from=2&limit=1").await, (vec![2], [3, 3, 2], Some(1)));
+    assert_eq!(asked("tag=tests&unhandled=true").await, (vec![3], [3, 1, 1], None));
+    assert_eq!(asked("tag=nothing").await, (vec![], [3, 0, 0], None));
+    assert_eq!(asked("limit=0").await, (vec![], [3, 3, 3], Some(3)));
+    for bad in ["limit=abc", "from=-1", "unhandled=maybe", "nothing=1"] {
+        let (status, _, body) =
+            crate::routes::ask(router, axum::http::Method::GET, &format!("/api/v1/observations?{bad}")).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}");
+        let said = String::from_utf8_lossy(&body);
+        assert!(said.contains("The request cannot be read: "), "{bad}: {said}");
+    }
 }
 
 // No route marks an observation read: the page has no such mark.

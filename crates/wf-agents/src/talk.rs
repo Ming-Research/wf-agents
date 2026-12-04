@@ -274,8 +274,9 @@ pub fn ask(port: u16, asked: Asked) -> ExitCode {
                 Ok(text_said(item, &page, &texts, whole, block.is_some()))
             }
             Asked::Observations { from, limit, showing } => {
-                let page: ObservationsPage = send(address, Method::GET, "/api/v1/observations", None::<&()>).await?;
-                Ok(observations_said(&page, &showing, from, limit))
+                let path = observations_path(&showing, from, limit);
+                let page: ObservationsPage = send(address, Method::GET, &path, None::<&()>).await?;
+                Ok(observations_said(&page, &showing, from))
             }
             Asked::Talks { from, limit, project } => {
                 let path = match &project {
@@ -3128,36 +3129,43 @@ fn cut_title(title: &str) -> String {
     }
 }
 
-/// The observations shown, from the number given down, the newest first, each as a line saying when it was kept and
-/// where it came from, a line of what it is of, its title, tags and the item that took it in where there is anything to
-/// say, then its whole text indented; and how many more there are, with the command that gives them. An observation an
-/// item that is not cancelled took in is left out unless `all`.
-fn observations_said(page: &ObservationsPage, showing: &Showing, from: Option<u64>, limit: usize) -> String {
-    if page.observations.is_empty() {
+/// The path that asks for the observations to show: what is left out and where to begin and how many are asked of the
+/// engine, which reads the text of those it gives alone.
+fn observations_path(showing: &Showing, from: Option<u64>, limit: usize) -> String {
+    let mut asked = vec![format!("limit={limit}")];
+    if !showing.all {
+        asked.push("unhandled=true".to_string());
+    }
+    if let Some(tag) = &showing.tag {
+        asked.push(format!("tag={}", encoded(tag)));
+    }
+    if let Some(project) = &showing.project {
+        asked.push(format!("project={}", encoded(project)));
+    }
+    if let Some(from) = from {
+        asked.push(format!("from={from}"));
+    }
+    format!("/api/v1/observations?{}", asked.join("&"))
+}
+
+/// The observations given, the newest first, each as a line saying when it was kept and where it came from, a line of
+/// what it is of, its title, tags and the item that took it in where there is anything to say, then its whole text
+/// indented; and how many more there are, with the command that gives them. An observation an item that is not cancelled
+/// took in is left out unless `all`. What was left out is said by the counts of the page, which the engine worked out as
+/// it left it out.
+fn observations_said(page: &ObservationsPage, showing: &Showing, from: Option<u64>) -> String {
+    if page.kept == 0 {
         return "There are no observations.".to_string();
     }
-    let shown: Vec<&Observation> = (page.observations.iter())
-        .filter(|o| showing.all || !o.handled)
-        .filter(|o| showing.tag.as_ref().is_none_or(|tag| o.tags.contains(tag)))
-        .filter(|o| {
-            showing
-                .project
-                .as_ref()
-                .is_none_or(|project| o.project.as_ref() == Some(project))
-        })
-        .collect();
-    if shown.is_empty() {
+    if page.matching == 0 {
         return "No observation is shown: those taken in by an item are left out unless --all is given.".to_string();
     }
-    let down: Vec<&Observation> = (shown.into_iter())
-        .filter(|o| from.is_none_or(|from| o.number <= from))
-        .collect();
-    if down.is_empty() {
-        // default: this is said only where a `from` was given, as with none every observation is kept.
+    if page.down == 0 {
+        // default: this is said only where a `from` was given, as with none every observation is numbered below it.
         return format!("No observation is numbered O{} or lower.", from.unwrap_or_default());
     }
     let mut lines = Vec::new();
-    for o in down.iter().take(limit) {
+    for o in &page.observations {
         let came = match &o.round {
             Some(r) => format!(
                 "item {item} \"{}\", {}, cell {}, run {}, round {}",
@@ -3192,8 +3200,8 @@ fn observations_said(page: &ObservationsPage, showing: &Showing, from: Option<u6
         }
         lines.extend(o.text.trim().lines().map(|line| format!("  {line}")));
     }
-    if let Some(next) = down.get(limit) {
-        let mut more = format!("wf-agents observations --from {}", next.number);
+    if let Some(next) = page.next {
+        let mut more = format!("wf-agents observations --from {next}");
         if let Some(tag) = &showing.tag {
             more.push_str(&format!(" --tag {tag}"));
         }
@@ -3203,7 +3211,10 @@ fn observations_said(page: &ObservationsPage, showing: &Showing, from: Option<u6
         if showing.all {
             more.push_str(" --all");
         }
-        lines.push(format!("And {} more, older: {more}", down.len() - limit));
+        lines.push(format!(
+            "And {} more, older: {more}",
+            page.down - page.observations.len()
+        ));
     }
     lines.join("\n")
 }
@@ -4818,31 +4829,51 @@ mod tests {
 
     #[test]
     fn observations_are_said_whole_a_bounded_few_at_a_time_with_the_number_to_ask_for_the_rest() {
+        // The engine gave the two newest of three, and says that one more is left, and the number it begins at.
         let page = ObservationsPage {
-            observations: vec![
-                observation(3, "Third.\nIn two lines."),
-                observation(2, "Second."),
-                observation(1, "First."),
-            ],
+            observations: vec![observation(3, "Third.\nIn two lines."), observation(2, "Second.")],
+            kept: 3,
+            matching: 3,
+            down: 3,
+            next: Some(1),
         };
         assert_eq!(
-            observations_said(&page, &Showing::default(), None, 2),
+            observations_said(&page, &Showing::default(), None),
             "O3, kept 2027-01-15 08:00 UTC: item #2 \"Greet the user\", W3, cell plan, run 4, round 1\n  Third.\n  \
              In two lines.\nO2, kept 2027-01-15 08:00 UTC: item #2 \"Greet the user\", W3, cell plan, run 4, \
              round 1\n  Second.\nAnd 1 more, older: wf-agents observations --from 1"
         );
-        let down = observations_said(&page, &Showing::default(), Some(2), 20);
-        assert!(down.starts_with("O2, kept ") && down.ends_with("  First."), "{down}");
-        assert!(!down.contains("O3") && !down.contains("more"), "{down}");
+        // Going down from O2 gives the two that are numbered so or lower, and none is left.
+        let down = ObservationsPage {
+            observations: vec![observation(2, "Second."), observation(1, "First.")],
+            kept: 3,
+            matching: 3,
+            down: 2,
+            next: None,
+        };
+        let said = observations_said(&down, &Showing::default(), Some(2));
+        assert!(said.starts_with("O2, kept ") && said.ends_with("  First."), "{said}");
+        assert!(!said.contains("O3") && !said.contains("more"), "{said}");
+        let past = ObservationsPage {
+            observations: Vec::new(),
+            kept: 3,
+            matching: 3,
+            down: 0,
+            next: None,
+        };
         assert_eq!(
-            observations_said(&page, &Showing::default(), Some(0), 20),
+            observations_said(&past, &Showing::default(), Some(0)),
             "No observation is numbered O0 or lower."
         );
         let none = ObservationsPage {
             observations: Vec::new(),
+            kept: 0,
+            matching: 0,
+            down: 0,
+            next: None,
         };
         assert_eq!(
-            observations_said(&none, &Showing::default(), None, 20),
+            observations_said(&none, &Showing::default(), None),
             "There are no observations."
         );
     }
@@ -4854,9 +4885,13 @@ mod tests {
         one.tags = vec!["flow".to_string(), "tests".to_string()];
         let page = ObservationsPage {
             observations: vec![one.clone()],
+            kept: 1,
+            matching: 1,
+            down: 1,
+            next: None,
         };
         assert_eq!(
-            observations_said(&page, &Showing::default(), None, 20),
+            observations_said(&page, &Showing::default(), None),
             "O5, kept 2027-01-15 08:00 UTC: reported by compiler\n  of wf-agents; title \"Name the tests\"; tags \
              flow, tests\n  The merge cell names no tests."
         );
@@ -4864,67 +4899,65 @@ mod tests {
         one.taken_in_by = Some(12);
         let page = ObservationsPage {
             observations: vec![one],
+            kept: 1,
+            matching: 1,
+            down: 1,
+            next: None,
         };
         assert!(
-            observations_said(&page, &Showing::default(), None, 20)
+            observations_said(&page, &Showing::default(), None)
                 .contains("tags flow, tests; taken in by #12, which is cancelled\n"),
         );
     }
 
+    // What is left out, the bound and where to go down from are asked of the engine, which reads the text of the
+    // observations it gives alone: the filters are in the path, a name is written as a path's part, and an observation
+    // taken in by an item is left out unless all is asked for.
     #[test]
-    fn observations_are_filtered_by_tag_and_project_and_the_handled_are_left_out_unless_all() {
-        let mut tagged = an_added_observation(4, "Tagged.", "wf-agents", "wf-agents");
-        tagged.tags = vec!["flow".to_string()];
-        let mut handled = an_added_observation(3, "Handled.", "wf-agents", "wf-agents");
-        handled.tags = vec!["flow".to_string()];
-        handled.taken_in_by = Some(7);
-        handled.handled = true;
+    fn the_observations_asked_for_carry_their_filters_their_bound_and_where_to_begin_to_the_engine() {
+        assert_eq!(
+            observations_path(&Showing::default(), None, 20),
+            "/api/v1/observations?limit=20&unhandled=true"
+        );
+        let all = Showing {
+            all: true,
+            tag: Some("a flow".to_string()),
+            project: Some("wf-agents".to_string()),
+        };
+        assert_eq!(
+            observations_path(&all, Some(7), 5),
+            "/api/v1/observations?limit=5&tag=a%20flow&project=wf-agents&from=7"
+        );
+    }
+
+    #[test]
+    fn what_the_engine_left_out_of_the_observations_is_asked_for_with_the_same_filters() {
         let page = ObservationsPage {
-            observations: vec![
-                tagged,
-                handled,
-                an_added_observation(2, "Another project's.", "compiler", "compiler"),
-                an_added_observation(1, "Untagged.", "wf-agents", "wf-agents"),
-            ],
+            observations: vec![observation(4, "Fourth.")],
+            kept: 6,
+            matching: 4,
+            down: 4,
+            next: Some(3),
         };
-        let numbers = |showing: &Showing| -> Vec<String> {
-            let said = observations_said(&page, showing, None, 20);
-            said.lines()
-                .filter(|l| l.starts_with('O'))
-                .map(|l| l[..2].to_string())
-                .collect()
-        };
-        let by_tag = Showing {
+        let showing = Showing {
+            all: true,
             tag: Some("flow".to_string()),
-            ..Showing::default()
+            project: Some("wf-agents".to_string()),
         };
-        assert_eq!(numbers(&by_tag), ["O4"]);
-        assert_eq!(numbers(&Showing { all: true, ..by_tag }), ["O4", "O3"]);
-        let by_project = Showing {
-            project: Some("compiler".to_string()),
-            ..Showing::default()
-        };
-        assert_eq!(numbers(&by_project), ["O2"]);
-        assert_eq!(numbers(&Showing::default()), ["O4", "O2", "O1"]);
-        // What is left to give is asked for with the same filters.
-        let limited = observations_said(
-            &page,
-            &Showing {
-                all: true,
-                ..Showing::default()
-            },
-            None,
-            1,
-        );
+        let said = observations_said(&page, &showing, None);
         assert!(
-            limited.ends_with("And 3 more, older: wf-agents observations --from 3 --all"),
-            "{limited}"
+            said.ends_with("And 3 more, older: wf-agents observations --from 3 --tag flow --project wf-agents --all"),
+            "{said}"
         );
-        let none = Showing {
-            tag: Some("nothing".to_string()),
-            ..Showing::default()
+        // None of what is kept is of the tag: it is said, and the command that would give them is not.
+        let nothing = ObservationsPage {
+            observations: Vec::new(),
+            kept: 6,
+            matching: 0,
+            down: 0,
+            next: None,
         };
-        assert!(observations_said(&page, &none, None, 20).starts_with("No observation is shown"));
+        assert!(observations_said(&nothing, &showing, None).starts_with("No observation is shown"));
     }
 
     #[test]
