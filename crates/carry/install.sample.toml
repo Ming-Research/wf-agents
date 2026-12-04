@@ -18,6 +18,17 @@ language = "Chinese"
 # below. There is no default: an installation that does not write it is refused as the engine starts.
 project = "example"
 
+# Who every commit of the works is by, as git writes its author and its committer: the agents' commits, the engine's
+# own (its merge of main into a work's branch, its commit of the lock files) and the commit each work's merge lands on
+# main, which the engine makes itself and pushes. Every agents' round is given it as its git's GIT_AUTHOR_NAME,
+# GIT_AUTHOR_EMAIL, GIT_COMMITTER_NAME and GIT_COMMITTER_EMAIL. A round whose work's branch holds a commit not on main by
+# anyone else is sent back, and the engine pushes and merges no such commit. There is no default: an installation that
+# does not write both is refused as the engine starts, and so is a name or an email git would not write as it is, such
+# as one that ends with a comma or holds an angle bracket.
+[commits]
+name = "The Owner"
+email = "owner@example.com"
+
 # The projects the works are done in, each a table named by the name the installation gives it, by which items and the
 # page know it: an item belongs to one project, and its works run in that project's repository, with what the project
 # declares in wf-agents.toml at the root of its repository, on its main branch (its design tree, its files the agents
@@ -106,10 +117,11 @@ highest_level = "4"
 # to scrub of credentials. Its HOME is the engine's own empty home, home/ in the data directory, made where it is
 # missing, and never the owner's: what lies under the owner's home, such as his login of `gh`, is not there for the
 # agents. So a tool that keeps its toolchain or cache under the home is not found there: name the variables that say
-# where it is, such as RUSTUP_HOME and CARGO_HOME for the Rust toolchain, and, for the identity a commit is made as,
-# GIT_AUTHOR_NAME, GIT_AUTHOR_EMAIL, GIT_COMMITTER_NAME and GIT_COMMITTER_EMAIL, here and set in the engine's
-# environment; without them `rustfmt` finds no toolchain and a commit is made as the system user. The program runs under
-# no credential but the accounts added on the Settings view, each a token or a login directory: a round and a keep-warm
+# where it is, such as RUSTUP_HOME and CARGO_HOME for the Rust toolchain, here and set in the engine's environment;
+# without them `rustfmt` finds no toolchain. Who a commit is made as is [commits] above, which the engine gives every
+# round itself: GIT_AUTHOR_NAME, GIT_AUTHOR_EMAIL, GIT_COMMITTER_NAME and GIT_COMMITTER_EMAIL are refused here. The
+# program runs under no credential but the accounts added on the Settings view, each a token or a login directory: a
+# round and a keep-warm
 # ping under the account in use, a fork under its session's account or the one in use, a look at the usage under each
 # account, and the check of a token under that token or of a login under its directory. A credential a program would
 # take above an account's token is refused, and so are the carrier's own variables, HOME among them, and the variables
