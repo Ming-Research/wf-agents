@@ -182,7 +182,7 @@ kept), on one runner of the build machine (32 processors), under the gate (`meas
 s of waiting`). Main's commit d208ac79d was built from nothing in the prepare phase in each of the three checkouts of the
 measure workflow, and measured once in each of the 15 runs of the time phase (five pairs, three sides): fifteen
 readings of one commit, in three build directories. Before each reading the load average of one minute was 2.1 at the
-median (5.9 at most) and 6 runner jobs were running, as they were held off only from starting. No measured build
+median (5.9 at most) and 6 `Runner.Worker` processes were counted (at the median and at most). No measured build
 compiled a third-party crate. One measurement took 14.8 s by the clock and 37.8 processor seconds at the median.
 
 The totals, in the order taken: 11.27, 11.28, 11.36, 11.33, 11.30, 11.30, 11.37, 11.59, 11.30, 11.32, 11.33, 11.36,
