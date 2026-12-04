@@ -13,7 +13,8 @@
 //! - `GET /api/v1/flows/{name}`: the definition of that flow, with the version the engine runs ([`view::Shown`]).
 //! - `GET /api/v1/flows/{name}/given`: what an agent is sent as the engine enters each agent's cell of that flow,
 //!   part by part in the order sent ([`given::Given`]): the system prompt and the message as the engine makes them,
-//!   every form of each part.
+//!   every form of each part. With an engine beside the page, the flow and the files beside the flows are those it
+//!   started with ([`Offered::installed`]), not those on the disk now.
 //! - With the engine running, the items and the works ([`interface`], whose types are in [`works`], the items kept
 //!   between reads in [`items_cache`]), and what needs whoever plans the work, what came since a mark and what stands,
 //!   again from time to time ([`attention`]).

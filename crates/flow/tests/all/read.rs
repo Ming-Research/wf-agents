@@ -87,10 +87,20 @@ fn a_word_changed_in_a_file_beside_the_flows_changes_the_files_of_the_flow() {
     };
     write("flow.toml", "name = \"one\"");
     let alone = read(&dir).unwrap().files();
-    assert_eq!(alone.len(), 1, "a directory with no `agents/` beside it holds only the flow's own files");
-    write("../agents/return/sent_back.toml", "[faults]\nnot_a_test = \"`{block}` is not a test.\"");
+    assert_eq!(
+        alone.len(),
+        1,
+        "a directory with no `agents/` beside it holds only the flow's own files"
+    );
+    write(
+        "../agents/return/sent_back.toml",
+        "[faults]\nnot_a_test = \"`{block}` is not a test.\"",
+    );
     let before = read(&dir).unwrap().files();
-    write("../agents/return/sent_back.toml", "[faults]\nnot_a_test = \"`{block}` is no test.\"");
+    write(
+        "../agents/return/sent_back.toml",
+        "[faults]\nnot_a_test = \"`{block}` is no test.\"",
+    );
     let after = read(&dir).unwrap().files();
     fs::remove_dir_all(&base).unwrap();
 

@@ -2101,6 +2101,42 @@ mod tests {
         );
     }
 
+    // What the engine says to every agent is read from the files the flows were compiled from, which each flow's version
+    // keeps, and not from the directory again: a word changed in the held files is the one said, and the directory is as
+    // it was. Fails where `beside` reads the disk once the flows compiled.
+    #[test]
+    fn what_is_beside_the_flows_is_read_from_the_files_the_flows_were_compiled_from() {
+        let mut compiled = engineer();
+        let path = "../agents/return/sent_back.toml";
+        let (_, text) = compiled
+            .files
+            .iter_mut()
+            .find(|(p, _)| p == path)
+            .expect("the version keeps the file");
+        let old = "heading = \"## What you returned was sent back\"";
+        assert!(text.contains(old), "the heading is written as the test expects");
+        *text = text.replace(old, "heading = \"## Sent back once\"");
+        let read = beside(&[flows().join("engineer")], &[compiled]).expect("the files beside the flows");
+        assert_eq!(read.sent_back.heading, "## Sent back once");
+        let on_disk = beside(&[flows().join("engineer")], &[]).expect("the files beside the flows");
+        assert_eq!(on_disk.sent_back.heading, "## What you returned was sent back");
+    }
+
+    // Every flow is beside the same files: flows compiled with different ones are refused, naming the two. Fails where
+    // the files of the first flow are taken for all.
+    #[test]
+    fn flows_compiled_with_different_files_beside_them_are_refused() {
+        let (first, mut second) = (engineer(), engineer());
+        second.name = "other".to_string();
+        let (_, text) = (second.files.iter_mut())
+            .find(|(p, _)| p == "../agents/waits.toml")
+            .expect("the version keeps the file");
+        text.push_str("\n# edited\n");
+        let refused = beside(&[flows().join("engineer")], &[first, second]).expect_err("refused");
+        assert!(refused.contains("engineer") && refused.contains("other"), "{refused}");
+        assert!(refused.contains("different files"), "{refused}");
+    }
+
     // As the engine starts, the sample's installation, on the local repository with no fast CI, carries the engineer's
     // flow out with nothing wrong. What the texts sent to the agents lack is a fault of the flow's, whatever the
     // project, and keeps the engine from starting, said with what the acts need: here a place no one fills in the

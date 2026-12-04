@@ -451,3 +451,74 @@ async fn the_form_each_cell_is_shown_is_the_one_the_engine_gives_the_program_for
         assert_eq!(made.tools, None, "the small flow names no tool");
     }
 }
+
+/// The small flow with the repository's own files beside the flows kept in its files, as a flow read from a directory
+/// has them, `edit` changing one of them by its path from the directory that holds the flows.
+fn tiny_with_the_files_beside_the_flows(
+    edit: impl FnOnce(&mut std::collections::BTreeMap<String, String>),
+) -> flow::Compiled {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
+    let mut held = flow::agents::read_files(&root).expect("the files beside the flows");
+    edit(&mut held);
+    let mut source = tiny();
+    source
+        .files
+        .extend(held.into_iter().map(|(path, text)| (format!("../{path}"), text)));
+    flow::compile(&source, &has(&source)).expect("the flow compiles")
+}
+
+/// The interface over the small flow, as an engine that started with this flow runs beside the page, the files beside
+/// the flows being those of the repository on the disk.
+fn beside_an_engine_that_runs(installed: Option<flow::Compiled>) -> axum::Router {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
+    web::router(Flows(vec![Offered {
+        name: SHOWN.to_string(),
+        shown: Shared::new(Ok(tiny())).read(),
+        has: Box::new(has),
+        alike: Alike {
+            root: Some(root),
+            flow: None,
+            project: None,
+        },
+        installed: installed.map(std::sync::Arc::new),
+    }]))
+}
+
+// With an engine beside the page, what an agent is sent is said from the files the engine started with, whatever the
+// disk says now: the words of the version it runs. Where no engine runs, the disk is read. Fails where the panel reads
+// the directory with an engine beside it, in the parts of the message (the heading of a return sent back) and in what an
+// act writes.
+#[tokio::test]
+async fn the_page_says_what_the_engine_runs_and_not_what_the_disk_says_now() {
+    let installed = tiny_with_the_files_beside_the_flows(|held| {
+        let sent_back = held.get_mut("agents/return/sent_back.toml").expect("the file");
+        *sent_back = sent_back.replace("## What you returned was sent back", "## Sent back once");
+        let merge = held.get_mut("agents/acts/merge.toml").expect("the file");
+        *merge = merge.replace("The branch {branch} is merged", "Branch {branch} merged");
+    });
+    let said = get_json(
+        &beside_an_engine_that_runs(Some(installed)),
+        "/api/v1/flows/shown/given",
+    )
+    .await;
+    assert_eq!(said["state"], json!("compiled"), "{said}");
+    let said = said.to_string();
+    assert!(
+        said.contains("## Sent back once"),
+        "the held words are not said: {said}"
+    );
+    assert!(
+        said.contains("Branch {branch} merged"),
+        "the held words of the act are not said: {said}"
+    );
+    assert!(
+        !said.contains("## What you returned was sent back"),
+        "the disk's words are said: {said}"
+    );
+
+    let on_disk = get_json(&beside_an_engine_that_runs(None), "/api/v1/flows/shown/given")
+        .await
+        .to_string();
+    assert!(on_disk.contains("## What you returned was sent back"), "{on_disk}");
+    assert!(!on_disk.contains("## Sent back once"), "{on_disk}");
+}

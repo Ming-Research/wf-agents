@@ -85,14 +85,17 @@ CREATE TABLE works (
     added INTEGER NOT NULL
 );
 
--- A file of a version of a flow, kept once by the digest of its text, however many versions hold it.
+-- A file of a version of a flow, kept once by the digest of its text, however many versions hold it. A version's files
+-- are the flow's own and those beside the flows that its engine says words from: every `.toml` and `.md` file under
+-- `agents/`, by its path from the flow's directory (`../agents/...`).
 CREATE TABLE flow_files (
     digest TEXT PRIMARY KEY,
     text TEXT NOT NULL
 );
 
--- A version of a flow, kept once as the engine starts with it, named by the digest of its files: the flow's name, the
--- digest of each of its files by its path from the flow's directory (JSON), and its outline, what reading a work on it
+-- A version of a flow, kept once as the engine starts with it, named by the digest of its files, which makes a word
+-- changed in a file beside the flows a new version: the flow's name, the digest of each of its files by its path from
+-- the flow's directory (JSON), and its outline, what reading a work on it
 -- needs once another version is installed (JSON: each cell in order with its id, title and line, whether an agent runs
 -- it, what it is given, watches and reads, and its own words; the lines, each with the digest of what the version
 -- decides of its form; the groups; what the card shows; the table of earlier ids; how a datum is named for a cell).

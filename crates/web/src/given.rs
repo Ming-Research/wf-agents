@@ -7,7 +7,8 @@
 //! it lacks, so the page shows one list for a cell, and which form of each part an entry sends is the builder's, tried
 //! by its tests.
 //!
-//! Every word sent is read from the files of the flow and from those beside it, and what the page is given of each part
+//! Every word sent is read from the files of the flow and from those beside it (those the engine started with where it
+//! runs beside the page, the disk's where not), and what the page is given of each part
 //! is its key and attributes there, as written; this code holds no word, only how they are put together: which part
 //! comes from which file. The form of a return is the one the engine gives the agents' program for the cell's line,
 //! made by the generator both use (`flow::form`), in its three parts: the engine's fields, the line's blocks and the
@@ -258,7 +259,8 @@ fn act_words(agents: &flow::agents::Agents, held: &flow::agents::Held, act: &str
 /// is in a table, with its text.
 fn file_words(agents: &flow::agents::Agents, held: &flow::agents::Held, file: &str) -> Result<ActWords, String> {
     let path = agents.root.join(file);
-    let text = (held.get(file)).ok_or_else(|| format!("{}: no such file among those beside the flows", path.display()))?;
+    let text =
+        (held.get(file)).ok_or_else(|| format!("{}: no such file among those beside the flows", path.display()))?;
     let table: toml::Table = toml::from_str(text).map_err(|e| format!("{}: {e}", path.display()))?;
     fn flat(table: &toml::Table, before: &str, out: &mut Vec<(String, Vec<Piece>)>) {
         for (key, value) in table {

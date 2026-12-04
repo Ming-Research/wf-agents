@@ -2715,7 +2715,11 @@ pub fn read_files(root: &Path) -> Result<Held, String> {
             let within = format!("{name}/{file}");
             if path.is_dir() {
                 walk(&path, &within, held)?;
-            } else if path.extension().and_then(|e| e.to_str()).is_some_and(|e| HELD_EXTENSIONS.contains(&e)) {
+            } else if path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| HELD_EXTENSIONS.contains(&e))
+            {
                 held.insert(within, text(&path)?);
             }
         }
@@ -2733,7 +2737,9 @@ pub fn held_of(files: &[(String, String)]) -> Held {
     (files.iter())
         .filter_map(|(path, text)| {
             let beside = path.strip_prefix("../")?;
-            beside.starts_with(&format!("{AGENTS_DIR}/")).then(|| (beside.to_string(), text.clone()))
+            beside
+                .starts_with(&format!("{AGENTS_DIR}/"))
+                .then(|| (beside.to_string(), text.clone()))
         })
         .collect()
 }
@@ -2788,7 +2794,11 @@ impl Reading<'_> {
 
     /// Each `.toml` file directly in a directory, read into its shape, by its name without `.toml`.
     fn each<T: DeserializeOwned>(&self, dir: &Path, unknown: &mut Vec<String>) -> Result<BTreeMap<String, T>, String> {
-        let within = dir.strip_prefix(self.root).ok().and_then(|p| p.to_str()).map(|p| p.replace('\\', "/"));
+        let within = dir
+            .strip_prefix(self.root)
+            .ok()
+            .and_then(|p| p.to_str())
+            .map(|p| p.replace('\\', "/"));
         let Some(within) = within else {
             return Err(format!("{}: not beside the flows", dir.display()));
         };
@@ -2799,7 +2809,10 @@ impl Reading<'_> {
             .filter(|name| !name.contains('/'))
             .collect();
         if names.is_empty() && !self.held.keys().any(|key| key.starts_with(&before)) {
-            return Err(format!("{}: no such directory among those beside the flows", dir.display()));
+            return Err(format!(
+                "{}: no such directory among those beside the flows",
+                dir.display()
+            ));
         }
         let mut out = BTreeMap::new();
         for name in names {
