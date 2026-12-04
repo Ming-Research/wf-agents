@@ -237,10 +237,13 @@ const START: u64 = 1_800_000_000_000;
 /// What a round took, all of it told apart by this number.
 fn spent(n: u64) -> Spent {
     Spent {
-        usd_micros: n,
-        uncached_tokens: 10 * n,
-        cached_tokens: 100 * n,
-        output_tokens: 1000 * n,
+        took: work::Took {
+            usd_micros: n,
+            uncached_tokens: 10 * n,
+            cached_tokens: 100 * n,
+            output_tokens: 1000 * n,
+            ..work::Took::NOTHING
+        },
         ..Spent::NOTHING
     }
 }
