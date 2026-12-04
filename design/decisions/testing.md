@@ -1,6 +1,6 @@
 # Testing
 
-Where this repository's own tests are built and how its crates are cut so that a request of them compiles little, how they are divided into those run before every merge and those run every night, and when the full workflow runs for a pull request.
+Where this repository's own tests are built and how its crates are cut so that a request of them compiles little, which files are the project's test paths, how the tests are divided into those run before every merge and those run every night, and when the full workflow runs for a pull request.
 
 ### decision nightly-tests-are-groups-run-before-a-merge-only-where-it-touches-them
 The tests of the groups in `.config/nightly.toml` run every night on main and before a merge only where the change touches what the group reads; every other test runs before every merge.

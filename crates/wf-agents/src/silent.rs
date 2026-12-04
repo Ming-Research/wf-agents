@@ -20,16 +20,17 @@
 //! reason is looked for). The arguments of a macro are read as a list of expressions where they are one, and so are
 //! found as any code is; the tokens of any other macro are searched for the calls, `let _ =` and `_ =`.
 //!
-//! Which sources are tests is the project's declaration (`[tests].paths` of `wf-agents.toml`, as the engine reads
-//! it), never a list here: the files `git ls-files` gives under `crates/` less those paths, less each file a
-//! `#[cfg(test)] mod name;` names. A declaration, a file or a source that cannot be read, a source that does not
-//! parse, and no source at all, stop the guard. It reports every place in one message.
+//! Which sources are tests is read from the project's declaration (`[tests].paths` of `wf-agents.toml`, as the engine
+//! reads it): the files `git ls-files` gives under `crates/` less those its `tests.rs` and `tests/` patterns name, less
+//! each file a `#[cfg(test)] mod name;` names. The eight in `LISTED` are read too: the declaration lists them as paths,
+//! but no pattern names them. A declaration, a file or a source that cannot be read, a source that does not parse, and
+//! no source at all, stop the guard. It reports every place in one message.
 //!
-//! Its test `every_test_module_is_a_declared_test_path` checks the other way round: each test module that a crate
-//! declares by `#[cfg(test)] mod name;` (found by name beside the declaring file; a directory module means every
-//! tracked file under it) is named `tests.rs`, lies under a `tests/` directory, or is one of the eight in `LISTED`,
-//! and each of those is a declared test path. A `#[path]` target is not followed, and an inline
-//! `#[cfg(test)] mod tests { }` does not make its file a test file.
+//! Its test `no_source_takes_a_failed_or_missing_value_for_a_default_without_saying_why` checks a second claim in the
+//! same run: each test module that a crate declares by `#[cfg(test)] mod name;` (found by name beside the declaring
+//! file; a directory module means every tracked file under it) is named `tests.rs`, lies under a `tests/` directory, or
+//! is one of the eight in `LISTED`, and each of those is a declared test path. A `#[path]` target is not followed, and
+//! an inline `#[cfg(test)] mod tests { }` does not make its file a test file.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -727,12 +728,24 @@ fn tracked(root: &Path, specs: &[String]) -> Vec<PathBuf> {
     files
 }
 
-/// Every Rust source of the crates that the project's declaration does not name as tests.
+/// Whether a pathspec of the declaration names tests by its pattern: `tests.rs`, or a `tests/` directory.
+fn names_tests(spec: &str) -> bool {
+    spec.ends_with("tests.rs") || spec.ends_with("tests/**")
+}
+
+/// Every Rust source of the crates that the declaration does not name as tests by a pattern. The eight in `LISTED`
+/// are kept, though the declaration lists them as paths: no pattern names them, so the guard reads them to find the
+/// test modules they declare, until item #676 removes the list.
 fn sources(root: &Path) -> Vec<PathBuf> {
     let declaration = text_of(&root.join("wf-agents.toml"));
     let tests = declared_tests(&declaration).unwrap_or_else(|why| panic!("wf-agents.toml: {why}"));
     let mut specs = vec![":(glob)crates/**/*.rs".to_string()];
-    specs.extend(tests.iter().map(|spec| excluding(spec)));
+    specs.extend(
+        tests
+            .iter()
+            .filter(|spec| names_tests(spec))
+            .map(|spec| excluding(spec)),
+    );
     tracked(root, &specs)
 }
 
@@ -781,6 +794,12 @@ fn test_entries(scanned: &[(&PathBuf, Scan)]) -> Vec<PathBuf> {
 fn unreasoned(root: &Path, files: &[PathBuf]) -> Vec<String> {
     let scanned = read_scans(files);
     let test_files = test_entries(&scanned);
+    findings(root, &scanned, &test_files)
+}
+
+/// The place of each scanned source that has no reason beside what needs one, as `path:line: what`. A source that is a
+/// test, or that one of `test_files` names, is passed over.
+fn findings(root: &Path, scanned: &[(&PathBuf, Scan)], test_files: &[PathBuf]) -> Vec<String> {
     let mut found = Vec::new();
     for (path, one) in scanned {
         if one.test || test_files.iter().any(|t| path.starts_with(t)) {
@@ -821,57 +840,6 @@ fn undeclared_test_modules(
         .filter(|path| !named.contains(*path) && !listed.contains(*path))
         .cloned()
         .collect()
-}
-
-#[test]
-fn every_test_module_is_a_declared_test_path() {
-    let root = root();
-    let all = tracked(&root, &[":(glob)crates/**/*.rs".to_string()]);
-    let scanned = read_scans(&all);
-    let entries = test_entries(&scanned);
-    let declaration = text_of(&root.join("wf-agents.toml"));
-    let specs = declared_tests(&declaration).unwrap_or_else(|why| panic!("wf-agents.toml: {why}"));
-    let declared = tracked(&root, &specs);
-    let named_specs: Vec<String> = specs
-        .iter()
-        .filter(|spec| spec.ends_with("tests.rs") || spec.ends_with("tests/**"))
-        .cloned()
-        .collect();
-    let named = tracked(&root, &named_specs);
-    let listed: Vec<PathBuf> = LISTED.iter().map(|rel| root.join(rel)).collect();
-    let not_declared: Vec<String> = listed
-        .iter()
-        .filter(|path| !declared.contains(*path))
-        .map(|path| {
-            format!(
-                "{}: listed in the silent test but not a declared test path",
-                path.display()
-            )
-        })
-        .collect();
-    assert!(
-        not_declared.is_empty(),
-        "{} listed test modules are not in `[tests].paths` of wf-agents.toml:\n{}",
-        not_declared.len(),
-        not_declared.join("\n")
-    );
-    let found = undeclared_test_modules(&entries, &all, &named, &listed);
-    let lines: Vec<String> = found
-        .iter()
-        .map(|path| {
-            format!(
-                "{}: a test module must be named `tests.rs` or lie under a `tests/` directory, or be one of the eight \
-                 listed in the silent test",
-                path.strip_prefix(&root).unwrap_or(path).display()
-            )
-        })
-        .collect();
-    assert!(
-        found.is_empty(),
-        "{} test modules follow neither name and are not listed:\n{}",
-        found.len(),
-        lines.join("\n")
-    );
 }
 
 #[test]
@@ -916,18 +884,75 @@ fn a_test_module_must_follow_the_names_or_be_listed() {
     assert_eq!(found, vec![helper_mod, helper_more, plain, tests]);
 }
 
+/// Two claims, checked in one run so that one run reports every problem: no source of the crates takes a failed or
+/// missing value for a default without saying why beside the code; and each test module that a crate declares by
+/// `#[cfg(test)] mod name;` is named `tests.rs`, lies under a `tests/` directory, or is one of the eight in `LISTED`,
+/// each of which is a declared test path. The name says only the first, because `.config/nightly.toml` names this test,
+/// and a renamed test is a new one that the merge check judges by its time. The second claim leaves with the eight
+/// entries of `LISTED`, when item #676 renames them.
 #[test]
 fn no_source_takes_a_failed_or_missing_value_for_a_default_without_saying_why() {
     let root = root();
-    let found = unreasoned(&root, &sources(&root));
-    assert!(
-        found.is_empty(),
-        "{} places take an absence or a failure for a value, or drop an error, with no `// default: <why this value is \
-         right>` on the line or in the comment lines directly above it; refuse the case or say why, as principle \
-         nothing-passes-for-normal asks:\n{}",
-        found.len(),
-        found.join("\n")
-    );
+    let files = sources(&root);
+    let scanned = read_scans(&files);
+    let entries = test_entries(&scanned);
+    let mut failures: Vec<String> = Vec::new();
+
+    let found = findings(&root, &scanned, &entries);
+    if !found.is_empty() {
+        failures.push(format!(
+            "{} places take an absence or a failure for a value, or drop an error, with no `// default: <why this \
+             value is right>` on the line or in the comment lines directly above it; refuse the case or say why, as \
+             principle nothing-passes-for-normal asks:\n{}",
+            found.len(),
+            found.join("\n")
+        ));
+    }
+
+    let declaration = text_of(&root.join("wf-agents.toml"));
+    let specs = declared_tests(&declaration).unwrap_or_else(|why| panic!("wf-agents.toml: {why}"));
+    let declared = tracked(&root, &specs);
+    let named_specs: Vec<String> = specs.iter().filter(|spec| names_tests(spec)).cloned().collect();
+    let named = tracked(&root, &named_specs);
+    let listed: Vec<PathBuf> = LISTED.iter().map(|rel| root.join(rel)).collect();
+    let not_declared: Vec<String> = listed
+        .iter()
+        .filter(|path| !declared.contains(*path))
+        .map(|path| {
+            format!(
+                "{}: listed in the silent test but not a declared test path",
+                path.display()
+            )
+        })
+        .collect();
+    if !not_declared.is_empty() {
+        failures.push(format!(
+            "{} listed test modules are not in `[tests].paths` of wf-agents.toml:\n{}",
+            not_declared.len(),
+            not_declared.join("\n")
+        ));
+    }
+
+    let outside = undeclared_test_modules(&entries, &files, &named, &listed);
+    if !outside.is_empty() {
+        let lines: Vec<String> = outside
+            .iter()
+            .map(|path| {
+                format!(
+                    "{}: a test module must be named `tests.rs` or lie under a `tests/` directory, or be one of the \
+                     eight listed in the silent test",
+                    path.strip_prefix(&root).unwrap_or(path).display()
+                )
+            })
+            .collect();
+        failures.push(format!(
+            "{} test modules follow neither name and are not listed:\n{}",
+            outside.len(),
+            lines.join("\n")
+        ));
+    }
+
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
 /// The lines (from one) of what has no reason in a source, or the failure to read it.
