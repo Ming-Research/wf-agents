@@ -86,7 +86,8 @@ pub use nightly::{
     NightlyFound, NightlyJob, NightlyRead, NightlyRun, NightlyState, NightlyTest, NightlyTests, NightlyUnbuilt,
 };
 pub use observations::{
-    FromRound, NewObservation, NotMade, Observation, ObservationChange, Observations, Refusal, SlowStep, TagCount,
+    FromRound, Listing, NewObservation, NotMade, Observation, ObservationChange, Observations, Refusal, Selection,
+    SlowStep, TagCount,
 };
 pub use talks::{Message, Talk, TalkListed, TalkStanding, Talks, Unanswered, Who};
 

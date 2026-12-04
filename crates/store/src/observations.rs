@@ -68,6 +68,43 @@ pub struct Observation {
     pub handled: bool,
 }
 
+/// Which observations a list gives, in the order they were kept, the newest first: those an item that is not cancelled
+/// took in only where `all`, those carrying the tag alone where one is given, those of the project alone where one is
+/// given, those numbered `from` or lower, and the first `limit` of them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Selection {
+    pub all: bool,
+    pub tag: Option<String>,
+    pub project: Option<String>,
+    pub from: Option<u64>,
+    pub limit: Option<usize>,
+}
+
+impl Selection {
+    /// Every observation not deleted.
+    pub fn everything() -> Selection {
+        Selection {
+            all: true,
+            ..Selection::default()
+        }
+    }
+}
+
+/// The observations a [`Selection`] gives, and the counts that say what was left out of them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Listing {
+    /// The observations selected, the newest first.
+    pub shown: Vec<Observation>,
+    /// How many observations are kept and not deleted.
+    pub kept: usize,
+    /// How many of them are of the tag, of the project, and not handled unless `all`.
+    pub matching: usize,
+    /// How many of those are numbered `from` or lower.
+    pub down: usize,
+    /// The number of the first of those left out by `limit`; none where it left none out.
+    pub next: Option<u64>,
+}
+
 /// Where a run kept an observation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FromRound {
@@ -234,6 +271,36 @@ impl Observations {
     /// Every observation not deleted, the newest first: in the order they were kept, the last first.
     pub fn all(&self) -> Result<Vec<Observation>, Fault> {
         Observations::read_kept(&self.connect()?, false)
+    }
+
+    /// The observations this selection gives, with the counts that say what it left out.
+    pub fn list(&self, selection: &Selection) -> Result<Listing, Fault> {
+        let all = Observations::read_kept(&self.connect()?, false)?;
+        let kept = all.len();
+        let matching: Vec<Observation> = (all.into_iter())
+            .filter(|o| selection.all || !o.handled)
+            .filter(|o| selection.tag.as_ref().is_none_or(|tag| o.tags.contains(tag)))
+            .filter(|o| {
+                selection
+                    .project
+                    .as_ref()
+                    .is_none_or(|project| o.project.as_ref() == Some(project))
+            })
+            .collect();
+        let matched = matching.len();
+        let down: Vec<Observation> = (matching.into_iter())
+            .filter(|o| selection.from.is_none_or(|from| o.number <= from))
+            .collect();
+        let counted = down.len();
+        let limit = selection.limit.unwrap_or(usize::MAX);
+        let next = down.get(limit).map(|o| o.number);
+        Ok(Listing {
+            shown: down.into_iter().take(limit).collect(),
+            kept,
+            matching: matched,
+            down: counted,
+            next,
+        })
     }
 
     /// [`Observations::all`] on a connection of the caller's, the store's own, through which the engine reads the
