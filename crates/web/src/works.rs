@@ -378,7 +378,8 @@ pub struct Summary {
     #[serde(default)]
     pub delivers: bool,
     pub added: u64,
-    /// Who paused the work, where it is paused: no round of it begins but those of a run that answers a note, a
+    /// Whether a person or the engine paused the work (a person is the owner or a session, `paused_by` says which),
+    /// where it is paused: no round of it begins but those of a run that answers a note, a
     /// person's words to its cell. A round under way goes on, and what it hands in is taken.
     pub paused: Option<Pauser>,
     /// Which person paused it, where a person did and it was kept: the owner, or a session.
@@ -869,7 +870,9 @@ pub enum Maker {
     Cell { cell: String },
 }
 
-/// Who paused a work: the owner, or the engine itself.
+/// Who paused a work: a person, or the engine itself. `Owner` is the wire name the page reads and means any person, the
+/// owner or a session; which one is `Summary::paused_by` and the step's `actor`. The name stays until the page shows who
+/// made each act (#414), which changes the page's reading of it with it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Pauser {
@@ -2380,7 +2383,8 @@ pub struct Stopping {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PausedTogether {
-    /// How many works stand paused in a batch the owner pressed.
+    /// How many works stand paused in a batch a person pressed, the owner or a session (the name is the page's, kept
+    /// with `Pauser`).
     pub by_owner: u64,
     /// How many works stand paused in a batch the engine pressed.
     pub by_engine: u64,
@@ -3483,6 +3487,7 @@ fn key_of(kept: &Kept<'_>, key: &Applies) -> Result<CellKey, Broken> {
 impl Pauser {
     pub(crate) fn of(by: PauserOf) -> Pauser {
         match by {
+            // The wire's `Owner` means a person; who it was is said beside it, in `paused_by`.
             PauserOf::Person => Pauser::Owner,
             PauserOf::Engine => Pauser::Engine,
         }

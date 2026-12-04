@@ -697,7 +697,8 @@ pub struct Slots {
 /// who pressed, for the one wait of the installation, the bar and the commands read the same count.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PausedTogether {
-    /// Works paused in a batch the owner pressed.
+    /// Works paused in a batch a person pressed, the owner or a session; the wire and the page still call it the owner's
+    /// (see `web::works::Pauser`).
     pub by_owner: usize,
     /// Works paused in a batch the engine pressed, as it started with works going on.
     pub by_engine: usize,
