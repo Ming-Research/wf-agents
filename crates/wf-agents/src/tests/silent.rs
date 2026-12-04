@@ -427,6 +427,14 @@ impl Finder {
         }
     }
 
+    /// Visits what a test attribute marks. Its findings are not checked, but a `mod` declared in it is a test module:
+    /// the code is compiled only in test builds, as an inline `#[cfg(test)] mod` is.
+    fn in_test(&mut self, visit: impl FnOnce(&mut Self)) {
+        self.testing += 1;
+        visit(self);
+        self.testing -= 1;
+    }
+
     /// Searches the tokens of a macro, which the parser leaves unread, for a call that defaults and for `let _ =`.
     fn scan(&mut self, stream: TokenStream) {
         let tokens: Vec<TokenTree> = stream.into_iter().collect();
@@ -534,15 +542,7 @@ impl<'ast> Visit<'ast> for Finder {
         match i {
             // A file module in a test, such as `mod more;` in an inline test module, is a test module too.
             Item::Mod(m) if m.content.is_none() && (self.testing > 0 || is_test(&m.attrs)) => self.declare(m),
-            // The findings of a test item are not checked. An inline module in it may declare test modules, so it is
-            // visited.
-            _ if is_test(item_attrs(i)) => {
-                if matches!(i, Item::Mod(_)) {
-                    self.testing += 1;
-                    visit::visit_item(self, i);
-                    self.testing -= 1;
-                }
-            }
+            _ if is_test(item_attrs(i)) => self.in_test(|finder| visit::visit_item(finder, i)),
             _ => visit::visit_item(self, i),
         }
     }
@@ -558,13 +558,17 @@ impl<'ast> Visit<'ast> for Finder {
     }
 
     fn visit_impl_item(&mut self, i: &'ast ImplItem) {
-        if !is_test(impl_item_attrs(i)) {
+        if is_test(impl_item_attrs(i)) {
+            self.in_test(|finder| visit::visit_impl_item(finder, i));
+        } else {
             visit::visit_impl_item(self, i);
         }
     }
 
     fn visit_trait_item(&mut self, i: &'ast TraitItem) {
-        if !is_test(trait_item_attrs(i)) {
+        if is_test(trait_item_attrs(i)) {
+            self.in_test(|finder| visit::visit_trait_item(finder, i));
+        } else {
             visit::visit_trait_item(self, i);
         }
     }
@@ -575,7 +579,9 @@ impl<'ast> Visit<'ast> for Finder {
             Stmt::Macro(m) => is_test(&m.attrs),
             _ => false,
         };
-        if !test {
+        if test {
+            self.in_test(|finder| visit::visit_stmt(finder, i));
+        } else {
             visit::visit_stmt(self, i);
         }
     }
@@ -816,6 +822,11 @@ fn names_tests(spec: &str) -> bool {
 fn sources(root: &Path) -> Vec<PathBuf> {
     let declaration = text_of(&root.join("wf-agents.toml"));
     let tests = declared_tests(&declaration).unwrap_or_else(|why| panic!("wf-agents.toml: {why}"));
+    sources_of(root, &tests)
+}
+
+/// The sources of the crates that the declared test paths `tests` do not name by a pattern.
+fn sources_of(root: &Path, tests: &[String]) -> Vec<PathBuf> {
     let mut specs = vec![":(glob)crates/**/*.rs".to_string()];
     specs.extend(
         tests
@@ -945,7 +956,10 @@ fn mod_rs(path: &Path) -> bool {
         (dir == "bin" && outer == "src") || (matches!(dir, "examples" | "benches" | "tests") && outer != "src")
     };
     match name {
-        "mod.rs" | "build.rs" => true,
+        "mod.rs" => true,
+        // A `build.rs` in a `src` directory is the module `build`; any other is a build script, the root of its
+        // package.
+        "build.rs" => dir != "src",
         "lib.rs" => dir == "src" || target(dir, outer),
         "main.rs" => dir == "src" || target(dir, outer) || target(outer, dir_name(path, 3)),
         _ => target(dir, outer),
@@ -1013,17 +1027,14 @@ fn undeclared_test_modules(entries: &[PathBuf], all: &[PathBuf]) -> Vec<PathBuf>
         .collect()
 }
 
-/// Whether a source may declare a `#[cfg(test)]` module, or be a test whole by an inner `#![cfg(..)]`, so that it is
-/// worth parsing. A declaration: some `]` that ends an attribute is followed, past white space, comments and a
-/// visibility, by `mod name;`, and the word `cfg` is in the source. Every such declaration passes, as its last
-/// attribute ends in `]` and `scan` records only `mod name;` declarations. A source that fails declares no test module.
+/// Whether a source may declare a test module, or be a test whole by an inner `#![cfg(..)]`, so that it is worth
+/// parsing. A test module is declared in a test build: by an attribute with the word `test` (`#[cfg(test)]`,
+/// `#[test]`), or inside an item such an attribute marks, with or without an attribute of its own. So a source passes
+/// when it has the word `test` and some `mod name;` declaration. Every declaration that `scan` records passes: each is
+/// in such a source. A source that fails declares no test module.
 fn may_declare_test_module(text: &str) -> bool {
-    // The `]` search runs over every source, so it comes first; the word `cfg` is searched only where a declaration is.
     let bytes = text.as_bytes();
-    (text
-        .match_indices(']')
-        .any(|(at, _)| declares_module_from(bytes, at + 1))
-        && text.contains("cfg"))
+    (text.contains("test") && text.match_indices("mod").any(|(at, _)| declares_module_from(bytes, at)))
         || inner_cfg_attribute(text)
 }
 
@@ -1229,12 +1240,13 @@ fn test_module_failures(root: &Path, all: &[PathBuf], files: &[PathBuf], declare
 /// under `root` and the files `git ls-files` lists there, so a temporary repository whose files are added to git can
 /// stand in for the project.
 fn test_module_check(root: &Path) -> Vec<String> {
-    // Every Rust source of the crates, test paths included, for the `#[path]` modules; the sources that are not test
-    // paths, for the names.
+    // Every Rust source of the crates, test paths included, for the `#[path]` modules. `sources_of` leaves out the
+    // files the declaration names as tests, and a `#[path]` in one of them is a test module too, so this list cannot be
+    // cut from it: which files are named is git's pathspec rule, and a copy of that rule here would drift from git's.
     let all = tracked(root, &[":(glob)crates/**/*.rs".to_string()]);
-    let files = sources(root);
     let declaration = text_of(&root.join("wf-agents.toml"));
     let specs = declared_tests(&declaration).unwrap_or_else(|why| panic!("wf-agents.toml: {why}"));
+    let files = sources_of(root, &specs);
     let declared = tracked(root, &specs);
     test_module_failures(root, &all, &files, &declared)
 }

@@ -201,7 +201,10 @@ impl Scanner {
         });
     }
 
-    /// Reads code up to the end, or, inside a template's `${`, up to the brace that closes it.
+    /// Reads code up to the end, or, inside a template's `${`, up to the brace that closes it. Only the literal
+    /// `#[cfg(test)]` marks test code here: a `cfg(all(test, ..))` item is read as code, which can add a name to check,
+    /// never hide one. The silent guard's `is_test` counts that cfg too; no crate has such an item outside the guard's
+    /// own samples, so the two readings agree on the repository.
     fn code(&mut self, in_template: bool) {
         let mut open = 0usize;
         while let Some(c) = self.get(self.at) {

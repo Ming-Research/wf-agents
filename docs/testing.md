@@ -91,7 +91,8 @@ of each part.
    file, test paths included. The modules a test whole declares are test modules too, so the same rules hold for them.
    A source that is a test whole by `#![cfg(..)]` fails it too, wherever a module declares it. A `cfg` counts when it
    holds only in a test build: `test`, or `all(..)` with `test` among its arguments. An inline
-   `#[cfg(test)] mod tests { }` does not make its file a test file. The sibling parses only the sources that a text
+   `#[cfg(test)] mod tests { }` does not make its file a test file. A `mod` declared inside a test item, such as a
+   `#[test]` function, is a test module too. The sibling parses only the sources that a text
    prefilter passes, which holds every source that declares a test module or is a test whole. Within each parsed source
    the walk does not visit an item none of whose lines holds the word `mod`, since such an item declares no module.
    Each guard has
