@@ -135,6 +135,9 @@ commit_unknown = "Nothing was run: git finds no commit in your worktree by the n
 # `{measure}`, which [places.measure] fills.
 [github]
 nothing_pushed = "Nothing was pushed."
+# Said where the worktree is not on the work's branch: `{dir}` the worktree, `{at}` where it is (`no branch` where it is
+# on none), `{branch}` the work's branch.
+not_on_branch = "Nothing was run: the worktree {dir} is on {at}, not on the work's branch {branch}, and run_tests runs from the worktree of that branch. Nothing was pushed."
 none_named = "Nothing was run: you named no test and no check, and only what is named is run. Name what to run, and ask again. Nothing was pushed.{measure}"
 no_fast = "Nothing was run: the project declares no workflows, so nothing can be run through run_tests."
 unknown_checks = "Nothing was run: the fast workflow runs only these checks by name: {runs}; not {unknown}."
@@ -156,6 +159,26 @@ refused_untimed = "not run with the others, though not refused itself: no earlie
 # stops the tests at; a project's `ci.fast.budget` takes its place.
 [fast]
 budget = "10m"
+
+# What it says where the run it asked of the host cannot be had, whatever kind of run it is (the fast workflow, a
+# measurement, the full workflows of the check before a merge) and whoever asks. `{...}` are filled in a run.
+# `dispatch_refused`: the host refused to start the workflow, `{workflow}`, `{main}` the branch it runs on, `{commit}`,
+# `{why}` what the host said. `not_listed`: the host listed no run of the call in `{waited}`. `no_runner` and
+# `runner_unknown`: a run queued for a runner was cancelled, `{waited}` how long it waited, `{url}` the run, `{runner}`
+# the kind of runner it asked for, and in `runner_unknown` `{why}` what stopped the engine telling whether one is
+# online. `runs_unknown_began` and `runs_window_passed`: the runs the host lists do not show whether the run was made,
+# `{most}` how many runs the host lists at most and `{since}` the time of the oldest it listed. `artifact_unread`,
+# `artifact_missing` and `artifact_not_fetched`: the run's results artifact `{name}`, and `{why}`.
+[run]
+dispatch_refused = "GitHub refused to run {workflow} on {main} for {commit}: {why}"
+not_listed = "the run of {workflow} asked for on {commit} never started: GitHub listed none after {waited}"
+no_runner = "the run of {workflow} asked for on {commit} never started: no runner took it after {waited} ({url}), none of {runner} is online, and the engine cancelled the run"
+runner_unknown = "the run of {workflow} asked for on {commit} never started: no runner took it after {waited} ({url}), the engine could not tell whether a runner of {runner} is online ({why}), and cancelled the run"
+runs_unknown_began = "the runs of {workflow} that GitHub lists first are not all of them, and the time the call began is not known, so whether the run asked for on it was made cannot be told"
+runs_window_passed = "GitHub lists at most the latest {most} runs of {workflow} made since a time, and the call began before the oldest of them ({since}), so whether the run asked for on it was made cannot be told"
+artifact_unread = "the artifact {name}: {why}"
+artifact_missing = "the run uploaded no artifact {name}"
+artifact_not_fetched = "the artifact {name} could not be fetched: {why}"
 
 # What it says where the host is the local repository.
 [local]
@@ -192,7 +215,7 @@ whole = "none, since the project declares no workflows: nothing can be run throu
 not_its_to_change = "Nothing was run: a cell that only reads or only changes tests does not change the work's branch, and the lock files are not tests."
 none_declared = "Nothing was run: the project declares no lock command. Say so in what you hand in."
 commit_named = "Nothing was run: the lock files follow the head of your branch, so no commit can be named. Ask again with none."
-not_on_branch = "Nothing was run: {why}"
+not_on_branch = "Nothing was run: the worktree {dir} is on {at}, not on the work's branch {branch}, and the lock files are changed in a commit on that branch."
 merging = "Nothing was run: a merge is under way in the worktree and is not committed: finish it and commit it, or take it back."
 uncommitted = "Nothing was run: the worktree has changes to tracked files that are not committed, and the lock files are made from what is committed: commit them, or take them back, and ask again.\n{changes}"
 declared_changed = "Nothing was run: these lock files differ from the commit in your worktree, or git does not track them, and the update would overwrite them: take your change back, or commit it, and ask again.\n{files}"
