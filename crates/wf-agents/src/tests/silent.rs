@@ -1129,10 +1129,6 @@ fn no_source_takes_a_failed_or_missing_value_for_a_default_without_saying_why() 
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
-/// Each test module that a crate declares by `#[cfg(test)] mod name;` is named `tests.rs` or lies under a `tests/`
-/// directory, and each test module declared with a `#[path]` has its file declared as a test path. Only the sources
-/// that `may_declare_test_module` passes are parsed for it. The name says only this claim; the claim about default
-/// reasons is checked by its own test.
 /// The failures of the test-module check, each a block of text: the test modules that follow neither name (a file
 /// entry or a file under a directory entry, and a source that is a test whole by its `#![cfg(..)]`, wherever it is
 /// declared), and the `#[path]` test modules whose file is no test path. `all` is every Rust source of the crates, test
@@ -1194,6 +1190,10 @@ fn test_module_check(root: &Path) -> Vec<String> {
     test_module_failures(root, &all, &files, &declared)
 }
 
+/// Each test module that a crate declares by `#[cfg(test)] mod name;` is named `tests.rs` or lies under a `tests/`
+/// directory, and each test module declared with a `#[path]` has its file declared as a test path. Only the sources
+/// that `may_declare_test_module` passes are parsed for it. The name says only this claim; the claim about default
+/// reasons is checked by its own test.
 #[test]
 fn every_test_module_is_a_declared_test_path() {
     let failures = test_module_check(&root());
