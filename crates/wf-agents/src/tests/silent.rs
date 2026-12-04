@@ -822,19 +822,6 @@ fn read_scans(files: &[PathBuf]) -> Vec<(&PathBuf, Scan)> {
     scanned
 }
 
-/// Measurement only: each candidate read and parsed, and no item visited.
-fn read_parsed_only(files: &[PathBuf]) -> Vec<(&PathBuf, Scan)> {
-    let mut scanned: Vec<(&PathBuf, Scan)> = Vec::new();
-    for path in files {
-        let text = text_of(path);
-        match syn::parse_file(&text) {
-            Ok(_) => scanned.push((path, Scan::default())),
-            Err(why) => panic!("{}: does not parse: {why}", path.display()),
-        }
-    }
-    scanned
-}
-
 /// The entries that the test modules the scanned sources declare with `#[cfg(test)] mod name;` name: for each, the
 /// file `name.rs` beside the source and the directory `name`, which holds the modules of `name` (a directory entry
 /// takes each file under it).
@@ -1160,7 +1147,7 @@ fn test_module_failures(root: &Path, all: &[PathBuf], files: &[PathBuf], declare
         .filter(|path| may_declare_test_module(&text_of(path.as_path())))
         .cloned()
         .collect();
-    let scanned = read_parsed_only(&candidates);
+    let scanned = read_scans(&candidates);
     let entries = test_entries(&scanned);
     let mut outside = undeclared_test_modules(&entries, files);
     for (path, one) in &scanned {
