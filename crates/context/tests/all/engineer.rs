@@ -7,7 +7,7 @@ use crate::support;
 use context::Stands;
 use decide::{BlockId, CellId, Outsider, Pauser, Seq};
 use engine::spoken::{self, NoOne, To};
-use engine::{Came, Effect, Event, Handed};
+use engine::{Came, Effect, Event, Fill, Handed};
 use flow::Compiled;
 use support::{Sim, engineer, root};
 use work::{Question, Said, Way};
@@ -2040,10 +2040,10 @@ fn an_answer_to_the_questions_of_a_cell_since_skipped_runs_the_cell_in_charge() 
     );
 }
 
-// A cell is given a block it wrote only where its file reads it (design document `data-and-context`, 21): the test
-// review keeps `needs_testing` once it said yes, so it reads it, and none of the judges is given the verdict it hands in
-// at every round. The first fails the cell's file without the line; the rest fail on a message that gives a cell all it
-// wrote.
+// A cell is given a block it wrote only where its file reads it (design document `data-and-context`, 21), by the lists
+// of what each judge is given: the test review keeps `needs_testing` once it said yes, so it reads it, and none of the
+// judges is given the verdict it hands in at every round. Fails where a judge's list holds its verdict, or the test
+// review's lacks `needs_testing`; the next test enters the round.
 #[test]
 fn the_test_review_is_given_its_needs_testing_and_no_judge_is_given_its_verdict() {
     let beside = flow::agents::read(&root()).expect("the files beside the flows are read");
@@ -2072,5 +2072,66 @@ fn the_test_review_is_given_its_needs_testing_and_no_judge_is_given_its_verdict(
             "{id}: {:?}",
             given(id)
         );
+    }
+}
+
+// The test review is entered again in a session that holds nothing, after it wrote `needs_testing` at yes and the
+// implementation answered its points with a new change: it is given its last `needs_testing` whole, which its task has it
+// keep, and none of the six verdicts, not its own `test_ok` which it handed in too (design document `data-and-context`,
+// 21). Fails where its file does not read `needs_testing` (no fill holds it, and it would write yes over again as from
+// nothing), and where a message gives a judge the latest of what it wrote.
+#[test]
+fn the_test_review_entered_in_a_session_that_holds_nothing_is_given_its_last_needs_testing_whole_and_no_verdict() {
+    let (mut sim, _) = until("T1");
+    let mut asked = false;
+    let round = loop {
+        let round = sim.round().expect("a round is given");
+        let blocks: Vec<(&str, &str, Option<&str>)> = match round.cell.as_str() {
+            "T1" => vec![("review_ok", "", Some("yes"))],
+            "T2" if asked => break round,
+            "T2" => {
+                asked = true;
+                vec![
+                    ("test_ok", "", Some("no")),
+                    ("test_review", "Show the name in the greeting by a test.", None),
+                    ("needs_testing", "", Some("yes")),
+                ]
+            }
+            "T3" => vec![("design_ok", "", Some("yes"))],
+            "T4" => vec![("tests", "A test.", None), ("testing_ok", "", Some("yes"))],
+            "I1" => vec![
+                ("code", "abd", None),
+                ("evidence", "It shows, and the test is added.", None),
+            ],
+            "I2" => vec![],
+            other => panic!("{other} is entered before the test review is entered again"),
+        };
+        tried(&mut sim, &round);
+        sim.hands_in(&round, &blocks);
+    };
+    let kept = *sim
+        .versions("needs_testing")
+        .last()
+        .expect("the test review wrote needs_testing");
+    let entered = sim.enter(&round, true);
+    let whole = Fill::Whole {
+        block: BlockId::from("needs_testing"),
+        version: kept,
+    };
+    assert!(entered.fills.contains(&whole), "{:?}", entered.fills);
+    let named = format!("## `needs_testing`, version {}", sim.number("needs_testing"));
+    assert!(
+        entered.text.contains(&named),
+        "{named} is not in:\n{}",
+        test_support::cut(&entered.text, 2_000)
+    );
+    for verdict in ["plan_ok", "tree_ok", "review_ok", "test_ok", "design_ok", "testing_ok"] {
+        let given = |fill: &Fill| match fill {
+            Fill::Whole { block, .. } | Fill::Change { block, .. } => block.as_str() == verdict,
+            _ => false,
+        };
+        assert!(!entered.fills.iter().any(given), "{verdict}: {:?}", entered.fills);
+        assert!(!entered.situation.data.contains_key(verdict), "{verdict}");
+        assert!(record_given(&entered.text, verdict).is_empty(), "{verdict}");
     }
 }

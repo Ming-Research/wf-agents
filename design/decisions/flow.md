@@ -34,5 +34,7 @@ The standard for what a cell asks the owner is written once, in the words every 
 - rejected: an agent proposed keeping the classes in the task of the plan's choices cell and writing a separate standard in the shared words for the other cells; the owner rejected it, because the same thing written in two places drifts apart, and the shared one would be little shorter.
 
 ### decision a-flow-compile-reminds-of-a-block-written-and-not-read
-Compiling a flow reminds its writer, and does not stop it, of each block an agent cell writes and is not given, but a choice; `wf-agents flow check` lists them.
+Compiling a flow reminds its writer, and does not stop it, of each block an agent cell writes and is not given, but the verdicts it hands in; `wf-agents flow check` lists them.
+- rejected: an agent proposed reminding of every block written and not read, with no way out; the owner rejected it, because the reminders of the six verdicts, which are judged anew each round, would stay in every check for ever.
 - rejected: an agent proposed a `starts_anew` list in a cell's file for the text blocks it makes anew, which silences the reminder; the owner rejected it, because no block of the three flows would use it, so the field would have no reader.
+- rejected: an agent proposed leaving every choice out of the reminder; the owner rejected it, because a choice that needs its earlier version, as the test review's `needs_testing` does, would then go unreminded, which is the hidden dependency the reminder is for.

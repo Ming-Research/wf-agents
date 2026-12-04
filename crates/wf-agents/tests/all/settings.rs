@@ -53,6 +53,38 @@ fn every_unknown_key_of_the_settings_is_said_at_once_and_the_data_directory_is_l
     );
 }
 
+// A block an agent cell writes and is not given is told by `flow check` alone: the small flow has such blocks (that
+// command's tests), and `settings check` over it says only the fault of the settings, with no line of a reminder and with
+// the flow compiled. Fails where `settings check` prints a reminder, or where the small flow does not compile there.
+#[test]
+fn the_check_of_the_settings_tells_no_reminder_of_the_flows_it_compiles() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let data = dir.path().join("data");
+    std::fs::create_dir(&data).expect("the data directory");
+    let settings = dir.path().join("install.toml");
+    std::fs::write(&settings, "retired_one = 1\n").expect("the settings are written");
+    let small = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../web/tests/flows/small");
+    let out = Command::new(env!("CARGO_BIN_EXE_wf-agents"))
+        .args(["settings", "check", "--data"])
+        .arg(&data)
+        .arg("--flow")
+        .arg(&small)
+        .arg("--settings")
+        .arg(&settings)
+        .output()
+        .expect("the command runs");
+    assert!(!out.status.success(), "{out:?}");
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(said.contains("retired_one"), "{said}");
+    assert!(said.contains("1 fault found"), "{said}");
+    let told = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        !told.contains("neither reads nor watches") && !said.contains("neither reads nor watches"),
+        "{told}{said}"
+    );
+    assert!(told.is_empty(), "{told}");
+}
+
 // The key `check` of a project, which an installation written for an earlier program holds and the program no longer
 // reads, is named with its place in the file, and the command fails: the fault that kept an engine from starting for
 // hours is found by running the new program on the old file. Fails where the key is passed, or said without its place.

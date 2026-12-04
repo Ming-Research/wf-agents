@@ -31,22 +31,27 @@ fn a_definition_whose_blocks_name_sources_the_engine_has_compiles() {
 }
 
 // A block an agent cell writes and is not given is told to the flow's writer, one line to a block, and the check still
-// passes: the small flow's plan, opinions, design and reply are each written by a cell that neither reads nor watches
-// it, and its `needs_design`, a choice, is left out.
+// passes: the small flow's plan, needs_design, opinions, design and reply are each written by a cell that neither reads
+// nor watches it, and none of them is a verdict a judge hands in.
 #[test]
 fn a_block_a_cell_writes_and_is_not_given_is_told_and_the_check_passes() {
     let out = check(&small());
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let said = String::from_utf8_lossy(&out.stdout);
     let told: Vec<&str> = said.lines().skip(1).collect();
-    assert_eq!(told.len(), 4, "{said}");
+    assert_eq!(told.len(), 5, "{said}");
     assert!(
         told[1].starts_with(
+            "cells/judge.toml outputs[0]: the cell judge writes needs_design and neither reads nor watches it"
+        ),
+        "{said}"
+    );
+    assert!(
+        told[2].starts_with(
             "cells/judge.toml outputs[1]: the cell judge writes opinions and neither reads nor watches it"
         ),
         "{said}"
     );
-    assert!(!said.contains("needs_design"), "{said}");
 }
 
 /// A copy of the small flow with `from` replaced by `to` in one of its files; `from` must be there.

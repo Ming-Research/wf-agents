@@ -1543,17 +1543,19 @@ impl<'a> Definition<'a> {
     }
 
     /// The blocks each agent cell writes that it is not given, as it neither reads nor watches them (nor is given them
-    /// by what every agent cell reads), but those that are choices: a choice holds a judgment made anew each time, and
-    /// nothing in it to bring up to date. `specs` are the cells' specs in the order of [`Definition::ordered`].
+    /// by what every agent cell reads), but the verdicts it hands in: a verdict is judged anew each round, and has
+    /// nothing in it to bring up to date (design document `data-and-context`, 37). `specs` are the cells' specs in the
+    /// order of [`Definition::ordered`].
     fn reminders(&self, specs: &[CellSpec]) -> Vec<Reminder> {
         let mut reminders = Vec::new();
         for ((_, id, file), spec) in self.ordered().zip(specs) {
             if file.kind != Kind::Agent {
                 continue;
             }
+            let verdicts = self.verdicts_handed_in(file);
             for (i, block) in file.outputs.iter().enumerate() {
-                let choice = self.flow.blocks.get(block).is_some_and(|b| b.values.is_some());
-                if choice || spec.given.iter().any(|g| g.block.as_str() == block) {
+                let verdict = verdicts.iter().any(|(at, ..)| *at == i);
+                if verdict || spec.given.iter().any(|g| g.block.as_str() == block) {
                     continue;
                 }
                 reminders.push(Reminder {

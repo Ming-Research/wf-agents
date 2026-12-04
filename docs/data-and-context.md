@@ -158,8 +158,9 @@ new session lacks it.
 21. A cell is given a block it writes only where its file reads or watches it. A cell that brings an output up to
     date reads it, and is given its latest version, whoever wrote it, where its session lacks it, as it is given the
     version last worked from of a datum of the second kind; one that makes it anew does not read it. Compiling the flow
-    tells its writer of each block an agent cell writes and is not given, but a choice, which holds a judgment made
-    anew each time (decision a-flow-compile-reminds-of-a-block-written-and-not-read), and does not stop it.
+    tells its writer of each block an agent cell writes and is not given, but the verdicts it hands in, which are
+    judged anew each round (37; decision a-flow-compile-reminds-of-a-block-written-and-not-read), and does not stop
+    it.
 
 22. How far a change travels follows from this. An output made anew is a new version each time, so the change reaches
     the cells after. A round that brings its outputs up to date may find that they stand as they are and hand in
@@ -352,7 +353,7 @@ new session lacks it.
     |---|---|---|---|---|
     | S1 Start | the items it depends on merged or were cancelled; once it has run, they hold back what runs after it | `start` | | `place` |
     | R0 Understand the problem and the design tree | | `background` | `tree`, `tree_entries` | `tree_entries` every time |
-    | R1 Initial research | no deep research | `background`, `better_found`, `plan_review`, `tree_review`, `plan_doubts` | `tree`, `tree_entries`, plan, `found` | `deep_needed`; with yes, `found` and nothing else; with no, plan, `tree_entries` where the plan reaches further, answers in its dialogues; a question for what it cannot go on without |
+    | R1 Initial research | no deep research | `background`, `better_found`, `plan_review`, `tree_review`, `plan_doubts` | `tree`, `tree_entries`, plan, `found`, `deep_needed` | `deep_needed`; with yes, `found` and nothing else; with no, plan, `tree_entries` where the plan reaches further, answers in its dialogues; a question for what it cannot go on without |
     | R2 Is there a better way | no deep research, and R2 has not handed in | plan, `better_found` | `background`, `tree`, `tree_entries` | a better way in `better_found`, where it finds one |
     | D1 Deep research | deep research | `background`, `found`, `better_found`, `plan_review`, `tree_review`, `plan_doubts`, R1's questions | `tree`, `tree_entries`, plan | plan, `tree_entries` where the plan reaches further, answers in its dialogues; a question for what it cannot go on without |
     | D2 Is there a better way | deep research, and D2 has not handed in | plan, `better_found` | `background`, `tree`, `tree_entries` | a better way in `better_found`, where it finds one |

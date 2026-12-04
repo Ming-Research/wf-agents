@@ -1,6 +1,6 @@
 //! The engineer's flow and the study flow, as the repository defines them, pass `wf-agents flow check`: they compile
 //! against the sources the engine has, and the check reminds the flow's writer of nothing: each block a cell writes is
-//! given to it, read or watched, or is a choice.
+//! given to it, read or watched, or is a verdict it hands in.
 
 use std::path::PathBuf;
 use std::process::Command;
