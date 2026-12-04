@@ -29,9 +29,11 @@ the one before it held; the first three change nothing:
    and how big the artifact was. The program it unpacked must say, in `--version`, that it was built from that commit.
 3. It runs that new program's `settings check` for the flows the running engine runs, which it reads from the engine
    (`--program-flow` names them where no engine answers): the settings, the flows and each project's declaration, as the
-   engine would read them as it starts, and what the engine reads of GitHub and of the agents' program. A fault stops the
-   install, with the faults said, before the engine is touched: a fault it names would keep the new engine from
-   starting, hold a project's works, or stop its calls.
+   engine would read them as it starts, and what the engine reads of GitHub and of the agents' program. The agents'
+   accounts are read from the store without changing it; where the store lacks migrations the new program has, which the
+   engine applies as it starts, they are read from a copy of the store with those migrations done, made in the check's
+   own temporary directory and removed with it. A fault stops the install, with the faults said, before the engine is
+   touched: a fault it names would keep the new engine from starting, hold a project's works, or stop its calls.
 4. Where an engine runs on the data directory, it asks it to stop, as `wf-agents stop` does, and waits until the engine's
    process has ended. That is when the engine lets go of the lock on `engine.lock` in the data directory: the command
    waits on that lock and holds it from then on, and does not take the return of the request to stop, or the engine not
