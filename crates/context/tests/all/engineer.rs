@@ -864,7 +864,8 @@ fn an_answer_to_an_option_written_with_a_full_stop_of_its_own_is_not_given_a_sec
 fn what_a_marked_block_is_is_told_only_to_a_cell_that_has_one_and_what_it_means_for_a_question_only_to_one_that_asks() {
     let every_time = |sim: &Sim| sim.words.returns.hands_in.every_time_after.trim().to_string();
     let mark = "hand it in every time";
-    let (sim, research) = until("R1");
+    // The engineer's flow has no cell that asks and also has such a block; the study's research is one.
+    let (sim, research) = carried_on(support::defined("study"), "R1", false, None);
     let entered = sim.enter(&research, sim.begins(&research));
     let said = every_time(&sim);
     assert_eq!(entered.text.matches(&said).count(), 1, "{}", entered.text);
@@ -943,10 +944,7 @@ fn holds(entered: &context::Entered) -> Option<Vec<String>> {
 }
 
 /// R1's lines of what its return holds, in the words beside the flows.
-const R1_HOLDS: [&str; 2] = [
-    "- `deep_needed` (hand it in every time): in this return, changed or not.",
-    "- With `deep_needed` `yes`, the return holds nothing but `found`.",
-];
+const R1_HOLDS: [&str; 1] = ["- With `deep_needed` `yes`, the return holds nothing but `found`."];
 
 /// P1's lines of what its return holds, in the words beside the flows.
 const P1_HOLDS: [&str; 2] = [
@@ -955,8 +953,8 @@ const P1_HOLDS: [&str; 2] = [
 ];
 
 // The rules of which blocks a return holds are told every round, though the session holds the cell's blocks and task
-// already: R1, entered again for the design review's points in the session of its first round, is told that it hands
-// `deep_needed` in every time and what `yes` stands with; the review, entered again for the research's answer, that it
+// already: R1, entered again for the design review's points in the session of its first round, is told what `yes` stands
+// with, and no block it hands in every time, having none; the review, entered again for the research's answer, that it
 // hands `plan_ok` in every time and where its points go when it fails, and nothing of a pass, which the check reads
 // nothing of.
 #[test]
@@ -1024,8 +1022,7 @@ fn a_cell_entered_again_in_a_session_that_holds_its_blocks_is_told_the_rules_of_
 }
 
 // A cell its returns are held to no rule of is told none (the implementation); nor is a round that completes a return
-// sent back, which gives only what the reasons list: R1, which left out `deep_needed`, is told that, and not the
-// rules. A round told to give its return whole again, as it asked for calls, is told them.
+// sent back, which gives only what the reasons list: R1, which handed in nothing, is told that, and not the rules. A round told to give its return whole again, as it asked for calls, is told them.
 #[test]
 fn a_cell_held_to_no_rule_and_a_round_that_completes_a_return_sent_back_are_told_none() {
     let (sim, build) = until("I1");
@@ -1039,14 +1036,7 @@ fn a_cell_held_to_no_rule_and_a_round_that_completes_a_return_sent_back_are_told
 
     let (mut sim, research) = until("R1");
     tried(&mut sim, &research);
-    sim.hands_in(
-        &research,
-        &[
-            ("plan_owner", "Greet by name.", None),
-            ("plan_agent", "Add the name to the greeting.", None),
-            ("acceptance", "The greeting names the user.", None),
-        ],
-    );
+    sim.returns(&research, Came::hands_in(Vec::new()), 0);
     let again = sim.round().expect("the research is entered again");
     assert_eq!((again.cell.as_str(), again.run), ("R1", research.run));
     let entered = sim.enter(&again, sim.begins(&again));
@@ -1056,7 +1046,7 @@ fn a_cell_held_to_no_rule_and_a_round_that_completes_a_return_sent_back_are_told
         test_support::short(&entered.situation)
     );
     assert!(
-        entered.text.contains("`deep_needed` is not handed in"),
+        entered.text.contains("none of these blocks holds anything yet:"),
         "{}",
         test_support::cut(&entered.text, 2_000)
     );
@@ -1113,7 +1103,12 @@ fn a_round_whose_cell_waits_is_told_no_block_it_hands_in_every_time_and_no_verdi
     assert_eq!(round.cell.as_str(), "R1");
     let entered = sim.enter(&round, sim.begins(&round));
     assert!(entered.situation.waits, "{}", test_support::short(&entered.situation));
-    assert_eq!(holds(&entered), Some(vec![R1_HOLDS[1].to_string()]), "{}", entered.text);
+    assert_eq!(
+        holds(&entered),
+        Some(R1_HOLDS.map(String::from).to_vec()),
+        "{}",
+        entered.text
+    );
 
     let beside = flow::agents::read(&root()).expect("the files beside the flows are read");
     let settings = flow::system::Settings::default();
@@ -1158,7 +1153,12 @@ fn a_round_whose_cell_waits_is_told_no_block_it_hands_in_every_time_and_no_verdi
         .expect("R1 is entered for the owner's words while its question waits");
     let entered = sim.enter(&round, sim.begins(&round));
     assert!(entered.situation.waits, "{}", test_support::short(&entered.situation));
-    assert_eq!(holds(&entered), Some(vec![R1_HOLDS[1].to_string()]), "{}", entered.text);
+    assert_eq!(
+        holds(&entered),
+        Some(R1_HOLDS.map(String::from).to_vec()),
+        "{}",
+        entered.text
+    );
 }
 
 // The page shows the rules of what a cell's return holds, every one, from `return.toml`, for a cell held to any, and no
@@ -1209,10 +1209,7 @@ fn a_value_that_stands_with_nothing_beside_it_is_told_so() {
     let lines: Vec<&str> = text.lines().filter(|l| l.starts_with("- ")).collect();
     assert_eq!(
         lines,
-        [
-            R1_HOLDS[0],
-            "- With `deep_needed` `yes`, the return holds nothing else."
-        ],
+        ["- With `deep_needed` `yes`, the return holds nothing else."],
         "{}",
         text
     );
