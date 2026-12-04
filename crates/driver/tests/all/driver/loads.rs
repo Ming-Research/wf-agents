@@ -17,11 +17,11 @@ const MACHINE: &str = "14900k";
 /// A minute, in milliseconds.
 const MINUTE: u64 = 60_000;
 
-/// A job that ran on the machine, which waited this many milliseconds for a runner; none of the machine where it is
-/// given none.
-fn job(machine: Option<&str>, queued_millis: u64) -> Job {
+/// A job of this name that ran on the machine, which waited this many milliseconds for a runner; none of the machine
+/// where it is given none. The jobs of one run have names of their own: a reading keeps one job of each name.
+fn job(name: String, machine: Option<&str>, queued_millis: u64) -> Job {
     Job {
-        name: "check".to_string(),
+        name,
         millis: Some(1_000),
         queued_millis: Some(queued_millis),
         passed: Some(true),
@@ -35,8 +35,9 @@ fn job(machine: Option<&str>, queued_millis: u64) -> Job {
 /// A run of the fast workflow whose jobs ran on the machine and waited these milliseconds, and `others` jobs of
 /// another machine that waited for far longer.
 fn run_of(asking: &str, waits: &[u64], others: usize) -> Reading {
-    let jobs = (waits.iter().map(|wait| job(Some(MACHINE), *wait)))
-        .chain((0..others).map(|_| job(Some("github"), 1_000_000)))
+    let jobs = (waits.iter().enumerate())
+        .map(|(n, wait)| job(format!("check-{n}"), Some(MACHINE), *wait))
+        .chain((0..others).map(|n| job(format!("other-{n}"), Some("github"), 1_000_000)))
         .collect();
     Reading {
         jobs,
