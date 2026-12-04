@@ -126,6 +126,7 @@ fn a_commit_taken_from_another_work_or_written_with_its_lines_ends_with_this_wor
     let other = environment(
         &repo.data,
         &words(),
+        &owner(),
         Whose {
             item: ItemNumber(20),
             work: WorkNumber(3),
@@ -177,7 +178,7 @@ fn the_lines_find_the_commits_of_one_item_and_not_those_of_another_whose_number_
             work: WorkNumber(work),
         };
         staged(dir, file);
-        let given = environment(&repo.data, &words(), whose);
+        let given = environment(&repo.data, &words(), &owner(), whose);
         run_with(dir, &["commit", "-q", "-m", &format!("Write {file}")], &given);
     }
     let found = |pattern: &str| run(dir, &["log", &format!("--grep={pattern}"), "--format=%s"]);
@@ -425,7 +426,7 @@ async fn a_commit_in_a_works_linked_worktree_ends_with_the_lines_where_the_data_
         .unwrap();
     let dir = &started.place.dir;
     assert_ne!(dir, &repo.project.repo, "the work is in a linked worktree");
-    let given = environment(&spaced, &words(), WHOSE);
+    let given = environment(&spaced, &words(), &owner(), WHOSE);
     staged(dir, "a.txt");
     run_with(dir, &["commit", "-q", "-m", "In the worktree"], &given);
     assert_eq!(message(dir), "In the worktree\n\nItem: 36\nWork: W12");

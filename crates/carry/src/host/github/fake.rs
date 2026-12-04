@@ -806,3 +806,449 @@ fn main_moved_on(bare: &std::path::Path) -> Result<String, String> {
     let tree = format!("{main}^{{tree}}");
     run_in(bare, &["commit-tree", &tree, "-p", &main, "-m", "main moves on"])
 }
+
+impl Api for Fake {
+    async fn pull(&self, number: u64) -> Result<Option<Pull>, Failed> {
+        self.kept().calls.push("pull");
+        self.kept().asked.push(Asked::Pull(number));
+        let found = (self.kept().pulls.iter())
+            .find(|(_, p)| p.number == number)
+            .map(|(branch, _)| branch.clone());
+        Ok(found.and_then(|branch| self.of(&branch).into_iter().find(|p| p.number == number)))
+    }
+
+    async fn pulls(&self, branch: &str) -> Result<Vec<Pull>, Failed> {
+        self.kept().calls.push("pulls");
+        let mut kept = self.kept();
+        kept.asked.push(Asked::Pulls(branch.to_string()));
+        if kept.hidden > 0 {
+            kept.hidden -= 1;
+            return Ok(Vec::new());
+        }
+        drop(kept);
+        Ok(self.of(branch))
+    }
+
+    async fn commit_pulls(&self, base: &str, commits: &[String]) -> Result<BTreeMap<String, Vec<u64>>, Failed> {
+        self.kept().calls.push("commit_pulls");
+        let mut kept = self.kept();
+        kept.asked.push(Asked::CommitPulls {
+            base: base.to_string(),
+            commits: commits.to_vec(),
+        });
+        if let Some(why) = &kept.refuses_commit_pulls {
+            return Err(answered(why));
+        }
+        Ok(commits
+            .iter()
+            .map(|commit| {
+                (
+                    commit.clone(),
+                    kept.commits_pulled.get(commit).cloned().unwrap_or_default(),
+                )
+            })
+            .collect())
+    }
+
+    async fn open_pulls(&self) -> Result<Vec<Pull>, Failed> {
+        self.kept().calls.push("open_pulls");
+        let mut kept = self.kept();
+        kept.asked.push(Asked::OpenPulls);
+        if let Some(why) = &kept.refuses_listing {
+            return Err(answered(why));
+        }
+        Ok((kept.pulls.iter())
+            .filter(|(_, pull)| pull.state == State::Open)
+            .map(|(_, pull)| pull.clone())
+            .collect())
+    }
+
+    async fn open(&self, branch: &str, base: &str, title: &str, body: &str) -> Result<Pull, Failed> {
+        self.kept().calls.push("open");
+        let head = self
+            .head(branch)
+            .ok_or_else(|| answered("HTTP 422: the head branch is not on GitHub"))?;
+        let held = self.head(base).is_some_and(|base_head| self.holds(&base_head, &head));
+        let mut kept = self.kept();
+        // As GitHub, which opens no second pull request of a branch into the same base.
+        if (kept.pulls.iter()).any(|(of, p)| of == branch && p.state == State::Open && p.base == base) {
+            return Err(answered(&format!(
+                "HTTP 422: Validation Failed; A pull request already exists for {branch}."
+            )));
+        }
+        kept.asked.push(Asked::Open {
+            branch: branch.to_string(),
+            base: base.to_string(),
+            title: title.to_string(),
+        });
+        let number = kept.pulls.len() as u64 + 1;
+        if held {
+            kept.held_at_open.push(number);
+        }
+        let pull = Pull {
+            number,
+            url: format!("https://github.example/pull/{number}"),
+            state: State::Open,
+            head,
+            base: base.to_string(),
+            merge_commit: None,
+            title: title.to_string(),
+            body: body.to_string(),
+            draft: true,
+            node: format!("PR_{number}"),
+            updated: 0,
+            branch: branch.to_string(),
+            from_fork: false,
+        };
+        kept.pulls.push((branch.to_string(), pull.clone()));
+        Ok(pull)
+    }
+
+    async fn delete(&self, branch: &str) -> Result<(), Failed> {
+        self.kept().calls.push("delete");
+        self.kept().asked.push(Asked::Delete(branch.to_string()));
+        if let Some(why) = &self.kept().refuses_delete {
+            return Err(answered(why));
+        }
+        // GitHub's deletion leaves no branch of that name, as a branch it has none of is answered as deleted.
+        let reference = format!("refs/heads/{branch}");
+        let dropped = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&self.bare)
+            .args(["update-ref", "-d", &reference])
+            .output();
+        dropped
+            .map(|_| ())
+            .map_err(|why| Failed::refused(format!("git did not run: {why}")))
+    }
+
+    async fn runs(&self, workflow: &str, branch: &str, tag: Option<&str>) -> Result<Listed, Failed> {
+        self.kept().calls.push("runs");
+        let mut kept = self.kept();
+        if let Some(why) = &kept.refuses_runs {
+            return Err(answered(why));
+        }
+        let hidden = kept.hides_runs;
+        let listed: Vec<Run> = (kept.runs.iter().rev())
+            .filter(|d| !hidden && d.workflow == workflow && d.branch == branch)
+            .map(|d| d.run.clone())
+            .collect();
+        // As GitHub's, the page is the latest hundred, and its list says whether it holds more.
+        let all = listed.len() <= PAGE;
+        let runs: Vec<Run> = listed.into_iter().take(PAGE).collect();
+        // As GitHub's, the entity tag is the same for the same answer, and differs for any other.
+        let mut hasher = std::hash::DefaultHasher::new();
+        std::hash::Hash::hash(&format!("{runs:?}"), &mut hasher);
+        let now = format!("W/\"{:016x}\"", std::hash::Hasher::finish(&hasher));
+        let counted = tag != Some(now.as_str());
+        kept.looked.push(Looked {
+            counted,
+            at: tokio::time::Instant::now(),
+        });
+        Ok(match counted {
+            true => Listed::Runs {
+                runs,
+                all,
+                tag: Some(now),
+            },
+            false => Listed::Unchanged,
+        })
+    }
+
+    async fn runs_since(&self, workflow: &str, branch: &str, since: u64) -> Result<Window, Failed> {
+        self.kept().calls.push("runs_since");
+        let mut kept = self.kept();
+        kept.asked.push(Asked::Since {
+            workflow: workflow.to_string(),
+            since,
+        });
+        let hidden = kept.hides_runs;
+        // As GitHub's, to the second, newest first, and no more than the first thousand.
+        let made: Vec<Run> = (kept.runs.iter().rev())
+            .filter(|d| !hidden && d.workflow == workflow && d.branch == branch && d.run.created >= since / 1000 * 1000)
+            .map(|d| d.run.clone())
+            .collect();
+        let complete = made.len() <= WINDOW;
+        Ok(Window {
+            runs: made.into_iter().take(WINDOW).collect(),
+            complete,
+        })
+    }
+
+    async fn one_run(&self, id: u64, tag: Option<&str>) -> Result<One, Failed> {
+        self.kept().calls.push("one_run");
+        let mut kept = self.kept();
+        kept.asked.push(Asked::One(id));
+        let run = (kept.runs.iter())
+            .find(|d| d.run.id == id)
+            .map(|d| d.run.clone())
+            .ok_or_else(|| answered("HTTP 404: Not Found"))?;
+        // As GitHub's, the entity tag is the same for the same answer, and differs for any other.
+        let mut hasher = std::hash::DefaultHasher::new();
+        std::hash::Hash::hash(&format!("{run:?}"), &mut hasher);
+        let now = format!("W/\"{:016x}\"", std::hash::Hasher::finish(&hasher));
+        let counted = tag != Some(now.as_str());
+        kept.run_looked.push(Looked {
+            counted,
+            at: tokio::time::Instant::now(),
+        });
+        Ok(match counted {
+            true => One::Run { run, tag: Some(now) },
+            false => One::Unchanged,
+        })
+    }
+
+    async fn branch_head(&self, branch: &str) -> Result<String, Failed> {
+        self.kept().calls.push("branch_head");
+        (self.kept().heads.get(branch).cloned()).ok_or_else(|| answered("HTTP 404: Not Found"))
+    }
+
+    async fn latest_runs(&self, workflow: &str, branch: &str, tag: Option<&str>) -> Result<Latest, Failed> {
+        self.kept().calls.push("latest_runs");
+        let mut kept = self.kept();
+        kept.asked.push(Asked::Latest {
+            workflow: workflow.to_string(),
+            branch: branch.to_string(),
+            tagged: tag.is_some(),
+        });
+        if let Some(why) = &kept.refuses_latest {
+            return Err(answered(why));
+        }
+        let runs: Vec<Past> = (kept.scheduled.iter().rev())
+            .filter(|s| s.workflow == workflow && s.branch == branch)
+            .map(|s| s.past.clone())
+            .collect();
+        // As GitHub's, the entity tag is the same for the same answer, and differs for any other.
+        let mut hasher = std::hash::DefaultHasher::new();
+        std::hash::Hash::hash(&format!("{runs:?}"), &mut hasher);
+        let now = format!("W/\"{:016x}\"", std::hash::Hasher::finish(&hasher));
+        let counted = tag != Some(now.as_str());
+        kept.latest_looked.push(Looked {
+            counted,
+            at: tokio::time::Instant::now(),
+        });
+        Ok(match counted {
+            true => Latest::Runs { runs, tag: Some(now) },
+            false => Latest::Unchanged,
+        })
+    }
+
+    async fn dispatch(&self, workflow: &str, branch: &str, inputs: &[(String, String)]) -> Result<(), Failed> {
+        self.kept().calls.push("dispatch");
+        let input = |name: &str| (inputs.iter()).find(|(n, _)| n == name).map(|(_, v)| v.clone());
+        let mut kept = self.kept();
+        kept.asked.push(Asked::Dispatch {
+            workflow: workflow.to_string(),
+            branch: branch.to_string(),
+            inputs: inputs.to_vec(),
+        });
+        if let Some(why) = kept
+            .refuses_dispatch
+            .as_ref()
+            .or_else(|| kept.refuses_workflow.get(workflow))
+        {
+            return Err(answered(why));
+        }
+        drop(kept);
+        self.head(branch)
+            .ok_or_else(|| answered("HTTP 422: No ref found for the branch"))?;
+        let commit = input("commit").ok_or_else(|| answered("HTTP 422: Required input 'commit' not provided"))?;
+        let call = input("call").unwrap_or_default();
+        let mut kept = self.kept();
+        let mut made = vec![(call, false)];
+        if kept.another_call {
+            made.push(("another".to_string(), true));
+        }
+        let (ran, going, requeued) = (!kept.queued && !kept.requeued, kept.going, kept.requeued);
+        for (call, another) in made {
+            let id = 1000 + kept.runs.len() as u64;
+            let nth = (kept.runs.iter())
+                .filter(|d| !d.another && d.workflow == workflow && d.commit == commit)
+                .count();
+            kept.runs.push(Dispatched {
+                workflow: workflow.to_string(),
+                branch: branch.to_string(),
+                commit: commit.clone(),
+                another,
+                nth,
+                run: Run {
+                    id,
+                    title: format!("fast {call}"),
+                    started: ran,
+                    completed: ran && !going,
+                    cancelled: false,
+                    url: format!("https://github.example/actions/runs/{id}"),
+                    took: None,
+                    created: created(id),
+                },
+                taken: ran || requeued,
+            });
+        }
+        Ok(())
+    }
+
+    async fn cancel(&self, run: u64) -> Result<(), Failed> {
+        self.kept().calls.push("cancel");
+        let mut kept = self.kept();
+        kept.asked.push(Asked::Cancel(run));
+        kept.cancelled_at.push((run, tokio::time::Instant::now()));
+        if kept.holds_cancel {
+            return Ok(());
+        }
+        for asked in (kept.runs.iter_mut()).filter(|d| d.run.id == run && !d.run.completed) {
+            asked.run.completed = true;
+            asked.run.cancelled = true;
+        }
+        Ok(())
+    }
+
+    async fn jobs(&self, run: u64, tag: Option<&str>) -> Result<Jobs, Failed> {
+        self.kept().calls.push("jobs");
+        let mut kept = self.kept();
+        let jobs = match kept.runs.iter().find(|d| d.run.id == run) {
+            None => (kept.scheduled.iter().find(|s| s.past.id == run)).map_or_else(Vec::new, |s| s.jobs.clone()),
+            Some(asked) if asked.another || asked.run.cancelled => {
+                let how = if asked.another { ANOTHER_CALLS } else { "cancelled" };
+                vec![Check {
+                    id: 0,
+                    name: "test".to_string(),
+                    outcome: super::api::Outcome::Broken(how.to_string()),
+                    url: None,
+                    took: None,
+                    queued: None,
+                    labels: Vec::new(),
+                    unsettled: None,
+                }]
+            }
+            Some(asked) => {
+                let given = (kept.given(asked)).map_or_else(Vec::new, |(jobs, _)| jobs.clone());
+                (given.into_iter())
+                    .map(|job| match asked.taken {
+                        true => job,
+                        false => Check {
+                            outcome: super::api::Outcome::Queued,
+                            ..job
+                        },
+                    })
+                    .collect()
+            }
+        };
+        // As GitHub's, the entity tag is the same for the same answer, and differs for any other.
+        let mut hasher = std::hash::DefaultHasher::new();
+        std::hash::Hash::hash(&format!("{jobs:?}"), &mut hasher);
+        let now = format!("W/\"{:016x}\"", std::hash::Hasher::finish(&hasher));
+        let counted = tag != Some(now.as_str());
+        kept.jobs_looked.push(Looked {
+            counted,
+            at: tokio::time::Instant::now(),
+        });
+        Ok(match counted {
+            true => Jobs::Listed { jobs, tag: Some(now) },
+            false => Jobs::Unchanged,
+        })
+    }
+
+    async fn runners(&self) -> Runners {
+        self.kept().calls.push("runners");
+        self.kept().asked.push(Asked::Runners);
+        while self.kept().holds_runners {
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        }
+        self.kept().runners.clone().unwrap_or(Runners {
+            repository: Ok(Vec::new()),
+            organisation: None,
+        })
+    }
+
+    async fn rate_limit(&self) -> Result<RateLimit, Failed> {
+        self.kept().calls.push("rate_limit");
+        match self.kept().rate.clone() {
+            Some(Ok(rate)) => Ok(rate),
+            Some(Err(why)) => Err(answered(&why)),
+            None => Err(answered("HTTP 404: Not Found")),
+        }
+    }
+
+    async fn artifact(&self, run: u64, name: &str) -> Result<Option<Vec<File>>, Failed> {
+        self.kept().calls.push("artifact");
+        let kept = self.kept();
+        if let Some(why) = &kept.refuses_artifact {
+            return Err(answered(why));
+        }
+        let asked = (kept.runs.iter()).find(|d| d.run.id == run && !d.another && !d.run.cancelled);
+        let artifact = match asked {
+            Some(d) => kept.given(d).and_then(|(_, a)| a.clone()),
+            None => (kept.scheduled.iter())
+                .find(|s| s.past.id == run)
+                .and_then(|s| s.artifact.clone()),
+        };
+        Ok(artifact.filter(|(n, _)| n == name).map(|(_, files)| files))
+    }
+
+    async fn log(&self, job: u64) -> Result<String, Failed> {
+        self.kept().calls.push("log");
+        let mut kept = self.kept();
+        kept.asked.push(Asked::Log(job));
+        if let Some(why) = &kept.refuses_log {
+            return Err(answered(why));
+        }
+        (kept.logs.get(&job).cloned()).ok_or_else(|| answered("HTTP 404: Not Found"))
+    }
+
+    async fn edit(&self, number: u64, title: &str, body: &str) -> Result<(), Failed> {
+        self.kept().calls.push("edit");
+        let mut kept = self.kept();
+        kept.asked.push(Asked::Edit {
+            number,
+            title: title.to_string(),
+            body: body.to_string(),
+        });
+        let (_, pull) = (kept.pulls.iter_mut())
+            .find(|(_, p)| p.number == number)
+            .ok_or_else(|| answered("HTTP 404: Not Found"))?;
+        pull.title = title.to_string();
+        pull.body = body.to_string();
+        Ok(())
+    }
+
+    async fn ready(&self, node: &str) -> Result<(), Failed> {
+        self.kept().calls.push("ready");
+        let mut kept = self.kept();
+        kept.asked.push(Asked::Ready(node.to_string()));
+        let (_, pull) = (kept.pulls.iter_mut())
+            .find(|(_, p)| p.node == node)
+            .ok_or("Could not resolve to a node")?;
+        pull.draft = false;
+        Ok(())
+    }
+
+    async fn close(&self, number: u64, comment: &str) -> Result<(), Failed> {
+        self.kept().calls.push("close");
+        let mut kept = self.kept();
+        kept.asked.push(Asked::Close {
+            number,
+            comment: comment.to_string(),
+        });
+        let (_, pull) = (kept.pulls.iter_mut())
+            .find(|(_, p)| p.number == number)
+            .ok_or_else(|| answered("HTTP 404: Not Found"))?;
+        pull.state = State::Closed;
+        Ok(())
+    }
+
+    async fn reopen(&self, number: u64) -> Result<(), Failed> {
+        self.kept().calls.push("reopen");
+        let mut kept = self.kept();
+        kept.asked.push(Asked::Reopen(number));
+        let (_, pull) = (kept.pulls.iter_mut())
+            .find(|(_, p)| p.number == number)
+            .ok_or_else(|| answered("HTTP 404: Not Found"))?;
+        if pull.state != State::Closed {
+            return Err(answered(
+                "HTTP 422: Unprocessable Entity: the pull request is not closed",
+            ));
+        }
+        pull.state = State::Open;
+        Ok(())
+    }
+}
