@@ -394,6 +394,9 @@ struct Finder {
     inside: Vec<String>,
     /// How many test items the visit is inside. Their findings are not checked, but the modules they declare are.
     testing: usize,
+    /// In the declarations walk, whether each line of the source holds the word `mod`. An item none of whose lines
+    /// holds it declares no module, so it is not visited. `None` visits every item, as the walk for defaults does.
+    mod_lines: Option<Vec<bool>>,
 }
 
 impl Finder {
@@ -401,6 +404,17 @@ impl Finder {
         if self.testing == 0 {
             self.found.push((at.span().start().line, what.to_string()));
         }
+    }
+
+    /// Whether an item declares no module by its lines: none of the lines it spans holds `mod`. A line that is not in
+    /// the source is taken to hold it.
+    fn declares_no_module(&self, at: &impl Spanned) -> bool {
+        let Some(lines) = &self.mod_lines else {
+            return false;
+        };
+        let span = at.span();
+        !(span.start().line..=span.end().line)
+            .any(|line| line.checked_sub(1).and_then(|k| lines.get(k)).is_none_or(|has| *has))
     }
 
     /// Records a `mod name;` that is a test, by its place under the source's own module and by its `#[path]`.
@@ -514,6 +528,9 @@ fn closure_refuses(args: TokenStream) -> bool {
 
 impl<'ast> Visit<'ast> for Finder {
     fn visit_item(&mut self, i: &'ast Item) {
+        if self.declares_no_module(i) {
+            return;
+        }
         match i {
             // A file module in a test, such as `mod more;` in an inline test module, is a test module too.
             Item::Mod(m) if m.content.is_none() && (self.testing > 0 || is_test(&m.attrs)) => self.declare(m),
@@ -811,15 +828,39 @@ fn sources(root: &Path) -> Vec<PathBuf> {
 
 /// Each of `files` read and scanned, or the guard stopped where one does not parse.
 fn read_scans(files: &[PathBuf]) -> Vec<(&PathBuf, Scan)> {
+    read_with(files, scan)
+}
+
+/// Each of `files` read by `read`, or the guard stopped where one does not parse.
+fn read_with<'a>(files: &'a [PathBuf], read: fn(&str) -> Result<Scan, String>) -> Vec<(&'a PathBuf, Scan)> {
     let mut scanned: Vec<(&PathBuf, Scan)> = Vec::new();
     for path in files {
         let text = text_of(path);
-        match scan(&text) {
+        match read(&text) {
             Ok(one) => scanned.push((path, one)),
             Err(why) => panic!("{}: does not parse: {why}", path.display()),
         }
     }
     scanned
+}
+
+/// The modules a source declares as tests, and whether it is a test whole, as `scan` gives them. It does not search
+/// for findings, and it does not visit an item whose lines hold no `mod` word, since such an item declares no module.
+fn read_declarations(text: &str) -> Result<Scan, String> {
+    let file = syn::parse_file(text).map_err(|e| format!("{e} (line {})", e.span().start().line))?;
+    let test = is_test(&file.attrs);
+    let mut finder = Finder {
+        testing: usize::from(test),
+        mod_lines: Some(text.split('\n').map(|line| line.contains("mod")).collect()),
+        ..Finder::default()
+    };
+    finder.visit_file(&file);
+    Ok(Scan {
+        test,
+        test_mods: finder.test_mods,
+        path_mods: finder.path_mods,
+        ..Scan::default()
+    })
 }
 
 /// The entries that the test modules the scanned sources declare with `#[cfg(test)] mod name;` name: for each, the
@@ -1147,7 +1188,7 @@ fn test_module_failures(root: &Path, all: &[PathBuf], files: &[PathBuf], declare
         .filter(|path| may_declare_test_module(&text_of(path.as_path())))
         .cloned()
         .collect();
-    let scanned = read_scans(&candidates);
+    let scanned = read_with(&candidates, read_declarations);
     let entries = test_entries(&scanned);
     let mut outside = undeclared_test_modules(&entries, files);
     for (path, one) in &scanned {
