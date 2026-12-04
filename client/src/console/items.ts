@@ -10,7 +10,7 @@
 //
 // It reads the items as `works-api.ts` gives them, each with its main dependent as the engine's store keeps it.
 
-import type { CellNow, Fresh, Held, Item, Items, Now, Pauser, StateOf, Summary, Wait } from '../works-api';
+import type { CellNow, Held, Item, Items, Now, Pauser, Region, StateOf, Summary, Wait } from '../works-api';
 import { mocksShown } from '../mock-data';
 import { aheadOf, waitsOf } from '../works/waiting';
 import { stateOf } from '../works/words';
@@ -101,10 +101,9 @@ export type Shown = {
   /// It is a deliverable: an item that says what is to be delivered and is made of the items under it, with no work
   /// of its own to show. Its flow says so (`deliver`); until the engine has that flow, the page's rule above does.
   deliver: boolean;
-  /// Whether an area is new to the owner in it (`Summary.news` is not empty, which is `changed`).
-  fresh: Fresh;
-  /// How many areas are new to the owner in it (`Summary.news`).
-  areasNew: number;
+  /// How many messages of its conversation the owner has not read (`Summary.unreadMessages`). What is new in its card is
+  /// shown nowhere on the card, and no count reads it.
+  unread: number;
   /// Whether the owner follows it (`Summary.followed`), which its card marks by a star. Never a shadow, whose item's
   /// card is marked where it stands.
   followed: boolean;
@@ -126,10 +125,9 @@ export type Shown = {
   fold?: Fold | null;
 };
 
-/// Whether the owner has something to read of an item: an area is new in it. The one test of what the map marks of an
-/// item, and of a folded item for what is under it; the card says only how many areas are new.
-export const somethingNew = (s: Pick<Shown, 'fresh' | 'areasNew'>): boolean =>
-  s.fresh !== 'none' || s.areasNew > 0;
+/// Whether the owner has something to read of an item: a message of its conversation is unread. The one test of what the
+/// map marks of an item, and of a folded item for what is under it; the card says only how many are unread.
+export const hasUnread = (s: Pick<Shown, 'unread'>): boolean => s.unread > 0;
 
 /// What an item's work makes of it.
 export function standingOf(i: Item | undefined): ItemStanding {
@@ -173,7 +171,7 @@ export const projectOf = (i: Item): string => i.project ?? NO_PROJECT;
 export const followedOf = (i: Item): boolean => itemOf(i).followed;
 
 /// The items as the engine read them, with what the owner asked of following some of them that the engine does not say
-/// yet: each item of `asked` followed or let go as asked, nothing new in one let go. So the page draws a follow or an
+/// yet: each item of `asked` followed or let go as asked, nothing new or unread in one let go. So the page draws a follow or an
 /// unfollow at once, before the items are read again.
 export function withFollows(data: Items, asked: ReadonlyMap<number, boolean>): Items {
   if (asked.size === 0) return data;
@@ -182,28 +180,47 @@ export function withFollows(data: Items, asked: ReadonlyMap<number, boolean>): I
     items: data.items.map((i) => {
       const followed = asked.get(i.number);
       if (followed === undefined || followed === (i.work.followed === true)) return i;
-      return { ...i, work: { ...i.work, followed, news: followed ? i.work.news : [] } };
+      return {
+        ...i,
+        work: {
+          ...i.work,
+          followed,
+          news: followed ? i.work.news : [],
+          unreadMessages: followed ? i.work.unreadMessages : [],
+        },
+      };
     }),
   };
 }
 
-/// The items as the engine read them, with what the owner marked as read from an item's window that the engine does
-/// not say yet: by the item's number, the latest place of its work the window had seen as the owner marked it. Until
-/// the item read stands past that place, which the clear itself makes it do, nothing in it is new, as its window
-/// takes it; then the engine's word holds again. So the tree drops a card's count of what is new as the window does.
-export function withReads(data: Items, read: ReadonlyMap<number, number>): Items {
-  if (read.size === 0) return data;
+/// What the owner turned of the unread messages of one item from its window that the engine does not say yet: the unread
+/// messages as the window says them (`now`), and as the engine said them when the owner turned the first (`base`).
+export type UnreadAsked = { base: Region[]; now: Region[] };
+
+/// The items as the engine read them, with what the owner marked read or unread from an item's window that the engine does
+/// not say yet: the item's messages unread as the window says them, so that the tree draws a card's count as the window
+/// does at once. It holds while the engine still says what it said when the owner turned the message; once it says
+/// anything else, the engine's word holds again.
+export function withUnread(data: Items, asked: ReadonlyMap<number, UnreadAsked>): Items {
+  if (asked.size === 0) return data;
   return {
     ...data,
     items: data.items.map((i) => {
-      const upto = read.get(i.number);
-      // default: `seen` and `news` are optional wire fields: a work with none seen is not past the place seen, and one
-      // with no news has none.
-      if (upto === undefined || (i.work.seen ?? -Infinity) > upto || (i.work.news ?? []).length === 0) return i;
-      return { ...i, work: { ...i.work, news: [] } };
+      const a = asked.get(i.number);
+      if (a === undefined || !sameUnread(i.work.unreadMessages, a.base)) return i;
+      return { ...i, work: { ...i.work, unreadMessages: a.now } };
     }),
   };
 }
+
+/// Whether the engine says these messages are unread, in whatever order: the same messages of an item's conversation.
+export const sameUnread = (a: readonly Region[] | undefined, b: readonly Region[]): boolean => {
+  const keys = (rs: readonly Region[]) =>
+    rs.map((r) => (r.kind === 'reply' ? `reply:${r.block}:${r.at}` : r.kind === 'talk' ? `talk:${r.n}` : 'section')).sort();
+  // default: `unreadMessages` is an optional wire field: none when absent.
+  const [x, y] = [keys(a ?? []), keys(b)];
+  return x.length === y.length && x.every((k, n) => k === y[n]);
+};
 
 /// The projects the installation names (`named`) and those the items are of, in the order the owner last put them in
 /// (`kept`), and those not in it after them, by name, the items of no project last.
@@ -333,10 +350,8 @@ export function shownTree(
       // Only a work that goes on has questions to answer.
       ahead: w === undefined ? 0 : aheadOf(w),
       deliver: deliverable || w?.delivers === true,
-      // default: a work with no news from the engine has nothing fresh.
-      fresh: mock?.fresh ?? 'none',
-      // default: a work with no news from the engine has no new areas.
-      areasNew: mock?.areasNew ?? 0,
+      // default: a work with no unread messages from the engine has none unread.
+      unread: mock?.unread ?? 0,
       followed: follows.has(id),
       underWay: w !== undefined && underWay(w),
       shadow: false,
@@ -388,8 +403,7 @@ export function shownTree(
     asks: 0,
     ahead: 0,
     deliver: false,
-    fresh: 'none',
-    areasNew: 0,
+    unread: 0,
     followed: false,
     underWay: false,
     shadow: true,

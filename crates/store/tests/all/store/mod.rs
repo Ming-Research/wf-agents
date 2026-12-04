@@ -714,6 +714,15 @@ fn history(d: &mut Driver) {
     assert!(d.work.records.released().is_some(), "what the work held was not let go");
 }
 
+/// The [`history`] as a file made before a clear had a reach holds it: each clear reaches everything, as the file reads
+/// it once it is migrated. For the tests that make a file before that and read it back.
+fn history_before_reaches(d: &mut Driver) {
+    history(d);
+    for clear in &mut d.work.records.clears {
+        clear.reach = decide::Reach::Everything;
+    }
+}
+
 /// The [`history`], and then the work reopened, cancelled again and letting go again: what no store before items were
 /// reopened could hold.
 fn reopened_after(d: &mut Driver) {

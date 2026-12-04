@@ -15,6 +15,7 @@ use decide::{BlockId, CallId, CellId, Hindrance, Records, RunId, Seq, Who};
 use serde::{Deserialize, Serialize};
 
 pub mod began_on;
+pub mod conversation;
 pub mod filled;
 pub mod flows;
 pub mod gave;
@@ -232,6 +233,7 @@ impl Work {
             .chain(r.releases.iter().copied())
             .chain(r.follows.iter().map(|e| e.at))
             .chain(r.clears.iter().map(|e| e.at))
+            .chain(r.read_marks.iter().map(|e| e.at))
             .chain(self.sessions.iter().map(|s| s.at))
             .chain(self.filled.iter().map(|f| f.at))
             .chain(self.ran.iter().map(|r| r.at))
@@ -972,7 +974,7 @@ mod tests {
     // A follow and a clear are places in the order of what happened as any other entry is: the next entry follows each.
     #[test]
     fn a_follow_and_a_clear_are_places_the_next_entry_follows() {
-        use decide::{Cleared, Follow, FollowCause};
+        use decide::{Cleared, Follow, FollowCause, Reach};
         let mut work = Work::default();
         assert_eq!(work.tick(), Seq(1), "a work with no entry");
         work.records.follows.push(Follow {
@@ -985,6 +987,7 @@ mod tests {
         work.records.clears.push(Cleared {
             at: Seq(9),
             upto: Seq(8),
+            reach: Reach::Everything,
         });
         assert_eq!(work.tick(), Seq(10), "a clear's place");
     }
