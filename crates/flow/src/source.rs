@@ -5,8 +5,9 @@
 //! useful) and `tests/`, each named by the thing it defines. What every flow shares is beside the flows, defined once:
 //! the engine's own data in `../data/`, which a flow names among those it uses, and those each cell has its own of,
 //! made where a cell names them; and the sets of rules for the agents that a line names, in
-//! `../agents/rules/rules.toml`. A field a file does not know is refused, so that every new kind of field is added on
-//! purpose.
+//! `../agents/rules/rules.toml`. The files beside the flows that the engine says words from, every one under
+//! `../agents/`, are a part of a flow's files too, so that a version of a flow keeps the words it was run with. A field a
+//! file does not know is refused, so that every new kind of field is added on purpose.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -59,13 +60,15 @@ pub struct Source {
     pub cells: BTreeMap<String, String>,
     /// The text of each of its files but `flow.toml` and its cells', and of each file beside the flows that it may use,
     /// by its path from the flow's directory: `lines/<name>.toml`, `blocks/.../<name>.toml`, `tests/<name>.toml`,
-    /// `../data/.../<name>.toml`, [`rules_file`] and [`waits_file`].
+    /// `../data/.../<name>.toml` and each file under `../agents/` ([`agents::read_files`]), among them [`rules_file`]
+    /// and [`waits_file`].
     pub files: BTreeMap<String, String>,
 }
 
 /// Reads the flow in this directory: `flow.toml`; each `.toml` file directly in `cells/`, `lines/` and `tests/`; each in
-/// `blocks/` and `../data/` or in a directory in them; [`rules_file`] and [`waits_file`]; and each Markdown file in it,
-/// as deep as is useful, a task may be written in. Other files and directories are not read.
+/// `blocks/` and `../data/` or in a directory in them; each `.toml` and `.md` file under `../agents/`, where there is
+/// such a directory; and each Markdown file in it, as deep as is useful, a task may be written in. Other files and
+/// directories are not read.
 pub fn read(dir: &Path) -> io::Result<Source> {
     let mut source = Source {
         flow: fs::read_to_string(dir.join(FLOW_FILE))?,
@@ -85,10 +88,12 @@ pub fn read(dir: &Path) -> io::Result<Source> {
             }
         }
     }
-    for beside in [rules_file(), waits_file()] {
-        let at = dir.join(&beside);
-        if at.is_file() {
-            source.add(&beside, fs::read_to_string(at)?);
+    // Beside the flows: the directory that holds this one holds `agents/`. A directory that has none is read without.
+    let beside = dir.join("..");
+    if beside.join(agents::AGENTS_DIR).is_dir() {
+        let held = agents::read_files(&beside).map_err(io::Error::other)?;
+        for (path, text) in held {
+            source.add(&format!("../{path}"), text);
         }
     }
     for (path, text) in files(dir, TASK_EXTENSION, true)? {
@@ -164,6 +169,10 @@ fn kept(path: &str) -> Option<Kept<'_>> {
     if !path.starts_with("../") && path.ends_with(&format!(".{TASK_EXTENSION}")) {
         return Some(Kept::File);
     }
+    // A file beside the flows that the engine says words from.
+    if path.starts_with(&format!("../{}/", agents::AGENTS_DIR)) {
+        return Some(Kept::File);
+    }
     let (dir, name) = path.rsplit_once('/')?;
     let stem = name.strip_suffix(".toml")?;
     let under = |root: &str| dir == root || dir.starts_with(&format!("{root}/"));
@@ -172,7 +181,7 @@ fn kept(path: &str) -> Option<Kept<'_>> {
     } else if dir == LINES_DIR || dir == TESTS_DIR || under(BLOCKS_DIR) || under(DATA_DIR) {
         Some(Kept::File)
     } else {
-        (path == rules_file() || path == waits_file()).then_some(Kept::File)
+        None
     }
 }
 

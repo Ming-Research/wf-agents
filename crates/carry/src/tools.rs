@@ -111,6 +111,10 @@ impl Said {
             let file = beside.root.join("agents/tools").join(format!("{RUN_TESTS}.toml"));
             format!("{}: [lock] must not be missing", file.display())
         })?;
+        if tool.is_none_or(|tool| tool.run.is_none()) {
+            let file = beside.root.join("agents/tools").join(format!("{RUN_TESTS}.toml"));
+            return Err(format!("{}: [run] must not be missing", file.display()));
+        }
         Ok(Said {
             lock,
             version: VersionWords::of(beside)?,
@@ -961,7 +965,7 @@ pub(crate) mod tests {
             not_its_to_change: words("LOCK-NOT-ITS-TO-CHANGE"),
             none_declared: words("LOCK-NONE-DECLARED"),
             commit_named: words("LOCK-COMMIT-NAMED"),
-            not_on_branch: words("LOCK-NOT-ON-BRANCH {why}"),
+            not_on_branch: words("LOCK-NOT-ON-BRANCH {dir} {at} {branch}"),
             merging: words("LOCK-MERGING"),
             uncommitted: words("LOCK-UNCOMMITTED\n{changes}"),
             declared_changed: words("LOCK-DECLARED-CHANGED\n{files}"),
@@ -984,6 +988,90 @@ pub(crate) mod tests {
             let refused = Said::of(&beside).expect_err(what);
             assert!(refused.contains("run_tests.toml"), "{what}: {refused}");
             assert!(refused.contains("could_not_check"), "{what}: {refused}");
+        }
+    }
+
+    // The engine starts only where the tool's file says what it tells of a run that cannot be had: where the file has
+    // none, it is refused naming the file and the table.
+    #[test]
+    fn a_tool_file_without_the_words_for_a_run_that_cannot_be_had_is_refused_naming_its_file() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
+        let mut beside = flow::agents::read(&root).expect("what is written beside the flows is read");
+        beside.tools.get_mut(RUN_TESTS).unwrap().run = None;
+        let refused = Said::of(&beside).expect_err("refused");
+        assert!(refused.contains("run_tests.toml"), "{refused}");
+        assert!(refused.contains("[run]"), "{refused}");
+    }
+
+    // Each sentence the files say of a run that cannot be had, and of a worktree off the work's branch, holds the places
+    // the engine fills it with, and says nothing of the check where its reader is not the check.
+    #[test]
+    fn the_words_of_a_run_that_cannot_be_had_and_of_a_worktree_off_the_branch_hold_their_places() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
+        let beside = flow::agents::read(&root).expect("what is written beside the flows is read");
+        let tool = &beside.tools[RUN_TESTS];
+        let run = tool.run.as_ref().expect("the file says it");
+        let places = |text: &str| -> Vec<String> {
+            let mut places: Vec<String> = flow::agents::pieces(text)
+                .into_iter()
+                .filter_map(|piece| match piece {
+                    flow::agents::Piece::Place(name) => Some(name.to_string()),
+                    flow::agents::Piece::Text(_) => None,
+                })
+                .collect();
+            places.sort();
+            places.dedup();
+            places
+        };
+        let said: [(&str, &str, &[&str]); 9] = [
+            (
+                "dispatch_refused",
+                run.dispatch_refused.as_str(),
+                &["commit", "main", "why", "workflow"],
+            ),
+            ("not_listed", run.not_listed.as_str(), &["commit", "waited", "workflow"]),
+            (
+                "no_runner",
+                run.no_runner.as_str(),
+                &["commit", "runner", "url", "waited", "workflow"],
+            ),
+            (
+                "runner_unknown",
+                run.runner_unknown.as_str(),
+                &["commit", "runner", "url", "waited", "why", "workflow"],
+            ),
+            ("runs_unknown_began", run.runs_unknown_began.as_str(), &["workflow"]),
+            (
+                "runs_window_passed",
+                run.runs_window_passed.as_str(),
+                &["most", "since", "workflow"],
+            ),
+            ("artifact_unread", run.artifact_unread.as_str(), &["name", "why"]),
+            ("artifact_missing", run.artifact_missing.as_str(), &["name"]),
+            (
+                "artifact_not_fetched",
+                run.artifact_not_fetched.as_str(),
+                &["name", "why"],
+            ),
+        ];
+        for (key, text, expected) in said {
+            assert_eq!(places(text), expected, "run.{key}: {text}");
+        }
+        let github = tool.github.as_ref().expect("the file says it");
+        let lock = tool.lock.as_ref().expect("the file says it");
+        let check = &beside.acts.check.refused;
+        for (key, text) in [
+            ("github.not_on_branch", &github.not_on_branch),
+            ("lock.not_on_branch", &lock.not_on_branch),
+            ("check refused.not_on_branch", &check.not_on_branch),
+        ] {
+            assert_eq!(places(text), ["at", "branch", "dir"], "{key}: {text}");
+        }
+        for (key, text) in [
+            ("github.not_on_branch", &github.not_on_branch),
+            ("lock.not_on_branch", &lock.not_on_branch),
+        ] {
+            assert!(!text.contains("check"), "{key}: {text}");
         }
     }
 

@@ -1855,6 +1855,8 @@ pub struct Tool {
     pub local: Option<LocalWords>,
     /// What it says of a request for the lock files, whatever the host.
     pub lock: Option<LockWords>,
+    /// What it says of the run it asks of the host and waits for, whatever kind of run and whoever asks.
+    pub run: Option<RunWords>,
     /// How the fast workflow is run for it, the same for every project.
     pub fast: Option<FastRun>,
 }
@@ -2091,6 +2093,9 @@ pub struct GithubWords {
     /// Said after a refusal of `[commit]` and of the tool's other checks of a request, since a commit is pushed only once
     /// a request is run.
     pub nothing_pushed: String,
+    /// The worktree is not on the work's branch, so that the last commit of the branch is not the one it holds: nothing
+    /// is run or pushed. `{dir}` the worktree, `{at}` where it is, `{branch}` the work's branch.
+    pub not_on_branch: String,
     /// Neither a test, a check nor a measurement is named, so nothing is run: `{measure}`
     /// what `measure` of the tool's places says of naming measurements, where the project declares any.
     pub none_named: String,
@@ -2136,6 +2141,35 @@ pub struct LocalWords {
     pub no_measure: String,
 }
 
+/// What `run_tests` and the check before a merge say where the run they ask of the host cannot be had: whatever the kind
+/// of the run, and whoever asks. `{...}` are filled in a run.
+#[derive(Clone, Debug, Deserialize)]
+pub struct RunWords {
+    /// The host refused to start the workflow: `{workflow}`, `{main}` the branch it runs on, `{commit}`, `{why}` what
+    /// the host said.
+    pub dispatch_refused: String,
+    /// The host listed no run of the call in the time a run may take to be listed: `{workflow}`, `{commit}`, `{waited}`
+    /// that time.
+    pub not_listed: String,
+    /// The run was queued for a runner none of whose kind is online, and the engine cancelled it: `{workflow}`,
+    /// `{commit}`, `{waited}` how long it waited, `{url}` the run, `{runner}` the kind of runner it asked for.
+    pub no_runner: String,
+    /// The same, where the engine could not tell whether a runner is online: also `{why}` what stopped it telling.
+    pub runner_unknown: String,
+    /// The runs the host lists first are not all of the workflow's, and the time the call began is not known, so that
+    /// whether the run was made cannot be told: `{workflow}`.
+    pub runs_unknown_began: String,
+    /// The host lists at most the latest runs made since a time, and the call began before the oldest of them: whether
+    /// the run was made cannot be told. `{workflow}`, `{most}` how many runs the host lists, `{since}` that oldest.
+    pub runs_window_passed: String,
+    /// The run's results artifact was found and could not be read: `{name}` the artifact, `{why}`.
+    pub artifact_unread: String,
+    /// The run uploaded no results artifact: `{name}`.
+    pub artifact_missing: String,
+    /// The results artifact could not be fetched: `{name}`, `{why}`.
+    pub artifact_not_fetched: String,
+}
+
 /// What `run_tests` says of a request for the lock files (`lock`), whatever the host. `{...}` are filled in a run.
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct LockWords {
@@ -2145,7 +2179,8 @@ pub struct LockWords {
     pub none_declared: String,
     /// A commit is named, and the lock files follow the branch's head: nothing was run.
     pub commit_named: String,
-    /// The worktree is not on the work's branch, `{why}`: nothing was run.
+    /// The worktree is not on the work's branch: nothing was run. `{dir}` the worktree, `{at}` where it is, `{branch}`
+    /// the work's branch.
     pub not_on_branch: String,
     /// A merge is under way in the worktree: nothing was run.
     pub merging: String,
@@ -2642,6 +2677,9 @@ pub struct CheckRefused {
     /// A merge begun in the worktree is not committed, and the engine takes back no merge it did not begin: `{main}` the
     /// main branch's name, `{changes}` what git says the worktree holds uncommitted.
     pub merging: String,
+    /// The worktree is not on the work's branch, where the check commits: `{dir}` the worktree, `{at}` where it is,
+    /// `{branch}` the work's branch.
+    pub not_on_branch: String,
 }
 
 /// A piece of a text of the engine's words: what is sent as written, or a place filled in a run, by its name.
@@ -2709,39 +2747,164 @@ pub fn fill(text: &str, slots: &[(&str, &str)]) -> String {
         .collect()
 }
 
+/// The files beside the flows, in memory: each file of `agents/` whose name ends in `.toml` or `.md`, as deep as it is,
+/// by its path from the directory that holds the flows (`agents/rules/general.md`).
+pub type Held = BTreeMap<String, String>;
+
+/// The extensions of the files [`read_files`] reads.
+const HELD_EXTENSIONS: [&str; 2] = ["toml", "md"];
+
+/// Reads the files of `agents/` from the directory that holds the flows, each into its text, or says which cannot be
+/// read, and why. The one place that decides which files beside the flows there are: a flow keeps them with its
+/// version ([`crate::source::read`]), and [`read`] reads them as they are.
+pub fn read_files(root: &Path) -> Result<Held, String> {
+    fn walk(dir: &Path, name: &str, held: &mut Held) -> Result<(), String> {
+        let said = |e: std::io::Error| format!("{}: {e}", dir.display());
+        for entry in fs::read_dir(dir).map_err(said)? {
+            let path = entry.map_err(said)?.path();
+            let Some(file) = path.file_name().and_then(|n| n.to_str()) else {
+                return Err(format!("a file's name in {} is not UTF-8", dir.display()));
+            };
+            let within = format!("{name}/{file}");
+            if path.is_dir() {
+                walk(&path, &within, held)?;
+            } else if path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| HELD_EXTENSIONS.contains(&e))
+            {
+                held.insert(
+                    within,
+                    fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?,
+                );
+            }
+        }
+        Ok(())
+    }
+    let mut held = Held::new();
+    walk(&root.join(AGENTS_DIR), AGENTS_DIR, &mut held)?;
+    Ok(held)
+}
+
+/// What the files of a flow hold of what is beside the flows: each file under `../agents/`, by its path from the
+/// directory that holds the flows ([`Held`]). The files a flow is kept by are the ones it was compiled from, so what the
+/// engine says is what the version keeps.
+pub fn held_of(files: &[(String, String)]) -> Held {
+    (files.iter())
+        .filter_map(|(path, text)| {
+            let beside = path.strip_prefix("../")?;
+            beside
+                .starts_with(&format!("{AGENTS_DIR}/"))
+                .then(|| (beside.to_string(), text.clone()))
+        })
+        .collect()
+}
+
 /// Reads it all from the directory that holds the flows, anew each time, so that an edit of a file shows; or says which
 /// file cannot be read, and why. A name in the form or in `how_you_return` that is no field of `return/fields/` is
 /// refused as well, on the file that names them.
 pub fn read(root: &Path) -> Result<Agents, String> {
+    from_files(root, &read_files(root)?)
+}
+
+/// Reads it all from the files held, as [`read`] does from the directory `root`, which only names where they were read
+/// from; or says which file is not among them or cannot be read, and why.
+pub fn from_files(root: &Path, held: &Held) -> Result<Agents, String> {
+    let from = Reading { root, held };
     let mut unknown = Vec::new();
-    let read = read_files(root, &mut unknown);
+    let read = agents_of(&from, &mut unknown);
     said_with(unknown, read)
 }
 
-/// What [`read`] reads: every key of a file that its shape does not have goes into `unknown`, and the read goes on past
-/// it, so that the keys of every file are said at once (principle report-all-at-once).
-fn read_files(root: &Path, unknown: &mut Vec<String>) -> Result<Agents, String> {
+/// The files a read takes its text from.
+struct Reading<'a> {
+    /// The directory that holds the flows, which the paths of the files in messages begin with.
+    root: &'a Path,
+    held: &'a Held,
+}
+
+impl Reading<'_> {
+    /// A path under `root`, as the held files name it: from `root`, its parts joined by `/`; or why it is none.
+    fn held_name(&self, path: &Path) -> Result<String, String> {
+        match path.strip_prefix(self.root) {
+            Ok(within) => (within.to_str())
+                .map(|within| within.replace('\\', "/"))
+                .ok_or_else(|| format!("{}: its name is not UTF-8", path.display())),
+            Err(_) => Err(format!("{}: not beside the flows", path.display())),
+        }
+    }
+
+    /// The text of a file, whose path is from `root`.
+    fn text(&self, path: &Path) -> Result<String, String> {
+        match self.held.get(&self.held_name(path)?) {
+            Some(text) => Ok(text.clone()),
+            None => Err(format!("{}: no such file among those beside the flows", path.display())),
+        }
+    }
+
+    /// A file read into its shape, every fault of it said at once: each key it has that the shape does not, or why it
+    /// does not fit.
+    fn file<T: DeserializeOwned>(&self, path: &Path, unknown: &mut Vec<String>) -> Result<T, String> {
+        let read = crate::strict::text::<T>(&self.text(path)?);
+        let lines = read.lines(&path.display().to_string());
+        match read.value {
+            // A key the shape does not have is said at the end of the read, with those of the other files.
+            Some(value) if read.error.is_none() => {
+                unknown.extend(lines);
+                Ok(value)
+            }
+            _ => Err(lines.join("; ")),
+        }
+    }
+
+    /// Each `.toml` file directly in a directory, read into its shape, by its name without `.toml`.
+    fn each<T: DeserializeOwned>(&self, dir: &Path, unknown: &mut Vec<String>) -> Result<BTreeMap<String, T>, String> {
+        let within = self.held_name(dir)?;
+        let before = format!("{within}/");
+        let names: Vec<&str> = (self.held.keys())
+            .filter_map(|key| key.strip_prefix(&before))
+            .filter_map(|rest| rest.strip_suffix(".toml"))
+            .filter(|name| !name.contains('/'))
+            .collect();
+        if names.is_empty() && !self.held.keys().any(|key| key.starts_with(&before)) {
+            return Err(format!(
+                "{}: no such directory among those beside the flows",
+                dir.display()
+            ));
+        }
+        let mut out = BTreeMap::new();
+        for name in names {
+            out.insert(name.to_string(), self.file(&dir.join(format!("{name}.toml")), unknown)?);
+        }
+        Ok(out)
+    }
+}
+
+/// What [`from_files`] reads: every key of a file that its shape does not have goes into `unknown`, and the read goes on
+/// past it, so that the keys of every file are said at once (principle report-all-at-once).
+fn agents_of(from: &Reading, unknown: &mut Vec<String>) -> Result<Agents, String> {
+    let root = from.root;
     let at = root.join(AGENTS_DIR);
     let session_file = at.join("session.toml");
-    let session: Session = file(&session_file, unknown)?;
+    let session: Session = from.file(&session_file, unknown)?;
     let mut words = BTreeMap::new();
     for part in &session.parts {
         if let SessionPart::Words(WordsPart { words: name }) = part {
-            words.insert(name.clone(), text(&at.join(name))?);
+            words.insert(name.clone(), from.text(&at.join(name))?);
         }
     }
     let rules_file = root.join(RULES_FILE);
-    let sets: BTreeMap<String, RuleSetFile> = file(&rules_file, unknown)?;
+    let sets: BTreeMap<String, RuleSetFile> = from.file(&rules_file, unknown)?;
     // default: a rules file under the root always has a parent, so the root is never the answer.
     let beside = rules_file.parent().unwrap_or(root);
     let mut rules = BTreeMap::new();
     for (name, set) in sets {
-        let text = text(&beside.join(&set.file))?;
+        let text = from.text(&beside.join(&set.file))?;
         rules.insert(name, RuleSet { file: set.file, text });
     }
     let return_file = at.join("return").join("return.toml");
-    let returns: Return = file(&return_file, unknown)?;
-    let fields: BTreeMap<String, Field> = each(&at.join("return").join("fields"), unknown)?;
+    let returns: Return = from.file(&return_file, unknown)?;
+    let fields: BTreeMap<String, Field> = from.each(&at.join("return").join("fields"), unknown)?;
     let named = (returns.form.outcome.iter())
         .chain(&returns.how_you_return.listed)
         .chain(&returns.how_you_return.reads);
@@ -2751,7 +2914,7 @@ fn read_files(root: &Path, unknown: &mut Vec<String>) -> Result<Agents, String> 
             return Err(format!("{}: {what}", return_file.display()));
         }
     }
-    let tools: BTreeMap<String, Tool> = each(&at.join("tools"), unknown)?;
+    let tools: BTreeMap<String, Tool> = from.each(&at.join("tools"), unknown)?;
     for (name, known) in TOOL_TEXTS {
         let Some(tool) = tools.get(*name) else { continue };
         let file = at.join("tools").join(format!("{name}.toml"));
@@ -2774,7 +2937,7 @@ fn read_files(root: &Path, unknown: &mut Vec<String>) -> Result<Agents, String> 
         }
     }
     let message_file = at.join("message").join("message.toml");
-    let message: Message = file(&message_file, unknown)?;
+    let message: Message = from.file(&message_file, unknown)?;
     for part in &message.parts {
         // default: a part with no `order` names no list, and the context part is then faulted for not naming each list
         // once.
@@ -2813,29 +2976,29 @@ fn read_files(root: &Path, unknown: &mut Vec<String>) -> Result<Agents, String> 
             return Err(format!("{}: {wrong}", message_file.display()));
         }
     }
-    let writes = writes_files(root, unknown)?;
+    let writes = writes_files(from, unknown)?;
     Ok(Agents {
         root: root.to_path_buf(),
         session,
         words,
-        your_line: file(&at.join(YOUR_LINE_FILE), unknown)?,
-        installation: file(&at.join(INSTALLATION_FILE), unknown)?,
-        refused: refused(&at.join(REFUSED_FILE), unknown)?,
-        allowed: allowed(&at.join(ALLOWED_FILE), unknown)?,
+        your_line: from.file(&at.join(YOUR_LINE_FILE), unknown)?,
+        installation: from.file(&at.join(INSTALLATION_FILE), unknown)?,
+        refused: refused(from, &at.join(REFUSED_FILE), unknown)?,
+        allowed: allowed(from, &at.join(ALLOWED_FILE), unknown)?,
         rules,
         returns,
-        sent_back: file(&at.join("return").join("sent_back.toml"), unknown)?,
+        sent_back: from.file(&at.join("return").join("sent_back.toml"), unknown)?,
         fields,
         tools,
         message,
-        given: file(&at.join("message").join("given.toml"), unknown)?,
-        results: file(&at.join("message").join("results.toml"), unknown)?,
+        given: from.file(&at.join("message").join("given.toml"), unknown)?,
+        results: from.file(&at.join("message").join("results.toml"), unknown)?,
         acts: writes.acts,
         commits: writes.commits,
-        asks: asks(&at.join(ASKS_FILE), unknown)?,
-        cost: cost(&at.join("cost.toml"), unknown)?,
-        pull_request: pull_request(&at.join(PULL_REQUEST_FILE), unknown)?,
-        calls: calls(&at.join(CALLS_FILE), unknown)?,
+        asks: asks(from, &at.join(ASKS_FILE), unknown)?,
+        cost: cost(from, &at.join("cost.toml"), unknown)?,
+        pull_request: pull_request(from, &at.join(PULL_REQUEST_FILE), unknown)?,
+        calls: calls(from, &at.join(CALLS_FILE), unknown)?,
     })
 }
 
@@ -2853,8 +3016,8 @@ fn filled(path: &Path, texts: &[(&str, &str)]) -> Result<(), String> {
 }
 
 /// What the engine says of the agents' program, its rounds' cost and their sessions' caches, read from its file.
-fn cost(path: &Path, unknown: &mut Vec<String>) -> Result<Cost, String> {
-    let cost: Cost = file(path, unknown)?;
+fn cost(from: &Reading, path: &Path, unknown: &mut Vec<String>) -> Result<Cost, String> {
+    let cost: Cost = from.file(path, unknown)?;
     let (program, check, work) = (&cost.program, &cost.check, &cost.work);
     filled(
         path,
@@ -2880,8 +3043,8 @@ fn cost(path: &Path, unknown: &mut Vec<String>) -> Result<Cost, String> {
 }
 
 /// What the engine writes on a work's pull request, read from its file.
-fn pull_request(path: &Path, unknown: &mut Vec<String>) -> Result<PullRequest, String> {
-    let words: PullRequest = file(path, unknown)?;
+fn pull_request(from: &Reading, path: &Path, unknown: &mut Vec<String>) -> Result<PullRequest, String> {
+    let words: PullRequest = from.file(path, unknown)?;
     filled(
         path,
         &[
@@ -2900,8 +3063,8 @@ fn pull_request(path: &Path, unknown: &mut Vec<String>) -> Result<PullRequest, S
 }
 
 /// The result a call has where the engine ends it itself, read from its file.
-fn calls(path: &Path, unknown: &mut Vec<String>) -> Result<Calls, String> {
-    let words: Calls = file(path, unknown)?;
+fn calls(from: &Reading, path: &Path, unknown: &mut Vec<String>) -> Result<Calls, String> {
+    let words: Calls = from.file(path, unknown)?;
     filled(
         path,
         &[
@@ -2916,8 +3079,8 @@ fn calls(path: &Path, unknown: &mut Vec<String>) -> Result<Calls, String> {
 /// What every agent is refused, read from its file, whose entries hold no slot but [`PROGRAM_SLOT`]: any other `{...}`
 /// would be given to the program as it is; and whose variables are each named as a shell names a variable and hold no
 /// NUL, which ends a string of a process's environment.
-fn refused(path: &Path, unknown: &mut Vec<String>) -> Result<Refused, String> {
-    let refused: Refused = file(path, unknown)?;
+fn refused(from: &Reading, path: &Path, unknown: &mut Vec<String>) -> Result<Refused, String> {
+    let refused: Refused = from.file(path, unknown)?;
     for (name, value) in &refused.environment {
         let shell = name.starts_with(|c: char| c == '_' || c.is_ascii_alphabetic())
             && name.chars().all(|c| c == '_' || c.is_ascii_alphanumeric());
@@ -2942,8 +3105,8 @@ fn refused(path: &Path, unknown: &mut Vec<String>) -> Result<Refused, String> {
 }
 
 /// What every agent may do, read from its file, each word once.
-fn allowed(path: &Path, unknown: &mut Vec<String>) -> Result<Allowed, String> {
-    let allowed: Allowed = file(path, unknown)?;
+fn allowed(from: &Reading, path: &Path, unknown: &mut Vec<String>) -> Result<Allowed, String> {
+    let allowed: Allowed = from.file(path, unknown)?;
     for (i, ability) in allowed.may.iter().enumerate() {
         if allowed.may[..i].contains(ability) {
             let what = format!("`may` names {} twice", ability.word());
@@ -2955,8 +3118,8 @@ fn allowed(path: &Path, unknown: &mut Vec<String>) -> Result<Allowed, String> {
 
 /// The questions the engine asks, read from their file, whose option that lets a change merge must be one of the
 /// question's options.
-fn asks(path: &Path, unknown: &mut Vec<String>) -> Result<Asks, String> {
-    let asks: Asks = file(path, unknown)?;
+fn asks(from: &Reading, path: &Path, unknown: &mut Vec<String>) -> Result<Asks, String> {
+    let asks: Asks = from.file(path, unknown)?;
     let protected = &asks.protected;
     let count = protected.options.len() as u64;
     if !(1..=count).contains(&protected.merges) {
@@ -2971,22 +3134,24 @@ fn asks(path: &Path, unknown: &mut Vec<String>) -> Result<Asks, String> {
 
 /// What the engine writes as it works, read from the directory that holds the flows, as [`read`] reads it.
 pub fn writes(root: &Path) -> Result<Writes, String> {
+    let held = read_files(root)?;
+    let from = Reading { root, held: &held };
     let mut unknown = Vec::new();
-    let read = writes_files(root, &mut unknown);
+    let read = writes_files(&from, &mut unknown);
     said_with(unknown, read)
 }
 
-fn writes_files(root: &Path, unknown: &mut Vec<String>) -> Result<Writes, String> {
-    let at = root.join(AGENTS_DIR);
+fn writes_files(from: &Reading, unknown: &mut Vec<String>) -> Result<Writes, String> {
+    let at = from.root.join(AGENTS_DIR);
     Ok(Writes {
-        acts: acts_files(root, unknown)?,
-        commits: commits(&at.join(COMMITS_FILE), unknown)?,
+        acts: acts_files(from, unknown)?,
+        commits: commits(from, &at.join(COMMITS_FILE), unknown)?,
     })
 }
 
 /// `agents/commits.toml`, read, and refused where a line it gives names no number.
-fn commits(path: &Path, unknown: &mut Vec<String>) -> Result<Commits, String> {
-    let commits: Commits = file(path, unknown)?;
+fn commits(from: &Reading, path: &Path, unknown: &mut Vec<String>) -> Result<Commits, String> {
+    let commits: Commits = from.file(path, unknown)?;
     let faults = commits.faults();
     if !faults.is_empty() {
         return Err(format!("{}: {}", path.display(), faults.join("; ")));
@@ -2996,47 +3161,29 @@ fn commits(path: &Path, unknown: &mut Vec<String>) -> Result<Commits, String> {
 
 /// The acts' words and the tree's rules alone, read from the directory that holds the flows, as [`read`] reads them.
 pub fn acts(root: &Path) -> Result<Acts, String> {
+    let held = read_files(root)?;
+    let from = Reading { root, held: &held };
     let mut unknown = Vec::new();
-    let read = acts_files(root, &mut unknown);
+    let read = acts_files(&from, &mut unknown);
     said_with(unknown, read)
 }
 
-fn acts_files(root: &Path, unknown: &mut Vec<String>) -> Result<Acts, String> {
-    let tree_file = root.join(AGENTS_DIR).join(TREE_FILE);
-    let tree: Tree = file(&tree_file, unknown)?;
+fn acts_files(from: &Reading, unknown: &mut Vec<String>) -> Result<Acts, String> {
+    let tree_file = from.root.join(AGENTS_DIR).join(TREE_FILE);
+    let tree: Tree = from.file(&tree_file, unknown)?;
     let faults = tree.faults();
     if !faults.is_empty() {
         return Err(format!("{}: {}", tree_file.display(), faults.join("; ")));
     }
-    let at = root.join(AGENTS_DIR).join(ACTS_DIR);
+    let at = from.root.join(AGENTS_DIR).join(ACTS_DIR);
     Ok(Acts {
-        start: file(&at.join("start.toml"), unknown)?,
-        check: file(&at.join("check.toml"), unknown)?,
-        merge: file(&at.join("merge.toml"), unknown)?,
-        deliver: file(&at.join("deliver.toml"), unknown)?,
-        conclude: file(&at.join("conclude.toml"), unknown)?,
+        start: from.file(&at.join("start.toml"), unknown)?,
+        check: from.file(&at.join("check.toml"), unknown)?,
+        merge: from.file(&at.join("merge.toml"), unknown)?,
+        deliver: from.file(&at.join("deliver.toml"), unknown)?,
+        conclude: from.file(&at.join("conclude.toml"), unknown)?,
         tree,
     })
-}
-
-/// The text of a file.
-fn text(path: &Path) -> Result<String, String> {
-    fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))
-}
-
-/// A file read into its shape, every fault of it said at once: each key it has that the shape does not, or why it does
-/// not fit.
-fn file<T: DeserializeOwned>(path: &Path, unknown: &mut Vec<String>) -> Result<T, String> {
-    let read = crate::strict::text::<T>(&text(path)?);
-    let lines = read.lines(&path.display().to_string());
-    match read.value {
-        // A key the shape does not have is said at the end of the read, with those of the other files.
-        Some(value) if read.error.is_none() => {
-            unknown.extend(lines);
-            Ok(value)
-        }
-        _ => Err(lines.join("; ")),
-    }
 }
 
 /// The result of a read of these files, with every unknown key found before it said first: a file that read and had
@@ -3047,20 +3194,4 @@ fn said_with<T>(unknown: Vec<String>, read: Result<T, String>) -> Result<T, Stri
         (false, Ok(_)) => Err(unknown.join("; ")),
         (false, Err(why)) => Err(format!("{}; {why}", unknown.join("; "))),
     }
-}
-
-/// Each `.toml` file directly in a directory, read into its shape, by its name without `.toml`.
-fn each<T: DeserializeOwned>(dir: &Path, unknown: &mut Vec<String>) -> Result<BTreeMap<String, T>, String> {
-    let mut out = BTreeMap::new();
-    for entry in fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))? {
-        let path = entry.map_err(|e| format!("{}: {e}", dir.display()))?.path();
-        if !path.is_file() {
-            continue;
-        }
-        let Some(name) = (path.file_name().and_then(|n| n.to_str())).and_then(|n| n.strip_suffix(".toml")) else {
-            continue;
-        };
-        out.insert(name.to_string(), file(&path, unknown)?);
-    }
-    Ok(out)
 }
