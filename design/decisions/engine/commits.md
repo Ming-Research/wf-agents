@@ -9,9 +9,8 @@ Every commit of a work, and the one that merges it into main, ends with `Item: <
 ### decision every-commit-is-by-the-installations-identity
 Every commit of the works is by the installation's `[commits]`, given to every round's git and the engine's own; a round whose branch holds another's commit not on main is sent back, and none leaves.
 - replaced: The engine committing as `wf-agents <wf-agents@localhost>`, named in the flow's files, was on main; the owner changed it, because who a commit is by is the owner's on each machine, and that address put another name in every project's history.
-- replaced: Taking the agents' identity from the git configuration of their home, or from GIT_AUTHOR_* and GIT_COMMITTER_* kept in `agents.env`, was on main; the owner changed it, because the engine's own git read neither, and a `-c` or a repository's configuration overrode them.
+- replaced: Taking the agents' identity from the git configuration of their home, or from GIT_AUTHOR_* and GIT_COMMITTER_* kept in `agents.env`, was on main; the owner changed it, because the engine's own git read neither, and neither reached the merge commits GitHub made on main.
 
 ### decision commits-of-main-not-by-the-identity-are-listed
-The watch of main lists each commit main holds by any parent whose author or committer is not the installation's identity, for the System view and `wf-agents system`; it refuses none.
-- rejected: an agent proposed a ruleset on each repository's main that refuses a push by its commits' emails; the owner rejected it, because GitHub has that rule only on Enterprise, and one look of the engine covers every project from the one identity.
+For a project on GitHub, the watch of main lists each commit main holds by any parent not by the installation's identity, as author or committer, for the System view and `wf-agents system`.
 - rejected: an agent proposed a step of each project's CI that fails a pull request holding a commit by another; the owner rejected it, because it sees no push to main nor GitHub's own merge commit, stops nothing unless required, and keeps the identity in each repository.
