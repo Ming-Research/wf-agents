@@ -859,7 +859,8 @@ fn path_test_modules(root: &Path, scanned: &[(&PathBuf, Scan)], listed: &[PathBu
     for (path, one) in scanned {
         let dir = path.parent().unwrap_or(root);
         for (module, target) in &one.path_mods {
-            if listed.contains(&lexical(&dir.join(target))) {
+            let file = lexical(&dir.join(target));
+            if listed.iter().any(|listed_file| lexical(listed_file) == file) {
                 continue;
             }
             let at = path.strip_prefix(root).unwrap_or(path).display().to_string();
