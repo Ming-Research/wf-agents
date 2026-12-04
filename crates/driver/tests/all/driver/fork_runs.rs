@@ -33,14 +33,14 @@ fn each_call_of_fork_is_a_version_with_what_it_asked_for_and_the_whole_result_an
     let first = format!("Call 1 of `fork`, asked as {request}. It gave:\nfound:\nTwo.");
     assert_eq!(
         versions(&h, work),
-        [first.clone()],
+        [first.as_str()],
         "the result's end of whitespace is left off"
     );
     calls(&mut h, work, driver::timed::RUN_TESTS, "{}", "a passed.");
     calls(&mut h, work, "query", r#"{"sql":"select 1"}"#, "1");
     assert_eq!(
         versions(&h, work),
-        [first.clone()],
+        [first.as_str()],
         "a call of another tool is no version"
     );
     let long = format!("found:\n{}", "x".repeat(30_000));

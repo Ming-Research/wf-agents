@@ -106,7 +106,16 @@ async fn a_cell_asks_a_fork_of_a_work_that_has_ended_and_is_given_what_it_wrote_
     assert!(result.contains("read 100% of the session"), "{result}");
     let asked = trial.forks.asked.lock().expect("the forks asked").clone();
     assert_eq!(asked.len(), 1, "one fork, the other call being refused");
-    assert_eq!((asked[0].work, asked[0].run, asked[0].round), (first, run, 1));
+    let last = (trial.work(first).ran.iter())
+        .filter(|r| r.run == run)
+        .map(|r| r.round)
+        .max()
+        .expect("a round of the run ran");
+    assert_eq!(
+        (asked[0].work, asked[0].run, asked[0].round),
+        (first, run, last),
+        "the run's last round that ran"
+    );
     assert_eq!(asked[0].question, "Which words can be read two ways?");
     assert_eq!(asked[0].into, "found");
     assert!(asked[0].ended);
@@ -141,7 +150,10 @@ async fn a_cell_that_asks_a_fork_of_a_work_that_has_not_ended_is_refused_with_no
     assert!(result.contains("has not ended"), "{result}");
     assert!(trial.forks.asked.lock().expect("the forks asked").is_empty());
     assert!(kept.forked.is_empty() && kept.fork_began.is_empty() && kept.left_behind.is_empty());
-    assert!(kept.records.pauses.is_empty(), "nothing is paused");
+    assert!(
+        kept.records.pauses.last().is_some_and(|pause| !pause.paused),
+        "the work was let on, and nothing paused it"
+    );
 }
 
 // Reads: a request the tool cannot ask, which is not of its shape, names a work there is none of, or a run of the work
@@ -196,7 +208,11 @@ async fn a_fork_asked_by_a_tool_is_cut_where_the_work_that_asked_is_cancelled() 
     trial.forks.script.lock().expect("the forks").waits = true;
     let (_, second) = trial.add("Greet the user again", &[]);
     trial.act(second, Act::Resume).unwrap();
+    // The plan reaches its limit of returns and waits for the owner, who lets it go on.
     while trial.work(first).fork_began.is_empty() {
+        if trial.owners_call(second).is_some() {
+            trial.let_go_on(second);
+        }
         trial.step().await.expect("the fork begins");
     }
     trial.act(second, Act::Cancel { why: None }).unwrap();

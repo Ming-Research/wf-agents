@@ -906,7 +906,7 @@ fn fork_request(real: &Real, work: WorkNumber, run: RunId, question: &str) -> se
         run,
         round: 1,
         question: question.to_string(),
-        into: "found".to_string(),
+        into: "code".to_string(),
         ended: false,
         accounts: driver.accounts().clone(),
         limits: driver.limits(),
@@ -1038,7 +1038,7 @@ async fn a_lines_next_round_its_fork_and_its_ping_go_on_in_the_session_the_progr
     assert!(
         forked
             .stdin
-            .contains("\n\nWhy the build?\n\nWrite your answer in `outputs.found`"),
+            .contains("\n\nWhy the build?\n\nWrite your answer in `outputs.code`"),
         "{}",
         forked.stdin
     );
@@ -1288,7 +1288,7 @@ async fn a_line_whose_session_claude_made_begins_a_new_one_under_the_program_tak
             run: real.run_of(work, "plan"),
             round: 1,
             question: "Why the plan?".to_string(),
-            into: "found".to_string(),
+            into: "code".to_string(),
             ended: false,
             accounts: driver.accounts().clone(),
             limits: driver.limits(),
