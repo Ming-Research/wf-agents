@@ -388,6 +388,48 @@ fn a_path_module_declared_in_a_test_statement_is_checked() {
 }
 
 #[test]
+fn a_path_module_declared_in_a_block_expression_a_test_attribute_marks_is_checked() {
+    // A block that a test attribute marks, as an expression statement, is compiled only in test builds, as a `let`
+    // statement is: a `mod` in it is a test module, and the one whose `#[path]` leaves the test paths is named.
+    let (dir, paths) = written(&[
+        (
+            "src/lib.rs",
+            "fn f() {\n    #[cfg(test)]\n    {\n        #[path = \"prod.rs\"]\n        mod p;\n    }\n}\n",
+        ),
+        ("src/prod.rs", BARE),
+    ]);
+    let sources = vec![paths[0].clone(), paths[1].clone()];
+    let failures = test_module_failures(dir.path(), &paths, &sources, &[]);
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    assert!(failures[0].contains("src/lib.rs: `p`"), "{failures:?}");
+}
+
+#[test]
+fn a_path_module_declared_in_a_match_arm_a_field_or_a_variant_a_test_attribute_marks_is_checked() {
+    // A match arm, a field of a struct expression and an enum variant's discriminant can each carry a test attribute,
+    // and a block under it is compiled only in test builds: a `mod` in each is a test module, and each whose `#[path]`
+    // leaves the test paths is named, in one block.
+    let (dir, paths) = written(&[
+        (
+            "src/lib.rs",
+            "fn f(o: Option<u8>) -> S {\n    match o {\n        #[cfg(test)]\n        Some(_) => {\n            \
+             #[path = \"arm.rs\"]\n            mod p;\n            1\n        }\n        None => 0,\n    };\n    \
+             S {\n        #[cfg(test)]\n        a: {\n            #[path = \"field.rs\"]\n            mod q;\n            \
+             1\n        },\n    }\n}\nenum E {\n    #[cfg(test)]\n    A = {\n        #[path = \"variant.rs\"]\n        \
+             mod r;\n        1\n    },\n}\n",
+        ),
+        ("src/arm.rs", BARE),
+        ("src/field.rs", BARE),
+        ("src/variant.rs", BARE),
+    ]);
+    let failures = test_module_failures(dir.path(), &paths, &paths, &[]);
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    for place in ["`p`", "`q`", "`r`"] {
+        assert!(failures[0].contains(&format!("src/lib.rs: {place}")), "{failures:?}");
+    }
+}
+
+#[test]
 fn a_path_module_declared_in_a_fn_of_a_test_impl_or_trait_item_is_checked() {
     // A function of an impl or a trait that a test attribute marks is compiled only in test builds, as a test function
     // is: a `mod` in its body is a test module. Each whose `#[path]` leaves the test paths is named, in one block.
@@ -420,6 +462,21 @@ fn a_module_in_an_inline_test_module_with_no_attribute_is_checked() {
     let failures = test_module_failures(dir.path(), &paths, &sources, &[]);
     assert_eq!(failures.len(), 1, "{failures:?}");
     assert!(failures[0].contains("src/unit/more.rs: a test module"), "{failures:?}");
+}
+
+#[test]
+fn a_build_file_in_a_bin_directory_is_a_crate_root_whose_modules_lie_beside_it() {
+    // Rust Reference, "Module source filenames": a crate root looks for its modules in its own directory. A `build.rs`
+    // in `src/bin` is the root of a binary target, not a build script, so its child `x` is `src/bin/x.rs`, and that
+    // file is named.
+    let (dir, paths) = written(&[
+        ("src/bin/build.rs", "#[cfg(test)]\nmod x;\nfn main() {}\n"),
+        ("src/bin/x.rs", BARE),
+    ]);
+    let sources = vec![paths[0].clone(), paths[1].clone()];
+    let failures = test_module_failures(dir.path(), &paths, &sources, &[]);
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    assert!(failures[0].contains("src/bin/x.rs: a test module"), "{failures:?}");
 }
 
 #[test]
