@@ -15,7 +15,7 @@ export const OUTSIDE_WORDS = {
     'The works recorded as merged in the span, by the engine or by their item being ended as merged outside it, whose pull request is the pull request of no commit of main.',
   notBy: 'Commits not by the identity',
   notByTitle:
-    "The commits of main in the span, brought in by any parent, whose author or committer is not the installation's identity, which every commit of the works is by: made by GitHub's own merge, on GitHub's site, or by a push from elsewhere. Counted from the same time as the commits outside the flow.",
+    "The commits of main in the span, brought in by any parent, whose author or committer is not the installation's identity, which every commit of the works is by: made by GitHub's own merge, on GitHub's site, or by a push from elsewhere. Each is timed by when it came into main, however long before it was made, and counted from the same time as the commits outside the flow.",
   cannotTitle: 'The projects the engine cannot say it of are named below.',
 } as const;
 

@@ -18,9 +18,9 @@
 //! count from, and no commit is counted.
 //!
 //! A commit main holds by any parent whose author or committer is not the installation's identity is said beside them
-//! ([`NotByCommit`]), from the same time: every commit of the works is by that identity (decision
-//! every-commit-is-by-the-installations-identity), so one by another came in by a hand outside the engine's, or by
-//! GitHub's own merge, however it came.
+//! ([`NotByCommit`]), from the same time, by when it came into main: every commit of the works is by that identity
+//! (decision every-commit-is-by-the-installations-identity), so one by another came in by a hand outside the engine's,
+//! or by GitHub's own merge, however it came.
 //!
 //! A project whose commits could not be read, or whose host has no pull requests to say how a commit came in, is said
 //! with why ([`Cannot`]), never read as having no commit outside the flow.
@@ -95,7 +95,7 @@ impl OutsideCommit {
 #[serde(rename_all = "camelCase")]
 pub struct NotByCommit {
     pub sha: String,
-    /// When it was committed, in milliseconds since the start of 1970.
+    /// When it came into main, in milliseconds since the start of 1970.
     pub time: u64,
     /// Its author, as git writes it: `Name <email>`.
     pub author: String,
@@ -173,8 +173,8 @@ pub struct OutsideMain {
     /// The merges of the span that main does not hold, the latest first.
     #[serde(default)]
     pub unreachable: Vec<UnreachableMerge>,
-    /// The commits of the span that main holds by any parent and that are not by the installation's identity, the latest
-    /// first.
+    /// The commits that came into main in the span, by any parent, and that are not by the installation's identity, the
+    /// latest first.
     #[serde(default)]
     pub not_by: Vec<NotByCommit>,
 }
@@ -192,8 +192,8 @@ pub struct Reading {
     pub commits: Vec<OutsideCommit>,
     /// The merges main does not hold, the latest first.
     pub unreachable: Vec<UnreachableMerge>,
-    /// The commits from `since` on that main holds by any parent and that are not by the installation's identity, the
-    /// latest first.
+    /// The commits that came into main from `since` on, by any parent, and that are not by the installation's identity,
+    /// the latest first.
     pub not_by: Vec<NotByCommit>,
 }
 
@@ -480,10 +480,10 @@ mod tests {
         );
     }
 
-    // A commit main holds that is not by the installation's identity is said from the time commits are counted from, the
-    // latest first, with who wrote and who committed it, whatever pull request it came in by; one before that time is
-    // not. Fails where one is left out for coming in through the flow, or where the history before is said. Well under a
-    // second.
+    // A commit main holds that is not by the installation's identity is said where it came into main from the time
+    // commits are counted from, the latest first, with who wrote and who committed it, whatever pull request it came in
+    // by; one that came in before that time is not. Fails where one is left out for coming in through the flow, or where
+    // the history before is said. Well under a second.
     #[test]
     fn a_commit_not_by_the_identity_is_said_from_the_time_commits_are_counted_from() {
         let works = [engine(1, 100, Some(5), 200)];

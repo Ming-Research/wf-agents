@@ -147,7 +147,7 @@ fn the_identity_of_the_commits_is_required_and_named_where_it_is_missing() {
     assert!(!says(&faults, "commits.name"), "{faults:?}");
     let faults = faults_of(&SAMPLE.replace("name = \"The Owner\"", "name = \"The <Owner>\""));
     assert!(
-        says(&faults, "commits.name: \"The <Owner>\" cannot be written"),
+        says(&faults, "commits.name: \"The <Owner>\" is not what git would write"),
         "{faults:?}"
     );
 }

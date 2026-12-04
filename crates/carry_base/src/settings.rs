@@ -87,8 +87,9 @@ impl Identity {
     }
 
     /// What is wrong with it as the installation's `[commits]`, each in words with its key: a name or an address that
-    /// is missing, or that git could not write as it is (an angle bracket or a line's end in either, a space around
-    /// either).
+    /// is missing, or that git would not write as it is, so that no commit would ever be by it: one that begins or ends
+    /// with a character git drops there ([`dropped_at_an_end`]), or that holds an angle bracket or a control character,
+    /// which git drops or no one means.
     fn wrong(&self) -> Vec<String> {
         let mut wrong = Vec::new();
         for (key, value) in [("name", &self.name), ("email", &self.email)] {
@@ -97,15 +98,27 @@ impl Identity {
                     "commits.{key}: missing. Every commit of the works is by the installation's [commits], its name and \
                      its email, as author and as committer: write both, as install.sample.toml shows."
                 ));
-            } else if value.trim() != value || value.contains(['<', '>', '\n', '\r', '\0']) {
+            } else if value.starts_with(dropped_at_an_end)
+                || value.ends_with(dropped_at_an_end)
+                || value.contains(['<', '>'])
+                || value.chars().any(char::is_control)
+            {
                 wrong.push(format!(
-                    "commits.{key}: {value:?} cannot be written as git writes a commit's author: no space around it, \
-                     and no angle bracket or line's end in it"
+                    "commits.{key}: {value:?} is not what git would write as a commit's author: git drops a space, a \
+                     control character and any of , : ; \" ' \\ at either end, and an angle bracket or a line's end \
+                     anywhere"
                 ));
             }
         }
         wrong
     }
+}
+
+/// Whether git drops the character where it stands at either end of a name or an address it writes as a commit's
+/// author or committer: a space or any character below it, and `,` `:` `;` `<` `>` `"` `'` and a backslash (`crud` in
+/// git's `ident.c`).
+fn dropped_at_an_end(c: char) -> bool {
+    c <= ' ' || matches!(c, ',' | ':' | ';' | '<' | '>' | '"' | '\'' | '\\')
 }
 
 /// The copies of the database kept off the machine: in a private repository on GitHub, as assets of a release.

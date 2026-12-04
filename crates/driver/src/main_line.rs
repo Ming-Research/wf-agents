@@ -31,7 +31,9 @@ pub struct MainCommit {
 pub struct NotByIdentity {
     /// The whole name of the commit.
     pub sha: String,
-    /// When it was committed, in milliseconds since the start of 1970.
+    /// When it came into main, in milliseconds since the start of 1970: when the commit of main's first-parent line
+    /// that brought it in was committed, its own time for one on that line. A commit a merge brings in may have been
+    /// made long before.
     pub time: u64,
     /// Its author, as git writes it: `Name <email>`.
     pub author: String,
@@ -46,7 +48,7 @@ pub struct NotByIdentity {
 pub struct Read {
     /// The first-parent commits, the earliest first.
     pub commits: Vec<MainCommit>,
-    /// The commits main holds by any parent that are not by the installation's identity, the earliest first.
+    /// The commits main holds by any parent that are not by the installation's identity, in the order of git's log.
     pub not_by: Vec<NotByIdentity>,
 }
 

@@ -671,7 +671,7 @@ function Produced({ s, items }: { s: System; items: Map<number, Item> }) {
         </ViewTable>
       )}
       {open === 'notBy' && (
-        <ViewTable heads={['Project', 'Commit', 'Committed', 'Author', 'Committer', 'Subject']}>
+        <ViewTable heads={['Project', 'Commit', 'On main', 'Author', 'Committer', 'Subject']}>
           {notBy.slice(0, ROWS).map(({ project, commit }) => (
             <tr key={`${project}/${commit.sha}`}>
               <td>

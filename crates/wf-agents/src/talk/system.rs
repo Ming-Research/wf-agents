@@ -357,7 +357,7 @@ fn outside_said(system: &System, limit: usize, more: &dyn Fn(usize) -> String) -
         }
         for commit in main.not_by.iter().take(limit) {
             lines.push(format!(
-                "  {} {} by {}, committed by {}: {}",
+                "  {} came into main {}, by {}, committed by {}: {}",
                 &commit.sha[..commit.sha.len().min(9)],
                 utc(commit.time),
                 commit.author,
@@ -1155,7 +1155,7 @@ mod tests {
         assert_eq!(lines[at + 9], "  And 1 more: wf-agents system --days 7 --limit 3");
         assert_eq!(
             lines[at + 10],
-            "  311111111 1970-01-01 00:03 UTC by Ada <ada@example.org>, committed by GitHub <noreply@github.com>: Merge 3"
+            "  311111111 came into main 1970-01-01 00:03 UTC, by Ada <ada@example.org>, committed by GitHub <noreply@github.com>: Merge 3"
         );
         assert!(lines[at + 11].starts_with("  211111111 "), "{said}");
         assert_eq!(lines[at + 12], "  And 1 more: wf-agents system --days 7 --limit 3");

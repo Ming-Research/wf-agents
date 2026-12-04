@@ -29,8 +29,11 @@ use crate::cli;
 /// signing, and no going into submodules, so that nothing the repository's configuration names is run by these
 /// settings, and nothing a submodule's own configuration names, which no check of the engine's reads. A work's
 /// worktree shares that configuration with the owner's checkout, and an agent may write it; what else of it could run
-/// a program is refused before each act, by `carry`'s `git::configuration`.
-pub const SAFE: [&str; 14] = [
+/// a program is refused before each act, by `carry`'s `git::configuration`. No replacement reference (`git replace`)
+/// stands in for an object either: an agent may write one in the repository its worktree shares, and a push sends the
+/// objects as they are stored, so what the engine reads of a commit, such as who made it, is what leaves the machine.
+pub const SAFE: [&str; 15] = [
+    "--no-replace-objects",
     "-c",
     "core.fsmonitor=false",
     "-c",

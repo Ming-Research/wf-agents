@@ -252,6 +252,7 @@ export interface OutsideCommit {
 /// by: who wrote it and who committed it, each as git writes them, `Name <email>`.
 export interface NotByCommit {
   sha: string;
+  /// When it came into main: when the commit of main's first-parent line that brought it in was committed.
   time: number;
   author: string;
   committer: string;

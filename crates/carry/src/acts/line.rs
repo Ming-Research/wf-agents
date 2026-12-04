@@ -159,13 +159,19 @@ const FORMAT: &str = "--format=%H%x1f%P%x1f%ct%x1f%an <%ae>%x1f%cn <%ce>%x1f%s";
 /// What `git log` with [`FORMAT`] gives of the commits `head` holds, one to a line: the commits on the line of first
 /// parents from `head`, with no pull request said of them, and each commit whose author or committer is not `identity`,
 /// as git writes it, each the earliest first in the log's order; why where a line is not of that form.
+///
+/// A commit not by `identity` is timed by when it came into main: the time of the commit of main's line that brought it
+/// in, its own for one on the line. Git keeps the time a commit was made, which for one a merge brings in by another
+/// parent may be long before main took it in, and the page counts the commits main took in from a time.
 fn parse(log: &str, head: &str, identity: &str) -> Result<Read, String> {
     struct Logged<'a> {
-        parent: Option<&'a str>,
+        parents: Vec<&'a str>,
         commit: MainCommit,
+        /// Its author and committer, where either is not `identity`.
+        by_another: Option<(&'a str, &'a str)>,
     }
     let mut logged = std::collections::HashMap::new();
-    let mut not_by = Vec::new();
+    let mut order = Vec::new();
     for line in log.lines() {
         let parts: Vec<&str> = line.splitn(6, '\x1f').collect();
         let [sha, parents, time, author, committer, subject] = parts.as_slice() else {
@@ -176,15 +182,6 @@ fn parse(log: &str, head: &str, identity: &str) -> Result<Read, String> {
         let seconds: u64 = time
             .parse()
             .map_err(|_| format!("git log gave {time:?} as the time of the commit {sha}"))?;
-        if *author != identity || *committer != identity {
-            not_by.push(NotByIdentity {
-                sha: sha.to_string(),
-                time: seconds * 1000,
-                author: author.to_string(),
-                committer: committer.to_string(),
-                subject: subject.to_string(),
-            });
-        }
         let commit = MainCommit {
             sha: sha.to_string(),
             time: seconds * 1000,
@@ -193,26 +190,71 @@ fn parse(log: &str, head: &str, identity: &str) -> Result<Read, String> {
             subject: subject.to_string(),
             pulls: Vec::new(),
         };
+        let by_another = (*author != identity || *committer != identity).then_some((*author, *committer));
+        let parents = parents.split(' ').filter(|p| !p.is_empty()).collect();
         logged.insert(
             *sha,
             Logged {
-                parent: parents.split(' ').next().filter(|p| !p.is_empty()),
+                parents,
                 commit,
+                by_another,
             },
         );
+        order.push(*sha);
     }
-    let mut commits = Vec::new();
+    let mut line = Vec::new();
     let mut at = Some(head);
     while let Some(sha) = at {
-        let Some(found) = logged.remove(sha) else {
+        let Some(found) = logged.get(sha) else {
             return Err(format!(
                 "git log gave no line of the commit {sha}, a first parent of main"
             ));
         };
-        at = found.parent;
-        commits.push(found.commit);
+        line.push(sha);
+        at = found.parents.first().copied();
     }
-    commits.reverse();
+    line.reverse();
+    // Each commit of the line, the earliest first, brings in what its other parents hold that is not in already: what
+    // its first parent holds came in before it.
+    let mut came_in: std::collections::HashMap<&str, u64> = std::collections::HashMap::new();
+    for first in &line {
+        let time = logged[first].commit.time;
+        came_in.insert(first, time);
+        let mut brought: Vec<&str> = logged[first].parents.iter().skip(1).copied().collect();
+        while let Some(sha) = brought.pop() {
+            if came_in.contains_key(sha) {
+                continue;
+            }
+            let Some(found) = logged.get(sha) else {
+                return Err(format!("git log gave no line of the commit {sha}, which main holds"));
+            };
+            came_in.insert(sha, time);
+            brought.extend(found.parents.iter().copied());
+        }
+    }
+    let mut not_by = Vec::new();
+    for sha in order {
+        let found = &logged[sha];
+        let Some((author, committer)) = found.by_another else {
+            continue;
+        };
+        let Some(time) = came_in.get(sha) else {
+            return Err(format!(
+                "git log gave the commit {sha}, which no commit of main's line brings in"
+            ));
+        };
+        not_by.push(NotByIdentity {
+            sha: sha.to_string(),
+            time: *time,
+            author: author.to_string(),
+            committer: committer.to_string(),
+            subject: found.commit.subject.clone(),
+        });
+    }
+    let commits = (line.iter())
+        .filter_map(|sha| logged.remove(sha))
+        .map(|found| found.commit)
+        .collect();
     Ok(Read { commits, not_by })
 }
 
@@ -275,5 +317,39 @@ mod tests {
             .map(|c| (c.sha.as_str(), c.author.as_str(), c.committer.as_str()))
             .collect();
         assert_eq!(named, [("side", other, other), ("merge", OURS, github)]);
+    }
+
+    // A commit by another is timed by when it came into main: one a merge brought in by its second parent takes the
+    // merge's time, however long before it was made, one a later merge brings in takes that merge's time and not the
+    // earlier one's, and one on main's line keeps its own. A log holding a commit main's head does not hold, or missing
+    // one it holds, is refused.
+    // Fails where a commit keeps the time it was made, which may fall before the time the page counts commits from
+    // although main took it in after it, or where it takes the time of a merge that did not bring it in. Well under a
+    // second: no repository.
+    #[test]
+    fn a_commit_by_another_is_timed_by_the_commit_of_main_s_line_that_brought_it_in() {
+        let other = "Other <other@example.com>";
+        let line = |sha: &str, parents: &str, seconds: u64, author: &str| {
+            format!("{sha}\x1f{parents}\x1f{seconds}\x1f{author}\x1f{author}\x1fCommit {sha}")
+        };
+        let log = [
+            line("base", "", 10, OURS),
+            line("old", "base", 11, other),
+            line("older", "old", 12, other),
+            line("ours", "base", 20, OURS),
+            line("merge", "ours old", 30, OURS),
+            line("again", "merge older", 40, OURS),
+            line("pushed", "again", 50, other),
+        ]
+        .join("\n");
+        let read = parse(&log, "pushed", OURS).expect("seven commits");
+        let timed: Vec<(&str, u64)> = read.not_by.iter().map(|c| (c.sha.as_str(), c.time)).collect();
+        assert_eq!(timed, [("old", 30_000), ("older", 40_000), ("pushed", 50_000)]);
+        let stray = format!("{log}\n{}", line("stray", "base", 60, other));
+        let refused = parse(&stray, "pushed", OURS).expect_err("a commit main does not hold");
+        assert!(refused.contains("stray"), "{refused}");
+        let ghost = format!("{log}\n{}", line("last", "pushed ghost", 70, OURS));
+        let refused = parse(&ghost, "last", OURS).expect_err("a parent the log does not give");
+        assert!(refused.contains("ghost"), "{refused}");
     }
 }
