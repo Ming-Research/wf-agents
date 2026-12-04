@@ -589,14 +589,13 @@ pub(super) fn job_machine(job: &Check, declared: &str) -> Option<String> {
     (declared == HOSTED).then(|| HOSTED.to_string())
 }
 
-/// The machine the job that reported a test ran on: where it ran on a self-hosted runner, the project's declared runner
-/// name among the labels it asked for; none where it asked for none of that name; where it ran on a machine of the
-/// host's, what its results file says of it, which is none where the file says none.
+/// The machine the job that reported a test ran on: where it ran on a self-hosted runner, [`job_machine`], the one rule
+/// of which machine a self-hosted job ran on, whatever the case its label is written in (GitHub matches a job to its
+/// runner by label without regard to case); where it ran on a machine of the host's, what its results file says of it,
+/// which is none where the file says none.
 pub(super) fn machine_of(job: Option<&Check>, declared: &str, said: Option<&String>) -> Option<String> {
     match job {
-        Some(job) if job.labels.iter().any(|label| label == "self-hosted") => {
-            job.labels.iter().find(|label| *label == declared).cloned()
-        }
+        Some(job) if job.labels.iter().any(|label| label == "self-hosted") => job_machine(job, declared),
         _ => said.cloned(),
     }
 }
@@ -2885,6 +2884,19 @@ mod machines {
             millis: Some(100),
             machine: machine.map(str::to_string),
         }
+    }
+
+    // A job whose label differs from the declared runner only in case is on that machine, named as the declaration names
+    // it, for the job's own record and for the tests it reported alike, as the runners' list counts it. Fails where one
+    // of the two takes the label as written, or leaves the job on no machine.
+    #[test]
+    fn a_label_that_differs_only_in_case_is_the_same_machine_for_a_job_and_for_its_tests() {
+        let same = job("test", &["self-hosted", "14900K"]);
+        assert_eq!(job_machine(&same, "14900k"), Some("14900k".to_string()));
+        assert_eq!(machine_of(Some(&same), "14900k", None), Some("14900k".to_string()));
+        let other = job("elsewhere", &["self-hosted", "other"]);
+        assert_eq!(job_machine(&other, "14900k"), None);
+        assert_eq!(machine_of(Some(&other), "14900k", Some(&"said".to_string())), None);
     }
 
     // Reference: the file's convention (results.rs, header): a test is of the machine its job ran on: the declared runner
