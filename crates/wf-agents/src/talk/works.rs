@@ -501,6 +501,12 @@ fn runs(page: &WorkPage) -> impl Iterator<Item = &Run> {
     })
 }
 
+/// The words that end a line of the history with why it was done, a reason as `fit` gives it, with the comma before them.
+fn because(why: Option<&str>, fit: Fit) -> String {
+    // default: a change, a pause or a write may be made with no reason, and then the line says none beyond what it does.
+    why.map_or_else(String::new, |why| format!(", because {}", fit.quoted(why)))
+}
+
 /// The entries of a part of a work, in their order, each its lines, each free text of the history as `fit` gives it.
 fn entries(page: &WorkPage, part: Part, fit: Fit) -> Vec<Vec<String>> {
     match part {
@@ -509,9 +515,7 @@ fn entries(page: &WorkPage, part: Part, fit: Fit) -> Vec<Vec<String>> {
             // its time and by whom.
             let mut happened: Vec<(u64, String)> = (page.history.changes.iter())
                 .map(|change| {
-                    // default: a change with no reason leaves it out.
-                    let why = (change.why.as_deref())
-                        .map_or_else(String::new, |why| format!(", because {}", fit.quoted(why)));
+                    let why = because(change.why.as_deref(), fit);
                     let line = format!(
                         "  {}: {}, by {}{why}",
                         utc(change.time),
@@ -575,8 +579,7 @@ fn entries(page: &WorkPage, part: Part, fit: Fit) -> Vec<Vec<String>> {
                         actor,
                         ..
                     } if !reopened.contains(time) => {
-                        let why =
-                            (why.as_deref()).map_or_else(String::new, |why| format!(", because {}", fit.quoted(why)));
+                        let why = because(why.as_deref(), fit);
                         happened.push((
                             *time,
                             format!("  {}: paused, by {}{why}", utc(*time), who(actor.as_ref())),
@@ -599,8 +602,7 @@ fn entries(page: &WorkPage, part: Part, fit: Fit) -> Vec<Vec<String>> {
                         why,
                         ..
                     } => {
-                        let why =
-                            (why.as_deref()).map_or_else(String::new, |why| format!(", because {}", fit.quoted(why)));
+                        let why = because(why.as_deref(), fit);
                         happened.push((
                             *time,
                             format!("  {}: wrote {block}, by {}{why}", utc(*time), who(actor.as_ref())),

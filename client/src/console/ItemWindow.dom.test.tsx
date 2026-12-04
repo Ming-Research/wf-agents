@@ -1779,7 +1779,7 @@ describe('the talk with the architect in the window', () => {
     expect(t.said).toEqual([]);
     press({ metaKey: true });
     await act(async () => {});
-    expect(t.said).toEqual([[2, { from: 'owner', after: 3, text: 'Merge it after the review.' }]]);
+    expect(t.said).toEqual([[2, { after: 3, text: 'Merge it after the review.' }]]);
     type(box, 'And the tests?');
     press({ ctrlKey: true });
     await act(async () => {});

@@ -703,10 +703,10 @@ impl PlanChanges {
             // default: an item the mark does not name has had nothing read of it.
             let read = since.read.get(&number).copied().unwrap_or((0, 0, 0));
             // The texts a person wrote to the item with a reason, in the order they were written.
-            let written: Vec<decide::Seq> = (r.written.iter())
+            let written: Vec<(decide::Seq, String)> = (r.written.iter())
                 .filter(|written| written.by == decide::Outsider::Person)
                 .filter(|written| kept.work.acted_for(written.at).is_some_and(|acted| acted.why.is_some()))
-                .map(|written| written.at)
+                .map(|written| (written.at, written.block.as_str().to_string()))
                 .collect();
             if read.0 > kept.item.changes.len()
                 || read.1 > r.cancels.len() + r.reopens.len() + r.outside_merges.len()
@@ -776,19 +776,16 @@ impl PlanChanges {
                     Ok((time, line(time, why, acted_by(at), what)))
                 })
                 .collect::<Result<_, Unreadable>>()?;
-            let texts = (written.iter().skip(read.2))
-                .map(|at| {
-                    let time = (kept.work.time_of(*at).map(|t| t.0)).ok_or_else(|| {
+            let texts = (written.into_iter().skip(read.2))
+                .map(|(at, block)| {
+                    let time = (kept.work.time_of(at).map(|t| t.0)).ok_or_else(|| {
                         Unreadable(format!(
                             "the records of the work of item {number} keep no time for the entry at place {}",
                             at.0
                         ))
                     })?;
-                    let block = (r.written.iter().find(|written| written.at == *at))
-                        .map(|written| written.block.as_str().to_string())
-                        .unwrap_or_default();
-                    let why = kept.work.acted_for(*at).and_then(|acted| acted.why.clone());
-                    Ok((time, line(time, why, acted_by(*at), PlanChange::Written { block })))
+                    let why = kept.work.acted_for(at).and_then(|acted| acted.why.clone());
+                    Ok((time, line(time, why, acted_by(at), PlanChange::Written { block })))
                 })
                 .collect::<Result<_, Unreadable>>()?;
             for (kind, left) in [(0, adding), (1, changes), (2, ends), (3, texts)] {
