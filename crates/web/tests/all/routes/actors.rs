@@ -73,6 +73,25 @@ async fn a_request_that_changes_an_item_or_a_work_and_names_nobody_is_refused_wi
     assert_eq!(get_json(router, "/api/v1/engine").await["pausedTogether"]["byOwner"], 0);
 }
 
+// A switch of the engine keeps no one, so a request for it needs no name, while one that names an actor that cannot be
+// is refused all the same; Pause all keeps who pressed it and still needs one. Fails where the switch is refused for want
+// of a name, where a name that cannot be is taken, or where Pause all is taken with none.
+#[tokio::test(start_paused = true)]
+async fn a_switch_of_the_engine_needs_no_name_as_it_keeps_no_one_and_pause_all_does() {
+    let running = running();
+    let router = &running.router;
+    add_let_on(router, "First", 2).await;
+    let off = json!({ "kind": "keepWarm", "on": false });
+    assert_eq!(
+        post_as(router, ENGINE_ACTS, &off, None).await,
+        (StatusCode::NO_CONTENT, Value::Null)
+    );
+    let (status, _) = post_as(router, ENGINE_ACTS, &off, Some("session:owner")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = post_as(router, ENGINE_ACTS, &json!({ "kind": "pause" }), None).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
 // A session is named `session:NAME`, and the owner is `owner`: a name the owner's own, the engine's, empty, or with a
 // space or a control character, and any other form, is refused, so that a session cannot pass for the owner by a word.
 #[tokio::test(start_paused = true)]

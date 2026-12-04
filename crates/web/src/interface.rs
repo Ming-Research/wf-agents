@@ -131,7 +131,7 @@ pub fn router_over(
         .route("/api/v1/engine", get(engine))
         .route(
             "/api/v1/engine/acts",
-            post(engine_act).layer(from_fn(crate::guard::actor)),
+            post(engine_act).layer(from_fn(crate::guard::actor_where_asked)),
         )
         .route("/api/v1/changes", get(changes))
         .with_state(handle)
@@ -145,16 +145,21 @@ async fn engine(State(handle): State<Handle>) -> Response {
     }
 }
 
-async fn engine_act(State(handle): State<Handle>, Extension(by): Extension<Actor>, body: Bytes) -> Response {
+/// An act on the engine. Pause all and Start all keep who pressed them, for each work, and so need the request to say;
+/// the switches and the stop keep no one, and need none.
+async fn engine_act(State(handle): State<Handle>, by: Option<Extension<Actor>>, body: Bytes) -> Response {
     let act: EngineAct = match serde_json::from_slice(&body) {
         Ok(act) => act,
         Err(e) => return fail(StatusCode::BAD_REQUEST, format!("The act cannot be read: {e}.")),
     };
-    let done = match act {
-        EngineAct::Pause {} => handle.pause_all(by).await,
-        EngineAct::Resume {} => handle.start_all(by).await,
-        EngineAct::KeepWarm { on } => handle.keep_warm(on).await,
-        EngineAct::Stop { now } => handle.stop(now).await,
+    let done = match (act, by) {
+        (EngineAct::Pause {}, Some(Extension(by))) => handle.pause_all(by).await,
+        (EngineAct::Resume {}, Some(Extension(by))) => handle.start_all(by).await,
+        (EngineAct::Pause {} | EngineAct::Resume {}, None) => {
+            return fail(StatusCode::BAD_REQUEST, crate::guard::names_nobody());
+        }
+        (EngineAct::KeepWarm { on }, _) => handle.keep_warm(on).await,
+        (EngineAct::Stop { now }, _) => handle.stop(now).await,
     };
     match done {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
