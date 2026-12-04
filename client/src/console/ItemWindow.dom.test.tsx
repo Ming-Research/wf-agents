@@ -1495,7 +1495,7 @@ describe('what is new to the owner, and what the owner has not read, in the wind
 
   it("draws each reply the engine says the owner has not read across the window with the word Unread and a clock, the others with a tick, and the owner's words with neither", async () => {
     const { el } = await panel([]);
-    const replies = [...el.querySelectorAll('.cw-message[data-reply]')];
+    const replies = [...el.querySelectorAll<HTMLElement>('.cw-message[data-reply]')];
     expect(
       replies.map((m) => [
         m.getAttribute('data-reply'),
@@ -1508,14 +1508,15 @@ describe('what is new to the owner, and what the owner has not read, in the wind
       ['research_words/3', true, true, UNREAD_WORD],
       ['research_words/4', true, true, UNREAD_WORD],
     ]);
-    expect(replies.map((m) => m.querySelector('svg')?.getAttribute('aria-label'))).toEqual([
-      REPLY_READ.read,
-      REPLY_READ.unread,
-      REPLY_READ.unread,
+    // A reply itself is what a click turns, saying so on pointing at it, and pressed where it is read; it holds no mark
+    // of its own to press.
+    expect(replies.map((m) => m.title)).toEqual([REPLY_READ.read, REPLY_READ.unread, REPLY_READ.unread]);
+    expect(replies.map((m) => [m.getAttribute('role'), m.getAttribute('aria-pressed')])).toEqual([
+      ['button', 'true'],
+      ['button', 'false'],
+      ['button', 'false'],
     ]);
-    expect(replies.map((m) => m.querySelector('svg')?.getAttribute('class'))).toEqual(['cw-taken', 'cw-waiting', 'cw-waiting']);
-    // The mark of a reply is a button, pressed where the reply is read; the owner's own words have a mark that is none.
-    expect(replies.map((m) => m.querySelector('button.cw-read')?.getAttribute('aria-pressed'))).toEqual(['true', 'false', 'false']);
+    expect(replies.map((m) => m.querySelector('button'))).toEqual([null, null, null]);
     const mine = el.querySelector('.cw-message-owner') as HTMLElement;
     expect(mine.hasAttribute('data-reply')).toBe(false);
     expect(mine.hasAttribute('data-unread')).toBe(false);
@@ -1538,12 +1539,11 @@ describe('what is new to the owner, and what the owner has not read, in the wind
   // The owner's reading of the conversation is by each message: a press marks it read and a second press unread, in
   // either order. The window tells the console the messages unread at once, and the engine each mark; it is the console
   // that draws the item again with what it was told.
-  it('marks a reply read with a press on its mark, telling the console and the engine, and unread again with a second press', async () => {
+  it('marks a reply read with a click on it, telling the console and the engine, and unread again with a second click', async () => {
     const sent: Sent = [];
     const unreads: (Region[] | null)[] = [];
     const { el, render, item } = await panel(sent, NEWS, [], true, [], undefined, UNREAD, unreads);
-    const markOf = (at: string) =>
-      el.querySelector<HTMLButtonElement>(`.cw-message[data-reply="${at}"] button.cw-read`) as HTMLButtonElement;
+    const markOf = (at: string) => el.querySelector<HTMLElement>(`.cw-message[data-reply="${at}"]`) as HTMLElement;
     act(() => markOf('research_words/3').click());
     await act(async () => {});
     expect(sent).toEqual([[12, { kind: 'mark', of: { kind: 'reply', block: 'research_words', at: 12 }, read: true }]]);
@@ -1551,7 +1551,7 @@ describe('what is new to the owner, and what the owner has not read, in the wind
     // The console draws the item again with what the window told; the reply stands read, the other still unread.
     render(undefined, { ...item, work: { ...item.work, unreadMessages: [UNREAD[1]] } });
     expect([...el.querySelectorAll('[data-unread]')].map((m) => m.getAttribute('data-reply'))).toEqual(['research_words/4']);
-    expect(el.querySelector('.cw-message[data-reply="research_words/3"] svg')?.getAttribute('aria-label')).toBe(REPLY_READ.read);
+    expect(markOf('research_words/3').title).toBe(REPLY_READ.read);
     // A second press on the read reply marks it unread again, put after the one still unread.
     act(() => markOf('research_words/3').click());
     await act(async () => {});
@@ -1567,19 +1567,39 @@ describe('what is new to the owner, and what the owner has not read, in the wind
       return Promise.reject(new Error('The item is not followed'));
     };
     const { el } = await panel(sent, NEWS, [], true, [], undefined, UNREAD, unreads, true, refuse);
-    act(() => el.querySelector<HTMLButtonElement>('.cw-message[data-reply="research_words/4"] button.cw-read')?.click());
+    act(() => el.querySelector<HTMLElement>('.cw-message[data-reply="research_words/4"]')?.click());
     await act(async () => {});
     expect(unreads).toEqual([[UNREAD[0]], null]);
     expect(text(el, '.failed')).toContain('The item is not followed');
   });
 
-  it('draws the marks of the messages of an item not followed as marks only, which say why a press does nothing', async () => {
+  it('turns nothing with a click on a message of an item not followed, which says why on pointing at it', async () => {
     const sent: Sent = [];
     const { el } = await panel(sent, [], [], false, [], undefined, []);
-    const buttons = [...el.querySelectorAll<HTMLButtonElement>('.cw-message[data-reply] button.cw-read')];
-    expect(buttons).toHaveLength(3);
-    expect(buttons.map((b) => [b.disabled, b.title])).toEqual(Array(3).fill([true, REPLY_READ.notFollowed]));
-    act(() => buttons[0].click());
+    const replies = [...el.querySelectorAll<HTMLElement>('.cw-message[data-reply]')];
+    expect(replies).toHaveLength(3);
+    expect(replies.map((m) => [m.hasAttribute('data-turns'), m.title])).toEqual(Array(3).fill([false, REPLY_READ.notFollowed]));
+    act(() => replies[0].click());
+    expect(sent).toEqual([]);
+  });
+
+  it('turns nothing where the click is on a link or a diff inside a message, or ends a selection of its words', async () => {
+    const sent: Sent = [];
+    const { el } = await panel(sent, NEWS, [], true, [], undefined, UNREAD);
+    const reply = el.querySelector<HTMLElement>('.cw-message[data-reply="research_words/3"]') as HTMLElement;
+    const link = document.createElement('a');
+    link.href = '#';
+    reply.appendChild(link);
+    act(() => link.click());
+    const diff = document.createElement('div');
+    diff.className = 'cw-folded-diff';
+    reply.appendChild(diff);
+    act(() => diff.click());
+    const words = reply.querySelector('.status-word') as HTMLElement;
+    window.getSelection()?.selectAllChildren(words);
+    act(() => words.click());
+    window.getSelection()?.removeAllRanges();
+    await act(async () => {});
     expect(sent).toEqual([]);
   });
 
@@ -1951,7 +1971,10 @@ describe('the talk with the architect in the window', () => {
   /// The messages of the talk as the window draws them.
   const talkMessages = (el: HTMLElement) => [...architect(el).querySelectorAll<HTMLElement>('.cw-message')];
   /// What pointing at the mark of each message of the talk says.
-  const marks = (el: HTMLElement) => talkMessages(el).map((m) => m.querySelector('svg')?.getAttribute('aria-label'));
+  // What each message says on pointing at it: the owner's own, its mark of whether the architect answered; the
+  // architect's, whether it is read and what a click on it does.
+  const marks = (el: HTMLElement) =>
+    talkMessages(el).map((m) => (m.classList.contains('cw-message-owner') ? m.querySelector('svg')?.getAttribute('aria-label') : m.title));
 
   it('stands as a section named Architect before Agents, which was the discussion, and holds the talk in order, each message drawn as a message of Agents', async () => {
     const { el } = await talkPanel();
@@ -1971,9 +1994,10 @@ describe('the talk with the architect in the window', () => {
     // Each mark says whether the one the message is for has taken it in: the architect answered the owner's first words
     // and not the last, and the owner has read the architect's.
     expect(marks(el)).toEqual([TALK_WORDS.answered, REPLY_READ.read, TALK_WORDS.waiting]);
+    // Only the owner's own words carry a drawn mark; the architect's is told by its words and its ground alone.
     expect(talkMessages(el).map((m) => m.querySelector('svg')?.getAttribute('class'))).toEqual([
       'cw-taken',
-      'cw-taken',
+      undefined,
       'cw-waiting',
     ]);
     // The talk is no message of the cells: nothing of it is drawn in Agents.
@@ -1998,26 +2022,26 @@ describe('the talk with the architect in the window', () => {
     expect(architect(el).classList.contains('cw-fold-new')).toBe(false);
   });
 
-  it("marks a message of the architect read with a press on its mark, and unread again with a second, telling the console and the engine, and gives the owner's own words no such mark", async () => {
+  it("marks a message of the architect read with a click on it, and unread again with a second, telling the console and the engine, and turns nothing on the owner's own words", async () => {
     const { el, sent, unreads, render, item } = await talkPanel({ unread: [{ kind: 'talk', n: 2 }] });
-    expect(talkMessages(el).map((m) => m.querySelector('button.cw-read') !== null)).toEqual([false, true, false]);
-    act(() => talkMessages(el)[1].querySelector<HTMLButtonElement>('button.cw-read')?.click());
+    expect(talkMessages(el).map((m) => m.hasAttribute('data-turns'))).toEqual([false, true, false]);
+    act(() => talkMessages(el)[1].click());
     await act(async () => {});
     expect(sent).toEqual([[2, { kind: 'mark', of: { kind: 'talk', n: 2 }, read: true }]]);
     expect(unreads).toEqual([[]]);
     render({ ...item, work: { ...item.work, unreadMessages: [] } });
     expect(marks(el)[1]).toBe(REPLY_READ.read);
-    act(() => talkMessages(el)[1].querySelector<HTMLButtonElement>('button.cw-read')?.click());
+    act(() => talkMessages(el)[1].click());
     await act(async () => {});
     expect(sent.at(-1)).toEqual([2, { kind: 'mark', of: { kind: 'talk', n: 2 }, read: false }]);
     expect(unreads.at(-1)).toEqual([{ kind: 'talk', n: 2 }]);
   });
 
-  it("draws the marks of the architect's messages of an item not followed as marks only", async () => {
+  it("turns nothing with a click on the architect's messages of an item not followed, which say why", async () => {
     const { el, sent } = await talkPanel({ followed: false });
-    const mark = talkMessages(el)[1].querySelector<HTMLButtonElement>('button.cw-read') as HTMLButtonElement;
-    expect([mark.disabled, mark.title]).toEqual([true, REPLY_READ.notFollowed]);
-    act(() => mark.click());
+    const message = talkMessages(el)[1];
+    expect([message.hasAttribute('data-turns'), message.title]).toEqual([false, REPLY_READ.notFollowed]);
+    act(() => message.click());
     expect(sent).toEqual([]);
   });
 

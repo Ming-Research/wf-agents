@@ -199,13 +199,13 @@ describe('the replies the owner has not read, in the console', () => {
     await sleep(LONG_IN_VIEW_MS);
     expect(unread()).toHaveLength(2);
     expect(acts).toEqual([]);
-    // A press on the mark of each reply reads it, and the engine is told each mark; r reads nothing.
+    // A click on each reply reads it, and the engine is told each mark; r reads nothing.
     key('r');
     expect(acts).toEqual([]);
     const [first, second] = unread();
-    first.querySelector<HTMLButtonElement>('button.cw-read')?.click();
+    first.click();
     await expect.poll(() => unread().length, { timeout: 10_000 }).toBe(1);
-    second.querySelector<HTMLButtonElement>('button.cw-read')?.click();
+    second.click();
     await expect.poll(() => unread().length, { timeout: 10_000 }).toBe(0);
     expect(acts).toEqual([
       [expect.any(Number), { kind: 'mark', of: { kind: 'reply', block: 'research_words', at: 11 }, read: true }],

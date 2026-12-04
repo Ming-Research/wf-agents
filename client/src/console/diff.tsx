@@ -313,20 +313,27 @@ function compareHunk(hunk: Hunk, grammar: Grammar | null): Drawn[] {
 /// window's own tab: a row with its path, or with words that say it is the diff where the text above names the file.
 function Folded({ path, children }: { path: string | null; children: ReactNode }) {
   const [open, setOpen] = useState(false);
+  // The whole row opens and shuts the diff, not its words alone, and a click in the diff it opens does neither.
+  const press = (e: { target: EventTarget | null }) => {
+    const at = e.target instanceof Element ? e.target : null;
+    if (at?.closest('.opener') != null) return;
+    setOpen(!open);
+  };
   return (
-    <ListRow>
-      <button
-        type="button"
-        className={path === null ? 'cw-file' : 'mono cw-file'}
-        aria-expanded={open}
-        title={open ? 'Hide its diff' : 'Show its diff'}
-        onClick={() => setOpen(!open)}
-      >
-        {/* default: a file with no path of its own is named `The diff`, because the words above it name the file. */}
-        {path ?? 'The diff'}
-      </button>
-      {open && <div className="opener">{children}</div>}
-    </ListRow>
+    <div className="cw-folded-diff" onClick={press}>
+      <ListRow>
+        <button
+          type="button"
+          className={path === null ? 'cw-file' : 'mono cw-file'}
+          aria-expanded={open}
+          title={open ? 'Hide its diff' : 'Show its diff'}
+        >
+          {/* default: a file with no path of its own is named `The diff`, because the words above it name the file. */}
+          {path ?? 'The diff'}
+        </button>
+        {open && <div className="opener">{children}</div>}
+      </ListRow>
+    </div>
   );
 }
 

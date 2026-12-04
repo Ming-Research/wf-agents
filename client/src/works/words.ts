@@ -525,8 +525,8 @@ export const UNREAD_WORD = 'Unread';
 /// owner read it and what a click does, or why a click does nothing. A message of an item the owner does not follow is
 /// unread to none, and the engine marks none of them.
 export const REPLY_READ = {
-  unread: 'Not read: a click marks it read',
-  read: 'Read: a click marks it not read',
+  unread: 'Not read: a click on the message marks it read',
+  read: 'Read: a click on the message marks it not read',
   notFollowed: 'Follow the item to mark its messages read or not read',
 } as const;
 
