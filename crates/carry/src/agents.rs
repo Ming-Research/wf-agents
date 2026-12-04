@@ -1792,7 +1792,7 @@ impl Inner {
         let beside = (round.kept.spent_beside_rounds().iter())
             .map(|call| call.spent.took.usd_micros)
             .sum::<u64>();
-        let total = round.kept.spent.values().map(|s| s.usd_micros).sum::<u64>() + spent.took.usd_micros + beside;
+        let total = round.kept.spent.values().map(|s| s.took.usd_micros).sum::<u64>() + spent.took.usd_micros + beside;
         let dollars = |micros: u64| format!("{:.2}", micros as f64 / 1_000_000.0);
         let of = crate::projects::of(&self.projects, &round.item);
         (total > bar).then(|| {
@@ -4829,7 +4829,7 @@ mod tests {
         };
         let refused = agents.inner.fork(&none).await.expect_err("no account is in use");
         assert_eq!(refused.why, "No account is in use: choose one on the Settings view.");
-        assert_eq!(refused.spent, None, "nothing was run, and nothing cost");
+        assert_eq!(refused.took, None, "nothing was run, and nothing cost");
         assert!(!data.join("token").exists(), "nothing was run");
     }
 
