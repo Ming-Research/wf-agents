@@ -34,7 +34,7 @@
 //! path only by its name. An inline `#[cfg(test)] mod tests { }` does not make its file a test file. A `cfg` counts
 //! when it holds only in a test build: `test`, or an `all(..)` with `test` among its arguments. It parses only the
 //! sources that `may_declare_test_module` passes, which is a superset of the sources that declare a test module or
-//! are test whole.
+//! are test whole. In the walk of declarations, an item none of whose lines holds the word `mod` is not visited.
 
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
