@@ -126,7 +126,7 @@ export function barOf(page: WorkPage, now = Date.now()): string {
     if (s.kind !== 'run') continue;
     // default: a round with no end is still under way and is counted to now.
     for (const r of s.rounds) stretches.push([r.began, Math.max(r.began, r.ended ?? now), agent.has(s.cell)]);
-    for (const c of s.calls)
+    for (const c of s.halts)
       // default: a call with no end is still under way and is counted to now.
       if (c.what.kind === 'tool') stretches.push([c.made, Math.max(c.made, c.done ?? now), false]);
   }

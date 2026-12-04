@@ -1,7 +1,7 @@
 //! A cancelled work: its round under way is stopped, and the calls it rests at are withdrawn, each answered once; then
 //! what it held is let go.
 
-use decide::{CallId, Decision, End};
+use decide::{Decision, End, HaltId};
 use engine::Event;
 use service::{Act, Scripted};
 
@@ -41,7 +41,7 @@ async fn cancelling_at_the_owners_call_withdraws_it() {
     trial.until_the_owners_call(work).await;
     trial.act(work, Act::Cancel { why: None }).unwrap();
     assert_eq!(trial.decision(work), Decision::Ended(End::Cancelled));
-    assert_eq!(trial.work(work).results[&CallId(2)], Scripted::calls().withdrawn);
+    assert_eq!(trial.work(work).results[&HaltId(2)], Scripted::halts().withdrawn);
     assert_eq!(
         trial.step().await,
         Some(Event::Released),
@@ -66,7 +66,7 @@ async fn cancelling_at_a_tool_withdraws_it() {
     trial.act(work, Act::Cancel { why: None }).unwrap();
     assert_eq!(trial.decision(work), Decision::Ended(End::Cancelled));
     trial.step().await.unwrap();
-    assert_eq!(trial.work(work).results[&CallId(4)], Scripted::calls().withdrawn);
+    assert_eq!(trial.work(work).results[&HaltId(4)], Scripted::halts().withdrawn);
     assert_eq!(
         trial.step().await,
         Some(Event::Released),
@@ -99,15 +99,15 @@ async fn a_stop_after_a_cancel_stops_the_round_again() {
 // is asked for is withdrawn with the words given for it, whatever the tools say of the calls they stop.
 #[tokio::test(start_paused = true)]
 async fn the_owners_call_withdrawn_has_the_result_the_carriers_words_give_it() {
-    let calls = flow::agents::Calls {
+    let halts = flow::agents::Halts {
         withdrawn: "WITHDRAWN: another word".to_string(),
-        ..Scripted::calls()
+        ..Scripted::halts()
     };
-    assert_ne!(calls.withdrawn, Scripted::calls().withdrawn);
-    let mut trial = Trial::with_calls(calls.clone());
+    assert_ne!(halts.withdrawn, Scripted::halts().withdrawn);
+    let mut trial = Trial::with_halts(halts.clone());
     let (_, work) = trial.add("Greet the user", &[]);
     trial.act(work, Act::Resume).unwrap();
     trial.until_the_owners_call(work).await;
     trial.act(work, Act::Cancel { why: None }).unwrap();
-    assert_eq!(trial.work(work).results[&CallId(2)], calls.withdrawn);
+    assert_eq!(trial.work(work).results[&HaltId(2)], halts.withdrawn);
 }

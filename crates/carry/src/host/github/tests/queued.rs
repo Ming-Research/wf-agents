@@ -234,7 +234,7 @@ async fn a_started_run_whose_jobs_wait_for_a_runner_is_not_timed_while_they_wait
     hub.github().hold_runners();
     hub.github().runs_go_on();
     let (to, mut came) = tokio::sync::mpsc::unbounded_channel();
-    let reply = service::CallReply::new(WORK, CallId(2), to);
+    let reply = service::CallReply::new(WORK, HaltId(2), to);
     let saying = reply.saying();
     let held: Held<u8, service::CallReply> = Held::new();
     let mut stop = held.hold(1, reply).expect("held").saying(saying);

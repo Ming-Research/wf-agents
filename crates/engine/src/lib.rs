@@ -55,6 +55,6 @@ pub use handle::{
 };
 pub use held::{held, sends_back};
 pub use work::{
-    Ask, Back, Call, Fill, Filled, Given, Handed, LaunchId, Moment, Question, Ran, RanOn, Session, Spent, Taken, Time,
+    Ask, Back, Fill, Filled, Given, Halt, Handed, LaunchId, Moment, Question, Ran, RanOn, Session, Spent, Taken, Time,
     Took, Way, Why, Work,
 };

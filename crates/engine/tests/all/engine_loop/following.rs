@@ -164,7 +164,7 @@ fn a_work_that_waits_on_the_owner_is_not_followed_for_that_reason() {
     // The third return reaches the limit: the owner is called and the work waits on them.
     let effects = w.returns(write, wanting());
     assert!(
-        matches!(effects.as_slice(), [Effect::Call { .. }]),
+        matches!(effects.as_slice(), [Effect::Halt { .. }]),
         "the work does not wait on the owner: {effects:?}"
     );
     assert!(w.work.records.follows.is_empty(), "{:?}", w.work.records.follows);

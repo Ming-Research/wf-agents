@@ -71,7 +71,7 @@ mod migrations_build;
 use std::path::Path;
 use std::time::Duration;
 
-use decide::{BlockId, CallId, Pauser, RunId, Seq};
+use decide::{BlockId, HaltId, Pauser, RunId, Seq};
 use rusqlite::config::DbConfig;
 use rusqlite::{CachedStatement, Connection, OptionalExtension, Params, TransactionBehavior};
 use work::{Actor, LaunchId, Time, Work};
@@ -314,7 +314,7 @@ pub enum Entry {
     /// first round being one.
     Round { run: RunId, round: usize },
     /// What a call is, or its result.
-    Call(CallId),
+    Halt(HaltId),
 }
 
 /// How a work given to be saved differs from what the store holds.
@@ -361,7 +361,7 @@ impl std::fmt::Display for Fault {
                     Entry::At(at) => format!("place {}", at.0),
                     Entry::Version { block, at } => format!("the version of {block} at place {}", at.0),
                     Entry::Round { run, round } => format!("round {round} of run {}", run.0),
-                    Entry::Call(call) => format!("call {}", call.0),
+                    Entry::Halt(halt) => format!("halt {}", halt.0),
                 };
                 write!(
                     f,

@@ -102,7 +102,7 @@ async fn what_another_cell_commits_while_the_build_waits_for_its_call_is_none_of
     let mut real = Real::open(On::Testing, fake, None, "true");
     let work = real.add().await;
     real.act(work, Act::Resume);
-    real.until(|real| !real.work(work).records.called.is_empty()).await;
+    real.until(|real| !real.work(work).records.halted.is_empty()).await;
     let dir = real.place(work).dir;
     std::fs::write(dir.join("other.txt"), "Another cell's file.\n").expect("the file is written");
     git_in(&dir, &["add", "other.txt"]);
@@ -308,7 +308,7 @@ async fn the_run_entered_for_the_results_is_sent_back_for_its_own_file_and_not_f
     let mut real = Real::open(On::Testing, fake, None, "true");
     let work = real.add().await;
     real.act(work, Act::Resume);
-    real.until(|real| !real.work(work).records.called.is_empty()).await;
+    real.until(|real| !real.work(work).records.halted.is_empty()).await;
     let dir = real.place(work).dir;
     let other = commit_as_another_cell(&dir, "other.txt");
     let sent_back = |real: &Real| {

@@ -18,7 +18,7 @@ fn a_pause_holds_back_nothing_that_begins_no_round() {
     let s = spec();
     assert_eq!(step_paused(vec![under_way()], &s), Step::UnderWay);
     assert_eq!(step_paused(vec![asks(2)], &s), finish_asking());
-    let rest = Step::Rest { calls: vec![CallId(1)] };
+    let rest = Step::Rest { halts: vec![HaltId(1)] };
     let waiting = waited_after(Failure::Passing, &[(1, false)]);
     assert_eq!(step_paused(vec![waiting], &s), rest);
     assert_eq!(

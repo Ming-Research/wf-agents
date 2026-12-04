@@ -11,7 +11,7 @@
 
 use std::collections::BTreeMap;
 
-use decide::{CallId, RunId, Seq};
+use decide::{HaltId, RunId, Seq};
 use serde::{Deserialize, Serialize};
 
 use crate::{Spent, Work};
@@ -77,7 +77,7 @@ pub enum Left {
     /// The project's check, run by a round of an engine's act, its number in its run, the first being one.
     Act { run: RunId, round: usize },
     /// The project's check, run for a call of a tool.
-    Call { call: CallId },
+    Call { call: HaltId },
     /// A keep-warm ping of the session of this number of the line, its sessions counted from none.
     Ping { line: String, session: u32 },
     /// A fork of the session of the round of this number of the run, the first being one, as [`crate::Forked`] names

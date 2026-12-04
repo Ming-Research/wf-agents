@@ -225,7 +225,7 @@ async fn a_round_under_way_is_given_its_message_and_nothing_back() {
     let running = keeping(BTreeMap::from([((2, 1, 4), told)]));
     let router = &running.router;
     greeted(router).await;
-    let answer = json!({ "kind": "goOn", "call": 2 });
+    let answer = json!({ "kind": "goOn", "halt": 2 });
     assert_eq!(
         post(router, "/api/v1/works/2/acts", &answer).await.0,
         StatusCode::NO_CONTENT

@@ -34,7 +34,7 @@ const source: Source = {
   loadChanges: never,
   loadDiff: never,
   loadSystem: never,
-  loadCall: never,
+  loadHalt: never,
   loadTalk: never,
   sayInTalk: never,
   act: async () => null,

@@ -243,7 +243,7 @@ fn a_cell_held_by_its_question_that_asked_for_a_tool_answering_the_owner_is_ente
                 Waited::Answer {
                     question: "which".to_string()
                 },
-                Waited::Call { call, on: None }
+                Waited::Halt { halt: call, on: None }
             ],
         }
     );
@@ -256,7 +256,7 @@ fn a_cell_held_by_its_question_that_asked_for_a_tool_answering_the_owner_is_ente
         because,
         vec![
             changed("spoken to research", None, false),
-            Cause::Results { calls: vec![call] }
+            Cause::Results { halts: vec![call] }
         ]
     );
     // The run given the result answers the owner and goes on waiting, held to nothing its cell must write.

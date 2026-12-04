@@ -139,12 +139,12 @@ async fn given_of(sim: &Sim, result: &str, dir: &Path) -> String {
         name: VERSION.to_string(),
         input: String::new(),
     };
-    work.calls.insert(CallId(900), Call::Asked(ask));
-    work.results.insert(CallId(900), result.to_string());
+    work.halts.insert(HaltId(900), Halt::Asked(ask));
+    work.results.insert(HaltId(900), result.to_string());
     let given = super::given(&sim.flow, &beside(), &work, dir)
         .await
         .expect("the results are given");
-    given[&CallId(900)].clone()
+    given[&HaltId(900)].clone()
 }
 
 // A request for a version of a datum the asking cell is given, by its number among the datum's versions, keeps that
@@ -242,7 +242,7 @@ async fn a_version_is_given_whole_as_far_as_a_message_gives_one_and_past_that_cu
     let (sim, _, review) = reviewed(&long);
     let kept = asked(&sim, &review, r#"{"block": "plan", "version": 2}"#);
     let given = given_of(&sim, &kept, dir.path()).await;
-    let file = super::super::file_of(dir.path(), CallId(900));
+    let file = super::super::file_of(dir.path(), HaltId(900));
     assert!(given.len() < bound + 1_000, "{} bytes", given.len());
     let heading = "## `plan`, version 2, written on the line `engineer`\n\n```\n";
     assert!(
@@ -280,7 +280,7 @@ async fn a_version_as_long_as_a_message_gives_whole_is_given_whole_by_the_tool()
     let (sim, _, review) = reviewed(&at);
     let kept = asked(&sim, &review, r#"{"block": "plan", "version": 2}"#);
     let given = given_of(&sim, &kept, dir.path()).await;
-    let file = super::super::file_of(dir.path(), CallId(900));
+    let file = super::super::file_of(dir.path(), HaltId(900));
     assert!(
         !given.contains("cut here") && given.ends_with(&format!("{at}\n```")),
         "{}",

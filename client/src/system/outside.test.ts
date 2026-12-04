@@ -37,7 +37,7 @@ describe('what the System view says of the commits outside the flow', () => {
 
   it('says why a project cannot be said of, and the works the count does not reach back past', () => {
     expect(cannotWords({ kind: 'without' })).toContain('no pull requests');
-    const said = cannotWords({ kind: 'unread', since: AT, why: 'git failed' });
+    const said = cannotWords({ kind: 'unreadable', since: AT, why: 'git failed' });
     expect(said).toContain('have not been read since');
     expect(said).toContain('git failed');
     expect(untoldWords(main())).toBeNull();

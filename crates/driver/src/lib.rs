@@ -121,6 +121,8 @@ pub mod load;
 
 pub mod main_line;
 
+pub mod news;
+
 pub mod nightly;
 
 pub mod owner;
@@ -138,8 +140,6 @@ pub mod time;
 pub mod timed;
 
 mod turn;
-
-pub mod unread;
 
 pub mod usage;
 
@@ -170,7 +170,7 @@ use store::{
 use turn::Turned;
 use versions::Installed;
 pub use versions::{Misread, On};
-use work::{Acted, Actor, Ask, Call, KeptTime, LaunchId, Moment, Taken, Time, TurnSpan, Work};
+use work::{Acted, Actor, Ask, Halt, KeptTime, LaunchId, Moment, Taken, Time, TurnSpan, Work};
 
 pub use budget::Budget;
 pub use changes::{Asked, Children, Crowded, NotMade, NotMain, Orphan, Planned, Unchangeable, parentless};
@@ -311,7 +311,7 @@ pub fn faults(flow: &Compiled) -> Vec<String> {
         ("refused_why.not_at_its_limit", &waits.refused_why.not_at_its_limit),
         ("refused_why.no_round_under_way", &waits.refused_why.no_round_under_way),
         ("refused_why.no_such_round", &waits.refused_why.no_such_round),
-        ("refused_why.no_such_call", &waits.refused_why.no_such_call),
+        ("refused_why.no_such_halt", &waits.refused_why.no_such_halt),
         ("refused_why.already_done", &waits.refused_why.already_done),
         ("refused_why.no_such_line", &waits.refused_why.no_such_line),
         ("refused_why.not_to_release", &waits.refused_why.not_to_release),
@@ -367,7 +367,7 @@ pub fn faults(flow: &Compiled) -> Vec<String> {
         ("refused_why.not_installed", &waits.refused_why.not_installed),
         ("refused_why.without_end", &waits.refused_why.without_end),
         ("stray_todo.a_round", &waits.stray_todo.a_round),
-        ("stray_todo.a_call", &waits.stray_todo.a_call),
+        ("stray_todo.a_halt", &waits.stray_todo.a_halt),
         ("stray_todo.a_withdrawing", &waits.stray_todo.a_withdrawing),
         ("stray_todo.a_telling", &waits.stray_todo.a_telling),
         ("stray_todo.a_stopping", &waits.stray_todo.a_stopping),
@@ -377,7 +377,7 @@ pub fn faults(flow: &Compiled) -> Vec<String> {
         ("stray_why.no_cell", &waits.stray_why.no_cell),
         ("stray_why.no_run", &waits.stray_why.no_run),
         ("stray_why.no_given", &waits.stray_why.no_given),
-        ("stray_why.no_call", &waits.stray_why.no_call),
+        ("stray_why.no_halt", &waits.stray_why.no_halt),
         ("observed.ended", &waits.observed.ended),
         ("observed.stopping", &waits.observed.stopping),
         ("observed.title", &waits.observed.title),
@@ -396,7 +396,7 @@ pub fn faults(flow: &Compiled) -> Vec<String> {
         ("observed.hold_title", &waits.observed.hold_title),
         ("observed.hold_text", &waits.observed.hold_text),
         ("observed.load_runners", &waits.observed.load_runners),
-        ("observed.load_runners_unread", &waits.observed.load_runners_unread),
+        ("observed.load_runners_unlisted", &waits.observed.load_runners_unlisted),
         ("paused.cache_miss_fault", &waits.paused.cache_miss_fault),
         ("paused.cache_miss_unknown", &waits.paused.cache_miss_unknown),
         ("paused.batch_owner", &waits.paused.batch_owner),
@@ -563,7 +563,7 @@ pub struct Driver {
     /// the run of looks that could not, and why the latest could not: what the outside says at a moment, kept only in
     /// memory and read by nothing that decides. A head read ends it ([`Driver::outside`]); lost in a stop, it is said
     /// again at the next look.
-    unread_main: BTreeMap<String, (Time, String)>,
+    unreadable_main: BTreeMap<String, (Time, String)>,
     /// What the watch of each project's main last said of its first-parent commits ([`main_line`]): what the outside
     /// says at a moment, kept only in memory and read by nothing that decides; lost in a stop, it is said again at the
     /// next look.
@@ -586,9 +586,9 @@ pub struct Driver {
     unreadable: Vec<(WorkNumber, Refused)>,
 }
 
-/// A project whose main's head could not be read: since when, and why ([`Driver::main_unread`]).
+/// A project whose main's head could not be read: since when, and why ([`Driver::main_unreadable`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct UnreadMain {
+pub struct UnreadableMain {
     pub project: String,
     pub since: Time,
     pub why: String,
@@ -847,7 +847,7 @@ enum Standing {
 }
 
 /// Why a step of a work did not go through.
-enum Halt {
+enum StepFailed {
     /// The engine's loop refused what happened. The work in memory is the work as the store keeps it, nothing that was
     /// done to it for this being left.
     Refused(Refused),
@@ -1234,7 +1234,7 @@ impl Driver {
             fork_tool: tools.fork,
             checked: BTreeMap::new(),
             looked_at_host: None,
-            unread_main: BTreeMap::new(),
+            unreadable_main: BTreeMap::new(),
             main_lines: BTreeMap::new(),
             ticked: None,
             answered: BTreeSet::new(),
@@ -1402,12 +1402,12 @@ impl Driver {
                             todos.extend(effects.into_iter().map(|effect| held.todo(effect)));
                             continue;
                         }
-                        Err(Halt::Store(fault)) => return Err(Fault::Store(fault)),
+                        Err(StepFailed::Store(fault)) => return Err(Fault::Store(fault)),
                         // What the work refuses pauses it, and nothing else: the others are looked at as they were.
-                        Err(Halt::Refused(refused)) => {
+                        Err(StepFailed::Refused(refused)) => {
                             pause_refused_in(store.as_mut(), held, policy.as_ref(), now, &from, &refused, leave)
                         }
-                        Err(Halt::Unsaved(fault)) => {
+                        Err(StepFailed::Unsaved(fault)) => {
                             pause_unsaved_in(store.as_mut(), held, policy.as_ref(), now, &fault, leave)
                         }
                     };
@@ -2000,21 +2000,21 @@ impl Driver {
     }
 
     /// Whether the call of the work is a call of the tool that runs the project's tests.
-    fn runs_tests(&self, work: WorkNumber, call: decide::CallId) -> bool {
+    fn runs_tests(&self, work: WorkNumber, call: decide::HaltId) -> bool {
         self.works.get(&work).is_some_and(|held| {
             matches!(
-                held.work.calls.get(&call),
-                Some(Call::Asked(Ask::Tool { name, .. })) if name == timed::RUN_TESTS
+                held.work.halts.get(&call),
+                Some(Halt::Asked(Ask::Tool { name, .. })) if name == timed::RUN_TESTS
             )
         })
     }
 
-    /// Whether the call of the work is a call of the tool that asks a fork of a round.
-    fn asks_fork(&self, work: WorkNumber, call: decide::CallId) -> bool {
+    /// Whether the halt of the work is a call of the tool that asks a fork of a round.
+    fn asks_fork(&self, work: WorkNumber, call: decide::HaltId) -> bool {
         self.works.get(&work).is_some_and(|held| {
             matches!(
-                held.work.calls.get(&call),
-                Some(Call::Asked(Ask::Tool { name, .. })) if name == timed::FORK
+                held.work.halts.get(&call),
+                Some(Halt::Asked(Ask::Tool { name, .. })) if name == timed::FORK
             )
         })
     }
@@ -2271,8 +2271,8 @@ impl Driver {
         }
         // A call of the tool that runs the project's tests ended: what the work's runs said of the tests' times, and
         // what the call asked for and gave, are told to the cells that read them, once the call's own record is kept.
-        let tested = matches!(&event, Event::Done { call, .. } if self.runs_tests(work, *call));
-        let forked = matches!(&event, Event::Done { call, .. } if self.asks_fork(work, *call));
+        let tested = matches!(&event, Event::Done { halt: call, .. } if self.runs_tests(work, *call));
+        let forked = matches!(&event, Event::Done { halt: call, .. } if self.asks_fork(work, *call));
         let gate = match begins_a_wait {
             Some(held) => self.gate_of(work).and(held),
             None => self.gate_of(work),
@@ -2293,12 +2293,12 @@ impl Driver {
             acted,
         ) {
             Ok((effects, _)) => todos.extend(effects.into_iter().map(|effect| held.todo(effect))),
-            Err(Halt::Refused(refused)) => return Err(Failed::refused(&held.flow, refused)),
+            Err(StepFailed::Refused(refused)) => return Err(Failed::refused(&held.flow, refused)),
             // The store did not take the work as the engine held it, and nothing of what happened was kept: the work
             // is as the store keeps it, and what was asked is refused. Whoever asked pauses the work
             // ([`Driver::pause_unsaved`]), as it does for a refusal.
-            Err(Halt::Unsaved(fault)) => return Err(Failed::Unsaved(fault)),
-            Err(Halt::Store(fault)) => return Err(self.stop(Fault::Store(fault), false)),
+            Err(StepFailed::Unsaved(fault)) => return Err(Failed::Unsaved(fault)),
+            Err(StepFailed::Store(fault)) => return Err(self.stop(Fault::Store(fault), false)),
         }
         if moves_mains {
             match self.store.mains() {
@@ -3539,9 +3539,9 @@ impl Driver {
                 todos.extend(effects.into_iter().map(|effect| held.todo(effect)));
                 return Ok(changed);
             }
-            Err(Halt::Store(fault)) => return Err(Fault::Store(fault)),
+            Err(StepFailed::Store(fault)) => return Err(Fault::Store(fault)),
             // What the work refuses pauses it, and nothing else: every other work goes on.
-            Err(Halt::Refused(refused)) => pause_refused_in(
+            Err(StepFailed::Refused(refused)) => pause_refused_in(
                 self.store.as_mut(),
                 held,
                 self.policy.as_ref(),
@@ -3550,7 +3550,7 @@ impl Driver {
                 &refused,
                 leave,
             ),
-            Err(Halt::Unsaved(fault)) => {
+            Err(StepFailed::Unsaved(fault)) => {
                 pause_unsaved_in(self.store.as_mut(), held, self.policy.as_ref(), now, &fault, leave)
             }
         };
@@ -3562,16 +3562,17 @@ impl Driver {
     /// at the time the caller's clock gives. It holds back no work and writes nothing: the block of main keeps the
     /// last head that was read. The time it has not been read since is that of the first look of the run of looks that
     /// could not, and the reason is the latest's.
-    pub fn main_unread(&mut self, now: Time, project: &str, why: &str) {
-        // default: an unread head of main keeps the time of its first look, and the first look is now.
-        let since = self.unread_main.get(project).map_or(now, |(since, _)| *since);
-        self.unread_main.insert(project.to_string(), (since, why.to_string()));
+    pub fn main_unreadable(&mut self, now: Time, project: &str, why: &str) {
+        // default: an unreadable head of main keeps the time of its first look, and the first look is now.
+        let since = self.unreadable_main.get(project).map_or(now, |(since, _)| *since);
+        self.unreadable_main
+            .insert(project.to_string(), (since, why.to_string()));
     }
 
     /// Each project whose main's head its watch could not read at its latest look, in the order of their names.
-    pub fn unread_main(&self) -> Vec<UnreadMain> {
-        (self.unread_main.iter())
-            .map(|(project, (since, why))| UnreadMain {
+    pub fn unreadable_main(&self) -> Vec<UnreadableMain> {
+        (self.unreadable_main.iter())
+            .map(|(project, (since, why))| UnreadableMain {
                 project: project.clone(),
                 since: *since,
                 why: why.clone(),
@@ -3607,7 +3608,7 @@ impl Driver {
         }
         // A head said is a head read: what it could not be is over.
         if source == MAIN {
-            self.unread_main.remove(project);
+            self.unreadable_main.remove(project);
         }
         let mut todos = Vec::new();
         let (mut failed, mut written) = (None, false);
@@ -3623,7 +3624,7 @@ impl Driver {
                 continue;
             };
             // default: works of other projects or sources are skipped as documented, every work has a gate, and a head
-            // said now ends the unread record.
+            // said now ends the unreadable record.
             let gate = gates.get(number).cloned().unwrap_or_default();
             if held.standing != Standing::Going || held.item.project.as_deref() != Some(project) {
                 continue;
@@ -3663,8 +3664,8 @@ impl Driver {
                     todos.extend(effects.into_iter().map(|effect| held.todo(effect)));
                     continue;
                 }
-                Err(Halt::Store(fault)) => Err(fault),
-                Err(Halt::Refused(refused)) => pause_refused_in(
+                Err(StepFailed::Store(fault)) => Err(fault),
+                Err(StepFailed::Refused(refused)) => pause_refused_in(
                     self.store.as_mut(),
                     held,
                     self.policy.as_ref(),
@@ -3673,7 +3674,7 @@ impl Driver {
                     &refused,
                     leave,
                 ),
-                Err(Halt::Unsaved(fault)) => {
+                Err(StepFailed::Unsaved(fault)) => {
                     pause_unsaved_in(self.store.as_mut(), held, self.policy.as_ref(), now, &fault, leave)
                 }
             };
@@ -4513,9 +4514,9 @@ impl Driver {
                     todos.extend(effects.into_iter().map(|effect| held.todo(effect)));
                     continue;
                 }
-                Err(Halt::Store(fault)) => return Err(Fault::Store(fault)),
+                Err(StepFailed::Store(fault)) => return Err(Fault::Store(fault)),
                 // What the work refuses pauses it, and nothing else: the others are given their turn and slots.
-                Err(Halt::Refused(refused)) => pause_refused_in(
+                Err(StepFailed::Refused(refused)) => pause_refused_in(
                     self.store.as_mut(),
                     held,
                     self.policy.as_ref(),
@@ -4524,7 +4525,7 @@ impl Driver {
                     &refused,
                     leave,
                 ),
-                Err(Halt::Unsaved(fault)) => {
+                Err(StepFailed::Unsaved(fault)) => {
                     pause_unsaved_in(self.store.as_mut(), held, self.policy.as_ref(), now, &fault, leave)
                 }
             };
@@ -4578,9 +4579,9 @@ impl Driver {
                     todos.extend(effects.into_iter().map(|effect| held.todo(effect)));
                     continue;
                 }
-                Err(Halt::Store(fault)) => return Err(Fault::Store(fault)),
+                Err(StepFailed::Store(fault)) => return Err(Fault::Store(fault)),
                 // What the work refuses pauses it, and nothing else: the others are given their turn and slots.
-                Err(Halt::Refused(refused)) => pause_refused_in(
+                Err(StepFailed::Refused(refused)) => pause_refused_in(
                     self.store.as_mut(),
                     held,
                     self.policy.as_ref(),
@@ -4589,7 +4590,7 @@ impl Driver {
                     &refused,
                     leave,
                 ),
-                Err(Halt::Unsaved(fault)) => {
+                Err(StepFailed::Unsaved(fault)) => {
                     pause_unsaved_in(self.store.as_mut(), held, self.policy.as_ref(), now, &fault, leave)
                 }
             };
@@ -4870,7 +4871,7 @@ fn step(
     event: Event,
     (room, gate): (Room, Hold),
     acted: Option<&Acted>,
-) -> Result<(Vec<Effect>, bool), Halt> {
+) -> Result<(Vec<Effect>, bool), StepFailed> {
     let before = held.work.tick();
     // A work that ended on a version not installed, or on none kept, takes what no flow decides, by its end alone.
     if let Some(end) = held.on.end() {
@@ -4885,7 +4886,7 @@ fn step(
                 if held.work.tick() != before {
                     reload(store, held, policy)?;
                 }
-                return Err(Halt::Refused(refused));
+                return Err(StepFailed::Refused(refused));
             }
         };
         let grew = held.work.tick() != before;
@@ -4916,7 +4917,7 @@ fn step(
         // The deciding code goes round without end on the work's records: what was done to the work for this is let
         // go, the work is held at fault as the store keeps it, nothing more is decided of it, and the rest go on.
         Err(engine::Refused::WithoutEnd(_)) => {
-            let mut kept = store.load(held.head.number).map_err(Halt::Store)?;
+            let mut kept = store.load(held.head.number).map_err(StepFailed::Store)?;
             kept.read_through(&held.work.readings);
             held.hold_at_fault(kept, policy);
             return Ok((Vec::new(), true));
@@ -4925,7 +4926,7 @@ fn step(
             if held.work.tick() != before {
                 reload(store, held, policy)?;
             }
-            return Err(Halt::Refused(refused));
+            return Err(StepFailed::Refused(refused));
         }
     };
     let grew = held.work.tick() != before;
@@ -4948,28 +4949,28 @@ fn stamp(work: &mut Work, before: Seq, acted: Option<&Acted>) {
 }
 
 /// Brings the work in memory to the work as the store keeps it, what was done to it since being let go.
-fn reload(store: &mut dyn Storage, held: &mut Held, policy: Option<&Policy>) -> Result<(), Halt> {
-    let mut kept = store.load(held.head.number).map_err(Halt::Store)?;
+fn reload(store: &mut dyn Storage, held: &mut Held, policy: Option<&Policy>) -> Result<(), StepFailed> {
+    let mut kept = store.load(held.head.number).map_err(StepFailed::Store)?;
     kept.read_through(&held.work.readings);
     held.work = kept;
-    held.update(policy).map_err(Halt::Refused)?;
+    held.update(policy).map_err(StepFailed::Refused)?;
     Ok(())
 }
 
 /// Keeps the work as the driver holds it, which has grown. Where the store does not take it, because it differs from the
 /// rows the store keeps or has a value that cannot be written, nothing of it was saved and the store is sound: the work
 /// in memory is brought to the work as the store keeps it. Any other failure of the store leaves the work ahead of it.
-fn keep(store: &mut dyn Storage, held: &mut Held, policy: Option<&Policy>) -> Result<(), Halt> {
+fn keep(store: &mut dyn Storage, held: &mut Held, policy: Option<&Policy>) -> Result<(), StepFailed> {
     match store.save(held.head.number, &held.work) {
         Ok(()) => {
-            held.update(policy).map_err(Halt::Refused)?;
+            held.update(policy).map_err(StepFailed::Refused)?;
             Ok(())
         }
         Err(fault @ (store::Fault::Diverged { .. } | store::Fault::Value { .. })) => {
             reload(store, held, policy)?;
-            Err(Halt::Unsaved(fault))
+            Err(StepFailed::Unsaved(fault))
         }
-        Err(fault) => Err(Halt::Store(fault)),
+        Err(fault) => Err(StepFailed::Store(fault)),
     }
 }
 
@@ -4995,13 +4996,13 @@ fn pause_in(
     };
     match step(store, held, policy, now, paused, (room, gate), None) {
         Ok((effects, _)) => Ok(effects.into_iter().map(|effect| held.todo(effect)).collect()),
-        Err(Halt::Refused(_) | Halt::Unsaved(_)) => {
+        Err(StepFailed::Refused(_) | StepFailed::Unsaved(_)) => {
             let mut kept = store.load(held.head.number)?;
             kept.read_through(&held.work.readings);
             held.hold_at_fault(kept, policy);
             Ok(Vec::new())
         }
-        Err(Halt::Store(fault)) => Err(fault),
+        Err(StepFailed::Store(fault)) => Err(fault),
     }
 }
 

@@ -3,7 +3,7 @@
 
 use decide::run::Limit;
 use decide::{BlockId, Seq};
-use engine::{Back, Call, Given, Moment};
+use engine::{Back, Given, Halt, Moment};
 use store::{Divergence, Entry, Fault};
 
 use super::*;
@@ -65,13 +65,13 @@ fn changes() -> Vec<Change> {
             ("returned", Entry::At(e.at))
         },
         |w| {
-            let e = &mut w.records.called[0];
+            let e = &mut w.records.halted[0];
             e.on = if e.on.is_some() { None } else { Some(Who::Owner) };
-            ("called", Entry::At(e.at))
+            ("halted", Entry::At(e.at))
         },
         |w| {
             let e = &mut w.records.done[0];
-            e.call = CallId(999);
+            e.halt = HaltId(999);
             ("done", Entry::At(e.at))
         },
         |w| {
@@ -163,14 +163,14 @@ fn changes() -> Vec<Change> {
             ("back", Entry::Round { run, round })
         },
         |w| {
-            let (call, what) = w.calls.iter_mut().next().expect("a call");
-            *what = Call::AtLimit(Limit::Calls { made: 99 });
-            ("calls", Entry::Call(*call))
+            let (call, what) = w.halts.iter_mut().next().expect("a call");
+            *what = Halt::AtLimit(Limit::Calls { made: 99 });
+            ("halts", Entry::Halt(*call))
         },
         |w| {
             let (call, result) = w.results.iter_mut().next().expect("a result");
             result.push_str(", changed");
-            ("results", Entry::Call(*call))
+            ("results", Entry::Halt(*call))
         },
         |w| {
             let (&(run, round), spent) = w.spent.iter_mut().next().expect("a cost");
@@ -221,7 +221,7 @@ fn removals() -> Vec<Change> {
         |w| ("started", Entry::At(w.records.started.pop().expect("a run").at)),
         |w| ("rounds", Entry::At(w.records.rounds.pop().expect("a round").at)),
         |w| ("returned", Entry::At(w.records.returned.pop().expect("a return").at)),
-        |w| ("called", Entry::At(w.records.called.pop().expect("a call").at)),
+        |w| ("halted", Entry::At(w.records.halted.pop().expect("a halt").at)),
         |w| ("done", Entry::At(w.records.done.pop().expect("a result").at)),
         |w| ("finished", Entry::At(w.records.finished.pop().expect("a finish").at)),
         |w| {
@@ -257,8 +257,8 @@ fn removals() -> Vec<Change> {
             let ((run, round), _) = w.back.pop_last().expect("a round come back");
             ("back", Entry::Round { run, round })
         },
-        |w| ("calls", Entry::Call(w.calls.pop_last().expect("a call").0)),
-        |w| ("results", Entry::Call(w.results.pop_last().expect("a result").0)),
+        |w| ("halts", Entry::Halt(w.halts.pop_last().expect("a halt").0)),
+        |w| ("results", Entry::Halt(w.results.pop_last().expect("a result").0)),
         |w| {
             let ((run, round), _) = w.spent.pop_last().expect("a cost");
             ("spent", Entry::Round { run, round })

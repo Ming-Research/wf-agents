@@ -9,11 +9,11 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use decide::{BlockId, CallId, RunId};
+use decide::{BlockId, HaltId, RunId};
 use flow::Compiled;
 use flow::agents::{Agents, ResultGiven, fill};
 use serde::Deserialize;
-use work::{Ask, Call, Gave, VERSION};
+use work::{Ask, Gave, Halt, VERSION};
 
 /// The names of the tool's texts, each of which its file must give: where the request cannot be read, where it names a
 /// datum the cell is not given, where it names a number the datum has no version of, and after a version given cut.
@@ -105,12 +105,12 @@ pub async fn given(
     beside: &Agents,
     work: &work::Work,
     dir: &Path,
-) -> Result<BTreeMap<CallId, String>, String> {
+) -> Result<BTreeMap<HaltId, String>, String> {
     let content_bytes = beside.given.bound.content_bytes;
     let cut_words = text(beside, "cut").to_string();
     let mut out = BTreeMap::new();
-    for (call, asked) in &work.calls {
-        let Call::Asked(Ask::Tool { name, .. }) = asked else {
+    for (call, asked) in &work.halts {
+        let Halt::Asked(Ask::Tool { name, .. }) = asked else {
             continue;
         };
         let Some(result) = (name == VERSION).then(|| work.results.get(call)).flatten() else {

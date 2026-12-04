@@ -60,7 +60,7 @@ function sources(
     loadSystem: async () => {
       throw new Error('not read here');
     },
-    loadCall: async () => {
+    loadHalt: async () => {
       throw new Error('not read here');
     },
     loadTalk: async () => {
@@ -362,7 +362,7 @@ describe('the System view', () => {
           waiting: [184],
         },
       ],
-      unreadMain: [
+      unreadableMain: [
         { project: 'Firn-wf', since: Date.now() - 600_000, why: 'GitHub answered 502' },
         { project: 'Other', since: Date.now() - 60_000, why: 'the network is down' },
       ],
@@ -409,7 +409,7 @@ describe('the System view', () => {
           ],
         },
         { project: 'Local', untold: [], commits: [], unreachable: [], cannot: { kind: 'without' } },
-        { project: 'Down', untold: [], commits: [], unreachable: [], cannot: { kind: 'unread', since: at, why: 'git failed' } },
+        { project: 'Down', untold: [], commits: [], unreachable: [], cannot: { kind: 'unreadable', since: at, why: 'git failed' } },
       ],
     });
     const { container } = draw(<SystemView period="week" />, s);
@@ -571,7 +571,7 @@ describe('the System view', () => {
     expect(texts(now.querySelectorAll('table')[0], 'thead th')).toEqual(['Work', 'Item', 'Project', 'Cell', 'Since', ...CALLS]);
   });
 
-  it('counts a work whose state could not be worked out in a tile of its own and lists it there, not among the halted', async () => {
+  it('counts a work whose state could not be worked out in a tile of its own and lists it there, not among the stuck', async () => {
     const s = sources();
     const items = fixtureItems();
     const first = items.items.find((i) => standingOf(i.work) === 'due' || standingOf(i.work) === 'paused') as Item;
@@ -594,7 +594,7 @@ describe('the System view', () => {
     const among = (standing: string) => broken.items.filter((i) => standingOf(i.work) === standing).length;
     expect(among('broken')).toBe(1);
     expect(count(STANDING_WORDS.broken.name)).toBe('1');
-    expect(count(STANDING_WORDS.halted.name)).toBe(String(among('halted')));
+    expect(count(STANDING_WORDS.stuck.name)).toBe(String(among('stuck')));
     const tile = [...now.querySelectorAll('button.tile')].find((t) => t.textContent?.includes('Broken')) as HTMLElement;
     act(() => tile.click());
     const list = now.querySelector('table[aria-label="Broken"]');
@@ -678,16 +678,16 @@ describe('the System view', () => {
     const { container } = draw(<SystemView period="week" />, s);
     await settle();
     const now = part(container, 'Now');
-    const halted = [...now.querySelectorAll('button.tile')].find((t) => t.textContent?.includes('Halted')) as HTMLElement;
-    act(() => halted.click());
-    expect(halted.getAttribute('aria-expanded')).toBe('true');
-    const list = now.querySelector('table[aria-label="Halted"]');
+    const stuck = [...now.querySelectorAll('button.tile')].find((t) => t.textContent?.includes('Stuck')) as HTMLElement;
+    act(() => stuck.click());
+    expect(stuck.getAttribute('aria-expanded')).toBe('true');
+    const list = now.querySelector('table[aria-label="Stuck"]');
     const expected = fixtureItems()
-      .items.filter((i) => standingOf(i.work) === 'halted')
+      .items.filter((i) => standingOf(i.work) === 'stuck')
       .map((i) => `W${i.work.number}`);
     expect(texts(list!, 'tbody td:first-child')).toEqual(expected);
-    act(() => halted.click());
-    expect(now.querySelector('table[aria-label="Halted"]')).toBeNull();
+    act(() => stuck.click());
+    expect(now.querySelector('table[aria-label="Stuck"]')).toBeNull();
   });
 
   it('counts over the span picked, kept in the address, and reads the span again when a work changes', async () => {
@@ -1047,7 +1047,7 @@ describe('the System view', () => {
     s.system.loadSystem = async (weeks) => {
       const system = fixtureSystem(weeks);
       const days = system.load!.days.map((day) => ({ ...day, recorded: null }));
-      return { ...system, load: { days, routes: [], unread: 'the engine keeps no samples of its load' } };
+      return { ...system, load: { days, routes: [], unreadable: 'the engine keeps no samples of its load' } };
     };
     const { container } = draw(<SystemView period="4w" />, s);
     await settle();

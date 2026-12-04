@@ -157,7 +157,7 @@ pub struct Load {
     /// What each route that was asked of in the span had asked of it, in the order of the method and the route.
     pub routes: Vec<RouteLoad>,
     /// Why the samples could not be read, where they could not; the days then say nothing of them.
-    pub unread: Option<String>,
+    pub unreadable: Option<String>,
 }
 
 /// One day of the load.
@@ -246,8 +246,8 @@ impl Load {
     }
 
     /// The load where the samples could not be read, and why.
-    pub fn unread(mut self, why: String) -> Load {
-        self.unread = Some(why);
+    pub fn unreadable(mut self, why: String) -> Load {
+        self.unreadable = Some(why);
         self
     }
 }

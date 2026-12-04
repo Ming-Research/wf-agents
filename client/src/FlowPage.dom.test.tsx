@@ -694,7 +694,7 @@ describe('what an agent is sent', () => {
   it('says why it could not be read, over the chart and in a tool’s panel, and shows the flow without it', () => {
     const why = 'agents/return.toml cannot be read';
     const flow = flowOf([cell('a', { tools: ['query'] })], {});
-    const page = draw({ state: 'compiled', flow }, { state: 'unread', why });
+    const page = draw({ state: 'compiled', flow }, { state: 'unreadable', why });
     expect(page.querySelector('.read-failed')?.textContent).toContain(why);
     expect(page.querySelector('.matrix')).not.toBeNull();
     click(bandRow(page, 'tool-row', 'query').querySelector('.head-button'));
@@ -715,7 +715,7 @@ describe('what an agent is sent', () => {
     try {
       const { definition, given } = await load('small');
       expect(definition.state).toBe('compiled');
-      expect(given).toEqual({ state: 'unread', why: '/api/v1/flows/small/given answered 500: the flows are not known' });
+      expect(given).toEqual({ state: 'unreadable', why: '/api/v1/flows/small/given answered 500: the flows are not known' });
     } finally {
       vi.unstubAllGlobals();
     }
@@ -731,7 +731,7 @@ describe('the flow and what its agents are sent, read by the flow’s name', () 
       '/api/v1/flows/a': { state: 'compiled', flow: flowA },
       '/api/v1/flows/a/given': { state: 'notCompiled' },
       '/api/v1/flows/b%20c%2Fd': { state: 'compiled', flow: flowB },
-      '/api/v1/flows/b%20c%2Fd/given': { state: 'unread', why: 'for b' },
+      '/api/v1/flows/b%20c%2Fd/given': { state: 'unreadable', why: 'for b' },
     };
     vi.stubGlobal(
       'fetch',
@@ -746,7 +746,7 @@ describe('the flow and what its agents are sent, read by the flow’s name', () 
       expect(a.definition.state === 'compiled' && a.definition.flow.name).toBe('a');
       expect(a.given).toEqual({ state: 'notCompiled' });
       expect(b.definition.state === 'compiled' && b.definition.flow.name).toBe('b c/d');
-      expect(b.given).toEqual({ state: 'unread', why: 'for b' });
+      expect(b.given).toEqual({ state: 'unreadable', why: 'for b' });
     } finally {
       vi.unstubAllGlobals();
     }

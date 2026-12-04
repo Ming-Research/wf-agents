@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use decide::{
-    Abandoned, Answered, BlockId, CallId, Called, CallsLine, CellId, Cleared, Done, Finished, Follow, FollowCause,
+    Abandoned, Answered, BlockId, CallsLine, CellId, Cleared, Done, Finished, Follow, FollowCause, HaltId, Halted,
     Heard, Held, Hurried, LetGo, OutsideMerge, Pause, PutIn, Questioned, Reach, ReadMark, Returned, Round, RunId, Seq,
     Started, Write, Written, holds_nothing,
 };
@@ -101,38 +101,43 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
 
     let called = rows(
         db,
-        "SELECT at, call, run, who FROM called WHERE work = ?1 ORDER BY at",
+        "SELECT at, halt, run, who FROM halted WHERE work = ?1 ORDER BY at",
         w,
         |row| {
             Ok((
                 Seq(row.get(0)?),
-                CallId(row.get(1)?),
+                HaltId(row.get(1)?),
                 RunId(row.get(2)?),
                 row.get::<_, Option<String>>(3)?,
             ))
         },
     )?;
     for (at, call, run, who) in called {
-        let on = who.map(|who| from_name("called", who)).transpose()?;
-        r.called.push(Called { call, run, on, at });
+        let on = who.map(|who| from_name("halted", who)).transpose()?;
+        r.halted.push(Halted {
+            halt: call,
+            run,
+            on,
+            at,
+        });
     }
 
-    r.done = rows(db, "SELECT at, call FROM done WHERE work = ?1 ORDER BY at", w, |row| {
+    r.done = rows(db, "SELECT at, halt FROM done WHERE work = ?1 ORDER BY at", w, |row| {
         Ok(Done {
             at: Seq(row.get(0)?),
-            call: CallId(row.get(1)?),
+            halt: HaltId(row.get(1)?),
         })
     })?;
 
     let held = rows(
         db,
-        "SELECT at, call, wait, obstacle FROM held WHERE work = ?1 ORDER BY at",
+        "SELECT at, halt, wait, obstacle FROM held WHERE work = ?1 ORDER BY at",
         w,
         |row| {
             Ok((
                 Seq(row.get(0)?),
-                CallId(row.get(1)?),
-                CallId(row.get(2)?),
+                HaltId(row.get(1)?),
+                HaltId(row.get(2)?),
                 row.get::<_, String>(3)?,
             ))
         },
@@ -140,7 +145,7 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     for (at, call, wait, obstacle) in held {
         let obstacle = from_name("held", obstacle)?;
         r.held.push(Held {
-            call,
+            halt: call,
             wait,
             at,
             obstacle,
@@ -501,13 +506,13 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
         out.back.insert(round, parse("back", &back)?);
     }
 
-    for (call, what) in rows(db, "SELECT call, what FROM calls WHERE work = ?1", w, |row| {
-        Ok((CallId(row.get(0)?), row.get::<_, String>(1)?))
+    for (call, what) in rows(db, "SELECT halt, what FROM halts WHERE work = ?1", w, |row| {
+        Ok((HaltId(row.get(0)?), row.get::<_, String>(1)?))
     })? {
-        out.calls.insert(call, parse("calls", &what)?);
+        out.halts.insert(call, parse("halts", &what)?);
     }
-    out.results = rows(db, "SELECT call, result FROM results WHERE work = ?1", w, |row| {
-        Ok((CallId(row.get(0)?), row.get(1)?))
+    out.results = rows(db, "SELECT halt, result FROM results WHERE work = ?1", w, |row| {
+        Ok((HaltId(row.get(0)?), row.get(1)?))
     })?
     .into_iter()
     .collect();
@@ -572,7 +577,7 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     for (measured, before) in rows(
         db,
         "SELECT at, run, round, attempt, input_tokens, cache_read_tokens, cache_written_tokens, thinking_tokens, turns, \
-         calls, first_read, first_context, added, given, before, received, crossed, priced FROM measured WHERE work = ?1 \
+         model_calls, first_read, first_context, added, given, before, received, crossed, priced FROM measured WHERE work = ?1 \
          ORDER BY at",
         w,
         |row| {
@@ -582,7 +587,7 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
                 cache_written_tokens: row.get(6)?,
                 thinking_tokens: row.get(7)?,
                 turns: row.get(8)?,
-                calls: row.get(9)?,
+                model_calls: row.get(9)?,
                 first_read: row.get(10)?,
                 first_context: row.get(11)?,
                 added: row.get(12)?,
@@ -886,7 +891,7 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
         |row| {
             Ok(ShortOfTime {
                 at: Seq(row.get(0)?),
-                call: CallId(row.get(1)?),
+                call: HaltId(row.get(1)?),
                 budget: row.get(2)?,
                 tests: Vec::new(),
             })
@@ -1038,7 +1043,7 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
     let started = grown("started", &h.started, &g.started, |e| Entry::At(e.at))?;
     let rounds = grown("rounds", &h.rounds, &g.rounds, |e| Entry::At(e.at))?;
     let returned = grown("returned", &h.returned, &g.returned, |e| Entry::At(e.at))?;
-    let called = grown("called", &h.called, &g.called, |e| Entry::At(e.at))?;
+    let called = grown("halted", &h.halted, &g.halted, |e| Entry::At(e.at))?;
     let done = grown("done", &h.done, &g.done, |e| Entry::At(e.at))?;
     let held_calls = grown("held", &h.held, &g.held, |e| Entry::At(e.at))?;
     let finished = grown("finished", &h.finished, &g.finished, |e| Entry::At(e.at))?;
@@ -1080,8 +1085,8 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
     let given_rounds = gained("given", &held.given, &given.given, round_entry)?;
     let filled = grown("filled", &held.filled, &given.filled, |f| Entry::At(f.at))?;
     let back = gained("back", &held.back, &given.back, round_entry)?;
-    let calls = gained("calls", &held.calls, &given.calls, |c| Entry::Call(*c))?;
-    let results = gained("results", &held.results, &given.results, |c| Entry::Call(*c))?;
+    let calls = gained("halts", &held.halts, &given.halts, |c| Entry::Halt(*c))?;
+    let results = gained("results", &held.results, &given.results, |c| Entry::Halt(*c))?;
     let spent = gained("spent", &held.spent, &given.spent, round_entry)?;
     let moments = grown("moments", &held.moments, &given.moments, |m| Entry::At(m.from))?;
     let acted = gained("acted", &held.acted, &given.acted, |place| Entry::At(*place))?;
@@ -1178,26 +1183,26 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
         )?;
     }
     for c in called {
-        let who = c.on.as_ref().map(|who| name("called", who)).transpose()?;
+        let who = c.on.as_ref().map(|who| name("halted", who)).transpose()?;
         execute(
             db,
-            "INSERT INTO called (work, at, call, run, who) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![w, c.at.0, c.call.0, c.run.0, who],
+            "INSERT INTO halted (work, at, halt, run, who) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![w, c.at.0, c.halt.0, c.run.0, who],
         )?;
     }
     for d in done {
         execute(
             db,
-            "INSERT INTO done (work, at, call) VALUES (?1, ?2, ?3)",
-            params![w, d.at.0, d.call.0],
+            "INSERT INTO done (work, at, halt) VALUES (?1, ?2, ?3)",
+            params![w, d.at.0, d.halt.0],
         )?;
     }
     for h in held_calls {
         let obstacle = name("held", &h.obstacle)?;
         execute(
             db,
-            "INSERT INTO held (work, at, call, wait, obstacle) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![w, h.at.0, h.call.0, h.wait.0, obstacle],
+            "INSERT INTO held (work, at, halt, wait, obstacle) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![w, h.at.0, h.halt.0, h.wait.0, obstacle],
         )?;
     }
     for f in finished {
@@ -1406,14 +1411,14 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
     for (call, what) in calls {
         execute(
             db,
-            "INSERT INTO calls (work, call, what) VALUES (?1, ?2, ?3)",
-            params![w, call.0, json("calls", what)?],
+            "INSERT INTO halts (work, halt, what) VALUES (?1, ?2, ?3)",
+            params![w, call.0, json("halts", what)?],
         )?;
     }
     for (call, result) in results {
         execute(
             db,
-            "INSERT INTO results (work, call, result) VALUES (?1, ?2, ?3)",
+            "INSERT INTO results (work, halt, result) VALUES (?1, ?2, ?3)",
             params![w, call.0, result],
         )?;
     }
@@ -1465,7 +1470,7 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
         execute(
             db,
             "INSERT INTO measured (work, at, run, round, attempt, input_tokens, cache_read_tokens, \
-             cache_written_tokens, thinking_tokens, turns, calls, first_read, first_context, added, given, before, \
+             cache_written_tokens, thinking_tokens, turns, model_calls, first_read, first_context, added, given, before, \
              received, crossed, priced) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
             params![
@@ -1479,7 +1484,7 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
                 n.cache_written_tokens,
                 n.thinking_tokens,
                 n.turns,
-                n.calls,
+                n.model_calls,
                 n.first_read,
                 n.first_context,
                 n.added,
@@ -2009,7 +2014,7 @@ pub(crate) fn follow_what_has_unread_replies(db: &Connection) -> Result<(), Faul
             continue;
         };
         // The place after the latest entry of the work, over the tables of the file before the talks were kept that
-        // hold a place.
+        // hold a place. The file is still at the schema of its time, where the halts of a run were kept in `called`.
         let latest: i64 = db.query_row(
             "SELECT max(at) FROM (\
              SELECT at FROM on_flow WHERE work = ?1 UNION ALL SELECT at FROM kept_time WHERE work = ?1 UNION ALL \
@@ -2061,6 +2066,7 @@ pub(crate) fn place_the_talks_messages(db: &Connection) -> Result<(), Fault> {
                 message: format!("item {item} has a talk and no work to place its messages in"),
             });
         };
+        // The file is still at the schema of its time, where the halts of a run were kept in `called`.
         let latest: Option<i64> = db.query_row(
             "SELECT max(at) FROM (\
              SELECT at FROM on_flow WHERE work = ?1 UNION ALL SELECT at FROM kept_time WHERE work = ?1 UNION ALL \
@@ -2097,7 +2103,7 @@ pub(crate) fn place_the_talks_messages(db: &Connection) -> Result<(), Fault> {
 
 /// What a cell's answer says, out of the content the engine wrote of it as a version of the cell's words: the content is
 /// the answer put in the cell's `reply` text, `{reply}` standing where the answer does, and a content that does not read
-/// so is the answer whole. This is the rule the page applied when the migration was written (`driver::unread`), kept
+/// so is the answer whole. This is the rule the page applied when the migration was written (`driver::news`), kept
 /// here as it was: a step of a migration is fixed to the rules of its time.
 fn answer_of<'a>(template: Option<&str>, content: &'a str) -> &'a str {
     let Some((before, after)) = template.and_then(|text| text.split_once("{reply}")) else {

@@ -28,10 +28,10 @@
 
 use std::collections::BTreeMap;
 
-use decide::{CallId, CellId, Reading, RunId, Seq};
+use decide::{CellId, HaltId, Reading, RunId, Seq};
 use flow::Compiled;
 use store::WorkNumber;
-use work::{Ask, Back, Call, Time, Work};
+use work::{Ask, Back, Halt, Time, Work};
 
 use crate::history::{Line, Sample, Scope, Sorted, judged_sorted, median_of_sorted};
 use crate::prices::ModelOf;
@@ -182,7 +182,7 @@ pub struct Judged {
     /// Each round its history tells a line of, by its work, its run and its number in the run, the first being one.
     pub rounds: BTreeMap<(WorkNumber, RunId, usize), Round>,
     /// Each call of a tool its history tells a line of, by its work and its name.
-    pub calls: BTreeMap<(WorkNumber, CallId), CallAgainst>,
+    pub calls: BTreeMap<(WorkNumber, HaltId), CallAgainst>,
 }
 
 /// Each round and each call of a tool of the works `picked` names, against the line its history gave as it began,
@@ -295,7 +295,7 @@ enum What {
         cost: Option<f64>,
     },
     Call {
-        call: CallId,
+        call: HaltId,
         tool: String,
         /// How many bytes its result is, once it had one.
         size: Option<f64>,
@@ -340,12 +340,12 @@ fn cells(compiled: Option<&Compiled>, reading: Option<&Reading>, work: &Work) ->
 /// Whether the call was withdrawn, as the records tell: its run was abandoned, or its work's item cancelled and not
 /// reopened since, or ended as merged outside the engine, before it had its result, or by now where it has none.
 /// Whatever it then had came of the withdrawal.
-pub fn withdrawn(work: &Work, call: CallId) -> bool {
+pub fn withdrawn(work: &Work, call: HaltId) -> bool {
     let r = &work.records;
-    let Some(called) = r.called.iter().find(|called| called.call == call) else {
+    let Some(called) = r.halted.iter().find(|called| called.halt == call) else {
         return false;
     };
-    let done = r.done.iter().find(|done| done.call == call).map(|done| done.at);
+    let done = r.done.iter().find(|done| done.halt == call).map(|done| done.at);
     let before = |at: Seq| done.is_none_or(|done| at < done);
     let abandoned = (r.abandoned.iter()).any(|a| a.run == called.run && before(a.at));
     let cancelled = (r.cancels.iter())
@@ -356,21 +356,21 @@ pub fn withdrawn(work: &Work, call: CallId) -> bool {
 }
 
 /// The tool a call runs, where it is a call of a tool.
-fn tool(work: &Work, call: CallId) -> Option<&str> {
-    match work.calls.get(&call) {
-        Some(Call::Asked(Ask::Tool { name, .. })) => Some(name),
+fn tool(work: &Work, call: HaltId) -> Option<&str> {
+    match work.halts.get(&call) {
+        Some(Halt::Asked(Ask::Tool { name, .. })) => Some(name),
         _ => None,
     }
 }
 
 /// The waits a call was held over, each from when it began until when it was over, none while it is under way: what the
 /// call took beside, as the host could not carry it out for now, is no time of the call's own.
-fn held_waits(work: &Work, call: CallId) -> Vec<(u64, Option<u64>)> {
+fn held_waits(work: &Work, call: HaltId) -> Vec<(u64, Option<u64>)> {
     (work.records.held.iter())
-        .filter(|held| held.call == call)
+        .filter(|held| held.halt == call)
         .filter_map(|held| {
-            let wait = work.records.called.iter().find(|c| c.call == held.wait)?;
-            let done = (work.records.done.iter().find(|d| d.call == held.wait)).and_then(|d| work.time_of(d.at));
+            let wait = work.records.halted.iter().find(|c| c.halt == held.wait)?;
+            let done = (work.records.done.iter().find(|d| d.halt == held.wait)).and_then(|d| work.time_of(d.at));
             Some((work.time_of(wait.at)?.0, done.map(|done| done.0)))
         })
         .collect()
@@ -422,18 +422,18 @@ fn values(number: WorkNumber, work: &Work, samples: &[Sample], cells: &BTreeMap<
             });
         }
     }
-    for called in &work.records.called {
-        let Some(name) = tool(work, called.call) else {
+    for called in &work.records.halted {
+        let Some(name) = tool(work, called.halt) else {
             continue;
         };
-        let Some(done) = work.records.done.iter().find(|done| done.call == called.call) else {
+        let Some(done) = work.records.done.iter().find(|done| done.halt == called.halt) else {
             continue;
         };
-        if withdrawn(work, called.call) {
+        if withdrawn(work, called.halt) {
             continue;
         }
         if let (Some(took), Some(at)) = (ms(called.at, done.at), work.time_of(done.at)) {
-            let took = took - held_time(&held_waits(work, called.call), at.0) as f64;
+            let took = took - held_time(&held_waits(work, called.halt), at.0) as f64;
             out.push(Value {
                 ended: at.0,
                 work: number,
@@ -441,7 +441,7 @@ fn values(number: WorkNumber, work: &Work, samples: &[Sample], cells: &BTreeMap<
                 kind: Kind::Tool(
                     name.to_string(),
                     took,
-                    work.result_text(called.call).map(|r| r.len() as f64),
+                    work.result_text(called.halt).map(|r| r.len() as f64),
                 ),
             });
         }
@@ -484,26 +484,26 @@ fn judging(
             },
         });
     }
-    for called in &work.records.called {
-        let (Some(name), Some(made)) = (tool(work, called.call), work.time_of(called.at)) else {
+    for called in &work.records.halted {
+        let (Some(name), Some(made)) = (tool(work, called.halt), work.time_of(called.at)) else {
             continue;
         };
-        if withdrawn(work, called.call) {
+        if withdrawn(work, called.halt) {
             continue;
         }
-        let done = (work.records.done.iter()).find(|done| done.call == called.call);
+        let done = (work.records.done.iter()).find(|done| done.halt == called.halt);
         let ended = done.and_then(|done| work.time_of(done.at));
         let size = done
-            .and_then(|done| work.result_text(done.call))
+            .and_then(|done| work.result_text(done.halt))
             .map(|r| r.len() as f64);
         out.push(Judging {
             began: made.0,
             work: number,
             at: called.at,
             ended: ended.map(|ended| ended.0),
-            held: held_waits(work, called.call),
+            held: held_waits(work, called.halt),
             what: What::Call {
-                call: called.call,
+                call: called.halt,
                 tool: name.to_string(),
                 size,
             },
@@ -901,7 +901,7 @@ mod tests {
                         let what = if next(seed).is_multiple_of(3) {
                             let tool = pick(seed, &tools).to_string();
                             What::Call {
-                                call: CallId(at),
+                                call: HaltId(at),
                                 tool,
                                 size: maybe(seed, 5),
                             }

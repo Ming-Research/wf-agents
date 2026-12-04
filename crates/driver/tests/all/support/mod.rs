@@ -32,7 +32,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use decide::{BlockId, CallId, Cause, Decision, End, Holder, Maker, Outsider, Pauser, RunId, Seq, Waited};
+use decide::{BlockId, Cause, Decision, End, HaltId, Holder, Maker, Outsider, Pauser, RunId, Seq, Waited};
 use driver::{
     Asked, Check, Children, Crowded, DEPENDENCIES, Driver, Failed, Fault, FirstWrite, Found, MERGED, NewItem, Todo,
     WAITING,
@@ -1612,7 +1612,7 @@ impl H {
                 t.work == todo.work
                     && match (&todo.effect, &t.effect) {
                         (Effect::Round { run, .. }, Effect::Stop { run: r }) => r == run,
-                        (Effect::Call { call, .. }, Effect::Withdraw { call: c }) => c == call,
+                        (Effect::Halt { halt: call, .. }, Effect::Withdraw { halt: c }) => c == call,
                         _ => false,
                     }
             });
@@ -1627,7 +1627,7 @@ impl H {
                 "opened again, the driver gives what was answered: {todo:?}"
             );
             match todo.effect {
-                Effect::Round { .. } | Effect::Call { .. } | Effect::Release { .. } => {
+                Effect::Round { .. } | Effect::Halt { .. } | Effect::Release { .. } => {
                     self.ever.insert(self.once(todo))
                 }
                 Effect::Stop { .. } | Effect::Withdraw { .. } => self.undone.insert(key(todo)),
@@ -1678,7 +1678,7 @@ impl H {
     pub fn given_again(&mut self, todos: &[Todo]) {
         for todo in todos {
             match todo.effect {
-                Effect::Round { .. } | Effect::Call { .. } | Effect::Release { .. } => {
+                Effect::Round { .. } | Effect::Halt { .. } | Effect::Release { .. } => {
                     self.ever.insert(self.once(todo));
                 }
                 Effect::Stop { .. } | Effect::Withdraw { .. } => {
@@ -1693,9 +1693,9 @@ impl H {
     /// held is taken back, not answered: it has no result, and is given again, as once, after the wait the engine made
     /// for it.
     fn answered(&mut self, work: WorkNumber, event: &Event) {
-        if let Event::Held { call, .. } = event {
+        if let Event::Held { halt: call, .. } = event {
             let at = (self.outstanding.iter())
-                .position(|t| t.work == work && matches!(t.effect, Effect::Call { call: c, .. } if c == *call));
+                .position(|t| t.work == work && matches!(t.effect, Effect::Halt { halt: c, .. } if c == *call));
             let todo = self
                 .outstanding
                 .remove(at.expect("a call held was given and not yet answered"));
@@ -1710,7 +1710,7 @@ impl H {
                         Event::Returned { run, .. } | Event::Failed { run, .. },
                         Effect::Round { run: r, .. } | Effect::Stop { run: r },
                     ) => r == run,
-                    (Event::Done { call, .. }, Effect::Call { call: c, .. } | Effect::Withdraw { call: c }) => {
+                    (Event::Done { halt: call, .. }, Effect::Halt { halt: c, .. } | Effect::Withdraw { halt: c }) => {
                         c == call
                     }
                     (Event::Released | Event::NotReleased { .. }, Effect::Release { .. }) => true,
@@ -1758,7 +1758,7 @@ impl H {
             match &todo.effect {
                 // Words told to a round are handed to it, and no one answers them: nothing is kept of them.
                 Effect::Tell { .. } => continue,
-                Effect::Round { .. } | Effect::Call { .. } | Effect::Release { .. } => {
+                Effect::Round { .. } | Effect::Halt { .. } | Effect::Release { .. } => {
                     let once = self.once(todo);
                     assert!(self.ever.insert(once), "given twice: {todo:?}");
                 }
@@ -1770,10 +1770,10 @@ impl H {
                     self.outstanding
                         .remove(at.expect("a round stopped was given and not yet answered"));
                 }
-                Effect::Withdraw { call } => {
+                Effect::Withdraw { halt: call } => {
                     self.undone.insert(key(todo));
                     let at = (self.outstanding.iter()).position(|t| {
-                        t.work == todo.work && matches!(t.effect, Effect::Call { call: c, .. } if c == *call)
+                        t.work == todo.work && matches!(t.effect, Effect::Halt { halt: c, .. } if c == *call)
                     });
                     self.outstanding
                         .remove(at.expect("a call withdrawn was given and not yet answered"));
@@ -2229,14 +2229,14 @@ impl H {
 
     /// The round of the work under way, and the two after it, return nothing and ask for nothing, so that each is sent
     /// back until the run reaches its limit of returns: the owner's call, which the third return makes.
-    pub fn at_limit(&mut self, work: WorkNumber) -> CallId {
+    pub fn at_limit(&mut self, work: WorkNumber) -> HaltId {
         for _ in 0..2 {
             self.returns(work, Came::asks(vec![]));
         }
         let todos = self.returns(work, Came::asks(vec![]));
-        let calls: Vec<CallId> = (todos.iter())
+        let calls: Vec<HaltId> = (todos.iter())
             .filter_map(|todo| match &todo.effect {
-                Effect::Call { call, .. } => Some(*call),
+                Effect::Halt { halt: call, .. } => Some(*call),
                 _ => None,
             })
             .collect();
@@ -2245,9 +2245,9 @@ impl H {
     }
 
     /// The call has its result.
-    pub fn answer(&mut self, work: WorkNumber, call: CallId) -> Vec<Todo> {
+    pub fn answer(&mut self, work: WorkNumber, call: HaltId) -> Vec<Todo> {
         let result = format!("the result of {}", call.0);
-        self.on(work, Event::Done { call, result })
+        self.on(work, Event::Done { halt: call, result })
     }
 
     /// The outside source says this of [`PROJECT`], which the driver must take, and gives what is to be done.

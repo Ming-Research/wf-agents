@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use decide::run::{self, Answer, Failure, Pausing, Requires, Step, Told, Unmet};
 use decide::{
-    Abandoned, BlockId, CallId, Called, CellId, Cleared, Decision, Done, End, Finished, Follow, FollowCause, Heard,
+    Abandoned, BlockId, CellId, Cleared, Decision, Done, End, Finished, Follow, FollowCause, HaltId, Halted, Heard,
     Held, LetGo, Obstacle, OutsideMerge, Outsider, Pause, Pauser, PutIn, Reach, ReadMark, Retry, Returned, Room, Round,
     RunId, Seq, Started, Waited, Who, Write, Written, decide, decide_in, hold_in, told,
 };
@@ -17,7 +17,7 @@ use crate::handed_in;
 use crate::remark::{self, NoRemark};
 use crate::spoken;
 use work::{
-    Ask, Back, BeganOn, Call, Filled, ForkBegan, Forked, Given, Left, LeftBehind, Measured, MergeSent, MergeSettled,
+    Ask, Back, BeganOn, Filled, ForkBegan, Forked, Given, Halt, Left, LeftBehind, Measured, MergeSent, MergeSettled,
     Merged, Moment, Pinged, Pulled, Ran, SaidSession, Session, ShortOfTime, Taken, Talked, Time, Timed, Work,
 };
 
@@ -88,7 +88,7 @@ pub fn handle_then(
         _ => None,
     };
     let result_of = match &event {
-        Event::Done { call, .. } => Some(*call),
+        Event::Done { halt, .. } => Some(*halt),
         _ => None,
     };
     let from = work.tick();
@@ -141,12 +141,12 @@ pub fn handle_then(
     // Those of a run abandoned were withdrawn as it was.
     let end = end_of(flow, work);
     if !ended && end.is_some() {
-        let finished = |call: &CallId| {
-            (work.records.called.iter())
-                .any(|c| c.call == *call && work.records.finished.iter().any(|f| f.run == c.run))
+        let finished = |halt: &HaltId| {
+            (work.records.halted.iter())
+                .any(|c| c.halt == *halt && work.records.finished.iter().any(|f| f.run == c.run))
         };
-        let calls: Vec<CallId> = unwanted(true, work).into_iter().filter(finished).collect();
-        effects.extend(calls.into_iter().map(|call| Effect::Withdraw { call }));
+        let calls: Vec<HaltId> = unwanted(true, work).into_iter().filter(finished).collect();
+        effects.extend(calls.into_iter().map(|halt| Effect::Withdraw { halt }));
     }
     // The work's end lets go of what it holds outside once, as the last of it comes to rest.
     if !releasing && let Some(end) = release(end, work) {
@@ -244,14 +244,14 @@ pub fn pending_after(end: Option<End>, work: &Work) -> Vec<Effect> {
         if tally.abandoned.contains(&run) && under_way {
             effects.push(Effect::Stop { run });
         }
-        for call in tally.open_calls(run) {
-            if unwanted.contains(&call) {
-                effects.push(Effect::Withdraw { call });
-            } else if work.records.is_held(call) {
+        for halt in tally.open_halts(run) {
+            if unwanted.contains(&halt) {
+                effects.push(Effect::Withdraw { halt });
+            } else if work.records.is_held(halt) {
                 // Held: it is asked for again once the wait it was held until has its result.
-            } else if let Some(what) = work.calls.get(&call) {
-                effects.push(Effect::Call {
-                    call,
+            } else if let Some(what) = work.halts.get(&halt) {
+                effects.push(Effect::Halt {
+                    halt,
                     run,
                     what: what.clone(),
                 });
@@ -271,10 +271,10 @@ struct Tally {
     /// How many rounds of each run began and ended.
     began: BTreeMap<RunId, usize>,
     ended: BTreeMap<RunId, usize>,
-    /// The calls that have their result.
-    done: BTreeSet<CallId>,
-    /// Each call of a run, in the order they were asked for, whether it has its result or not.
-    called: BTreeMap<RunId, Vec<CallId>>,
+    /// The halts that have their result.
+    done: BTreeSet<HaltId>,
+    /// Each halt of a run, in the order they were asked for, whether it has its result or not.
+    halted: BTreeMap<RunId, Vec<HaltId>>,
 }
 
 impl Tally {
@@ -286,8 +286,8 @@ impl Tally {
             abandoned: r.abandoned.iter().map(|a| a.run).collect(),
             began: BTreeMap::new(),
             ended: BTreeMap::new(),
-            done: r.done.iter().map(|d| d.call).collect(),
-            called: BTreeMap::new(),
+            done: r.done.iter().map(|d| d.halt).collect(),
+            halted: BTreeMap::new(),
         };
         for round in &r.rounds {
             *tally.began.entry(round.run).or_default() += 1;
@@ -295,8 +295,8 @@ impl Tally {
         for returned in &r.returned {
             *tally.ended.entry(returned.run).or_default() += 1;
         }
-        for call in &r.called {
-            tally.called.entry(call.run).or_default().push(call.call);
+        for halt in &r.halted {
+            tally.halted.entry(halt.run).or_default().push(halt.halt);
         }
         tally
     }
@@ -319,31 +319,31 @@ impl Tally {
     }
 
     /// The calls of the run that have no result.
-    fn open_calls(&self, run: RunId) -> impl Iterator<Item = CallId> + '_ {
-        (self.called.get(&run).into_iter().flatten())
+    fn open_halts(&self, run: RunId) -> impl Iterator<Item = HaltId> + '_ {
+        (self.halted.get(&run).into_iter().flatten())
             .copied()
-            .filter(|call| !self.done.contains(call))
+            .filter(|halt| !self.done.contains(halt))
     }
 
     /// Whether nothing of the work is under way: every round of its runs has come back and every call has its result.
     fn at_rest(&self, work: &Work) -> bool {
         (self.started.iter()).all(|run| self.began(*run) == self.ended(*run))
-            && work.records.called.iter().all(|c| self.done.contains(&c.call))
+            && work.records.halted.iter().all(|c| self.done.contains(&c.halt))
     }
 
     /// The calls that have no result and are no longer wanted: those of a run that was abandoned, and, once the work
     /// has ended, every one.
-    fn unwanted(&self, ended: bool, work: &Work) -> Vec<CallId> {
-        (work.records.called.iter())
-            .filter(|c| !self.done.contains(&c.call) && (ended || self.abandoned.contains(&c.run)))
-            .map(|c| c.call)
+    fn unwanted(&self, ended: bool, work: &Work) -> Vec<HaltId> {
+        (work.records.halted.iter())
+            .filter(|c| !self.done.contains(&c.halt) && (ended || self.abandoned.contains(&c.run)))
+            .map(|c| c.halt)
             .collect()
     }
 }
 
 /// The calls that have no result and are no longer wanted: those of a run that was abandoned, and, once the work has
 /// ended, every one.
-fn unwanted(ended: bool, work: &Work) -> Vec<CallId> {
+fn unwanted(ended: bool, work: &Work) -> Vec<HaltId> {
     Tally::of(work).unwanted(ended, work)
 }
 
@@ -439,7 +439,7 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
             let end = |work: &Work| end_of(flow, work).or_else(|| decide::stopping(&work.records));
             take_kept(&end, &flow.waits.paused.let_go, work, event)?;
         }
-        Event::Held { call, obstacle, retry } => hold_call(flow, work, now, (call, obstacle, retry), effects)?,
+        Event::Held { halt, obstacle, retry } => hold_call(flow, work, now, (halt, obstacle, retry), effects)?,
         Event::Wrote {
             block,
             by,
@@ -906,18 +906,18 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
                 batch: None,
             });
         }
-        Event::Done { call, result } => {
-            if !work.records.called.iter().any(|c| c.call == call) {
-                return Err(Refused::NoSuchCall(call));
+        Event::Done { halt, result } => {
+            if !work.records.halted.iter().any(|c| c.halt == halt) {
+                return Err(Refused::NoSuchHalt(halt));
             }
-            if done(work, call).is_some() {
-                return Err(Refused::AlreadyDone(call));
+            if done(work, halt).is_some() {
+                return Err(Refused::AlreadyDone(halt));
             }
             // The call of a run that was abandoned has its result too: that it was withdrawn, or what came back
             // before it could be.
             let at = work.tick();
-            work.records.done.push(Done { call, at });
-            work.results.insert(call, result);
+            work.records.done.push(Done { halt, at });
+            work.results.insert(halt, result);
         }
         Event::Ran { run, attempt, on } => {
             let number = began(work, run);
@@ -970,8 +970,8 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
                     }
                 }
                 Left::Call { call } => {
-                    if !work.records.called.iter().any(|c| c.call == *call) {
-                        return Err(Refused::NoSuchCall(*call));
+                    if !work.records.halted.iter().any(|c| c.halt == *call) {
+                        return Err(Refused::NoSuchHalt(*call));
                     }
                     if done(work, *call).is_some() {
                         return Err(Refused::AlreadyDone(*call));
@@ -1096,8 +1096,8 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
             });
         }
         Event::ShortOfTime { call, budget, tests } => {
-            if !work.records.called.iter().any(|c| c.call == call) {
-                return Err(Refused::NoSuchCall(call));
+            if !work.records.halted.iter().any(|c| c.halt == call) {
+                return Err(Refused::NoSuchHalt(call));
             }
             // Said again after the engine started again, as the same call reads the same run again, it is kept once.
             if work.short_of_time.iter().any(|s| s.call == call) {
@@ -1223,7 +1223,7 @@ fn advance(flow: &Compiled, work: &mut Work, at: At<'_>, effects: &mut Vec<Effec
                 if began(work, run) > ended(work, run) {
                     effects.push(Effect::Stop { run });
                 }
-                effects.extend(open_calls(work, run).into_iter().map(|call| Effect::Withdraw { call }));
+                effects.extend(open_halts(work, run).into_iter().map(|halt| Effect::Withdraw { halt }));
                 let at = work.tick();
                 work.records.abandoned.push(Abandoned { run, at });
                 continue;
@@ -1274,7 +1274,7 @@ fn step(flow: &Compiled, work: &mut Work, run: RunId, at: At<'_>, effects: &mut 
     let cell = started.cell.clone();
     // A run entered for the results of its cell's calls is given them in its first round.
     let results = started.because.iter().find_map(|cause| match cause {
-        decide::Cause::Results { calls } => Some(calls.clone()),
+        decide::Cause::Results { halts: calls } => Some(calls.clone()),
         _ => None,
     });
     let log = log(flow, work, run, &told);
@@ -1329,7 +1329,7 @@ fn step(flow: &Compiled, work: &mut Work, run: RunId, at: At<'_>, effects: &mut 
             // default: a host that names no retry time gives the wait no lower bound, so the wait ends at the time the
             // failure counted for.
             let until = Time((ended.0.saturating_add(ms)).max(not_before.unwrap_or(0)));
-            call(work, run, None, Call::Wait { until, failed }, effects);
+            rest_at(work, run, None, Halt::Wait { until, failed }, effects);
             return Ok(true);
         }
         Step::Finish { dealt_with, writes } => {
@@ -1337,7 +1337,7 @@ fn step(flow: &Compiled, work: &mut Work, run: RunId, at: At<'_>, effects: &mut 
             return Ok(true);
         }
         Step::AtLimit(limit) => {
-            call(work, run, Some(Who::Owner), Call::AtLimit(limit), effects);
+            rest_at(work, run, Some(Who::Owner), Halt::AtLimit(limit), effects);
             return Ok(true);
         }
         Step::Rest { .. } | Step::UnderWay | Step::Held => return Ok(false),
@@ -1414,10 +1414,10 @@ fn finish(
         Some(Back::Asked(asks)) => {
             let r = &work.records;
             let ended_at = (r.returned.iter()).filter(|e| e.run == run).map(|e| e.at).max();
-            let made = (r.called.iter()).any(|c| {
+            let made = (r.halted.iter()).any(|c| {
                 c.run == run
                     && ended_at.is_none_or(|e| c.at > e)
-                    && matches!(work.calls.get(&c.call), Some(Call::Asked(_)))
+                    && matches!(work.halts.get(&c.halt), Some(Halt::Asked(_)))
             });
             (if made { Vec::new() } else { asks.clone() }, Vec::new())
         }
@@ -1426,7 +1426,7 @@ fn finish(
     // `take` refuses a return that asks for a person, so each call asked for here is of a tool, which the engine makes
     // itself.
     for ask in asks {
-        call(work, run, None, Call::Asked(ask), effects);
+        rest_at(work, run, None, Halt::Asked(ask), effects);
     }
     let at = work.tick();
     for h in handed {
@@ -1472,14 +1472,14 @@ fn latest_handed(work: &Work, run: RunId, round: usize, block: &BlockId) -> Opti
     })
 }
 
-/// Records a call of the run, and gives it to be made.
-fn call(work: &mut Work, run: RunId, on: Option<Who>, what: Call, effects: &mut Vec<Effect>) -> CallId {
-    let call = CallId(work.name());
+/// Records a halt of the run, and gives it to be made.
+fn rest_at(work: &mut Work, run: RunId, on: Option<Who>, what: Halt, effects: &mut Vec<Effect>) -> HaltId {
+    let halt = HaltId(work.name());
     let at = work.tick();
-    work.records.called.push(Called { call, run, on, at });
-    work.calls.insert(call, what.clone());
-    effects.push(Effect::Call { call, run, what });
-    call
+    work.records.halted.push(Halted { halt, run, on, at });
+    work.halts.insert(halt, what.clone());
+    effects.push(Effect::Halt { halt, run, what });
+    halt
 }
 
 /// Holds a call the host could not carry out for now: the engine makes a wait of its own, as long as the host's retry
@@ -1490,11 +1490,11 @@ fn hold_call(
     flow: &Compiled,
     work: &mut Work,
     now: Time,
-    (held, obstacle, retry): (CallId, Obstacle, Option<Retry>),
+    (held, obstacle, retry): (HaltId, Obstacle, Option<Retry>),
     effects: &mut Vec<Effect>,
 ) -> Result<(), Refused> {
-    let Some(called) = work.records.called.iter().find(|c| c.call == held) else {
-        return Err(Refused::NoSuchCall(held));
+    let Some(called) = work.records.halted.iter().find(|c| c.halt == held) else {
+        return Err(Refused::NoSuchHalt(held));
     };
     let of_run = called.run;
     if done(work, held).is_some() {
@@ -1510,10 +1510,10 @@ fn hold_call(
     let waiting = run::held_wait(times, retry);
     // default: a host that names no retry time gives the wait no lower bound, so the wait ends when its own delay does.
     let until = Time(now.0.saturating_add(waiting.ms).max(waiting.not_before.unwrap_or(0)));
-    let wait = call(work, of_run, None, Call::Wait { until, failed: times }, effects);
+    let wait = rest_at(work, of_run, None, Halt::Wait { until, failed: times }, effects);
     let at = work.tick();
     work.records.held.push(Held {
-        call: held,
+        halt: held,
         wait,
         at,
         obstacle,
@@ -1523,20 +1523,20 @@ fn hold_call(
 
 /// Asks for the calls held until this wait, which has its result now, again, unless their run was abandoned or the work
 /// has ended and withdraws them.
-fn asked_again(flow: &Compiled, work: &Work, wait: CallId, effects: &mut Vec<Effect>) {
+fn asked_again(flow: &Compiled, work: &Work, wait: HaltId, effects: &mut Vec<Effect>) {
     if end_of(flow, work).is_some() {
         return;
     }
     for held in work.records.held.iter().filter(|h| h.wait == wait) {
-        let Some(called) = work.records.called.iter().find(|c| c.call == held.call) else {
+        let Some(called) = work.records.halted.iter().find(|c| c.halt == held.halt) else {
             continue;
         };
-        if done(work, held.call).is_some() || abandoned(work, called.run) {
+        if done(work, held.halt).is_some() || abandoned(work, called.run) {
             continue;
         }
-        if let Some(what) = work.calls.get(&held.call) {
-            effects.push(Effect::Call {
-                call: held.call,
+        if let Some(what) = work.halts.get(&held.halt) {
+            effects.push(Effect::Halt {
+                halt: held.halt,
                 run: called.run,
                 what: what.clone(),
             });
@@ -1782,9 +1782,9 @@ pub(crate) fn log(flow: &Compiled, work: &Work, run: RunId, told: &Told) -> run:
             why: why.clone(),
             hindrance: *hindrance,
             waits: (waits(work, run, i).into_iter())
-                .map(|call| run::Call {
-                    call,
-                    done: done(work, call).is_some(),
+                .map(|halt| run::Made {
+                    halt,
+                    done: done(work, halt).is_some(),
                 })
                 .collect(),
         },
@@ -1801,9 +1801,9 @@ pub(crate) fn log(flow: &Compiled, work: &Work, run: RunId, told: &Told) -> run:
         })
         .collect();
     // How many rounds had ended when the owner last let the run go on at a limit.
-    let let_go = (work.records.called.iter())
-        .filter(|c| c.run == run && matches!(work.calls.get(&c.call), Some(Call::AtLimit(_))))
-        .filter_map(|c| done(work, c.call))
+    let let_go = (work.records.halted.iter())
+        .filter(|c| c.run == run && matches!(work.halts.get(&c.halt), Some(Halt::AtLimit(_))))
+        .filter_map(|c| done(work, c.halt))
         .max()
         // default: no limit call answered or no let-on means zero rounds counted, a legal count, and a round with no
         // kept return is still under way.
@@ -1830,17 +1830,17 @@ pub(crate) fn log(flow: &Compiled, work: &Work, run: RunId, told: &Told) -> run:
 
 /// The waits the engine made after the run's round at this place, counted from none, which failed in passing or which
 /// the host only kept from running for now: those made after the round ended and before the next began.
-fn waits(work: &Work, run: RunId, round: usize) -> Vec<CallId> {
+fn waits(work: &Work, run: RunId, round: usize) -> Vec<HaltId> {
     let r = &work.records;
     let ended = r.returned.iter().filter(|e| e.run == run).map(|e| e.at).nth(round);
     let next = r.rounds.iter().filter(|e| e.run == run).map(|e| e.at).nth(round + 1);
     let Some(ended) = ended else {
         return Vec::new();
     };
-    (r.called.iter())
+    (r.halted.iter())
         .filter(|c| c.run == run && c.at > ended && next.is_none_or(|next| c.at < next))
-        .filter(|c| matches!(work.calls.get(&c.call), Some(Call::Wait { .. })))
-        .map(|c| c.call)
+        .filter(|c| matches!(work.halts.get(&c.halt), Some(Halt::Wait { .. })))
+        .map(|c| c.halt)
         .collect()
 }
 
@@ -1903,15 +1903,15 @@ fn ended(work: &Work, run: RunId) -> usize {
 }
 
 /// When the call had its result, if it has one.
-fn done(work: &Work, call: CallId) -> Option<decide::Seq> {
-    work.records.done.iter().find(|d| d.call == call).map(|d| d.at)
+fn done(work: &Work, halt: HaltId) -> Option<decide::Seq> {
+    work.records.done.iter().find(|d| d.halt == halt).map(|d| d.at)
 }
 
 /// The calls of the run that have no result.
-fn open_calls(work: &Work, run: RunId) -> Vec<CallId> {
-    (work.records.called.iter())
-        .filter(|c| c.run == run && done(work, c.call).is_none())
-        .map(|c| c.call)
+fn open_halts(work: &Work, run: RunId) -> Vec<HaltId> {
+    (work.records.halted.iter())
+        .filter(|c| c.run == run && done(work, c.halt).is_none())
+        .map(|c| c.halt)
         .collect()
 }
 
@@ -2096,6 +2096,6 @@ mod tests {
             launch: None,
         });
         assert_eq!(stepped(&flow(), &mut work), Ok(true));
-        assert_eq!(work.records.called.len(), 1);
+        assert_eq!(work.records.halted.len(), 1);
     }
 }

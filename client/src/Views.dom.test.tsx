@@ -11,7 +11,7 @@ import type { Route } from './route';
 import type { Serves } from './serves';
 import { small } from './testing';
 import {
-  fixtureCall,
+  fixtureHalt,
   fixtureCopies,
   fixtureItems,
   fixtureProjects,
@@ -51,7 +51,7 @@ const source: Source = {
     throw new Error('not read here');
   },
   loadSystem: async (n, line, session) => fixtureSystem(n, line, session),
-  loadCall: async (n, call) => fixtureCall(n, call),
+  loadHalt: async (n, call) => fixtureHalt(n, call),
   loadTalk: async (item) => fixtureTalk(item),
   sayInTalk: () => Promise.reject(new Error('not said here')),
   act: async () => null,

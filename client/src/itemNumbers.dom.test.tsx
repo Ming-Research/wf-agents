@@ -64,6 +64,10 @@ describe('the number of an item in a text', () => {
       ['条目 46、47', ['46', '47']],
       ['items 46, 47', ['46', '47']],
       ['items 46, and 47', ['46', '47']],
+      // The label of a commit message, whose colon stands between the word and the number.
+      ['Item: 46', ['46']],
+      ['Item: 46, 47', ['46', '47']],
+      ['Item:46', ['46']],
       // Chinese is written with no blanks, so a Han character never joins a number to a word.
       ['见#46的计划', ['#46']],
       ['条目46的背景', ['46']],
@@ -103,6 +107,9 @@ describe('the number of an item in a text', () => {
       'PR #46',
       'pull request #46',
       'issue #47',
+      // A pull request's number is written `PR46` and has no `#`.
+      'Rate it (PR46)',
+      'Rate it (PR46) and Work: W47',
       'a#46',
       'lineitems 46',
       '#46-1',

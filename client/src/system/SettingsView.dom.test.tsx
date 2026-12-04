@@ -1048,12 +1048,12 @@ describe("the Settings view's accent", () => {
     s.source.loadSettings = async () => {
       throw new Error('the engine is not running');
     };
-    const unread = draw(s.source);
+    const unreadable = draw(s.source);
     await settle();
-    expect(unread.querySelector('.message')?.textContent).toBe(
+    expect(unreadable.querySelector('.message')?.textContent).toBe(
       'The page could not read the settings: the engine is not running',
     );
-    expect(pressed(unread)).toEqual(['Blue']);
+    expect(pressed(unreadable)).toEqual(['Blue']);
   });
 
   it('draws the page in a preset as it is pressed, outside what Save writes, keeps it, and has it again as the page starts anew', async () => {

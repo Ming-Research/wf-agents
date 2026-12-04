@@ -23,7 +23,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use decide::run::Failure;
-use decide::{BlockId, CallId, End, Hindrance, Outsider, Pauser, RunId};
+use decide::{BlockId, End, HaltId, Hindrance, Outsider, Pauser, RunId};
 use driver::history::Lines;
 use driver::{Accounts, Along, Found, Going, Instead, Limit, Policy, Said, Under};
 use engine::{Came, Event};
@@ -647,7 +647,7 @@ pub trait Tools: Send + Sync {
     fn call(&self, call: ToolCall, reply: CallReply);
 
     /// Withdraws the call, whose run was abandoned: the tool is stopped where it runs, and the call has the result of
-    /// a withdrawn call ([`Carriers::calls`]) for its result, or the result that came before it could be stopped. A
+    /// a withdrawn halt ([`Carriers::halts`]) for its result, or the result that came before it could be stopped. A
     /// call has one result: where the reply it was made with is still held, that one is used and this one dropped,
     /// and where the call's result was sent already this one is dropped and nothing more is sent.
     fn withdraw(&self, call: ToolCall, reply: CallReply);
@@ -970,9 +970,9 @@ pub struct Carriers {
     pub host: Option<Arc<dyn Network>>,
     /// What keeps the tokens of the accounts the agents' program may run under.
     pub tokens: Arc<dyn Tokens>,
-    /// The result a call has where the engine ends it itself, in the words beside the flows: the loop gives it to a
+    /// The result a halt has where the engine ends it itself, in the words beside the flows: the loop gives it to a
     /// run at its limit and to the engine's wait, and the tools give it to a tool's call they stop.
-    pub calls: flow::agents::Calls,
+    pub halts: flow::agents::Halts,
     /// The tool `run_tests` as the words beside the flows say it, which say how a result of it is given a round: what
     /// each test said cut, and the result cut at its bound. The datum of the calls of that tool gives a result as a
     /// round is given it too. With none, a result is given whole.
@@ -1095,7 +1095,7 @@ pub struct ToolCall {
     pub work: WorkNumber,
     pub flow: Arc<Compiled>,
     pub run: RunId,
-    pub call: CallId,
+    pub call: HaltId,
     /// The tool.
     pub name: String,
     /// What it is run on.
@@ -1131,7 +1131,7 @@ pub struct RoundReply {
 #[derive(Debug)]
 pub struct CallReply {
     work: WorkNumber,
-    call: CallId,
+    call: HaltId,
     to: mpsc::UnboundedSender<Message>,
 }
 
@@ -1344,7 +1344,7 @@ impl Hosting {
     /// The call of `run_tests`, of this budget in whole seconds, had these of its tests kept from their end by the
     /// budget: refused before anything ran, or stopped or not started by the run; said before the call's result, and
     /// kept once.
-    pub fn short_of_time(&self, call: CallId, budget: u64, tests: Vec<work::Short>) {
+    pub fn short_of_time(&self, call: HaltId, budget: u64, tests: Vec<work::Short>) {
         let event = Event::ShortOfTime { call, budget, tests };
         // default: where the loop has ended, the process is stopping: what is given again says it again.
         let _ = self.to.send(Message::Happened { work: self.work, event });
@@ -1537,7 +1537,7 @@ impl Teller {
 impl CallReply {
     /// The reply that says what came of it down this channel, as the loop makes it; whoever tests a carrier makes one
     /// to read what the carrier says.
-    pub fn new(work: WorkNumber, call: CallId, to: mpsc::UnboundedSender<Message>) -> Self {
+    pub fn new(work: WorkNumber, call: HaltId, to: mpsc::UnboundedSender<Message>) -> Self {
         CallReply { work, call, to }
     }
 
@@ -1562,7 +1562,7 @@ impl CallReply {
     /// says when: the call has no result yet, and the engine holds it until a wait of its own has.
     pub fn held(self, obstacle: decide::Obstacle, retry: Option<decide::Retry>) {
         let event = Event::Held {
-            call: self.call,
+            halt: self.call,
             obstacle,
             retry,
         };
@@ -1574,7 +1574,7 @@ impl CallReply {
     /// The call has this result.
     pub fn done(self, result: String) {
         let event = Event::Done {
-            call: self.call,
+            halt: self.call,
             result,
         };
         // default: where the loop has ended, the process is stopping: the call is handed out again when it starts
@@ -1639,7 +1639,7 @@ mod tests {
             outside: Arc::new(Well),
             host: None,
             tokens: Arc::new(KeptTokens::new()),
-            calls: crate::Scripted::calls(),
+            halts: crate::Scripted::halts(),
             tests_tool: None,
             fork_tool: None,
         }

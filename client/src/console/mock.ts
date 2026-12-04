@@ -448,7 +448,7 @@ function richOf(item: Item): string | null {
     now.on.some(
       (w) =>
         w.kind === 'limit' ||
-        (w.kind === 'call' ? w.who === 'owner' : w.kind === 'precondition' && w.by.some((m) => m.kind === 'owner')),
+        (w.kind === 'halt' ? w.who === 'owner' : w.kind === 'precondition' && w.by.some((m) => m.kind === 'owner')),
     )
   )
     return item.number % 2 === 0 ? 'Watch for anomalies and settle them' : 'New, and waiting for your answer';

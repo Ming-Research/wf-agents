@@ -484,7 +484,7 @@ fn nightly_red(red: &NightlyRed) -> String {
         "the nightly workflow {} failed on commit {commit} ({})",
         red.workflow, red.url
     );
-    match &red.jobs_unread {
+    match &red.jobs_unreadable {
         Some(why) => said.push_str(&format!("; its jobs could not be read: {why}")),
         None if !red.jobs.is_empty() => {
             let names: Vec<&str> = red.jobs.iter().map(|job| job.name.as_str()).collect();
@@ -492,7 +492,7 @@ fn nightly_red(red: &NightlyRed) -> String {
         }
         None => {}
     }
-    match &red.tests_unread {
+    match &red.tests_unreadable {
         Some(why) => said.push_str(&format!("; the results of its tests could not be read: {why}")),
         None => {
             if !red.failed.is_empty() || red.more > 0 {
@@ -746,11 +746,11 @@ mod tests {
             commit: "0123456789abcdef0123".to_string(),
             ended: hour,
             jobs: vec![job("sanitizers"), job("io-hosts")],
-            jobs_unread: None,
+            jobs_unreadable: None,
             failed: (1..=7).map(|n| test(&format!("t{n}"))).collect(),
             unbuilt: Vec::new(),
             more: 3,
-            tests_unread: None,
+            tests_unreadable: None,
         };
         let line = |nightly: Vec<NightlyRed>, tests: Vec<RedTest>| Line::MainRed {
             since: hour,
@@ -772,9 +772,9 @@ mod tests {
         let unread = NightlyRed {
             failed: Vec::new(),
             more: 0,
-            tests_unread: Some("the run uploaded no artifact test-results".to_string()),
+            tests_unreadable: Some("the run uploaded no artifact test-results".to_string()),
             jobs: Vec::new(),
-            jobs_unread: Some("HTTP 404: Not Found".to_string()),
+            jobs_unreadable: Some("HTTP 404: Not Found".to_string()),
             ..red.clone()
         };
         let said = heed(&line(vec![unread], Vec::new()), 3 * hour);

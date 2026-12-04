@@ -113,7 +113,7 @@ pub fn of(report: &str, said: &Fields, spent: Option<&work::Spent>, program: &dy
     let words = program.words(report);
     // A return the program gave up on is sent back, whatever the service said of the calls before it.
     if program.gave_up(report, said) {
-        return Failure::Unread;
+        return Failure::Unreadable;
     }
     let reached = spent.is_some_and(|s| s.took.uncached_tokens + s.took.cached_tokens + s.took.output_tokens > 0);
     let class = (said.status.and_then(Class::of)).or_else(|| said.limited.then_some(Class::Limit));
@@ -283,10 +283,10 @@ mod tests {
         // Given up on, the return is sent back whatever the words, and the words of another kind are not taken.
         assert_eq!(
             of(api, &ended("structured_output_retry_exhausted"), none),
-            Failure::Unread
+            Failure::Unreadable
         );
         let gave_up = printed(serde_json::json!({ "subtype": "error_max_structured_output_retries" }));
-        assert_eq!(of(api, &gave_up, none), Failure::Unread);
+        assert_eq!(of(api, &gave_up, none), Failure::Unreadable);
         assert_eq!(of(api, &ended("prompt_too_long"), none), Failure::PromptTooLong);
         assert_eq!(of(api, &ended("blocking_limit"), none), Failure::PromptTooLong);
         assert_eq!(of(api, &ended("malformed_tool_use_exhausted"), none), Failure::Passing);
@@ -423,7 +423,7 @@ mod tests {
         assert_eq!(refused.resets, Some(1_792_976_400_000));
         // What the command line gave up on is sent back, whatever the service said before it.
         let gave_up = "the command line's result is an error (error_max_structured_output_retries): no return";
-        assert_eq!(of(gave_up, &limit, none), Failure::Unread);
+        assert_eq!(of(gave_up, &limit, none), Failure::Unreadable);
     }
 
     // A refusing event the command line carries on past, on the account's overage, refuses nothing; and the round's

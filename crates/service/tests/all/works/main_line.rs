@@ -46,7 +46,7 @@ fn the_commits_the_watch_read_are_kept_and_a_failed_look_is_kept_since_its_first
     for why in ["git failed", "GitHub answered 502"] {
         say(&mut trial, Err(why.to_string()));
     }
-    let Some(Line::Unread { why, .. }) = trial.service.driver().main_lines().get("trial") else {
+    let Some(Line::Unreadable { why, .. }) = trial.service.driver().main_lines().get("trial") else {
         panic!("a failed look is kept");
     };
     assert_eq!(why, "GitHub answered 502", "the latest reason");

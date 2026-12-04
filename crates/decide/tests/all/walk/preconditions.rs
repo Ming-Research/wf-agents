@@ -39,8 +39,8 @@ fn a_call_and_an_unmet_precondition_at_one_cell_are_waited_for_at_once() {
     w.start("a");
     let call = w.calls("a", Some(Who::Owner));
     w.says("a may go", false);
-    let call = Waited::Call {
-        call,
+    let call = Waited::Halt {
+        halt: call,
         on: Some(Who::Owner),
     };
     assert_eq!(
@@ -238,8 +238,8 @@ fn what_the_outside_holds_back_is_said_beside_a_call_owed_to_the_cell() {
     w.start("review");
     let call = w.calls("review", Some(Who::Owner));
     w.outside_sets("dependencies", "no");
-    let call = Waited::Call {
-        call,
+    let call = Waited::Halt {
+        halt: call,
         on: Some(Who::Owner),
     };
     assert_eq!(w.decide(), wait("review", vec![call, items()]));

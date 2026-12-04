@@ -6,9 +6,15 @@
 use super::*;
 
 /// The owner's call at the limit, which the effects must be alone.
-fn at_limit(effects: &[Effect], run: RunId, limit: Limit) -> CallId {
+fn at_limit(effects: &[Effect], run: RunId, limit: Limit) -> HaltId {
     match effects {
-        [Effect::Call { call, run: r, what }] if *r == run && *what == Call::AtLimit(limit.clone()) => *call,
+        [
+            Effect::Halt {
+                halt: call,
+                run: r,
+                what,
+            },
+        ] if *r == run && *what == Halt::AtLimit(limit.clone()) => *call,
         other => panic!("not the owner's call at {limit:?}: {other:?}"),
     }
 }
@@ -26,8 +32,8 @@ fn returns_are_sent_back_up_to_the_limit_then_the_owner_is_called_and_once_let_g
     );
     let effects = w.returns(write, wanting());
     let call = at_limit(&effects, write, Limit::Returns { sent_back: 2 });
-    let called = w.work.records.called.last().expect("a call").clone();
-    assert_eq!((called.call, called.run, called.on), (call, write, Some(Who::Owner)));
+    let called = w.work.records.halted.last().expect("a call").clone();
+    assert_eq!((called.halt, called.run, called.on), (call, write, Some(Who::Owner)));
     // The owner lets the run go on: the return that reached the limit is sent back, and the count starts anew.
     assert_eq!(
         w.done(call),
@@ -190,5 +196,8 @@ fn the_owners_call_at_a_limit_is_withdrawn_when_its_run_is_abandoned() {
     // A new request leaves the run at rest at the owner's call: what it was not told of stays new.
     let (effects, _) = w.person_writes("request");
     assert_eq!(effects, vec![]);
-    assert_eq!(w.on(Event::Cancelled { why: None }), vec![Effect::Withdraw { call }]);
+    assert_eq!(
+        w.on(Event::Cancelled { why: None }),
+        vec![Effect::Withdraw { halt: call }]
+    );
 }

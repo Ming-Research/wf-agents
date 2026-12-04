@@ -227,7 +227,7 @@ async fn a_failed_round_whose_result_says_what_it_cost_is_charged_it_and_the_nex
         panic!("the plan's round did not fail: {:?}", kept.back);
     };
     assert!(why.contains(crate::real::GAVE_UP), "{why}");
-    assert_eq!(*failure, Failure::Unread);
+    assert_eq!(*failure, Failure::Unreadable);
     assert!(decide::pause(&kept.records).is_none(), "the work is paused");
     let failed = kept.spent[&(plan_run, 1)];
     assert_eq!(

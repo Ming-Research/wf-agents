@@ -2,7 +2,7 @@
 //! say it alike.
 
 use flow::agents::{capital, sentence};
-use web::works::{Call, Checked, Failure, Found, Limit, Maker, Now, Outage, Pauser, Person, Until, Waited};
+use web::works::{Checked, Failure, Found, Halt, Limit, Maker, Now, Outage, Pauser, Person, Until, Waited};
 
 use super::said::{Fit, duration, numbers, utc};
 use super::{clock, work_number};
@@ -102,33 +102,33 @@ fn owner_paused(at: &str, why: Option<&str>, waits_for: &[u64], open: &[u64], fi
 /// What a work waits for, as a clause.
 fn waited(waited: &Waited, fit: Fit) -> String {
     match waited {
-        Waited::Call {
-            call,
+        Waited::Halt {
+            halt,
             who: Some(who),
             what,
             ..
-        } => format!("the {} to answer call {call}: {}", person(*who), called(what, fit)),
-        Waited::Call {
-            call,
+        } => format!("the {} to answer halt {halt}: {}", person(*who), called(what, fit)),
+        Waited::Halt {
+            halt,
             who: None,
             what,
             held: Some(held),
             ..
         } => format!(
-            "call {call}, {}, held until {} ({} in a row): {}",
+            "halt {halt}, {}, held until {} ({} in a row): {}",
             called(what, fit),
             utc(held.until),
             held.failed,
             obstacle(held.obstacle),
         ),
-        Waited::Call {
-            call,
+        Waited::Halt {
+            halt,
             who: None,
             what,
             machine: Some(machine),
             ..
         } => format!(
-            "call {call}, {}, waiting since {} for its turn on the machine {}, where one measurement runs at a time, \
+            "halt {halt}, {}, waiting since {} for its turn on the machine {}, where one measurement runs at a time, \
              {}",
             called(what, fit),
             utc(machine.since),
@@ -138,17 +138,17 @@ fn waited(waited: &Waited, fit: Fit) -> String {
                 None => "behind a run there the engine's turns do not hold".to_string(),
             },
         ),
-        Waited::Call {
-            call,
+        Waited::Halt {
+            halt,
             who: None,
             what,
             at,
             queued_for,
             ..
         } => match (at, queued_for) {
-            (Some(at), Some(runner)) => format!("call {call}, {}, queued for {runner} at {at}", called(what, fit)),
-            (Some(at), None) => format!("call {call}, {}, running at {at}", called(what, fit)),
-            (None, _) => format!("call {call}, {}", called(what, fit)),
+            (Some(at), Some(runner)) => format!("halt {halt}, {}, queued for {runner} at {at}", called(what, fit)),
+            (Some(at), None) => format!("halt {halt}, {}, running at {at}", called(what, fit)),
+            (None, _) => format!("halt {halt}, {}", called(what, fit)),
         },
         Waited::Precondition { words, by, .. } => {
             let by: Vec<String> = by.iter().map(maker).collect();
@@ -342,20 +342,20 @@ fn obstacle(obstacle: web::works::Obstacle) -> &'static str {
 }
 
 /// What a call is, as a clause.
-fn called(call: &Call, fit: Fit) -> String {
+fn called(call: &Halt, fit: Fit) -> String {
     match call {
-        Call::Tool { name, input } => match fit {
+        Halt::Tool { name, input } => match fit {
             Fit::Excerpt(work) => format!("the tool {name} (its input is in `wf-agents show {work}`)"),
             Fit::Whole | Fit::Within(_) => format!("the tool {name} on {}", fit.quoted(input)),
         },
-        Call::Question { question, .. } => fit.quoted(question),
-        Call::AtLimit {
+        Halt::Question { question, .. } => fit.quoted(question),
+        Halt::AtLimit {
             limit: Limit::Returns { sent_back },
         } => format!("its run reached its limit, {sent_back} returns having been sent back"),
-        Call::AtLimit {
+        Halt::AtLimit {
             limit: Limit::Calls { made },
         } => format!("its run reached its limit, {made} calls having been made"),
-        Call::Wait {
+        Halt::Wait {
             until,
             failed,
             obstacle: None,
@@ -363,7 +363,7 @@ fn called(call: &Call, fit: Fit) -> String {
             "the engine's wait until {}, before the round that failed in passing ({failed} in a row) is tried again",
             utc(*until)
         ),
-        Call::Wait {
+        Halt::Wait {
             until,
             failed,
             obstacle: Some(why),
@@ -518,7 +518,7 @@ mod tests {
         use web::works::Obstacle;
         let wait = |obstacle| {
             called(
-                &Call::Wait {
+                &Halt::Wait {
                     until: 1_700_000_000_000,
                     failed: 3,
                     obstacle,
@@ -552,10 +552,10 @@ mod tests {
     // was held and what kept the host, and a call not held as it was.
     #[test]
     fn a_call_held_is_said_with_the_time_of_its_wait_and_what_kept_the_host() {
-        let call = |held| Waited::Call {
-            call: 2,
+        let call = |held| Waited::Halt {
+            halt: 2,
             who: None,
-            what: Call::Tool {
+            what: Halt::Tool {
                 name: "run_tests".to_string(),
                 input: "x".to_string(),
             },
@@ -577,18 +577,18 @@ mod tests {
         assert_eq!(
             said(web::works::Obstacle::Limit),
             format!(
-                "call 2, the tool run_tests on \"x\", held until {until} (2 in a row): GitHub's limit on its requests"
+                "halt 2, the tool run_tests on \"x\", held until {until} (2 in a row): GitHub's limit on its requests"
             )
         );
         assert!(said(web::works::Obstacle::Fault).ends_with(": GitHub failed"));
         assert!(said(web::works::Obstacle::NoRunner).ends_with(": no machine took the run"));
         assert!(said(web::works::Obstacle::Network).ends_with(": the network failed"));
-        assert_eq!(waited(&call(None), Fit::Whole), "call 2, the tool run_tests on \"x\"");
+        assert_eq!(waited(&call(None), Fit::Whole), "halt 2, the tool run_tests on \"x\"");
         // A call that waits for its turn on a machine says which and since when.
-        let waits = Waited::Call {
-            call: 2,
+        let waits = Waited::Halt {
+            halt: 2,
             who: None,
-            what: Call::Tool {
+            what: Halt::Tool {
                 name: "run_tests".to_string(),
                 input: "x".to_string(),
             },
@@ -605,7 +605,7 @@ mod tests {
         assert_eq!(
             waited(&waits, Fit::Whole),
             format!(
-                "call 2, the tool run_tests on \"x\", waiting since {until} for its turn on the machine 14900k, where \
+                "halt 2, the tool run_tests on \"x\", waiting since {until} for its turn on the machine 14900k, where \
                  one measurement runs at a time, behind work W33"
             )
         );
@@ -640,10 +640,10 @@ mod tests {
     #[test]
     fn a_tool_call_is_named_without_its_input_in_the_list() {
         let input = format!("{{\"checks\":[\"{}\"]}}", "lint".repeat(1_000));
-        let tool = Waited::Call {
-            call: 2,
+        let tool = Waited::Halt {
+            halt: 2,
             who: None,
-            what: Call::Tool {
+            what: Halt::Tool {
                 name: "run_tests".to_string(),
                 input: input.clone(),
             },
@@ -655,7 +655,7 @@ mod tests {
         };
         assert_eq!(
             waited(&tool, Fit::Excerpt(4)),
-            "call 2, the tool run_tests (its input is in `wf-agents show 4`)"
+            "halt 2, the tool run_tests (its input is in `wf-agents show 4`)"
         );
         assert!(waited(&tool, Fit::Whole).contains(&"lint".repeat(1_000)));
     }

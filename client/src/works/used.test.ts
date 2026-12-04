@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { cell, flowOf, outlineOf } from '../testing';
-import type { CallRow, Round, Spent, Step, WorkPage } from '../works-api';
+import type { HaltRow, Round, Spent, Step, WorkPage } from '../works-api';
 import { usageOf } from './used';
 
 const MINUTE = 60_000;
@@ -45,7 +45,7 @@ function round(number: number, from: number, to: number, usd: number, over: Part
   };
 }
 
-function run(number: number, cellId: string, rounds: Round[], calls: CallRow[] = []): Step {
+function run(number: number, cellId: string, rounds: Round[], halts: HaltRow[] = []): Step {
   return {
     kind: 'run',
     run: number,
@@ -55,7 +55,7 @@ function run(number: number, cellId: string, rounds: Round[], calls: CallRow[] =
     because: [],
     basis: [],
     rounds,
-    calls,
+    halts,
     end: null,
     spent: spent(0, 0),
   };
@@ -79,7 +79,7 @@ function work(): WorkPage {
           tries: [{ attempt: 1, ran: { level: '3', model: 'claude-opus-5-5', effort: null }, filled: [] }],
         }),
       ],
-      [{ call: 4, what: { kind: 'tool', name: 'shell', input: 'npm test' }, made: 40 * MINUTE, done: 45 * MINUTE, chars: 3, time: null, size: null }],
+      [{ halt: 4, what: { kind: 'tool', name: 'shell', input: 'npm test' }, made: 40 * MINUTE, done: 45 * MINUTE, chars: 3, time: null, size: null }],
     ),
     run(3, 'check', [round(1, 50, 52, 0, { session: null, tries: [], context: null })]),
   ];

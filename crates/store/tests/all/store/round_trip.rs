@@ -2,7 +2,7 @@
 
 use decide::Pauser;
 use decide::run::Limit;
-use engine::{Back, Call, Given};
+use engine::{Back, Given, Halt};
 
 use super::*;
 
@@ -102,16 +102,16 @@ fn a_work_saved_after_each_thing_that_happens_loads_back_as_it_was_with_an_entry
         "no round of no known context"
     );
 
-    let calls: Vec<&Call> = w.calls.values().collect();
+    let calls: Vec<&Halt> = w.halts.values().collect();
     let kinds = [
-        calls.iter().any(|c| matches!(c, Call::Asked(Ask::Tool { .. }))),
-        calls.iter().any(|c| matches!(c, Call::Asked(Ask::Person { .. }))),
-        calls.contains(&&Call::AtLimit(Limit::Returns { sent_back: 2 })),
+        calls.iter().any(|c| matches!(c, Halt::Asked(Ask::Tool { .. }))),
+        calls.iter().any(|c| matches!(c, Halt::Asked(Ask::Person { .. }))),
+        calls.contains(&&Halt::AtLimit(Limit::Returns { sent_back: 2 })),
     ];
     assert_eq!(kinds, [true; 3], "a kind of call is missing: {calls:?}");
-    assert!(r.called.iter().any(|c| c.on.is_none()), "no call the engine makes");
+    assert!(r.halted.iter().any(|c| c.on.is_none()), "no call the engine makes");
     assert!(
-        r.called.iter().any(|c| c.on == Some(Who::Owner)),
+        r.halted.iter().any(|c| c.on == Some(Who::Owner)),
         "no call on the owner"
     );
     assert_eq!(r.done.len(), w.results.len());
@@ -183,7 +183,7 @@ fn what_a_try_measured_and_a_keep_warm_ping_load_back_as_they_were() {
             cache_written_tokens: 991,
             thinking_tokens: thinking,
             turns: 3,
-            calls: 2,
+            model_calls: 2,
             first_read: (attempt == 1).then_some(500),
             first_context: (attempt == 1).then_some(1_500),
             added: 89,
@@ -577,6 +577,38 @@ fn a_reason_kept_before_it_named_its_blocks_reads_back_naming_none_and_one_kept_
     assert_eq!(serde_json::from_str::<Unmet>(&kept).expect("it reads"), named);
 }
 
+// The cause of a run's start that names the halts whose results the run is given was kept under the key `calls`: a work
+// kept before reads it as its halts, and what the engine writes now is kept under `halts` (records are only added to, so
+// those of before are read all the same).
+#[test]
+fn a_cause_kept_with_its_halts_under_the_key_calls_reads_as_its_halts_and_is_written_under_halts() {
+    use decide::{Cause, HaltId};
+    let before: Cause = serde_json::from_str(r#"{"Results":{"calls":[1,2]}}"#).expect("a cause kept before");
+    let now = Cause::Results {
+        halts: vec![HaltId(1), HaltId(2)],
+    };
+    assert_eq!(before, now);
+    let kept = serde_json::to_string(&now).expect("it is JSON");
+    assert_eq!(kept, r#"{"Results":{"halts":[1,2]}}"#);
+    assert_eq!(serde_json::from_str::<Cause>(&kept).expect("it reads"), now);
+}
+
+// The kind of failure of a round that names what came back could not be read was kept as `unread`: a round kept before
+// reads it as `Unreadable`, and what the engine writes now is `unreadable` (records are only added to, so those of before
+// are read all the same).
+#[test]
+fn a_failure_kept_as_unread_reads_as_unreadable_and_is_written_as_unreadable() {
+    use decide::run::Failure;
+    let before: Failure = serde_json::from_str(r#""unread""#).expect("a failure kept before");
+    assert_eq!(before, Failure::Unreadable);
+    let kept = serde_json::to_string(&Failure::Unreadable).expect("it is JSON");
+    assert_eq!(kept, r#""unreadable""#);
+    assert_eq!(
+        serde_json::from_str::<Failure>(&kept).expect("it reads"),
+        Failure::Unreadable
+    );
+}
+
 // A reason of `unanswered` kept before it named the blocks the act reads reads back naming none; a return kept before the
 // carrier saw what a held branch holds reads back having seen nothing, and one kept with it, in the shape of what it
 // read, reads back as written (records are only added to, so those of before are read all the same).
@@ -722,9 +754,9 @@ fn a_call_short_of_time_loads_back_with_its_budget_and_each_test_in_the_order_na
     d.wrote("request", Outsider::Person, None);
     let call = (d.end(Came::asks(vec![tool("a")])).into_iter())
         .find_map(|e| match e {
-            Effect::Call {
-                call,
-                what: engine::Call::Asked(_),
+            Effect::Halt {
+                halt: call,
+                what: engine::Halt::Asked(_),
                 ..
             } => Some(call),
             _ => None,

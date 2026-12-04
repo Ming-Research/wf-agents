@@ -743,17 +743,17 @@ enum Command {
         at: At,
     },
     /// Lets what reached its limit go on: with a cell, the cell the work waits at past its limit, which runs again; with
-    /// --call, the run whose call at its limit waits for the owner, which the engine gives its own result, so that the
-    /// run's next round begins. A cell or a call that is not at its limit is refused. `wf-agents show` of the work says
-    /// which cell or call waits.
+    /// --halt, the run whose halt at its limit waits for the owner, which the engine gives its own result, so that the
+    /// run's next round begins. A cell or a halt that is not at its limit is refused. `wf-agents show` of the work says
+    /// which cell or halt waits.
     LetGo {
         work: u64,
         /// The cell that reached its limit, by its id.
-        #[arg(conflicts_with = "call", required_unless_present = "call")]
+        #[arg(conflicts_with = "halt", required_unless_present = "halt")]
         cell: Option<String>,
-        /// The call at its limit that waits for the owner, by its number.
+        /// The halt at its limit that waits for the owner, by its number.
         #[arg(long)]
-        call: Option<u64>,
+        halt: Option<u64>,
         #[command(flatten)]
         at: At,
     },
@@ -1283,11 +1283,11 @@ fn main() -> ExitCode {
             talk::ask(at.port, Asked::Act(work, Act::Say { to, words }))
         }
         Command::Wait { since, longest, at } => talk::ask(at.port, Asked::Wait { since, longest }),
-        Command::LetGo { work, cell, call, at } => {
-            let act = match (cell, call) {
-                (_, Some(call)) => Act::GoOn { call },
+        Command::LetGo { work, cell, halt, at } => {
+            let act = match (cell, halt) {
+                (_, Some(halt)) => Act::GoOn { halt },
                 (Some(cell), None) => Act::LetGo { cell },
-                (None, None) => unreachable!("the command line asks for a cell or a call"),
+                (None, None) => unreachable!("the command line asks for a cell or a halt"),
             };
             talk::ask(at.port, Asked::Act(work, act))
         }

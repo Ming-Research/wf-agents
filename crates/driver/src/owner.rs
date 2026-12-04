@@ -21,11 +21,11 @@
 use decide::questions::{self, Standing};
 use decide::run::Limit;
 use decide::{
-    BlockId, CallId, CellId, Condition, Decision, End, Holder, Maker, Pauser, Records, Seq, TestKind, Waited,
+    BlockId, CellId, Condition, Decision, End, HaltId, Holder, Maker, Pauser, Records, Seq, TestKind, Waited,
 };
 use flow::Kind;
 use flow::agents::{OwnerWords, fill, sentence};
-use work::Call;
+use work::Halt;
 
 use crate::Kept;
 
@@ -57,8 +57,8 @@ pub enum Ends {
     /// among the versions of its cell's questions, none where it has none, as a question of a cell with no questions of
     /// its own.
     Answer { question: String, version: Option<u64> },
-    /// Lets the run that reached its limit go on, as the result of this call.
-    GoOn { call: CallId },
+    /// Lets the run that reached its limit go on, as the result of this halt.
+    GoOn { halt: HaltId },
     /// Lets the cell go on past its limit.
     LetGo { cell: CellId },
     /// Writes the block with this value, which makes the precondition hold; none where the block's values do not make
@@ -202,8 +202,8 @@ fn at_cell(
 ) {
     let cell = at.as_str();
     match waited {
-        Waited::Call { call, .. } => {
-            if let Some(Call::AtLimit(limit)) = kept.work.calls.get(call) {
+        Waited::Halt { halt: call, .. } => {
+            if let Some(Halt::AtLimit(limit)) = kept.work.halts.get(call) {
                 let why = match limit {
                     Limit::Returns { sent_back } => {
                         let sent_back = sent_back.to_string();
@@ -214,7 +214,7 @@ fn at_cell(
                         fill(&words.made, &[("cell", cell), ("made", made.as_str())])
                     }
                 };
-                push(waits, LIMIT.to_string(), why, Ends::GoOn { call: *call });
+                push(waits, LIMIT.to_string(), why, Ends::GoOn { halt: *call });
             }
         }
         Waited::Precondition { on: key, by } if by.contains(&Maker::Owner) => {
@@ -725,10 +725,10 @@ mod tests {
     #[test]
     fn a_cell_and_a_run_at_their_limits_are_the_owners_with_what_lets_them_go_on() {
         let mut work = Work::default();
-        work.calls
-            .insert(CallId(9), Call::AtLimit(Limit::Returns { sent_back: 2 }));
-        let at_limit = Waited::Call {
-            call: CallId(9),
+        work.halts
+            .insert(HaltId(9), Halt::AtLimit(Limit::Returns { sent_back: 2 }));
+        let at_limit = Waited::Halt {
+            halt: HaltId(9),
             on: Some(Who::Owner),
         };
         let run = of(&work, &at("write", vec![at_limit]));
@@ -738,7 +738,7 @@ mod tests {
             run[0].why,
             "The cell's run had 2 returns sent back, which is its limit."
         );
-        assert_eq!(run[0].ends, Ends::GoOn { call: CallId(9) });
+        assert_eq!(run[0].ends, Ends::GoOn { halt: HaltId(9) });
         let cell = of(
             &work,
             &at(

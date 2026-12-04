@@ -41,7 +41,7 @@ fn every_reading_of_a_nightly_workflow_is_given_back_in_order_with_what_it_rests
     let mut failed = read("wf", "nightly.yml", 0, NightlyState::Failed);
     failed.run = Some(run(7, 100));
     failed.found = Some(NightlyFound {
-        jobs_unread: None,
+        jobs_unreadable: None,
         jobs: vec![
             NightlyJob {
                 name: "sanitizers".to_string(),
@@ -68,24 +68,48 @@ fn every_reading_of_a_nightly_workflow_is_given_back_in_order_with_what_it_rests
     });
     let mut never = read("wf", "io-hosts.yml", 1000, NightlyState::NotRun);
     never.why = Some("it never ran on main".to_string());
-    let mut unread = read("other", "nightly.yml", 2000, NightlyState::Unreadable);
-    unread.why = Some("HTTP 404: Not Found".to_string());
+    let mut unreadable = read("other", "nightly.yml", 2000, NightlyState::Unreadable);
+    unreadable.why = Some("HTTP 404: Not Found".to_string());
     let mut passed = read("wf", "nightly.yml", 3000, NightlyState::Passed);
     passed.run = Some(run(8, 2900));
-    let mut unread_tests = read("wf", "other.yml", 4000, NightlyState::Failed);
-    unread_tests.run = Some(run(9, 3900));
-    unread_tests.found = Some(NightlyFound {
+    let mut unreadable_tests = read("wf", "other.yml", 4000, NightlyState::Failed);
+    unreadable_tests.run = Some(run(9, 3900));
+    unreadable_tests.found = Some(NightlyFound {
         jobs: Vec::new(),
-        jobs_unread: Some("HTTP 404: Not Found".to_string()),
-        tests: NightlyTests::Unread("it holds no JUnit file".to_string()),
+        jobs_unreadable: Some("HTTP 404: Not Found".to_string()),
+        tests: NightlyTests::Unreadable("it holds no JUnit file".to_string()),
     });
-    let kept = vec![failed, never, unread, passed, unread_tests];
+    let kept = vec![failed, never, unreadable, passed, unreadable_tests];
     for reading in &kept {
         store.keep_nightly(reading).expect("it is kept");
     }
     assert_eq!(store.nightly_reads(), Ok(kept.clone()));
     drop(store);
     assert_eq!(db.open().nightly_reads(), Ok(kept));
+}
+
+// What a reading found, kept before the words for what could not be read were named `unreadable` (a run's jobs under the
+// key `jobs_unread`, its tests as `Unread`), reads as the same finding, and the engine writes the new words (records are
+// only added to, so those of before are read all the same).
+#[test]
+fn a_finding_kept_with_what_it_could_not_read_under_the_names_unread_reads_as_unreadable_and_is_written_as_unreadable()
+{
+    let before: NightlyFound = serde_json::from_str(
+        r#"{"jobs":[],"jobs_unread":"HTTP 404: Not Found","tests":{"Unread":"it holds no JUnit file"}}"#,
+    )
+    .expect("a finding kept before");
+    let now = NightlyFound {
+        jobs: Vec::new(),
+        jobs_unreadable: Some("HTTP 404: Not Found".to_string()),
+        tests: NightlyTests::Unreadable("it holds no JUnit file".to_string()),
+    };
+    assert_eq!(before, now);
+    let kept = serde_json::to_string(&now).expect("it is JSON");
+    assert_eq!(
+        kept,
+        r#"{"jobs":[],"jobs_unreadable":"HTTP 404: Not Found","tests":{"Unreadable":"it holds no JUnit file"}}"#
+    );
+    assert_eq!(serde_json::from_str::<NightlyFound>(&kept).expect("it reads"), now);
 }
 
 // Two readings say the same where only when they were read differs, and not where the run, the commit or the words do;

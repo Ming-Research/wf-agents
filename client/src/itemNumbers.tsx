@@ -1,7 +1,8 @@
 // The numbers of items in the text an agent or the owner wrote, drawn as links to the item: `#46`, and the numbers
-// after the word `item`, `items` or `条目`. The titles come from the items the bar reads, once for the whole page
-// (`ItemTitlesProvider`, in the `Shell`); a number that names no item the page read stays as it was written, and so
-// does a number a letter, a digit or a path joins to what is round it, and one after PR, pull request or issue.
+// after the word `item`, `items` or `条目`, or after the label `Item:` that a commit message writes. The titles come
+// from the items the bar reads, once for the whole page (`ItemTitlesProvider`, in the `Shell`); a number that names no
+// item the page read stays as it was written, and so does a number a letter, a digit or a path joins to what is round
+// it, and one after PR, pull request or issue; a pull request's number written `PR46` has no `#` and is no item's.
 
 import { type ReactNode, createContext, useContext, useMemo } from 'react';
 
@@ -31,9 +32,9 @@ const NUMBER = String.raw`[1-9]\d*(?![A-Za-z0-9_/]|[-.]\d)`;
 const AND = String.raw`\s*(?:,\s*and|,|、|and|和|与)\s*`;
 const LIST = `${NUMBER}(?:${AND}${NUMBER})*`;
 /// An item number as the texts write it: `#46` on its own, or one or a list of them after the word `item`, `items` or
-/// `条目`. A word is not joined to a letter before it (`\b`). Each branch ends with its numbers, so that a match's tail
-/// is where they stand.
-const WRITTEN = new RegExp(String.raw`(#)(${NUMBER})|\bitems?\s*(${LIST})|条目\s*(${LIST})`, 'gi');
+/// `条目`, or after the label `Item:` of a commit message (a colon may follow the English word). A word is not joined
+/// to a letter before it (`\b`). Each branch ends with its numbers, so that a match's tail is where they stand.
+const WRITTEN = new RegExp(String.raw`(#)(${NUMBER})|\bitems?:?\s*(${LIST})|条目\s*(${LIST})`, 'gi');
 /// A character that joins a `#` to what stands before it.
 const JOINS_BEFORE = /[A-Za-z0-9_/.-]/;
 /// What names another kind of numbered thing, before a number written with `#`.

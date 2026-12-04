@@ -97,7 +97,7 @@ fn a_round_that_failed_in_passing_waits_longer_each_time_before_it_is_tried_agai
 fn a_round_that_failed_in_passing_rests_at_its_wait_and_is_tried_again_once_it_is_over() {
     let s = spec();
     let resting = waited_after(Failure::Passing, &[(7, false)]);
-    assert_eq!(step(vec![resting], &s), Step::Rest { calls: vec![CallId(7)] });
+    assert_eq!(step(vec![resting], &s), Step::Rest { halts: vec![HaltId(7)] });
     let over = waited_after(Failure::Passing, &[(7, true)]);
     assert_eq!(step(vec![over.clone()], &s), Step::Retry);
     // The wait is no round: a pause holds back the round after it, and not the wait.
@@ -167,15 +167,15 @@ fn so_many_failures_in_passing_in_a_row_pause_the_work_and_the_round_waits_no_mo
 #[test]
 fn what_could_not_be_read_is_sent_back_and_counts_as_a_return_sent_back() {
     let s = limited(1);
-    let unread = || failed_as(Failure::Unread);
+    let unreadable = || failed_as(Failure::Unreadable);
     let unmet = vec![Unmet::Unreadable {
         why: "it failed".to_string(),
     }];
-    assert_eq!(step(vec![unread()], &s), send_back(unmet));
-    assert_eq!(step(vec![wanting(), unread()], &s), returns_limit(1));
-    assert_eq!(step(vec![unread(), wanting()], &s), returns_limit(1));
-    assert_eq!(pausing(&let_on(vec![unread()], 0)), None);
-    assert_eq!(step_paused(vec![unread()], &s), Step::Held);
+    assert_eq!(step(vec![unreadable()], &s), send_back(unmet));
+    assert_eq!(step(vec![wanting(), unreadable()], &s), returns_limit(1));
+    assert_eq!(step(vec![unreadable(), wanting()], &s), returns_limit(1));
+    assert_eq!(pausing(&let_on(vec![unreadable()], 0)), None);
+    assert_eq!(step_paused(vec![unreadable()], &s), Step::Held);
 }
 
 #[test]
@@ -340,7 +340,7 @@ fn a_round_the_host_kept_from_running_rests_at_its_wait_and_is_tried_again_once_
     let kept = limit(Some(Retry::In(60)));
     assert_eq!(
         step(vec![kept_by(kept, &[(7, false)])], &s),
-        Step::Rest { calls: vec![CallId(7)] }
+        Step::Rest { halts: vec![HaltId(7)] }
     );
     let over = kept_by(kept, &[(7, true)]);
     assert_eq!(step(vec![over.clone()], &s), Step::Retry);

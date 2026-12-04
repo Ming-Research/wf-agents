@@ -75,7 +75,7 @@ fn a_run_at_rest_at_a_call_for_a_person_waits_for_that_person_and_goes_on_with_t
     let run = w.start("a");
     let call = w.calls("a", Some(Who::Owner));
     let on = Some(Who::Owner);
-    assert_eq!(w.decide(), wait("a", vec![Waited::Call { call, on }]));
+    assert_eq!(w.decide(), wait("a", vec![Waited::Halt { halt: call, on }]));
     w.done(call);
     assert_eq!(w.decide(), go_on("a", run));
 }
@@ -86,7 +86,7 @@ fn a_run_at_rest_at_a_call_the_engine_makes_waits_on_nobody_and_goes_on_when_the
     w.person_writes("brief");
     let run = w.start("a");
     let call = w.calls("a", None);
-    assert_eq!(w.decide(), wait("a", vec![Waited::Call { call, on: None }]));
+    assert_eq!(w.decide(), wait("a", vec![Waited::Halt { halt: call, on: None }]));
     w.done(call);
     assert_eq!(w.decide(), go_on("a", run));
 }
@@ -156,5 +156,5 @@ fn a_paused_work_that_waits_says_what_it_waits_for() {
     let call = w.calls("research", Some(Who::Owner));
     w.pause();
     let on = Some(Who::Owner);
-    assert_eq!(w.decide(), wait("research", vec![Waited::Call { call, on }]));
+    assert_eq!(w.decide(), wait("research", vec![Waited::Halt { halt: call, on }]));
 }

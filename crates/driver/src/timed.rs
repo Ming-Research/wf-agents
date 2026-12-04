@@ -34,7 +34,7 @@ use flow::Texts;
 use flow::agents::{ObservedWords, Tool, fill};
 use store::WorkNumber;
 use work::timed::{Reading, Source};
-use work::{Ask, Call, Time, Work};
+use work::{Ask, Halt, Time, Work};
 
 use crate::history::{HISTORY_SAMPLES, Sorted, line, line_of_sorted, median};
 
@@ -1107,8 +1107,8 @@ pub fn runs(work: &Work, called: &str, texts: &Texts, tool: Option<&Tool>) -> Ve
         .records
         .done
         .iter()
-        .filter_map(|done| match work.calls.get(&done.call) {
-            Some(Call::Asked(Ask::Tool { name, input })) if name == called => Some((done.call, input)),
+        .filter_map(|done| match work.halts.get(&done.halt) {
+            Some(Halt::Asked(Ask::Tool { name, input })) if name == called => Some((done.halt, input)),
             _ => None,
         });
     asked
@@ -1748,18 +1748,18 @@ mod tests {
     // are none of them.
     #[test]
     fn the_calls_of_the_tests_are_given_in_the_order_they_ended_cut_at_the_bound_and_no_other_call_is() {
-        use decide::{CallId, Done};
+        use decide::{Done, HaltId};
         let tool = |name: &str, input: &str| {
-            Call::Asked(Ask::Tool {
+            Halt::Asked(Ask::Tool {
                 name: name.to_string(),
                 input: input.to_string(),
             })
         };
         let mut work = Work::default();
-        work.calls.insert(CallId(4), tool(RUN_TESTS, "first asked"));
-        work.calls.insert(CallId(5), tool(RUN_TESTS, "second asked"));
-        work.calls.insert(CallId(6), tool("query", "other"));
-        work.calls.insert(CallId(7), tool(RUN_TESTS, "not ended"));
+        work.halts.insert(HaltId(4), tool(RUN_TESTS, "first asked"));
+        work.halts.insert(HaltId(5), tool(RUN_TESTS, "second asked"));
+        work.halts.insert(HaltId(6), tool("query", "other"));
+        work.halts.insert(HaltId(7), tool(RUN_TESTS, "not ended"));
         // Nine bytes, then characters of two bytes each: the bound of sixteen bytes falls inside the fourth of them.
         let long = format!("{}{}", "x".repeat(9), "é".repeat(5));
         for (n, (call, result)) in [(5, "ended first {n}\n"), (6, "q"), (4, long.as_str())]
@@ -1767,10 +1767,10 @@ mod tests {
             .enumerate()
         {
             work.records.done.push(Done {
-                call: CallId(call),
+                halt: HaltId(call),
                 at: Seq(n as u64 + 1),
             });
-            work.results.insert(CallId(call), result.to_string());
+            work.results.insert(HaltId(call), result.to_string());
         }
         let texts = Texts(vec![
             ("call".to_string(), "#{n} {request}: {result}".to_string()),
@@ -1805,14 +1805,14 @@ mod tests {
         );
         // The calls of `fork` are the datum of their own: a call of another tool is none of them, and a result is given
         // whole.
-        work.calls.insert(CallId(8), tool(FORK, "a fork asked"));
-        work.calls.insert(CallId(9), tool(RUN_TESTS, "tests asked after it"));
+        work.halts.insert(HaltId(8), tool(FORK, "a fork asked"));
+        work.halts.insert(HaltId(9), tool(RUN_TESTS, "tests asked after it"));
         for (n, (call, result)) in [(9, "tests said"), (8, "the fork said\n")].into_iter().enumerate() {
             work.records.done.push(Done {
-                call: CallId(call),
+                halt: HaltId(call),
                 at: Seq(n as u64 + 10),
             });
-            work.results.insert(CallId(call), result.to_string());
+            work.results.insert(HaltId(call), result.to_string());
         }
         assert_eq!(
             runs(&work, FORK, &texts, None),
@@ -2134,7 +2134,7 @@ mod tests {
             ],
             short_of_time: vec![work::ShortOfTime {
                 at: Seq(2),
-                call: decide::CallId(1),
+                call: decide::HaltId(1),
                 budget: 5,
                 tests: vec![work::Short {
                     name: "stopped".to_string(),

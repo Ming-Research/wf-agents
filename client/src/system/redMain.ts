@@ -37,13 +37,13 @@ function counted(names: string[], leftOut = 0): string {
 /// could not be read, that, with why, and no test or job is said to have failed.
 export function nightlyRedWords(red: NightlyRed, since: number): string {
   const parts = [`failed on commit ${red.commit.slice(0, 12)}, in the run that ended ${clock(red.ended)}`];
-  if (red.jobsUnread !== undefined) {
-    parts.push(`its jobs could not be read: ${red.jobsUnread}`);
+  if (red.jobsUnreadable !== undefined) {
+    parts.push(`its jobs could not be read: ${red.jobsUnreadable}`);
   } else if (red.jobs.length > 0) {
     parts.push(`failed jobs: ${counted(red.jobs.map((job) => job.name))}`);
   }
-  if (red.testsUnread !== undefined) {
-    parts.push(`the results of its tests could not be read: ${red.testsUnread}`);
+  if (red.testsUnreadable !== undefined) {
+    parts.push(`the results of its tests could not be read: ${red.testsUnreadable}`);
   } else {
     // default: the engine leaves `more` out where no failed test was left out of what it names, which is none.
     const more = red.more ?? 0;

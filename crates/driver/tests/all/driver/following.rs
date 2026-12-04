@@ -2,7 +2,7 @@
 //! is when the driver opens again on the same store: what is new, whether the item is followed, and each clear.
 
 use decide::{BlockId, FollowCause, Heard, Outsider};
-use driver::unread::{self, Section};
+use driver::news::{self, Section};
 use engine::Event;
 use work::talk::Who as Side;
 
@@ -20,9 +20,9 @@ fn opinion(content: &str) -> Event {
 }
 
 /// What is new in the work's item, the card showing the opinions alone and no cell having words.
-fn news(h: &H, work: WorkNumber) -> unread::News {
+fn news(h: &H, work: WorkNumber) -> news::News {
     let kept = h.d().work(work).expect("the work is there");
-    unread::news(kept.work, &[BlockId::from("opinions")], &[])
+    news::news(kept.work, &[BlockId::from("opinions")], &[])
 }
 
 // Reference: the records the engine keeps are the store's rows, which a driver opened anew reads whole (principle

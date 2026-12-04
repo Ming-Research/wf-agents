@@ -12,7 +12,7 @@ mod inputs;
 mod stages;
 
 use decide::{
-    BlockId, CallId, Cause, Cell, CellView, Condition, Decision, InputView, OpenRun, RunId, Seq, VersionView, View,
+    BlockId, Cause, Cell, CellView, Condition, Decision, HaltId, InputView, OpenRun, RunId, Seq, VersionView, View,
     Who, Writer, view,
 };
 use support::Says::{DoesNotMatter, Matters, Nothing, Value};

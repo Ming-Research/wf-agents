@@ -3,7 +3,7 @@
 //! checks are judged by what earlier ones took (principle `judged-by-own-history`), so the times are kept as the host
 //! read them, never as the words an agent was told.
 
-use decide::{CallId, Seq};
+use decide::{HaltId, Seq};
 use serde::{Deserialize, Serialize};
 
 /// Which kind of run of the project's CI a record is of.
@@ -104,7 +104,7 @@ pub struct Test {
 pub struct ShortOfTime {
     /// The place of the entry in the order of what happened to the work.
     pub at: Seq,
-    pub call: CallId,
+    pub call: HaltId,
     /// The budget the request had, in whole seconds.
     pub budget: u64,
     /// Each test the budget kept from its end, once, in the order the request named them: none is empty.

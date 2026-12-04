@@ -57,7 +57,7 @@ export const drawnInBody = (w: Wait): boolean =>
 export function actOf(ends: Ends): Act | null {
   switch (ends.kind) {
     case 'goOn':
-      return { kind: 'goOn', call: ends.call };
+      return { kind: 'goOn', halt: ends.halt };
     case 'letGo':
       return { kind: 'letGo', cell: ends.cell };
     case 'resume':

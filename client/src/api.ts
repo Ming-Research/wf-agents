@@ -391,7 +391,7 @@ export type Given =
       unchecked: string | null;
     }
   | { state: 'notCompiled' }
-  | { state: 'unread'; why: string };
+  | { state: 'unreadable'; why: string };
 
 /// What an act of the engine writes, as its file says it: each key, dotted where it is in a table, with its text.
 export interface ActWords {
@@ -441,9 +441,9 @@ export async function load(name: string): Promise<{
 }> {
   const [definition, given] = await Promise.all([
     read<Definition>(flowPath(name)),
-    // default: a failed read of what an agent is sent is kept as `unread` with its reason, which the view shows.
+    // default: a failed read of what an agent is sent is kept as `unreadable` with its reason, which the view shows.
     read<Given>(flowPath(name, '/given')).catch(
-      (e: unknown): Given => ({ state: 'unread', why: e instanceof Error ? e.message : String(e) }),
+      (e: unknown): Given => ({ state: 'unreadable', why: e instanceof Error ? e.message : String(e) }),
     ),
   ]);
   return { definition, given };

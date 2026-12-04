@@ -569,7 +569,7 @@ async fn the_pull_request_is_named_as_the_works_merge_is_and_follows_it_to_the_c
     assert_eq!(hub.github().pull_requests()[0].title, name);
     assert_eq!(
         run(&hub.github().bare, &["log", "-1", "--format=%s", "main"]),
-        format!("{name} (#1)"),
+        format!("{name} (PR1)"),
         "the squash is named as the merge is"
     );
     let titles: Vec<String> = (hub.github().asked().into_iter())

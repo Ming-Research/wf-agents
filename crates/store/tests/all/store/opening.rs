@@ -406,11 +406,17 @@ pub(crate) fn kept_in_flows(minute: &str, works: &[&Work], flows: &[store::KeptF
             // follows was kept is replaced by what that keeps, and a file made with it keeps no reads;
             // `observations_read` is dropped by a migration, which nothing ever wrote a row to; the tables of the three
             // switches kept before `switches` are replaced
-            // by `switches`, which a new file holds no row of either.
+            // by `switches`, which a new file holds no row of either. `called` and `calls` are `halted` and `halts` in a
+            // new file, which holds the same rows.
+            let now = match table.as_str() {
+                "called" => "halted",
+                "calls" => "halts",
+                other => other,
+            };
             let kept_in_new: bool = file
                 .query_row(
                     "SELECT count(*) > 0 FROM new.sqlite_master WHERE type = 'table' AND name = ?1",
-                    [&table],
+                    [now],
                     |row| row.get(0),
                 )
                 .expect("the new file's tables are listed");
@@ -435,10 +441,13 @@ pub(crate) fn kept_in_flows(minute: &str, works: &[&Work], flows: &[store::KeptF
                 .collect::<Result<_, _>>()
                 .expect("its columns");
             // The tokens sent and not read from the cache were named `input_tokens` in the tables of a round's, a ping's
-            // and a fork's spend before the tokens written to the cache were kept apart.
+            // and a fork's spend before the tokens written to the cache were kept apart. The number of a halt was `call`
+            // in the tables of every halt, and the calls to the model a try made `calls`, before a halt was named.
             let from: Vec<&str> = (names.iter())
                 .map(|name| match (table.as_str(), name.as_str()) {
                     ("spent" | "pinged" | "forked", "input_tokens") => "uncached_tokens",
+                    ("called" | "calls" | "done" | "held" | "results", "call") => "halt",
+                    ("measured", "calls") => "model_calls",
                     _ => name.as_str(),
                 })
                 .collect();
@@ -457,7 +466,7 @@ pub(crate) fn kept_in_flows(minute: &str, works: &[&Work], flows: &[store::KeptF
             }
             let (names, from) = (names.join(", "), from.join(", "));
             file.execute(
-                &format!("INSERT INTO main.{table} ({names}) SELECT {from} FROM new.{table}"),
+                &format!("INSERT INTO main.{table} ({names}) SELECT {from} FROM new.{now}"),
                 [],
             )
             .expect("the rows are copied");
@@ -1347,7 +1356,13 @@ fn a_file_before_the_accounts_were_kept_is_migrated_keeping_every_row_it_holds_i
             assert_eq!(after.get(table), Some(&with_no_launch), "the rows of {table}");
             continue;
         }
-        assert_eq!(after.get(table), Some(rows), "the rows of {table}");
+        // What a halt is kept in is `halted` and `halts`, where the file made before had `called` and `calls`.
+        let now = match table.as_str() {
+            "called" => "halted",
+            "calls" => "halts",
+            other => other,
+        };
+        assert_eq!(after.get(now), Some(rows), "the rows of {table}");
     }
     // What a round, a ping and a fork took is carried whole, and none of it says how many tokens it wrote to the cache:
     // the column a later version added after the tokens not read from the cache holds none. A round says it only

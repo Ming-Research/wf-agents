@@ -21,9 +21,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use decide::records::Obstacle;
 use decide::run::Failure;
-use decide::{CallId, Decision, Holder, Records, Room, RunId, Seq, TurnWait, Waited};
+use decide::{Decision, HaltId, Holder, Records, Room, RunId, Seq, TurnWait, Waited};
 use store::WorkNumber;
-use work::{Ask, Back, Call, Stretch, Time, TurnSpan, Went, Work};
+use work::{Ask, Back, Halt, Stretch, Time, TurnSpan, Went, Work};
 
 use crate::attention::on_items;
 use crate::outage::{OutsideSpan, Service};
@@ -56,9 +56,9 @@ pub fn ran(work: &Work, model: &dyn Fn(RunId) -> bool, now: Time) -> Vec<Stretch
             went,
         });
     }
-    for called in &r.called {
-        if matches!(work.calls.get(&called.call), Some(Call::Asked(Ask::Tool { .. }))) {
-            out.extend(call_stretches(work, called.call, called.at, now));
+    for called in &r.halted {
+        if matches!(work.halts.get(&called.halt), Some(Halt::Asked(Ask::Tool { .. }))) {
+            out.extend(call_stretches(work, called.halt, called.at, now));
         }
     }
     out
@@ -76,13 +76,13 @@ fn returns_of(r: &Records) -> BTreeMap<RunId, Vec<Seq>> {
 /// The stretches of the tools' time of a call of a tool, made at this place: from when it was made to when it was done,
 /// one under way to `now`, less each wait the engine made for the host. A call whose times the records do not tell has
 /// none.
-fn call_stretches(work: &Work, call: CallId, made: Seq, now: Time) -> Vec<Stretch> {
+fn call_stretches(work: &Work, call: HaltId, made: Seq, now: Time) -> Vec<Stretch> {
     let r = &work.records;
     let end_of = |at: Option<Seq>| match at {
         Some(at) => work.time_of(at),
         None => Some(now),
     };
-    let done = r.done.iter().find(|done| done.call == call);
+    let done = r.done.iter().find(|done| done.halt == call);
     let (Some(from), Some(until)) = (work.time_of(made), end_of(done.map(|d| d.at))) else {
         return Vec::new();
     };
@@ -120,17 +120,17 @@ fn call_stretches(work: &Work, call: CallId, made: Seq, now: Time) -> Vec<Stretc
 /// when it had its result, one under way to `now`, with what kept the host from carrying the call out. A hold's wait is
 /// a foreign key to the work's calls in the store's schema (`held.wait`), and the store gives no work with an entry no
 /// moment covers, so each hold is counted.
-fn held_of(work: &Work, call: CallId, now: Time) -> Vec<(Time, Time, Obstacle)> {
+fn held_of(work: &Work, call: HaltId, now: Time) -> Vec<(Time, Time, Obstacle)> {
     let r = &work.records;
     let end_of = |at: Option<Seq>| match at {
         Some(at) => work.time_of(at),
         None => Some(now),
     };
     (r.held.iter())
-        .filter(|held| held.call == call)
+        .filter(|held| held.halt == call)
         .filter_map(|held| {
-            let wait = r.called.iter().find(|c| c.call == held.wait)?;
-            let ended = r.done.iter().find(|d| d.call == held.wait);
+            let wait = r.halted.iter().find(|c| c.halt == held.wait)?;
+            let ended = r.done.iter().find(|d| d.halt == held.wait);
             Some((work.time_of(wait.at)?, end_of(ended.map(|d| d.at))?, held.obstacle))
         })
         .collect()
@@ -144,7 +144,7 @@ fn held_of(work: &Work, call: CallId, now: Time) -> Vec<(Time, Time, Obstacle)> 
 pub fn held_waits(work: &Work, now: Time) -> Vec<(Time, Time, Went)> {
     let r = &work.records;
     let mut out: Vec<(Time, Time, Went)> = Vec::new();
-    let calls: BTreeSet<CallId> = r.held.iter().map(|held| held.call).collect();
+    let calls: BTreeSet<HaltId> = r.held.iter().map(|held| held.halt).collect();
     for call in calls {
         out.extend(
             held_of(work, call, now)
@@ -217,11 +217,11 @@ pub fn ci_waits(work: &Work, now: Time) -> Vec<(Stretch, bool)> {
     }
     let r = &work.records;
     let mut out = Vec::new();
-    for called in &r.called {
-        if askings.contains(format!("call/{}", called.call.0).as_str()) {
-            let done = r.done.iter().any(|done| done.call == called.call);
+    for called in &r.halted {
+        if askings.contains(format!("call/{}", called.halt.0).as_str()) {
+            let done = r.done.iter().any(|done| done.halt == called.halt);
             out.extend(
-                call_stretches(work, called.call, called.at, now)
+                call_stretches(work, called.halt, called.at, now)
                     .into_iter()
                     .map(|s| (s, done)),
             );
@@ -1022,34 +1022,34 @@ mod tests {
     // the engine's wait it was held until: nothing ran then, so that time is no stretch of the tools.
     #[test]
     fn the_wait_a_call_was_held_until_is_no_time_of_the_tools() {
-        use decide::{CallId, Called, Done, Held, Obstacle};
+        use decide::{Done, HaltId, Halted, Held, Obstacle};
         let mut work = Work::default();
-        let called = |call, at| Called {
-            call: CallId(call),
+        let called = |call, at| Halted {
+            halt: HaltId(call),
             run: RunId(1),
             on: None,
             at: Seq(at),
         };
-        work.records.called = vec![called(2, 1), called(3, 3)];
+        work.records.halted = vec![called(2, 1), called(3, 3)];
         work.records.held = vec![Held {
-            call: CallId(2),
-            wait: CallId(3),
+            halt: HaltId(2),
+            wait: HaltId(3),
             at: Seq(2),
             obstacle: Obstacle::Limit,
         }];
         work.records.done = vec![
             Done {
-                call: CallId(3),
+                halt: HaltId(3),
                 at: Seq(4),
             },
             Done {
-                call: CallId(2),
+                halt: HaltId(2),
                 at: Seq(5),
             },
         ];
-        work.calls.insert(
-            CallId(2),
-            Call::Asked(Ask::Tool {
+        work.halts.insert(
+            HaltId(2),
+            Halt::Asked(Ask::Tool {
                 name: "run_tests".to_string(),
                 input: String::new(),
             }),
@@ -2005,23 +2005,23 @@ mod tests {
     // began. Fails where a call or a round held is left out, or its cause is another, or its end is not the next round's.
     #[test]
     fn the_waits_the_engine_made_for_the_host_are_read_from_the_records_of_the_hold_by_what_kept_it() {
-        use decide::{Called, Done, Held, Hindrance, Returned, Round};
+        use decide::{Done, Halted, Held, Hindrance, Returned, Round};
         let mut work = Work::default();
-        let called = |call, at| Called {
-            call: CallId(call),
+        let called = |call, at| Halted {
+            halt: HaltId(call),
             run: RunId(1),
             on: None,
             at: Seq(at),
         };
-        work.records.called = vec![called(2, 1), called(3, 3)];
+        work.records.halted = vec![called(2, 1), called(3, 3)];
         work.records.held = vec![Held {
-            call: CallId(2),
-            wait: CallId(3),
+            halt: HaltId(2),
+            wait: HaltId(3),
             at: Seq(2),
             obstacle: Obstacle::Fault,
         }];
         work.records.done = vec![Done {
-            call: CallId(3),
+            halt: HaltId(3),
             at: Seq(4),
         }];
         // A round of an act that the host kept from running for now, whose run's next round began later, and one that no
@@ -2099,34 +2099,34 @@ mod tests {
     // 65_000, and the tools' time on either side of it. Fails where the held time is the tools', or another wait.
     #[test]
     fn a_call_the_engine_held_for_the_host_is_a_wait_on_the_host_between_the_tools_time() {
-        use decide::{Called, Done, Held};
+        use decide::{Done, Halted, Held};
         let mut work = Work::default();
-        let called = |call, at| Called {
-            call: CallId(call),
+        let called = |call, at| Halted {
+            halt: HaltId(call),
             run: RunId(1),
             on: None,
             at: Seq(at),
         };
-        work.records.called = vec![called(2, 1), called(3, 3)];
+        work.records.halted = vec![called(2, 1), called(3, 3)];
         work.records.held = vec![Held {
-            call: CallId(2),
-            wait: CallId(3),
+            halt: HaltId(2),
+            wait: HaltId(3),
             at: Seq(2),
             obstacle: Obstacle::Limit,
         }];
         work.records.done = vec![
             Done {
-                call: CallId(3),
+                halt: HaltId(3),
                 at: Seq(4),
             },
             Done {
-                call: CallId(2),
+                halt: HaltId(2),
                 at: Seq(5),
             },
         ];
-        work.calls.insert(
-            CallId(2),
-            Call::Asked(Ask::Tool {
+        work.halts.insert(
+            HaltId(2),
+            Halt::Asked(Ask::Tool {
                 name: "run_tests".to_string(),
                 input: String::new(),
             }),
@@ -2160,24 +2160,24 @@ mod tests {
     // where the hold is read after the retired pause of everything, a stop of the engine or a wait on the outside.
     #[test]
     fn a_call_the_engine_held_is_a_wait_on_the_host_whatever_else_stood_in_it() {
-        use decide::{Called, Done, Held};
+        use decide::{Done, Halted, Held};
         let flow = flow();
         let mut work = held_back(&flow);
         let base = work.tick().0;
-        work.records.called.push(Called {
-            call: CallId(900),
+        work.records.halted.push(Halted {
+            halt: HaltId(900),
             run: RunId(1),
             on: None,
             at: Seq(base),
         });
         work.records.held.push(Held {
-            call: CallId(899),
-            wait: CallId(900),
+            halt: HaltId(899),
+            wait: HaltId(900),
             at: Seq(base + 1),
             obstacle: Obstacle::Limit,
         });
         work.records.done.push(Done {
-            call: CallId(900),
+            halt: HaltId(900),
             at: Seq(base + 2),
         });
         work.moments.push(work::Moment {
@@ -2233,31 +2233,31 @@ mod tests {
     // wait the engine made for the host is counted, or the round of an engine's cell is left out.
     #[test]
     fn what_a_call_or_a_round_waited_for_a_run_of_the_ci_is_told_by_what_asked_for_the_run() {
-        use decide::{Called, Done, Held, Obstacle, Returned, Round};
+        use decide::{Done, Halted, Held, Obstacle, Returned, Round};
         use work::{Reading, Timed};
         let mut work = Work::default();
-        let called = |call, at| Called {
-            call: CallId(call),
+        let called = |call, at| Halted {
+            halt: HaltId(call),
             run: RunId(1),
             on: None,
             at: Seq(at),
         };
-        work.records.called = vec![called(2, 1), called(3, 3), called(4, 6)];
+        work.records.halted = vec![called(2, 1), called(3, 3), called(4, 6)];
         work.records.held = vec![Held {
-            call: CallId(2),
-            wait: CallId(3),
+            halt: HaltId(2),
+            wait: HaltId(3),
             at: Seq(2),
             obstacle: Obstacle::Limit,
         }];
         let done = |call, at| Done {
-            call: CallId(call),
+            halt: HaltId(call),
             at: Seq(at),
         };
         work.records.done = vec![done(3, 4), done(2, 5), done(4, 7)];
         for call in [2, 4] {
-            work.calls.insert(
-                CallId(call),
-                Call::Asked(Ask::Tool {
+            work.halts.insert(
+                HaltId(call),
+                Halt::Asked(Ask::Tool {
                     name: "a_tool".to_string(),
                     input: String::new(),
                 }),

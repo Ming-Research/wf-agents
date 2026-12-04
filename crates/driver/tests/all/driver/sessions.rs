@@ -364,7 +364,7 @@ impl S {
             })
             .expect("the earlier work's first round");
         let measures = Measures {
-            calls: 1,
+            model_calls: 1,
             ..Measures::default()
         };
         let events = [
@@ -667,9 +667,9 @@ fn a_run_waiting_on_a_tools_result_as_its_line_begins_a_new_session_begins_it_on
     reopened(&mut s, policy("sonnet"));
     s.model = "sonnet".to_string();
     assert!(matches!(s.sessions().last(), Some((line, Why::Model { .. })) if line == "engineer"));
-    let call = s.kept().records.called.last().expect("the build's call").call;
+    let call = s.kept().records.halted.last().expect("the build's call").halt;
     s.on(Event::Done {
-        call,
+        halt: call,
         result: "the request".to_string(),
     });
     // Entered again for the result, the build begins the new session, which never saw the run that asked, and no
@@ -694,9 +694,9 @@ fn a_run_waiting_on_a_tools_result_as_its_session_comes_to_differ_begins_the_new
     reopened(&mut s, kept_against(|line, session| line == "engineer" && session == 0));
     let why = Why::Changed { context: Some(250) };
     assert_eq!(s.sessions().last(), Some(&("engineer".to_string(), why)));
-    let call = s.kept().records.called.last().expect("the build's call").call;
+    let call = s.kept().records.halted.last().expect("the build's call").halt;
     s.on(Event::Done {
-        call,
+        halt: call,
         result: "the request".to_string(),
     });
     let (again, cell) = s.round();
@@ -750,9 +750,9 @@ fn a_flagged_round_of_a_store_kept_before_sessions_were_recorded_has_its_line_be
     drop(db);
     reopen(&mut s);
     assert_eq!(s.sessions(), [("review".to_string(), Why::Flagged)]);
-    let call = s.kept().records.called.last().expect("the review's call").call;
+    let call = s.kept().records.halted.last().expect("the review's call").halt;
     s.on(Event::Done {
-        call,
+        halt: call,
         result: "the code".to_string(),
     });
     // The review, entered again for the result, does not go on in the session its round was flagged in: it begins
@@ -789,9 +789,9 @@ fn a_round_under_way_as_a_store_kept_before_sessions_were_recorded_opens_goes_on
     // The review is tried again in the session that followed its flag, asks for a tool there, and its next round has
     // begun and not ended as the engine stops.
     s.asks(100);
-    let call = s.kept().records.called.last().expect("the review's call").call;
+    let call = s.kept().records.halted.last().expect("the review's call").halt;
     s.on(Event::Done {
-        call,
+        halt: call,
         result: "the code".to_string(),
     });
     let again = s.round().0;
@@ -827,9 +827,9 @@ fn a_line_whose_rounds_now_run_on_another_model_begins_a_new_session_as_the_engi
     assert_eq!(s.sessions().last(), Some(&("engineer".to_string(), was)));
     let rounds = todos.iter().any(|todo| matches!(&todo.effect, Effect::Round { .. }));
     assert!(!rounds, "a new session runs no cell while the build waits: {todos:?}");
-    let call = s.kept().records.called.last().expect("the build's call").call;
+    let call = s.kept().records.halted.last().expect("the build's call").halt;
     s.on(Event::Done {
-        call,
+        halt: call,
         result: "the request".to_string(),
     });
     // The build's round runs on the new model, and nothing more begins anew.
@@ -952,9 +952,9 @@ fn a_session_begun_while_a_round_takes_main_in_is_the_next_rounds() {
         "the records say what the carrier decided as the round began"
     );
     // The build, entered again for the tool's result, begins the new session.
-    let call = s.kept().records.called.last().expect("the build's call").call;
+    let call = s.kept().records.halted.last().expect("the build's call").halt;
     s.on(Event::Done {
-        call,
+        halt: call,
         result: "the request".to_string(),
     });
     let (again, cell) = s.round();
@@ -1055,9 +1055,9 @@ fn a_line_goes_on_in_its_session_after_another_account_is_taken() {
     reopened(&mut s, policy("opus"));
     assert_eq!(s.driver.accounts().in_use(), Some("second"));
     assert!(s.sessions().is_empty(), "{:?}", s.sessions());
-    let call = s.kept().records.called.last().expect("the build's call").call;
+    let call = s.kept().records.halted.last().expect("the build's call").halt;
     s.on(Event::Done {
-        call,
+        halt: call,
         result: "the request".to_string(),
     });
     let (again, cell) = s.round();
@@ -1560,7 +1560,7 @@ fn a_session_is_pinged_as_often_as_the_works_own_reports_of_its_model_make_worth
     // The build's round reports what it cost, and waits on a tool's result.
     let (run, _) = s.round();
     let measures = Measures {
-        calls: 3,
+        model_calls: 3,
         ..Measures::default()
     };
     s.on(Event::Measured {
@@ -1811,7 +1811,7 @@ const REPORT: [(&str, &str); 2] = [("program_tools", "t1"), ("program_agents", "
 fn measured_as(s: &mut S, read: u64, context: u64, before: &[(&str, &str)]) {
     let (run, _) = s.round();
     let measures = Measures {
-        calls: 1,
+        model_calls: 1,
         first_read: Some(read),
         first_context: Some(context),
         before: (before.iter())
@@ -1853,9 +1853,9 @@ fn a_round_that_went_on_in_its_session_within_the_caches_life_and_read_less_than
     // the owner lets on.
     s.on(Event::Resumed);
     s.clock += 2 * 3_600_000;
-    let call = s.kept().records.called.last().expect("the build's call").call;
+    let call = s.kept().records.halted.last().expect("the build's call").halt;
     s.on(Event::Done {
-        call,
+        halt: call,
         result: "the request".to_string(),
     });
     measured(&mut s, 0, "a");
@@ -1893,9 +1893,9 @@ fn a_miss_after_what_comes_before_the_messages_changed_is_expected_and_a_hit_is_
     measured(&mut s, 990, "a");
     s.asks(1_000);
     assert!(s.driver.misses(s.work).is_empty());
-    let call = s.kept().records.called.last().expect("the build's call").call;
+    let call = s.kept().records.halted.last().expect("the build's call").halt;
     s.on(Event::Done {
-        call,
+        halt: call,
         result: "the request".to_string(),
     });
     // On another model, the session is written again by design.
@@ -2157,11 +2157,11 @@ fn a_miss_in_the_records_pauses_the_work_as_its_round_ends_and_never_again() {
     let mut s = goes_on_in(&a, &a, 100, 2_000, 0);
     assert!(decide::paused(&s.kept().records), "the miss paused the work");
     s.on(Event::Resumed);
-    let call = s.kept().records.called.last().expect("the build's call").call;
+    let call = s.kept().records.halted.last().expect("the build's call").halt;
     s.on(Event::Look);
     s.on(pinged(Spent::NOTHING, None));
     s.on(Event::Done {
-        call,
+        halt: call,
         result: "the request".to_string(),
     });
     s.on(Event::Look);
@@ -2807,9 +2807,9 @@ fn a_round_due_while_its_lines_ping_is_under_way_begins_after_the_ping_and_what_
     s.clock = at;
     // The tool's result comes while the ping is under way: no round begins beside it.
     let rounds = s.kept().records.rounds.len();
-    let call = s.kept().records.called.last().expect("the build's call").call;
+    let call = s.kept().records.halted.last().expect("the build's call").halt;
     s.on(Event::Done {
-        call,
+        halt: call,
         result: "the request".to_string(),
     });
     assert_eq!(s.kept().records.rounds.len(), rounds, "a round began beside the ping");
@@ -2991,7 +2991,7 @@ fn a_stop_holds_neither_a_call_nor_a_ping() {
     s.driver.ask_to_stop(Time(s.clock), false).expect("the stop is kept");
     s.asks(100);
     let calls = (s.driver.pending().iter())
-        .filter(|t| t.work == s.work && matches!(t.effect, Effect::Call { .. }))
+        .filter(|t| t.work == s.work && matches!(t.effect, Effect::Halt { .. }))
         .count();
     assert_eq!(calls, 1, "the round's call is given under the stop");
     let at = woken(&s);

@@ -1,6 +1,6 @@
 //! What the owner does that the loop refuses.
 
-use decide::{CallId, Decision, End, Outsider, Waited};
+use decide::{Decision, End, HaltId, Outsider, Waited};
 use driver::{Failed, FirstWrite, NewItem};
 use engine::Refused;
 use service::{Act, GO_ON, Message, Refusal, Script};
@@ -83,14 +83,14 @@ async fn an_item_on_a_flow_there_is_none_of_is_refused() {
 }
 
 /// The work of a trial whose plan reached its limit of returns, and the owner's call at that limit.
-async fn at_its_limit() -> (Trial, store::WorkNumber, CallId) {
+async fn at_its_limit() -> (Trial, store::WorkNumber, HaltId) {
     let mut trial = Trial::open();
     let (_, work) = trial.add("Greet the user", &[]);
     trial.act(work, Act::Resume).unwrap();
     let call = trial.until_the_owners_call(work).await;
     assert!(matches!(
-        trial.work(work).calls.get(&call),
-        Some(work::Call::AtLimit(_))
+        trial.work(work).halts.get(&call),
+        Some(work::Halt::AtLimit(_))
     ));
     (trial, work, call)
 }
@@ -98,7 +98,7 @@ async fn at_its_limit() -> (Trial, store::WorkNumber, CallId) {
 #[tokio::test(start_paused = true)]
 async fn a_run_at_its_limit_is_let_go_on_with_the_engines_own_result() {
     let (mut trial, work, call) = at_its_limit().await;
-    trial.act(work, Act::GoOn { call }).unwrap();
+    trial.act(work, Act::GoOn { halt: call }).unwrap();
     assert_eq!(trial.work(work).results[&call], GO_ON);
     // Let go on, its next round begins.
     assert!(matches!(trial.decision(work), Decision::Busy { .. }));
@@ -118,12 +118,12 @@ async fn only_a_run_at_its_limit_is_let_go_on_by_its_call() {
         )
         .await;
     // The build's call of the CI is a call too, but the tool's, and it is no run at a limit.
-    let ci = CallId(4);
-    assert_eq!(trial.act(work, Act::GoOn { call: ci }), Err(Refusal::NotAtItsLimit(ci)));
+    let ci = HaltId(4);
+    assert_eq!(trial.act(work, Act::GoOn { halt: ci }), Err(Refusal::NotAtItsLimit(ci)));
     assert!(!trial.work(work).results.contains_key(&ci));
     // A work there is none of is refused as every act on it is.
     assert_eq!(
-        trial.act(WorkNumber(9), Act::GoOn { call: ci }),
+        trial.act(WorkNumber(9), Act::GoOn { halt: ci }),
         Err(Refusal::Failed(Failed::NoSuchWork(WorkNumber(9))))
     );
 }
@@ -133,18 +133,18 @@ async fn only_a_run_at_its_limit_is_let_go_on_by_its_call() {
 #[tokio::test(start_paused = true)]
 async fn a_run_let_go_on_is_not_let_go_on_a_second_time_and_a_call_there_is_none_of_is_refused() {
     let (mut trial, work, call) = at_its_limit().await;
-    trial.act(work, Act::GoOn { call }).unwrap();
+    trial.act(work, Act::GoOn { halt: call }).unwrap();
     let done = trial.work(work).records.done.len();
     assert_eq!(
-        trial.act(work, Act::GoOn { call }),
+        trial.act(work, Act::GoOn { halt: call }),
         Err(refusal(
             Refused::AlreadyDone(call),
-            &format!("call {} has its result already", call.0)
+            &format!("halt {} has its result already", call.0)
         ))
     );
-    let nowhere = CallId(9999);
+    let nowhere = HaltId(9999);
     assert_eq!(
-        trial.act(work, Act::GoOn { call: nowhere }),
+        trial.act(work, Act::GoOn { halt: nowhere }),
         Err(Refusal::NotAtItsLimit(nowhere))
     );
     assert_eq!(trial.work(work).records.done.len(), done);

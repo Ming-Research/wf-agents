@@ -775,7 +775,7 @@ fn a_query_of_the_real_store_naming_a_column_its_schema_hides_is_refused_and_one
         ("backup_failures", "why"),
         ("results", "result"),
         ("back", "back"),
-        ("calls", "what"),
+        ("halts", "what"),
         ("pinged", "failed"),
     ] {
         for sql in [
@@ -806,7 +806,7 @@ fn a_query_of_the_real_store_naming_a_column_its_schema_hides_is_refused_and_one
         ("backup_failures", "why"),
         ("results", "result"),
         ("back", "back"),
-        ("calls", "what"),
+        ("halts", "what"),
         ("pinged", "failed"),
     ] {
         let sql = format!("SELECT description FROM table_descriptions WHERE name = '{table}'");

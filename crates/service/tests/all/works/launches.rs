@@ -21,7 +21,7 @@ fn opened() -> (tempfile::TempDir, Service, service::Inbox) {
         &Arc::new(TokioClock::new(START)),
         &Arc::new(Mutex::new(BTreeSet::new())),
         (None, None, &Forks::default()),
-        &Scripted::calls(),
+        &Scripted::halts(),
     );
     (dir, service, inbox)
 }

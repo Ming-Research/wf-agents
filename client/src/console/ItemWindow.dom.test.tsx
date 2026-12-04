@@ -262,6 +262,17 @@ describe('the panel of the item selected', () => {
     expect(link.title).toBe('Open W12');
   });
 
+  it("writes the number of the work's pull request as PR12, never with a #, which writes an item's", () => {
+    const item = itemOf(12);
+    const kept = { ...item, work: { ...item.work, pull: { number: 12, url: 'https://host.example/pull/12' } } };
+    const el = draw(kept, answered([]));
+    const link = [...el.querySelectorAll('.cw-item > .status-line a.link.mono')].find((a) =>
+      a.getAttribute('href')?.startsWith('https://host.example/'),
+    ) as HTMLElement;
+    expect(link.textContent).toBe('PR12');
+    expect(link.title).toBe("Open pull request 12 on the host of the work's repository");
+  });
+
   it('says the items a work waits for once, on its line, as the engine gives them', () => {
     const now: Now = { kind: 'waits', at: 'S1', on: [{ kind: 'items', items: [5, 7] }] };
     const el = drawQuestions(now, [], answered([]));
@@ -630,9 +641,9 @@ describe('the panel of the item selected', () => {
     // Its records could not be read: no figure is made up of what was not read.
     act(() => root?.unmount());
     root = undefined;
-    const unread = draw(broken({ unread: true, cells: [] }), answered([]));
-    act(() => button(unread, 'Work').click());
-    expect(text(unread, '.pairs dd')).toEqual(['–', '–', '–', '–', 'building']);
+    const unreadable = draw(broken({ unreadable: true, cells: [] }), answered([]));
+    act(() => button(unreadable, 'Work').click());
+    expect(text(unreadable, '.pairs dd')).toEqual(['–', '–', '–', '–', 'building']);
   });
 
   it('draws a state the engine could not work out as the red stop card with the engine\'s words, and says it in the state line', () => {
@@ -772,8 +783,8 @@ describe("the work's state line, one part for every state", () => {
         at: 'implement',
         on: [
           {
-            kind: 'call',
-            call: 8,
+            kind: 'halt',
+            halt: 8,
             who: null,
             what: { kind: 'tool', name: 'run_tests', input: '{"tests": [], "checks": ["lint"]}' },
             made: since,
@@ -2133,7 +2144,7 @@ describe('the talk with the architect in the window', () => {
     expect(text(architect(reading.el), 'p')).toEqual([TALK_WORDS.reading]);
     const why = '/api/v1/items/2/talk answered 500';
     const failed = await talkPanel({ talk: { ...talking(), loadTalk: () => Promise.reject(new Error(why)) } });
-    expect(text(architect(failed.el), 'p.failed')).toEqual([TALK_WORDS.unread(why)]);
+    expect(text(architect(failed.el), 'p.failed')).toEqual([TALK_WORDS.unreadable(why)]);
     expect(architect(failed.el).querySelector('textarea')).not.toBeNull();
   });
 

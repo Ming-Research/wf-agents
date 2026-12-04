@@ -59,7 +59,7 @@ fn a_return_that_asks_for_calls_after_returns_were_sent_back_finishes_the_run() 
 fn a_run_rests_at_the_waits_the_engine_made_that_have_no_result_in_the_order_they_were_made() {
     let rounds = vec![waited_after(Failure::Passing, &[(9, false), (3, false)])];
     let rest = Step::Rest {
-        calls: vec![CallId(9), CallId(3)],
+        halts: vec![HaltId(9), HaltId(3)],
     };
     assert_eq!(step(rounds, &spec()), rest);
 }

@@ -15,7 +15,7 @@ A flow's `flow.toml` holds only what is the flow's as a whole; each line, block,
 Everything the engine sends agents, writes on GitHub and says on the owner's cards is in the flow's files, not in the code or the installation's settings; a project's own paths are in its declaration.
 - rejected: an agent proposed keeping the paths of the project's guide, constitution and tree rules, and the owner's language, in the installation's settings; the owner rejected it, because he checks the flow's files for repetition, copies and hard-coding, and the page for what the files lack.
 - replaced: Keeping in the engine's code the words that its acts write into blocks and commits was on main; the owner changed it, because what an agent is sent comes from the flow's files.
-- replaced: Keeping in the engine's code the words it writes on a pull request, in a call's result it ends itself, and as a pause's reason was on main; the owner changed it, because words in the code are ones he can neither see in the flow's files nor change.
+- replaced: Keeping in the engine's code the words it writes on a pull request, in a halt's result it ends itself, and as a pause's reason was on main; the owner changed it, because words in the code are ones he can neither see in the flow's files nor change.
 - replaced: The project's paths it names among the flow's files was on main; the owner changed it, because they are the project's, and the flow's files are the same for every project.
 
 ### decision a-cell-names-what-runs-it-apart-from-what-it-is-given

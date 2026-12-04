@@ -24,10 +24,10 @@ mod withdrawing;
 use std::collections::BTreeMap;
 
 use decide::run::{
-    Answer, Asked, Asking, Call, Failure, Hold, Limit, Log, Requires, Return, ReturnRules, Round, Standing, Step, Told,
+    Answer, Asked, Asking, Failure, Hold, Limit, Log, Made, Requires, Return, ReturnRules, Round, Standing, Step, Told,
     Unmet, next,
 };
-use decide::{BlockId, CallId, Hindrance, Seq, Verdict, Write};
+use decide::{BlockId, HaltId, Hindrance, Seq, Verdict, Write};
 
 /// What the flow requires of a cell, owned so that tests can lend it as `Requires`.
 struct Spec {
@@ -218,8 +218,8 @@ fn failed_with(failure: Failure, hindrance: Option<Hindrance>, waits: &[(u64, bo
             why: "it failed".to_string(),
             hindrance,
             waits: (waits.iter())
-                .map(|&(call, done)| Call {
-                    call: CallId(call),
+                .map(|&(call, done)| Made {
+                    halt: HaltId(call),
                     done,
                 })
                 .collect(),

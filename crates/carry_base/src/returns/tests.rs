@@ -406,15 +406,15 @@ fn a_return_of_both_kinds_is_found_so_whatever_each_holds() {
 
 #[test]
 fn why_what_came_back_cannot_be_read_is_said_in_the_words_of_the_files() {
-    let unread = beside().sent_back.unread;
+    let unreadable = beside().sent_back.unreadable_why;
     let why = read(&json!("does the work")).unwrap_err();
-    let (opening, _) = unread
+    let (opening, _) = unreadable
         .not_of_its_form
         .split_once("{error}")
         .expect("the words say what the reading said");
     assert!(why.starts_with(opening), "{why}");
     let why = read(&json!({"tools": {"query": {"sql": "select 1"}}})).unwrap_err();
-    assert_eq!(why, unread.requests_not_a_list.replace("{name}", "query"));
+    assert_eq!(why, unreadable.requests_not_a_list.replace("{name}", "query"));
 }
 
 #[test]

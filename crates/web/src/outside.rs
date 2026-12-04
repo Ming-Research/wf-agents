@@ -59,7 +59,7 @@ pub struct Work {
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Cannot {
     /// The commits could not be read: since when the looks have failed, and why the latest did.
-    Unread { since: u64, why: String },
+    Unreadable { since: u64, why: String },
     /// The project's host has no pull requests, so that it cannot say by which a commit came in.
     Without,
 }
@@ -203,8 +203,8 @@ pub fn read(line: &Line, works: &[Work]) -> Reading {
     let read = match line {
         Line::Read(read) => read,
         Line::Without => return cannot(Cannot::Without),
-        Line::Unread { since, why } => {
-            return cannot(Cannot::Unread {
+        Line::Unreadable { since, why } => {
+            return cannot(Cannot::Unreadable {
                 since: since.0,
                 why: why.clone(),
             });
@@ -552,21 +552,21 @@ mod tests {
     #[test]
     fn a_line_that_cannot_be_read_or_a_host_with_no_pull_requests_is_said_and_counts_nothing() {
         let works = [engine(1, 10, Some(5), 100)];
-        let unread = read(
-            &Line::Unread {
+        let unreadable = read(
+            &Line::Unreadable {
                 since: Time(7),
                 why: "git failed".to_string(),
             },
             &works,
         );
         assert_eq!(
-            unread.cannot,
-            Some(Cannot::Unread {
+            unreadable.cannot,
+            Some(Cannot::Unreadable {
                 since: 7,
                 why: "git failed".to_string()
             })
         );
-        assert_eq!((unread.commits, unread.unreachable), (Vec::new(), Vec::new()));
+        assert_eq!((unreadable.commits, unreadable.unreachable), (Vec::new(), Vec::new()));
         let without = read(&Line::Without, &works);
         assert_eq!(without.cannot, Some(Cannot::Without));
         assert_eq!((without.commits, without.unreachable), (Vec::new(), Vec::new()));

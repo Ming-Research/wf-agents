@@ -2,7 +2,7 @@
 //! 13 to 15): what a session holds is read from here, and from what the rounds that ran in it handed in, never worked
 //! out again.
 
-use decide::{BlockId, CallId, RunId, Seq};
+use decide::{BlockId, HaltId, RunId, Seq};
 use serde::{Deserialize, Serialize};
 
 use crate::Work;
@@ -36,7 +36,7 @@ pub enum Fill {
     /// last worked from, which it lacked; the session holds the version and the change after it.
     Change { block: BlockId, version: Seq, since: Seq },
     /// The results of these calls: those the cell's last round asked for (design document `data-and-context`, 28).
-    Results(Vec<CallId>),
+    Results(Vec<HaltId>),
     /// Why what the round of this number of the same run returned was sent back.
     SentBack { round: usize },
 }

@@ -14,7 +14,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use decide::{CallId, RunId};
+use decide::{HaltId, RunId};
 use driver::{Along, Found};
 use store::WorkNumber;
 
@@ -40,7 +40,7 @@ struct Inner {
 #[derive(Default)]
 struct Held {
     rounds: BTreeMap<(WorkNumber, RunId, usize), Option<RoundReply>>,
-    calls: BTreeMap<(WorkNumber, CallId), Option<CallReply>>,
+    calls: BTreeMap<(WorkNumber, HaltId), Option<CallReply>>,
 }
 
 impl Scripted {
@@ -69,16 +69,16 @@ impl Scripted {
             outside: Arc::new(self.clone()),
             host: Some(Arc::new(self.clone())),
             tokens: Arc::new(KeptTokens::new()),
-            calls: Scripted::calls(),
+            halts: Scripted::halts(),
             tests_tool: None,
             fork_tool: None,
         }
     }
 
-    /// The words a call the engine ends itself has for its result, for the tests: of the shape those beside this
+    /// The words a halt the engine ends itself has for its result, for the tests: of the shape those beside this
     /// repository's flows have and unlike them, so that a result in them is read from them and from no text of the code.
-    pub fn calls() -> flow::agents::Calls {
-        flow::agents::Calls {
+    pub fn halts() -> flow::agents::Halts {
+        flow::agents::Halts {
             withdrawn: "Dropped before its result.".to_string(),
             waited: "Waited long enough; the round goes again.".to_string(),
             no_such_tool: "{name} is no tool; the tools are {tools}.".to_string(),
@@ -244,7 +244,7 @@ impl Tools for Scripted {
             }
         };
         if let Some(reply) = reply {
-            reply.done(Scripted::calls().withdrawn);
+            reply.done(Scripted::halts().withdrawn);
         }
     }
 }

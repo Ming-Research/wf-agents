@@ -14,15 +14,15 @@ fn each_tool_asked_for_is_one_call_the_engine_makes_with_nobody_to_answer_it() {
             .map(|(_, run, what)| (*run, what.clone()))
             .collect::<Vec<_>>(),
         vec![
-            (write, Call::Asked(tool("search"))),
-            (write, Call::Asked(tool("fetch")))
+            (write, Halt::Asked(tool("search"))),
+            (write, Halt::Asked(tool("fetch")))
         ]
     );
-    let on: Vec<_> = (w.work.records.called.iter())
-        .map(|c| (c.call, c.run, c.on.clone()))
+    let on: Vec<_> = (w.work.records.halted.iter())
+        .map(|c| (c.halt, c.run, c.on.clone()))
         .collect();
     assert_eq!(on, vec![(calls[0].0, write, None), (calls[1].0, write, None)]);
-    assert_eq!(w.work.calls.get(&calls[0].0), Some(&Call::Asked(tool("search"))));
+    assert_eq!(w.work.halts.get(&calls[0].0), Some(&Halt::Asked(tool("search"))));
 }
 
 #[test]
@@ -34,8 +34,8 @@ fn a_return_that_asks_for_a_person_fails_its_round_and_pauses_its_work_with_the_
     );
     let r = &w.work.records;
     assert_eq!(r.returned.iter().filter(|e| e.run == write).count(), 1);
-    assert!(r.called.is_empty());
-    assert!(w.work.calls.is_empty());
+    assert!(r.halted.is_empty());
+    assert!(w.work.halts.is_empty());
     assert!(r.finished.is_empty());
     assert!(matches!(
         w.work.back.get(&(write, 1)),
@@ -61,12 +61,12 @@ fn a_return_that_asks_for_a_person_fails_its_round_and_pauses_its_work_with_the_
 fn a_return_that_asks_ends_its_run_having_dealt_with_nothing_and_its_cell_waits_for_every_result() {
     let (mut w, write, request) = W::requested();
     let effects = w.returns(write, Came::asks(vec![tool("search"), tool("fetch")]));
-    let calls: Vec<CallId> = calls_of(&effects).iter().map(|(c, ..)| *c).collect();
+    let calls: Vec<HaltId> = calls_of(&effects).iter().map(|(c, ..)| *c).collect();
     let finished = w.work.records.finished.last().expect("the run finished");
     assert_eq!((finished.run, finished.writes.clone()), (write, vec![]));
     assert_eq!(finished.dealt_with, Some(vec![]));
     // The calls were made before the finish.
-    assert!(w.work.records.called.iter().all(|c| c.at < finished.at));
+    assert!(w.work.records.halted.iter().all(|c| c.at < finished.at));
     assert_eq!(w.done(calls[0]), vec![]);
     let effects = w.done(calls[1]);
     let again = w.work.records.started.last().expect("a run").run;
@@ -76,7 +76,7 @@ fn a_return_that_asks_ends_its_run_having_dealt_with_nothing_and_its_cell_waits_
         vec![round_effect(again, "write", 1, Given::Results(calls.clone()))]
     );
     // It is entered for the results, and for the request it has not dealt with yet.
-    let because = vec![changed("request", None, false), Cause::Results { calls }];
+    let because = vec![changed("request", None, false), Cause::Results { halts: calls }];
     assert_eq!(start_of(&w, again).0, because);
     let _ = request;
 }
@@ -100,7 +100,7 @@ fn a_return_that_asks_and_also_does_the_cells_work_is_sent_back() {
             Given::SentBack(vec![Unmet::AsksAndWorks])
         )]
     );
-    assert!(w.work.records.called.is_empty());
+    assert!(w.work.records.halted.is_empty());
 }
 
 #[test]
@@ -109,12 +109,12 @@ fn a_calls_result_is_kept() {
     let effects = w.returns(write, Came::asks(vec![tool("search")]));
     let call = calls_of(&effects)[0].0;
     w.on(Event::Done {
-        call,
+        halt: call,
         result: "found it".to_string(),
     });
     assert_eq!(w.work.results, BTreeMap::from([(call, "found it".to_string())]));
     assert_eq!(
-        w.work.records.done.iter().map(|d| d.call).collect::<Vec<_>>(),
+        w.work.records.done.iter().map(|d| d.halt).collect::<Vec<_>>(),
         vec![call]
     );
 }
@@ -123,7 +123,7 @@ fn a_calls_result_is_kept() {
 fn a_run_kept_resting_at_its_calls_from_before_a_return_that_asks_ended_its_run_finishes_making_none_again() {
     let (mut w, write, request) = W::requested();
     let asks = vec![tool("search"), tool("fetch")];
-    let calls: Vec<CallId> = calls_of(&w.returns(write, Came::asks(asks.clone())))
+    let calls: Vec<HaltId> = calls_of(&w.returns(write, Came::asks(asks.clone())))
         .iter()
         .map(|(c, ..)| *c)
         .collect();
@@ -134,7 +134,7 @@ fn a_run_kept_resting_at_its_calls_from_before_a_return_that_asks_ended_its_run_
     assert_eq!(w.done(calls[0]), vec![]);
     let effects = w.done(calls[1]);
     // The run finishes with no call made again, and the cell is entered for the results of the calls it made.
-    assert_eq!(w.work.records.called.len(), 2);
+    assert_eq!(w.work.records.halted.len(), 2);
     let finished = (w.work.records.finished.iter())
         .find(|f| f.run == write)
         .expect("the run finished");
@@ -145,7 +145,7 @@ fn a_run_kept_resting_at_its_calls_from_before_a_return_that_asks_ended_its_run_
         effects,
         vec![round_effect(again, "write", 1, Given::Results(calls.clone()))]
     );
-    let because = vec![changed("request", None, false), Cause::Results { calls }];
+    let because = vec![changed("request", None, false), Cause::Results { halts: calls }];
     assert_eq!(start_of(&w, again).0, because);
     let _ = request;
 }
@@ -159,18 +159,18 @@ fn a_run_kept_resting_at_the_owners_word_at_the_old_limit_of_calls_makes_what_it
     // word at the limit of calls was asked for before any of its calls was made.
     let r = &mut w.work.records;
     r.finished.retain(|f| f.run != write);
-    r.called.retain(|c| c.run != write);
-    w.work.calls.clear();
+    r.halted.retain(|c| c.run != write);
+    w.work.halts.clear();
     w.work.back.insert((write, 1), engine::Back::Asked(asks.clone()));
-    let limit = CallId(w.work.name());
+    let limit = HaltId(w.work.name());
     let at = w.work.tick();
-    w.work.records.called.push(decide::Called {
-        call: limit,
+    w.work.records.halted.push(decide::Halted {
+        halt: limit,
         run: write,
         on: Some(Who::Owner),
         at,
     });
-    w.work.calls.insert(limit, Call::AtLimit(Limit::Calls { made: 0 }));
+    w.work.halts.insert(limit, Halt::AtLimit(Limit::Calls { made: 0 }));
     // Let go, the run finishes, making the calls it asked for.
     let made = calls_of(&w.done(limit));
     assert_eq!(
@@ -178,8 +178,8 @@ fn a_run_kept_resting_at_the_owners_word_at_the_old_limit_of_calls_makes_what_it
             .map(|(_, run, what)| (*run, what.clone()))
             .collect::<Vec<_>>(),
         vec![
-            (write, Call::Asked(asks[0].clone())),
-            (write, Call::Asked(asks[1].clone()))
+            (write, Halt::Asked(asks[0].clone())),
+            (write, Halt::Asked(asks[1].clone()))
         ]
     );
     let finished = (w.work.records.finished.iter())
@@ -192,7 +192,7 @@ fn a_run_kept_resting_at_the_owners_word_at_the_old_limit_of_calls_makes_what_it
     let again = w.work.records.started.last().expect("a run").run;
     assert_ne!(again, write);
     let calls = vec![limit, made[0].0, made[1].0];
-    let because = vec![changed("request", None, false), Cause::Results { calls }];
+    let because = vec![changed("request", None, false), Cause::Results { halts: calls }];
     assert_eq!(start_of(&w, again).0, because);
     let _ = request;
 }
@@ -229,7 +229,7 @@ fn what_a_round_that_asks_for_calls_committed_is_handed_in_by_the_run_entered_fo
         ..Came::asks(vec![tool("run_tests")])
     };
     let effects = w.returns(write, asking);
-    let calls: Vec<CallId> = calls_of(&effects).iter().map(|(c, ..)| *c).collect();
+    let calls: Vec<HaltId> = calls_of(&effects).iter().map(|(c, ..)| *c).collect();
     let finished = w.work.records.finished.last().expect("the run finished");
     assert_eq!((finished.run, finished.writes.clone()), (write, vec![]));
     assert_eq!(

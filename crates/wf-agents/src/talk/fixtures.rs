@@ -2,7 +2,7 @@
 
 use web::talks::Side;
 use web::works::{
-    Call, FirstItem, Item, ItemChanged, ItemHistory, Items, Maker, Now, Pauser, Person, QuestionPage, Run, SessionWhy,
+    FirstItem, Halt, Item, ItemChanged, ItemHistory, Items, Maker, Now, Pauser, Person, QuestionPage, Run, SessionWhy,
     Spent, State, Step, Summary, Waited, WorkPage,
 };
 
@@ -40,7 +40,7 @@ pub(super) fn item(number: u64, merged: bool, depends_on: &[u64], tags: &[&str])
             paused: None,
             paused_by: None,
             batch: None,
-            state: if merged { State::Merged } else { State::Halted },
+            state: if merged { State::Merged } else { State::Stuck },
             now: if merged {
                 Now::Merged { time: None }
             } else {
@@ -68,7 +68,7 @@ pub(super) fn item(number: u64, merged: bool, depends_on: &[u64], tags: &[&str])
             pull: None,
             changed: None,
             look_failed: None,
-            unread: false,
+            unreadable: false,
             followed: false,
             news: Vec::new(),
             unread_messages: Vec::new(),
@@ -120,7 +120,7 @@ pub(super) fn work(runs: u64, sessions: u64, changes: u64, questions: u64, open:
                 because: Vec::new(),
                 basis: Vec::new(),
                 rounds: Vec::new(),
-                calls: Vec::new(),
+                halts: Vec::new(),
                 end: None,
                 spent: Spent::default(),
             })
@@ -267,10 +267,10 @@ pub(super) fn texted() -> Vec<Texted> {
         }),
         ("a question for a person", |text| Now::Waits {
             at: "plan".to_string(),
-            on: vec![Waited::Call {
-                call: 3,
+            on: vec![Waited::Halt {
+                halt: 3,
                 who: Some(Person::Owner),
-                what: Call::Question {
+                what: Halt::Question {
                     who: Person::Owner,
                     question: text.to_string(),
                 },

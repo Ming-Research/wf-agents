@@ -51,7 +51,7 @@ fn a_cell_whose_run_rests_at_a_call_shows_its_open_run_at_rest() {
     let mut w = planned();
     w.person_writes("background");
     let run = w.start("research");
-    let _: CallId = w.calls("research", Some(Who::Owner));
+    let _: HaltId = w.calls("research", Some(Who::Owner));
     assert_eq!(cell_of(&w, "research").open, Some(OpenRun { run, under_way: false }));
     assert_eq!(seen(&w).decision, w.decide());
 }

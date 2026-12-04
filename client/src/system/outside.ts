@@ -37,7 +37,7 @@ export function outsideTotals(mains: OutsideMain[]): {
 
 /// Why the engine cannot say it of a project, in words.
 export function cannotWords(cannot: Cannot): string {
-  return cannot.kind === 'unread'
+  return cannot.kind === 'unreadable'
     ? `the commits of its main have not been read since ${clock(cannot.since)}: ${cannot.why}`
     : 'its host has no pull requests, so the engine cannot say which commits of its main came in through the flow';
 }

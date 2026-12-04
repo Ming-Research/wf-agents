@@ -53,7 +53,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use decide::run::Failure;
-use decide::{CallId, RunId};
+use decide::{HaltId, RunId};
 use store::WorkNumber;
 use tokio::sync::Mutex;
 
@@ -104,7 +104,7 @@ fn run_said() -> flow::agents::RunWords {
         runner_unknown: words("RUN-RUNNER-UNKNOWN {workflow} {commit} after {waited} ({url}) {runner} ({why})"),
         runs_unknown_began: words("RUN-UNKNOWN-BEGAN {workflow}"),
         runs_window_passed: words("RUN-WINDOW-PASSED {workflow} {most} {since}"),
-        artifact_unread: words("RUN-ARTIFACT-UNREAD {name}: {why}"),
+        artifact_unreadable: words("RUN-ARTIFACT-UNREAD {name}: {why}"),
         artifact_missing: words("RUN-ARTIFACT-MISSING {name}"),
         artifact_not_fetched: words("RUN-ARTIFACT-NOT-FETCHED {name}: {why}"),
     }
@@ -220,7 +220,7 @@ impl Hub {
 
     /// A call of `run_tests` that has not asked for its tests to be run before.
     fn call(&self) -> Asking {
-        Asking::Call(CallId(self.asked.fetch_add(1, Ordering::Relaxed) + 1))
+        Asking::Call(HaltId(self.asked.fetch_add(1, Ordering::Relaxed) + 1))
     }
 
     fn with(mut self, change: impl FnOnce(&mut Config)) -> Hub {
@@ -1144,7 +1144,7 @@ async fn the_merge_merges_the_pull_request_only_at_the_commit_the_check_passed_a
     assert_eq!(hub.main_on_github(), merged, "merged once");
     assert_eq!(
         run(&hub.github().bare, &["log", "-1", "--format=%B", "main"]),
-        "Greet the user (#1)\n\nGreets the user by name.\n\nItem: 36\nWork: W1",
+        "Greet the user (PR1)\n\nGreets the user by name.\n\nItem: 36\nWork: W1",
         "the squash names the item and the work"
     );
     let (parents, tree) = (format!("{merged}^@"), format!("{merged}^{{tree}}"));
@@ -1203,7 +1203,7 @@ async fn the_squash_message_is_what_the_work_wrote_with_the_co_authors_its_commi
     assert_eq!(
         said,
         format!(
-            "Greet the user (#1)\n\nF{unseen}ixes #{unseen}12 for @{unseen}bob.\n\n\
+            "Greet the user (PR1)\n\nF{unseen}ixes #{unseen}12 for @{unseen}bob.\n\n\
              Co-authored-by: Ada <ada@example.org>\nItem: 36\nWork: W1"
         )
     );

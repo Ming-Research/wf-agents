@@ -140,7 +140,7 @@ function wire(serve: (since: string | undefined, n: number) => ItemsRead | Error
       loadSystem: async () => {
         throw new Error('not read here');
       },
-      loadCall: async () => {
+      loadHalt: async () => {
         throw new Error('not read here');
       },
       loadTalk: async () => {

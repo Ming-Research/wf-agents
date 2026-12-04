@@ -5,7 +5,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use decide::{CallId, Decision, End, Pauser, RunId};
+use decide::{Decision, End, HaltId, Pauser, RunId};
 use driver::Failed;
 use engine::{Came, Event};
 use service::{Act, Acted, Carriers, Fault, Message, Round, RoundReply, Rounds, Scripted, Service, TokioClock};
@@ -49,7 +49,7 @@ async fn a_carrier_that_answers_for_a_call_there_is_none_of_pauses_that_work_and
     t.act(a, Act::Resume).expect("the work is let on");
     t.act(b, Act::Resume).expect("the work is let on");
     let late = Event::Done {
-        call: CallId(99),
+        halt: HaltId(99),
         result: "late".to_string(),
     };
     t.take(Message::Happened { work: a, event: late });
@@ -57,7 +57,7 @@ async fn a_carrier_that_answers_for_a_call_there_is_none_of_pauses_that_work_and
         pause_of(&t, a),
         Some((
             Pauser::Engine,
-            "What a carrier gave of the result of call 99 was refused by the work. The cause: the work has no call 99."
+            "What a carrier gave of the result of call 99 was refused by the work. The cause: the work has no halt 99."
                 .to_string()
         ))
     );
@@ -100,7 +100,7 @@ async fn the_owner_lets_a_work_that_refused_go_on_and_it_is_paused_again_by_what
     let (_, a) = t.add("Greet the user", &[]);
     t.act(a, Act::Resume).expect("the work is let on");
     let late = || Event::Done {
-        call: CallId(99),
+        halt: HaltId(99),
         result: "late".to_string(),
     };
     t.take(Message::Happened { work: a, event: late() });
@@ -129,7 +129,7 @@ async fn a_carrier_that_answers_a_round_twice_for_a_work_that_ended_adds_an_obse
         engine_project: Scripted::ENGINE_PROJECT.to_string(),
         children: None,
         tokens: Arc::new(service::KeptTokens::new()),
-        calls: service::Scripted::calls(),
+        halts: service::Scripted::halts(),
         tests_tool: None,
         fork_tool: None,
     };

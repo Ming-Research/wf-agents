@@ -1,6 +1,6 @@
 //! A work from its adding to its merge.
 
-use decide::{CallId, Cause, Decision, End, Waited, Who};
+use decide::{Cause, Decision, End, HaltId, Waited, Who};
 use engine::Event;
 use service::{Act, Script};
 use work::Given;
@@ -27,14 +27,14 @@ async fn a_work_goes_through_its_cells_round_the_objection_to_the_merge() {
     assert_eq!(at.as_str(), "plan");
     assert_eq!(
         on,
-        [Waited::Call {
-            call: CallId(2),
+        [Waited::Halt {
+            halt: HaltId(2),
             on: Some(Who::Owner)
         }]
     );
     trial.let_go_on(work);
     let kept = trial.work(work);
-    assert_eq!(kept.results[&CallId(2)], service::GO_ON);
+    assert_eq!(kept.results[&HaltId(2)], service::GO_ON);
 
     // The build asks for the CI, which the tool answers.
     trial
@@ -49,13 +49,13 @@ async fn a_work_goes_through_its_cells_round_the_objection_to_the_merge() {
     // The plan's run, the owner's call at its limit, the build's first run: the call is the fourth name.
     assert_eq!(
         on,
-        [Waited::Call {
-            call: CallId(4),
+        [Waited::Halt {
+            halt: HaltId(4),
             on: None
         }]
     );
     trial.step().await.unwrap();
-    assert_eq!(trial.work(work).results[&CallId(4)], "Every check passed.");
+    assert_eq!(trial.work(work).results[&HaltId(4)], "Every check passed.");
 
     let end = trial.until(work, |d| matches!(d, Decision::Ended(_))).await;
     assert_eq!(end, Decision::Ended(End::Merged));

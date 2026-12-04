@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use decide::{
-    BlockId, CallId, Called, Cause, Cell, CellId, Condition, Finished, Flow, Outsider, Questioned, Records, RunId, Seq,
+    BlockId, Cause, Cell, CellId, Condition, Finished, Flow, HaltId, Halted, Outsider, Questioned, Records, RunId, Seq,
     Started, TestKind, TestName, Write,
 };
 
@@ -52,7 +52,7 @@ pub enum Reason {
         worked: Option<Seq>,
     },
     Results {
-        calls: Vec<CallId>,
+        halts: Vec<HaltId>,
     },
 }
 
@@ -350,17 +350,17 @@ impl<'a> Reading<'a> {
     /// The calls the cell is owed the results of before this place, in the order they were made: each one a run of it
     /// asked for as its return was taken, after its last round ended and before it finished, that no run of the cell
     /// that finished since was given.
-    pub fn owed(&self, cell: &CellId, place: Seq) -> Vec<CallId> {
-        let given: Vec<CallId> = (self.finished.values())
+    pub fn owed(&self, cell: &CellId, place: Seq) -> Vec<HaltId> {
+        let given: Vec<HaltId> = (self.finished.values())
             .filter(|f| f.at < place && &self.started[&f.run].cell == cell)
             .flat_map(|f| &self.started[&f.run].because)
             .flat_map(|c| match c {
-                Cause::Results { calls } => calls.clone(),
+                Cause::Results { halts: calls } => calls.clone(),
                 _ => Vec::new(),
             })
             .collect();
-        let mut owed: Vec<(Seq, CallId)> = (self.records.called.iter())
-            .filter(|c| c.at < place && !given.contains(&c.call))
+        let mut owed: Vec<(Seq, HaltId)> = (self.records.halted.iter())
+            .filter(|c| c.at < place && !given.contains(&c.halt))
             .filter(|c| {
                 let Some(f) = self.finished.get(&c.run).filter(|f| f.at < place) else {
                     return false;
@@ -371,15 +371,15 @@ impl<'a> Reading<'a> {
                     .max();
                 &self.started[&c.run].cell == cell && c.at < f.at && ended.is_none_or(|e| c.at > e)
             })
-            .map(|c| (c.at, c.call))
+            .map(|c| (c.at, c.halt))
             .collect();
         owed.sort();
         owed.into_iter().map(|(_, call)| call).collect()
     }
 
     /// Whether the call has its result before this place.
-    pub fn done(&self, call: CallId, place: Seq) -> bool {
-        self.records.done.iter().any(|d| d.call == call && d.at < place)
+    pub fn done(&self, call: HaltId, place: Seq) -> bool {
+        self.records.done.iter().any(|d| d.halt == call && d.at < place)
     }
 
     /// The questions that hold the work before this place, each by its name with the cell it holds: its latest version
@@ -439,10 +439,10 @@ impl<'a> Reading<'a> {
                     if flow.interrupts(block) && (results || others(block) > seen(block)))
             });
             if results {
-                reasons.push(Reason::Results { calls: owed });
+                reasons.push(Reason::Results { halts: owed });
             }
         } else if !owed.is_empty() {
-            reasons.push(Reason::Results { calls: owed });
+            reasons.push(Reason::Results { halts: owed });
         }
         reasons
     }
@@ -606,7 +606,7 @@ impl Reading<'_> {
                     .filter(|e| e.run == s.run)
                     .map(|e| e.at)
                     .max();
-                let asked = (self.records.called.iter())
+                let asked = (self.records.halted.iter())
                     .any(|c| c.run == s.run && c.at < f.at && ended.is_none_or(|e| c.at > e));
                 f.dealt_with.as_ref().is_some_and(Vec::is_empty) && asked
             })
@@ -699,7 +699,7 @@ impl Reading<'_> {
             // The calls with no result yet: a call for a person, the owner or the architect is waited for; one the
             // engine makes itself is not, the work moves on as the engine makes it. What the preconditions that do
             // not hold make of the work counts beside them: a person's word still to come is waited for.
-            let calls = |open: Vec<&Called>| {
+            let calls = |open: Vec<&Halted>| {
                 if open.is_empty() {
                     None
                 } else if open.iter().any(|c| c.on.is_some()) {
@@ -719,13 +719,13 @@ impl Reading<'_> {
             };
             let owed = self.owed(&cell.id, now);
             let owed_open = calls(
-                (records.called.iter())
-                    .filter(|c| owed.contains(&c.call) && !self.done(c.call, now))
+                (records.halted.iter())
+                    .filter(|c| owed.contains(&c.halt) && !self.done(c.halt, now))
                     .collect(),
             );
             if let Some(run) = at_rest(&cell.id) {
-                let open = (records.called.iter())
-                    .filter(|c| c.run == run.run && !self.done(c.call, now))
+                let open = (records.halted.iter())
+                    .filter(|c| c.run == run.run && !self.done(c.halt, now))
                     .collect();
                 // default: a run at rest, or a gated cell, with no open call goes on (moving), as the stated rule says;
                 // an unknown cell reads as moving, not normal.

@@ -32,7 +32,7 @@
 // - `GET  /api/v1/works/{work}/changes/diff?path=…`: the unified diff of one file the work changed (`DiffPage`).
 // - `GET  /api/v1/works/{work}/lines/{line}/sessions/{session}/system`: the system prompt the line's session of this
 //   number, the line's first being none, began with (`SystemPage`).
-// - `GET  /api/v1/works/{work}/calls/{call}`: a call with its result (`CallPage`).
+// - `GET  /api/v1/works/{work}/halts/{halt}`: a halt with its result (`HaltPage`).
 // - `POST /api/v1/works/{work}/acts`: what the owner does to a work (`Act`); answers with no content, words said with
 //   the cell the engine gave them to (`Said`), a cancel that left an item with more open children than the warning
 //   with what it says of each as `warnings`, or with why it was refused (`Refusal`) and a status of 4xx.
@@ -60,7 +60,7 @@ export type StateOf =
   | 'waiting'
   | 'paused'
   | 'notStarted'
-  | 'halted'
+  | 'stuck'
   | 'broken'
   | 'merged'
   | 'cancelled';
@@ -68,11 +68,11 @@ export type StateOf =
 /// The limit a run reached.
 export type Limit = { of: 'returns'; sentBack: number } | { of: 'calls'; made: number };
 
-/// What a call is: a tool the engine runs, a question for a person (only in a work recorded before the engine stopped
+/// What a halt is: a tool the engine runs, a question for a person (only in a work recorded before the engine stopped
 /// making them, and read as recorded), a run at a limit that the owner lets go on, or the engine's wait until a time
 /// before a round that failed in passing, or that the host only kept from running for now (then with what kept it), the
 /// `failed`th in a row, is tried again.
-export type Call =
+export type Halt =
   | { kind: 'tool'; name: string; input: string }
   | { kind: 'question'; who: Person; question: string }
   | { kind: 'atLimit'; limit: Limit }
@@ -94,7 +94,7 @@ export interface HeldCall {
 export type Failure =
   | 'passing'
   | 'held'
-  | 'unread'
+  | 'unreadable'
   | 'flagged'
   | 'guarded'
   | 'usageLimit'
@@ -157,16 +157,16 @@ export type Maker = { kind: 'owner' } | { kind: 'outside'; source: string } | { 
 
 /// What a work waits for.
 export type Waited =
-  /// The result of a call a run rests at: from this person, or from the engine where there is none; made at this time,
+  /// The result of a halt a run rests at: from this person, or from the engine where there is none; made at this time,
   /// and, for a tool that runs as a CI run, the run's link, as the tool says as it goes, and the runner its run, or the
   /// jobs of it, wait for where they wait for one; or, for a measurement, the machine whose turn it waits for, on which
   /// one measurement runs at a time, since when, and the work whose measurement has the turn, none where it waits
   /// behind a run there the engine's turns do not hold. Absent from an engine that does not give them yet.
   | {
-      kind: 'call';
-      call: number;
+      kind: 'halt';
+      halt: number;
       who: Person | null;
-      what: Call;
+      what: Halt;
       made?: number;
       at?: string | null;
       queuedFor?: string | null;
@@ -340,7 +340,7 @@ export interface Summary {
   /// The engine could not read the records the rest of this summary is made from: its cells, what it spent, its time
   /// and how many of its questions may be answered ahead are not worked out and hold nothing; what it waits on the
   /// owner for is what its view says. Absent from every summary that was read, whose `now` may still be broken.
-  unread?: boolean;
+  unreadable?: boolean;
   /// In the order of the walk.
   cells: CellNow[];
   spent: Spent;
@@ -473,7 +473,7 @@ export type Ends =
   /// by its number among the versions of its cell's questions, none where it has none.
   | { kind: 'answer'; question: string; version: number | null }
   /// Lets the run at its limit go on, as the result of this call.
-  | { kind: 'goOn'; call: number }
+  | { kind: 'goOn'; halt: number }
   /// Lets the cell go on past its limit.
   | { kind: 'letGo'; cell: string }
   /// Writes the block with this value, which makes the precondition hold; none where its values do not make it plain.
@@ -571,7 +571,7 @@ export interface ItemsRead extends Items {
 export type Cause =
   | { kind: 'noRecord' }
   | { kind: 'changed'; block: string; workedFrom: number | null; behind: boolean }
-  | { kind: 'results'; calls: number[] };
+  | { kind: 'results'; halts: number[] };
 
 /// A block a cell reads, as the cell's record knows it and as it is now.
 export interface Input {
@@ -630,7 +630,7 @@ export interface Unmet {
 
 /// What a round is given: the cell's task, the results of the calls the round before asked for, or why what the
 /// round before handed in was sent back.
-export type Given = { kind: 'task' } | { kind: 'results'; calls: number[] } | { kind: 'sentBack'; unmet: Unmet[] };
+export type Given = { kind: 'task' } | { kind: 'results'; halts: number[] } | { kind: 'sentBack'; unmet: Unmet[] };
 
 export type Ask = { kind: 'tool'; name: string; input: string } | { kind: 'question'; who: Person; question: string };
 
@@ -736,12 +736,13 @@ export type Fill =
   | { kind: 'part'; part: string }
   | { kind: 'whole'; block: string; version: number }
   | { kind: 'change'; block: string; version: number; since: number }
-  | { kind: 'results'; calls: number[] }
+  | { kind: 'results'; halts: number[] }
   | { kind: 'sentBack'; round: number };
 
-export interface CallRow {
-  call: number;
-  what: Call;
+/// A halt of a run: a call of a tool, a limit the run reached, or a wait of the engine's.
+export interface HaltRow {
+  halt: number;
+  what: Halt;
   made: number;
   done: number | null;
   /// How long its result is, in characters.
@@ -769,7 +770,7 @@ export interface Run {
   /// The version of each block it reads or may write that it started from.
   basis: { block: string; version: number | null }[];
   rounds: Round[];
-  calls: CallRow[];
+  halts: HaltRow[];
   /// None while it is open.
   end: RunEnd | null;
   spent: Spent;
@@ -953,9 +954,9 @@ export interface VersionPage {
   content: string;
 }
 
-export interface CallPage {
-  call: number;
-  what: Call;
+export interface HaltPage {
+  halt: number;
+  what: Halt;
   result: string | null;
 }
 
@@ -963,7 +964,7 @@ export interface CallPage {
 export interface RoundPage {
   run: number;
   number: number;
-  results: CallPage[];
+  results: HaltPage[];
   handed: { block: string; content: string }[];
 }
 
@@ -1081,7 +1082,7 @@ export type Act =
   | { kind: 'write'; block: string; content: string; value: string | null }
   | { kind: 'letGo'; cell: string }
   /// Lets the run at its limit go on, as the engine's own result of this call, which takes no words.
-  | { kind: 'goOn'; call: number }
+  | { kind: 'goOn'; halt: number }
   | { kind: 'pause' }
   | { kind: 'resume' }
   /// Cancels the work's item, saying why where a reason is given, such as the item it was joined into.
@@ -1318,7 +1319,7 @@ export const loadDiff = (work: number, path: string) =>
   read<DiffPage>(`/api/v1/works/${work}/changes/diff?path=${encodeURIComponent(path)}`);
 export const loadSystem = (work: number, line: string, session: number) =>
   read<SystemPage>(`/api/v1/works/${work}/lines/${encodeURIComponent(line)}/sessions/${session}/system`);
-export const loadCall = (work: number, call: number) => read<CallPage>(`/api/v1/works/${work}/calls/${call}`);
+export const loadHalt = (work: number, halt: number) => read<HaltPage>(`/api/v1/works/${work}/halts/${halt}`);
 export const loadProjects = () => read<Projects>('/api/v1/projects');
 export const act = (work: number, what: Act) => send<Said>(`/api/v1/works/${work}/acts`, what);
 export const loadTalk = (item: number) => read<TalkPage>(`/api/v1/items/${item}/talk`);

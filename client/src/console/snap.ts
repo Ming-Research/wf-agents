@@ -504,14 +504,14 @@ function millisecondsOf(name: string): number {
 const SNAP = 0.32;
 /// How much of the way to where the wheel has taken it the tree goes each frame; and how many pixels of the way, which
 /// no screen shows, may be left when it goes the rest at once, so that it comes to rest where the wheel took it within
-/// some thirty frames, and does not creep on unseen until what is left is too small for a number to hold.
+/// some thirty frames, and does not creep on until what is left is too small for a number to hold.
 const GLIDE = 0.35;
 const REST = 0.01;
 /// How many rows of the tree stay on the screen at least, at its top or its bottom.
 export const KEEP = 3;
 
 /// The console's colours: words, marks and lines in greys; one accent for what runs; red for a stop, what waits for the
-/// owner or what the engine halted; and for a work's age amber, then red past an hour. These are the
+/// owner or what the engine stopped; and for a work's age amber, then red past an hour. These are the
 /// console's own, in light, those of the accent's hue in the default accent; `themed` gives those the page's tokens
 /// came from as the tokens say, light or dark, and turns the others of the accent's hue to the accent picked in the
 /// Settings view.
@@ -549,7 +549,7 @@ const LIGHT = {
   running: '#3673f5',
   calling: '#eab308',
   paused: '#8b93a1',
-  halted: '#e5484d',
+  stuck: '#e5484d',
   amber: '#b45309',
   red: '#e5484d',
   /// What the owner may answer ahead, which holds the work at nothing yet: the page's orange.
@@ -563,7 +563,7 @@ const LIGHT = {
   /// The words on a filled tag.
   onTag: '#ffffff',
   /// What the owner has not read: the number of replies on a card, and the mark across an item's bar on the map.
-  unseen: '#3673f5',
+  unread: '#3673f5',
   accent: '#3673f5',
   /// What joins an item to those under it: Primer's neutral muted, `#818b981f` in light and `#656c7633` in dark, a
   /// little lighter.
@@ -796,7 +796,7 @@ export function themed(): typeof LIGHT {
   const turn = turning(accentNow());
   const own = {
     // What is not read is marked in the page's accent, as the bar's count of it is, in either theme.
-    unseen: token('--accent', turn(LIGHT.unseen, 'read')),
+    unread: token('--accent', turn(LIGHT.unread, 'read')),
     accent: turn(LIGHT.accent, 'read'),
     over: turn(LIGHT.over, 'read'),
     branch: turn(LIGHT.branch, 'read'),
@@ -813,7 +813,7 @@ export function themed(): typeof LIGHT {
     chosen: token('--accent', LIGHT.chosen),
     running: token('--running', LIGHT.running),
     calling: token('--yellow', LIGHT.calling),
-    halted: token('--red', LIGHT.halted),
+    stuck: token('--red', LIGHT.stuck),
     red: token('--red', LIGHT.red),
     orange: token('--orange', LIGHT.orange),
     followStar: token('--follow-star', LIGHT.followStar),
@@ -1170,7 +1170,7 @@ function toneOf(s: Shown): Tone | 'under' {
   if (s.stands === null) return 'under';
   switch (stateOf(s.stands).which) {
     case 'owner':
-    case 'halted':
+    case 'stuck':
     case 'broken':
       return 'red';
     case 'running':
@@ -1189,7 +1189,7 @@ function toneOf(s: Shown): Tone | 'under' {
 
 /// The colour of each tone.
 const TONE_COLOUR = (): Record<Tone, string> => ({
-  red: PALETTE.halted,
+  red: PALETTE.stuck,
   blue: PALETTE.running,
   yellow: PALETTE.calling,
   grey: PALETTE.paused,
@@ -2375,7 +2375,7 @@ export class SnapScene {
     // not read, in the colour the map marks what is not read in.
     if (item.asks > 0) tag(String(item.asks), PALETTE.red);
     if (item.ahead > 0) tag(String(item.ahead), PALETTE.orange);
-    if (item.unread > 0) tag(String(item.unread), PALETTE.unseen);
+    if (item.unread > 0) tag(String(item.unread), PALETTE.unread);
     this.tagsDrawn.set(item.id, tags);
     // Of an item whose work has ended and which draws none of it, how long it went on, muted, at the right where a
     // running card's age stands, before the tags, in a room as wide on every card.

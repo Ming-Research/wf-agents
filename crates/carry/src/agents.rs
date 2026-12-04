@@ -968,7 +968,7 @@ impl Inner {
                         ),
                     );
                     // The stream is kept as it comes, so that what the agent is doing can be read while it does it; and
-                    // the run guard judges each call as the stream tells it, halting the program at a signal past its
+                    // the run guard judges each call as the stream tells it, stopping the program at a signal past its
                     // lines.
                     let mut kept = Keeping::to(&stream_at, self.programs.in_use(), Some(&calls))?;
                     // A call the program reports no cost of is priced at what its earlier reports of the work's calls
@@ -979,8 +979,8 @@ impl Inner {
                     // jump.
                     let given = told.chars().count() as u64 + returned;
                     let mut guard = Guard::new(round.lines.clone(), last, given, waived);
-                    let (halt, halted) = oneshot::channel();
-                    let mut halt = Some(halt);
+                    let (enough, got_enough) = oneshot::channel();
+                    let mut enough = Some(enough);
                     let mut crossed: Option<Crossing> = None;
                     let mut told_answered = false;
                     let mut told_usage = 0;
@@ -1026,27 +1026,27 @@ impl Inner {
                             {
                                 crossed = Some(crossing);
                                 if guard.stops()
-                                    && let Some(halt) = halt.take()
+                                    && let Some(enough) = enough.take()
                                 {
                                     // default: the send fails only where the try already ended, and then no one waits
-                                    // for the halt.
-                                    let _ = halt.send(());
+                                    // for the `enough`.
+                                    let _ = enough.send(());
                                 }
                             }
                             // A program its stream says will not end by itself is stopped, its round failed for the
                             // cause the stream says.
                             if kept.stream.stopped().is_some()
-                                && let Some(halt) = halt.take()
+                                && let Some(enough) = enough.take()
                             {
                                 // default: the send fails only where the try already ended, and then no one waits
-                                // for the halt.
-                                let _ = halt.send(());
+                                // for the `enough`.
+                                let _ = enough.send(());
                             }
                         };
                         // A program that cannot be started printed no result and never began: it is the command line
                         // failing to run, which holds every work, whatever its words say of why.
                         let stdin = Some(start.stdin);
-                        process::streamed(command, stdin, Some(&group), stop, Some(halted), &mut each).await
+                        process::streamed(command, stdin, Some(&group), stop, Some(got_enough), &mut each).await
                     };
                     // What the hook wrote for the calls after the program's last line is the try's too.
                     kept.calls_in();
@@ -1055,10 +1055,10 @@ impl Inner {
                     // the guard stopped printed no result: what it took is its calls at their models' prices. So is
                     // what a try took whose program ended of itself with no result to say it, as one that crashed.
                     let compactions = marked(&compacted.marks).await?;
-                    let halted = crossed.is_some() && guard.stops();
+                    let got_enough = crossed.is_some() && guard.stops();
                     // So is what a try took that was stopped, and what it took is what its stream says.
                     let ran_to_its_end = ran.is_ok();
-                    let priced = halted || (ran_to_its_end && kept.stream.estimated());
+                    let priced = got_enough || (ran_to_its_end && kept.stream.estimated());
                     let measures = kept.measures(given, before, crossed.is_some(), priced);
                     tell_try(teller, line, n, compactions, measures);
                     // The session the program said it runs in, by its own id, which a program that names its sessions
@@ -1085,7 +1085,7 @@ impl Inner {
                     };
                     let Ran::Ended { status, stderr, .. } = ran else {
                         // Stopped by the guard, the round failed for it, having taken what its calls cost.
-                        if let Some(crossing) = crossed.filter(|_| halted) {
+                        if let Some(crossing) = crossed.filter(|_| got_enough) {
                             let words = &of.beside.cost.guard;
                             return Ok(guarded(&crossing, words, &kept.stream, compactions, guarded_before));
                         }
@@ -1198,7 +1198,7 @@ impl Inner {
                 // nothing handed in would lose what the round committed.
                 let committed = match committed {
                     Ok(committed) => committed,
-                    Err(why) => return Ok(branch_unread(&why, read.spent)),
+                    Err(why) => return Ok(branch_unreadable(&why, read.spent)),
                 };
                 // The work's head as the round ended.
                 let ended = looking.head().map(str::to_string);
@@ -1227,7 +1227,7 @@ impl Inner {
                 )
                 .await
                 {
-                    return Ok(branch_unread(&why, read.spent));
+                    return Ok(branch_unreadable(&why, read.spent));
                 }
                 let mut said_why = reading.protected.clone();
                 if let Some(said) = said_why.as_mut() {
@@ -1261,7 +1261,7 @@ impl Inner {
             }
             Err(why) => Ok(Carried::Failed(
                 why,
-                Failure::Unread,
+                Failure::Unreadable,
                 program::Fields::default(),
                 read.spent,
             )),
@@ -1499,8 +1499,8 @@ impl Inner {
         // A try past a signal the run guard stops a round on, which printed no result, failed for it, as the engine
         // that ended would have stopped it.
         let guarded_before = stopped_before(work, round.run, round.number, Failure::Guarded);
-        let halted = crossing.is_some() && guard.stops() && !stream.has_result();
-        let guarded = (crossing.filter(|_| halted).zip(of))
+        let got_enough = crossing.is_some() && guard.stops() && !stream.has_result();
+        let guarded = (crossing.filter(|_| got_enough).zip(of))
             .map(|(crossing, of)| guarded(&crossing, &of.beside.cost.guard, &stream, compactions, guarded_before));
         Ok(Some(Left {
             stream,
@@ -1944,11 +1944,11 @@ impl Inner {
             .map(|life| life.saturating_sub(warm_ms))
             // default: a program that gives no cache life leaves no time to wait, and the ping is then sent at once.
             .unwrap_or(0);
-        let (halt, halted) = oneshot::channel();
+        let (enough, got_enough) = oneshot::channel();
         let timer = tokio::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_millis(left)).await;
-            // default: the send fails only where the try already ended, and then no one waits for the halt.
-            let _ = halt.send(());
+            // default: the send fails only where the try already ended, and then no one waits for the `enough`.
+            let _ = enough.send(());
         });
         let mut stream = cli::Stream::of(self.programs.in_use());
         stream.learned = self.learned(flow, work, self.programs.in_use().as_ref());
@@ -1976,7 +1976,7 @@ impl Inner {
             take(line, &mut stream, &mut lines);
         };
         let mut never = crate::held::Stop::never();
-        let ran = process::streamed(command, Some(message), None, &mut never, Some(halted), &mut each).await;
+        let ran = process::streamed(command, Some(message), None, &mut never, Some(got_enough), &mut each).await;
         calls_in(&mut stream, &mut lines, &mut unread);
         // default: the calls of this ping are taken away after it, and the next ping's `cleared` refuses a file that is
         // there and cannot be taken away.
@@ -2477,22 +2477,22 @@ impl Inner {
                 }
             };
         // A program its stream says will not end by itself is stopped, as a round's is.
-        let (halt, halted) = oneshot::channel();
-        let mut halt = Some(halt);
+        let (enough, got_enough) = oneshot::channel();
+        let mut enough = Some(enough);
         let mut each = |line: &[u8]| {
             calls_in(&mut stream, &mut lines, &mut unread);
             take(line, &mut stream, &mut lines);
             if stream.stopped().is_some()
-                && let Some(halt) = halt.take()
+                && let Some(enough) = enough.take()
             {
-                // default: the halt is sent once, and a program that has ended already has dropped its receiver, with
+                // default: the enough is sent once, and a program that has ended already has dropped its receiver, with
                 // nothing left to stop.
-                let _ = halt.send(());
+                let _ = enough.send(());
             }
         };
         // Told to stop once whoever asked the fork has given the request up.
         let mut cut = crate::held::Stop::told_by(fork.cut.clone());
-        let ran = process::streamed(command, Some(start.stdin), None, &mut cut, Some(halted), &mut each).await;
+        let ran = process::streamed(command, Some(start.stdin), None, &mut cut, Some(got_enough), &mut each).await;
         calls_in(&mut stream, &mut lines, &mut unread);
         for file in [&compacted.marks, &compacted.again, &words.waiting, &calls_at] {
             // default: the files are taken away after the fork, and one that is not there is what is wanted.
@@ -2760,7 +2760,7 @@ type Reasons<'r> = Option<&'r BTreeMap<String, String>>;
 
 /// A round that ended where its branch could not be read: it fails, since what the branch holds is not nothing, and a
 /// return taken with nothing handed in would lose what the round committed.
-fn branch_unread(why: &str, spent: Spent) -> Carried {
+fn branch_unreadable(why: &str, spent: Spent) -> Carried {
     Carried::Failed(
         format!("the work's branch could not be read: {why}"),
         Failure::Other,
@@ -3433,7 +3433,7 @@ fn measures(
         cache_written_tokens: written,
         thinking_tokens: thinking,
         turns,
-        calls: calls.count,
+        model_calls: calls.count,
         first_read: calls.first.map(|(read, _)| read),
         first_context: calls.first.map(|(_, whole)| whole),
         added: calls.added,
@@ -3577,7 +3577,7 @@ fn lost_in(work: &Work, line: &str, round: &Round) -> bool {
 async fn left_try(base: &Path, programs: &Registry) -> Result<Option<(usize, cli::Stream)>, kept::NoProgram> {
     let (next, ..) = attempt(base)
         .await
-        .map_err(|why| kept::NoProgram::Unread(base.to_path_buf(), why))?;
+        .map_err(|why| kept::NoProgram::Unreadable(base.to_path_buf(), why))?;
     let Some(last) = next.checked_sub(1).filter(|n| *n > 0) else {
         return Ok(None);
     };
@@ -3585,7 +3585,7 @@ async fn left_try(base: &Path, programs: &Registry) -> Result<Option<(usize, cli
     let printed = match tokio::fs::read(&at).await {
         Ok(printed) => printed,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(kept::NoProgram::Unread(at, e.to_string())),
+        Err(e) => return Err(kept::NoProgram::Unreadable(at, e.to_string())),
     };
     let program = kept::program_of_try(base, last, programs)?;
     let mut stream = cli::Stream::of(&program);
@@ -3600,7 +3600,7 @@ async fn left_try(base: &Path, programs: &Registry) -> Result<Option<(usize, cli
     let calls_at = base.with_extension("calls");
     let calls = Tail::of(&calls_at)
         .lines()
-        .map_err(|e| kept::NoProgram::Unread(calls_at.clone(), e.to_string()))?;
+        .map_err(|e| kept::NoProgram::Unreadable(calls_at.clone(), e.to_string()))?;
     let kept_lines: std::collections::BTreeSet<&[u8]> = lines().collect();
     let mut late = Vec::new();
     for call in calls {
@@ -6396,7 +6396,7 @@ mod tests {
         std::fs::remove_file(&calls).unwrap();
         std::fs::create_dir(&calls).unwrap();
         match left_try(&base, &programs()).await {
-            Err(kept::NoProgram::Unread(at, _)) => assert_eq!(at, calls),
+            Err(kept::NoProgram::Unreadable(at, _)) => assert_eq!(at, calls),
             other => panic!(
                 "a calls file that cannot be read is passed over: {:?}",
                 other.map(|try_| try_.map(|t| t.0))

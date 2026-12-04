@@ -250,7 +250,7 @@ fn works_of(works: impl IntoIterator<Item = WorkNumber>) -> String {
 }
 
 /// What the engine last heard of the machine's runners, as words: how many of those online were busy and how long ago it
-/// listed them, or that it listed none, so that an unread list is never taken for runners that are idle.
+/// listed them, or that it listed none, so that an unlisted set is never taken for runners that are idle.
 pub fn runners_said(words: &ObservedWords, now: Time, seen: Option<(Time, RunnersSeen)>) -> String {
     match seen {
         Some((at, runners)) => fill(
@@ -261,7 +261,7 @@ pub fn runners_said(words: &ObservedWords, now: Time, seen: Option<(Time, Runner
                 ("ago", span(now.0.saturating_sub(at.0)).as_str()),
             ],
         ),
-        None => words.load_runners_unread.clone(),
+        None => words.load_runners_unlisted.clone(),
     }
 }
 
@@ -391,7 +391,7 @@ mod tests {
             hold_text: "held {held} past {line}; holding {holding}; waiting {waiting}; behind {behind}. {runners}"
                 .to_string(),
             load_runners: "{busy} of {online} busy {ago} ago".to_string(),
-            load_runners_unread: "runners not listed".to_string(),
+            load_runners_unlisted: "runners not listed".to_string(),
             ..ObservedWords::default()
         }
     }
@@ -516,7 +516,7 @@ mod tests {
     // An observation says the machine, who waits and for how long against which line, and what the runners last said; a
     // list of runners the engine never read is said not read, never as no runner busy.
     #[test]
-    fn the_words_of_a_queue_say_who_waits_and_never_an_unread_list_as_idle() {
+    fn the_words_of_a_queue_say_who_waits_and_never_an_unlisted_set_as_idle() {
         let queue = Queue {
             machine: "14900k".to_string(),
             waiting: vec![(WorkNumber(12), 14 * 60_000), (WorkNumber(15), 5_000)],

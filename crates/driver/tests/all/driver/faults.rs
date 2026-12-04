@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use decide::{BlockId, CallId, CellId, Decision, End, Outsider, RunId};
+use decide::{BlockId, CellId, Decision, End, HaltId, Outsider, RunId};
 use driver::DEPENDENCIES;
 use engine::Refused;
 use engine::remark::NoRemark;
@@ -497,8 +497,8 @@ fn each_refusal_is_told_by_a_clause_of_the_repository_s_words_that_says_what_it_
             },
             &["run 3 has no round 5"],
         ),
-        (Refused::NoSuchCall(CallId(8)), &["no call 8"]),
-        (Refused::AlreadyDone(CallId(8)), &["call 8 has its result already"]),
+        (Refused::NoSuchHalt(HaltId(8)), &["no halt 8"]),
+        (Refused::AlreadyDone(HaltId(8)), &["halt 8 has its result already"]),
         (Refused::NoSuchLine(line.clone()), &["line `planner`"]),
         (Refused::NotToRelease, &["has not ended"]),
         (Refused::NoSuchQuestion(question.clone()), &["no question `check`"]),

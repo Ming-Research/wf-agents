@@ -32,7 +32,7 @@ const source: SystemSource = {
         waiting: [184],
       },
     ],
-    unreadMain: [
+    unreadableMain: [
       { project: 'Firn-wf', since: Date.now() - 600_000, why: 'GitHub answered 502' },
       { project: 'Other', since: Date.now() - 60_000, why: 'the network is down' },
     ],
@@ -81,9 +81,9 @@ describe('the System view, where the head of the main of a project could not be 
     );
     unmount = () => flushSync(() => root.unmount());
     await expect.poll(() => entry(host, 'Other')?.shown).toBe(true);
-    const unread = entry(host, 'Other');
-    expect(unread?.class).toBe('failed');
-    expect(unread?.said).toContain('the network is down');
+    const unreadable = entry(host, 'Other');
+    expect(unreadable?.class).toBe('failed');
+    expect(unreadable?.said).toContain('the network is down');
     // One entry for the project whose main is red and whose head could not be read: both facts, one title.
     const both = entry(host, 'Firn-wf');
     expect(both?.class).toBe('failed');

@@ -33,17 +33,17 @@ describe('where a work stands', () => {
   it('names the tiles by the states\' own words', () => {
     expect(STANDING_WORDS.owner.name).toBe('Waiting for you');
     expect(STANDING_WORDS.others.name).toBe('Waiting for others');
-    expect(STANDING_WORDS.halted.name).toBe('Halted');
-    // A work whose state the engine could not work out has a tile of its own, named as its state is, and the halted
+    expect(STANDING_WORDS.stuck.name).toBe('Stuck');
+    // A work whose state the engine could not work out has a tile of its own, named as its state is, and the stuck
     // tile's words do not cover it.
     expect(STANDING_WORDS.broken.name).toBe('Broken');
-    expect(STANDING_WORDS.halted.title).not.toContain('worked out');
+    expect(STANDING_WORDS.stuck.title).not.toContain('worked out');
   });
 
   it('is in one place, what needs the owner first, and nowhere once it has ended', () => {
     expect(standingOf(work({ kind: 'merged', time: 5000 }))).toBeNull();
     expect(standingOf(work({ kind: 'cancelled', time: 5000 }))).toBeNull();
-    expect(standingOf(work({ kind: 'fault', words: 'broken' }))).toBe('halted');
+    expect(standingOf(work({ kind: 'fault', words: 'broken' }))).toBe('stuck');
     expect(standingOf(work({ kind: 'broken', words: 'the driver names no turn' }))).toBe('broken');
     // What the engine's list holds waits for the owner, the engine's pause among it.
     expect(standingOf(work({ kind: 'paused', ran: true, at: 'plan', by: 'engine', why: 'failed' }, [wait('pause')]))).toBe(
@@ -55,7 +55,7 @@ describe('where a work stands', () => {
     expect(STANDING_WORDS.notStarted.name).toBe('Not started');
     expect(STANDING_WORDS.notStarted.name).not.toBe(STANDING_WORDS.paused.name);
     expect(standingOf(work({ kind: 'round', cell: 'plan', run: 1, round: 1, since: 0 }))).toBe('running');
-    const atLimit = { kind: 'call', call: 2, who: 'owner', what: { kind: 'atLimit', limit: { of: 'returns', sentBack: 2 } } } as const;
+    const atLimit = { kind: 'halt', halt: 2, who: 'owner', what: { kind: 'atLimit', limit: { of: 'returns', sentBack: 2 } } } as const;
     expect(standingOf(work({ kind: 'waits', at: 'plan', on: [atLimit, { kind: 'slot' }] }, [wait('limit')]))).toBe('owner');
     expect(standingOf(work({ kind: 'waits', at: 'plan', on: [{ kind: 'slot' }] }))).toBe('due');
     // What the engine's list does not hold is not the owner's, whatever the work does.
@@ -64,14 +64,14 @@ describe('where a work stands', () => {
     // that the owner paused it.
     expect(STANDING_WORDS.paused.title).not.toContain('Paused by you');
     expect(standingOf(work({ kind: 'next', cell: 'plan' }))).toBe('due');
-    const tool = { kind: 'call', call: 3, who: null, what: { kind: 'tool', name: 'ci', input: '' } } as const;
+    const tool = { kind: 'halt', halt: 3, who: null, what: { kind: 'tool', name: 'ci', input: '' } } as const;
     expect(standingOf(work({ kind: 'waits', at: 'build', on: [tool] }))).toBe('others');
     // A work held for main to move waits for what the owner does not give.
     const main = { kind: 'outside', source: 'main', cell: 'M1', why: 'What fails also fails on main.' } as const;
     expect(standingOf(work({ kind: 'waits', at: 'M2', on: [main] }))).toBe('others');
     const stalled = { kind: 'stalled', at: 'M2', on: [{ test: 'checked = yes', words: 'checked = yes' }], by: [{ cell: 'M1', why: { kind: 'nothingNew' } }] } as const;
     // A stalled work is shown as a fault is.
-    expect(standingOf(work({ ...stalled, on: [...stalled.on], by: [...stalled.by], why: 'x' }))).toBe('halted');
+    expect(standingOf(work({ ...stalled, on: [...stalled.on], by: [...stalled.by], why: 'x' }))).toBe('stuck');
   });
 });
 

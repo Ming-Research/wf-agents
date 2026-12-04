@@ -28,7 +28,7 @@ impl fmt::Display for Fault {
                     Missing::Cell(cell) => format!("the cell {cell}, which its flow does not have"),
                     Missing::Run(run) => format!("run {}, which never started", run.0),
                     Missing::Given(run) => format!("a round under way of run {} that was given nothing", run.0),
-                    Missing::Call(call) => format!("call {}, which was never made", call.0),
+                    Missing::Halt(halt) => format!("halt {}, which was never made", halt.0),
                 };
                 write!(
                     f,
@@ -53,11 +53,11 @@ impl fmt::Display for Refusal {
                 write!(f, "{stopped} {kept}")
             }
             Refusal::Failed(failed) => f.write_str(&sentence(&failed_words(failed))),
-            Refusal::NotAtItsLimit(call) => {
+            Refusal::NotAtItsLimit(halt) => {
                 write!(
                     f,
-                    "Call {call} is no run at its limit, which is all that is let go on.",
-                    call = call.0
+                    "Halt {halt} is no run at its limit, which is all that is let go on.",
+                    halt = halt.0
                 )
             }
             Refusal::NotKept(why) => f.write_str(&sentence(&format!("no account was added: {why}"))),
@@ -347,10 +347,10 @@ pub fn record_fault_words(fault: &RecordFault) -> String {
     match fault {
         RecordFault::RunTwice(run) => format!("two runs started as run {}", run.0),
         RecordFault::UnknownRun(run) => format!("an entry names run {}, which never started", run.0),
-        RecordFault::UnknownCall(call) => format!("a result names call {}, which was never made", call.0),
+        RecordFault::UnknownHalt(halt) => format!("a result names halt {}, which was never made", halt.0),
         RecordFault::FinishedTwice(run) => format!("run {} finished twice", run.0),
         RecordFault::WroteTwice(run) => format!("run {} wrote one block twice as it finished", run.0),
-        RecordFault::DoneTwice(call) => format!("call {} has two results", call.0),
+        RecordFault::DoneTwice(halt) => format!("halt {} has two results", halt.0),
         RecordFault::FinishedAndAbandoned(run) => format!("run {} both finished and was abandoned", run.0),
         RecordFault::ReturnedWithoutRound(run) => format!("more rounds of run {} ended than began", run.0),
         RecordFault::PlaceTwice(at) => format!("two entries are at place {}", at.0),
@@ -372,7 +372,7 @@ pub fn record_fault_words(fault: &RecordFault) -> String {
             )
         }
         RecordFault::DealtWithTwice(run) => format!("run {} names one block twice as dealt with", run.0),
-        RecordFault::CalledAfterEnd(call) => format!("call {} was made after its run had ended", call.0),
+        RecordFault::HaltedAfterEnd(halt) => format!("halt {} was made after its run had ended", halt.0),
         RecordFault::AnswerNoVersion(at) => format!(
             "the answer at place {} names no version of its question that asks it, written before it",
             at.0

@@ -485,7 +485,7 @@ describe('what the owner follows, in the tree', () => {
         { ...item(4, 'open'), work: took(4, asked) },
         { ...item(5, 'open'), work: took(5, round) },
         { ...item(6, 'cancelled'), work: took(6, { kind: 'cancelled', time: 9000 }, { from: null }) },
-        { ...item(7, 'done'), work: took(7, { kind: 'merged', time: 9000 }, { unread: true }) },
+        { ...item(7, 'done'), work: took(7, { kind: 'merged', time: 9000 }, { unreadable: true }) },
         { ...item(8, 'done'), work: took(8, { kind: 'merged', time: 9000 }, { delivers: true }) },
       ],
     };
@@ -640,8 +640,8 @@ describe('what a card shows of an item', () => {
     kind: 'waits',
     at: 'implement',
     on: [
-      { kind: 'call', call: 1, who: 'owner', what: { kind: 'atLimit', limit: { of: 'returns', sentBack: 2 } } },
-      { kind: 'call', call: 3, who: null, what: { kind: 'tool', name: 'ci', input: '' } },
+      { kind: 'halt', halt: 1, who: 'owner', what: { kind: 'atLimit', limit: { of: 'returns', sentBack: 2 } } },
+      { kind: 'halt', halt: 3, who: null, what: { kind: 'tool', name: 'ci', input: '' } },
       { kind: 'precondition', test: 'confirmed', words: 'The owner confirmed it', by: [{ kind: 'owner' }] },
       {
         kind: 'precondition',
@@ -656,7 +656,7 @@ describe('what a card shows of an item', () => {
 
   it('counts the things a work waits on the owner for as the engine\'s list says, and nothing of what it waits for that the list leaves out', () => {
     const listed = [
-      { key: 'limit', why: "The cell's run had 2 returns sent back, which is its limit.", ends: { kind: 'goOn' as const, call: 1 } },
+      { key: 'limit', why: "The cell's run had 2 returns sent back, which is its limit.", ends: { kind: 'goOn' as const, halt: 1 } },
       { key: 'write-confirmed', why: 'implement requires test = confirmed, which confirmed keeps from holding.', ends: { kind: 'write' as const, block: 'confirmed', value: 'yes' } },
       { key: 'answer-which', why: 'Which?', ends: { kind: 'answer' as const, question: 'which', version: 1 } },
     ];
@@ -700,7 +700,7 @@ describe('what a card shows of an item', () => {
     expect(made[0].deliver).toBe(false);
   });
 
-  it('gives a work that has not run a round no second row, its colours only where it is halted or waits for the owner', () => {
+  it('gives a work that has not run a round no second row, its colours only where it is stuck or waits for the owner', () => {
     const paused: Item = {
       ...item(1, 'open', [4]),
       work: work(1, { kind: 'paused', ran: false, at: 'plan', by: 'owner', why: null }),
@@ -717,7 +717,7 @@ describe('what a card shows of an item', () => {
     const held: Now = { kind: 'paused', ran: false, at: 'implement', by: 'owner', why: null };
     const brought: Item = { ...item(5, 'open'), work: { ...work(5, held, ['done', 'notYet', 'notYet']), from: null } };
     const shown = markedTree({ items: [paused, fault, waiting, item(4, 'open'), brought] });
-    // Paused before its first round, as the one brought over is, it is drawn as an open item with no work; halted, or
+    // Paused before its first round, as the one brought over is, it is drawn as an open item with no work; stuck, or
     // waiting for the owner, the card takes the work's state, with no time of a first round and so no second row.
     expect(shown.map((s) => [s.id, s.work?.now.kind ?? null, s.work?.from ?? null])).toEqual([
       [1, null, null],

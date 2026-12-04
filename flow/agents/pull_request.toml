@@ -23,9 +23,9 @@ The engine pushes here each commit of the work's branch that it checks, and read
 # request needs.
 cut = "(cut: the whole is on the engine's page)"
 
-# The title of the commit the merge makes, whatever the merge method, as GitHub titles a squash by default: `{name}` the
-# name of the work's merge, `{number}` the pull request's number, which GitHub gives it.
-merged = "{name} (#{number})"
+# The title of the commit the merge makes, whatever the merge method: `{name}` the name of the work's merge, `{number}`
+# the pull request's number, which GitHub gives it, written `PR<number>` and never with a `#`, which writes an item's.
+merged = "{name} (PR{number})"
 
 # The comment the pull request is closed with, where its work ended without merging. It says not why: why is the
 # owner's, in the owner's language, and on the owner's page.

@@ -19,7 +19,7 @@ import { pageSeen, usePageSeen, watchSeen } from '../seen';
 import * as api from '../works-api';
 import type {
   Act,
-  CallPage,
+  HaltPage,
   Changed,
   ChangesPage,
   Copies,
@@ -65,7 +65,7 @@ export interface Source {
   loadChanges(work: number): Promise<ChangesPage>;
   loadDiff(work: number, path: string): Promise<DiffPage>;
   loadSystem(work: number, line: string, session: number): Promise<SystemPage>;
-  loadCall(work: number, call: number): Promise<CallPage>;
+  loadHalt(work: number, call: number): Promise<HaltPage>;
   /// What the owner does to a work: words said answer with the cell the engine gave them to, every other act with
   /// nothing.
   act(work: number, what: Act): Promise<Said | null>;
@@ -95,7 +95,7 @@ export const INTERFACE: Source = {
   loadChanges: api.loadChanges,
   loadDiff: api.loadDiff,
   loadSystem: api.loadSystem,
-  loadCall: api.loadCall,
+  loadHalt: api.loadHalt,
   act: api.act,
   loadTalk: api.loadTalk,
   sayInTalk: api.sayInTalk,
@@ -166,7 +166,7 @@ export const fixturesOf = (projects: number | null, states = false): Source => (
   loadChanges: (work) => Promise.reject(new Error(`The made-up ${workName(work)} changed no files`)),
   loadDiff: (work) => Promise.reject(new Error(`The made-up ${workName(work)} changed no files`)),
   loadSystem: async (work, line, session) => (await import('./fixtures')).fixtureSystem(work, line, session),
-  loadCall: async (work, call) => (await import('./fixtures')).fixtureCall(work, call),
+  loadHalt: async (work, call) => (await import('./fixtures')).fixtureHalt(work, call),
   act: async (work, what) => {
     console.info(`works/${work}/acts`, what);
     return null;
@@ -197,7 +197,7 @@ export interface Reader {
   round(run: number, number: number, ended: boolean): Promise<RoundPage>;
   /// What a round was told and returned, as its carrier kept them; kept once read only where the round had ended.
   told(run: number, number: number, ended: boolean): Promise<ToldPage>;
-  call(call: number): Promise<string | null>;
+  halt(halt: number): Promise<string | null>;
   /// The system prompt the line's session of this number, the line's first being none, began with; kept once read.
   system(line: string, session: number): Promise<string>;
   /// What the agent of a round that ended did, from its start, every try in order; kept once read.
@@ -236,7 +236,7 @@ export function readerOf(source: Source, work: number): Reader {
       ended
         ? cached<ToldPage>(`t:${run}/${number}`, () => source.loadTold(work, run, number))
         : source.loadTold(work, run, number),
-    call: (call) => cached(`c:${call}`, async () => (await source.loadCall(work, call)).result),
+    halt: (halt) => cached(`c:${halt}`, async () => (await source.loadHalt(work, halt)).result),
     system: (line, session) =>
       cached(`s:${line}/${session}`, async () => (await source.loadSystem(work, line, session)).text),
     doing: (run, number) =>

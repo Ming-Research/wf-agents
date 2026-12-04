@@ -261,7 +261,7 @@ async fn measures(runners: Option<(Layer, Option<Layer>)>) -> (Result<Option<Str
         Some(("measurement", timings())),
     );
     let (to, mut heard) = tokio::sync::mpsc::unbounded_channel();
-    let reply = service::CallReply::new(WORK, CallId(7), to);
+    let reply = service::CallReply::new(WORK, HaltId(7), to);
     let mut stop = Stop::never().hosting(reply.hosting());
     let place = hub.place();
     let branch = branch(&place);

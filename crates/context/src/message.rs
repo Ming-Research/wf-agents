@@ -11,7 +11,7 @@
 use std::collections::BTreeMap;
 
 use decide::run::Unmet;
-use decide::{BlockId, CallId, Seq};
+use decide::{BlockId, HaltId, Seq};
 use flow::agents::{Agents, GivenKind, MessagePart, Only, Part};
 use flow::system::Settings;
 use flow::{CellSpec, Compiled, Given, InputKind};
@@ -45,11 +45,11 @@ pub enum Stands {
     Holds,
     /// The session holds no version of a datum whose versions the carrier compares itself, as the design tree, given
     /// `last_and_latest`: its latest is sent whole, saying so (design document `data-and-context`, 23).
-    Unread,
+    LacksCompared,
     /// The session holds no version of a datum the carrier compares itself, given `last_and_latest`, nor what changed
     /// to its latest from the version the cell last worked from, an earlier one: its latest is sent whole, saying so,
     /// and then what changed since that version, as the carrier says it.
-    UnreadLacksLast,
+    LacksComparedAndLast,
 }
 
 impl Stands {
@@ -64,8 +64,8 @@ impl Stands {
             Stands::HoldsLatestLacksLast => "holds_latest_lacks_last",
             Stands::HoldsNew => "holds_new",
             Stands::Holds => "holds",
-            Stands::Unread => "unread",
-            Stands::UnreadLacksLast => "unread_lacks_last",
+            Stands::LacksCompared => "lacks_compared",
+            Stands::LacksComparedAndLast => "lacks_compared_and_last",
         }
     }
 }
@@ -257,32 +257,32 @@ impl Main {
     }
 }
 
-/// A call whose result a round is given, with its result; none where it has none.
+/// A halt whose result a round is given, with its result; none where it has none.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Result {
-    pub call: Called,
+    pub halt: HaltHead,
     pub result: Option<String>,
 }
 
-/// What a call was.
+/// What a halt was, by which its result is headed.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Called {
+pub enum HaltHead {
     /// A tool, run on this.
     Tool { name: String, input: String },
     /// The owner's word at a limit.
     AtLimit,
-    /// A call the work does not hold.
-    Unknown(CallId),
+    /// A halt the work does not hold.
+    Unknown(HaltId),
 }
 
-impl Called {
+impl HaltHead {
     /// The key of its words in `results.toml`.
     pub fn key(&self) -> &'static str {
         match self {
-            Called::Tool { input, .. } if input.is_empty() => "tool_alone",
-            Called::Tool { .. } => "tool",
-            Called::AtLimit => "at_limit",
-            Called::Unknown(_) => "unknown",
+            HaltHead::Tool { input, .. } if input.is_empty() => "tool_alone",
+            HaltHead::Tool { .. } => "tool",
+            HaltHead::AtLimit => "at_limit",
+            HaltHead::Unknown(_) => "unknown",
         }
     }
 }
@@ -412,7 +412,7 @@ pub fn defined(flow: &Compiled, words: &Agents, cell: &CellSpec) -> Vec<Defined>
             Part::Results => {
                 let items = CALLS
                     .iter()
-                    .map(|key| (key.to_string(), build.call_words(key)))
+                    .map(|key| (key.to_string(), build.halt_words(key)))
                     .collect();
                 out.push(Defined {
                     items,
@@ -615,7 +615,7 @@ struct DatumForms {
     held: Vec<Piece>,
     held_new: Vec<Piece>,
     whole: Vec<Piece>,
-    unread: Vec<Piece>,
+    lacks_compared: Vec<Piece>,
 }
 
 #[derive(Clone, Copy)]
@@ -894,8 +894,8 @@ impl Build<'_> {
         written(&format!("\n\n{}", self.words.results.after))
     }
 
-    /// A call of this key with its result, in the words of `results.toml`, the call's places and its result open.
-    fn call_words(&self, key: &str) -> Vec<Piece> {
+    /// A halt of this key with its result, in the words of `results.toml`, the halt's places and its result open.
+    fn halt_words(&self, key: &str) -> Vec<Piece> {
         let words = &self.words.results;
         let head = match key {
             "tool" => &words.tool,
@@ -910,7 +910,7 @@ impl Build<'_> {
         join(pieces)
     }
 
-    /// The results of the calls the round is given, in the words of `results.toml`; on the page, each call's places
+    /// The results of the halts the round is given, in the words of `results.toml`; on the page, each halt's places
     /// and its result open.
     fn results(&self) -> Vec<Piece> {
         let words = &self.words.results;
@@ -918,14 +918,14 @@ impl Build<'_> {
         let calls: Vec<Vec<Piece>> = match self.run() {
             None => (self.situation.into_iter())
                 .flat_map(|s| s.results.iter())
-                .map(|key| self.call_words(key))
+                .map(|key| self.halt_words(key))
                 .collect(),
             Some(run) => (run.results.iter())
                 .map(|r| {
-                    let places: Vec<(&str, String)> = match &r.call {
-                        Called::Tool { name, input } => vec![("name", name.clone()), ("input", input.clone())],
-                        Called::AtLimit => Vec::new(),
-                        Called::Unknown(call) => vec![("call", call.0.to_string())],
+                    let places: Vec<(&str, String)> = match &r.halt {
+                        HaltHead::Tool { name, input } => vec![("name", name.clone()), ("input", input.clone())],
+                        HaltHead::AtLimit => Vec::new(),
+                        HaltHead::Unknown(halt) => vec![("halt", halt.0.to_string())],
                     };
                     let result = r
                         .result
@@ -938,7 +938,7 @@ impl Build<'_> {
                     let places: Vec<(&str, &str)> = (places.iter().map(|(n, v)| (*n, v.as_str())))
                         .chain([("result", result.as_str())])
                         .collect();
-                    filled(self.call_words(r.call.key()), &places)
+                    filled(self.halt_words(r.halt.key()), &places)
                 })
                 .collect(),
         };
@@ -1163,13 +1163,16 @@ impl Build<'_> {
             (_, None) => form(&words.text),
         };
         let whole_of = |text: Option<&str>| {
-            // default: a block with no values has no choice words, and a kind's `whole` or `unread` words are optional.
+            // default: a block with no values has no choice words, and a kind's `whole` or `lacks_compared` words are optional.
             text.map_or_else(Vec::new, |whole| match datum {
                 Some(datum) => self.filled_by(form(whole), block, datum, &datum.latest),
                 None => form(whole),
             })
         };
-        let (whole, unread) = (whole_of(words.whole.as_deref()), whole_of(words.unread.as_deref()));
+        let (whole, lacks_compared) = (
+            whole_of(words.whole.as_deref()),
+            whole_of(words.lacks_compared.as_deref()),
+        );
         let held_as = |text: &str| match datum {
             Some(datum) => self.filled_by(form(text), block, datum, &datum.latest),
             None => form(text),
@@ -1179,7 +1182,7 @@ impl Build<'_> {
             held: held_as(&given.held),
             held_new: held_as(&given.held_new),
             whole,
-            unread,
+            lacks_compared,
         }
     }
 
@@ -1202,14 +1205,16 @@ impl Build<'_> {
             Stands::HoldsNew => Some((Form::Held, forms.held_new)),
             Stands::Lacks if whole => Some((Form::Whole, forms.whole)),
             Stands::LacksLast if whole => then_change(forms.whole, forms.text),
-            Stands::Unread if !forms.unread.is_empty() => Some((Form::Whole, forms.unread)),
-            Stands::Unread if whole => Some((Form::Whole, forms.whole)),
-            Stands::UnreadLacksLast if !forms.unread.is_empty() => then_change(forms.unread, forms.text),
-            Stands::UnreadLacksLast if whole => then_change(forms.whole, forms.text),
-            Stands::Unread => Some((Form::Text, forms.text)),
+            Stands::LacksCompared if !forms.lacks_compared.is_empty() => Some((Form::Whole, forms.lacks_compared)),
+            Stands::LacksCompared if whole => Some((Form::Whole, forms.whole)),
+            Stands::LacksComparedAndLast if !forms.lacks_compared.is_empty() => {
+                then_change(forms.lacks_compared, forms.text)
+            }
+            Stands::LacksComparedAndLast if whole => then_change(forms.whole, forms.text),
+            Stands::LacksCompared => Some((Form::Text, forms.text)),
             Stands::Lacks
             | Stands::LacksLast
-            | Stands::UnreadLacksLast
+            | Stands::LacksComparedAndLast
             | Stands::HoldsLast
             | Stands::HoldsLatestLacksLast => Some((Form::Text, forms.text)),
         }

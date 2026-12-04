@@ -27,7 +27,7 @@ use std::future::Future;
 use std::sync::Arc;
 
 use decide::run::Failure;
-use decide::{CallId, Hindrance, Obstacle, Retry, RunId};
+use decide::{HaltId, Hindrance, Obstacle, Retry, RunId};
 use service::OpenPull;
 use store::{Continues, ItemNumber, WorkNumber};
 use tokio::sync::Mutex;
@@ -76,7 +76,7 @@ impl Branch<'_> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Asking {
     /// A call of `run_tests`.
-    Call(CallId),
+    Call(HaltId),
     /// A round of the run of the check, by its run and which round of it it is, the first being one.
     Round(RunId, usize),
 }

@@ -402,7 +402,7 @@ export function fixtureItems(start = Date.now()): Items {
           {
             kind: 'waits',
             at: 'check',
-            on: [{ kind: 'call', call: 31, who: null, what: { kind: 'tool', name: 'ci', input: 'the full CI' } }],
+            on: [{ kind: 'halt', halt: 31, who: null, what: { kind: 'tool', name: 'ci', input: 'the full CI' } }],
           },
           cellsAt('check', 'resting', false),
           { hours: 5, dollars: 4.1, rounds: 38 },
@@ -445,7 +445,7 @@ export function fixtureItems(start = Date.now()): Items {
             kind: 'waits',
             at: 'research',
             on: [
-              { kind: 'call', call: 3, who: null, what: { kind: 'tool', name: 'ci', input: 'all' } },
+              { kind: 'halt', halt: 3, who: null, what: { kind: 'tool', name: 'ci', input: 'all' } },
             ],
           },
           cellsAt('research', 'calling'),
@@ -516,7 +516,7 @@ export function fixtureItems(start = Date.now()): Items {
             kind: 'waits',
             at: 'implement',
             on: [
-              { kind: 'call', call: 12, who: 'owner', what: { kind: 'atLimit', limit: { of: 'returns', sentBack: 2 } } },
+              { kind: 'halt', halt: 12, who: 'owner', what: { kind: 'atLimit', limit: { of: 'returns', sentBack: 2 } } },
               owners(PLAN_CONFIRMED),
             ],
           },
@@ -527,7 +527,7 @@ export function fixtureItems(start = Date.now()): Items {
             rounds: 19,
             quiet: 12,
             waits: [
-              wait('limit', "The cell's run had 2 returns sent back, which is its limit.", { kind: 'goOn', call: 12 }),
+              wait('limit', "The cell's run had 2 returns sent back, which is its limit.", { kind: 'goOn', halt: 12 }),
               ruling(PLAN_CONFIRMED, 'plan_confirmed'),
             ],
           },
@@ -671,9 +671,9 @@ export function stateItems(start = Date.now()): {
   // cancelled.
   const questions = new Map<number, Question[]>();
   const cancels = new Map<number, string>();
-  const call = (o: Partial<Extract<Waited, { kind: 'call' }>> = {}): Waited => ({
-    kind: 'call',
-    call: 7,
+  const call = (o: Partial<Extract<Waited, { kind: 'halt' }>> = {}): Waited => ({
+    kind: 'halt',
+    halt: 7,
     who: null,
     what: { kind: 'tool', name: 'run_tests', input: 'all' },
     made: start - 4 * MINUTE,
@@ -825,7 +825,7 @@ export function stateItems(start = Date.now()): {
       now: {
         kind: 'waits',
         at: 'implement',
-        on: [{ kind: 'call', call: 9, who: null, what: { kind: 'wait', until: start + 3 * MINUTE, failed: 1, obstacle: null } }],
+        on: [{ kind: 'halt', halt: 9, who: null, what: { kind: 'wait', until: start + 3 * MINUTE, failed: 1, obstacle: null } }],
       },
       cells: cellsAt('implement', 'failed'),
     },

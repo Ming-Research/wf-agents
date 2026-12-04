@@ -153,7 +153,7 @@ fn opened_on_works_going_on_it_pauses_each_in_one_batch_and_begins_nothing_until
     let call = match &h.d().pending()[..] {
         [
             Todo {
-                effect: Effect::Call { call, .. },
+                effect: Effect::Halt { halt: call, .. },
                 ..
             },
         ] => *call,

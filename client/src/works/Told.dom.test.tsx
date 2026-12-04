@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import type { ToldPage, TryBack, WorkPage } from '../works-api';
 import {
-  fixtureCall,
+  fixtureHalt,
   fixtureCopies,
   fixtureItems,
   fixtureProjects,
@@ -50,7 +50,7 @@ function sourceOf(told?: () => ToldPage): Source & { reads: number } {
     loadChanges: () => Promise.reject(new Error('not read here')),
     loadDiff: () => Promise.reject(new Error('not read here')),
     loadSystem: async (n: number, line: string, session: number) => fixtureSystem(n, line, session),
-    loadCall: async (n: number, call: number) => fixtureCall(n, call),
+    loadHalt: async (n: number, call: number) => fixtureHalt(n, call),
     loadTalk: async (item: number) => fixtureTalk(item),
     sayInTalk: () => Promise.reject(new Error('not said here')),
     act: async () => null,

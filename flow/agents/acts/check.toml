@@ -88,7 +88,7 @@ failed = "no"
 conflict = "The branch does not merge into {main} at {head} without a conflict:\n{files}\n{kinds}"
 tree_form = "The commit that would merge, with {main} taken in, has files of the design tree that are not in the forms the tree's rules give. Each is a file, a line and what is wrong:\n{faults}"
 protected = "The work changes files the project protects, and the owner has not let this change merge. It merges only once the owner lets it, or once the work no longer changes those files. The engine asks the owner in the question `{question}`, and the work receives the answer as the owner's.\n{files}"
-protected_unread = "The engine could not look at the change to the files the project protects, and the work does not merge until it can: {why}"
+protected_unreadable = "The engine could not look at the change to the files the project protects, and the work does not merge until it can: {why}"
 empty = "The work's branch changes nothing against {main} at {head}: there is nothing to merge."
 
 # Where the work's head is not the one the review dealt with: the check fails in passing, and the review runs first.

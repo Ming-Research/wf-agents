@@ -4,7 +4,7 @@
 //! What it gives is everything the owner's page shows as needing someone, read from the same items the page counts
 //! from ([`ItemsCache`]), so that the two never disagree: each thing a work waits on the owner for, as the page counts
 //! them in red, and each question of a work that has not ended the owner may answer ahead, as the page counts them in
-//! orange; a work at fault, stalled, or whose state cannot be worked out, which the page marks halted; and, from the
+//! orange; a work at fault, stalled, or whose state cannot be worked out, which the page marks stuck; and, from the
 //! records of every work ([`driver::attention`]), the works paused together, the wait every work shares, a project's red
 //! main (its tests, or a nightly workflow that failed), a nightly workflow that has not run on main as it usually does,
 //! and a pause of the owner's whose items have all ended. Beside them, what holds work back without anyone being
@@ -61,7 +61,7 @@ use crate::interface::{fail, refused};
 use crate::items_cache::ItemsCache;
 use crate::system::{NightlyReason, NightlyRed, RedCheck, RedTest};
 use crate::talks::Talks;
-use crate::works::{Broken, Call, Item, ItemChanged, Now, Outage, Outages, QuestionPage, Wait, Waited};
+use crate::works::{Broken, Halt, Item, ItemChanged, Now, Outage, Outages, QuestionPage, Wait, Waited};
 
 /// The most lines an answer holds; how many more there are is said, and they come at the next request.
 pub const LINES: usize = 20;
@@ -877,7 +877,7 @@ pub(crate) fn gather(
             _ => &[],
         };
         for waited in calls {
-            let Waited::Call {
+            let Waited::Halt {
                 machine: Some(wait), ..
             } = waited
             else {
@@ -1073,9 +1073,9 @@ fn under_way(now: &Now) -> Option<Time> {
         Now::Round { since, .. } => Some(Time(*since)),
         Now::Waits { on, .. } => (on.iter())
             .filter_map(|waited| match waited {
-                Waited::Call {
+                Waited::Halt {
                     who: None,
-                    what: Call::Tool { .. },
+                    what: Halt::Tool { .. },
                     made,
                     ..
                 } if *made > 0 => Some(Time(*made)),

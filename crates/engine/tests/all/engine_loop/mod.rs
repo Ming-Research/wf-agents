@@ -38,9 +38,9 @@ mod words;
 use std::collections::BTreeMap;
 
 use decide::run::{Limit, Unmet};
-use decide::{BlockId, CallId, Cause, Outsider, Pauser, RunId, Seq, Who};
+use decide::{BlockId, Cause, HaltId, Outsider, Pauser, RunId, Seq, Who};
 use engine::{
-    Ask, Call, Came, Effect, Event, Given, Handed, LaunchId, Refused, Spent, Taken, Time, Work, handle, pending,
+    Ask, Came, Effect, Event, Given, Halt, Handed, LaunchId, Refused, Spent, Taken, Time, Work, handle, pending,
 };
 use flow::{Compiled, Has, Source, compile};
 
@@ -206,9 +206,9 @@ impl W {
     }
 
     /// The call has its result.
-    fn done(&mut self, call: CallId) -> Vec<Effect> {
+    fn done(&mut self, call: HaltId) -> Vec<Effect> {
         self.on(Event::Done {
-            call,
+            halt: call,
             result: format!("the result of {}", call.0),
         })
     }
@@ -350,10 +350,10 @@ fn changed(block: &str, was: Option<Seq>, behind: bool) -> Cause {
 }
 
 /// The calls given to be made, each with its run and what it is.
-fn calls_of(effects: &[Effect]) -> Vec<(CallId, RunId, Call)> {
+fn calls_of(effects: &[Effect]) -> Vec<(HaltId, RunId, Halt)> {
     (effects.iter())
         .map(|e| match e {
-            Effect::Call { call, run, what } => (*call, *run, what.clone()),
+            Effect::Halt { halt: call, run, what } => (*call, *run, what.clone()),
             other => panic!("not a call: {other:?}"),
         })
         .collect()

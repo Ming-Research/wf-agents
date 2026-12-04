@@ -317,7 +317,7 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
                 }
                 // The block of main keeps the last head that was read, which holds back no work: what is not read is
                 // kept for the owner's page.
-                Err(why) => handle.main_unread(&project, &why),
+                Err(why) => handle.main_unreadable(&project, &why),
             }));
         }
         // The page lays out what an agent is sent as a cell is entered, read from beside each flow, with the project's own
@@ -815,7 +815,7 @@ fn checking_in(data: &Path, flows: &Flows, settings: &Path, account: Option<&str
             }
             Named::Wrong(why) => {
                 checked.wrong.push(why);
-                Account::Unread
+                Account::Unreadable
             }
         },
         None => match account_in_use(data, temp) {
@@ -823,7 +823,7 @@ fn checking_in(data: &Path, flows: &Flows, settings: &Path, account: Option<&str
             Ok(None) => Account::NoneInUse,
             Err(why) => {
                 checked.wrong.push(why);
-                Account::Unread
+                Account::Unreadable
             }
         },
     };
@@ -865,7 +865,7 @@ fn accounts_recorded(data: &Path, temp: &Path) -> Result<Option<driver::Accounts
 }
 
 /// The refusal of the store of the data directory, said in words.
-fn accounts_unread(data: &Path, fault: &store::Fault) -> String {
+fn accounts_unreadable(data: &Path, fault: &store::Fault) -> String {
     format!(
         "{}: the accounts cannot be read: {fault}",
         data.join(store::FILE).display()
@@ -911,7 +911,7 @@ fn named(data: &Path, name: &str, recorded: Result<Option<driver::Accounts>, sto
             token(),
             "the data directory holds no store that says what it was added as".to_string(),
         ),
-        Err(fault) => Named::Wrong(accounts_unread(data, &fault)),
+        Err(fault) => Named::Wrong(accounts_unreadable(data, &fault)),
     }
 }
 
@@ -926,7 +926,7 @@ fn in_use(
     data: &Path,
     recorded: Result<Option<driver::Accounts>, store::Fault>,
 ) -> Result<Option<service::Account>, String> {
-    let recorded = recorded.map_err(|fault| accounts_unread(data, &fault))?;
+    let recorded = recorded.map_err(|fault| accounts_unreadable(data, &fault))?;
     let Some(accounts) = recorded else {
         return Ok(None);
     };

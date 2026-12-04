@@ -180,7 +180,7 @@ fn cursor(read: &Value) -> String {
     read["cursor"].as_str().unwrap().to_string()
 }
 
-const GO_ON: &str = r#"{ "kind": "goOn", "call": 2 }"#;
+const GO_ON: &str = r#"{ "kind": "goOn", "halt": 2 }"#;
 
 // A page reads everything once and then what changed; an item nothing happened to is not worked out again, and its
 // work, which the act on another did not touch, is not given again.
@@ -598,12 +598,12 @@ async fn the_items_a_page_holds_are_what_a_working_out_of_every_item_gives_while
     page.is_whole(router, &handle, "each plan at its limit").await;
     // Each run at its limit waits for the owner to let it go on, as the call its wait names.
     for work in [2u64, 4, 6] {
-        let call = page.items[&work]["work"]["waits"][0]["ends"]["call"].as_u64().unwrap();
+        let call = page.items[&work]["work"]["waits"][0]["ends"]["halt"].as_u64().unwrap();
         assert_eq!(
             post(
                 router,
                 &format!("/api/v1/works/{work}/acts"),
-                &json!({ "kind": "goOn", "call": call })
+                &json!({ "kind": "goOn", "halt": call })
             )
             .await
             .0,

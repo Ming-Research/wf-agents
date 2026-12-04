@@ -578,7 +578,7 @@ impl<H: Host> Inner<H> {
                         Ok(false) => said.observations.push(fill(&words.merge.different_tree, &slots)),
                         Err(why) => {
                             let slots = [slots[0], slots[1], slots[2], ("why", why.as_str())];
-                            said.observations.push(fill(&words.merge.trees_unread, &slots));
+                            said.observations.push(fill(&words.merge.trees_unreadable, &slots));
                         }
                     }
                 }
@@ -943,7 +943,7 @@ pub(crate) async fn check(
         let change = match change {
             Ok(change) => change,
             Err(why) => {
-                checked.failed = Some(fill(&words.found.protected_unread, &[("why", &why)]));
+                checked.failed = Some(fill(&words.found.protected_unreadable, &[("why", &why)]));
                 return Ok(Some(checked));
             }
         };
@@ -3106,7 +3106,7 @@ pub(crate) mod tests {
         let commit = commit(&work.place.dir, "farewell.txt", "Bye.\n");
         let main = run(&repo.project.repo, &["rev-parse", "main"]);
         let (to, mut said) = tokio::sync::mpsc::unbounded_channel();
-        let reply = service::CallReply::new(WorkNumber(1), decide::CallId(1), to);
+        let reply = service::CallReply::new(WorkNumber(1), decide::HaltId(1), to);
         let stopped = || {
             let process = std::fs::read_to_string(&left).expect("the check wrote what it left");
             let running = std::process::Command::new("kill")
@@ -3143,7 +3143,7 @@ pub(crate) mod tests {
         };
         assert_eq!(heard(), [engine::Event::LeftBehind { of, processes: 1 }]);
 
-        let call = decide::CallId(4);
+        let call = decide::HaltId(4);
         let mut stop = Stop::never().hosting(reply.hosting());
         let ran = host
             .run_tests(

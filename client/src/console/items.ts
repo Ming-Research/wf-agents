@@ -79,7 +79,7 @@ export type Went = { ms: number; since: number | null };
 /// How long a work has gone on, as its summary says; none before it has run a round, and where the engine does not read
 /// its rounds.
 export const wentOf = (w: Summary): Went | null =>
-  started(w) && w.unread !== true
+  started(w) && w.unreadable !== true
     ? { ms: w.spent.workingMs, since: w.now.kind === 'round' ? w.now.since : null }
     : null;
 
@@ -115,7 +115,7 @@ export type Shown = {
   /// How its work stands as the engine says, whether or not the card draws the work: what pointing at the card says
   /// (`stateSaid`). None for a shadow, and for an item with no work.
   stands: Pick<ShownWork, 'state' | 'now' | 'cells' | 'waits'> | null;
-  /// Its work while it goes on, once it has run a round, or before that while it is halted or waits for the owner, the
+  /// Its work while it goes on, once it has run a round, or before that while it is stuck or waits for the owner, the
   /// card then of one row ([`drawn`]), and once it has merged, where it ran; else none, the card of one row.
   work: ShownWork | null;
   /// Every item under it, whether or not they are folded away.
@@ -150,7 +150,7 @@ export const underWay = (w: Summary): boolean =>
   started(w) && live(w) && w.paused === null && w.now.kind !== 'paused';
 
 /// Whether a card draws the work, in the colours of how it stands: while it goes on, once it has begun, and before
-/// that while it is halted or waits for the owner, which a card says in red whether or not the work has run; and once it
+/// that while it is stuck or waits for the owner, which a card says in red whether or not the work has run; and once it
 /// has merged, where it ran. Its second row it draws only once the work has run a round (`ShownWork.from`); one paused
 /// or waiting for other items before its first round draws no work, as an open item with none, and neither does one
 /// cancelled.

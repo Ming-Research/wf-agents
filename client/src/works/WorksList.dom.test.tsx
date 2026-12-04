@@ -10,7 +10,7 @@ import { CHOICE_KEYS } from '../kept';
 import { stateKeyOf } from '../testing';
 import type { Changed, Items } from '../works-api';
 import { fixtureCopies, fixtureItems } from './fixtures';
-import { dollars, UNREAD } from './words';
+import { dollars, UNREADABLE_FIGURE } from './words';
 import { keptSame, type Source, SourceContext } from './source';
 import { WorksList } from './WorksList';
 
@@ -109,7 +109,7 @@ function manySource(n: number): ManySource {
       loadTold: async () => {
         throw new Error('not read here');
       },
-      loadCall: async () => {
+      loadHalt: async () => {
         throw new Error('not read here');
       },
       loadTalk: async () => {
@@ -238,7 +238,7 @@ describe('the list of works where the engine could not work out a state', () => 
     // Nothing of it could be read, and what it holds there is not a cost.
     c.work.now = { kind: 'broken', words: 'round 1 of run 1 was given nothing' };
     c.work.state = 'broken';
-    c.work.unread = true;
+    c.work.unreadable = true;
     c.work.cells = [];
     c.work.spent = { ...c.work.spent, usdMicros: 9_000_000, workingMs: 9_000_000 };
     const s = manySource(0);
@@ -250,10 +250,10 @@ describe('the list of works where the engine could not work out a state', () => 
     expect(row(7502).querySelector('.now-words')?.textContent).toMatch(/^Broken/);
     // Read, it shows its cost and time as every work does.
     expect(row(7501).querySelector('.col-cost')?.textContent).toBe(dollars(2_000_000));
-    expect(row(7501).querySelector('.col-time')?.textContent).not.toBe(UNREAD.shown);
+    expect(row(7501).querySelector('.col-time')?.textContent).not.toBe(UNREADABLE_FIGURE.shown);
     // Not read, it shows a dash in the three columns that hold what was not read, and no strip.
     for (const column of ['.col-cost', '.col-time', '.col-cells']) {
-      expect(row(7502).querySelector(column)?.textContent).toBe(UNREAD.shown);
+      expect(row(7502).querySelector(column)?.textContent).toBe(UNREADABLE_FIGURE.shown);
     }
     expect(row(7502).querySelector('.col-cells svg, .col-cells .strip')).toBeNull();
     // What the project's works cost leaves it out.

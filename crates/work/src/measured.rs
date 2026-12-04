@@ -40,8 +40,8 @@ pub struct Measures {
     pub thinking_tokens: Option<u64>,
     /// How many turns it took, as the program counts them, where it said; else its own agent's calls.
     pub turns: u64,
-    /// How many calls the session's own agent made.
-    pub calls: u32,
+    /// How many calls to the model the session's own agent made.
+    pub model_calls: u32,
     /// What its first call read from the prompt cache, in tokens: a session gone on in within the cache's lifetime
     /// reads there what it held, and shows in this alone whether the cache held it. None where it made no call.
     pub first_read: Option<u64>,
@@ -74,7 +74,7 @@ pub struct Measures {
 impl Measures {
     /// How much its context grew for each call after the first; none for fewer than two calls.
     pub fn rate(&self) -> Option<u64> {
-        (self.calls >= 2).then(|| self.added / u64::from(self.calls - 1))
+        (self.model_calls >= 2).then(|| self.added / u64::from(self.model_calls - 1))
     }
 }
 

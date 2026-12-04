@@ -740,7 +740,7 @@ async fn an_observation_of_the_engine_the_store_fails_to_keep_stops_the_engine()
     assert!(act_on(&mut service, work, Act::Cancel { why: None }).0.is_ok());
     rigs.observations.store(true, Ordering::SeqCst);
     let late = engine::Event::Done {
-        call: decide::CallId(99),
+        halt: decide::HaltId(99),
         result: "late".to_string(),
     };
     let taken = service.take(Message::Happened { work, event: late });

@@ -132,7 +132,7 @@ pub enum Given {
     /// The definition does not compile, or cannot be read: there is nothing to work it out of.
     NotCompiled,
     /// What the engine says to every agent cannot be read, or does not fit the flow: why.
-    Unread { why: String },
+    Unreadable { why: String },
 }
 
 /// What a file of the engine's words beside the flows says, as it is written: of an act, what it writes, in
@@ -159,7 +159,7 @@ pub fn given(flow: &Compiled, alike: &Alike) -> Given {
     };
     match flow::agents::read_files(root) {
         Ok(held) => given_with(flow, alike, &held),
-        Err(why) => Given::Unread { why },
+        Err(why) => Given::Unreadable { why },
     }
 }
 
@@ -174,7 +174,7 @@ pub fn given_installed(flow: &Compiled, alike: &Alike) -> Given {
 }
 
 fn not_told() -> Given {
-    Given::Unread {
+    Given::Unreadable {
         why: "the page was not told where the flows are".to_string(),
     }
 }
@@ -186,7 +186,7 @@ fn given_with(flow: &Compiled, alike: &Alike, held: &flow::agents::Held) -> Give
     };
     let agents = match flow::agents::from_files(root, held) {
         Ok(agents) => agents,
-        Err(why) => return Given::Unread { why },
+        Err(why) => return Given::Unreadable { why },
     };
     // The project's declaration, which says its settings and where its files are: read from its checkout as the engine
     // reads it from the project's main. Where it cannot be read the page goes on without it, and says what it did not
@@ -203,7 +203,7 @@ fn given_with(flow: &Compiled, alike: &Alike, held: &flow::agents::Held) -> Give
     for cell in flow.cells.iter().filter(|c| c.kind == Kind::Agent) {
         match build.parts(cell) {
             Ok(parts) => cells.insert(cell.id.as_str().to_string(), parts),
-            Err(why) => return Given::Unread { why },
+            Err(why) => return Given::Unreadable { why },
         };
     }
     let mut acts = BTreeMap::new();
@@ -211,7 +211,7 @@ fn given_with(flow: &Compiled, alike: &Alike, held: &flow::agents::Held) -> Give
         let Some(act) = &cell.act else { continue };
         match act_words(&agents, held, act) {
             Ok(words) => acts.insert(cell.id.as_str().to_string(), words),
-            Err(why) => return Given::Unread { why },
+            Err(why) => return Given::Unreadable { why },
         };
     }
     let mut tool_files = BTreeMap::new();
@@ -219,7 +219,7 @@ fn given_with(flow: &Compiled, alike: &Alike, held: &flow::agents::Held) -> Give
         let file = format!("{}/tools/{tool}.toml", flow::agents::AGENTS_DIR);
         match file_words(&agents, held, &file) {
             Ok(words) => tool_files.insert(tool.clone(), words),
-            Err(why) => return Given::Unread { why },
+            Err(why) => return Given::Unreadable { why },
         };
     }
     let unknown = build.unknown(&cells);

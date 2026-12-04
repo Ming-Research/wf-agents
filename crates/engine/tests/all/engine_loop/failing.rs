@@ -179,7 +179,7 @@ fn failed_rounds_count_against_no_limit() {
     let calls = calls_of(&w.returns(write, wanting()));
     assert_eq!(
         calls.iter().map(|(_, r, what)| (*r, what.clone())).collect::<Vec<_>>(),
-        vec![(write, Call::AtLimit(Limit::Returns { sent_back: 2 }))]
+        vec![(write, Halt::AtLimit(Limit::Returns { sent_back: 2 }))]
     );
 }
 
@@ -204,7 +204,7 @@ fn a_return_that_asks_for_a_person_hands_nothing_in_and_keeps_what_the_round_too
     // The block it handed in is not written, no run finished and no call was made.
     assert_eq!(w.work.records.written.len(), written);
     assert!(w.work.records.finished.is_empty());
-    assert!(w.work.records.called.is_empty());
+    assert!(w.work.records.halted.is_empty());
     assert_eq!(w.work.spent.get(&(write, 1)), Some(&spent(7)));
     assert!(matches!(
         w.work.back.get(&(write, 1)),
@@ -229,7 +229,7 @@ fn a_return_that_asks_for_a_person_after_its_work_was_cancelled_ends_and_pauses_
     // What came back is dropped, as what comes back from a stopped round is; what it took is kept.
     assert_eq!(w.work.back.get(&(write, 1)), None);
     assert_eq!(w.work.spent.get(&(write, 1)), Some(&spent(1)));
-    assert!(w.work.records.called.is_empty());
+    assert!(w.work.records.halted.is_empty());
     assert_eq!(w.decision(), Decision::Ended(End::Cancelled));
 }
 

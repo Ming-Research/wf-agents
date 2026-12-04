@@ -21,7 +21,7 @@ import { page as browserPage } from 'vitest/browser';
 
 import { CHOICE_KEYS } from '../kept';
 import {
-  fixtureCall,
+  fixtureHalt,
   fixtureCopies,
   fixtureDoing,
   fixtureItems,
@@ -53,7 +53,7 @@ const source: Source = {
     throw new Error('not read here');
   },
   loadSystem: async (n, line, session) => fixtureSystem(n, line, session),
-  loadCall: async (n, call) => fixtureCall(n, call),
+  loadHalt: async (n, call) => fixtureHalt(n, call),
   loadTalk: async (item) => fixtureTalk(item),
   sayInTalk: () => Promise.reject(new Error('not said here')),
   act: async () => null,
@@ -207,9 +207,9 @@ describe("the Step of a work's item window, where the work holds nothing of what
   };
 
   it('says the work shows no result where a call that has ended is read with none, and the words are seen', async () => {
-    const host = drawRun(3, { loadCall: async (n, call) => ({ ...fixtureCall(n, call), result: null }) });
+    const host = drawRun(3, { loadHalt: async (n, call) => ({ ...fixtureHalt(n, call), result: null }) });
     await press(host, 'Show result');
-    await expect.poll(() => said(host, 'The work shows no result of call')).toBe(true);
+    await expect.poll(() => said(host, 'The work shows no result of halt')).toBe(true);
     expect(host.querySelector('aside pre.content')).toBeNull();
   });
 

@@ -138,7 +138,7 @@ pub struct System {
     /// Each project whose main's head the engine could not read at its latest look, in the order of the projects'
     /// names: the works of the project were told the last head that was read.
     #[serde(default)]
-    pub unread_main: Vec<UnreadMain>,
+    pub unreadable_main: Vec<UnreadableMain>,
     /// What the works waited for over the span, how long CI took them, and how many slots they held.
     #[serde(default)]
     pub waited: WaitedFor,
@@ -157,16 +157,16 @@ pub struct System {
 /// did.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct UnreadMain {
+pub struct UnreadableMain {
     pub project: String,
     /// The time of the first look of the run of looks that could not read it, in milliseconds since the start of 1970.
     pub since: u64,
     pub why: String,
 }
 
-impl UnreadMain {
-    fn of(unread: &driver::UnreadMain) -> UnreadMain {
-        UnreadMain {
+impl UnreadableMain {
+    fn of(unread: &driver::UnreadableMain) -> UnreadableMain {
+        UnreadableMain {
             project: unread.project.clone(),
             since: unread.since.0,
             why: unread.why.clone(),
@@ -209,7 +209,7 @@ pub struct NightlyRed {
     pub jobs: Vec<NightlyJob>,
     /// Why the jobs of the run could not be read, where they could not: `jobs` then says nothing of which failed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub jobs_unread: Option<String>,
+    pub jobs_unreadable: Option<String>,
     /// The tests that failed, as the run's JUnit results name them.
     pub failed: Vec<NightlyTest>,
     /// The units the run did not build, so that none of their tests ran.
@@ -219,7 +219,7 @@ pub struct NightlyRed {
     pub more: u64,
     /// Why the run's results could not be read, where they could not: the tests that failed are then not known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tests_unread: Option<String>,
+    pub tests_unreadable: Option<String>,
 }
 
 fn is_zero(n: &u64) -> bool {
@@ -290,10 +290,10 @@ impl NightlyRed {
         // known and why, and is not taken for a run with no failed test.
         let found = failure.found.clone().unwrap_or_else(|| store::NightlyFound {
             jobs: Vec::new(),
-            jobs_unread: None,
-            tests: store::NightlyTests::Unread("the engine kept nothing of why the run failed".to_string()),
+            jobs_unreadable: None,
+            tests: store::NightlyTests::Unreadable("the engine kept nothing of why the run failed".to_string()),
         });
-        let (failed, unbuilt, more, tests_unread) = match found.tests {
+        let (failed, unbuilt, more, tests_unreadable) = match found.tests {
             store::NightlyTests::Read { failed, unbuilt, more } => (
                 failed
                     .into_iter()
@@ -312,7 +312,7 @@ impl NightlyRed {
                 more,
                 None,
             ),
-            store::NightlyTests::Unread(why) => (Vec::new(), Vec::new(), 0, Some(why)),
+            store::NightlyTests::Unreadable(why) => (Vec::new(), Vec::new(), 0, Some(why)),
         };
         NightlyRed {
             workflow: failure.workflow.clone(),
@@ -326,11 +326,11 @@ impl NightlyRed {
                     tail: job.tail,
                 })
                 .collect(),
-            jobs_unread: found.jobs_unread,
+            jobs_unreadable: found.jobs_unreadable,
             failed,
             unbuilt,
             more,
-            tests_unread,
+            tests_unreadable,
         }
     }
 
@@ -1078,7 +1078,7 @@ pub(crate) async fn system(
             let load = std::mem::take(&mut system.load);
             system.load = match sampled {
                 Ok(sampled) => load.with(sampled),
-                Err(why) => load.unread(why),
+                Err(why) => load.unreadable(why),
             };
             Json(system).into_response()
         }
@@ -1154,7 +1154,7 @@ mod tests {
                     url: None,
                     tail: Some("error: this `if` statement can be collapsed".to_string()),
                 }],
-                jobs_unread: None,
+                jobs_unreadable: None,
                 tests: store::NightlyTests::Read {
                     failed: vec![store::NightlyTest {
                         unit: "io".to_string(),
@@ -1191,12 +1191,12 @@ mod tests {
         let mut unread = failure.clone();
         unread.found = Some(store::NightlyFound {
             jobs: Vec::new(),
-            jobs_unread: Some("HTTP 404: Not Found".to_string()),
-            tests: store::NightlyTests::Unread("the run uploaded no artifact test-results".to_string()),
+            jobs_unreadable: Some("HTTP 404: Not Found".to_string()),
+            tests: store::NightlyTests::Unreadable("the run uploaded no artifact test-results".to_string()),
         });
         let said = serde_json::to_value(NightlyRed::of(&unread)).expect("it is said");
-        assert_eq!(said["jobsUnread"], "HTTP 404: Not Found");
-        assert_eq!(said["testsUnread"], "the run uploaded no artifact test-results");
+        assert_eq!(said["jobsUnreadable"], "HTTP 404: Not Found");
+        assert_eq!(said["testsUnreadable"], "the run uploaded no artifact test-results");
         assert_eq!(said["failed"], serde_json::json!([]));
         let unknown = driver::nightly::Unknown {
             project: "Firn-wf".to_string(),
@@ -1235,18 +1235,18 @@ mod tests {
     // in the names the page reads. Milliseconds; the one test of this wire shape.
     #[test]
     fn a_head_of_main_that_cannot_be_read_is_said_as_the_page_and_the_command_line_read_it() {
-        let unread = driver::UnreadMain {
+        let unread = driver::UnreadableMain {
             project: "Firn-wf".to_string(),
             since: work::Time(1_700_000_000_000),
             why: "GitHub answered 502".to_string(),
         };
-        let said = serde_json::to_value(UnreadMain::of(&unread)).expect("it is said");
+        let said = serde_json::to_value(UnreadableMain::of(&unread)).expect("it is said");
         assert_eq!(
             said,
             serde_json::json!({ "project": "Firn-wf", "since": 1_700_000_000_000u64, "why": "GitHub answered 502" })
         );
-        let back: UnreadMain = serde_json::from_value(said).expect("it is read");
-        assert_eq!(back, UnreadMain::of(&unread));
+        let back: UnreadableMain = serde_json::from_value(said).expect("it is read");
+        assert_eq!(back, UnreadableMain::of(&unread));
     }
 
     // A round with no model recorded is an act's where the version its work is on has its cell as an engine's, and is

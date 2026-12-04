@@ -11,7 +11,7 @@ extern crate test_support;
 use std::collections::BTreeMap;
 
 use decide::run::{Failure, Limit, Unmet};
-use decide::{BlockId, CallId, CellId, Hindrance, Records, RunId, Seq, Who};
+use decide::{BlockId, CellId, HaltId, Hindrance, Records, RunId, Seq, Who};
 use serde::{Deserialize, Serialize};
 
 pub mod began_on;
@@ -55,10 +55,10 @@ pub struct Work {
     /// What came back at the end of each round that ended while its run was open, by its run and its number in the
     /// run, the first being one. A round that ended after its run was abandoned has none: what came back was dropped.
     pub back: BTreeMap<(RunId, usize), Back>,
-    /// What each call is.
-    pub calls: BTreeMap<CallId, Call>,
-    /// The result of each call that has one.
-    pub results: BTreeMap<CallId, String>,
+    /// What each halt is.
+    pub halts: BTreeMap<HaltId, Halt>,
+    /// The result of each halt that has one.
+    pub results: BTreeMap<HaltId, String>,
     /// What each round that ended took, by its run and its number in the run, the first being one.
     pub spent: BTreeMap<(RunId, usize), Spent>,
     /// When each thing that happened was taken, in order: the first place given to its entries, and the time.
@@ -190,7 +190,7 @@ impl Work {
             given,
             filled,
             back,
-            calls,
+            halts,
             results,
             spent,
             moments,
@@ -225,7 +225,7 @@ impl Work {
             given: given.clone(),
             filled: filled.clone(),
             back: back.clone(),
-            calls: calls.clone(),
+            halts: halts.clone(),
             results: results.clone(),
             spent: spent.clone(),
             moments: moments.clone(),
@@ -287,7 +287,7 @@ impl Work {
         (r.started.iter().map(|e| e.at))
             .chain(r.rounds.iter().map(|e| e.at))
             .chain(r.returned.iter().map(|e| e.at))
-            .chain(r.called.iter().map(|e| e.at))
+            .chain(r.halted.iter().map(|e| e.at))
             .chain(r.done.iter().map(|e| e.at))
             .chain(r.held.iter().map(|e| e.at))
             .chain(r.finished.iter().map(|e| e.at))
@@ -366,11 +366,11 @@ impl Work {
         all
     }
 
-    /// A name no run and no call of the work has yet: one after the latest. Whoever starts a run or makes a call asks
-    /// for it, and names the run or the call so.
+    /// A name no run and no halt of the work has yet: one after the latest. Whoever starts a run or makes a halt asks
+    /// for it, and names the run or the halt so.
     pub fn name(&self) -> u64 {
         let r = &self.records;
-        let names = (r.started.iter().map(|s| s.run.0)).chain(r.called.iter().map(|c| c.call.0));
+        let names = (r.started.iter().map(|s| s.run.0)).chain(r.halted.iter().map(|c| c.halt.0));
         // default: a work with no run or call has no name taken, so the first name is one.
         names.max().unwrap_or(0) + 1
     }
@@ -420,11 +420,11 @@ impl Work {
         for returned in &r.returned {
             *open.entry(returned.run).or_default() -= 1;
         }
-        let tool = |call: &CallId| matches!(self.calls.get(call), Some(Call::Asked(Ask::Tool { .. })));
+        let tool = |call: &HaltId| matches!(self.halts.get(call), Some(Halt::Asked(Ask::Tool { .. })));
         open.values().any(|rounds| *rounds > 0)
-            || (r.called.iter())
-                .filter(|c| tool(&c.call))
-                .any(|c| !r.done.iter().any(|d| d.call == c.call))
+            || (r.halted.iter())
+                .filter(|c| tool(&c.halt))
+                .any(|c| !r.done.iter().any(|d| d.halt == c.halt))
     }
 }
 
@@ -625,7 +625,7 @@ pub enum Given {
     /// The results of calls: of those the earlier runs of the cell asked for, given to the first round of the run
     /// entered for them; or, in works kept before a return that asks ended its run, of those the round before asked
     /// for.
-    Results(Vec<CallId>),
+    Results(Vec<HaltId>),
     /// Why what the round before handed in was sent back.
     SentBack(Vec<Unmet>),
 }
@@ -823,9 +823,9 @@ pub struct Handed {
     pub value: Option<String>,
 }
 
-/// A call of a run.
+/// A halt of a run: what the run rests at until it has its result.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Call {
+pub enum Halt {
     /// What the run's agent asked for.
     Asked(Ask),
     /// The run reached a limit: the owner lets it go on or cancels the work.
@@ -1113,7 +1113,7 @@ mod tests {
     // work's worktree holds; a call that waits for a person or for the clock changes nothing there.
     #[test]
     fn a_work_is_under_way_while_a_round_of_it_or_a_tool_run_for_it_has_not_ended() {
-        use decide::{Called, Done, Returned, Round};
+        use decide::{Done, Halted, Returned, Round};
         let mut work = Work::default();
         assert!(!work.under_way(), "nothing began");
         let round = |run, at| Round {
@@ -1133,27 +1133,27 @@ mod tests {
         assert!(work.under_way(), "the second round of run 2 has not ended");
         work.records.returned.push(returned(2, 6));
         assert!(!work.under_way(), "every round ended");
-        let call = |call, at| Called {
-            call: CallId(call),
+        let call = |call, at| Halted {
+            halt: HaltId(call),
             run: RunId(2),
             on: None,
             at: Seq(at),
         };
-        let tool = Call::Asked(Ask::Tool {
+        let tool = Halt::Asked(Ask::Tool {
             name: "run_tests".to_string(),
             input: String::new(),
         });
-        let wait = Call::Wait {
+        let wait = Halt::Wait {
             until: Time(10),
             failed: 1,
         };
-        work.calls = BTreeMap::from([(CallId(3), wait), (CallId(4), tool)]);
-        work.records.called = vec![call(3, 7)];
+        work.halts = BTreeMap::from([(HaltId(3), wait), (HaltId(4), tool)]);
+        work.records.halted = vec![call(3, 7)];
         assert!(!work.under_way(), "a wait for the clock changes nothing");
-        work.records.called.push(call(4, 8));
+        work.records.halted.push(call(4, 8));
         assert!(work.under_way(), "the tool has no result");
         work.records.done.push(Done {
-            call: CallId(4),
+            halt: HaltId(4),
             at: Seq(9),
         });
         assert!(!work.under_way(), "the tool has its result");

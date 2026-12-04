@@ -4,7 +4,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use decide::{CallId, End, RunId};
+use decide::{End, HaltId, RunId};
 use engine::Event;
 use flow::Compiled;
 use service::{CallReply, Message, OfWork, Release, ReleaseReply, Round, RoundReply, Rounds, ToolCall, Tools};
@@ -145,7 +145,7 @@ fn call(item: Item) -> ToolCall {
         work: WORK,
         flow: flow(),
         run: RunId(1),
-        call: CallId(2),
+        call: HaltId(2),
         name: "run_tests".to_string(),
         input: String::new(),
         item,
@@ -198,8 +198,8 @@ fn what_the_loop_gives_reaches_the_carriers_of_the_works_project() {
             RoundReply::new(WORK, RunId(1), to.clone()),
         );
         rounds.release(release(item(number, project)), ReleaseReply::new(WORK, to.clone()));
-        tools.call(call(item(number, project)), CallReply::new(WORK, CallId(2), to.clone()));
-        tools.withdraw(call(item(number, project)), CallReply::new(WORK, CallId(2), to.clone()));
+        tools.call(call(item(number, project)), CallReply::new(WORK, HaltId(2), to.clone()));
+        tools.withdraw(call(item(number, project)), CallReply::new(WORK, HaltId(2), to.clone()));
     }
     assert_eq!(
         *reached.0.lock().unwrap(),
@@ -261,9 +261,9 @@ fn a_work_of_no_project_is_let_go_of_and_one_of_a_project_not_named_says_why_it_
 fn a_call_of_an_item_of_no_project_named_is_answered_in_the_words_beside_the_flows() {
     let tools = by_project::<dyn Tools>(Arc::new(Reached::default()));
     let (to, from) = mpsc::unbounded_channel();
-    tools.call(call(item(2, Some("two"))), CallReply::new(WORK, CallId(2), to.clone()));
-    tools.call(call(item(3, None)), CallReply::new(WORK, CallId(2), to.clone()));
-    tools.withdraw(call(item(3, None)), CallReply::new(WORK, CallId(2), to));
+    tools.call(call(item(2, Some("two"))), CallReply::new(WORK, HaltId(2), to.clone()));
+    tools.call(call(item(3, None)), CallReply::new(WORK, HaltId(2), to.clone()));
+    tools.withdraw(call(item(3, None)), CallReply::new(WORK, HaltId(2), to));
     let results: Vec<String> = (said_down(from).into_iter())
         .map(|event| match event {
             Event::Done { result, .. } => result,
@@ -335,8 +335,8 @@ fn a_held_project_carries_nothing_out_and_says_why_its_works_stop() {
         RoundReply::new(WORK, RunId(1), to.clone()),
     );
     rounds.release(release(item(5, Some("held"))), ReleaseReply::new(WORK, to.clone()));
-    tools.call(call(item(5, Some("held"))), CallReply::new(WORK, CallId(2), to.clone()));
-    tools.withdraw(call(item(5, Some("held"))), CallReply::new(WORK, CallId(2), to.clone()));
+    tools.call(call(item(5, Some("held"))), CallReply::new(WORK, HaltId(2), to.clone()));
+    tools.withdraw(call(item(5, Some("held"))), CallReply::new(WORK, HaltId(2), to.clone()));
     rounds.give(round(item(1, Some("one"))), RoundReply::new(WORK, RunId(1), to.clone()));
     drop(to);
     assert_eq!(

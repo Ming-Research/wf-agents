@@ -204,8 +204,8 @@ fn a_wait_on_what_only_a_cell_writes_beside_a_call_for_a_person_is_no_stall_unti
         wait(
             "gated",
             vec![
-                Waited::Call {
-                    call,
+                Waited::Halt {
+                    halt: call,
                     on: Some(Who::Owner)
                 },
                 precondition("ok", vec![by_cell("first")])

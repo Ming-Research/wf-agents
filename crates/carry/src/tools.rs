@@ -22,7 +22,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use decide::CallId;
+use decide::HaltId;
 use flow::agents::{LockWords, ResultGiven, Tool, fill};
 use serde::Deserialize;
 use service::{CallReply, ToolCall, Tools as ToolsTrait};
@@ -62,7 +62,7 @@ struct Inner<H> {
     said: Said,
     /// The calls given, by the work, the call and how many times the call was held in the records it was given with: a
     /// call given again after its wait is another to carry out.
-    held: Held<(WorkNumber, CallId, usize), CallReply>,
+    held: Held<(WorkNumber, HaltId, usize), CallReply>,
     /// The tool `query`, closed until the settings open it.
     query: Querying,
     /// What a request for the lock files runs: the project's lock commands, and with what.
@@ -82,12 +82,12 @@ enum Answer {
 pub struct Said {
     /// What an agent is told of a request of `run_tests` that cannot be read, from `agents/tools/run_tests.toml`:
     /// `{error}` what the reading said.
-    pub unread: Option<String>,
+    pub unreadable: Option<String>,
     /// What it is told where the check could not be run: `{why}` what stopped it.
     pub could_not: String,
-    /// The result of a call withdrawn, from `agents/calls.toml`.
+    /// The result of a halt withdrawn, from `agents/halts.toml`.
     pub withdrawn: String,
-    /// What it is told of a tool the engine does not have, from `agents/calls.toml`: `{name}` the name, `{tools}` the
+    /// What it is told of a tool the engine does not have, from `agents/halts.toml`: `{name}` the name, `{tools}` the
     /// tools there are.
     pub no_such_tool: String,
     /// What it says of a request for the lock files, from `agents/tools/run_tests.toml`.
@@ -98,7 +98,7 @@ pub struct Said {
 
 impl Said {
     /// What the tools say in the words these files beside the flows hold: of the tool `run_tests` what its own file
-    /// says, and of the calls the engine ends itself what `agents/calls.toml` says; or why the tool's file lacks what
+    /// says, and of the halts the engine ends itself what `agents/halts.toml` says; or why the tool's file lacks what
     /// the engine says where its check could not be run.
     pub fn of(beside: &flow::agents::Agents) -> Result<Self, String> {
         let tool = beside.tools.get(RUN_TESTS);
@@ -118,10 +118,10 @@ impl Said {
         Ok(Said {
             lock,
             version: VersionWords::of(beside)?,
-            unread: tool.and_then(|tool| tool.unread.clone()),
+            unreadable: tool.and_then(|tool| tool.unreadable.clone()),
             could_not,
-            withdrawn: beside.calls.withdrawn.clone(),
-            no_such_tool: beside.calls.no_such_tool.clone(),
+            withdrawn: beside.halts.withdrawn.clone(),
+            no_such_tool: beside.halts.no_such_tool.clone(),
         })
     }
 }
@@ -263,7 +263,7 @@ impl<H> Tools<H> {
     /// Forgets the calls of the work whose result the loop has taken, as its records show them.
     fn prune(&self, call: &ToolCall) {
         let records = &call.kept.records;
-        (self.inner.held).prune(|(work, id, _)| *work == call.work && records.done.iter().any(|d| d.call == *id));
+        (self.inner.held).prune(|(work, id, _)| *work == call.work && records.done.iter().any(|d| d.halt == *id));
     }
 }
 
@@ -273,10 +273,10 @@ impl<H> Tools<H> {
 /// one of a tool whose file gives a bound, cut at it, with the words that follow a cut one; and any, its end of
 /// whitespace left off. A cut one says which file of `dir` holds its whole ([`keep_wholes`]). A result of `version` is
 /// not among them: [`given_versions`] gives it.
-pub fn given(work: &work::Work, tools: &BTreeMap<String, Tool>, dir: &Path) -> BTreeMap<CallId, String> {
-    (work.calls.iter())
+pub fn given(work: &work::Work, tools: &BTreeMap<String, Tool>, dir: &Path) -> BTreeMap<HaltId, String> {
+    (work.halts.iter())
         .filter_map(|(call, asked)| {
-            let work::Call::Asked(work::Ask::Tool { name, input }) = asked else {
+            let work::Halt::Asked(work::Ask::Tool { name, input }) = asked else {
                 return None;
             };
             if name == VERSION {
@@ -315,7 +315,7 @@ pub fn files_dir(temp: &Path, tag: &str, work: WorkNumber) -> PathBuf {
 }
 
 /// The file the whole result of a call is kept in.
-fn file_of(dir: &Path, call: CallId) -> PathBuf {
+fn file_of(dir: &Path, call: HaltId) -> PathBuf {
     dir.join(format!("{}.txt", call.0))
 }
 
@@ -344,9 +344,9 @@ fn shortened<'a>(result: &'a str, tool: Option<&Tool>) -> std::borrow::Cow<'a, s
 
 /// The results a message gives cut, each with the file of `dir` that [`given`] says holds its whole.
 pub fn wholes<'a>(work: &'a work::Work, tools: &BTreeMap<String, Tool>, dir: &Path) -> Vec<(PathBuf, &'a str)> {
-    (work.calls.iter())
+    (work.halts.iter())
         .filter_map(|(call, asked)| {
-            let work::Call::Asked(work::Ask::Tool { name, .. }) = asked else {
+            let work::Halt::Asked(work::Ask::Tool { name, .. }) = asked else {
                 return None;
             };
             let result = (name != VERSION).then(|| work.results.get(call)).flatten()?;
@@ -442,7 +442,7 @@ struct Told<'a> {
 /// A call of a tool, other than `query`, as it is run: which call of the work it is, the tool, what it is run on, what a
 /// request for the lock files runs, and whether the cell that asks may change the work's branch.
 struct Call<'a> {
-    id: CallId,
+    id: HaltId,
     name: &'a str,
     input: &'a str,
     locking: &'a Locking,
@@ -455,9 +455,9 @@ fn began(call: &ToolCall) -> Option<work::Time> {
     let called = call
         .kept
         .records
-        .called
+        .halted
         .iter()
-        .find(|called| called.call == call.call)?;
+        .find(|called| called.halt == call.call)?;
     call.kept.time_of(called.at)
 }
 
@@ -490,9 +490,9 @@ async fn answer(
     let checked = match asked(call.input) {
         Err(why) => Ok(Some(
             told.said
-                .unread
+                .unreadable
                 .as_deref()
-                // default: where the words for an unread request are none the error itself is the answer, so it is
+                // default: where the words for an unreadable request are none the error itself is the answer, so it is
                 // still said.
                 .map_or(why.clone(), |words| fill(words, &[("error", &why)])),
         )),
@@ -699,7 +699,7 @@ pub(crate) mod tests {
             continues: None,
         };
         let call = Call {
-            id: CallId(1),
+            id: HaltId(1),
             name,
             input,
             locking,
@@ -787,7 +787,7 @@ pub(crate) mod tests {
         );
         let work = work_with(&one, "{}");
         let shown = given(&work, &tools, &dir);
-        let text = &shown[&CallId(1)];
+        let text = &shown[&HaltId(1)];
         let file = dir.join("1.txt");
         let each = format!(
             "(What some tests said is cut above. The whole result, {} bytes, is in the file {}.)",
@@ -811,7 +811,7 @@ pub(crate) mod tests {
             "the file the words name holds the whole result"
         );
         assert_eq!(
-            work.results[&CallId(1)],
+            work.results[&HaltId(1)],
             one,
             "the records hold what each test said whole"
         );
@@ -822,7 +822,7 @@ pub(crate) mod tests {
             failed_saying(&tool, "tests::c", "c panicked")
         );
         let work = work_with(&small, "{}");
-        assert_eq!(given(&work, &tools, &dir)[&CallId(1)], small.trim_end());
+        assert_eq!(given(&work, &tools, &dir)[&HaltId(1)], small.trim_end());
         assert!(wholes(&work, &tools, &dir).is_empty());
         // Ten such tests still bring the result past its bound: it is cut there, saying the whole it is the part of.
         let many = (0..10)
@@ -831,7 +831,7 @@ pub(crate) mod tests {
             .join("\n");
         let work = work_with(&many, "{}");
         let shown = given(&work, &tools, &dir);
-        let text = &shown[&CallId(1)];
+        let text = &shown[&HaltId(1)];
         let size = many.len();
         assert!(
             text.ends_with(&format!(
@@ -853,16 +853,16 @@ pub(crate) mod tests {
     /// A work that asked `run_tests` and `query` once each, with these results.
     fn work_with(tests: &str, query: &str) -> work::Work {
         let ask = |name: &str, input: &str| {
-            work::Call::Asked(work::Ask::Tool {
+            work::Halt::Asked(work::Ask::Tool {
                 name: name.to_string(),
                 input: input.to_string(),
             })
         };
         let mut work = work::Work::default();
-        work.calls.insert(CallId(1), ask(RUN_TESTS, "{}"));
-        work.calls.insert(CallId(2), ask(QUERY, "{\"sql\": \"SELECT 1\"}"));
-        work.results.insert(CallId(1), tests.to_string());
-        work.results.insert(CallId(2), query.to_string());
+        work.halts.insert(HaltId(1), ask(RUN_TESTS, "{}"));
+        work.halts.insert(HaltId(2), ask(QUERY, "{\"sql\": \"SELECT 1\"}"));
+        work.results.insert(HaltId(1), tests.to_string());
+        work.results.insert(HaltId(2), query.to_string());
         work
     }
 
@@ -902,12 +902,12 @@ pub(crate) mod tests {
         assert!(dir.join("2.txt").is_file(), "a cut query result has its file too");
         let given = given(&work, &tools, &dir);
         assert!(
-            given[&CallId(1)].contains(&file.display().to_string()),
+            given[&HaltId(1)].contains(&file.display().to_string()),
             "{}",
-            given[&CallId(1)]
+            given[&HaltId(1)]
         );
-        assert!(!given[&CallId(1)].contains("the last line"), "the message is cut");
-        let cut: serde_json::Value = serde_json::from_str(&given[&CallId(2)]).unwrap();
+        assert!(!given[&HaltId(1)].contains("the last line"), "the message is cut");
+        let cut: serde_json::Value = serde_json::from_str(&given[&HaltId(2)]).unwrap();
         assert_eq!(cut["cut"]["file"], dir.join("2.txt").display().to_string());
         // Nothing of it is in the data directory the works' worktrees are in.
         assert!(!file.starts_with(&repo.data) && !file.starts_with(&repo.place(WORK).dir));
@@ -920,7 +920,7 @@ pub(crate) mod tests {
         let work = work_with("short", "{\"rows\": []}");
         keep_wholes(&work, &bounded(), &dir).await.unwrap();
         assert!(!dir.exists());
-        assert_eq!(given(&work, &bounded(), &dir)[&CallId(1)], "short");
+        assert_eq!(given(&work, &bounded(), &dir)[&HaltId(1)], "short");
     }
 
     #[tokio::test]
@@ -948,7 +948,7 @@ pub(crate) mod tests {
     /// a result in these words is read from them and from no text of the code.
     pub(super) fn said() -> Said {
         Said {
-            unread: Some("The request cannot be read: {error}".to_string()),
+            unreadable: Some("The request cannot be read: {error}".to_string()),
             could_not: "No check ran ({why}).".to_string(),
             withdrawn: "Dropped, no answer came.".to_string(),
             no_such_tool: "{name} is no tool here; the tools are {tools}.".to_string(),
@@ -1046,7 +1046,11 @@ pub(crate) mod tests {
                 run.runs_window_passed.as_str(),
                 &["most", "since", "workflow"],
             ),
-            ("artifact_unread", run.artifact_unread.as_str(), &["name", "why"]),
+            (
+                "artifact_unreadable",
+                run.artifact_unreadable.as_str(),
+                &["name", "why"],
+            ),
             ("artifact_missing", run.artifact_missing.as_str(), &["name"]),
             (
                 "artifact_not_fetched",
@@ -1081,10 +1085,10 @@ pub(crate) mod tests {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
         let beside = flow::agents::read(&root).expect("what is written beside the flows is read");
         let said = Said::of(&beside).expect("the tool's file says it");
-        let (unread, could_not) = (said.unread.unwrap(), said.could_not);
+        let (unreadable, could_not) = (said.unreadable.unwrap(), said.could_not);
         assert!(
-            unread.contains("{error}") && could_not.contains("{why}"),
-            "{unread} {could_not}"
+            unreadable.contains("{error}") && could_not.contains("{why}"),
+            "{unreadable} {could_not}"
         );
         assert!(said.no_such_tool.contains("{name}") && said.no_such_tool.contains("{tools}"));
         assert!(said.withdrawn.starts_with("Withdrawn: "), "{}", said.withdrawn);
@@ -1107,8 +1111,8 @@ pub(crate) mod tests {
     fn the_tools_say_the_words_of_the_files_whatever_they_are() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
         let mut beside = flow::agents::read(&root).expect("what is written beside the flows is read");
-        beside.calls.withdrawn = "word one".to_string();
-        beside.calls.no_such_tool = "word two {name} {tools}".to_string();
+        beside.halts.withdrawn = "word one".to_string();
+        beside.halts.no_such_tool = "word two {name} {tools}".to_string();
         beside.tools.get_mut(RUN_TESTS).unwrap().could_not_check = Some("word three {why}".to_string());
         let said = Said::of(&beside).expect("the tool's file says it");
         assert_eq!(said.withdrawn, "word one");
@@ -1212,7 +1216,7 @@ pub(crate) mod tests {
         };
         let locking = Locking::none();
         let call = Call {
-            id: CallId(1),
+            id: HaltId(1),
             name: RUN_TESTS,
             input: "",
             locking: &locking,
@@ -1251,7 +1255,7 @@ pub(crate) mod tests {
             work: WORK,
             flow: Arc::new(flow),
             run: decide::RunId(1),
-            call: CallId(2),
+            call: HaltId(2),
             name: RUN_TESTS.to_string(),
             input: String::new(),
             item: store::Item::new(store::ItemNumber(1), work::Time(0), first, Vec::new()),
@@ -1284,10 +1288,10 @@ pub(crate) mod tests {
         );
         let call = run_tests_call();
         let (to, mut said) = tokio::sync::mpsc::unbounded_channel();
-        tools.call(call, CallReply::new(WORK, CallId(2), to));
+        tools.call(call, CallReply::new(WORK, HaltId(2), to));
         said.recv().await.expect("the call is answered");
         assert_eq!(tools.inner.host.titles(), ["Work W1"]);
-        assert_eq!(tools.inner.host.askings(), [Asking::Call(CallId(2))]);
+        assert_eq!(tools.inner.host.askings(), [Asking::Call(HaltId(2))]);
     }
 
     // The tests and the named checks the call says are red on main reach the host's request to run tests, as the host
@@ -1324,7 +1328,7 @@ pub(crate) mod tests {
         call.red_on_main = vec![test.clone()];
         call.red_checks_on_main = vec![check.clone()];
         let (to, mut said) = tokio::sync::mpsc::unbounded_channel();
-        tools.call(call, CallReply::new(WORK, CallId(2), to));
+        tools.call(call, CallReply::new(WORK, HaltId(2), to));
         said.recv().await.expect("the call is answered");
         assert_eq!(
             tools.inner.host.told(),
@@ -1356,13 +1360,13 @@ pub(crate) mod tests {
             said(),
         );
         let mut held = work::Work::default();
-        let called = |call, at| decide::Called {
-            call: CallId(call),
+        let called = |call, at| decide::Halted {
+            halt: HaltId(call),
             run: decide::RunId(1),
             on: None,
             at: decide::Seq(at),
         };
-        held.records.called = vec![called(1, 2), called(2, 6)];
+        held.records.halted = vec![called(1, 2), called(2, 6)];
         held.moments = vec![
             work::Moment {
                 from: decide::Seq(1),
@@ -1383,12 +1387,12 @@ pub(crate) mod tests {
         let (to, mut said) = tokio::sync::mpsc::unbounded_channel();
         let mut recorded = run_tests_call();
         recorded.kept = Arc::new(held);
-        tools.call(recorded, CallReply::new(WORK, CallId(2), to.clone()));
+        tools.call(recorded, CallReply::new(WORK, HaltId(2), to.clone()));
         said.recv().await.expect("the call is answered");
         // Another call, which the records do not hold.
         let mut unrecorded = run_tests_call();
-        unrecorded.call = CallId(3);
-        tools.call(unrecorded, CallReply::new(WORK, CallId(3), to));
+        unrecorded.call = HaltId(3);
+        tools.call(unrecorded, CallReply::new(WORK, HaltId(3), to));
         said.recv().await.expect("the call is answered");
         assert_eq!(tools.inner.host.began(), [Some(work::Time(5_000)), None]);
     }
@@ -1419,48 +1423,48 @@ pub(crate) mod tests {
             said(),
         );
         let (to, mut came) = tokio::sync::mpsc::unbounded_channel();
-        tools.call(run_tests_call(), CallReply::new(WORK, CallId(2), to.clone()));
+        tools.call(run_tests_call(), CallReply::new(WORK, HaltId(2), to.clone()));
         let Some(service::Message::Happened { event, .. }) = came.recv().await else {
             panic!("the call is said to be held");
         };
         assert_eq!(
             event,
             engine::Event::Held {
-                call: CallId(2),
+                halt: HaltId(2),
                 obstacle: Obstacle::Limit,
                 retry: Some(Retry::In(60)),
             }
         );
         // The records now hold the call as held, until a wait of the engine's.
         let mut records = work::Work::default();
-        let called = |call, at| decide::Called {
-            call: CallId(call),
+        let called = |call, at| decide::Halted {
+            halt: HaltId(call),
             run: decide::RunId(1),
             on: None,
             at: decide::Seq(at),
         };
-        records.records.called = vec![called(2, 1), called(3, 3)];
+        records.records.halted = vec![called(2, 1), called(3, 3)];
         records.records.held = vec![Held {
-            call: CallId(2),
-            wait: CallId(3),
+            halt: HaltId(2),
+            wait: HaltId(3),
             at: decide::Seq(4),
             obstacle: Obstacle::Limit,
         }];
         let mut again = run_tests_call();
         again.kept = Arc::new(records);
-        tools.call(again, CallReply::new(WORK, CallId(2), to));
+        tools.call(again, CallReply::new(WORK, HaltId(2), to));
         let carried_out = tokio::time::timeout(std::time::Duration::from_secs(10), came.recv()).await;
         let Ok(Some(service::Message::Happened { event, .. })) = carried_out else {
             panic!("the call is carried out again and answered");
         };
-        let engine::Event::Done { call, result } = event else {
+        let engine::Event::Done { halt: call, result } = event else {
             panic!("the call has its result: {event:?}");
         };
-        assert_eq!(call, CallId(2));
+        assert_eq!(call, HaltId(2));
         assert!(result.contains("The tests passed."), "{result}");
         assert_eq!(
             tools.inner.host.askings(),
-            [Asking::Call(CallId(2)), Asking::Call(CallId(2))]
+            [Asking::Call(HaltId(2)), Asking::Call(HaltId(2))]
         );
     }
 
@@ -1482,14 +1486,14 @@ pub(crate) mod tests {
             continues: None,
         };
         let (to, mut said) = tokio::sync::mpsc::unbounded_channel();
-        let reply = CallReply::new(WORK, CallId(7), to);
+        let reply = CallReply::new(WORK, HaltId(7), to);
         let mut stop = Stop::never().hosting(reply.hosting());
         let named = Named {
             tests: vec!["a".to_string()],
             ..Named::default()
         };
         (local(&repo)
-            .run_tests(&branch, &named, Asking::Call(CallId(7)), &Mutex::new(()), &mut stop)
+            .run_tests(&branch, &named, Asking::Call(HaltId(7)), &Mutex::new(()), &mut stop)
             .await)
             .expect("it runs")
             .expect("nothing stopped it");
@@ -1550,7 +1554,7 @@ pub(crate) mod tests {
         let lock = acts.repository();
         let held = lock.lock().await;
         let (to, mut came) = tokio::sync::mpsc::unbounded_channel();
-        tools.call(run_tests_call(), CallReply::new(WORK, CallId(2), to));
+        tools.call(run_tests_call(), CallReply::new(WORK, HaltId(2), to));
         // The call says what it runs on just before it asks for the lock.
         tokio::time::timeout(Duration::from_secs(10), async {
             loop {
@@ -1620,7 +1624,7 @@ pub(crate) mod tests {
         );
         let call = run_tests_call();
         let (to, mut down) = tokio::sync::mpsc::unbounded_channel();
-        tools.withdraw(call, CallReply::new(WORK, CallId(2), to));
+        tools.withdraw(call, CallReply::new(WORK, HaltId(2), to));
         let Some(service::Message::Happened {
             event: engine::Event::Done { result, .. },
             ..
@@ -2054,7 +2058,7 @@ pub(crate) mod tests {
         let cells = [(true, false, false), (false, true, false), (false, false, true)];
         for (n, (reads_only, tests_only, may_change)) in cells.into_iter().enumerate() {
             // Each is a call of its own: the tools take a call they were given again for the one they have answered.
-            let id = CallId(2 + n as u64);
+            let id = HaltId(2 + n as u64);
             let (to, mut came) = tokio::sync::mpsc::unbounded_channel();
             let mut call = lock_call(r#"{"lock": true}"#, reads_only, tests_only);
             call.call = id;

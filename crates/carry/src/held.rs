@@ -516,7 +516,7 @@ mod tests {
     #[test]
     fn where_it_stands_is_said_once_for_each_change() {
         let (to, mut came) = tokio::sync::mpsc::unbounded_channel();
-        let reply = service::CallReply::new(store::WorkNumber(1), decide::CallId(2), to);
+        let reply = service::CallReply::new(store::WorkNumber(1), decide::HaltId(2), to);
         let saying = reply.saying();
         let held: Held<u8, service::CallReply> = Held::new();
         let stop = held.hold(1, reply).expect("held").saying(saying);
@@ -551,7 +551,7 @@ mod tests {
     #[test]
     fn parts_that_go_on_together_say_the_place_of_the_first_that_says_one_and_nothing_where_all_have_ended() {
         let (to, mut came) = tokio::sync::mpsc::unbounded_channel();
-        let reply = service::CallReply::new(store::WorkNumber(1), decide::CallId(2), to);
+        let reply = service::CallReply::new(store::WorkNumber(1), decide::HaltId(2), to);
         let saying = reply.saying();
         let held: Held<u8, service::CallReply> = Held::new();
         let stop = held.hold(1, reply).expect("held").saying(saying);

@@ -5,7 +5,7 @@
 use std::path::Path;
 
 use decide::{
-    BlockId, CallId, Called, Cause, Finished, Outsider, Records, Returned, Round, RunId, Seq, Started, Written,
+    BlockId, Cause, Finished, HaltId, Halted, Outsider, Records, Returned, Round, RunId, Seq, Started, Written,
 };
 use store::WorkNumber;
 
@@ -294,7 +294,7 @@ fn each_datum_of_the_branch_is_compared_by_the_engine_itself() {
 /// The records of a work whose one cell, `read`, has a run that asked for a call, 7, as its round ended; the call has
 /// no result. With `entered`, the cell was entered again for the result, and that run finished asking for no call.
 fn asked_for_a_call(entered: bool) -> Work {
-    let (run, call) = (RunId(1), CallId(7));
+    let (run, call) = (RunId(1), HaltId(7));
     let mut records = Records::default();
     records.started.push(Started {
         run,
@@ -309,8 +309,8 @@ fn asked_for_a_call(entered: bool) -> Work {
         at: Seq(3),
         calls_line: None,
     });
-    records.called.push(Called {
-        call,
+    records.halted.push(Halted {
+        halt: call,
         run,
         on: None,
         at: Seq(4),
@@ -324,12 +324,12 @@ fn asked_for_a_call(entered: bool) -> Work {
     });
     if entered {
         let run = RunId(2);
-        records.done.push(decide::Done { call, at: Seq(6) });
+        records.done.push(decide::Done { halt: call, at: Seq(6) });
         records.started.push(Started {
             run,
             cell: "read".into(),
             at: Seq(7),
-            because: vec![Cause::Results { calls: vec![call] }],
+            because: vec![Cause::Results { halts: vec![call] }],
             basis: Default::default(),
         });
         records.rounds.push(Round { run, at: Seq(8) });
@@ -354,13 +354,13 @@ fn asked_for_a_call(entered: bool) -> Work {
 
 /// `work` with a run, `run`, of this cell, entered for the results of its calls (`results`) or for nothing, that has
 /// not finished.
-fn entered(mut work: Work, run: u64, cell: &str, results: &[CallId]) -> Work {
+fn entered(mut work: Work, run: u64, cell: &str, results: &[HaltId]) -> Work {
     let run = RunId(run);
     let because = if results.is_empty() {
         Vec::new()
     } else {
         vec![Cause::Results {
-            calls: results.to_vec(),
+            halts: results.to_vec(),
         }]
     };
     work.records.started.push(Started {
@@ -377,7 +377,7 @@ fn entered(mut work: Work, run: u64, cell: &str, results: &[CallId]) -> Work {
 /// `work` with the cell `cell` having asked for the call `call` in its run `run`, which finished, the call having no
 /// result.
 fn asked_by(mut work: Work, run: u64, cell: &str, call: u64) -> Work {
-    let (run, call) = (RunId(run), CallId(call));
+    let (run, call) = (RunId(run), HaltId(call));
     work.records.started.push(Started {
         run,
         cell: cell.into(),
@@ -391,8 +391,8 @@ fn asked_by(mut work: Work, run: u64, cell: &str, call: u64) -> Work {
         at: Seq(13),
         calls_line: None,
     });
-    work.records.called.push(Called {
-        call,
+    work.records.halted.push(Halted {
+        halt: call,
         run,
         on: None,
         at: Seq(14),
@@ -428,10 +428,10 @@ async fn while_a_cell_that_may_change_the_work_waits_for_its_calls_no_read_takes
     assert_eq!(other.handed_in(&place).await.unwrap(), Vec::new());
     assert_eq!(other.head(), None);
     // What the branch held is still all there for the run that ends the waiting, and it is told of nothing before.
-    let results = [CallId(7)];
+    let results = [HaltId(7)];
     let mut done = asked_for_a_call(false);
     done.records.done.push(decide::Done {
-        call: CallId(7),
+        halt: HaltId(7),
         at: Seq(6),
     });
     let mut run = Looking::of(
@@ -477,7 +477,7 @@ async fn where_two_cells_wait_the_first_run_to_end_hands_in_nothing_and_the_last
     let committed = write(&place.dir, "design/a.md", "One.\n");
     let flow = reading_cells("", &["read", "other"]);
     let both = asked_by(asked_for_a_call(false), 5, "other", 8);
-    let first = entered(both.clone(), 6, "read", &[CallId(7)]);
+    let first = entered(both.clone(), 6, "read", &[HaltId(7)]);
     let mut looking = Looking::of(&flow, &first, reading(), Some(RunId(6)));
     assert!(looking.awaiting, "the other cell still waits");
     assert_eq!(looking.handed_in(&place).await.unwrap(), Vec::new());
@@ -491,10 +491,10 @@ async fn where_two_cells_wait_the_first_run_to_end_hands_in_nothing_and_the_last
         waits_for: None,
     });
     finished.records.done.push(decide::Done {
-        call: CallId(8),
+        halt: HaltId(8),
         at: Seq(23),
     });
-    let last = entered(finished, 9, "other", &[CallId(8)]);
+    let last = entered(finished, 9, "other", &[HaltId(8)]);
     let mut looking = Looking::of(&flow, &last, reading(), Some(RunId(9)));
     assert!(!looking.awaiting);
     let handed = looking.handed_in(&place).await.unwrap();

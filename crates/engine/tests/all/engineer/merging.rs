@@ -12,7 +12,7 @@ use std::path::Path;
 
 use decide::run::{Failure, Unmet};
 use decide::{BlockId, CellId, Decision, End, Outsider, Pauser, Room, TestName, TurnWait, Waited};
-use engine::{Call, Came, Effect, Event, Given, Question, Spent, Way, pending};
+use engine::{Came, Effect, Event, Given, Halt, Question, Spent, Way, pending};
 use flow::agents::{AskProtected, fill};
 
 use super::asking::{answers, choice};
@@ -276,16 +276,16 @@ fn a_head_moved_since_the_check_passed_fails_the_merge_in_passing_and_the_review
     w.hands_in("M1", &[("checked", Some("yes"))], Vec::new());
     let wait = (pending(&w.flow, &w.work).into_iter())
         .find_map(|effect| match effect {
-            Effect::Call {
-                call,
-                what: Call::Wait { .. },
+            Effect::Halt {
+                halt: call,
+                what: Halt::Wait { .. },
                 ..
             } => Some(call),
             _ => None,
         })
         .unwrap_or_else(|| panic!("the merge does not wait: {:?}", w.decision()));
     w.on(Event::Done {
-        call: wait,
+        halt: wait,
         result: "waited".to_string(),
     });
     let (again, cell) = w.round();
@@ -416,16 +416,16 @@ fn a_head_the_check_reads_that_the_review_has_not_seen_runs_the_review_before_th
     assert_eq!(seen(&w), all_saw("c3"));
     let wait = (pending(&w.flow, &w.work).into_iter())
         .find_map(|effect| match effect {
-            Effect::Call {
-                call,
-                what: Call::Wait { .. },
+            Effect::Halt {
+                halt: call,
+                what: Halt::Wait { .. },
                 ..
             } => Some(call),
             _ => None,
         })
         .unwrap_or_else(|| panic!("the check does not wait: {:?}", w.decision()));
     w.on(Event::Done {
-        call: wait,
+        halt: wait,
         result: "waited".to_string(),
     });
     let (again, cell) = w.round();

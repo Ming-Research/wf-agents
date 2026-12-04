@@ -95,7 +95,7 @@ impl<O> Plan<O> {
 }
 
 /// Why a step ended where it did, other than whole.
-enum Halt {
+enum EndedEarly {
     /// The process was stopped here, as a test makes it.
     Stopped,
     /// A step failed, about this copy; `record` where the failure can be written down.
@@ -108,11 +108,11 @@ enum Halt {
 }
 
 /// What a failure of the ground in this step, about this copy, ends the step as.
-fn ending(name: &str, step: &'static str) -> impl FnOnce(Fail) -> Halt {
+fn ending(name: &str, step: &'static str) -> impl FnOnce(Fail) -> EndedEarly {
     let name = name.to_string();
     move |fail| match fail {
-        Fail::Stopped => Halt::Stopped,
-        Fail::Why(why) => Halt::Failed {
+        Fail::Stopped => EndedEarly::Stopped,
+        Fail::Why(why) => EndedEarly::Failed {
             name,
             step,
             why,
@@ -122,10 +122,10 @@ fn ending(name: &str, step: &'static str) -> impl FnOnce(Fail) -> Halt {
 }
 
 /// What a failure to read or write the records themselves ends the step as: it cannot be written down.
-fn unrecorded(fail: Fail) -> Halt {
+fn unrecorded(fail: Fail) -> EndedEarly {
     match fail {
-        Fail::Stopped => Halt::Stopped,
-        Fail::Why(why) => Halt::Failed {
+        Fail::Stopped => EndedEarly::Stopped,
+        Fail::Why(why) => EndedEarly::Failed {
             name: "-".to_string(),
             step: "records",
             why,
@@ -135,8 +135,8 @@ fn unrecorded(fail: Fail) -> Halt {
 }
 
 /// What a failure of the place off the machine in this step, about this copy, ends the step as.
-fn refused(name: &str, step: &'static str, why: String) -> Halt {
-    Halt::Failed {
+fn refused(name: &str, step: &'static str, why: String) -> EndedEarly {
+    EndedEarly::Failed {
         name: name.to_string(),
         step,
         why,
@@ -150,8 +150,8 @@ pub async fn step<O: Offsite>(now: Time, ground: &dyn Ground, plan: &Plan<O>) ->
     let mut out = Outcome::default();
     match work(now, ground, plan, &mut out).await {
         Ok(()) => {}
-        Err(Halt::Stopped) => out.stopped = true,
-        Err(Halt::Failed {
+        Err(EndedEarly::Stopped) => out.stopped = true,
+        Err(EndedEarly::Failed {
             name,
             step,
             why,
@@ -168,7 +168,7 @@ pub async fn step<O: Offsite>(now: Time, ground: &dyn Ground, plan: &Plan<O>) ->
     out
 }
 
-async fn work<O: Offsite>(now: Time, ground: &dyn Ground, plan: &Plan<O>, out: &mut Outcome) -> Result<(), Halt> {
+async fn work<O: Offsite>(now: Time, ground: &dyn Ground, plan: &Plan<O>, out: &mut Outcome) -> Result<(), EndedEarly> {
     // Files not whole are the leavings of a stop in the middle of a copy.
     ground.clear_partial().map_err(ending("-", "snapshot"))?;
     let mut seen = ground.records().map_err(unrecorded)?;
@@ -237,7 +237,7 @@ async fn work<O: Offsite>(now: Time, ground: &dyn Ground, plan: &Plan<O>, out: &
 /// Records a copy whole under its name that the records do not hold, when it is later than the newest the records
 /// hold, and removes it when it is not: an old one cannot be the leaving of the last stop, and recorded as the newest
 /// it would push a copy that was kept out of the copies kept.
-fn adopt(ground: &dyn Ground, seen: &Records) -> Result<(), Halt> {
+fn adopt(ground: &dyn Ground, seen: &Records) -> Result<(), EndedEarly> {
     let newest = seen.copies.last().and_then(|k| time_in(&k.name));
     for name in ground.files().map_err(ending("-", "snapshot"))? {
         if seen.copies.iter().any(|k| k.name == name) {
@@ -258,7 +258,12 @@ fn adopt(ground: &dyn Ground, seen: &Records) -> Result<(), Halt> {
 /// Removes the copies past keeping, from the place off the machine, where it lists them, and from the machine after.
 /// The place is looked at each step while there are copies past keeping, so that an asset is removed whether or not
 /// its file is still there; a file that is gone is no error.
-async fn prune<O: Offsite>(ground: &dyn Ground, plan: &Plan<O>, seen: &Records, out: &mut Outcome) -> Result<(), Halt> {
+async fn prune<O: Offsite>(
+    ground: &dyn Ground,
+    plan: &Plan<O>,
+    seen: &Records,
+    out: &mut Outcome,
+) -> Result<(), EndedEarly> {
     let kept = state::kept(seen, plan.keep).len();
     let past = &seen.copies[..seen.copies.len() - kept];
     if past.is_empty() {

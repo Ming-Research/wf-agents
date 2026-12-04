@@ -1712,7 +1712,7 @@ async fn a_measurement_waits_while_another_project_measures_on_the_same_machine_
     firn.github().runs_go_on();
     let asked = measured(&["compare"]);
     let (to, mut came) = tokio::sync::mpsc::unbounded_channel();
-    let reply = service::CallReply::new(WORK, CallId(77), to);
+    let reply = service::CallReply::new(WORK, HaltId(77), to);
     let saying = reply.saying();
     let held: Held<u8, service::CallReply> = Held::new();
     let mut stop = held.hold(1, reply).expect("held").saying(saying);
@@ -2455,7 +2455,7 @@ async fn a_request_stands_on_the_newest_commit_of_main_its_commit_contains_and_t
 fn the_work_a_merge_names_is_read_from_the_last_line_of_its_message() {
     use super::super::fast::work_line;
     assert_eq!(
-        work_line("Greet the user (#1)\n\nGreets.\n\nItem: 36\nWork: W12\n"),
+        work_line("Greet the user (PR1)\n\nGreets.\n\nItem: 36\nWork: W12\n"),
         Some(12)
     );
     assert_eq!(work_line("Item: 36\nWork: W7"), Some(7));

@@ -129,7 +129,7 @@ fn unread(block: &str, number: u64, by: &str, content: &str) -> String {
     let words = told()
         .given
         .last_and_latest
-        .unread
+        .lacks_compared
         .as_deref()
         .expect("the words say it");
     let places = [
@@ -719,6 +719,39 @@ fn a_run_entered_for_the_results_of_its_calls_is_sent_them_once() {
     assert_eq!(entered.situation.data["code"], Stands::HoldsLatest);
 }
 
+// A result the work holds no halt for is headed by its number, as the words of `results.toml` say, filled in the place
+// the words name.
+#[test]
+fn a_run_entered_for_the_result_of_a_halt_the_work_does_not_hold_is_headed_by_its_number() {
+    let mut sim = reviewed();
+    carry(&mut sim, &[("plan", "Greet by name, and say why.", None)]);
+    carry(&mut sim, &[("code", CODE, None)]);
+    let round = sim.round().expect("the review is entered again");
+    let entered = sim.enter(&round, false);
+    sim.tries(&round, 1, entered.fills);
+    let ask = Ask::Tool {
+        name: "query".to_string(),
+        input: "{\"sql\": \"select 1\"}".to_string(),
+    };
+    sim.returns(&round, Came::asks(vec![ask]), 0);
+    let halt = sim.calls()[0];
+    sim.done(halt, "1");
+    sim.work.halts.remove(&halt);
+    let round = sim.round().expect("the review is entered for the result");
+    let entered = sim.enter(&round, false);
+    let head = fill(&told().results.unknown, &[("halt", &halt.0.to_string())]);
+    assert!(
+        entered.text.contains(&format!("{head}\n\n1")),
+        "{}",
+        test_support::cut(&entered.text, 2_000)
+    );
+    assert!(
+        !entered.text.contains("{halt}"),
+        "{}",
+        test_support::cut(&entered.text, 2_000)
+    );
+}
+
 #[test]
 fn a_round_after_its_return_was_sent_back_is_sent_why() {
     let mut sim = support::small();
@@ -1285,7 +1318,7 @@ fn the_tree_changed_since_the_session_read_it_is_sent_as_the_files_the_carrier_s
         "{}",
         test_support::cut(&plan.text, 2_000)
     );
-    assert_eq!(plan.situation.data["tree"], Stands::Unread);
+    assert_eq!(plan.situation.data["tree"], Stands::LacksCompared);
     sim.tries(&round, 1, plan.fills);
     // The tree changes while the plan's round is under way, as where it takes main in, so that the build is entered on
     // its new version.
@@ -1557,7 +1590,7 @@ fn a_round_in_a_new_session_holding_none_of_a_compared_datum_is_given_its_latest
     let latest = Seq(sim.version("tree"));
     assert_eq!(
         entered.situation.data["tree"],
-        Stands::UnreadLacksLast,
+        Stands::LacksComparedAndLast,
         "{}",
         entered.text
     );

@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
-import type { RedMain, UnreadMain } from './api';
-import { mainEntries, unreadMainWords } from './unreadMain';
+import type { RedMain, UnreadableMain } from './api';
+import { mainEntries, unreadableMainWords } from './unreadableMain';
 
 const SINCE = Date.UTC(2026, 10, 25, 14, 3);
 
-function unread(over: Partial<UnreadMain> = {}): UnreadMain {
+function unreadable(over: Partial<UnreadableMain> = {}): UnreadableMain {
   return { project: 'Firn-wf', since: SINCE, why: 'GitHub answered 502', ...over };
 }
 
@@ -21,25 +21,25 @@ function red(over: Partial<RedMain> = {}): RedMain {
 
 describe('the words of a project whose main head could not be read', () => {
   it('say since when it has not been read and why the latest look failed', () => {
-    const said = unreadMainWords(unread());
+    const said = unreadableMainWords(unreadable());
     expect(said).toContain('the head has not been read since');
     expect(said).toContain('GitHub answered 502');
   });
 });
 
 describe('what is said of each project main', () => {
-  it('is nothing where no project is red or unread', () => {
+  it('is nothing where no project is red or unreadable', () => {
     expect(mainEntries([], [])).toEqual([]);
   });
 
-  it('is one entry for a project that is red and unread, with both facts, and one for each other project in order', () => {
+  it('is one entry for a project that is red and unreadable, with both facts, and one for each other project in order', () => {
     const entries = mainEntries(
       [red(), red({ project: 'Zed' })],
-      [unread(), unread({ project: 'Alpha', why: 'no network' })],
+      [unreadable(), unreadable({ project: 'Alpha', why: 'no network' })],
     );
     expect(entries.map((entry) => entry.project)).toEqual(['Alpha', 'Firn-wf', 'Zed']);
     const [alpha, firn, zed] = entries;
-    expect(alpha.said).toBe(unreadMainWords(unread({ project: 'Alpha', why: 'no network' })));
+    expect(alpha.said).toBe(unreadableMainWords(unreadable({ project: 'Alpha', why: 'no network' })));
     expect(firn.said).toContain('firn_runs_scripts fails on its head');
     expect(firn.said).toContain('the head has not been read since');
     expect(zed.said).not.toContain('has not been read');
@@ -69,7 +69,7 @@ describe('what is said of each project main', () => {
       ],
     });
     expect(mainEntries([nightlyAlone], [])).toEqual([]);
-    const both = mainEntries([nightlyAlone], [unread({ project: 'Night' })]);
-    expect(both).toEqual([{ project: 'Night', said: unreadMainWords(unread({ project: 'Night' })) }]);
+    const both = mainEntries([nightlyAlone], [unreadable({ project: 'Night' })]);
+    expect(both).toEqual([{ project: 'Night', said: unreadableMainWords(unreadable({ project: 'Night' })) }]);
   });
 });

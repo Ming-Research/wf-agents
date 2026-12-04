@@ -5,7 +5,7 @@
 //! ([`clause`]), which is also what a person is told whose request the work refuses; what the engine handed out for the
 //! work that the work lacks is said by what it was and what the work lacks ([`Lacks`]).
 
-use decide::{BlockId, CallId, CellId, End, Outsider, RunId};
+use decide::{BlockId, CellId, End, HaltId, Outsider, RunId};
 use engine::remark::NoRemark;
 use engine::spoken::NoOne;
 use engine::{Effect, Event, Refused};
@@ -31,7 +31,7 @@ pub enum Source {
     /// What a carrier gave of a round of this run.
     Round { run: RunId },
     /// What a carrier gave of the result of this call.
-    Call { call: CallId },
+    Call { call: HaltId },
     /// What a carrier gave of a fork of this round of this run.
     Fork { run: RunId, round: usize },
     /// What a carrier gave of a keep-warm ping of this line.
@@ -55,7 +55,7 @@ impl Source {
             | Event::SaidSession { run, .. }
             | Event::BeganOn { run, .. }
             | Event::WroteForRound { run, .. } => Source::Round { run: *run },
-            Event::Done { call, .. } | Event::Held { call, .. } | Event::ShortOfTime { call, .. } => {
+            Event::Done { halt: call, .. } | Event::Held { halt: call, .. } | Event::ShortOfTime { call, .. } => {
                 Source::Call { call: *call }
             }
             Event::ForkBegan { run, round, .. } | Event::Forked { run, round, .. } => Source::Fork {
@@ -122,8 +122,8 @@ pub fn clause(waits: &Waits, refused: &Refused) -> String {
             &w.no_such_round,
             &[("run", &run.0.to_string()), ("round", &round.to_string())],
         ),
-        Refused::NoSuchCall(call) => fill(&w.no_such_call, &[("call", &call.0.to_string())]),
-        Refused::AlreadyDone(call) => fill(&w.already_done, &[("call", &call.0.to_string())]),
+        Refused::NoSuchHalt(halt) => fill(&w.no_such_halt, &[("halt", &halt.0.to_string())]),
+        Refused::AlreadyDone(halt) => fill(&w.already_done, &[("halt", &halt.0.to_string())]),
         Refused::NoSuchLine(line) => fill(&w.no_such_line, &[("line", line)]),
         Refused::NotToRelease => w.not_to_release.clone(),
         Refused::NotPaused => w.not_paused.clone(),
@@ -346,8 +346,8 @@ pub enum Lacks {
     Run(RunId),
     /// The work holds nothing that the round under way of this run was given.
     Given(RunId),
-    /// The work has no such call.
-    Call(CallId),
+    /// The work has no such halt.
+    Halt(HaltId),
 }
 
 /// What the engine handed out for a work, in the flow's words.
@@ -355,8 +355,8 @@ fn todo_said(waits: &Waits, effect: &Effect) -> String {
     let t = &waits.stray_todo;
     match effect {
         Effect::Round { run, .. } => fill(&t.a_round, &[("run", &run.0.to_string())]),
-        Effect::Call { call, .. } => fill(&t.a_call, &[("call", &call.0.to_string())]),
-        Effect::Withdraw { call } => fill(&t.a_withdrawing, &[("call", &call.0.to_string())]),
+        Effect::Halt { halt: call, .. } => fill(&t.a_halt, &[("halt", &call.0.to_string())]),
+        Effect::Withdraw { halt: call } => fill(&t.a_withdrawing, &[("halt", &call.0.to_string())]),
         Effect::Tell { run, .. } => fill(&t.a_telling, &[("run", &run.0.to_string())]),
         Effect::Stop { run } => fill(&t.a_stopping, &[("run", &run.0.to_string())]),
         Effect::Release { .. } => t.a_letting_go.clone(),
@@ -372,7 +372,7 @@ fn lacks_said(waits: &Waits, lacks: &Lacks) -> String {
         Lacks::Cell(cell) => fill(&w.no_cell, &[("cell", &cell.to_string())]),
         Lacks::Run(run) => fill(&w.no_run, &[("run", &run.0.to_string())]),
         Lacks::Given(run) => fill(&w.no_given, &[("run", &run.0.to_string())]),
-        Lacks::Call(call) => fill(&w.no_call, &[("call", &call.0.to_string())]),
+        Lacks::Halt(halt) => fill(&w.no_halt, &[("halt", &halt.0.to_string())]),
     }
 }
 

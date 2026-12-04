@@ -191,9 +191,9 @@ impl<A: Api> GitHub<A> {
         }
     }
 
-    /// Makes the commit the merge lands, by the installation's identity, titled as GitHub titles a squash by default,
-    /// with the pull request's number, whatever the method, and with the message under it ([`GitHub::message`]); `now`
-    /// is main's head as GitHub last gave it, which `checked` holds.
+    /// Makes the commit the merge lands, by the installation's identity, titled by the words of `merged` (the name of the
+    /// work's merge and the pull request's number written `PR<n>`), whatever the method, and with the message under it
+    /// ([`GitHub::message`]); `now` is main's head as GitHub last gave it, which `checked` holds.
     async fn landing(
         &self,
         method: Method,

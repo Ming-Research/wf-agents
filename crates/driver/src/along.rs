@@ -3,7 +3,7 @@
 //! at a moment, kept only in memory while the round or the call is under way, and said again by what carries it out
 //! once it is given again after a stop.
 
-use decide::{CallId, Records, RunId};
+use decide::{HaltId, Records, RunId};
 use store::WorkNumber;
 
 use crate::history::{Line, Lines};
@@ -86,7 +86,7 @@ impl Going {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Under {
     Round { run: RunId, round: usize },
-    Call(CallId),
+    Call(HaltId),
 }
 
 impl Under {
@@ -100,7 +100,7 @@ impl Under {
                 began >= round && ended < round
             }
             Under::Call(call) => {
-                records.called.iter().any(|c| c.call == call) && !records.done.iter().any(|d| d.call == call)
+                records.halted.iter().any(|c| c.halt == call) && !records.done.iter().any(|d| d.halt == call)
             }
         }
     }

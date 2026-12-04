@@ -36,7 +36,7 @@ mod written_over;
 use std::collections::BTreeMap;
 
 use decide::{
-    Abandoned, Abandoning, BlockId, CallId, Cause, Cell, Condition, Decision, Done, End, Flow, FlowFault, Maker,
+    Abandoned, Abandoning, BlockId, Cause, Cell, Condition, Decision, Done, End, Flow, FlowFault, HaltId, Maker,
     Pauser, PutIn, RecordFault, Returned, Round, RunId, Seq, Stalling, Unrun, Waited, Who, Write, Written,
 };
 use support::Says::{DoesNotMatter, Matters, Nothing, Value};
@@ -119,8 +119,8 @@ fn first(blocks: &[&str]) -> Vec<Cause> {
 }
 
 /// The results of these calls, which the cell's earlier runs asked for, are all in.
-fn results(calls: &[CallId]) -> Cause {
-    Cause::Results { calls: calls.to_vec() }
+fn results(calls: &[HaltId]) -> Cause {
+    Cause::Results { halts: calls.to_vec() }
 }
 
 /// The wait on the precondition, which these can make hold.

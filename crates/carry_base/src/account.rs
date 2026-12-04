@@ -649,7 +649,7 @@ mod tests {
     // fails as a login that is to be signed in again, in words that say so and not as a token that cannot be read.
     // Fails where its lack is said as a token's.
     #[tokio::test]
-    async fn a_login_account_whose_directory_is_gone_is_to_be_signed_in_again_and_not_a_token_unread() {
+    async fn a_login_account_whose_directory_is_gone_is_to_be_signed_in_again_and_not_a_token_that_cannot_be_read() {
         let data = tempfile::tempdir().unwrap();
         let keychain =
             crate::keychain::Keychain::new(Path::new("/nowhere/security"), &uuid::Uuid::nil(), String::new(), None)

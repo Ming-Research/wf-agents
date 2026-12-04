@@ -43,8 +43,8 @@ pub struct NightlyFound {
     pub jobs: Vec<NightlyJob>,
     /// Why the jobs of the run could not be read, where they could not: `jobs` then holds none, and says nothing of
     /// which job failed.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub jobs_unread: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none", alias = "jobs_unread")]
+    pub jobs_unreadable: Option<String>,
     pub tests: NightlyTests,
 }
 
@@ -70,8 +70,10 @@ pub enum NightlyTests {
         #[serde(default, skip_serializing_if = "is_zero")]
         more: u64,
     },
-    /// The run uploaded no JUnit the engine reads, so no test's result is known.
-    Unread(String),
+    /// The run uploaded no JUnit the engine reads, so no test's result is known. Kept before it was named so as
+    /// `Unread`.
+    #[serde(alias = "Unread")]
+    Unreadable(String),
 }
 
 impl Default for NightlyTests {

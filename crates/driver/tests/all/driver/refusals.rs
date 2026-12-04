@@ -80,13 +80,13 @@ fn a_work_that_refused_what_a_carrier_gave_is_paused_by_the_engine_saying_from_w
 #[test]
 fn a_person_whose_request_a_work_refuses_is_told_by_the_clause_a_pause_for_the_same_refusal_gives() {
     let (mut h, w) = started();
-    let call = CallId(99);
+    let call = HaltId(99);
     let got = h.refused(|d, now| {
         d.happened(
             now,
             w,
             Event::Done {
-                call,
+                halt: call,
                 result: "late".into(),
             },
         )
@@ -95,8 +95,8 @@ fn a_person_whose_request_a_work_refuses_is_told_by_the_clause_a_pause_for_the_s
     let Failed::Refused { refused, said } = got else {
         panic!("the driver did not refuse what happened to the work: {got:?}");
     };
-    assert_eq!(refused, Refused::NoSuchCall(call));
-    assert_eq!(said, "the work has no call 99");
+    assert_eq!(refused, Refused::NoSuchHalt(call));
+    assert_eq!(said, "the work has no halt 99");
     // The same refusal, given by a carrier, pauses the work, and the pause says why in the same clause.
     refused_round(&mut h, w, RunId(7), &refused);
     let (by, why) = pause_of(&h, w).expect("the work is paused");
@@ -108,11 +108,11 @@ fn a_person_whose_request_a_work_refuses_is_told_by_the_clause_a_pause_for_the_s
 fn the_owner_lets_a_work_the_engine_paused_for_a_refusal_go_on_and_it_is_paused_again_if_it_refuses_again() {
     let (mut h, w) = started();
     let before = pauses(&h, w);
-    refused_round(&mut h, w, RunId(7), &Refused::AlreadyDone(CallId(2)));
+    refused_round(&mut h, w, RunId(7), &Refused::AlreadyDone(HaltId(2)));
     assert_eq!(pause_of(&h, w).map(|(by, _)| by), Some(Pauser::Engine));
     h.on(w, Event::Resumed);
     assert_eq!(pause_of(&h, w), None);
-    refused_round(&mut h, w, RunId(7), &Refused::AlreadyDone(CallId(2)));
+    refused_round(&mut h, w, RunId(7), &Refused::AlreadyDone(HaltId(2)));
     assert_eq!(pause_of(&h, w).map(|(by, _)| by), Some(Pauser::Engine));
     assert_eq!(pauses(&h, w), before + 3, "a pause, a letting on, and a pause again");
 }

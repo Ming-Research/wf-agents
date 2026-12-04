@@ -16,7 +16,7 @@
 //! A message is said through the engine's loop, as an act on the item's work, and is an entry of that work at a place of
 //! its own (crate `work`, module `talk`): the loop keeps it, follows the item where the owner said it, and tells whoever
 //! listens to the engine's changes that the work changed, as it tells of every entry. So the page learns of it as it
-//! learns of any change of an item, and what is new in the item counts the architect's messages ([`driver::unread`]);
+//! learns of any change of an item, and what is new in the item counts the architect's messages ([`driver::news`]);
 //! the engine's `wait` learns of it from the same notice. What stands of each talk is worked out of the store's file
 //! each time it is asked for ([`store::Talks`]), through connections of its own, beside the engine's loop, as the
 //! observations are read.

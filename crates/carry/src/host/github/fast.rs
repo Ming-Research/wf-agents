@@ -2185,13 +2185,13 @@ impl<A: Api> GitHub<A> {
                     // The seconds of the steps are read whether or not the tests' results are, as a run that only linted
                     // has none of the tests'; a file of seconds that cannot be read fails the reading of the artifact, as a
                     // JUnit file does.
-                    let read = (reader.read(&files)).map_err(|why| artifact(&said.artifact_unread, &why));
+                    let read = (reader.read(&files)).map_err(|why| artifact(&said.artifact_unreadable, &why));
                     match reader.seconds(&files) {
                         Ok(found) => {
                             steps = found;
                             read
                         }
-                        Err(why) => Err(artifact(&said.artifact_unread, &why)),
+                        Err(why) => Err(artifact(&said.artifact_unreadable, &why)),
                     }
                 }
                 Ok(None) => Err(artifact(&said.artifact_missing, "")),
@@ -2631,7 +2631,7 @@ fn measured(
                 ],
             )
         }
-        Err(why) => fill(&said.unread, &[("why", why)]),
+        Err(why) => fill(&said.unreadable, &[("why", why)]),
     });
     lines.join("\n\n")
 }
@@ -2694,7 +2694,7 @@ fn job_said(words: &ResultWords, job: &Check, ends: &[&StepEnd], also: Option<St
         Ok(said) => fill(&words.step_end, &[("said", &output::fenced(said))]),
         Err(why) => {
             let why: Vec<&str> = why.split_whitespace().collect();
-            fill(&words.log_unread, &[("why", &why.join(" "))])
+            fill(&words.log_unreadable, &[("why", &why.join(" "))])
         }
     };
     format!("{line}\n{below}")

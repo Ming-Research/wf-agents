@@ -76,7 +76,7 @@ describe('the words of a nightly workflow that failed on main', () => {
 
   it('say that the jobs or the results could not be read, with why, and name no test that failed', () => {
     const said = nightlyRedWords(
-      nightly({ jobs: [], jobsUnread: 'HTTP 404: Not Found', failed: [], testsUnread: 'the run uploaded no artifact test-results' }),
+      nightly({ jobs: [], jobsUnreadable: 'HTTP 404: Not Found', failed: [], testsUnreadable: 'the run uploaded no artifact test-results' }),
       SINCE,
     );
     expect(said).toContain('its jobs could not be read: HTTP 404: Not Found');

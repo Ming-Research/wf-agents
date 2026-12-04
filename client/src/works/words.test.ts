@@ -45,14 +45,14 @@ const precondition: Waited = {
   by: [{ kind: 'owner' }],
 };
 const sentBackTwice: Waited = {
-  kind: 'call',
-  call: 4,
+  kind: 'halt',
+  halt: 4,
   who: 'owner',
   what: { kind: 'atLimit', limit: { of: 'returns', sentBack: 2 } },
 };
 const question: Waited = {
-  kind: 'call',
-  call: 4,
+  kind: 'halt',
+  halt: 4,
   who: 'owner',
   what: { kind: 'question', who: 'owner', question: 'Show the cached tokens apart?' },
 };
@@ -79,7 +79,7 @@ describe("a work's number and an item's, as the engine writes them", () => {
 describe('what a work does now, in words', () => {
   it('names every state by the one catalogue: the word first, then the cell, then why', () => {
     const since = Date.UTC(2026, 10, 9, 14, 2);
-    expect(nowWords(doing({ kind: 'fault', words: 'Two entries at place 3' }))).toBe('Halted · Two entries at place 3');
+    expect(nowWords(doing({ kind: 'fault', words: 'Two entries at place 3' }))).toBe('Stuck · Two entries at place 3');
     expect(nowWords(doing({ kind: 'merged', time: 5000 }))).toBe('Merged');
     expect(nowWords(doing({ kind: 'cancelled', time: 5000 }))).toBe('Cancelled');
     // A state the engine could not work out is said as broken, with the engine's words, not as a halt.
@@ -96,7 +96,7 @@ describe('what a work does now, in words', () => {
     // A stall is said as the engine says it, its names bare on the line.
     const stall = 'Nothing new runs this last cell, and no cell can write what runs it.';
     expect(nowWords(doing({ kind: 'stalled', at: 'M2', on: [], by: [], why: stall }))).toBe(
-      'Halted · M2 · Nothing new runs this last cell, and no cell can write what runs it.',
+      'Stuck · M2 · Nothing new runs this last cell, and no cell can write what runs it.',
     );
     // What the engine's list holds waits for you, said by the engine's reasons, each a sentence, after the cell the
     // work waits at, named once where the state names one.
@@ -122,7 +122,7 @@ describe('what a work does now, in words', () => {
     const sentBackLimit: Wait = {
       key: 'limit',
       why: "The cell's run had 2 returns sent back, which is its limit.",
-      ends: { kind: 'goOn', call: 4 },
+      ends: { kind: 'goOn', halt: 4 },
     };
     expect(
       nowWords(doing({ kind: 'waits', at: 'merge', on: [precondition, sentBackTwice] }, [sentBackLimit, ruling, pause])),
@@ -168,8 +168,8 @@ describe('what a work does now, in words', () => {
     });
     expect(stateOf(doing({ kind: 'fault', words: 'x' }))).toEqual({
       tone: 'failed',
-      word: STATE.halted,
-      which: 'halted',
+      word: STATE.stuck,
+      which: 'stuck',
       cell: null,
     });
     expect(stateOf(doing({ kind: 'broken', words: 'x' }))).toEqual({
@@ -178,10 +178,10 @@ describe('what a work does now, in words', () => {
       which: 'broken',
       cell: null,
     });
-    expect(STATE.broken).not.toBe(STATE.halted);
+    expect(STATE.broken).not.toBe(STATE.stuck);
     // A work that waits for the calls of tools the engine carries out is neither running nor done: it waits for each
     // tool by its name, where it runs, in the yellow of a call.
-    const tool: Waited = { kind: 'call', call: 2, who: null, what: { kind: 'tool', name: 'ci', input: 'all' } };
+    const tool: Waited = { kind: 'halt', halt: 2, who: null, what: { kind: 'tool', name: 'ci', input: 'all' } };
     const calling = keyed({ now: { kind: 'waits', at: 'M1', on: [tool] } as Now, cells: [{ cell: 'M1', state: 'calling' as const, finished: 0, record: null, open: 1 }], waits: [] });
     expect(stateOf(calling)).toEqual({
       tone: 'calling',
@@ -215,10 +215,10 @@ describe('what a work does now, in words', () => {
   // stands at. Fails where the page works the state out itself.
   it("says the state the engine's key names, whatever the work does now", () => {
     const at = (state: StateOf, now: Now) => stateOf({ state, now, cells: [], waits: [] });
-    expect(at('halted', { kind: 'next', cell: 'plan' })).toEqual({
+    expect(at('stuck', { kind: 'next', cell: 'plan' })).toEqual({
       tone: 'failed',
-      word: STATE.halted,
-      which: 'halted',
+      word: STATE.stuck,
+      which: 'stuck',
       cell: 'plan',
     });
     expect(at('running', { kind: 'merged', time: 5000 })).toEqual({
@@ -271,8 +271,8 @@ describe('what a work does now, in words', () => {
         waits: [],
       });
     const tool: Waited = {
-      kind: 'call',
-      call: 2,
+      kind: 'halt',
+      halt: 2,
       who: null,
       what: { kind: 'tool', name: 'run_tests', input: 'a' },
       at: 'https://ci/9',
@@ -300,8 +300,8 @@ describe('what a work does now, in words', () => {
         at: 'I1',
         on: [
           {
-            kind: 'call',
-            call: 2,
+            kind: 'halt',
+            halt: 2,
             who: null,
             what: { kind: 'tool', name: 'run_tests', input: '{}' },
             made: since - 60_000,
@@ -330,8 +330,8 @@ describe('what a work does now, in words', () => {
     );
     // Once its turn came and its run is asked for, it waits for the run, and the machine is no longer said.
     const call: Waited = {
-      kind: 'call',
-      call: 2,
+      kind: 'halt',
+      halt: 2,
       who: null,
       what: { kind: 'tool', name: 'run_tests', input: '{}' },
       at: 'https://ci/9',
@@ -344,8 +344,8 @@ describe('what a work does now, in words', () => {
   it('says a tool call the host could not carry out for now as the engine\'s wait before it is asked for again, with why', () => {
     const until = 1_700_000_000_000;
     const held = (obstacle: 'limit' | 'fault' | 'noRunner' | 'network', failed = 1): Waited => ({
-      kind: 'call',
-      call: 2,
+      kind: 'halt',
+      halt: 2,
       who: null,
       what: { kind: 'tool', name: 'run_tests', input: '' },
       held: { until, failed, obstacle },
@@ -356,13 +356,13 @@ describe('what a work does now, in words', () => {
     expect(waitedWords(held('noRunner'))).toBe(`${wait}no machine took the run (1 in a row)`);
     expect(waitedWords(held('network'))).toBe(`${wait}the network failed (1 in a row)`);
     // A call not held is said as it was.
-    const plain: Waited = { kind: 'call', call: 2, who: null, what: { kind: 'tool', name: 'run_tests', input: '' } };
+    const plain: Waited = { kind: 'halt', halt: 2, who: null, what: { kind: 'tool', name: 'run_tests', input: '' } };
     expect(waitedWords(plain)).toBe('the result of the tool run_tests');
   });
 
   it('says each kind of thing a work waits for, each work by its number as W12', () => {
-    const tool: Waited = { kind: 'call', call: 2, who: null, what: { kind: 'tool', name: 'shell', input: 'ls' } };
-    const returns: Waited = { kind: 'call', call: 3, who: 'owner', what: { kind: 'atLimit', limit: { of: 'returns', sentBack: 2 } } };
+    const tool: Waited = { kind: 'halt', halt: 2, who: null, what: { kind: 'tool', name: 'shell', input: 'ls' } };
+    const returns: Waited = { kind: 'halt', halt: 3, who: 'owner', what: { kind: 'atLimit', limit: { of: 'returns', sentBack: 2 } } };
     const dependencies: Waited = { kind: 'items', items: [5, 7] };
     const settled: Waited = {
       kind: 'precondition',
@@ -402,7 +402,7 @@ describe('what a work does now, in words', () => {
     );
   });
 
-  it('gives what waits on the owner and a halted work the one red tone of a stop, and the owner\'s pause a quiet one', () => {
+  it('gives what waits on the owner and a stuck work the one red tone of a stop, and the owner\'s pause a quiet one', () => {
     const pause = { key: 'pause', why: 'x', ends: { kind: 'resume' as const } };
     expect(nowTone(doing({ kind: 'paused', ran: true, at: 'plan', by: 'engine', why: 'x' }, [pause]))).toBe(
       'owner',
@@ -416,14 +416,14 @@ describe('what a work does now, in words', () => {
   it('says a work that waits for the calls of tools by each tool and where it runs, and how long it has waited, the same wherever its state is said', () => {
     const made = Date.UTC(2026, 10, 9, 14, 2);
     const ci: Waited = {
-      kind: 'call',
-      call: 7,
+      kind: 'halt',
+      halt: 7,
       who: null,
       what: { kind: 'tool', name: 'run_tests', input: '' },
       made,
       at: 'https://github.com/o/r/actions/runs/1',
     };
-    const engine: Waited = { kind: 'call', call: 8, who: null, what: { kind: 'tool', name: 'push', input: '' } };
+    const engine: Waited = { kind: 'halt', halt: 8, who: null, what: { kind: 'tool', name: 'push', input: '' } };
     const work = doing({ kind: 'waits', at: 'I1', on: [ci] });
     expect(nowTone(work)).toBe('calling');
     expect(stateWords(work, made + 252_000)).toBe('Waiting for run_tests in CI · 4m 12s · I1');
@@ -505,7 +505,7 @@ describe('why a run ran, in words', () => {
   it('says each kind of cause, and a run is a way round when every reason was written by a cell after it', () => {
     expect(causeWords({ kind: 'noRecord' })).toBe('it had not run before');
     expect(causeWords({ kind: 'changed', block: 'plan', workedFrom: null, behind: false })).toBe('plan new to it');
-    expect(causeWords({ kind: 'results', calls: [4, 5, 6] })).toBe('the results of the 3 calls it asked for came back');
+    expect(causeWords({ kind: 'results', halts: [4, 5, 6] })).toBe('the results of the 3 calls it asked for came back');
     const behind = { kind: 'changed', block: 'opinions', workedFrom: 12, behind: true } as const;
     expect(causeWords(behind, true)).toBe('opinions changed since the v12 it last worked from, written by a cell after it: a way round');
     expect(isWayRound({ because: [behind] })).toBe(true);
@@ -523,7 +523,7 @@ describe('why a run ran, in words', () => {
   });
 
   it('says a call of an abandoned run with no result was withdrawn with it', () => {
-    const row = { call: 4, what: { kind: 'tool', name: 'shell', input: 'ls' } as const, made: 0, done: null, chars: null, time: null, size: null };
+    const row = { halt: 4, what: { kind: 'tool', name: 'shell', input: 'ls' } as const, made: 0, done: null, chars: null, time: null, size: null };
     expect(callState(row)).toBe(`made ${clock(0)}, no result yet`);
     expect(callState(row, true)).toBe(`made ${clock(0)}, withdrawn with its run`);
     expect(callState({ ...row, done: 12_000, chars: 3 }, true)).toBe(`made ${clock(0)}, done in 12s`);

@@ -72,7 +72,7 @@ pub fn write(asked: &Asked, has: &flow::Has) -> Result<Vec<String>, String> {
     let named = flow::system::Settings::of(declaration.as_ref(), &beside.installation, |key| {
         Some(format!("{{{key}}}"))
     });
-    // The blocks whose versions the engine compares itself, which a session that holds none of is told unread.
+    // The blocks whose versions the engine compares itself, which a session that holds none of is told it has read none of it.
     let compared = carry::compared(&compiled);
     // The works of the flow the search runs, which the situations are the rounds of; of the one cell asked for, the
     // lines of that cell alone are sought.

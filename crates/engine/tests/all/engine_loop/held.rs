@@ -7,20 +7,24 @@ use decide::{Obstacle, Retry};
 use super::*;
 
 /// The host could not carry the call out for now, for this reason.
-fn held(call: CallId, obstacle: Obstacle, retry: Option<Retry>) -> Event {
-    Event::Held { call, obstacle, retry }
+fn held(call: HaltId, obstacle: Obstacle, retry: Option<Retry>) -> Event {
+    Event::Held {
+        halt: call,
+        obstacle,
+        retry,
+    }
 }
 
 /// The one call given to be made, the engine's wait, with when it is over.
-fn wait_of(effects: &[Effect]) -> (CallId, Time, u32) {
+fn wait_of(effects: &[Effect]) -> (HaltId, Time, u32) {
     match calls_of(effects)[..] {
-        [(call, _, Call::Wait { until, failed })] => (call, until, failed),
+        [(call, _, Halt::Wait { until, failed })] => (call, until, failed),
         ref other => panic!("not one wait: {other:?}"),
     }
 }
 
 /// A work whose run asked for one tool and finished, so that its cell waits for the call's result.
-fn asked() -> (W, RunId, CallId) {
+fn asked() -> (W, RunId, HaltId) {
     let (mut w, write, _) = W::requested();
     let effects = w.returns(write, Came::asks(vec![tool("run_tests")]));
     let call = calls_of(&effects)[0].0;
@@ -38,7 +42,7 @@ fn a_call_held_is_not_given_a_result_but_waited_for_and_then_asked_for_again() {
     assert!(r.done.is_empty(), "the call has no result");
     assert_eq!(r.held.len(), 1);
     assert_eq!(
-        (r.held[0].call, r.held[0].wait, r.held[0].obstacle),
+        (r.held[0].halt, r.held[0].wait, r.held[0].obstacle),
         (call, wait, Obstacle::Fault)
     );
     assert!(r.is_held(call));
@@ -49,10 +53,10 @@ fn a_call_held_is_not_given_a_result_but_waited_for_and_then_asked_for_again() {
     let effects = w.done(wait);
     assert_eq!(
         effects,
-        vec![Effect::Call {
-            call,
+        vec![Effect::Halt {
+            halt: call,
             run: write,
-            what: Call::Asked(tool("run_tests")),
+            what: Halt::Asked(tool("run_tests")),
         }]
     );
     assert!(!w.work.records.is_held(call));
@@ -117,15 +121,15 @@ fn a_call_said_to_be_held_again_while_it_is_held_is_held_once() {
     w.on(held(call, Obstacle::Fault, None));
     assert_eq!(w.on(held(call, Obstacle::Fault, None)), vec![]);
     assert_eq!(w.work.records.held.len(), 1);
-    assert_eq!(w.work.records.called.len(), 2, "the call and its wait");
+    assert_eq!(w.work.records.halted.len(), 2, "the call and its wait");
 }
 
 #[test]
 fn a_call_that_has_its_result_or_that_is_none_cannot_be_held() {
     let (mut w, _, call) = asked();
     assert_eq!(
-        w.refused(held(CallId(99), Obstacle::Fault, None)),
-        Refused::NoSuchCall(CallId(99))
+        w.refused(held(HaltId(99), Obstacle::Fault, None)),
+        Refused::NoSuchHalt(HaltId(99))
     );
     w.done(call);
     assert_eq!(w.refused(held(call, Obstacle::Fault, None)), Refused::AlreadyDone(call));
@@ -139,11 +143,11 @@ fn a_call_held_of_a_work_that_was_cancelled_is_withdrawn_not_asked_for_again() {
     assert!(
         effects
             .iter()
-            .all(|e| !matches!(e, Effect::Call { call: c, .. } if *c == call)),
+            .all(|e| !matches!(e, Effect::Halt { halt: c, .. } if *c == call)),
         "{effects:?}"
     );
     // The engine's wait is withdrawn with the call, and a wait that has its result asks for nothing.
-    assert!(effects.contains(&Effect::Withdraw { call }), "{effects:?}");
+    assert!(effects.contains(&Effect::Withdraw { halt: call }), "{effects:?}");
     let effects = w.done(wait);
-    assert!(effects.iter().all(|e| !matches!(e, Effect::Call { .. })), "{effects:?}");
+    assert!(effects.iter().all(|e| !matches!(e, Effect::Halt { .. })), "{effects:?}");
 }

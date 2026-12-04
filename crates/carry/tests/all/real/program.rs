@@ -352,7 +352,7 @@ impl Reader for Read {
                 model: call["model"].as_str().unwrap_or_default().to_string(),
                 tokens,
                 span: self.results.len(),
-                unread: false,
+                unreadable: false,
             });
         }
         let result = value
@@ -793,7 +793,7 @@ async fn a_fork_is_priced_at_the_settings_prices_and_one_its_stream_says_will_no
     let cost = |failed: &service::ForkFailed| failed.took.map(|took| (took.usd_micros, took.unpriced));
     assert_eq!(cost(&stopped), Some((250 + 250 + 150, false)));
     std::fs::write(calls(&real).join("unreadable"), "").expect("the script is told to make it");
-    let unread = tokio::time::timeout(
+    let unreadable = tokio::time::timeout(
         Duration::from_secs(20),
         carriers.agents.fork(fork_request(&real, work, build, "Why once more?")),
     )
@@ -801,11 +801,11 @@ async fn a_fork_is_priced_at_the_settings_prices_and_one_its_stream_says_will_no
     .expect("the fork ends")
     .expect_err("the fork fails");
     assert!(
-        unread.why.starts_with("The engine stopped the command line"),
+        unreadable.why.starts_with("The engine stopped the command line"),
         "{}",
-        unread.why
+        unreadable.why
     );
-    assert_eq!(cost(&unread), Some((0, true)), "what its calls cost is not known");
+    assert_eq!(cost(&unreadable), Some((0, true)), "what its calls cost is not known");
 }
 
 /// What the program was given at its start of this number, the first being one.

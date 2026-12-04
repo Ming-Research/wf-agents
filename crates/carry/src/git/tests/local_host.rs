@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use decide::CallId;
+use decide::HaltId;
 use flow::agents::Tool;
 use tokio::sync::Mutex;
 
@@ -40,7 +40,7 @@ async fn said_under(host: &Local, repo: &Repo, id: u64, named: &Named, repositor
     (host.run_tests(
         &branch(&place),
         named,
-        Asking::Call(CallId(id)),
+        Asking::Call(HaltId(id)),
         repository,
         &mut Stop::never(),
     ))
@@ -88,7 +88,7 @@ async fn a_filter_refuses_the_call_before_the_worktree_is_looked_at() {
     crate::git::tests::filtering(&repo.project.repo, &program, &place.dir.join("greeting.txt"));
     let host = local(&repo);
     let (on, named, lock, mut stop) = (branch(&place), Named::default(), Mutex::new(()), Stop::never());
-    let ran = host.run_tests(&on, &named, Asking::Call(CallId(1)), &lock, &mut stop);
+    let ran = host.run_tests(&on, &named, Asking::Call(HaltId(1)), &lock, &mut stop);
     let refused = ran.await.expect_err("the call is refused");
     assert!(refused.why.contains("filter.x.clean"), "{refused}");
     assert!(!marked.exists(), "the clean filter was run");
@@ -208,7 +208,7 @@ async fn a_call_withdrawn_while_its_command_runs_takes_its_checkout_away() {
     let lock = Mutex::new(());
     let at = std::time::Instant::now();
     let (on_branch, named) = (branch(&place), Named::default());
-    let running = host.run_tests(&on_branch, &named, Asking::Call(CallId(1)), &lock, &mut stop);
+    let running = host.run_tests(&on_branch, &named, Asking::Call(HaltId(1)), &lock, &mut stop);
     let withdrawing = async {
         tokio::time::timeout(Duration::from_secs(20), async {
             while !began.exists() {
@@ -266,11 +266,11 @@ async fn an_annotated_tag_named_runs_the_commit_it_points_to() {
     commit(dir, "second.txt", "Two.\n");
     assert_ne!(run(dir, &["rev-parse", "v1"]), first, "the tag is an object of its own");
     let (to, mut came) = tokio::sync::mpsc::unbounded_channel();
-    let reply = service::CallReply::new(WORK, CallId(1), to);
+    let reply = service::CallReply::new(WORK, HaltId(1), to);
     let mut stop = Stop::never().hosting(reply.hosting());
     let place = repo.place(WORK);
     let (on_branch, named) = (branch(&place), on("v1"));
-    let said = (local(&repo).run_tests(&on_branch, &named, Asking::Call(CallId(1)), &Mutex::new(()), &mut stop))
+    let said = (local(&repo).run_tests(&on_branch, &named, Asking::Call(HaltId(1)), &Mutex::new(()), &mut stop))
         .await
         .expect("it runs")
         .expect("nothing stopped it");

@@ -8,7 +8,7 @@ fn places(work: &Work) -> Vec<Seq> {
     (r.started.iter().map(|e| e.at))
         .chain(r.rounds.iter().map(|e| e.at))
         .chain(r.returned.iter().map(|e| e.at))
-        .chain(r.called.iter().map(|e| e.at))
+        .chain(r.halted.iter().map(|e| e.at))
         .chain(r.done.iter().map(|e| e.at))
         .chain(r.finished.iter().map(|e| e.at))
         .chain(r.abandoned.iter().map(|e| e.at))
@@ -161,12 +161,12 @@ fn a_call_short_of_time_is_kept_once_and_only_of_a_call_with_no_result_yet() {
             millis: None,
         },
     ];
-    let short = |call: CallId| Event::ShortOfTime {
+    let short = |call: HaltId| Event::ShortOfTime {
         call,
         budget: 60,
         tests: tests.clone(),
     };
-    assert_eq!(w.refused(short(CallId(99))), Refused::NoSuchCall(CallId(99)));
+    assert_eq!(w.refused(short(HaltId(99))), Refused::NoSuchHalt(HaltId(99)));
     w.on(short(call));
     w.on(short(call));
     assert_eq!(w.work.short_of_time.len(), 1, "said twice, kept once");

@@ -20,12 +20,12 @@
 // basis names the version it started from, whose meaning names the version that last changed it.
 
 import type { Watch } from '../api';
-import type { CallRow, Item, Outline, Run, Step, Summary, WorkPage, Writer } from '../works-api';
+import type { HaltRow, Item, Outline, Run, Step, Summary, WorkPage, Writer } from '../works-api';
 import { type RunState } from './state-marks';
 import {
   LISTED_STATES,
   type Part,
-  callWords,
+  haltWords,
   causeWords,
   listedState,
   plain,
@@ -96,11 +96,11 @@ interface Waking {
 
 /// What woke a run, the latest first: of each block among its causes, the write that gave the version it started from
 /// its meaning (of a run its cell ran with no record, each block the cell watches that it started from a version of);
-/// and the results of the calls its cell asked for, which came in as the last of them did.
+/// and the results of the halts its cell's runs rested at, which came in as the last of them did.
 function wakings(
   run: Run,
   page: Pick<WorkPage, 'outline' | 'blocks'>,
-  calls: Map<number, CallRow>,
+  halts: Map<number, HaltRow>,
   answered: Map<number, { question: string; option: number }>,
 ): Waking[] {
   const cell = page.outline.cells.find((c) => c.id === run.cell);
@@ -140,7 +140,7 @@ function wakings(
   for (const cause of run.because) {
     if (cause.kind !== 'results') continue;
     // default: a call the page lacks gives no names.
-    const made = cause.calls.flatMap((id) => calls.get(id) ?? []);
+    const made = cause.halts.flatMap((id) => halts.get(id) ?? []);
     const names = made.map((c): Named => {
       if (c.what.kind === 'tool') return { name: c.what.name, mark: 'tools' };
       if (c.what.kind === 'question') return { name: c.what.who, mark: 'people' };
@@ -151,7 +151,7 @@ function wakings(
       time: Math.max(-Infinity, ...made.map((c) => c.done ?? c.made)),
       at: Infinity,
       names: names.filter((n, i) => names.findIndex((m) => m.name === n.name && m.mark === n.mark) === i),
-      words: ['the results of ', made.map((c) => callWords(c.what)).join(' and ') || `calls ${cause.calls.join(', ')}`],
+      words: ['the results of ', made.map((c) => haltWords(c.what)).join(' and ') || `halts ${cause.halts.join(', ')}`],
       by: null,
       owner: false,
     });
@@ -166,12 +166,12 @@ function runRow(
   run: Run,
   page: Pick<WorkPage, 'outline' | 'blocks' | 'summary'>,
   column: Map<string, number>,
-  calls: Map<number, CallRow>,
+  halts: Map<number, HaltRow>,
   /// When the cell's run before this one began; none where this is its first.
   before: number | null,
   answered: Map<number, { question: string; option: number }>,
 ): Pick<HistoryRow, 'names' | 'divider' | 'run' | 'from' | 'did'> {
-  const woke = wakings(run, page, calls, answered);
+  const woke = wakings(run, page, halts, answered);
   const [latest, ...rest] = woke;
   const said = rest.filter((w) => w.owner && (before === null || w.time > before));
   // default: a run with no waking has no names.
@@ -279,7 +279,7 @@ const divide = (
 export function placeSteps(page: Pick<WorkPage, 'steps' | 'outline' | 'blocks' | 'summary' | 'questions'>): HistoryRow[] {
   const { steps, outline } = page;
   const column = new Map(outline.cells.map((c, i) => [c.id, i]));
-  const calls = new Map(steps.flatMap((s) => (s.kind === 'run' ? s.calls.map((c) => [c.call, c] as const) : [])));
+  const halts = new Map(steps.flatMap((s) => (s.kind === 'run' ? s.halts.map((h) => [h.halt, h] as const) : [])));
   const answered = answers(page);
   // When each cell's latest run so far began.
   const began = new Map<string, number>();
@@ -288,7 +288,7 @@ export function placeSteps(page: Pick<WorkPage, 'steps' | 'outline' | 'blocks' |
     switch (step.kind) {
       case 'run': {
         // default: the first run of a cell has no earlier run.
-        const row = runRow(step, page, column, calls, began.get(step.cell) ?? null, answered);
+        const row = runRow(step, page, column, halts, began.get(step.cell) ?? null, answered);
         began.set(step.cell, step.time);
         return row;
       }
@@ -366,7 +366,7 @@ export const LAST_FIRST: Order = { by: 'last', turned: false };
 export const wayOf = (order: Order): Way =>
   (FIRST_WAY[order.by] === 'ascending') !== order.turned ? 'ascending' : 'descending';
 
-/// Where a work's state stands in the order of states: waiting for the owner, halted, running, waiting for another,
+/// Where a work's state stands in the order of states: waiting for the owner, stuck, running, waiting for another,
 /// paused, not started, merged, cancelled (`LISTED_STATES`).
 const stateRank = (work: Summary): number => LISTED_STATES.indexOf(listedState(work));
 
@@ -392,9 +392,9 @@ function keyOf({ item, work }: ListedWork, by: OrderBy): number | string | null 
     case 'cellLevel':
       return levelOf(work.cellLevel);
     case 'cost':
-      return work.unread === true ? null : work.spent.usdMicros;
+      return work.unreadable === true ? null : work.spent.usdMicros;
     case 'time':
-      return work.unread === true ? null : work.spent.workingMs;
+      return work.unreadable === true ? null : work.spent.workingMs;
     case 'last':
       // default: a work nothing has happened to is the oldest, as the comment says.
       return work.last ?? 0;

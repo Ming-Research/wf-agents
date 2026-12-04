@@ -44,7 +44,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::flow::{BlockId, Cell, CellId, Condition, Flow, TestKind, TestName};
 use crate::questions::{self, Standing as Question};
 use crate::records::{
-    CallId, Called, CallsLine, Cause, Finished, Outsider, Pause, Pauser, PutIn, RecordFault, Records, RunId, Seq,
+    CallsLine, Cause, Finished, HaltId, Halted, Outsider, Pause, Pauser, PutIn, RecordFault, Records, RunId, Seq,
     Started, Who, Write,
 };
 use crate::room::{Room, TurnWait};
@@ -169,8 +169,8 @@ pub enum Abandoning {
 /// What a work waits for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Waited {
-    /// The result of a call the cell's run rests at: from this person, or from the engine where `on` is `None`.
-    Call { call: CallId, on: Option<Who> },
+    /// The result of a halt the cell's run rests at: from this person, or from the engine where `on` is `None`.
+    Halt { halt: HaltId, on: Option<Who> },
     /// A key of the cell's preconditions does not hold: each of these writes a block that keeps it from holding, and
     /// none other can make it hold.
     Precondition { on: Condition, by: Vec<Maker> },
@@ -577,9 +577,9 @@ pub fn told(flow: &Flow, records: &Records, run: RunId) -> Option<Told> {
     }
     // A round entered while its cell is owed results answers the owner, and the cell goes on waiting (design document
     // `data-and-context`, 40, 42).
-    let given: &[CallId] = (r.started.because.iter())
+    let given: &[HaltId] = (r.started.because.iter())
         .find_map(|cause| match cause {
-            Cause::Results { calls } => Some(calls.as_slice()),
+            Cause::Results { halts: calls } => Some(calls.as_slice()),
             _ => None,
         })
         // default: a run with no cell in the flow has no runs-on, a run with no results cause has no calls given, and a
@@ -769,7 +769,7 @@ pub fn judges(flow: &Flow, records: &Records, of: &CellId, by: &BlockId) -> Vec<
 /// Of each cell that applies now and is owed the results of calls, those calls, in the order they were made: those its
 /// runs asked for, as their returns were taken, that no run of it that finished since was given. A cell that is skipped
 /// now waits for nothing: it is entered for them only if it applies again.
-pub fn owed(flow: &Flow, records: &Records) -> BTreeMap<CellId, Vec<CallId>> {
+pub fn owed(flow: &Flow, records: &Records) -> BTreeMap<CellId, Vec<HaltId>> {
     let walk = Walk::new(flow, records);
     (0..flow.cells().len())
         .filter(|&i| walk.applies(i))
@@ -959,7 +959,7 @@ pub(crate) fn check(records: &Records) -> Result<(), RecordFault> {
     }
     let named = (records.rounds.iter().map(|r| r.run))
         .chain(records.returned.iter().map(|r| r.run))
-        .chain(records.called.iter().map(|c| c.run))
+        .chain(records.halted.iter().map(|c| c.run))
         .chain(records.finished.iter().map(|f| f.run))
         .chain(records.abandoned.iter().map(|a| a.run))
         .chain(records.put_in.iter().map(|d| d.run))
@@ -992,17 +992,17 @@ pub(crate) fn check(records: &Records) -> Result<(), RecordFault> {
     }
     let mut done = BTreeSet::new();
     for d in &records.done {
-        if !records.called.iter().any(|c| c.call == d.call) {
-            return Err(RecordFault::UnknownCall(d.call));
+        if !records.halted.iter().any(|c| c.halt == d.halt) {
+            return Err(RecordFault::UnknownHalt(d.halt));
         }
-        if !done.insert(d.call) {
-            return Err(RecordFault::DoneTwice(d.call));
+        if !done.insert(d.halt) {
+            return Err(RecordFault::DoneTwice(d.halt));
         }
     }
     for h in &records.held {
-        for call in [h.call, h.wait] {
-            if !records.called.iter().any(|c| c.call == call) {
-                return Err(RecordFault::UnknownCall(call));
+        for halt in [h.halt, h.wait] {
+            if !records.halted.iter().any(|c| c.halt == halt) {
+                return Err(RecordFault::UnknownHalt(halt));
             }
         }
     }
@@ -1031,15 +1031,15 @@ pub(crate) fn check(records: &Records) -> Result<(), RecordFault> {
             return Err(RecordFault::ReopenedNotCancelled(*reopen));
         }
     }
-    for c in &records.called {
+    for c in &records.halted {
         // The engine's wait for a call held is made as the call is held, which is after the run that asked for it has
         // finished.
-        let waits = records.held.iter().any(|h| h.wait == c.call);
+        let waits = records.held.iter().any(|h| h.wait == c.halt);
         let ended = (records.finished.iter().filter(|f| f.run == c.run).map(|f| f.at))
             .chain(records.abandoned.iter().filter(|a| a.run == c.run).map(|a| a.at))
             .any(|at| at < c.at);
         if ended && !waits {
-            return Err(RecordFault::CalledAfterEnd(c.call));
+            return Err(RecordFault::HaltedAfterEnd(c.halt));
         }
     }
     for f in &records.finished {
@@ -1343,14 +1343,14 @@ impl<'a> Walk<'a> {
     /// The calls the run rests at that have no result yet.
     fn open_calls(&self, run: &RunView<'a>) -> Vec<Waited> {
         let records = self.records;
-        let mut open: Vec<_> = (records.called.iter())
-            .filter(|c| c.run == run.started.run && !records.done.iter().any(|d| d.call == c.call))
+        let mut open: Vec<_> = (records.halted.iter())
+            .filter(|c| c.run == run.started.run && !records.done.iter().any(|d| d.halt == c.halt))
             .collect();
         // In the order the calls were made, however the records list them.
         open.sort_by_key(|c| c.at);
         (open.into_iter())
-            .map(|c| Waited::Call {
-                call: c.call,
+            .map(|c| Waited::Halt {
+                halt: c.halt,
                 on: c.on.clone(),
             })
             .collect()
@@ -1602,7 +1602,7 @@ impl<'a> Walk<'a> {
                     if self.flow.interrupts(block) && (results || others(block) > seen(block)))
             });
             if results {
-                because.push(Cause::Results { calls });
+                because.push(Cause::Results { halts: calls });
             }
             let on = if because.is_empty() {
                 held.into_iter().chain(open).collect()
@@ -1612,7 +1612,7 @@ impl<'a> Walk<'a> {
             return (because, on);
         }
         if !calls.is_empty() {
-            because.push(Cause::Results { calls });
+            because.push(Cause::Results { halts: calls });
         }
         (because, Vec::new())
     }
@@ -1620,36 +1620,36 @@ impl<'a> Walk<'a> {
     /// The calls the cell at this place is owed the results of, in the order they were made, and those of them that
     /// have no result yet. A call is owed where a run of the cell asked for it as its return was taken, after its last
     /// round ended and before it finished, and no run of the cell that finished since was given it.
-    fn owed(&self, i: usize) -> (Vec<CallId>, Vec<Waited>) {
+    fn owed(&self, i: usize) -> (Vec<HaltId>, Vec<Waited>) {
         let cell = &self.flow.cells()[i];
         let records = self.records;
-        let given: BTreeSet<CallId> = (self.runs.values())
+        let given: BTreeSet<HaltId> = (self.runs.values())
             .filter(|r| r.started.cell == cell.id && r.finished.is_some())
             .flat_map(|r| &r.started.because)
             .flat_map(|cause| match cause {
-                Cause::Results { calls } => calls.as_slice(),
+                Cause::Results { halts: calls } => calls.as_slice(),
                 _ => &[],
             })
             .copied()
             .collect();
-        let mut owed: Vec<&Called> = (self.runs.values())
+        let mut owed: Vec<&Halted> = (self.runs.values())
             .filter(|r| r.started.cell == cell.id)
             .flat_map(|r| self.asked(r))
-            .filter(|c| !given.contains(&c.call))
+            .filter(|c| !given.contains(&c.halt))
             .collect();
         owed.sort_by_key(|c| c.at);
         let open = (owed.iter())
-            .filter(|c| !records.done.iter().any(|d| d.call == c.call))
-            .map(|c| Waited::Call {
-                call: c.call,
+            .filter(|c| !records.done.iter().any(|d| d.halt == c.halt))
+            .map(|c| Waited::Halt {
+                halt: c.halt,
                 on: c.on.clone(),
             })
             .collect();
-        (owed.into_iter().map(|c| c.call).collect(), open)
+        (owed.into_iter().map(|c| c.halt).collect(), open)
     }
 
     /// The calls the run asked for as its return was taken ([`asked_by`]).
-    fn asked<'r>(&'r self, r: &'r RunView<'a>) -> impl Iterator<Item = &'a Called> + 'r {
+    fn asked<'r>(&'r self, r: &'r RunView<'a>) -> impl Iterator<Item = &'a Halted> + 'r {
         asked_by(self.records, r)
     }
 
@@ -1824,7 +1824,7 @@ impl<'a> Walk<'a> {
 /// The calls the run asked for as its return was taken: those made after its last round ended and before it finished;
 /// none of a run that has not finished. The one reading of a run's calls that the calls a cell is owed and the limit of
 /// calls share, and by which the history of the limit is counted ([`streaks`]).
-fn asked_by<'a, 'r>(records: &'a Records, r: &'r RunView<'a>) -> impl Iterator<Item = &'a Called> + 'r
+fn asked_by<'a, 'r>(records: &'a Records, r: &'r RunView<'a>) -> impl Iterator<Item = &'a Halted> + 'r
 where
     'a: 'r,
 {
@@ -1833,7 +1833,7 @@ where
         .map(|e| e.at)
         .max();
     let (run, finished) = (r.started.run, r.finished);
-    (records.called.iter())
+    (records.halted.iter())
         .filter(move |c| finished.is_some_and(|f| c.run == run && ended.is_none_or(|e| c.at > e) && c.at < f.at))
 }
 
