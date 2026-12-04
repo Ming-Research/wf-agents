@@ -1,11 +1,11 @@
-//! Reading the directory of the migrations (`db/migrations/`) for the build script, and the Rust text that builds its
-//! files into the program. The script and the tests of the crate share it through `#[path]`, so that what the build
-//! refuses is held to what it should refuse.
-//!
-//! The migrations are done in the byte order of their names, so a name must be what that order is meant to follow: the
-//! minute the migration was written, as twelve digits, a hyphen, and lower-case words joined by hyphens, ending in
-//! `.sql`. A directory in the directory, a file of another kind and a name of another shape are refused, so that
-//! the order never rests on a file the build did not mean to take.
+// Reading the directory of the migrations (`db/migrations/`) for the build script, and the Rust text that builds its
+// files into the program. The script and the tests of the crate share it through `#[path]`, so that what the build
+// refuses is held to what it should refuse.
+//
+// The migrations are done in the byte order of their names, so a name must be what that order is meant to follow: the
+// minute the migration was written, as twelve digits, a hyphen, and lower-case words joined by hyphens, ending in
+// `.sql`. A directory in the directory, a file of another kind and a name of another shape are refused, so that
+// the order never rests on a file the build did not mean to take.
 
 use std::path::{Path, PathBuf};
 

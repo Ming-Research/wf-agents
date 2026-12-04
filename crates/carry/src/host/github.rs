@@ -53,6 +53,7 @@ mod results;
 mod workflow;
 
 #[cfg(test)]
+#[path = "github/tests/fake.rs"]
 mod fake;
 #[cfg(test)]
 mod tests;

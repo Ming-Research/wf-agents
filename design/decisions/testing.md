@@ -37,7 +37,7 @@ The crate `carry_base` beneath `carry` holds the modules of the carriers that, w
 - rejected: an agent proposed moving the tests out of carry's source files into a test program of their own; the owner rejected it, because 454 private items would have become public and the whole rebuild fell by only 5 in a hundred (data: `docs/fast-checks.md`).
 
 ### decision a-test-module-is-a-test-path-by-its-name
-A test module is a test path if it is named `tests.rs` or lies under a `tests/` directory; the test every_test_module_is_a_declared_test_path fails on any other, except the ten it names.
+A test module is a test path if it is named `tests.rs` or lies under a `tests/` directory; the test every_test_module_is_a_declared_test_path fails on any other.
 - rejected: an agent proposed the engine take test modules from their `#[cfg(test)]` attribute; the owner rejected it, because that is a new mechanism in the engine (principle solve-within-the-design-first).
 - rejected: an agent proposed listing each new test module in the declaration; the owner rejected it, because each new module would then need his yes on a protected file.
 

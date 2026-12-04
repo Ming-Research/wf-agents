@@ -42,6 +42,7 @@ use flow::{BLOCKS_DIR, CELLS_DIR, DATA_DIR, FLOW_FILE, LINES_DIR, OF_A_CELL, TES
 use super::has;
 
 #[cfg(test)]
+#[path = "names/tests.rs"]
 mod tests;
 
 /// The repository's root.
@@ -67,13 +68,22 @@ pub(crate) struct External {
 
 /// What a source holds that the guard reads: its string literals outside its comments and, in Rust, outside each item
 /// marked `#[cfg(test)]`; in the page's code, each key of an object written without quotes; the modules it declares
-/// as tests, each by its name, whose files are tests whole; and its markers of an external format.
+/// as tests, each by its name or by its `#[path]`, whose files are tests whole; and its markers of an external format.
 #[derive(Debug, Default)]
 pub(crate) struct Scanned {
     pub(crate) literals: Vec<Literal>,
     keys: Vec<Literal>,
     tests: Vec<String>,
+    /// The files that the modules it declares as tests name with a `#[path]`, as the attribute gives them.
+    test_paths: Vec<String>,
     external: Vec<External>,
+}
+
+/// The text of a value `= "..."` that follows `path` in an attribute, or none where the value is not a plain text.
+fn plain_text(rest: &str) -> Option<String> {
+    let value = rest.trim().strip_prefix('=')?.trim();
+    let inner = value.strip_prefix('"')?.strip_suffix('"')?;
+    (!inner.contains(['\\', '"'])).then(|| inner.to_string())
 }
 
 /// What a `#[cfg(test)]` or a marker of an external format marks, as it is read: the number of brackets open where it
@@ -436,7 +446,9 @@ impl Scanner {
         }
     }
 
-    /// After `#[cfg(test)]`: where it marks `mod <name>;`, the module's name, whose file is a test whole.
+    /// After `#[cfg(test)]`: where it marks `mod <name>;`, the module's name, whose file is a test whole. Other attributes
+    /// may stand between them; a `#[path = "..."]` among them names the file instead. A `#[path]` that is no plain text
+    /// names no file, so the module is read as code and what its file holds is checked.
     fn test_module(&mut self) {
         let mut i = self.at;
         let blank = |i: &mut usize, s: &Scanner| {
@@ -451,7 +463,22 @@ impl Scanner {
             }
             fits
         };
-        blank(&mut i, self);
+        let mut path: Option<Option<String>> = None;
+        loop {
+            blank(&mut i, self);
+            if !word(&mut i, self, "#[") {
+                break;
+            }
+            let begins = i;
+            while self.get(i).is_some_and(|c| c != ']') {
+                i += 1;
+            }
+            let attribute: String = self.chars[begins..i].iter().collect();
+            i += 1;
+            if let Some(rest) = attribute.trim().strip_prefix("path") {
+                path = Some(plain_text(rest));
+            }
+        }
         if word(&mut i, self, "pub(crate)") || word(&mut i, self, "pub ") {
             blank(&mut i, self);
         }
@@ -465,8 +492,13 @@ impl Scanner {
         }
         let name: String = self.chars[begins..i].iter().collect();
         blank(&mut i, self);
-        if self.get(i) == Some(';') && !name.is_empty() {
-            self.scanned.tests.push(name);
+        if self.get(i) != Some(';') || name.is_empty() {
+            return;
+        }
+        match path {
+            None => self.scanned.tests.push(name),
+            Some(Some(file)) => self.scanned.test_paths.push(file),
+            Some(None) => {}
         }
     }
 
@@ -854,7 +886,7 @@ fn given(compiled: &flow::Compiled) -> BTreeSet<String> {
 }
 
 /// The Rust files of the crates that are no tests, each read: each under a crate's `src`, but the file of a module
-/// marked `#[cfg(test)]` and every file under it.
+/// marked `#[cfg(test)]`, named by its name or by its `#[path]`, and every file under it.
 pub(crate) fn rust_sources() -> Vec<(PathBuf, Scanned)> {
     let mut all = Vec::new();
     for krate in entries(&root().join("crates")) {
@@ -869,6 +901,13 @@ pub(crate) fn rust_sources() -> Vec<(PathBuf, Scanned)> {
         .collect();
     let mut tests: Vec<PathBuf> = Vec::new();
     for (path, s) in &scanned {
+        // A module declared with a `#[path]` is the file the path names, and the directory named after that file.
+        if let Some(dir) = path.parent() {
+            for file in s.test_paths.iter().map(|rel| dir.join(rel)) {
+                tests.push(file.with_extension(""));
+                tests.push(file);
+            }
+        }
         let root_of_its_own = path
             .file_name()
             .is_some_and(|n| n == "main.rs" || n == "lib.rs" || n == "mod.rs");
@@ -1169,6 +1208,17 @@ fn b() { let raw = r#"raw "quoted""#; let x = br"bytes"; "after" }
         [("plan_owner", 4), (r#"raw "quoted""#, 11), ("bytes", 11), ("after", 11)]
     );
     assert_eq!(scanned.tests, ["more"]);
+}
+
+#[test]
+fn a_test_module_declared_with_a_path_names_its_file_and_one_with_no_plain_path_names_none() {
+    // The second module's path is no plain text, so it names no file, and its file is not left out of the guard.
+    let text = "#[cfg(test)]\n#[path = \"tests/x.rs\"]\nmod x;\n#[cfg(test)]\n#[allow(dead_code)]\n#[path = concat!(\"a\", \"b.rs\")]\nmod y;\nfn g() { run(\"seen\"); }\n";
+    let scanned = Scanner::scan(text, true);
+    assert_eq!(scanned.test_paths, ["tests/x.rs"]);
+    assert!(scanned.tests.is_empty(), "{:?}", scanned.tests);
+    let texts: Vec<&str> = scanned.literals.iter().map(|l| l.text.as_str()).collect();
+    assert_eq!(texts, ["seen"]);
 }
 
 #[test]

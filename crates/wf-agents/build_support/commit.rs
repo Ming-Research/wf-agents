@@ -1,7 +1,7 @@
-//! What the program says of the commit it was built from. The installation gives it to the build in `WF_BUILD_COMMIT`
-//! (`wf-agents --version` and the engine's start line say it); the build does not run git, so that nothing here depends
-//! on the state of the checkout. Shared by the build script and, in the tests, by the program, which hold it to what it
-//! should say.
+// What the program says of the commit it was built from. The installation gives it to the build in `WF_BUILD_COMMIT`
+// (`wf-agents --version` and the engine's start line say it); the build does not run git, so that nothing here depends
+// on the state of the checkout. Shared by the build script and, in the tests, by the program, which hold it to what it
+// should say.
 
 /// What the program says where the installation gave no commit.
 pub const UNKNOWN: &str = "unknown";
