@@ -508,8 +508,8 @@ async fn the_page_says_what_the_engine_runs_and_not_what_the_disk_says_now() {
         "the held words are not said: {said}"
     );
     assert!(
-        said.contains("Branch {branch} merged"),
-        "the held words of the act are not said: {said}"
+        said.contains(r#""text":"Branch ""#) && !said.contains(r#""text":"The branch ""#),
+        "the held words of the act are not said (its places are pieces of their own): {said}"
     );
     assert!(
         !said.contains("## What you returned was sent back"),
