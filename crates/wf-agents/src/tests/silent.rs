@@ -1446,12 +1446,13 @@ fn a_module_declared_as_a_test_leaves_its_file_and_the_files_under_it_out() {
         std::fs::write(&path, text).unwrap_or_else(|e| panic!("{e}"));
         path
     };
-    let lib = write("lib.rs", "#[cfg(test)]\nmod tests;\nmod kept;\n");
-    let tests = write("tests.rs", bare);
-    let kept = write("kept.rs", bare);
+    // The crate root is `src/lib.rs`, the file the rule takes as a root; a `lib.rs` elsewhere is not one.
+    let lib = write("src/lib.rs", "#[cfg(test)]\nmod tests;\nmod kept;\n");
+    let tests = write("src/tests.rs", bare);
+    let kept = write("src/kept.rs", bare);
     let found = unreasoned(dir.path(), &[lib, tests, kept]);
     assert_eq!(found.len(), 1, "{found:?}");
-    assert!(found[0].starts_with("kept.rs:2:"), "{found:?}");
+    assert!(found[0].starts_with("src/kept.rs:2:"), "{found:?}");
 }
 
 #[test]
