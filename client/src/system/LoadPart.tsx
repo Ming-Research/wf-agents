@@ -1,0 +1,151 @@
+// The Load part of the system's view: how the engine itself ran over the span, from what it measured of itself each
+// minute. It sums up first, in numbers that stand alone: the requests the pages made and how they went, how long an
+// answer took, the processor the engine used and how long its loop was busy; the routes asked of unfold under them. Each
+// day of the span has a row, with the slots held and the works under way beside what the samples say, and says that no
+// sample was kept where none was, never as nothing.
+
+import { useState } from 'react';
+
+import { PanelPart } from '../parts';
+import { clock, fullTime } from '../works/words';
+import type { System } from './api';
+import {
+  LOAD_DAYS_SHOWN,
+  LOAD_WORDS,
+  dayCrowds,
+  failedWords,
+  loopWords,
+  meanWords,
+  millis,
+  percent,
+  processorWords,
+  slowestFirst,
+  summed,
+} from './load';
+import { Tile, Tiles, ViewTable } from './parts';
+
+export function LoadPart({ s }: { s: System }) {
+  const [open, setOpen] = useState(false);
+  const load = s.load;
+  if (load === undefined) return null;
+  const sum = summed(load.days);
+  const routes = slowestFirst(load.routes);
+  const longest = routes.reduce((top, r) => Math.max(top, r.maxMs), 0);
+  const days = load.days.slice(0, LOAD_DAYS_SHOWN);
+  return (
+    <PanelPart label="Load">
+      {load.unread !== null && (
+        <p className="small warn-text">
+          {LOAD_WORDS.unread}: {load.unread}.
+        </p>
+      )}
+      <Tiles>
+        <Tile
+          value={sum === null ? LOAD_WORDS.notKept : sum.requests}
+          more={
+            sum === null
+              ? undefined
+              : `${sum.failures} ${LOAD_WORDS.failed}${sum.aborted === 0 ? '' : ` · ${sum.aborted} ${LOAD_WORDS.givenUp}`}`
+          }
+          label={LOAD_WORDS.requests}
+          title={LOAD_WORDS.requestsTitle}
+        />
+        <Tile
+          value={sum === null ? LOAD_WORDS.notKept : meanWords(sum.totalMs, sum.requests)}
+          more={routes.length === 0 ? undefined : `${LOAD_WORDS.longest} ${millis(longest)}`}
+          label={LOAD_WORDS.answer}
+          title={LOAD_WORDS.answerTitle}
+        />
+        <Tile
+          value={sum === null ? LOAD_WORDS.notKept : percent(sum.cpuMs, sum.spanMs)}
+          more={sum === null ? undefined : `${Math.round(sum.busiestCpuMilli / 10)}% ${LOAD_WORDS.busiest}`}
+          label={LOAD_WORDS.processor}
+          title={LOAD_WORDS.processorTitle}
+        />
+        <Tile
+          value={sum === null ? LOAD_WORDS.notKept : percent(sum.loopBusyMs, sum.spanMs)}
+          more={sum === null ? undefined : `${LOAD_WORDS.longestThing} ${millis(sum.loopLongestMs)}`}
+          label={LOAD_WORDS.loop}
+          title={LOAD_WORDS.loopTitle}
+        />
+        <Tile
+          value={routes.length}
+          label={LOAD_WORDS.routes}
+          title={LOAD_WORDS.routesTitle}
+          open={open}
+          onOpen={() => setOpen(!open)}
+        />
+      </Tiles>
+      {open &&
+        (routes.length === 0 ? (
+          <p className="small muted">{LOAD_WORDS.noRoutes}</p>
+        ) : (
+          <ViewTable
+            heads={[LOAD_WORDS.method, LOAD_WORDS.route, LOAD_WORDS.requests, 'Failed', LOAD_WORDS.answer, 'Longest']}
+            numbers={[2, 3, 4, 5]}
+            label="Routes asked of"
+          >
+            {routes.map((r) => (
+              <tr key={`${r.method} ${r.route}`}>
+                <td className="mono">{r.method}</td>
+                <td className="mono" title={r.route}>
+                  {r.route}
+                </td>
+                <td className="num">{r.requests}</td>
+                <td className="num">{failedWords(r.failures, r.aborted)}</td>
+                <td className="num">{meanWords(r.totalMs, r.requests)}</td>
+                <td className="num">{r.requests === 0 ? 'none' : millis(r.maxMs)}</td>
+              </tr>
+            ))}
+          </ViewTable>
+        ))}
+      {days.length > 0 && (
+        <>
+          <h4 className="view-sub label">Day by day</h4>
+          <ViewTable
+            heads={[
+              LOAD_WORDS.day,
+              LOAD_WORDS.minutes,
+              LOAD_WORDS.requests,
+              'Failed',
+              LOAD_WORDS.answer,
+              LOAD_WORDS.processor,
+              LOAD_WORDS.loop,
+              LOAD_WORDS.slots,
+              LOAD_WORDS.running,
+            ]}
+            numbers={[1, 2, 3, 4, 5, 6, 7, 8]}
+          >
+            {days.map((day) => {
+              const r = day.recorded;
+              const crowds = dayCrowds(day);
+              return (
+                <tr key={day.day}>
+                  <td title={fullTime(day.day)}>{clock(day.day).slice(0, 5)}</td>
+                  <td className="num" title={LOAD_WORDS.minutesTitle}>
+                    {r === null ? LOAD_WORDS.notKept : r.minutes}
+                  </td>
+                  <td className="num">{r === null ? '' : r.requests}</td>
+                  <td className="num">{r === null ? '' : failedWords(r.failures, r.aborted)}</td>
+                  <td className="num">{r === null ? '' : meanWords(r.totalMs, r.requests)}</td>
+                  <td className="num">{r === null ? '' : processorWords(r)}</td>
+                  <td className="num">{r === null ? '' : loopWords(r)}</td>
+                  <td className="num" title={day.occupancy.recorded ? undefined : 'The engine kept the number of slots only from the time it began to'}>
+                    {crowds.slots}
+                  </td>
+                  <td className="num">{crowds.running}</td>
+                </tr>
+              );
+            })}
+          </ViewTable>
+          {load.days.length > days.length && (
+            <p className="small muted">
+              and {load.days.length - days.length} more days, {LOAD_WORDS.more}
+            </p>
+          )}
+        </>
+      )}
+      <p className="small muted">{LOAD_WORDS.partial}</p>
+    </PanelPart>
+  );
+}
