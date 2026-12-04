@@ -292,6 +292,50 @@ fn a_module_declared_as_a_test_leaves_out_the_directory_of_its_own_modules_too()
 }
 
 #[test]
+fn a_path_module_declared_in_a_test_file_is_checked_too() {
+    // A test file is a test path by its name, and the module its `#[path]` names is a test module all the same.
+    let (dir, paths) = written(&[
+        ("src/lib.rs", "fn main() {}\n"),
+        ("src/prod.rs", BARE),
+        ("src/tests/x.rs", "#[cfg(test)]\n#[path = \"../prod.rs\"]\nmod m;\n"),
+    ]);
+    let sources = vec![paths[0].clone(), paths[1].clone()];
+    let declared = vec![paths[2].clone()];
+    let failures = test_module_failures(dir.path(), &paths, &sources, &declared);
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    assert!(failures[0].contains("src/tests/x.rs: `m`"), "{failures:?}");
+}
+
+#[test]
+fn a_source_that_is_a_test_whole_is_named_wherever_a_module_declares_it() {
+    // `#![cfg(test)]` makes the file a test module, though the declaring `mod helper;` has no `cfg` of its own.
+    let (dir, paths) = written(&[
+        ("src/lib.rs", "mod helper;\n"),
+        ("src/helper.rs", "#![cfg(test)]\nfn t() {}\n"),
+    ]);
+    let failures = test_module_failures(dir.path(), &paths, &paths, &[]);
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    assert!(failures[0].contains("src/helper.rs: a test module"), "{failures:?}");
+}
+
+#[test]
+fn a_module_under_a_cfg_that_holds_only_in_test_builds_is_a_test_module() {
+    // `all(test, ..)` holds only in a test build, so `extra` is a test module; `any(test, ..)` holds in other builds.
+    let (dir, paths) = written(&[
+        (
+            "src/lib.rs",
+            "#[cfg(all(test, feature = \"extra\"))]\nmod extra;\n#[cfg(any(test, feature = \"other\"))]\nmod other;\n",
+        ),
+        ("src/extra.rs", BARE),
+        ("src/other.rs", BARE),
+    ]);
+    let failures = test_module_failures(dir.path(), &paths, &paths, &[]);
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    assert!(failures[0].contains("src/extra.rs: a test module"), "{failures:?}");
+    assert!(!failures[0].contains("src/other.rs"), "{failures:?}");
+}
+
+#[test]
 fn the_text_of_a_string_that_ends_on_the_line_above_is_no_reason_for_the_code_below() {
     // Rust Reference, "String literals": a string may hold line breaks and its text is no comment.
     let text = "fn f(o: Option<u8>) {\n    let _s = \"\n// default: the text of a string\";\n    o.unwrap_or(0);\n}\n";

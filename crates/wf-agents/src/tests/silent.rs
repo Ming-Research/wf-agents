@@ -28,10 +28,13 @@
 //! Its test `no_source_takes_a_failed_or_missing_value_for_a_default_without_saying_why` checks only that claim. Its
 //! test `every_test_module_is_a_declared_test_path` checks that each test module that a crate declares by
 //! `#[cfg(test)] mod name;` (found by name beside the declaring file; a directory module means every tracked file
-//! under it) is named `tests.rs` or lies under a `tests/` directory, and that a module declared with a `#[path]` has
-//! its file declared in the same way. An inline `#[cfg(test)] mod tests { }` does not make its file a test file. It
-//! parses only the sources that `may_declare_test_module` passes, which is a superset of the sources that declare a
-//! test module.
+//! under it) is named `tests.rs` or lies under a `tests/` directory, that a module declared with a `#[path]` has its
+//! file declared in the same way, and that a source which is a test whole by `#![cfg(..)]` is named, wherever it is
+//! declared. The `#[path]` modules are read from every Rust source, test paths included, since a test file is a test
+//! path only by its name. An inline `#[cfg(test)] mod tests { }` does not make its file a test file. A `cfg` counts
+//! when it holds only in a test build: `test`, or an `all(..)` with `test` among its arguments. It parses only the
+//! sources that `may_declare_test_module` passes, which is a superset of the sources that declare a test module or
+//! are test whole.
 
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
@@ -183,15 +186,27 @@ fn comment_lines(text: &str) -> Result<Vec<String>, String> {
     Ok(rows.into_iter().map(|row| row.into_iter().collect()).collect())
 }
 
-/// Whether the attributes mark a test: `#[test]`, a test attribute of a runtime (`#[tokio::test]`), or `#[cfg(test)]`
-/// as it stands, which `#[cfg(not(test))]` is not.
+/// Whether the attributes mark a test: `#[test]`, a test attribute of a runtime (`#[tokio::test]`), or a `cfg` that
+/// holds only in a test build, as `#[cfg(test)]` and `#[cfg(all(test, ..))]` do, which `#[cfg(not(test))]` does not.
 fn is_test(attrs: &[Attribute]) -> bool {
     attrs.iter().any(|attr| match &attr.meta {
         Meta::Path(path) => path.segments.last().is_some_and(|s| s.ident == "test"),
-        Meta::List(list) if list.path.is_ident("cfg") => list.tokens.to_string() == "test",
+        Meta::List(list) if list.path.is_ident("cfg") => list.parse_args::<Meta>().is_ok_and(|meta| test_only(&meta)),
         Meta::List(list) => list.path.segments.last().is_some_and(|s| s.ident == "test"),
         Meta::NameValue(_) => false,
     })
+}
+
+/// Whether a `cfg` predicate holds only in a test build: `test`, or an `all(..)` that has such a predicate among its
+/// arguments. Rust's `all` holds only when each of its arguments does.
+fn test_only(predicate: &Meta) -> bool {
+    match predicate {
+        Meta::Path(path) => path.is_ident("test"),
+        Meta::List(list) if list.path.is_ident("all") => list
+            .parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
+            .is_ok_and(|args| args.iter().any(test_only)),
+        _ => false,
+    }
 }
 
 fn item_attrs(item: &Item) -> &[Attribute] {
@@ -944,16 +959,30 @@ fn undeclared_test_modules(entries: &[PathBuf], all: &[PathBuf]) -> Vec<PathBuf>
         .collect()
 }
 
-/// Whether a source may declare a `#[cfg(test)]` module, so that it is worth parsing: some `]` that ends an attribute
-/// is followed, past white space, comments and a visibility, by `mod name;`, and the word `cfg` is in the source. Every
-/// such declaration passes, as its last attribute ends in `]` and `scan` records only `mod name;` declarations. A
-/// source that fails declares no test module.
+/// Whether a source may declare a `#[cfg(test)]` module, or be a test whole by an inner `#![cfg(..)]`, so that it is
+/// worth parsing. A declaration: some `]` that ends an attribute is followed, past white space, comments and a
+/// visibility, by `mod name;`, and the word `cfg` is in the source. Every such declaration passes, as its last
+/// attribute ends in `]` and `scan` records only `mod name;` declarations. A source that fails declares no test module.
 fn may_declare_test_module(text: &str) -> bool {
     // The `]` search runs over every source, so it comes first; the word `cfg` is searched only where a declaration is.
     let bytes = text.as_bytes();
-    text.match_indices(']')
+    (text
+        .match_indices(']')
         .any(|(at, _)| declares_module_from(bytes, at + 1))
-        && text.contains("cfg")
+        && text.contains("cfg"))
+        || inner_cfg_attribute(bytes)
+}
+
+/// Whether a source has an inner attribute `#![cfg(..)]`, with the white space and comments Rust allows inside it. The
+/// prefilter passes each such source; `scan` decides whether the predicate holds only in a test build.
+fn inner_cfg_attribute(bytes: &[u8]) -> bool {
+    (0..bytes.len()).filter(|&at| bytes[at] == b'#').any(|at| {
+        let bang = gap(bytes, at + 1);
+        bytes.get(bang) == Some(&b'!') && {
+            let open = gap(bytes, bang + 1);
+            bytes.get(open) == Some(&b'[') && bytes[gap(bytes, open + 1)..].starts_with(b"cfg")
+        }
+    })
 }
 
 /// Whether `mod name;` follows at `from`, past white space, comments and a visibility (`pub` or `pub(..)`).
@@ -1097,30 +1126,32 @@ fn no_source_takes_a_failed_or_missing_value_for_a_default_without_saying_why() 
 /// directory, and each test module declared with a `#[path]` has its file declared as a test path. Only the sources
 /// that `may_declare_test_module` passes are parsed for it. The name says only this claim; the claim about default
 /// reasons is checked by its own test.
-#[test]
-fn every_test_module_is_a_declared_test_path() {
-    let root = root();
-    let files = sources(&root);
-    let candidates: Vec<PathBuf> = (files.iter())
+/// The failures of the test-module check, each a block of text: the test modules that follow neither name (a file
+/// entry or a file under a directory entry, and a source that is a test whole by its `#![cfg(..)]`, wherever it is
+/// declared), and the `#[path]` test modules whose file is no test path. `all` is every Rust source of the crates, test
+/// paths included, and `files` the sources that are not test paths; `declared` holds the test paths. A test file is a
+/// test path by its name only, so a `#[path]` in one still names a test module, and `all` is what it is read from.
+fn test_module_failures(root: &Path, all: &[PathBuf], files: &[PathBuf], declared: &[PathBuf]) -> Vec<String> {
+    let candidates: Vec<PathBuf> = (all.iter())
         .filter(|path| may_declare_test_module(&text_of(path.as_path())))
         .cloned()
         .collect();
     let scanned = read_scans(&candidates);
     let entries = test_entries(&scanned);
-    let mut failures: Vec<String> = Vec::new();
-
-    let declaration = text_of(&root.join("wf-agents.toml"));
-    let specs = declared_tests(&declaration).unwrap_or_else(|why| panic!("wf-agents.toml: {why}"));
-    let declared = tracked(&root, &specs);
-
-    let outside = undeclared_test_modules(&entries, &files);
+    let mut outside = undeclared_test_modules(&entries, files);
+    for (path, one) in &scanned {
+        if one.test && files.contains(*path) && !outside.contains(*path) {
+            outside.push((*path).clone());
+        }
+    }
+    let mut failures = Vec::new();
     if !outside.is_empty() {
         let lines: Vec<String> = outside
             .iter()
             .map(|path| {
                 format!(
                     "{}: a test module must be named `tests.rs` or lie under a `tests/` directory",
-                    path.strip_prefix(&root).unwrap_or(path).display()
+                    path.strip_prefix(root).unwrap_or(path).display()
                 )
             })
             .collect();
@@ -1130,8 +1161,7 @@ fn every_test_module_is_a_declared_test_path() {
             lines.join("\n")
         ));
     }
-
-    let by_path = path_test_modules(&root, &scanned, &declared);
+    let by_path = path_test_modules(root, &scanned, declared);
     if !by_path.is_empty() {
         failures.push(format!(
             "{} test modules are declared with a `#[path]` to a file that is not a test path; point the `#[path]` at a \
@@ -1140,7 +1170,20 @@ fn every_test_module_is_a_declared_test_path() {
             by_path.join("\n")
         ));
     }
+    failures
+}
 
+#[test]
+fn every_test_module_is_a_declared_test_path() {
+    let root = root();
+    // Every Rust source of the crates, test paths included, for the `#[path]` modules; the sources that are not test
+    // paths, for the names.
+    let all = tracked(&root, &[":(glob)crates/**/*.rs".to_string()]);
+    let files = sources(&root);
+    let declaration = text_of(&root.join("wf-agents.toml"));
+    let specs = declared_tests(&declaration).unwrap_or_else(|why| panic!("wf-agents.toml: {why}"));
+    let declared = tracked(&root, &specs);
+    let failures = test_module_failures(&root, &all, &files, &declared);
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
