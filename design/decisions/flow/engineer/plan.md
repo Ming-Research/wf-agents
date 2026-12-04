@@ -8,7 +8,7 @@ The conditions a work is accepted by may change while the work goes on, only a c
 - replaced: Locking the conditions once the first design set them, so that an agent could not quietly loosen them, was on main; the owner changed it, because locking was too strict, and a review found too loose can be tightened later.
 
 ### decision the-owner-is-asked-once-the-reviews-passed-the-plan
-Once its reviews passed the plan, Q1 or Q2, on the line that wrote it, asks the owner about each choice its task says is the owner's, each in a question of its own about what to do.
+Once its reviews passed the plan, Q1 or Q2, on the line that wrote it, asks the owner about each choice the standard every asking cell is given says is the owner's, each in a question of its own about what to do.
 - replaced: The plan's writer asking about each choice the tree's rules gave the owner, as it wrote the plan, was on main; the owner changed it, because nearly every item waited for answers to trifles, and most items should go through by themselves.
 - rejected: the owner proposed that the plan's reviews ask; the owner rejected it, because an answer would reach the plan's writer by way of another cell, while on the writer's own line it comes back to whoever made the choice.
 - rejected: an agent proposed a block of the plan's choices, of which a review of the whole project picks the owner's; the owner rejected it, because the choices of a design, the design tree and the protected files were to be kept apart, in a way that is simple.

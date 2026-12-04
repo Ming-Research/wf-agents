@@ -215,11 +215,12 @@ new session lacks it.
 30. A cell that may ask the owner a question has a datum of its own for its questions, which it writes and watches. A
     question asks for a choice and says whether the work waits for the answer (principle a-question-is-a-choice). The
     choices of a plan are put to the owner by the cell the flow has for it on the line that wrote the plan, once the
-    plan's reviews passed it; a study asks where its conclusion turns on a choice; any other cell asks only for what
-    the owner alone can give. The owner's answer is the option taken and nothing else, written as the next version of that
-    datum. A version that asks, whoever wrote it, is new to no cell: an answer is new to the cells that watch the
-    questions it answers, the cell whose questions they are and the one that took charge from it (28), and the one that
-    acts follows the option taken. A session reopened is filled with the answer as with any datum.
+    plan's reviews passed it; a study asks where its conclusion turns on a choice; any other cell asks only what the
+    standard in the words every asking cell is given allows. The owner's answer is the option taken and nothing else,
+    written as the next version of that datum. A version that asks, whoever wrote it, is new to no cell: an answer is
+    new to the cells that watch the questions it answers, the cell whose questions they are and the one that took charge
+    from it (28), and the one that acts follows the option taken. A session reopened is filled with the answer as with
+    any datum.
 
 31. An answer that changes nothing the cell goes by is kept, and is new to no cell (9): one that takes the option the
     cell recommends, to a question the work does not wait for. An answer that adds nothing is refused and kept
