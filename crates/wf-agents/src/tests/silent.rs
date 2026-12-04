@@ -558,17 +558,13 @@ impl<'ast> Visit<'ast> for Finder {
     }
 
     fn visit_impl_item(&mut self, i: &'ast ImplItem) {
-        if is_test(impl_item_attrs(i)) {
-            self.in_test(|finder| visit::visit_impl_item(finder, i));
-        } else {
+        if !is_test(impl_item_attrs(i)) {
             visit::visit_impl_item(self, i);
         }
     }
 
     fn visit_trait_item(&mut self, i: &'ast TraitItem) {
-        if is_test(trait_item_attrs(i)) {
-            self.in_test(|finder| visit::visit_trait_item(finder, i));
-        } else {
+        if !is_test(trait_item_attrs(i)) {
             visit::visit_trait_item(self, i);
         }
     }
