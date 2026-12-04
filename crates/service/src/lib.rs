@@ -2744,6 +2744,7 @@ mod tests {
             ..work::Took::NOTHING
         };
         let forked = |left| Forked {
+            into: "found".to_string(),
             answer: None,
             text: "It said this.".to_string(),
             took: cost,
