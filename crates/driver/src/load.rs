@@ -380,7 +380,7 @@ mod tests {
     // one no runner took has no place in it.
     #[test]
     fn the_history_of_a_machine_holds_only_the_waits_of_the_jobs_that_ran_on_it() {
-        let readings = vec![reading(vec![
+        let readings = [reading(vec![
             job(Some("14900k"), Some(4_000)),
             job(Some("github"), Some(9_000)),
             job(None, Some(7_000)),

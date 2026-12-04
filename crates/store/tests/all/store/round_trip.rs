@@ -987,6 +987,9 @@ fn a_jobs_conclusion_a_test_with_no_time_and_a_merge_load_back_as_they_were() {
         queued_millis: None,
         passed,
         named_check,
+        machine: None,
+        runner: None,
+        created_at: None,
     };
     let test = |name: &str, passed, millis| work::timed::Test {
         unit: "carry".to_string(),
