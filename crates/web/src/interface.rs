@@ -693,13 +693,10 @@ async fn fork(State(handle): State<Handle>, path: Result<Path<(u64, u64)>, PathR
         Ok(asked) => asked,
         Err(e) => return fail(StatusCode::BAD_REQUEST, format!("The fork asked cannot be read: {e}.")),
     };
-    if asked.question.trim().is_empty() {
-        return fail(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "The question says nothing.".to_string(),
-        );
-    }
-    match handle.fork(number, run, asked.round, asked.question).await {
+    match handle
+        .fork(number, run, asked.round, (asked.question, asked.into))
+        .await
+    {
         Ok(Some(Ok(forked))) => Json(ForkPage::of(forked)).into_response(),
         Ok(Some(Err(why))) => fail(StatusCode::UNPROCESSABLE_ENTITY, why),
         Ok(None) => fail(StatusCode::NOT_FOUND, format!("There is no work {number}.")),

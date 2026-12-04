@@ -45,6 +45,7 @@ reads = [
   "tree_entries",
   "test_times",
   "test_runs",
+  "fork_runs",
   "expected_files",
   "needs_testing",
 ]
@@ -79,5 +80,7 @@ test_times = "latest"
 expected_files = "latest"
 # One version for each call of `run_tests`, so that each is given once.
 test_runs = "all"
+# One version for each call of `fork`, so that each is given once.
+fork_runs = "all"
 # Once said yes, it is kept while what made it so is still there.
 needs_testing = "latest"

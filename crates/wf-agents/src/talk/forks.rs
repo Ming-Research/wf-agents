@@ -13,10 +13,10 @@ pub(super) async fn ask_fork(
     work: u64,
     run: u64,
     round: Option<usize>,
-    question: String,
+    (question, into): (String, String),
 ) -> Result<String, String> {
     let path = format!("/api/v1/works/{work}/runs/{run}/forks");
-    let asked = ForkAsked { round, question };
+    let asked = ForkAsked { round, question, into };
     let page: ForkPage = send(address, Method::POST, &path, Some(&asked)).await?;
     Ok(forked_said(&page))
 }
@@ -48,6 +48,8 @@ pub fn forked_said(page: &ForkPage) -> String {
     if let Some(answer) = &answer {
         gather("", answer, &mut fields);
     }
+    // Whether the fork wrote in the block it was asked for is judged as the tool `fork` judges it.
+    let wrote = service::fork_written(page.answer.as_deref(), &page.into).is_some();
     match fields.is_empty() {
         true => out.push_str(&format!("The fork said:\n{}\n", cut(page.text.trim()))),
         false => {
@@ -55,6 +57,9 @@ pub fn forked_said(page: &ForkPage) -> String {
                 out.push_str(&format!("{key}:\n{}\n", cut(&text)));
             }
         }
+    }
+    if !wrote {
+        out.push_str(&format!("\nThe fork wrote nothing in `{}`.\n", page.into));
     }
     out.push_str(&format!("\nIt cost ${:.4}.\n", page.usd_micros as f64 / 1e6));
     if page.left > 0 {
@@ -148,7 +153,11 @@ mod tests {
 
     fn page() -> ForkPage {
         ForkPage {
-            answer: Some(r#"{"outcome":{"dealt_with":[],"observations":["Read two ways."],"outputs":{}}}"#.to_string()),
+            into: "found".to_string(),
+            answer: Some(
+                r#"{"outcome":{"dealt_with":[],"observations":["Read two ways."],"outputs":{"found":"Two ways."}}}"#
+                    .to_string(),
+            ),
             text: String::new(),
             usd_micros: 41_000,
             read: Some(9_000),
@@ -167,8 +176,9 @@ mod tests {
     fn a_forks_answer_is_said_field_by_field_with_its_cost_and_the_share_of_the_session_read_from_the_cache() {
         assert_eq!(
             forked_said(&page()),
-            "outcome.observations:\nRead two ways.\n\nIt cost $0.0410.\nIts first request read 90% of the session from \
-             the cache (9000 of the 10000 tokens it held).\nThe answer is kept in /k/7-1.fork.1.answer.\n"
+            "outcome.observations:\nRead two ways.\noutcome.outputs.found:\nTwo ways.\n\nIt cost $0.0410.\nIts first \
+             request read 90% of the session from the cache (9000 of the 10000 tokens it held).\nThe answer is kept in \
+             /k/7-1.fork.1.answer.\n"
         );
         let under = ForkPage {
             read: Some(3_000),
@@ -237,6 +247,32 @@ mod tests {
             "It cost $0.0410.\nIts program left 2 processes running in its group as it ended, which were stopped.\n"
         ));
         assert!(!forked_said(&page()).contains("running in its group"));
+    }
+
+    // A fork that wrote nothing in the block it was asked to write in has that said after what it wrote elsewhere, as the
+    // block it names is in the outcome's outputs; a block that holds only blanks, one that is another block's, and a return
+    // that is no JSON are none of them an answer. Fails where the answer is shown as normal.
+    #[test]
+    fn a_fork_that_wrote_nothing_in_the_block_it_was_asked_for_is_said_to_have_written_nothing() {
+        let said = |answer: Option<&str>| {
+            forked_said(&ForkPage {
+                answer: answer.map(str::to_string),
+                ..page()
+            })
+        };
+        let nothing = "The fork wrote nothing in `found`.";
+        assert!(!said(None).is_empty() && said(None).contains(nothing));
+        assert!(!forked_said(&page()).contains(nothing));
+        for outputs in [
+            r#"{}"#,
+            r#"{"found":"  "}"#,
+            r#"{"found":3}"#,
+            r#"{"notes":"Elsewhere."}"#,
+        ] {
+            let answer = format!(r#"{{"outcome":{{"dealt_with":[],"observations":["Read."],"outputs":{outputs}}}}}"#);
+            let said = said(Some(&answer));
+            assert!(said.contains(&format!("\n{nothing}\n")), "{outputs}: {said}");
+        }
     }
 
     #[test]

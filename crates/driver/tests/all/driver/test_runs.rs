@@ -9,6 +9,15 @@ use super::*;
 
 /// A flow of a cell that asks for calls and reads the datum of them, and the merge after it.
 fn runs() -> Compiled {
+    runs_from(
+        driver::timed::TEST_RUNS,
+        "call = \"Call {n}, asked as {request}. It gave:\\n{result}\"\n\
+         cut = \"(cut: {given} of {size})\"\n",
+    )
+}
+
+/// The flow of [`runs`] whose datum of the calls comes from this source, written in these words.
+pub(super) fn runs_from(from: &str, writes: &str) -> Compiled {
     let flow = r#"
         name = "runs"
         order = ["write", "merge"]
@@ -18,18 +27,14 @@ fn runs() -> Compiled {
         calls = 8
     "#;
     let waits = flow::waits_file();
+    let calls = format!("from = \"{from}\"\n\n[writes]\n{writes}");
     let parts = [
         (waits.as_str(), include_str!("../../../../../flow/agents/waits.toml")),
         ("lines/main.toml", ""),
         ("blocks/text.toml", ""),
         ("blocks/merged.toml", "shown = true\n"),
         START_BLOCK,
-        (
-            "blocks/calls.toml",
-            "from = \"test_runs\"\n\n[writes]\n\
-             call = \"Call {n}, asked as {request}. It gave:\\n{result}\"\n\
-             cut = \"(cut: {given} of {size})\"\n",
-        ),
+        ("blocks/calls.toml", calls.as_str()),
     ];
     let write = r#"
         title = "Write"
@@ -62,7 +67,7 @@ fn runs() -> Compiled {
         files: test_support::texts(&parts),
     };
     let has = Has {
-        sources: [driver::START.to_string(), driver::timed::TEST_RUNS.to_string()].into(),
+        sources: [driver::START.to_string(), from.to_string()].into(),
         acts: ["merge".to_string()].into(),
         ..Default::default()
     };
@@ -70,7 +75,7 @@ fn runs() -> Compiled {
 }
 
 /// The versions of the datum, as their content.
-fn versions(h: &H, work: WorkNumber) -> Vec<String> {
+pub(super) fn versions(h: &H, work: WorkNumber) -> Vec<String> {
     let kept = h.d().work(work).expect("the work").work;
     let block = BlockId::from("calls");
     (kept.records.written.iter())
@@ -80,7 +85,7 @@ fn versions(h: &H, work: WorkNumber) -> Vec<String> {
 }
 
 /// The run of the work asks for this tool with this input, and the call has this result.
-fn calls(h: &mut H, work: WorkNumber, tool: &str, input: &str, result: &str) {
+pub(super) fn calls(h: &mut H, work: WorkNumber, tool: &str, input: &str, result: &str) {
     let ask = Ask::Tool {
         name: tool.to_string(),
         input: input.to_string(),
@@ -131,7 +136,12 @@ a passed."#;
         "the result's end of whitespace is left off"
     );
     calls(&mut h, work, "query", r#"{"sql":"select 1"}"#, "1");
-    assert_eq!(versions(&h, work), [first], "a call of another tool is no version");
+    calls(&mut h, work, driver::timed::FORK, "{}", "found:\nTwo.");
+    assert_eq!(
+        versions(&h, work),
+        [first],
+        "a call of another tool, `fork` among them, is no version"
+    );
     calls(&mut h, work, driver::timed::RUN_TESTS, "{}", "Nothing was run: {n}");
     let second = "Call 2, asked as {}. It gave:\nNothing was run: {n}";
     assert_eq!(

@@ -211,3 +211,54 @@ alone does not give it back.
 finds there: `measure/situations-search` was not run with it. The small flow's test has the bounds of the last row
 (`SMALL_FLOW_BOUNDS` in `crates/context/tests/histories.rs`), the tool's stay as the decision
 the-situations-tool-writes-the-situations-a-search-reached has them.
+
+## 10. The first entry of each agent's cell, measured on 2026-12-04 (item #406)
+
+What was asked: can `wf-agents flow situations --first` find the first entry of every agent's cell of the engineer flow
+in under 5 s, in a release build, where the whole search takes about 30 s (section 4)? It would be rejected if any cell
+were not found or the median were 5 s or more. The measurement `situations-search` was to answer it.
+
+(measured) The measurement could not be run. A request that named it on commit 5154a27eb, which declared it in
+`wf-agents.toml` and had its script, was answered `Nothing was run: the project declares no measurement
+situations-search; it declares rust-build`: the engine knows the measurements of main's declaration, so a work cannot
+declare one for itself. The declaration and the script were taken back (the branch holds neither).
+
+(measured, fast run 47309408198, commit 329af9698, not on the branch) A test of the command's own `write` over the
+engineer flow with `--first`, the tool's bounds and no project checkout, ran in the CI profile (not a release build):
+
+| What | Value |
+|---|---|
+| Agent's cells found | 14 of 14: R0, R1, R2, D1, D2, P1, P2, Q1, Q2, I1, T1, T2, T3, T4 |
+| Rounds carried out, states kept, histories dropped | 660, 553, 0 |
+| The test, whole | 2.592 s |
+
+What each cell is first sent, in words (characters), as the command said it:
+
+| Cell | System prompt | First message |
+|---|---|---|
+| R0 | 3706 (20560) | 239 (1373) |
+| R1 | 3706 (20560) | 1216 (6652) |
+| R2 | 3706 (20560) | 262 (1568) |
+| D1 | 3706 (20560) | 1082 (6056) |
+| D2 | 3706 (20560) | 286 (1762) |
+| P1 | 3706 (20560) | 513 (3091) |
+| P2 | 3706 (20560) | 402 (2325) |
+| Q1 | 3706 (20560) | 776 (4353) |
+| Q2 | 3706 (20560) | 784 (4419) |
+| I1 | 3706 (20560) | 1144 (6373) |
+| T1 | 3706 (20560) | 535 (3286) |
+| T2 | 3706 (20560) | 835 (5076) |
+| T3 | 3706 (20560) | 575 (3457) |
+| T4 | 3706 (20560) | 562 (3388) |
+
+(inferred) The release build is under the 5 s: on c2f830af1 the engineer flow's test, which runs the whole search, took
+208.054 s in the CI profile and the tool took 32.118 s in a release build (section 4), so the CI profile reads about six
+times the release, and 2.6 s in it is under half a second in release. The criterion's two parts hold on this reading: every cell was found, and the time is
+far under 5 s. A release build of `--first` was not timed.
+
+(read) 660 rounds are 3 % of the 22000 the whole search carries out, and the search ends as soon as each cell has its
+first entry (`witness::Search::ended`), so it does not run on to the plateau.
+
+The test is not kept: a test that ran the search at every change was taken out by the owner for what it cost
+(decision `the-situations-tool-writes-the-situations-a-search-reached`), and the command itself fails, naming a cell,
+where a change of the flow makes a cell's first entry not found.

@@ -124,9 +124,11 @@ of each part.
    with the context manager entering each round, by an action set of its own, seeded and bounded. For each situation it
    keeps a script that carries such a round out on a fresh work, so that each situation is a round a work reached and
    no rule of what a cell can be entered in is kept in step by hand (decision
-   the-situations-tool-writes-the-situations-a-search-reached). The search's own tests run scripts on the small flow
-   of the context crate's tests: a script run again enters the same rounds in the same situations, alone or beside
-   others. A fault of a flow's routing, wherever it was seen, is written as a test of the case that shows
+   the-situations-tool-writes-the-situations-a-search-reached). With `--first` it writes only the situation each cell
+   was first entered in, from a search that ends once each cell was entered, and says how many words and characters the
+   system prompt and the first message are; a cell with no first entry fails the command, naming it. The search's own
+   tests run scripts on the small flow of the context crate's tests: a script run again enters the same rounds in the
+   same situations, alone or beside others. A fault of a flow's routing, wherever it was seen, is written as a test of the case that shows
    it (4).
 
 6. **The edge with the outside.** The carriers are run against what the engine does not control: git, in a
@@ -262,7 +264,9 @@ of each part.
     stands what in a real run would show it, which the trial looks for.
 
 24. Before it is installed, a cell whose words changed has been through what principle
-    change-cells-on-what-their-forks-bear-out asks (27).
+    change-cells-on-what-their-forks-bear-out asks (27): the work that changes them asks the forks itself, by the tool
+    `fork`, of a past round that went wrong, and writes each answer into its evidence, which the test review checks
+    against `fork_runs`.
 
 25. A trial begins with one work and every other paused, and works go side by side only once the rounds of one show
     nothing new: a fault met by several works at once is paid for in each (Article 3).
@@ -285,7 +289,13 @@ of each part.
     why it acted as it did is refused whole by the model's safety check (it happened on 2026-11-08). Each fork is sent a
     first message, the same for every fork of the round, before its question, so that the first fork writes the
     session's history to the prompt cache and the forks asked after it read it; what a fork cost is kept with the work,
-    in what it spent.
+    in what it spent. A fork names the block of the session's return that holds a text, `--into`, and writes its answer
+    there, saying why where it has nothing to point out: one that wrote nothing in it is said to have written nothing.
+    A cell of the engineer flow asks the same by the tool `fork`, of a work that has ended, since a fork holds the lock
+    of its session's line and a round of a work under way would wait for it; the engine keeps each call and what it
+    gave as the datum `fork_runs`, which the test review reads beside what the change's evidence says of it. What a
+    model reads of the tool's words and of the sentence that names the block can be tried only on a fork of a past round
+    once the words are installed, since the engine runs a commit of main.
 
     Where an agent did what its cell did not mean, the words are traced before they change. Each guess at which
     words led it there is written down first, with those words. A fork of its session, from the end of the round it
