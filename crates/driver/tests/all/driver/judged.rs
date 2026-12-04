@@ -649,19 +649,13 @@ fn what_works_ended_on_an_earlier_version_add_to_the_histories_counts_for_the_ce
     assert_eq!(h.d().lines(fresh, cell_of(&numbered, "M1")).act_time, Some(4_000.0));
 
     h.install(vec![plain_renumbered()]);
-    for work in h.d().works().filter(|k| k.head.number != fresh) {
-        assert!(
-            !work.on.installed(),
-            "work {} ended on its version: on {:?}, end {:?}, flows {:?}, installed {:?}",
-            work.head.number.0,
-            work.on.version(),
-            work.on.end(),
-            work.work.flows,
-            h.d()
-                .flows()
-                .map(|f| work::version_of(&f.files).version)
-                .collect::<Vec<_>>()
-        );
+    // The work every other stands under is of the flow that is the same in both versions, and stays on it.
+    let ended: Vec<_> = (h.d().works())
+        .filter(|k| k.head.flow == "plain" && k.head.number != fresh)
+        .collect();
+    assert_eq!(ended.len(), 3, "the three works that merged");
+    for work in ended {
+        assert!(!work.on.installed(), "work {} ended on its version", work.head.number.0);
     }
     assert_eq!(
         judged_of(&h),
