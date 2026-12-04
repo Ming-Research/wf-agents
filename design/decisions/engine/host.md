@@ -77,6 +77,11 @@ The engine keeps the step seconds of each fast run and of each commit of main a 
 - rejected: an agent proposed saying a rise at a commit no work merged only on the page of observations; the owner rejected it, because a rise should be seen whoever merged it.
 - rejected: an agent proposed a standard set by hand, a rise of X in a hundred over N merges, to say a growth through the whole history; the owner rejected it, because the rule that says jumps and a growth after a steady stretch is kept (data: `research/step-line-on-nightly-readings-simulated.md`).
 
+### decision a-ci-machines-load-is-judged-from-the-engines-own-waits-and-jobs
+The engine judges a CI machine's load by the waits it makes, the jobs it keeps and the turns it gives measurements, reads nothing on a timer, and says a load past its own history in an observation.
+- rejected: an agent proposed also reading the machine's runners every 5 minutes, to keep each runner's busy history for the whole day; the owner rejected it, because it costs 24 to 144 more GitHub requests an hour (0.5% to 2.9% of 5,000), a timer loop, two tables and some permissions.
+- rejected: an agent proposed also listing every run of the repository and reading their jobs, to put other pull requests and workflows on runs and jobs; the owner rejected it, because it costs about 400 requests an hour at the busiest (over 8% of 5,000) and reads other projects' repositories.
+
 ### decision a-merge-request-is-kept-before-it-is-sent
 The engine keeps each merge request before it sends it, and each answer it learns for certain: the host's refusal, the end the host gives the request, or a read of the pull request merged or closed.
 - rejected: an agent proposed telling the engine of a merge request once it is sent, as every telling is; the owner rejected it, because the engine stopping between the request and its record leaves none of a request in flight, and a cancel is taken with the merge on main.

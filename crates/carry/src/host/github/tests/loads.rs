@@ -61,15 +61,16 @@ async fn waits_for_a_runner(runners: (Layer, Option<Layer>), told: bool) -> Wait
         false => Stop::never(),
     };
     let place = hub.place();
+    let branch = branch(&place);
     let asked = named(&["tools::tests::a"], &[]);
+    let repository = Mutex::new(());
     let starting = async {
         stopped_once_asked(&hub, 1).await;
         until("the runners asked after twice", || hub.github().runners_asked() >= 2).await;
         hub.github().start_runs();
     };
     let (said, ()) = tokio::join!(
-        hub.host
-            .run_tests(&branch(&place), &asked, hub.call(), &Mutex::new(()), &mut stop),
+        hub.host.run_tests(&branch, &asked, hub.call(), &repository, &mut stop),
         starting
     );
     tokio::time::resume();
@@ -164,15 +165,16 @@ async fn a_run_on_githubs_own_machines_says_nothing_of_a_machine() {
     let reply = service::RoundReply::new(WORK, RunId(1), to);
     let mut stop = Stop::never().hosting(reply.hosting());
     let place = hub.place();
+    let branch = branch(&place);
     let asked = named(&["tools::tests::a"], &[]);
+    let repository = Mutex::new(());
     let starting = async {
         stopped_once_asked(&hub, 1).await;
         until("the runs looked at twice", || hub.github().looked().len() >= 2).await;
         hub.github().start_runs();
     };
     let (said, ()) = tokio::join!(
-        hub.host
-            .run_tests(&branch(&place), &asked, hub.call(), &Mutex::new(()), &mut stop),
+        hub.host.run_tests(&branch, &asked, hub.call(), &repository, &mut stop),
         starting
     );
     tokio::time::resume();
@@ -201,10 +203,10 @@ async fn measures(runners: Option<(Layer, Option<Layer>)>) -> (Result<Option<Str
     let reply = service::CallReply::new(WORK, CallId(7), to);
     let mut stop = Stop::never().hosting(reply.hosting());
     let place = hub.place();
+    let branch = branch(&place);
     let asked = measured(&["compare"]);
-    let run = hub
-        .host
-        .run_tests(&branch(&place), &asked, hub.call(), &Mutex::new(()), &mut stop);
+    let repository = Mutex::new(());
+    let run = hub.host.run_tests(&branch, &asked, hub.call(), &repository, &mut stop);
     let ended = match runners {
         None => run.await,
         // No runner takes the run, and none of its kind is online: the measurement is given up as never started.

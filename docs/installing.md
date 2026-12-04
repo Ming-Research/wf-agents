@@ -137,7 +137,7 @@ are on GitHub, and is set up once, by the owner of the account that holds those 
 1. Make the App under that account (its settings, then Developer settings, then GitHub Apps), with no webhook, and
    give it these permissions: on repositories, Actions, Contents, Pull requests and Workflows read and write, and
    Checks and Commit statuses read; on the organisation, Self-hosted runners read, so that the engine can tell whether
-   a runner is online.
+   a runner is online and busy, which it says of a machine's load beside the waits and jobs it keeps.
 2. Install it on the account, for every repository the engine reaches: each project's, and the one the copies are kept
    in.
 3. Make a private key on the App's page, and keep the file on the machine the engine runs on, readable by the user the
