@@ -43,7 +43,7 @@ use service::{
 };
 use store::{ItemNumber, Storage, Store, WorkNumber};
 use tokio::sync::oneshot;
-use work::{Ask, Call, RanOn, Spent, Time, Work};
+use work::{Ask, Call, RanOn, Spent, Time, Took, Work};
 
 /// An item of the trial flow with a request, depending on these items, added paused: its work begins nothing until it is
 /// let on.
@@ -233,24 +233,24 @@ struct ForkScript {
 }
 
 /// What a fork the engine ended on took, as the carrier says where the loop asks it.
-pub fn what_a_left_fork_took() -> Spent {
-    Spent {
+pub fn what_a_left_fork_took() -> Took {
+    Took {
         usd_micros: 33_000,
         uncached_tokens: 7,
         cached_tokens: 1_000,
         output_tokens: 9,
-        ..Spent::NOTHING
+        ..Took::NOTHING
     }
 }
 
 /// What a fork that waited and was cut took.
-pub fn what_a_cut_fork_took() -> Spent {
-    Spent {
+pub fn what_a_cut_fork_took() -> Took {
+    Took {
         usd_micros: 12_000,
         uncached_tokens: 5,
         cached_tokens: 500,
         output_tokens: 4,
-        ..Spent::NOTHING
+        ..Took::NOTHING
     }
 }
 
@@ -386,7 +386,10 @@ impl Trial {
         let pings = self.pings.as_ref().expect("sessions kept warm");
         let (_, reply) = pings.lock().expect("the pings").remove(0);
         reply.ended(Spent {
-            cached_tokens: 14_000,
+            took: Took {
+                cached_tokens: 14_000,
+                ..Took::NOTHING
+            },
             ..Spent::NOTHING
         });
     }
@@ -837,7 +840,7 @@ impl Rounds for Warm {
                     .expect("the way to cut it is not dropped");
                 return Err(service::ForkFailed {
                     why: "The fork's program was stopped before it ended.".to_string(),
-                    spent: Some(what_a_cut_fork_took()),
+                    took: Some(what_a_cut_fork_took()),
                     left: 0,
                 });
             }
@@ -847,7 +850,7 @@ impl Rounds for Warm {
             // once it is to stop.
             let ran = match &answer {
                 Ok(_) => true,
-                Err(failed) => failed.spent.is_some(),
+                Err(failed) => failed.took.is_some(),
             };
             if ran {
                 fork.began
@@ -862,7 +865,7 @@ impl Rounds for Warm {
     fn fork_left(
         &self,
         left: service::ForkLeft,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Spent> + Send + '_>> {
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Took> + Send + '_>> {
         self.forks.script.lock().expect("the forks").lefts.push(left);
         Box::pin(async { what_a_left_fork_took() })
     }

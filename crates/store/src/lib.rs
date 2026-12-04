@@ -86,7 +86,8 @@ pub use nightly::{
     NightlyFound, NightlyJob, NightlyRead, NightlyRun, NightlyState, NightlyTest, NightlyTests, NightlyUnbuilt,
 };
 pub use observations::{
-    FromRound, NewObservation, NotMade, Observation, ObservationChange, Observations, Refusal, SlowStep, TagCount,
+    FromRound, Listing, NewObservation, NotMade, Observation, ObservationChange, Observations, Refusal, Selection,
+    SlowStep, TagCount,
 };
 pub use talks::{Message, Talk, TalkListed, TalkStanding, Talks, Unanswered, Who};
 
@@ -890,7 +891,7 @@ impl Storage for Store {
     }
 
     fn engine_observations(&self) -> Result<Vec<Observation>, Fault> {
-        Observations::read_kept(&self.db, true)
+        Observations::read_kept(&self.db, true, &crate::Selection::everything()).map(|listing| listing.shown)
     }
 
     fn slots_set(&self) -> Result<Vec<SlotsRecord>, Fault> {

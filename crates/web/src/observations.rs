@@ -2,7 +2,11 @@
 //! owner do with them, as `client/src/observations-api.ts` and the commands `wf-agents observations`,
 //! `wf-agents add-observation`, `wf-agents change-observations` and `wf-agents tags` ask for them:
 //!
-//! - `GET /api/v1/observations`: every observation not deleted, the newest first ([`ObservationsPage`]).
+//! - `GET /api/v1/observations`: every observation not deleted, the newest first ([`ObservationsPage`]); with
+//!   `?unhandled=true` those an item that is not cancelled took in are left out, with `tag=` those that carry the tag,
+//!   with `project=` those of the project, with `from=` those numbered that or lower, and with `limit=` only the first
+//!   that many are given, with the counts of what each left out ([`Asked`]). The text of an observation is read only
+//!   for those given. A query that cannot be read is answered with 400.
 //! - `POST /api/v1/observations`: an architect adds one ([`NewObservation`]): answers with its number
 //!   ([`ObservationAdded`]); 422 where the project it is of or the one that reported it is none the settings name,
 //!   where its text has no words, or where its title or a tag is none that may be given.
@@ -20,13 +24,15 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::body::Bytes;
-use axum::extract::State;
+use axum::extract::rejection::QueryRejection;
+use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{get, post};
+use flow::agents::capital;
 use serde::{Deserialize, Serialize};
 use service::{Handle, Levels, Projects};
-use store::{ItemNumber, ObservationChange, Observations, Refusal, tag_is_bad};
+use store::{ItemNumber, ObservationChange, Observations, Refusal, Selection, tag_is_bad};
 
 use crate::fail;
 
@@ -54,10 +60,44 @@ pub fn router(handle: Handle, store: PathBuf, levels: Levels, projects: Projects
         })
 }
 
-/// Every observation not deleted, the newest first.
+/// The observations asked for, the newest first, with what each step of the asking left out: how many are kept and not
+/// deleted, how many of them are of the tag and the project and, where asked, not handled, how many of those are
+/// numbered `from` or lower, and the number of the first that `limit` left out. The page asks for none of them and is
+/// given every observation not deleted; the command line says what was left out from the counts.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ObservationsPage {
     pub observations: Vec<Observation>,
+    pub kept: usize,
+    pub matching: usize,
+    pub down: usize,
+    pub next: Option<u64>,
+}
+
+/// Which observations the list gives: all of them where none of this is asked.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Asked {
+    /// Leave out those an item that is not cancelled took in. It is `unhandled` and not `all` so that a request with no
+    /// query value gives every observation not deleted, those handled too, which is what the page reads; the command
+    /// line asks for it unless it is given `--all`.
+    #[serde(default)]
+    pub unhandled: bool,
+    pub tag: Option<String>,
+    pub project: Option<String>,
+    pub from: Option<u64>,
+    pub limit: Option<usize>,
+}
+
+impl Asked {
+    fn selection(self) -> Selection {
+        Selection {
+            all: !self.unhandled,
+            tag: self.tag,
+            project: self.project,
+            from: self.from,
+            limit: self.limit,
+        }
+    }
 }
 
 /// An observation: its number, what it says, its title and tags, the projects it is of and was reported by, where a
@@ -242,10 +282,23 @@ async fn on_store<T: Send + 'static>(
     }
 }
 
-async fn all(State(inner): State<Inner>) -> Response {
-    match on_store(&inner, |observations| observations.all()).await {
-        Ok(all) => Json(ObservationsPage {
-            observations: all.iter().map(Observation::of).collect(),
+async fn all(State(inner): State<Inner>, asked: Result<Query<Asked>, QueryRejection>) -> Response {
+    let selection = match asked {
+        Ok(Query(asked)) => asked.selection(),
+        Err(rejection) => {
+            return fail(
+                StatusCode::BAD_REQUEST,
+                format!("The request cannot be read: {}.", rejection.body_text()),
+            );
+        }
+    };
+    match on_store(&inner, move |observations| observations.list(&selection)).await {
+        Ok(listing) => Json(ObservationsPage {
+            observations: listing.shown.iter().map(Observation::of).collect(),
+            kept: listing.kept,
+            matching: listing.matching,
+            down: listing.down,
+            next: listing.next,
         })
         .into_response(),
         Err(words) => fail(
@@ -271,15 +324,6 @@ async fn tags(State(inner): State<Inner>) -> Response {
             StatusCode::INTERNAL_SERVER_ERROR,
             format!("The tags of the observations cannot be shown: {words}."),
         ),
-    }
-}
-
-/// The words with their first letter a capital.
-fn capital(words: &str) -> String {
-    let mut chars = words.chars();
-    match chars.next() {
-        Some(first) => first.to_uppercase().chain(chars).collect(),
-        None => String::new(),
     }
 }
 
