@@ -693,18 +693,6 @@ async fn fork(State(handle): State<Handle>, path: Result<Path<(u64, u64)>, PathR
         Ok(asked) => asked,
         Err(e) => return fail(StatusCode::BAD_REQUEST, format!("The fork asked cannot be read: {e}.")),
     };
-    if asked.question.trim().is_empty() {
-        return fail(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "The question says nothing.".to_string(),
-        );
-    }
-    if asked.into.trim().is_empty() {
-        return fail(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "The block the answer is written in is not named.".to_string(),
-        );
-    }
     match handle
         .fork(number, run, asked.round, (asked.question, asked.into))
         .await

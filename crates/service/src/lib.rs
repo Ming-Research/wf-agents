@@ -2702,13 +2702,21 @@ async fn run_fork(
 }
 
 /// A fork of a round of a work, read from the driver as the work is kept: none where there is no such work, and inside,
-/// the fork, or why none can be asked. The round asked is the run's last that ran where none is named.
+/// the fork, or why none can be asked. The round asked is the run's last that ran where none is named. A question that
+/// says nothing, and no block to write the answer in, are refused first, for the command line and the tool alike: a fork
+/// is paid for with something to answer and somewhere to write it.
 fn fork_of(
     driver: &Driver,
     (work, run, round): (WorkNumber, RunId, Option<usize>),
     (question, into): (String, String),
     (began, cut): (ForkBegins, watch::Receiver<bool>),
 ) -> Option<Result<Fork, String>> {
+    if question.trim().is_empty() {
+        return Some(Err("The question says nothing.".to_string()));
+    }
+    if into.trim().is_empty() {
+        return Some(Err("The block the answer is written in is not named.".to_string()));
+    }
     let kept = driver.work(work)?;
     let ran = (kept.work.ran.iter()).filter(|r| r.run == run).map(|r| r.round).max();
     let Some(round) = round.or(ran) else {
