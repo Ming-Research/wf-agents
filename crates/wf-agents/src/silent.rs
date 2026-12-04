@@ -1400,6 +1400,19 @@ fn a_path_in_an_inline_module_is_taken_from_the_inline_modules_directory() {
 }
 
 #[test]
+fn a_path_outside_an_inline_module_is_taken_from_the_files_directory_in_any_file() {
+    // The Rust reference: a `#[path]` on a module that is not inside an inline module is relative to the directory of
+    // the source file, whatever the kind of file. In `foo.rs` it names `src/x.rs`, not `src/foo/x.rs`.
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+    let foo = dir.path().join("src/foo.rs");
+    std::fs::create_dir_all(foo.parent().unwrap_or(dir.path())).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(&foo, "#[cfg(test)]\n#[path = \"x.rs\"]\nmod m;\n").unwrap_or_else(|e| panic!("{e}"));
+    let scanned = read_scans(std::slice::from_ref(&foo));
+    let found = path_test_modules(dir.path(), &scanned, &[dir.path().join("src/x.rs")]);
+    assert!(found.is_empty(), "{found:?}");
+}
+
+#[test]
 fn the_sources_the_guard_reads_are_the_crates_less_what_the_declaration_names_as_tests() {
     let root = root();
     let files = sources(&root);
