@@ -865,9 +865,9 @@ fn dir_name(path: &Path, up: usize) -> &str {
 }
 
 /// Whether a source is a mod-rs file, as the Rust reference names them, so that its modules are in its own directory:
-/// a `mod.rs`, a `build.rs`, or a crate root. A crate root is `src/lib.rs` or `src/main.rs`, a file of `src/bin`, a file
-/// of Cargo's other target directories (`examples`, `benches`, `tests`) beside `src`, or a `main.rs` in a directory of
-/// such a target. A directory of those names inside `src` is no target, so its files are not roots.
+/// a `mod.rs`, a `build.rs`, or a crate root. A crate root is `src/lib.rs` or `src/main.rs`, a file of `src/bin`, a
+/// file of Cargo's other target directories (`examples`, `benches`, `tests`) beside `src`, or a `main.rs` in a
+/// directory of such a target. A directory of those names inside `src` is no target, so its files are not roots.
 fn mod_rs(path: &Path) -> bool {
     let name = dir_name(path, 0);
     let (dir, outer) = (dir_name(path, 1), dir_name(path, 2));
@@ -1671,8 +1671,8 @@ fn the_sources_the_guard_reads_are_the_crates_less_what_the_declaration_names_as
 }
 
 /// Rust takes the Unicode white space of `Pattern_White_Space` as white space between tokens (the Rust reference,
-/// "Whitespace"): a vertical tab, a next line, the two bidi marks and the two line separators. `gap` skips ASCII white
-/// space only, so the prefilter would pass over a test module that one of these comes before, or comes after `mod`.
+/// "Whitespace"): a vertical tab, a next line, the two bidi marks and the two line separators. The prefilter must
+/// pass a declaration with one of these before the module, or after `mod`, so each is a form in the sample below.
 #[test]
 fn the_prefilter_passes_the_white_space_that_rust_allows_before_a_module() {
     let forms = [
