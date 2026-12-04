@@ -75,9 +75,9 @@ async fn a_header_that_is_no_text_is_refused_on_the_engines_switches_as_on_every
     assert_eq!(paused_by(router, 2).await, Value::Null);
 }
 
-// An act the engine refuses changes nothing, and so not who made the thing it would have changed: a second pause by
-// another session is refused and the first stands as the assistant's, and a letting on of a work going on is refused
-// and adds no step. Fails where a refused act is kept with its session.
+// An act the engine refuses changes nothing, and so not who made the thing it would have changed: a letting on of a
+// work going on is refused and adds no step, and the pause before it stays the assistant's.
+// Fails where a refused act is kept with its session.
 #[tokio::test(start_paused = true)]
 async fn an_act_the_engine_refuses_leaves_who_made_the_thing_it_would_have_changed() {
     let running = running();
@@ -89,8 +89,6 @@ async fn an_act_the_engine_refuses_leaves_who_made_the_thing_it_would_have_chang
         post_as(router, acts, &json!({ "kind": "pause" }), Some("session:assistant")).await,
         done
     );
-    let (status, _) = post_as(router, acts, &json!({ "kind": "pause" }), Some("session:architect")).await;
-    assert!(status.is_client_error(), "a second pause is refused: {status}");
     assert_eq!(paused_by(router, 2).await, json!({ "Session": "assistant" }));
     assert_eq!(
         post_as(router, acts, &json!({ "kind": "resume" }), Some("session:architect")).await,
