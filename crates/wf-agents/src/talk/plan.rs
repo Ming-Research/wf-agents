@@ -46,6 +46,14 @@ pub(super) async fn ask_graph(
     Ok(graph_said(&graph, depth, way))
 }
 
+/// Changes of the plan made together: at one time, for one reason, by one maker, each said.
+struct Group<'a> {
+    time: u64,
+    why: Option<&'a str>,
+    by: Option<&'a service::Actor>,
+    said: Vec<String>,
+}
+
 /// What changed in the plan since the mark, a line for each group of changes made together, oldest first, then how
 /// many more there are, and how to ask again from here.
 pub(super) fn plan_changes(answer: &PlanChanges, marked: bool) -> String {
@@ -57,7 +65,7 @@ pub(super) fn plan_changes(answer: &PlanChanges, marked: bool) -> String {
         });
     }
     // Changes made together share a time, a reason and a maker, and are said on one line.
-    let mut groups: Vec<(u64, Option<&str>, Option<&work::Actor>, Vec<String>)> = Vec::new();
+    let mut groups: Vec<Group<'_>> = Vec::new();
     for line in &answer.lines {
         let what = match &line.what {
             PlanChange::Added {
@@ -100,18 +108,28 @@ pub(super) fn plan_changes(answer: &PlanChanges, marked: bool) -> String {
             ),
         };
         match groups.last_mut() {
-            Some((time, why, by, said))
-                if *time == line.time && *why == line.why.as_deref() && *by == line.by.as_ref() =>
+            Some(group)
+                if group.time == line.time && group.why == line.why.as_deref() && group.by == line.by.as_ref() =>
             {
-                said.push(what)
+                group.said.push(what)
             }
-            _ => groups.push((line.time, line.why.as_deref(), line.by.as_ref(), vec![what])),
+            _ => groups.push(Group {
+                time: line.time,
+                why: line.why.as_deref(),
+                by: line.by.as_ref(),
+                said: vec![what],
+            }),
         }
     }
-    for (time, why, by, said) in groups {
+    for group in groups {
         // default: a group with no reason leaves it out.
-        let why = why.map_or_else(String::new, |why| format!(", because \"{why}\""));
-        lines.push(format!("{}: {}, by {}{why}.", utc(time), said.join("; "), who(by)));
+        let why = (group.why).map_or_else(String::new, |why| format!(", because \"{why}\""));
+        lines.push(format!(
+            "{}: {}, by {}{why}.",
+            utc(group.time),
+            group.said.join("; "),
+            who(group.by)
+        ));
     }
     if answer.left_out > 0 {
         lines.push(format!("And {} more, given again from this mark.", answer.left_out));

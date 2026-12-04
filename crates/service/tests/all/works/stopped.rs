@@ -737,7 +737,10 @@ async fn a_loop_that_stops_on_a_store_that_fails_under_it_ends_its_launch_as_a_f
     let handle = service.handle();
     let ran = tokio::spawn(service.run(inbox));
     *rigs.saves.lock().unwrap() = Some(0);
-    assert_eq!(handle.act(work, Act::Resume).await, Err(stopped(false)));
+    assert_eq!(
+        handle.act(work, Act::Resume, service::Actor::Owner).await,
+        Err(stopped(false))
+    );
     let ended = ran.await.expect("the loop ends");
     assert_eq!(ended, Err(service::Fault::Driver(Fault::Store(full()))));
     let ends = launch_ends(&dir);

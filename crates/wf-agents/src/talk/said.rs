@@ -271,10 +271,10 @@ pub(super) fn spent(spent: &Spent) -> String {
 
 /// Who did something, in words: the owner, a session by its name, or, where it was kept before who did it was kept,
 /// that it is not known, which is never said as the owner.
-pub(super) fn who(by: Option<&work::Actor>) -> String {
+pub(super) fn who(by: Option<&service::Actor>) -> String {
     match by {
-        Some(work::Actor::Owner) => "the owner".to_string(),
-        Some(work::Actor::Session(name)) => format!("the session {name}"),
+        Some(service::Actor::Owner) => "the owner".to_string(),
+        Some(service::Actor::Session(name)) => format!("the session {name}"),
         None => "someone who was not kept".to_string(),
     }
 }

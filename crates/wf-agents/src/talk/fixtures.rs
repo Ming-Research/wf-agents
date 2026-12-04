@@ -104,7 +104,7 @@ pub(super) fn work(runs: u64, sessions: u64, changes: u64, questions: u64, open:
         .map(|n| web::works::ItemChange {
             time: n * 10,
             why: None,
-            by: (n % 2 == 0).then(|| work::Actor::Session("architect".to_string())),
+            by: (n % 2 == 0).then(|| service::Actor::Session("architect".to_string())),
             what: ItemChanged::Tagged { tag: format!("t{n}") },
         })
         .collect();

@@ -19,7 +19,11 @@ fn changes(h: &H, work: WorkNumber) -> Vec<Change> {
 
 /// Why changes asked together, for a reason, are refused; the driver and the store are left as they were.
 fn refused(h: &mut H, asked: Vec<(ItemNumber, Asked)>) -> Failed {
-    h.refused(|driver, now| driver.change(now, Some("why not"), asked).map(drop))
+    h.refused(|driver, now| {
+        driver
+            .change(now, Some("why not"), &work::Actor::Owner, asked)
+            .map(drop)
+    })
 }
 
 /// The refusal of one change asked alone.

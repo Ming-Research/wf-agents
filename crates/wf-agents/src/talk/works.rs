@@ -1254,13 +1254,13 @@ mod tests {
             at: 1,
             time: 15,
             why: None,
-            actor: Some(work::Actor::Session("assistant".to_string())),
+            actor: Some(service::Actor::Session("assistant".to_string())),
         });
         page.steps.push(Step::Reopened {
             at: 2,
             time: 25,
             why: "Wanted after all.".to_string(),
-            actor: Some(work::Actor::Owner),
+            actor: Some(service::Actor::Owner),
         });
         page.steps.push(Step::Paused {
             at: 3,
