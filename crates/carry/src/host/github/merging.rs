@@ -7,7 +7,7 @@
 use tokio::time::Instant;
 
 use super::api::{Api, Merging, Pull, State};
-use super::{Branch, Failed, GitHub, NotMerged, Stop, answered_not_merged, fill};
+use super::{Branch, Failed, GitHub, Host, NotMerged, Stop, answered_not_merged, fill};
 use crate::git;
 use crate::programs::Git;
 
