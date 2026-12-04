@@ -4,7 +4,7 @@
 //! back any round. Only a return that could not be read counts against a limit. Whether the engine pauses the work as
 //! a round fails is said by `pausing`.
 
-use decide::run::{FIRST_WAIT, LONGEST_WAIT, PASSING, Pausing, pausing, wait};
+use decide::run::{FIRST_WAIT, LONGEST_WAIT, PASSING, Pausing, passing_before, pausing, wait};
 use decide::{Hindrance, Obstacle, Retry};
 
 use super::*;
@@ -389,4 +389,37 @@ fn a_round_the_host_kept_from_running_is_in_the_row_of_failures_in_passing_and_c
             not_before: None
         }
     );
+}
+
+#[test]
+fn the_failures_in_passing_before_a_round_are_counted_from_the_one_before_it_and_leave_it_out() {
+    // The round under way has returned nothing, and is not among them; counted from it, the row would be none.
+    let under = |before: Vec<Round>| {
+        let number = before.len() + 1;
+        (let_on([before, vec![under_way()]].concat(), 0), number)
+    };
+    for n in [0, 1, 2, PASSING as usize] {
+        let (log, number) = under(passing(n));
+        assert_eq!(
+            passing_before(&log, number),
+            n as u32,
+            "{n} failed in passing before the round"
+        );
+    }
+    // The count is as the engine counts to wait and to pause: failures kept from running between them are in the row,
+    // and only those in passing are counted.
+    let kept = limit(Some(Retry::In(60)));
+    let (log, number) = under([passing(2), held(1, kept), passing(1)].concat());
+    assert_eq!(passing_before(&log, number), 3);
+    // A round that did not fail ends the row.
+    let (log, number) = under([passing(3), vec![handed_in(vec![])], passing(1)].concat());
+    assert_eq!(passing_before(&log, number), 1);
+    // The failures before the owner let the work on are not counted, as they are not toward a pause.
+    let log = let_on([passing(3), passing(1), vec![under_way()]].concat(), 3);
+    assert_eq!(passing_before(&log, 5), 1);
+    // A round that is not the last: the rounds after it are not counted.
+    let log = let_on([passing(2), vec![under_way()], passing(4)].concat(), 0);
+    assert_eq!(passing_before(&log, 3), 2);
+    // A round number past the rounds kept counts all of them, none being under way.
+    assert_eq!(passing_before(&let_on(passing(2), 0), 9), 2);
 }
