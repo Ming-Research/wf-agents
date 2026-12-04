@@ -122,7 +122,8 @@ pub struct Line {
 /// The limits of everything that repeats, for a cell that sets none of its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
-    /// How many runs of a cell in a row may be ways round before the work waits for the owner.
+    /// How many times in a row one cell may send a cell back, as a way round, before the work waits for the owner: the
+    /// sender's row that reaches it stops the work.
     pub runs: u32,
     /// How often a return may be sent back within one run.
     pub returns: u32,

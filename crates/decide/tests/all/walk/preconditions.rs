@@ -57,7 +57,7 @@ fn an_unmet_precondition_and_the_limit_at_one_cell_are_waited_for_at_once() {
         cell("review", &["code"], &["opinions"]),
         gate(),
     ]);
-    for _ in 0..3 {
+    for _ in 0..2 {
         send_back(&mut w);
     }
     w.run("review", &[("opinions", Matters)]);
@@ -68,7 +68,10 @@ fn an_unmet_precondition_and_the_limit_at_one_cell_are_waited_for_at_once() {
             "implement",
             vec![
                 precondition("implement may go", vec![Maker::Owner]),
-                Waited::Limit { runs: 3 }
+                Waited::Limit {
+                    runs: 3,
+                    by: "review".into()
+                }
             ]
         )
     );
@@ -277,14 +280,18 @@ fn what_the_outside_holds_back_is_said_beside_the_limit_of_the_cell() {
     w.person_writes("plan");
     w.run("start", &[]);
     w.run("implement", &[("code", Matters)]);
-    for _ in 0..3 {
+    for _ in 0..2 {
         w.run("review", &[("opinions", Matters)]);
         w.run("implement", &[("code", Matters)]);
     }
     w.run("review", &[("opinions", Matters)]);
-    assert_eq!(w.decide(), wait("implement", vec![Waited::Limit { runs: 3 }]));
+    let limit = Waited::Limit {
+        runs: 3,
+        by: "review".into(),
+    };
+    assert_eq!(w.decide(), wait("implement", vec![limit.clone()]));
     w.outside_sets("dependencies", "no");
-    assert_eq!(w.decide(), wait("implement", vec![Waited::Limit { runs: 3 }, items()]));
+    assert_eq!(w.decide(), wait("implement", vec![limit, items()]));
 }
 
 #[test]

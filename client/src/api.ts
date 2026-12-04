@@ -3,7 +3,7 @@
 
 /// The limits of what repeats.
 export interface Limits {
-  /// How many runs of a cell in a row may be ways round before the work waits for the owner.
+  /// How many times in a row one cell may send a cell back before the work waits for the owner.
   runs: number;
   /// How often a return may be sent back within one run.
   returns: number;
