@@ -245,7 +245,7 @@ async fn a_text_written_to_an_item_says_why_and_a_value_alone_needs_no_reason() 
 }
 
 // The side of a message in an item's talk follows from who says it: the owner's words are on the owner's side, a
-// session's on the architect's; and a body that still names a side is refused.
+// session's on the architect's.
 #[tokio::test(start_paused = true)]
 async fn the_side_of_a_message_in_a_talk_follows_from_who_says_it() {
     let running = running();
@@ -271,10 +271,20 @@ async fn the_side_of_a_message_in_a_talk_follows_from_who_says_it() {
         .map(|message| message["from"].clone())
         .collect();
     assert_eq!(sides, [json!("owner"), json!("architect")]);
+}
+
+// A body that still names a side is refused, as the side follows from who says it and a second statement of it could
+// disagree. Fails where such a body is taken.
+#[tokio::test(start_paused = true)]
+async fn a_talk_message_that_names_a_side_is_refused() {
+    let running = running();
+    let router = &running.router;
+    add_let_on(router, "First", 2).await;
+    let talk = "/api/v1/items/2/talk";
     let (status, _) = post(
         router,
         talk,
-        &json!({ "from": "architect", "after": 2, "text": "A side of my own." }),
+        &json!({ "from": "architect", "after": 0, "text": "A side of my own." }),
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);

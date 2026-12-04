@@ -1,10 +1,11 @@
 // What the page sends with every act on an item or a work: who makes it. The engine keeps who did each thing a person
-// does, and refuses a request that names nobody, so the page names the owner on each POST, and says no side in the talk
-// (the side follows from who makes the request).
+// does, and refuses a request that names nobody, so the page names the owner on each POST. That the page says no side in
+// the talk is held by the type of what `sayInTalk` takes, which has no side, and by the engine's refusal of a body that
+// names one (`routes::actors::a_talk_message_that_names_a_side_is_refused`).
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { send, sayInTalk } from './works-api';
+import { send } from './works-api';
 
 describe('a request the page makes to act on an item or a work', () => {
   afterEach(() => vi.unstubAllGlobals());
@@ -30,17 +31,5 @@ describe('a request the page makes to act on an item or a work', () => {
     await send('/api/v1/works/1/acts', { kind: 'pause' });
     await send('/api/v1/items', { title: 'x' });
     expect(sent.map((request) => request.headers['x-wf-actor'])).toEqual(['owner', 'owner']);
-  });
-
-  it('says no side in what is said in a talk: the side follows from who says it', async () => {
-    const sent = stubbed();
-    await sayInTalk(7, { after: 2, text: 'Merge it after the review.' });
-    expect(sent).toEqual([
-      {
-        path: '/api/v1/items/7/talk',
-        headers: expect.objectContaining({ 'x-wf-actor': 'owner' }),
-        body: { after: 2, text: 'Merge it after the review.' },
-      },
-    ]);
   });
 });
