@@ -21,6 +21,14 @@ use work::{
 
 use crate::{Divergence, Entry, Fault, WorkNumber, cached, execute};
 
+/// The columns of a table that hold what a [`Took`] holds, in the order [`took_at`] reads them and [`took_params`] gives
+/// them: every table that keeps what a call took has these, so that a kind of token is added to them in one place.
+macro_rules! took_columns {
+    () => {
+        "usd_micros, uncached_tokens, cache_written_tokens, cached_tokens, output_tokens, unpriced"
+    };
+}
+
 /// Everything kept of the work.
 pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     let w = work.0;
@@ -1625,14 +1633,6 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
 }
 
 /// The rows the query finds for the work, each as the closure reads it.
-/// The columns of a table that hold what a [`Took`] holds, in the order [`took_at`] reads them and [`took_params`] gives
-/// them: every table that keeps what a call took has these, so that a kind of token is added to them in one place.
-macro_rules! took_columns {
-    () => {
-        "usd_micros, uncached_tokens, cache_written_tokens, cached_tokens, output_tokens, unpriced"
-    };
-}
-
 /// The [`Took`] in the six columns of a row from this one on ([`took_columns`]).
 fn took_at(row: &Row<'_>, first: usize) -> rusqlite::Result<Took> {
     Ok(Took {

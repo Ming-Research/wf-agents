@@ -494,7 +494,7 @@ fn a_fork_of_a_round_is_kept_with_what_it_took_for_a_work_under_way_and_for_one_
     assert_eq!(kept.len(), 2, "kept for a work that has ended too");
     assert!(kept[1].at > kept[0].at, "at a place after the first's");
     assert_eq!(kept[1].run, write);
-    assert_eq!(kept[1].usd_micros, 400_000);
+    assert_eq!(kept[1].took.usd_micros, 400_000);
 }
 
 // The head a round began on is kept with the round under way, at a place and a moment of its own, and runs no cell; said
