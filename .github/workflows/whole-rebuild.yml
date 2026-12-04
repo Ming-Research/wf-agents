@@ -1,0 +1,115 @@
+name: whole-rebuild
+
+# The project's nightly measurement of the whole rebuild (`ci.nightly` of wf-agents.toml, with the steps it measured
+# reported: `step_seconds`): each night, on the build machine, the single-thread seconds of the whole rebuild at each
+# commit main took since the last run that measured, one commit after the other, the commits' seconds told to the engine
+# as they were measured. The engine keeps them and says a step that became slower than its own history in an observation
+# that `wait` lists (decision the-seconds-of-each-step-are-judged-by-the-history-of-the-same-step-and-unit): a rise in the
+# time to rebuild that no work was asked about is found here, by the commit that made it.
+#
+# Seconds measured while the machine's other jobs run vary by a quarter to a half of the total, as much as a merge
+# changes it, so the measurement runs under the machine's gate (`runner/measure-gate.sh`, installed as `docs/installing.md`
+# says), and the gate is taken once for all the night's commits, not once for each. Everything that does not need the quiet
+# machine is done before: the step `prepare` chooses the commits and builds the pages they need and the build the first of
+# them starts from, while the machine's other jobs go on. The step `measure` takes the gate, runs
+# `ci/whole_rebuild_nightly.py measure`, which measures each commit with that commit's own `ci/whole_rebuild.py`, and lets
+# the gate go as it ends. A night with no commit since the last run that measured does not take the gate. A commit that
+# could not be measured is a failed test case of the file `whole-rebuild.xml`, which the step `verdict` turns into a red
+# run, and the engine's reading of this workflow says which commits those were; the others are kept as they were read.
+#
+# A run measured where its step named `measure` ended in success: the next run measures after that run's head. A run that
+# was cancelled, or whose `prepare` or `measure` failed, measured nothing the next run does not measure again.
+#
+# It runs on a schedule, on main's latest commit, which GitHub runs from the default branch's file, and by hand, which
+# measures the commits main took since the last run that measured, as seen from the branch it is asked on. The schedule
+# is at 04:41 UTC: of the hours of the day, the jobs of the engine's checks on this machine were fewest then in the 14
+# days before it was set, so the wait for the gate is shortest, and the minute is off the top of the hour, when GitHub's
+# scheduled runs are most likely to be delayed.
+
+on:
+  schedule:
+    - cron: '41 4 * * *'
+  workflow_dispatch:
+
+# The step `prepare` reads this workflow's earlier runs and their jobs from GitHub, to find the head of the last run that
+# measured.
+permissions:
+  contents: read
+  actions: read
+
+# One run at a time: a run measures every commit up to its own head, so a second one would measure the same commits while
+# the first holds the machine. A run started while another goes waits, and one waiting is replaced by the next.
+concurrency:
+  group: whole-rebuild
+  cancel-in-progress: false
+
+jobs:
+  # The job is named for the directory its files are in, in the artifact: the engine reads each file as the job's by it.
+  whole-rebuild:
+    runs-on: [self-hosted, 14900k]
+    # The longest the steps take together: `prepare` builds the first checkout from nothing and, the first night, up to
+    # twenty pages, in 30 minutes at most; the wait for the gate counts the time of the longest job on the machine, an hour;
+    # `measure` takes about 25 seconds a commit, 45 minutes for the most (100) a night measures. The wait for the gate
+    # counts in it, as for the measure workflow.
+    timeout-minutes: 150
+    env:
+      # Where the checkout the commits are measured in, its build directory and the pages are kept: in memory, so that the
+      # builds cost the disk nothing, and gone after the run.
+      SCRATCH: /dev/shm/wf-agents-whole-rebuild
+      # The processor the measured builds are held to, as for the measure workflow.
+      MEASURE_CORE: '2'
+      GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      # A scratch directory an earlier run left, when it was stopped before it could remove it: the concurrency group lets
+      # one run at a time use it.
+      - name: Take what an earlier run left away
+        run: rm -rf "$SCRATCH"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The commits main took since the last run that measured are chosen from its history.
+          fetch-depth: 0
+          # No later step pushes, so the token is not left in the checkout, which the runner keeps.
+          persist-credentials: false
+      - run: echo "$HOME/.cargo/bin:/opt/node/bin" >> "$GITHUB_PATH"
+      # Chooses the commits and does what measuring them needs that the gate need not hold the machine for. Where it
+      # cannot, it writes a failed test case saying why, and the run ends here, red.
+      - name: Prepare
+        id: prepare
+        run: |
+          set -euo pipefail -f
+          mkdir -p "$RUNNER_TEMP/results"
+          python3 -I ci/whole_rebuild_nightly.py prepare --scratch "$SCRATCH" --out "$RUNNER_TEMP/results"
+      # Under the gate, taken once for all the commits and only where there is one. The step's name is what the next run
+      # reads to know that this one measured: no other step of this job has it.
+      - name: measure
+        id: measure
+        if: ${{ steps.prepare.outcome == 'success' }}
+        env:
+          COMMITS: ${{ steps.prepare.outputs.commits }}
+        run: |
+          set -euo pipefail -f
+          if [ "$COMMITS" != 0 ]; then
+            gate="$HOME/.wf-agents-runner/measure-gate.sh"
+            [ -f "$gate" ] || { echo "::error::the machine has no measurement gate: docs/installing.md says how to install it, under 'The gate on a machine that measurements run on'"; exit 1; }
+            # The gate is held to the end of this step.
+            source "$gate"
+            wait_for_a_quiet_machine
+          fi
+          python3 -I ci/whole_rebuild_nightly.py measure --scratch "$SCRATCH" --out "$RUNNER_TEMP/results" --core "$MEASURE_CORE"
+      - name: Take the checkout and the build away
+        if: ${{ always() }}
+        run: |
+          git worktree prune
+          rm -rf "$SCRATCH"
+      # The seconds and the test cases, for the engine to read: also where the run failed, so that what was measured before
+      # a failure is kept.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: test-results
+          path: ${{ runner.temp }}/results
+          if-no-files-found: ignore
+      # Red where a commit could not be measured, naming it.
+      - name: Say which commits were not measured
+        if: ${{ steps.measure.outcome == 'success' }}
+        run: python3 -I ci/whole_rebuild_nightly.py verdict --out "$RUNNER_TEMP/results"

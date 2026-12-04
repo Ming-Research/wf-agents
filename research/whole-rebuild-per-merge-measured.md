@@ -207,3 +207,29 @@ By the criterion: the total passes, 2.8 in a hundred against 5, where one build 
 smallest of five 9.0. The units do not: two of the seven units of 0.5 s or more swing by more than 10 in a hundred (the
 binary's tests in its sources, 10.2, and carry's test program `all`, 11.7), against at most one in ten, which is none
 of seven. So one build under the gate is rejected by the rule as it is written, for its units.
+
+## What was decided of the units
+
+The third measurement failed its criterion for its units, and the criterion says that then no way of measuring the whole
+rebuild once per merge on the build machine is left that these measurements support. The rule was written to keep a rise
+of 2 to 5 in a hundred from being hidden by the swing. The nightly measurement does not judge a unit against a share of
+its median: it judges each step and unit by the line of its own history (`a-line-comes-from-the-history-of-its-kind`), so
+a unit that swings draws a line that stands higher above its usual readings than a steady one does. A swing of a unit
+gives no false alarm, since the line is drawn from its readings; what is given up is the rises smaller than the unit's own
+swing.
+
+The table above bounds what those rises come to. The two units that failed the rule are the binary's tests in its sources
+(0.69 s, swing 10.2 in a hundred) and carry's test program `all` (0.57 s, swing 11.7): together 1.26 s of the 11.33 s. A
+rise that stays under their swing is under 0.1 s in each, which is under 1 in a hundred of the total and is not seen in
+the total either, which swung 2.8 in a hundred. A rise of a unit larger than its swing is said, at the commit that made it.
+
+The owner decided, of the units, to go on with one build under the gate and to judge each unit by its own history, for this
+reason: a unit that swings draws a line of its own and gives no more false alarms. What goes unseen is a rise of those two
+units smaller than about 15 in a hundred of the unit, about 0.1 s, which the total does not show either. The verdict of the
+third measurement stands as written: the units failed the rule, and this decision departs from the rule. It is recorded in
+`design/decisions/testing.md` among the ways of measuring, and this file is its data.
+
+The seconds of each unit in the 15 readings were not kept: the run was made to test the criterion, and the rows its
+measurement wrote were not uploaded. So it is not known from this measurement whether the swing of the two units lies on
+one side of the median (slow readings, from a cause such as a cold cache) or on both. The nightly measurement's own
+readings, which the engine keeps, will show it.

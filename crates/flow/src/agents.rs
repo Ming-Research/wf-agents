@@ -228,8 +228,8 @@ pub struct ObservedWords {
     pub held_title: String,
     /// Its text, with `{work}`, `{what}` and `{why}` as [`PausedWords::refused`] says them.
     pub held_text: String,
-    /// The title of the one the engine adds where a step of the fast check became slower from a commit of main, with
-    /// `{command}` and `{step}`.
+    /// The title of the one the engine adds where a step of the runs of a fast check, or of a nightly workflow that
+    /// reports its steps, became slower from a commit of main, with `{command}` and `{step}`.
     pub slower_title: String,
     /// Its text where a work this engine holds merged that commit: `{machine}`, `{command}`, `{step}`, `{unit}`, `{base}`
     /// the commit, `{work}` the work, and `{before}`, `{after}` and `{line}` in seconds.

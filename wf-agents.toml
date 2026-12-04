@@ -78,11 +78,19 @@ work_input = "work"
 # passed. Each reports its tests as JUnit XML in the artifact `results` names, as the fast and the full workflows do. They
 # are none of `ci.fast` or `ci.full`, and a project whose host is its own repository declares none. This project's runs
 # the full workflow with every group of the tests in `.config/nightly.toml`, which a merge's run leaves out where the
-# change does not touch what the group reads. They are declared so:
+# change does not touch what the group reads; and the whole rebuild of each commit main took, measured under the build
+# machine's gate (`.github/workflows/whole-rebuild.yml`). They are declared so:
 [ci.nightly]
-workflows = ["nightly.yml"]
+workflows = ["nightly.yml", "whole-rebuild.yml"]
 # The artifact the runs upload their JUnit files in; `test-results` where left out.
 results = "test-results"
+# The workflows among them whose runs also report the seconds of the steps they measured, each in a file ending
+# `.seconds.csv` of the artifact, with the columns `commit,command,step,unit,seconds` (a row for each step of each commit
+# of main the run measured). The engine keeps each row once, as a reading of that commit of main, and judges each step
+# by the history of the same step and unit, as it judges the steps of a fast run (decision
+# the-seconds-of-each-step-are-judged-by-the-history-of-the-same-step-and-unit). A workflow named here must be one of
+# `workflows`; none where left out.
+step_seconds = ["whole-rebuild.yml"]
 
 # The measurements an agent may name to `run_tests`, each a table `[ci.measure.<name>]` named by the name the agent gives
 # it: a workflow the engine runs by hand on main's file, which uploads what it measured as a CSV file in an artifact. On

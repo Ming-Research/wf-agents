@@ -4,7 +4,7 @@ Written on 3 December 2026 for #635, before the simulation was run. The section 
 after the run and changes nothing above it.
 
 Whom it serves: the plan of #635, which has the engine judge each nightly reading of the whole rebuild by the rule that
-judges a fast request's steps (decision `the-seconds-of-each-step-of-a-fast-run-are-judged-by-the-history-of-the-same-step-and-unit`,
+judges a fast request's steps (decision `the-seconds-of-each-step-are-judged-by-the-history-of-the-same-step-and-unit`,
 `steps_slower` in `crates/driver/src/timed.rs`). It is removed with the plan's choice made, or kept where a decision
 cites it.
 
