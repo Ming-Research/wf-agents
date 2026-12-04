@@ -226,3 +226,202 @@ async fn a_fork_asked_by_a_tool_is_cut_where_the_work_that_asked_is_cancelled() 
     }
     assert_eq!(trial.work(first).forked[0].took, crate::works::what_a_cut_fork_took());
 }
+
+/// Runs the first work to its end, and then a second that asks the fork this trial's request names, the carrier answering
+/// each fork the second work asks as `answers` say; gives the result of the second work's call and what the carrier
+/// was asked.
+async fn asked_once(
+    trial: &mut Trial,
+    answers: Vec<Result<Forked, service::ForkFailed>>,
+) -> (WorkNumber, String, Vec<service::Fork>) {
+    let (_, first) = trial.add("Greet the user", &[]);
+    trial.act(first, Act::Resume).unwrap();
+    trial.drive(first).await;
+    trial.until_released().await;
+    for answer in answers {
+        trial.will_answer(answer);
+    }
+    let (_, second) = trial.add("Greet the user again", &[]);
+    trial.act(second, Act::Resume).unwrap();
+    trial.drive(second).await;
+    let (_, result) = fork_call(&trial.work(second));
+    let asked = trial.forks.asked.lock().expect("the forks asked").clone();
+    (second, result.expect("the call has its result"), asked)
+}
+
+// Reads: the file says `round` is the run's last that ran "where left out", so a request that names a round asks the fork
+// of that round and no other. Fails where the round named is dropped for the run's last, which is a later round of the
+// same run (the test checks that the run has one).
+#[tokio::test(start_paused = true)]
+async fn a_request_that_names_a_round_asks_the_fork_of_that_round_and_not_the_runs_last() {
+    let request = r#"{"work": 2, "run": 1, "round": 1, "into": "found", "question": "Which?"}"#;
+    let mut trial = Trial::asking_forks(request);
+    let (_, result, asked) = asked_once(&mut trial, vec![Ok(wrote("Two."))]).await;
+    assert!(result.starts_with("found:\nTwo."), "{result}");
+    let last = (trial.work(WorkNumber(2)).ran.iter())
+        .filter(|r| r.run.0 == 1)
+        .map(|r| r.round)
+        .max()
+        .expect("a round of the run ran");
+    assert!(
+        last > 1,
+        "the premise: the run has a round after the first, it has {last}"
+    );
+    assert_eq!(asked.len(), 1);
+    assert_eq!((asked[0].work, asked[0].run.0, asked[0].round), (WorkNumber(2), 1, 1));
+}
+
+// Reads: a fork that cannot be asked, whether refused before its program ran (nothing taken) or failed after it ran
+// (something taken), is the call's result in the file's `failed` words, with the cause the carrier gave, and a work that
+// asked is let go on, not paused (plan B2: "comes back as the tool's text, not a pause"). What a fork that ran took is
+// kept with the work it was asked of, and a refused one leaves nothing there. Fails where the call has another result,
+// where the work is paused, or where a refused fork is recorded.
+#[tokio::test(start_paused = true)]
+async fn a_fork_that_cannot_be_asked_is_the_calls_result_in_the_files_words_and_pauses_nothing() {
+    let refused = service::ForkFailed::from("The line of the session is busy.");
+    let broke = service::ForkFailed {
+        why: "The program ended with no answer.".to_string(),
+        took: Some(took()),
+        left: 0,
+    };
+    for (failed, kept) in [(refused, 0), (broke, 1)] {
+        let why = failed.why.clone();
+        let mut trial = Trial::asking_forks(REQUEST);
+        let (second, result, asked) = asked_once(&mut trial, vec![Err(failed)]).await;
+        assert!(result.starts_with("No answer was given: "), "{result}");
+        assert!(result.contains(&why), "{result}");
+        assert_eq!(asked.len(), 1, "the fork was asked once");
+        assert!(
+            trial
+                .work(second)
+                .records
+                .pauses
+                .last()
+                .is_none_or(|pause| !pause.paused),
+            "nothing paused the work that asked: {why}"
+        );
+        assert_eq!(trial.work(WorkNumber(2)).forked.len(), kept, "{why}");
+    }
+}
+
+// Reads: the file's words say how a result is worded where its fork read little of the session: `missed` "where that is
+// under half", `read` otherwise, `unknown_cache` "where what it read or what the session held is not known", and `unpriced`
+// after the cost "where what some of its calls cost is not known"; what the fork wrote is data, so a place written in it
+// is not filled. Each result is the words of the file filled as it says. Fails where a share is worded as the other,
+// an unknown as a share, an unknown cost as a known one, or a place in the fork's own text is filled.
+#[tokio::test(start_paused = true)]
+async fn the_result_says_the_cache_and_the_cost_in_the_files_words_and_fills_no_place_in_what_the_fork_wrote() {
+    use flow::agents::fill;
+    let tool = fork_tool();
+    let said = |name: &str, slots: &[(&str, &str)]| fill(&tool.texts[name], slots);
+    let cases = [
+        // (read, held, unpriced, the words of the cache the result ends with)
+        (Some(49), Some(100), false, said("missed", &[("share", "49")])),
+        (Some(50), Some(100), false, said("read", &[("share", "50")])),
+        (Some(300), Some(100), false, said("read", &[("share", "100")])),
+        (Some(5), Some(0), false, said("unknown_cache", &[])),
+        (None, Some(100), false, said("unknown_cache", &[])),
+        (Some(100), None, true, said("unknown_cache", &[])),
+    ];
+    let own = "{cost} {cache} {into} {text}";
+    let mut trial = Trial::asking_forks(REQUEST);
+    let (_, first) = trial.add("Greet the user", &[]);
+    trial.act(first, Act::Resume).unwrap();
+    trial.drive(first).await;
+    trial.until_released().await;
+    for (read, held, unpriced, cache) in cases {
+        let mut forked = wrote(own);
+        (forked.read, forked.held) = (read, held);
+        forked.took.unpriced = unpriced;
+        trial.will_answer(Ok(forked));
+        let (_, work) = trial.add("Greet the user again", &[]);
+        trial.act(work, Act::Resume).unwrap();
+        trial.drive(work).await;
+        let (_, result) = fork_call(&trial.work(work));
+        let result = result.expect("the call has its result");
+        let cost = format!("0.0810{}", if unpriced { said("unpriced", &[]) } else { String::new() });
+        assert_eq!(
+            result,
+            fill(
+                &tool.texts["answered"],
+                &[("into", "found"), ("text", own), ("cost", &cost), ("cache", &cache)]
+            ),
+            "read {read:?} of {held:?}, unpriced {unpriced}"
+        );
+    }
+}
+
+// Reads: `wf-agents fork` refuses a question that says nothing before it asks a fork (`crates/web/src/interface.rs`, "The
+// question says nothing."), so that no fork is paid for with nothing to answer. The tool is the same ask by another way
+// in, and a question of only blanks is no more a question there. Fails where the tool asks the fork.
+#[tokio::test(start_paused = true)]
+async fn a_request_whose_question_says_nothing_asks_no_fork() {
+    let request = r#"{"work": 2, "run": 1, "into": "found", "question": "  \n "}"#;
+    let mut trial = Trial::asking_forks(request);
+    let (_, result, asked) = asked_once(&mut trial, vec![Ok(wrote("Nothing was asked."))]).await;
+    assert!(
+        asked.is_empty(),
+        "a fork was asked with a question of blanks; the call gave: {result}"
+    );
+    assert!(!result.starts_with("found:"), "{result}");
+}
+
+// Reads: the engine ends while a fork a call asked is under way. Started again, it hands the call out again (a call with no
+// result is still to be done) and the fork is asked again; the call is answered once, with the second fork's answer, and
+// what the first fork took is recovered with the work it was asked of, as that of any fork the engine ended on is
+// (decision a-fork-goes-on-from-the-records). Fails where the call is never answered, where it is answered twice, or where
+// the first fork's spend is lost.
+#[tokio::test(start_paused = true)]
+async fn a_call_whose_fork_the_engine_ended_on_is_asked_again_as_it_starts_and_answered_once() {
+    let mut trial = Trial::asking_forks(REQUEST);
+    let (_, first) = trial.add("Greet the user", &[]);
+    trial.act(first, Act::Resume).unwrap();
+    trial.drive(first).await;
+    trial.until_released().await;
+    trial.forks.script.lock().expect("the forks").waits = true;
+    let (_, second) = trial.add("Greet the user again", &[]);
+    trial.act(second, Act::Resume).unwrap();
+    while trial.work(first).fork_began.is_empty() {
+        if trial.owners_call(second).is_some() {
+            trial.let_go_on(second);
+        }
+        trial.step().await.expect("the fork begins");
+    }
+    trial.forks.script.lock().expect("the forks").waits = false;
+    trial.will_answer(Ok(wrote("Read again.")));
+    trial.restart();
+    trial.service.recover_forks().await.expect("the forks are recovered");
+    let (call, _) = fork_call(&trial.work(second));
+    while !trial.work(second).results.contains_key(&call) {
+        if trial.owners_call(second).is_some() {
+            trial.let_go_on(second);
+        }
+        trial.step().await.expect("the call is answered");
+    }
+    assert!(
+        trial.work(second).results[&call].starts_with("found:\nRead again."),
+        "{}",
+        trial.work(second).results[&call]
+    );
+    assert_eq!(
+        trial.forks.asked.lock().expect("the forks asked").len(),
+        2,
+        "the fork was asked before the engine ended and again after"
+    );
+    assert_eq!(
+        trial
+            .work(second)
+            .records
+            .done
+            .iter()
+            .filter(|d| d.call == call)
+            .count(),
+        1,
+        "the call was answered once"
+    );
+    assert_eq!(
+        trial.work(first).forked.len(),
+        2,
+        "what the fork the engine ended on took is kept, and what the second took"
+    );
+}
