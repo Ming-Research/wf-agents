@@ -46,6 +46,7 @@ async fn a_study_ends_with_its_conclusion_leaving_main_as_it_was_and_its_worktre
             block: "background".into(),
             content: "What is to be studied.".to_string(),
             value: None,
+            why: Some("What the study is of.".to_string()),
         },
     );
     real.act(work, Act::Resume);

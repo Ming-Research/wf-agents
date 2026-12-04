@@ -10,7 +10,7 @@ use store::Store;
 use tokio::sync::broadcast::error::TryRecvError;
 
 use crate::routes::{
-    START, add_item, get_json, levels, pass, post, post_text, projects, refused, running, running_kept, times,
+    START, add_item, get_json, levels, pass, post, post_as, post_text, projects, refused, running, running_kept, times,
     trial_dir, trial_flow, trial_has, trial_script,
 };
 
@@ -34,8 +34,10 @@ async fn added(router: &Router, title: &str, project: &str) -> u64 {
 
 /// Says this in the item's talk, from this side, as having read up to this message; the answer.
 async fn says(router: &Router, item: u64, from: &str, after: u64, text: &str) -> (StatusCode, Value) {
-    let body = json!({ "from": from, "after": after, "text": text });
-    post(router, &format!("/api/v1/items/{item}/talk"), &body).await
+    let body = json!({ "after": after, "text": text });
+    // The side is not said: it follows from who says it, the owner on the owner's, a session on the architect's.
+    let actor = if from == "owner" { "owner" } else { "session:architect" };
+    post_as(router, &format!("/api/v1/items/{item}/talk"), &body, Some(actor)).await
 }
 
 /// The owner follows the item of this work, as the page asks it.
@@ -166,7 +168,8 @@ async fn the_list_gives_what_the_owner_said_unanswered_first_the_oldest_first_an
 }
 
 // A message that says nothing, one for an item there is none of, one that says it read more than the talk holds, and
-// words the route cannot read are refused, with nothing kept. Fails where one is kept or is refused without saying why.
+// words the route cannot read, among them words that still name a side, which follows from who says it, are refused,
+// with nothing kept. Fails where one is kept or is refused without saying why.
 #[tokio::test(start_paused = true)]
 async fn a_message_that_cannot_be_kept_is_refused_with_why_and_nothing_is_kept() {
     let running = running();
@@ -191,14 +194,14 @@ async fn a_message_that_cannot_be_kept_is_refused_with_why_and_nothing_is_kept()
     let (status, _) = post(
         router,
         "/api/v1/items/2/talk",
-        &json!({ "from": "owner", "after": 0, "text": "Hello.", "more": 1 }),
+        &json!({ "after": 0, "text": "Hello.", "more": 1 }),
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     let (status, _) = post(
         router,
         "/api/v1/items/2/talk",
-        &json!({ "from": "someone", "after": 0, "text": "Hello." }),
+        &json!({ "from": "owner", "after": 0, "text": "Hello." }),
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);

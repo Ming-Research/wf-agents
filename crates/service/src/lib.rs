@@ -71,6 +71,7 @@ use engine::{Effect, Event};
 use flow::{CellSpec, Compiled, Kind};
 use store::{AccountAct, AccountKind, EndHow, ItemNumber, Storage, WorkNumber};
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
+pub use work::Actor;
 use work::{Ask, Call, RanOn, Time};
 
 pub use carriers::{
@@ -199,10 +200,11 @@ pub enum Message {
         n: usize,
         reply: oneshot::Sender<Result<(), String>>,
     },
-    /// The owner acts on a work.
+    /// The owner, or a session, acts on a work.
     Act {
         work: WorkNumber,
         act: Act,
+        by: Actor,
         reply: oneshot::Sender<Result<Acted, Refusal>>,
     },
     /// What the engine measured of its own load over a stretch: the loop keeps it with the time its clock gives and how
@@ -224,6 +226,7 @@ pub enum Message {
     /// The owner pauses every work going on in one batch (`pause`), or lets on every work paused in a batch.
     Together {
         pause: bool,
+        by: Actor,
         reply: oneshot::Sender<Result<(), Refusal>>,
     },
     /// The launch the loop runs for ends, and with it the loop, at once: the signal the program was sent, the fault that
@@ -262,6 +265,7 @@ pub enum Message {
     /// than the warning.
     Add {
         item: NewItem,
+        by: Actor,
         reply: oneshot::Sender<Result<AddedItem, Refusal>>,
     },
     /// Whoever plans the work changes items, for one reason, all of the changes or none: a level is one whoever asks
@@ -270,6 +274,7 @@ pub enum Message {
     Change {
         why: String,
         changes: Vec<(ItemNumber, Asked)>,
+        by: Actor,
         reply: oneshot::Sender<Result<ItemsChanged, Refusal>>,
     },
     /// A source outside the works says this now of the project of this name: the head of the project's main branch,
@@ -324,6 +329,8 @@ pub enum Act {
         block: BlockId,
         content: String,
         value: Option<String>,
+        /// The reason given for the text written: kept with who wrote it.
+        why: Option<String>,
     },
     /// Lets the cell go on at its limit: the work waits at the cell for the owner past the cell's limit. Any other cell
     /// is refused.
@@ -955,10 +962,10 @@ impl Service {
                 }
                 return Ok(());
             }
-            Message::Act { work, act, reply } => {
+            Message::Act { work, act, by, reply } => {
                 let now = self.now()?;
                 let resumes = matches!(act, Act::Resume);
-                match self.act(now, work, act) {
+                match self.act(now, work, act, &by) {
                     Ok((mut todos, acted)) => {
                         // What the work lacked of what was given for it, and what the store did not take of what
                         // was given of it, is given again once the owner lets it on.
@@ -991,12 +998,12 @@ impl Service {
                     }
                 }
             }
-            Message::Together { pause, reply } => {
+            Message::Together { pause, by, reply } => {
                 let now = self.now()?;
                 let done = if pause {
-                    self.driver.pause_all(now)
+                    self.driver.pause_all(now, &by)
                 } else {
-                    self.driver.start_all(now)
+                    self.driver.start_all(now, &by)
                 };
                 match done {
                     Ok(todos) => {
@@ -1193,9 +1200,9 @@ impl Service {
                     }
                 }
             }
-            Message::Add { item, reply } => {
+            Message::Add { item, by, reply } => {
                 let now = self.now()?;
-                match self.driver.add(now, item) {
+                match self.driver.add(now, item, &by) {
                     Ok((item, work, todos, crowded)) => {
                         items = true;
                         // default: the asker of the reply has stopped waiting, so there is no one to give it to.
@@ -1213,9 +1220,14 @@ impl Service {
                     }
                 }
             }
-            Message::Change { why, changes, reply } => {
+            Message::Change {
+                why,
+                changes,
+                by,
+                reply,
+            } => {
                 let now = self.now()?;
-                match self.driver.change(now, Some(&why), changes) {
+                match self.driver.change(now, Some(&why), &by, changes) {
                     Ok((changed, todos, crowded)) => {
                         items = changed.iter().any(|changed| *changed);
                         // default: the asker of the reply has stopped waiting, so there is no one to give it to.
@@ -1324,16 +1336,26 @@ impl Service {
 
     /// The owner's act as what happened to the work, given to the driver, with what came of it: of words said, the cell
     /// the engine chose for them, as it chooses it on the work as it stands before it takes them.
-    fn act(&mut self, now: Time, work: WorkNumber, act: Act) -> Result<(Vec<Todo>, Acted), Refusal> {
+    fn act(&mut self, now: Time, work: WorkNumber, act: Act, by: &Actor) -> Result<(Vec<Todo>, Acted), Refusal> {
         let mut acted = Acted::default();
+        // What the person did is kept with who did it, and with the reason given for a text they wrote.
+        let mut person = work::Acted::by(by.clone());
         let event = match act {
-            Act::Write { block, content, value } => Event::Wrote {
+            Act::Write {
                 block,
-                by: Outsider::Person,
                 content,
-                matters: true,
                 value,
-            },
+                why,
+            } => {
+                person.why = why;
+                Event::Wrote {
+                    block,
+                    by: Outsider::Person,
+                    content,
+                    matters: true,
+                    value,
+                }
+            }
             Act::LetGo { cell } => Event::LetGo { cell },
             Act::GoOn { call } => {
                 // A work there is none of is refused as the driver refuses every act on it.
@@ -1351,7 +1373,7 @@ impl Service {
                 let own = (self.driver.work(work)).map(|kept| kept.item.number);
                 let waits_for = (self.driver.pause_waits(own, waits_for)).map_err(Refusal::Failed)?;
                 Event::Paused {
-                    by: Pauser::Owner,
+                    by: Pauser::Person,
                     why,
                     waits_for,
                     batch: None,
@@ -1363,7 +1385,8 @@ impl Service {
                 let item = (self.driver.work(work).map(|kept| kept.item.number))
                     .ok_or(Refusal::Failed(Failed::NoSuchWork(work)))?;
                 let asked = vec![(item, Asked::Cancel)];
-                let (_, todos, crowded) = (self.driver.change(now, why.as_deref(), asked)).map_err(Refusal::Failed)?;
+                let (_, todos, crowded) =
+                    (self.driver.change(now, why.as_deref(), by, asked)).map_err(Refusal::Failed)?;
                 acted.crowded = crowded;
                 return Ok((todos, acted));
             }
@@ -1397,7 +1420,7 @@ impl Service {
                     version,
                     text,
                 };
-                let todos = (self.driver.happened(now, work, remarked)).map_err(Refusal::Failed)?;
+                let todos = (self.driver.happened_by(now, work, Some(&person), remarked)).map_err(Refusal::Failed)?;
                 if remarks(&self.driver) != Some(before + 1) {
                     return Err(Refusal::AtFault(work));
                 }
@@ -1413,8 +1436,10 @@ impl Service {
                 let latest = (self.driver.work(work))
                     .map(|kept| work::talk::latest(kept.work))
                     .ok_or(Refusal::Failed(Failed::NoSuchWork(work)))?;
-                let todos =
-                    (self.driver.happened(now, work, Event::Talked { who, after, text })).map_err(Refusal::Failed)?;
+                let todos = (self
+                    .driver
+                    .happened_by(now, work, Some(&person), Event::Talked { who, after, text }))
+                .map_err(Refusal::Failed)?;
                 let kept = (self.driver.work(work)).is_some_and(|kept| work::talk::latest(kept.work) == latest + 1);
                 if !kept {
                     return Err(Refusal::AtFault(work));
@@ -1423,7 +1448,7 @@ impl Service {
                 return Ok((todos, acted));
             }
         };
-        let todos = self.driver.happened(now, work, event).map_err(Refusal::Failed)?;
+        let todos = (self.driver.happened_by(now, work, Some(&person), event)).map_err(Refusal::Failed)?;
         Ok((todos, acted))
     }
 
@@ -2082,19 +2107,19 @@ impl Handle {
     }
 
     /// Pauses every work going on, each by its own pause, in one batch.
-    pub async fn pause_all(&self) -> Result<(), Refusal> {
-        self.together(true).await
+    pub async fn pause_all(&self, by: Actor) -> Result<(), Refusal> {
+        self.together(true, by).await
     }
 
     /// Lets on every work whose latest pause is one of a batch's.
-    pub async fn start_all(&self) -> Result<(), Refusal> {
-        self.together(false).await
+    pub async fn start_all(&self, by: Actor) -> Result<(), Refusal> {
+        self.together(false, by).await
     }
 
-    async fn together(&self, pause: bool) -> Result<(), Refusal> {
+    async fn together(&self, pause: bool, by: Actor) -> Result<(), Refusal> {
         let (reply, answer) = oneshot::channel();
         (self.to)
-            .send(Message::Together { pause, reply })
+            .send(Message::Together { pause, by, reply })
             .map_err(|_| Refusal::Gone)?;
         answer.await.map_err(|_| Refusal::Gone)?
     }
@@ -2312,26 +2337,39 @@ impl Handle {
 
     /// Adds an item with its work, which is added paused unless it is added going on, and gives their
     /// numbers, with each item it left with more open children than the warning.
-    pub async fn add(&self, item: NewItem) -> Result<AddedItem, Refusal> {
+    pub async fn add(&self, item: NewItem, by: Actor) -> Result<AddedItem, Refusal> {
         let (reply, answer) = oneshot::channel();
-        self.to.send(Message::Add { item, reply }).map_err(|_| Refusal::Gone)?;
+        self.to
+            .send(Message::Add { item, by, reply })
+            .map_err(|_| Refusal::Gone)?;
         answer.await.map_err(|_| Refusal::Gone)?
     }
 
     /// Changes items, for this reason, all of the changes or none, and says whether each changed its item: a level is
     /// one the caller has checked against the installation's levels; and each item they left with more open children
     /// than the warning.
-    pub async fn change(&self, why: String, changes: Vec<(ItemNumber, Asked)>) -> Result<ItemsChanged, Refusal> {
+    pub async fn change(
+        &self,
+        why: String,
+        changes: Vec<(ItemNumber, Asked)>,
+        by: Actor,
+    ) -> Result<ItemsChanged, Refusal> {
         let (reply, answer) = oneshot::channel();
-        (self.to.send(Message::Change { why, changes, reply })).map_err(|_| Refusal::Gone)?;
+        (self.to.send(Message::Change {
+            why,
+            changes,
+            by,
+            reply,
+        }))
+        .map_err(|_| Refusal::Gone)?;
         answer.await.map_err(|_| Refusal::Gone)?
     }
 
     /// Does what the owner does to a work, and says what came of it.
-    pub async fn act(&self, work: WorkNumber, act: Act) -> Result<Acted, Refusal> {
+    pub async fn act(&self, work: WorkNumber, act: Act, by: Actor) -> Result<Acted, Refusal> {
         let (reply, answer) = oneshot::channel();
         self.to
-            .send(Message::Act { work, act, reply })
+            .send(Message::Act { work, act, by, reply })
             .map_err(|_| Refusal::Gone)?;
         answer.await.map_err(|_| Refusal::Gone)?
     }
@@ -3121,7 +3159,11 @@ mod tests {
             };
             let (reply, mut answer) = oneshot::channel();
             service
-                .take(Message::Add { item: home, reply })
+                .take(Message::Add {
+                    item: home,
+                    by: Actor::Owner,
+                    reply,
+                })
                 .expect("the loop takes it");
             let (home, _, _) = answer.try_recv().expect("answered").expect("the home is added");
             let item = NewItem {
@@ -3144,7 +3186,13 @@ mod tests {
                 root: false,
             };
             let (reply, mut answer) = oneshot::channel();
-            service.take(Message::Add { item, reply }).expect("the loop takes it");
+            service
+                .take(Message::Add {
+                    item,
+                    by: Actor::Owner,
+                    reply,
+                })
+                .expect("the loop takes it");
             let (_, work, _) = answer.try_recv().expect("answered").expect("the item is added");
             let mut going = Going {
                 _dir: dir,
@@ -3162,7 +3210,12 @@ mod tests {
             let (reply, mut answer) = oneshot::channel();
             let work = self.work;
             self.service
-                .take(Message::Act { work, act, reply })
+                .take(Message::Act {
+                    work,
+                    act,
+                    by: Actor::Owner,
+                    reply,
+                })
                 .expect("the loop takes it");
             answer.try_recv().expect("answered").expect("the act is done");
         }

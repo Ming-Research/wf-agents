@@ -74,3 +74,54 @@ fn value(headers: &HeaderMap, name: impl header::AsHeaderName) -> Option<&str> {
     // for Sec-Fetch-Site means a caller that is no browser.
     headers.get(name).and_then(|v| v.to_str().ok())
 }
+
+/// The header that names who makes a request that changes an item or a work: `owner` for the owner's page, or
+/// `session:NAME` for a session, such as the architect's, which gives itself the name.
+pub const ACTOR: &str = "x-wf-actor";
+
+/// The words that refuse a request that names nobody, said how to name one.
+pub(crate) fn names_nobody() -> String {
+    format!(
+        "Who makes this request is not said: the request names nobody: it carries no `{ACTOR}` header, which says `owner` \
+         or `session:NAME`; the command line takes the name from the environment variable `WF_AGENTS_SESSION`."
+    )
+}
+
+/// Reads who makes the request from [`ACTOR`] and hands it to the route as an extension; refuses a request that names
+/// nobody, or names an actor that cannot be: a thing a person does to an item or a work is kept with who did it, and
+/// one that names no one would be kept as the owner's or as no one's.
+pub(crate) async fn actor(request: Request, next: Next) -> Response {
+    named(request, next, true).await
+}
+
+/// As [`actor`], for a route some of whose acts keep no one, such as the engine's switches: a request that names
+/// nobody goes on with no actor, and the route refuses it for the acts that keep who made them; one that names an
+/// actor that cannot be, or whose header is not plain ASCII text, is refused all the same.
+pub(crate) async fn actor_where_asked(request: Request, next: Next) -> Response {
+    named(request, next, false).await
+}
+
+async fn named(mut request: Request, next: Next, required: bool) -> Response {
+    // A header that is there but is not plain ASCII text names an actor that cannot be, so it is told apart from no
+    // header at all: where no name is asked for, the second goes on with no actor and the first is refused.
+    let named = match request.headers().get(ACTOR).map(|given| given.to_str()) {
+        Some(Ok(text)) => work::Actor::named(text.trim()).map(Some),
+        Some(Err(_)) => Err(format!(
+            "its `{ACTOR}` header is not plain ASCII text; it says `owner` or `session:NAME`, the name in ASCII"
+        )),
+        None if required => return fail(StatusCode::BAD_REQUEST, names_nobody()),
+        None => Ok(None),
+    };
+    match named {
+        Ok(actor) => {
+            if let Some(actor) = actor {
+                request.extensions_mut().insert(actor);
+            }
+            next.run(request).await
+        }
+        Err(why) => fail(
+            StatusCode::BAD_REQUEST,
+            format!("Who makes this request is not said: {why}."),
+        ),
+    }
+}

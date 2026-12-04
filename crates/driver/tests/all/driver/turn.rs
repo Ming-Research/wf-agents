@@ -199,7 +199,7 @@ fn pauses(h: &mut H, work: WorkNumber) {
     h.on(
         work,
         Event::Paused {
-            by: Pauser::Owner,
+            by: Pauser::Person,
             why: None,
             waits_for: Vec::new(),
             batch: None,

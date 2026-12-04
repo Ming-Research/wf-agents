@@ -21,7 +21,7 @@ fn failed_pause() -> Event {
 /// The owner's pause of a work alone.
 fn owners_pause() -> Event {
     Event::Paused {
-        by: Pauser::Owner,
+        by: Pauser::Person,
         why: None,
         waits_for: Vec::new(),
         batch: None,
@@ -46,8 +46,8 @@ fn pause_all_writes_one_batch_and_a_pause_of_each_work_going_on_and_leaves_the_o
     let batches = h.reader.pause_batches().expect("the batches are read");
     assert_eq!(batches.len(), 1, "one batch for one press");
     assert_eq!(batches[0].time, Time(h.clock));
-    assert_eq!(pause_of(&h, one), Some((Pauser::Owner, Some(1))));
-    assert_eq!(pause_of(&h, two), Some((Pauser::Owner, Some(1))));
+    assert_eq!(pause_of(&h, one), Some((Pauser::Person, Some(1))));
+    assert_eq!(pause_of(&h, two), Some((Pauser::Person, Some(1))));
     assert_eq!(
         pause_of(&h, by_hand),
         hand_pause,
@@ -102,10 +102,10 @@ fn start_all_lets_on_the_works_standing_in_any_batch_and_no_other() {
     // Pressed again, Pause all pauses the work let on, in a batch of its own.
     h.now();
     assert_eq!(h.pause_all(), []);
-    assert_eq!(pause_of(&h, let_on), Some((Pauser::Owner, Some(2))));
+    assert_eq!(pause_of(&h, let_on), Some((Pauser::Person, Some(2))));
     // The first batch still holds the works it paused and nothing let them on, whatever came after.
-    assert_eq!(pause_of(&h, first), Some((Pauser::Owner, Some(1))));
-    assert_eq!(pause_of(&h, third), Some((Pauser::Owner, Some(1))));
+    assert_eq!(pause_of(&h, first), Some((Pauser::Person, Some(1))));
+    assert_eq!(pause_of(&h, third), Some((Pauser::Person, Some(1))));
     assert_eq!(h.d().paused_together().by_owner, 3);
 
     h.start_all();
@@ -114,7 +114,7 @@ fn start_all_lets_on_the_works_standing_in_any_batch_and_no_other() {
     assert_eq!(pause_of(&h, let_on), None, "a later batch's work is let on too");
     assert_eq!(
         pause_of(&h, let_on_then_paused),
-        Some((Pauser::Owner, None)),
+        Some((Pauser::Person, None)),
         "a work paused by hand since is none of the batch's"
     );
     assert_eq!(h.d().paused_together(), driver::PausedTogether::default());
@@ -129,7 +129,7 @@ fn start_all_with_no_work_standing_in_a_batch_writes_nothing() {
     h.arm(Plan::Never);
     assert_eq!(h.start_all(), []);
     assert_eq!(h.ops(), []);
-    assert_eq!(pause_of(&h, work), Some((Pauser::Owner, None)));
+    assert_eq!(pause_of(&h, work), Some((Pauser::Person, None)));
 }
 
 #[test]
@@ -142,13 +142,13 @@ fn letting_on_one_work_starts_it_alone_and_pause_all_pressed_again_pauses_it_in_
     assert_eq!(pause_of(&h, a), None);
     assert_eq!(
         pause_of(&h, b),
-        Some((Pauser::Owner, Some(1))),
+        Some((Pauser::Person, Some(1))),
         "no other work is let on"
     );
     assert_eq!(h.d().paused_together().by_owner, 1);
     h.pause_all();
-    assert_eq!(pause_of(&h, a), Some((Pauser::Owner, Some(2))));
-    assert_eq!(pause_of(&h, b), Some((Pauser::Owner, Some(1))));
+    assert_eq!(pause_of(&h, a), Some((Pauser::Person, Some(2))));
+    assert_eq!(pause_of(&h, b), Some((Pauser::Person, Some(1))));
     assert_eq!(h.reader.pause_batches().expect("the batches are read").len(), 2);
 }
 
@@ -309,8 +309,8 @@ fn a_restart_leaves_the_owners_batch_the_owners_and_the_engines_batch_holds_only
     h.let_on(numbers[0]);
     h.reopen();
     assert_eq!(pause_of(&h, numbers[0]), Some((Pauser::Engine, Some(2))));
-    assert_eq!(pause_of(&h, numbers[1]), Some((Pauser::Owner, Some(1))));
-    assert_eq!(pause_of(&h, numbers[2]), Some((Pauser::Owner, Some(1))));
+    assert_eq!(pause_of(&h, numbers[1]), Some((Pauser::Person, Some(1))));
+    assert_eq!(pause_of(&h, numbers[2]), Some((Pauser::Person, Some(1))));
     let together = h.d().paused_together();
     assert_eq!((together.by_owner, together.by_engine), (2, 1));
     assert!(

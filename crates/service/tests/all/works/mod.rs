@@ -78,7 +78,12 @@ pub fn act_on(
     act: Act,
 ) -> (Result<Acted, Refusal>, Result<(), service::Fault>) {
     let (reply, mut answer) = oneshot::channel();
-    let taken = service.take(Message::Act { work, act, reply });
+    let taken = service.take(Message::Act {
+        work,
+        act,
+        by: service::Actor::Owner,
+        reply,
+    });
     (answer.try_recv().expect("the loop answers at once"), taken)
 }
 
@@ -100,7 +105,13 @@ pub fn add_to(service: &mut Service, item: NewItem) -> (ItemNumber, WorkNumber) 
 /// Adds the item, which has its place, through the loop, which must take it.
 fn add_placed(service: &mut Service, item: NewItem) -> (ItemNumber, WorkNumber) {
     let (reply, mut answer) = oneshot::channel();
-    service.take(Message::Add { item, reply }).expect("the loop takes it");
+    service
+        .take(Message::Add {
+            item,
+            by: service::Actor::Owner,
+            reply,
+        })
+        .expect("the loop takes it");
     let (item, work, _) = answer
         .try_recv()
         .expect("the loop answers at once")
@@ -446,7 +457,11 @@ impl Trial {
     /// The owner presses Pause all (`pause`) or Start all.
     pub fn together(&mut self, pause: bool) {
         let (reply, mut answer) = oneshot::channel();
-        self.take(Message::Together { pause, reply });
+        self.take(Message::Together {
+            pause,
+            by: service::Actor::Owner,
+            reply,
+        });
         self.steps += 1;
         (answer.try_recv())
             .expect("the loop answers at once")
@@ -534,7 +549,11 @@ impl Trial {
     /// Adds an item, which has its place.
     fn add_placed(&mut self, item: NewItem) -> (ItemNumber, WorkNumber) {
         let (reply, mut answer) = oneshot::channel();
-        self.take(Message::Add { item, reply });
+        self.take(Message::Add {
+            item,
+            by: service::Actor::Owner,
+            reply,
+        });
         let (item, work, _) = answer
             .try_recv()
             .expect("the loop answers at once")
@@ -545,7 +564,12 @@ impl Trial {
     /// Does what the owner does to the work.
     pub fn act(&mut self, work: WorkNumber, act: Act) -> Result<Acted, Refusal> {
         let (reply, mut answer) = oneshot::channel();
-        self.take(Message::Act { work, act, reply });
+        self.take(Message::Act {
+            work,
+            act,
+            by: service::Actor::Owner,
+            reply,
+        });
         self.steps += 1;
         answer.try_recv().expect("the loop answers at once")
     }
@@ -972,17 +996,21 @@ impl Tools for Recording {
 
 /// Everything kept of the work, told as a text that says the same whether or not the process stopped and started again
 /// while the work went on and the owner let it on at once: the pause the engine wrote as it started, in a batch, and the
-/// letting on after it, are left out, and the places of the other entries are told by their order and time.
+/// letting on after it, are left out together with who did them, and the places of the other entries are told by their
+/// order and time.
 pub fn as_kept_by_time(work: &Work) -> String {
     let mut kept = work.clone();
     let mut letting_on_follows = false;
+    let mut left_out = Vec::new();
     kept.records.pauses = (work.records.pauses.iter())
         .filter(|pause| {
             if pause.paused && pause.by == decide::Pauser::Engine && pause.batch.is_some() {
                 letting_on_follows = true;
+                left_out.push(pause.at);
                 false
             } else if !pause.paused && letting_on_follows {
                 letting_on_follows = false;
+                left_out.push(pause.at);
                 false
             } else {
                 true
@@ -990,6 +1018,14 @@ pub fn as_kept_by_time(work: &Work) -> String {
         })
         .cloned()
         .collect();
+    // The owner's Start all is kept with the owner, in a moment of its own: it goes with the letting on it made.
+    let moments_left_out: std::collections::BTreeSet<decide::Seq> = (left_out.iter())
+        .filter_map(|at| {
+            let after = work.moments.partition_point(|moment| moment.from <= *at);
+            after.checked_sub(1).map(|moment| work.moments[moment].from)
+        })
+        .collect();
+    kept.acted.retain(|from, _| !moments_left_out.contains(from));
     // Which time each place belongs to is read from the moments the work was kept with, which are left out of the text.
     kept.moments = Vec::new();
     test_support::by_rank(&format!("{kept:?}"), |place| {

@@ -208,10 +208,20 @@ pub(crate) fn mains(db: &Connection) -> Result<Mains, Fault> {
 /// it, and the rest as [`settled`] makes them. A row is kept for each item whose main dependency changed, and one that
 /// names none for each item nothing depends on any more.
 pub(crate) fn settle(db: &Connection, at: Option<Time>, chosen: &[(ItemNumber, ItemNumber)]) -> Result<(), Fault> {
+    settle_over(db, &items::items(db)?, at, chosen)
+}
+
+/// [`settle`], over these items, as the store reads them.
+fn settle_over(
+    db: &Connection,
+    items: &[Item],
+    at: Option<Time>,
+    chosen: &[(ItemNumber, ItemNumber)],
+) -> Result<(), Fault> {
     let before = kept(db)?;
     let mut wanted = before.clone();
     wanted.extend(chosen.iter().copied());
-    let after = settled(&items::items(db)?, &cancelled(db)?, &wanted);
+    let after = settled(items, &cancelled(db)?, &wanted);
     for (of, main) in &after {
         if before.get(of) != Some(main) {
             keep(db, *of, Some(*main), at)?;
@@ -236,7 +246,8 @@ pub(crate) fn ends(db: &Connection, work: WorkNumber) -> Result<(u64, u64), Faul
 /// Marks the main dependency of each item some item depends on, as the store first keeps them: each chosen as the
 /// module says, none being kept before, with no time.
 pub(crate) fn mark(db: &Connection) -> Result<(), Fault> {
-    settle(db, None, &[])
+    // The step runs as its migration does, before the migration that keeps who made each change of an item.
+    settle_over(db, &items::items_before_makers_were_kept(db)?, None, &[])
 }
 
 /// The main dependencies the store keeps: of each item, the one its latest row names, where that names one.
