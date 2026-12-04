@@ -1169,3 +1169,10 @@ fn measured_list_of_two_thousand_observations() {
     }
     assert_eq!(read, 20);
 }
+
+#[test]
+fn measured_seed_of_two_thousand_observations() {
+    let (_d, path) = two_thousand();
+    let observations = Observations::open(&path).expect("the observations open");
+    assert_eq!(observations.tags().expect("read").len(), 0);
+}
