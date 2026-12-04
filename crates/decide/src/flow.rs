@@ -134,7 +134,7 @@ pub enum FlowFault {
     ConditionOnOwnOutput(CellId),
     /// The last cell has a condition: a work ends when its last cell has a record, so the last cell always runs.
     LastHasCondition(CellId),
-    /// The cell's limit is zero: it could never run again for what a cell after it wrote, nor be let go on.
+    /// The cell's limit is zero: it could never run again once a cell after it sent it back, nor be let go on.
     NoLimit(CellId),
     /// A key of the cell's condition or of its preconditions names a named test the flow does not have.
     NoSuchTest(CellId, TestName),
@@ -269,8 +269,8 @@ pub struct Cell {
     pub groups: BTreeMap<BlockId, Vec<BlockId>>,
     /// The blocks the cell may write.
     pub outputs: Vec<BlockId>,
-    /// How many times in a row the cell may run only for what cells after it wrote, before the work waits for the
-    /// owner. At least one.
+    /// How many times in a row one cell may send this cell back, each of its runs in a row writing what runs this
+    /// cell, before the work waits for the owner: the send that makes this many is the one it waits at. At least one.
     pub limit: u32,
     /// How many of the cell's runs in a row may each ask for calls and deal with nothing, before the work waits for the
     /// owner instead of entering the cell again for their results, where the history gave the cell's latest round no

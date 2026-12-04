@@ -174,9 +174,9 @@ pub enum Waited {
     /// A key of the cell's preconditions does not hold: each of these writes a block that keeps it from holding, and
     /// none other can make it hold.
     Precondition { on: Condition, by: Vec<Maker> },
-    /// The cell's last runs, this many in a row, were each for what a cell after it wrote, and so would the next be:
-    /// the owner lets it go on or cancels the work.
-    Limit { runs: u32 },
+    /// A cell after this one has sent it back, this many times in a row, and so would the next run be: the owner
+    /// lets it go on or cancels the work. `by` is the sender whose row reached the limit.
+    Limit { runs: u32, by: CellId },
     /// The cell's last runs, this many in a row, each asked for calls and dealt with nothing, and it would be entered
     /// again for their results: the owner lets it go on or cancels the work.
     Calls { runs: u32 },
@@ -1724,10 +1724,10 @@ impl<'a> Walk<'a> {
         })
     }
 
-    /// The wait for the owner where the run these causes call for would be one too many: a way round, after as many of
-    /// the cell's runs in a row were ways round as its limit allows (plan, D2); or an entering for the results of its
-    /// calls, after as many of its runs in a row each asked for calls and dealt with nothing as its limit of calls
-    /// allows (plan, D1). Both count since the owner last let the cell go on.
+    /// The wait for the owner where the run these causes call for would be one too many: a way round, where a cell
+    /// that wrote what is new to the cell has sent it back as many times in a row as the cell's limit allows (plan,
+    /// D2); or an entering for the results of its calls, after as many of its runs in a row each asked for calls and
+    /// dealt with nothing as its limit of calls allows (plan, D1). Both count since the owner last let the cell go on.
     fn at_limit(&self, cell: &Cell, because: &[Cause]) -> Option<Waited> {
         let let_go = (self.records.let_go.iter())
             .filter(|l| l.cell == cell.id)
@@ -1738,17 +1738,10 @@ impl<'a> Walk<'a> {
             .filter_map(|r| r.finished.map(|f| (f, r)))
             .collect();
         finished.sort_by_key(|(f, _)| f.at);
-        if way_round(because) {
-            // A run is a way round when what was new to it was all written by cells after it; one with a reason of
-            // someone else's ends the row, and one that dealt with nothing, or was entered for its results alone, is
-            // passed over.
-            let runs = (finished.iter().rev())
-                .take_while(|(_, r)| !r.started.because.iter().any(Cause::forward))
-                .filter(|(f, r)| way_round(&r.started.because) && f.dealt_with.as_ref().is_none_or(|d| !d.is_empty()))
-                .count();
-            if runs >= cell.limit as usize {
-                return Some(Waited::Limit { runs: runs as u32 });
-            }
+        if way_round(because)
+            && let Some(waited) = self.sent_back_to_the_limit(cell, because, let_go, &finished)
+        {
+            return Some(waited);
         }
         if because.iter().any(|c| matches!(c, Cause::Results { .. })) {
             let runs = (finished.iter().rev())
@@ -1765,6 +1758,66 @@ impl<'a> Walk<'a> {
             }
         }
         None
+    }
+
+    /// The wait where a cell that wrote what is new to the cell has sent it back, in a row, as many times as the
+    /// cell's limit allows. A cell sends this one back in a run of its own that wrote a version, changing its meaning,
+    /// of a block that runs this one; a run of it that dealt with something and wrote none is a pass, which starts its
+    /// count anew, and a run that dealt with nothing is passed over. Only runs after the cut count: the owner's last
+    /// letting the cell go on, and the start of the cell's latest run with a reason from before it. Of several
+    /// senders at the limit, the one with the longest row, the first in the order of the flow where they tie.
+    fn sent_back_to_the_limit(
+        &self,
+        cell: &Cell,
+        because: &[Cause],
+        let_go: Option<Seq>,
+        finished: &[(&Finished, &RunView<'a>)],
+    ) -> Option<Waited> {
+        let forward = (finished.iter())
+            .filter(|(_, r)| r.started.because.iter().any(Cause::forward))
+            .map(|(_, r)| r.started.at)
+            .max();
+        let cut = forward.max(let_go);
+        // The runs that sent a cell back through a block that runs this one.
+        let sending: BTreeSet<RunId> = (cell.runs_on.iter())
+            .flat_map(|block| self.versions(block))
+            .filter(|v| v.meaning == Some(v.at) && !v.ruled)
+            .filter_map(|v| v.by)
+            .collect();
+        // The cells whose runs wrote the versions that are the reasons of this run, in the order of the flow.
+        let mut senders: Vec<(usize, &CellId)> = (because.iter())
+            .filter_map(|cause| match cause {
+                Cause::Changed { block, .. } => Some(self.new_to(&cell.id, block).1),
+                _ => None,
+            })
+            .flatten()
+            .filter_map(|v| v.by.and_then(|run| self.runs.get(&run)))
+            .filter_map(|r| self.flow.place(&r.started.cell).map(|place| (place, &r.started.cell)))
+            .collect();
+        senders.sort();
+        senders.dedup();
+        (senders.into_iter())
+            .map(|(place, sender)| {
+                let mut runs: Vec<(Seq, &RunView<'a>)> = (self.runs.values())
+                    .filter(|r| &r.started.cell == sender)
+                    .filter_map(|r| r.finished.map(|f| (f, r)))
+                    .filter(|(f, _)| cut.is_none_or(|at| f.at > at))
+                    // A run that dealt with nothing is passed over.
+                    .filter(|(f, _)| f.dealt_with.as_ref().is_none_or(|d| !d.is_empty()))
+                    .map(|(f, r)| (f.at, r))
+                    .collect();
+                runs.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+                let row = (runs.iter())
+                    .take_while(|(_, r)| sending.contains(&r.started.run))
+                    .count() as u32;
+                (row, place, sender)
+            })
+            .filter(|(row, ..)| *row >= cell.limit)
+            .max_by_key(|(row, place, _)| (*row, std::cmp::Reverse(*place)))
+            .map(|(row, _, sender)| Waited::Limit {
+                runs: row,
+                by: sender.clone(),
+            })
     }
 }
 
