@@ -140,7 +140,7 @@ pub fn measuring(
         Box::new(move || taking.take()),
         every,
     ));
-    reading(counting(router, requests), samples)
+    { let _ = requests; reading(router, samples) }
 }
 
 /// Reads the samples of the engine's load through this, in the answer of the system's route of `router`.
