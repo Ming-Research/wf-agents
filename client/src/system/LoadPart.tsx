@@ -10,13 +10,14 @@ import { PanelPart } from '../parts';
 import { clock, fullTime } from '../works/words';
 import type { System } from './api';
 import {
-  LOAD_DAYS_SHOWN,
-  LOAD_WORDS,
   dayCrowds,
   failedWords,
+  LOAD_DAYS_SHOWN,
+  LOAD_WORDS,
   loopWords,
   meanWords,
   millis,
+  moreDaysWords,
   percent,
   processorWords,
   slowestFirst,
@@ -84,7 +85,7 @@ export function LoadPart({ s }: { s: System }) {
           <ViewTable
             heads={[LOAD_WORDS.method, LOAD_WORDS.route, LOAD_WORDS.requests, LOAD_WORDS.failedHead, LOAD_WORDS.answer, LOAD_WORDS.longestHead]}
             numbers={[2, 3, 4, 5]}
-            label="Routes asked of"
+            label={LOAD_WORDS.routesLabel}
           >
             {routes.map((r) => (
               <tr key={`${r.method} ${r.route}`}>
@@ -97,14 +98,14 @@ export function LoadPart({ s }: { s: System }) {
                   {failedWords(r.failures, r.aborted)}
                 </td>
                 <td className="num">{meanWords(r.totalMs, r.requests)}</td>
-                <td className="num">{r.requests === 0 ? 'none' : millis(r.maxMs)}</td>
+                <td className="num">{r.requests === 0 ? LOAD_WORDS.none : millis(r.maxMs)}</td>
               </tr>
             ))}
           </ViewTable>
         ))}
       {days.length > 0 && (
         <>
-          <h4 className="view-sub label">Day by day</h4>
+          <h4 className="view-sub label">{LOAD_WORDS.daysHead}</h4>
           <ViewTable
             heads={[
               LOAD_WORDS.day,
@@ -151,7 +152,7 @@ export function LoadPart({ s }: { s: System }) {
           </ViewTable>
           {load.days.length > days.length && (
             <p className="small muted">
-              and {load.days.length - days.length} more days, {LOAD_WORDS.more}
+              {moreDaysWords(load.days.length - days.length)}
             </p>
           )}
         </>

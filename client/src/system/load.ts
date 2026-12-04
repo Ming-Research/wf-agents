@@ -26,7 +26,14 @@ export const LOAD_WORDS = {
   loopTitle: 'How much of the sampled time the engine\'s loop was busy taking what came to it, and the longest it took one thing in a minute: the pages\' reads wait in its one queue',
   longestThing: 'longest thing',
   routes: 'Routes',
-  routesTitle: 'The routes the pages asked of the engine in the span, which pressed are listed with how each went',
+  routesTitle: 'The routes the pages asked of the engine in the span; press the tile to list them with how each went',
+  routesLabel: 'Routes asked of',
+  daysHead: 'Day by day',
+  none: 'none',
+  avg: 'avg',
+  busy: 'busy',
+  atMost: 'at most',
+  plus: '+',
   day: 'Day',
   slots: 'Slots taken',
   running: 'Works running',
@@ -63,7 +70,7 @@ export function meanMs(totalMs: number, requests: number): number | null {
 /// The mean answer in a cell, or that no request was answered.
 export function meanWords(totalMs: number, requests: number): string {
   const mean = meanMs(totalMs, requests);
-  return mean === null ? 'none' : millis(mean);
+  return mean === null ? LOAD_WORDS.none : millis(mean);
 }
 
 /// What the days that have samples say, summed; none where none has.
@@ -88,17 +95,22 @@ export function summed(days: LoadDay[]): Recorded | null {
 
 /// The processor in a cell: the share of one core on average, and in the busiest minute.
 export function processorWords(r: Recorded): string {
-  return `${percent(r.cpuMs, r.spanMs)} avg, ${Math.round(r.busiestCpuMilli / 10)}% at most`;
+  return `${percent(r.cpuMs, r.spanMs)} ${LOAD_WORDS.avg}, ${Math.round(r.busiestCpuMilli / 10)}% ${LOAD_WORDS.atMost}`;
 }
 
 /// The loop in a cell: the share of the sampled time it was busy, and the longest it took one thing in a minute.
 export function loopWords(r: Recorded): string {
-  return `${percent(r.loopBusyMs, r.spanMs)} busy, ${millis(r.loopLongestMs)} at most`;
+  return `${percent(r.loopBusyMs, r.spanMs)} ${LOAD_WORDS.busy}, ${millis(r.loopLongestMs)} ${LOAD_WORDS.atMost}`;
+}
+
+/// The note under the day table of the days it leaves out: how many, and that they are the earliest.
+export function moreDaysWords(count: number): string {
+  return `and ${count} more days, ${LOAD_WORDS.more}`;
 }
 
 /// What failed in a cell: how many were answered with a fault, and how many were given up before any answer.
 export function failedWords(failures: number, aborted: number): string {
-  return aborted === 0 ? `${failures}` : `${failures} + ${aborted} ${LOAD_WORDS.givenUp}`;
+  return aborted === 0 ? `${failures}` : `${failures} ${LOAD_WORDS.plus} ${aborted} ${LOAD_WORDS.givenUp}`;
 }
 
 /// The routes with the slowest on average first, which is the one to look at; those with the same mean in the order of
