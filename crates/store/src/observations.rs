@@ -539,10 +539,8 @@ impl Observations {
         for o in lean {
             let (text, round) = match o.round {
                 None => {
-                    let text: Option<String> =
-                        db.query_row("SELECT text FROM observations WHERE number = ?1", [o.number], |row| {
-                            row.get(0)
-                        })?;
+                    let text: Option<String> = crate::cached(db, "SELECT text FROM observations WHERE number = ?1")?
+                        .query_row([o.number], |row| row.get(0))?;
                     let text = text.ok_or_else(|| Fault::Value {
                         table: "observations",
                         message: format!("O{}: it is no run's and has no text", o.number),
@@ -553,11 +551,9 @@ impl Observations {
                     let texts = match backs.entry((r.work.0, r.run.0, r.round)) {
                         Entry::Occupied(texts) => texts.into_mut(),
                         Entry::Vacant(texts) => {
-                            let back: String = db.query_row(
-                                "SELECT back FROM back WHERE work = ?1 AND run = ?2 AND round = ?3",
-                                params![r.work.0, r.run.0, r.round],
-                                |row| row.get(0),
-                            )?;
+                            let back: String =
+                                crate::cached(db, "SELECT back FROM back WHERE work = ?1 AND run = ?2 AND round = ?3")?
+                                    .query_row(params![r.work.0, r.run.0, r.round], |row| row.get(0))?;
                             texts.insert(said(&back)?)
                         }
                     };
