@@ -815,7 +815,7 @@ fn legacy_roots(dir: &Path, items: usize) -> Store {
         vec![flow, deliver_flow()],
         2,
         None,
-        None,
+        driver::ToolWords::default(),
         work::Time(START),
         driver::Launch::new("test"),
     )
@@ -872,7 +872,7 @@ fn cross_project_root(dir: &Path) -> Store {
         vec![flow, deliver_flow()],
         2,
         None,
-        None,
+        driver::ToolWords::default(),
         work::Time(START),
         driver::Launch::new("test"),
     )

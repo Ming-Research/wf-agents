@@ -62,21 +62,38 @@ pub const YOUR_LINE_FILE: &str = "your_line.toml";
 
 /// The texts the engine fills of a tool, by the tool: its file holds each of these and no other, since the engine says
 /// each of them in some answer and a misspelt name would leave an answer empty. A tool not named here has none.
-pub const TOOL_TEXTS: &[(&str, &[&str])] = &[(
-    "query",
-    &[
-        "unreadable",
-        "error",
-        "timeout",
-        "unavailable",
-        "row_too_long",
-        "store",
-        "store_table",
-        "description",
-        "description_column",
-        "description_column_commented",
-    ],
-)];
+pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
+    (
+        "query",
+        &[
+            "unreadable",
+            "error",
+            "timeout",
+            "unavailable",
+            "row_too_long",
+            "store",
+            "store_table",
+            "description",
+            "description_column",
+            "description_column_commented",
+        ],
+    ),
+    (
+        "fork",
+        &[
+            "unreadable",
+            "no_work",
+            "not_ended",
+            "failed",
+            "answered",
+            "nothing",
+            "unpriced",
+            "read",
+            "missed",
+            "unknown_cache",
+        ],
+    ),
+];
 
 /// The file, in `agents/`, of the questions the engine itself asks the owner.
 pub const ASKS_FILE: &str = "asks.toml";
@@ -493,11 +510,13 @@ pub struct PingWords {
     pub stopped: String,
 }
 
-/// What a fork of a round's session is sent before its question.
+/// What a fork of a round's session is sent before and after its question.
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct ForkWords {
     /// The whole message it is sent first.
     pub first: String,
+    /// What follows its question: `{block}` the block of its return the answer is written in.
+    pub into: String,
 }
 
 /// Where a line the run guard judges by comes from, by the scope of its history.
@@ -2227,7 +2246,9 @@ pub struct ResultGiven {
     /// that holds it whole.
     pub cut: String,
     /// What follows a result in which what a test said was cut and which is not cut at its bound: `{size}` the bytes it
-    /// is whole, `{file}` the file that holds it whole.
+    /// is whole, `{file}` the file that holds it whole. Only a tool that says what each test said (`result`) cuts so,
+    /// and holds it; any other leaves it out ([`read`] refuses the file of a tool that has it wrong).
+    #[serde(default)]
     pub cut_each: String,
 }
 
@@ -2957,11 +2978,21 @@ fn agents_of(from: &Reading, unknown: &mut Vec<String>) -> Result<Agents, String
         }
     }
     for (name, tool) in &tools {
+        let file = at.join("tools").join(format!("{name}.toml"));
         if let Some(fast) = &tool.fast
             && let Err(why) = budget_of(&fast.budget)
         {
-            let file = at.join("tools").join(format!("{name}.toml"));
             return Err(format!("{}: fast.budget: {why}", file.display()));
+        }
+        // What follows a result in which what a test said was cut is said only of a tool that says what each test said.
+        if let Some(given) = &tool.given
+            && given.cut_each.is_empty() == tool.result.is_some()
+        {
+            let what = match tool.result.is_some() {
+                true => "[given] lacks cut_each, which follows a result in which what a test said was cut",
+                false => "[given] has cut_each, which only a tool with a [result] says",
+            };
+            return Err(format!("{}: {what}", file.display()));
         }
     }
     let message_file = at.join("message").join("message.toml");

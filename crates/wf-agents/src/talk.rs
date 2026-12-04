@@ -60,6 +60,7 @@ pub enum Asked {
         run: u64,
         round: Option<usize>,
         question: String,
+        into: String,
     },
     /// Pause all: each work going on is paused, together, in one batch.
     PauseAll,
@@ -209,7 +210,8 @@ pub fn ask(port: u16, asked: Asked) -> ExitCode {
                 run,
                 round,
                 question,
-            } => forks::ask_fork(address, work, run, round, question).await,
+                into,
+            } => forks::ask_fork(address, work, run, round, (question, into)).await,
             Asked::Act(work, act) => works::ask_act(address, work, act).await,
             Asked::Clear { work, upto } => works::ask_clear(address, work, upto).await,
             Asked::Cancel(work, why) => works::ask_cancel(address, work, why).await,

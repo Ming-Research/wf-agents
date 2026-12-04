@@ -48,6 +48,7 @@ fn has() -> Has {
             "head",
             "test_times",
             "expected_files",
+            "fork_runs",
             "test_runs",
             "tree",
         ]),
@@ -55,7 +56,7 @@ fn has() -> Has {
         cell_texts: driver::cell_texts(),
         values: driver::values(),
         acts: names(&["start", "check", "mergeable", "merge", "deliver"]),
-        tools: names(&["query", "run_tests", "version"]),
+        tools: names(&["fork", "query", "run_tests", "version"]),
         ..Default::default()
     }
 }

@@ -811,18 +811,18 @@ pub fn open_on_slots(
     slots: usize,
     now: Time,
 ) -> (Opened, Arc<Mutex<Calls>>) {
-    open_with_policy(db, plan, flows, slots, None, None, now)
+    open_with_policy(db, plan, flows, slots, None, driver::ToolWords::default(), now)
 }
 
-/// Opens a driver as [`open_on_slots`] does, with this policy of the lines' sessions and the tool `run_tests`, by which a
-/// result of it is given.
+/// Opens a driver as [`open_on_slots`] does, with this policy of the lines' sessions and the words of the tools `run_tests`
+/// and `fork`, by which a result of them is given.
 pub fn open_with_policy(
     db: &Db,
     plan: Plan,
     flows: Vec<Compiled>,
     slots: usize,
     policy: Option<driver::Policy>,
-    tests_tool: Option<flow::agents::Tool>,
+    tools: driver::ToolWords,
     now: Time,
 ) -> (Opened, Arc<Mutex<Calls>>) {
     let (store, calls) = Failing::new(db.open());
@@ -838,7 +838,7 @@ pub fn open_with_policy(
             flows,
             slots,
             policy,
-            tests_tool,
+            tools,
             now,
             driver::Launch::new("test"),
         ),
@@ -948,6 +948,9 @@ pub struct H {
     /// The tool `run_tests` the driver is opened with, by which a result of it is given, each time; none for a result
     /// whole.
     pub tests_tool: Option<flow::agents::Tool>,
+    /// The tool `fork` the driver is told of after it is opened, each time, by which a result of it is given in the
+    /// datum of its calls; none for a result whole.
+    pub fork_tool: Option<flow::agents::Tool>,
     /// The main dependencies that go round, by the item depended on and its main dependent, as the last check found
     /// them: no call of the driver adds one ([`going_round`]).
     pub going_round: std::cell::RefCell<BTreeSet<(ItemNumber, ItemNumber)>>,
@@ -1029,7 +1032,15 @@ impl H {
         }
         let db = Db::new();
         let made = policy.map(|make| make());
-        let (opened, calls) = open_with_policy(&db, Plan::Never, flows.clone(), slots, made, None, Time(START));
+        let (opened, calls) = open_with_policy(
+            &db,
+            Plan::Never,
+            flows.clone(),
+            slots,
+            made,
+            driver::ToolWords::default(),
+            Time(START),
+        );
         let (driver, todos) = opened.expect("the driver opens");
         assert_eq!(todos, vec![], "the driver has something to do on an empty store");
         let reader = db.open();
@@ -1052,6 +1063,7 @@ impl H {
             begun: 0,
             policy,
             tests_tool: None,
+            fork_tool: None,
             going_round: std::cell::RefCell::new(BTreeSet::new()),
             homes: BTreeMap::new(),
             home_works: BTreeSet::new(),
@@ -1435,7 +1447,10 @@ impl H {
             self.flows.clone(),
             self.slots,
             policy,
-            self.tests_tool.clone(),
+            driver::ToolWords {
+                tests: self.tests_tool.clone(),
+                fork: self.fork_tool.clone(),
+            },
             Time(self.clock),
         );
         let (driver, todos) = opened.expect("the driver opens on the flows installed");
@@ -1491,7 +1506,10 @@ impl H {
             self.flows.clone(),
             self.slots,
             policy,
-            self.tests_tool.clone(),
+            driver::ToolWords {
+                tests: self.tests_tool.clone(),
+                fork: self.fork_tool.clone(),
+            },
             Time(self.clock),
         );
         let (driver, todos) = opened.expect("the driver opens again");

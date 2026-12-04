@@ -18,6 +18,7 @@ mod detours;
 mod events;
 mod faults;
 mod following;
+mod fork_runs;
 mod going;
 mod judged;
 mod kept;

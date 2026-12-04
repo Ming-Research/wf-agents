@@ -1381,6 +1381,36 @@ fn a_tool_file_that_lacks_a_text_the_engine_says_or_names_one_it_does_not_is_ref
     );
 }
 
+// The words that follow a result in which what a test said was cut are the file of a tool that says what each test said,
+// and no other's: one that says it with none, or a tool with none that has them, is refused naming the file. Fails where
+// either file is read as it is.
+#[test]
+fn a_given_that_has_the_words_of_a_cut_test_only_where_the_tool_says_what_each_test_said() {
+    let lacks = copy("cut_each_lacks");
+    let run_tests = lacks.join("agents/tools/run_tests.toml");
+    let text = fs::read_to_string(&run_tests).unwrap();
+    let without: String = (text.lines())
+        .filter(|line| !line.starts_with("cut_each = "))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    assert_ne!(text, without, "run_tests has cut_each");
+    fs::write(&run_tests, without).unwrap();
+    let refused = agents::read(&lacks).unwrap_err();
+    fs::remove_dir_all(&lacks).unwrap();
+    assert!(refused.contains(&run_tests.display().to_string()), "{refused}");
+    assert!(refused.contains("[given] lacks cut_each"), "{refused}");
+
+    let has = copy("cut_each_has");
+    let fork = has.join("agents/tools/fork.toml");
+    let text = fs::read_to_string(&fork).unwrap();
+    assert!(!text.contains("cut_each"), "fork has no cut_each");
+    fs::write(&fork, format!("{text}cut_each = \"(cut)\"\n")).unwrap();
+    let refused = agents::read(&has).unwrap_err();
+    fs::remove_dir_all(&has).unwrap();
+    assert!(refused.contains(&fork.display().to_string()), "{refused}");
+    assert!(refused.contains("[given] has cut_each"), "{refused}");
+}
+
 #[test]
 fn the_files_of_the_real_flow_hold_every_text_the_engine_says_of_each_tool() {
     let real = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");

@@ -917,6 +917,7 @@ dependencies = [
  "test_support",
  "third-party",
  "tokio",
+ "toml",
  "unicode-width",
  "work",
 ]

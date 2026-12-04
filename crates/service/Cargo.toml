@@ -25,6 +25,7 @@ work = { path = "../work" }
 [dev-dependencies]
 rusqlite.workspace = true
 tempfile.workspace = true
+toml.workspace = true
 test_support = { path = "../test_support" }
 third-party = { path = "../third-party" }
 # Time paused in the tests, so that the rounds the script times end in a known order at known times.
