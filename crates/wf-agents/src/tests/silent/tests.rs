@@ -311,8 +311,8 @@ fn a_path_module_declared_in_a_test_file_is_checked_too() {
 
 #[test]
 fn a_path_module_declared_in_a_test_whole_is_checked_too() {
-    // A `#![cfg(test)]` file is a test path by its name, and the modules it declares are test modules too: the one whose
-    // `#[path]` leaves the test paths is named, and the one that stays in them is not.
+    // A `#![cfg(test)]` file is a test path by its name, and the modules it declares are test modules too: the one
+    // whose `#[path]` leaves the test paths is named, and the one that stays in them is not.
     let (dir, paths) = written(&[
         ("src/lib.rs", "fn main() {}\n"),
         ("src/prod.rs", BARE),
@@ -512,8 +512,8 @@ fn a_build_file_in_src_is_a_module_whose_modules_lie_in_its_directory() {
 
 #[test]
 fn a_build_file_under_a_module_directory_is_a_module_too() {
-    // `build` is a module name in a module directory too: `src/cli/build.rs` is not a build script, and its child `x` is
-    // `src/cli/build/x.rs`.
+    // `build` is a module name in a module directory too: `src/cli/build.rs` is not a build script, and its child
+    // `x` is `src/cli/build/x.rs`.
     let (dir, paths) = written(&[
         ("src/lib.rs", "mod cli;\n"),
         ("src/cli.rs", "mod build;\n"),
@@ -561,8 +561,9 @@ fn a_module_under_a_cfg_that_holds_only_in_test_builds_is_a_test_module() {
 fn the_check_on_a_git_repository_names_what_its_declaration_leaves_out() {
     // The one sample that runs the whole line: the declaration, the files git lists under its pathspecs, and the
     // judgment. The others hand `test_module_failures` a table of files, so only this one shows that
-    // `test_module_check` takes each table from the right place. It runs git because `ls-files` is how the check lists files, with the same
-    // pathspec rules as the engine's check of a `tests_only` change; a matcher written here would drift from those.
+    // `test_module_check` takes each table from the right place. It runs git because `ls-files` is how the check lists
+    // files, with the same pathspec rules as the engine's check of a `tests_only` change; a matcher written here would
+    // drift from those.
     let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
     let root = dir.path();
     let git = |args: &[&str]| {

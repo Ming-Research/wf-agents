@@ -7,9 +7,9 @@
 //!   closure refuses, also written as a path to the method of `Option` or `Result` (`Option::unwrap_or(o, 0)`,
 //!   `<Option<u8>>::unwrap_or(o, 0)`, `Result::ok`), called or handed on as a function;
 //! - `let _ =` and `_ =`;
-//! - the side of an error that carries on: an arm `Err(_)`, `Err(..)` or `Err(_name)`, the `_` arm of a `match` that has
-//!   an `Ok(..)` arm, the body of `if let Err(_)`, the `else` of `if let Ok(..)` (none is one that carries on),
-//!   `while let Ok(..)`, and the `else` of `let Ok(..) = .. else`, unless it refuses; an `Ok(..)` inside a tuple, a
+//! - the side of an error that carries on: an arm `Err(_)`, `Err(..)` or `Err(_name)`, the `_` arm of a `match`
+//!   that has an `Ok(..)` arm, the body of `if let Err(_)`, the `else` of `if let Ok(..)` (none is one that carries
+//!   on), `while let Ok(..)`, and the `else` of `let Ok(..) = .. else`, unless it refuses; an `Ok(..)` inside a tuple, a
 //!   `Some(..)` or another pattern is the `Ok` case as one alone is.
 //!
 //! To refuse is to end in `panic!`, `unreachable!`, `todo!`, `unimplemented!`, `std::process::exit` or a new
@@ -22,8 +22,8 @@
 //!
 //! Which sources are tests is read from the project's declaration (`[tests].paths` of `wf-agents.toml`, as the engine
 //! reads it): the files `git ls-files` gives under `crates/` less those its `tests.rs` and `tests/` patterns name, less
-//! each file a `#[cfg(test)] mod name;` names. A declaration, a file or a source that cannot be read, a source that does
-//! not parse, and no source at all, stop the guard. It reports every place in one message.
+//! each file a `#[cfg(test)] mod name;` names. A declaration, a file or a source that cannot be read, a source
+//! that does not parse, and no source at all, stop the guard. It reports every place in one message.
 //!
 //! Its test `no_source_takes_a_failed_or_missing_value_for_a_default_without_saying_why` checks only that claim. Its
 //! test `every_test_module_is_a_declared_test_path` checks that each test module that a crate declares by
@@ -226,7 +226,9 @@ fn item_attrs(item: &Item) -> &[Attribute] {
         Item::Type(x) => &x.attrs,
         Item::Union(x) => &x.attrs,
         Item::Use(x) => &x.attrs,
-        _ => &[],
+        // `Verbatim` holds tokens that syn kept without parsing, so it has no attributes to read.
+        Item::Verbatim(_) => &[],
+        _ => panic!("syn added an item variant whose attributes the guard does not read"),
     }
 }
 
@@ -236,7 +238,9 @@ fn impl_item_attrs(item: &ImplItem) -> &[Attribute] {
         ImplItem::Fn(x) => &x.attrs,
         ImplItem::Type(x) => &x.attrs,
         ImplItem::Macro(x) => &x.attrs,
-        _ => &[],
+        // `Verbatim` holds tokens that syn kept without parsing, so it has no attributes to read.
+        ImplItem::Verbatim(_) => &[],
+        _ => panic!("syn added an impl item variant whose attributes the guard does not read"),
     }
 }
 
@@ -246,7 +250,9 @@ fn trait_item_attrs(item: &TraitItem) -> &[Attribute] {
         TraitItem::Fn(x) => &x.attrs,
         TraitItem::Type(x) => &x.attrs,
         TraitItem::Macro(x) => &x.attrs,
-        _ => &[],
+        // `Verbatim` holds tokens that syn kept without parsing, so it has no attributes to read.
+        TraitItem::Verbatim(_) => &[],
+        _ => panic!("syn added a trait item variant whose attributes the guard does not read"),
     }
 }
 
@@ -292,7 +298,9 @@ fn expr_attrs(expr: &Expr) -> &[Attribute] {
         Expr::Unsafe(x) => &x.attrs,
         Expr::While(x) => &x.attrs,
         Expr::Yield(x) => &x.attrs,
-        _ => &[],
+        // `Verbatim` holds tokens that syn kept without parsing, so it has no attributes to read.
+        Expr::Verbatim(_) => &[],
+        _ => panic!("syn added an expression variant whose attributes the guard does not read"),
     }
 }
 
@@ -310,8 +318,8 @@ fn peeled(pat: &Pat) -> &Pat {
     }
 }
 
-/// Whether a pattern is, or holds, that of the `Ok` case of a result: a result inside a tuple or an `Option` is one, and
-/// whatever the pattern does not take in, the error among it, goes the other way.
+/// Whether a pattern is, or holds, that of the `Ok` case of a result: a result inside a tuple or an `Option` is one,
+/// and whatever the pattern does not take in, the error among it, goes the other way.
 fn ok_pattern(pat: &Pat) -> bool {
     match peeled(pat) {
         Pat::TupleStruct(t) => last_is(&t.path, "Ok") || t.elems.iter().any(ok_pattern),
@@ -1038,8 +1046,8 @@ fn mod_rs(path: &Path) -> bool {
     match name {
         "mod.rs" => true,
         // A build script is the `build.rs` of a package, which has its `Cargo.toml` beside it. A `build.rs` in a target
-        // directory is the root of that target, as its other files are. Any other `build.rs`, such as `src/cli/build.rs`,
-        // is a module.
+        // directory is the root of that target, as its other files are. Any other `build.rs`, such as
+        // `src/cli/build.rs`, is a module.
         "build.rs" => target(dir, outer) || path.parent().is_some_and(|folder| folder.join("Cargo.toml").is_file()),
         "lib.rs" => dir == "src" || target(dir, outer),
         "main.rs" => dir == "src" || target(dir, outer) || target(outer, dir_name(path, 3)),
