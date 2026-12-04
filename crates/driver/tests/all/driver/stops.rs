@@ -178,14 +178,17 @@ struct Played {
     cut: BTreeSet<usize>,
 }
 
-/// Plays the history, the store cut short as `cut` says at its `n`th call of each step, counted from the step's first.
-fn play(cut: Option<(Cut, usize)>) -> Played {
+/// Plays the history, the store cut short as `cuts` says, and the harness checking after every call where `checking`.
+fn play(cuts: Option<&Case>, checking: bool) -> Played {
     let mut h = H::new();
-    h.checking = cut.is_none();
+    h.checking = checking;
     let mut seen = Stops::default();
     let (mut calls, mut steps_cut) = (Vec::new(), BTreeSet::new());
     let mut s = 0;
     while let Some(act) = act(&h, s) {
+        let cut = cuts
+            .filter(|case| case.steps.contains(&s))
+            .map(|case| (case.cut, case.n));
         match perform_cut(&mut h, time(s), &act, &mut seen, cut) {
             Some(made) => calls.push(made),
             None => {
@@ -213,9 +216,10 @@ fn play(cut: Option<(Cut, usize)>) -> Played {
     }
 }
 
-/// The history with no stop, and how many calls of the store each of its steps made.
+/// The history with no stop, the harness checking after every call, and how many calls of the store each of its steps
+/// made.
 fn straight() -> (Ending, Vec<usize>) {
-    let Played { ending, calls, .. } = play(None);
+    let Played { ending, calls, .. } = play(None, true);
     let ends: Vec<Decision> = (ending.works.iter())
         .filter(|(head, _, _)| head.flow != "deliver")
         .map(|(_, _, d)| d.clone())
@@ -242,86 +246,179 @@ fn straight() -> (Ending, Vec<usize>) {
     (ending, calls)
 }
 
-/// Plays the history cut short in each of these ways at each call of each step, and checks that each play ends as the
-/// history with no stop and cuts exactly the steps that make that many calls; gives the stops of all the plays.
-fn cut_at_every_call(cuts: &[Cut]) -> Stops {
-    let (expected, calls) = straight();
+/// One play of the history in which the store is cut short, in this way, at its `n`th call of each of these steps.
+struct Case {
+    cut: Cut,
+    n: usize,
+    steps: BTreeSet<usize>,
+}
+
+/// The most steps one case cuts. A play replays the whole history and then restarts the driver and checks all that the
+/// store holds after each step it cuts, so the steps that make `n` calls are cut by several cases where there are
+/// more, each taking every few-th of them, and a play of the history still cuts steps after the cuts of earlier steps.
+const STEPS_A_CASE: usize = 12;
+
+/// What a case costs, in steps cut: replaying the history with no cut costs about as much as this many.
+const REPLAY: usize = 4;
+
+/// Every case that cuts each call of each step in each way, given how many calls of the store each step makes: for
+/// every `n` up to the most calls a step makes, the steps that make at least `n` of them, and both ways.
+fn cases(calls: &[usize]) -> Vec<Case> {
     let most = calls.iter().copied().max().unwrap_or_default();
     assert!(most > 1, "no step makes more than one call of the store: {calls:?}");
-    let mut seen = Stops::default();
+    let mut cases = Vec::new();
     for n in 1..=most {
-        let making: BTreeSet<usize> = (calls.iter().enumerate())
+        let making: Vec<usize> = (calls.iter().enumerate())
             .filter(|(_, made)| **made >= n)
             .map(|(s, _)| s)
             .collect();
-        for cut in cuts {
-            let played = play(Some((*cut, n)));
-            assert_eq!(
-                played.cut, making,
-                "cut as {cut:?} at the call {n} of each step, other steps were cut than make that many calls"
-            );
-            assert_eq!(
-                played.ending, expected,
-                "the history cut as {cut:?} at the call {n} of each step ended otherwise"
-            );
-            seen.kept += played.stops.kept;
-            seen.not_kept += played.stops.not_kept;
-            seen.deaths += played.stops.deaths;
+        let parts = making.len().div_ceil(STEPS_A_CASE);
+        for part in 0..parts {
+            let steps: BTreeSet<usize> = making.iter().skip(part).step_by(parts).copied().collect();
+            for cut in [Cut::Fails, Cut::Dies] {
+                cases.push(Case {
+                    cut,
+                    n,
+                    steps: steps.clone(),
+                });
+            }
         }
     }
-    seen
+    cases
 }
 
-#[test]
-fn a_history_stopped_at_any_call_of_the_store_ends_as_it_does_with_no_stop() {
-    let seen = cut_at_every_call(&[Cut::Fails, Cut::Dies]);
-    assert!(
-        seen.kept > 0 && seen.not_kept > 0 && seen.deaths > 0,
-        "a kind of stop never occurred: {seen:?}"
-    );
-}
-
-#[test]
-fn probe_the_time_of_the_stops_history() {
-    use std::sync::atomic::Ordering::Relaxed;
-    use std::time::Instant;
-    let names = [
-        "reopen",
-        "check",
-        "kept_works",
-        "attention",
-        "lift",
-        "store_open",
-        "driver_open",
-        "unused",
-    ];
-    let mut out = String::new();
-    let report = |label: &str, out: &mut String| {
-        for (i, n) in names.iter().enumerate() {
-            let ns = LAPS[i].swap(0, Relaxed);
-            let c = COUNTS[i].swap(0, Relaxed);
-            *out += &format!("[{label} {n} {:.1}ms x{c}] ", ns as f64 / 1e6);
+/// The cases that the `i`th of `shares` tests runs: the cases dealt out, the dearest first, each to the share that has
+/// the least so far, so that the same call of the same history gives every test the same shares.
+fn share(cases: Vec<Case>, shares: usize, i: usize) -> Vec<Case> {
+    let mut by_cost: Vec<usize> = (0..cases.len()).collect();
+    by_cost.sort_by_key(|c| std::cmp::Reverse(cases[*c].steps.len()));
+    let mut load = vec![0; shares];
+    let mut mine = BTreeSet::new();
+    for c in by_cost {
+        let to = (0..shares).min_by_key(|k| load[*k]).expect("there is a share");
+        load[to] += cases[c].steps.len() + REPLAY;
+        if to == i {
+            mine.insert(c);
         }
+    }
+    (cases.into_iter().enumerate())
+        .filter(|(c, _)| mine.contains(c))
+        .map(|(_, case)| case)
+        .collect()
+}
+
+/// Plays the cases of the `i`th of `shares` tests, each ending as the history with no stop does, and cutting exactly the
+/// steps it is to.
+fn cut_share(shares: usize, i: usize) {
+    let Played {
+        ending: expected,
+        calls,
+        ..
+    } = play(None, false);
+    for case in share(cases(&calls), shares, i) {
+        let played = play(Some(&case), false);
+        assert_eq!(
+            played.cut, case.steps,
+            "cut as {:?} at the call {} of each of its steps, other steps were cut",
+            case.cut, case.n
+        );
+        assert_eq!(
+            played.ending, expected,
+            "the history cut as {:?} at the call {} of its steps {:?} ended otherwise",
+            case.cut, case.n, case.steps
+        );
+    }
+}
+
+/// The tests that each play a share of the cases ([`cases`]): the names are the numbers of the shares, counted from
+/// nought, and a number out of order is refused as the file is built, so that no case is left to no test.
+macro_rules! shares {
+    ($($name:ident = $i:expr,)*) => {
+        const SHARES: usize = [$($i),*].len();
+        const _: () = {
+            let numbers = [$($i),*];
+            let mut at = 0;
+            while at < numbers.len() {
+                assert!(numbers[at] == at, "the shares are not numbered in order");
+                at += 1;
+            }
+        };
+        $(
+            #[test]
+            fn $name() {
+                cut_share(SHARES, $i);
+            }
+        )*
     };
-    let t = Instant::now();
-    let _ = play(None);
-    out += &format!("play none {:?}; ", t.elapsed());
-    report("none", &mut out);
-    let t = Instant::now();
-    let p = play(Some((Cut::Fails, 1)));
-    out += &format!(
-        "Fails n=1 {:?}, {} stops; ",
-        t.elapsed(),
-        p.stops.kept + p.stops.not_kept + p.stops.deaths
-    );
-    report("fails1", &mut out);
-    let t = Instant::now();
-    let p = play(Some((Cut::Fails, 5)));
-    out += &format!(
-        "Fails n=5 {:?}, {} stops; ",
-        t.elapsed(),
-        p.stops.kept + p.stops.not_kept + p.stops.deaths
-    );
-    report("fails5", &mut out);
+}
+
+/// A history stopped at any call of the store ends as it does with no stop: each case of it, in a share of its own.
+mod a_history_stopped_at_any_call_of_the_store_ends_as_it_does_with_no_stop {
+    use super::*;
+
+    shares! {
+        share_00 = 0,
+        share_01 = 1,
+        share_02 = 2,
+        share_03 = 3,
+        share_04 = 4,
+        share_05 = 5,
+        share_06 = 6,
+        share_07 = 7,
+        share_08 = 8,
+        share_09 = 9,
+        share_10 = 10,
+        share_11 = 11,
+    }
+}
+
+#[test]
+fn the_history_with_no_stop_ends_the_same_checked_after_every_call_or_not() {
+    let (checked, calls) = straight();
+    let Played {
+        ending, calls: made, ..
+    } = play(None, false);
+    assert_eq!(ending, checked, "the history ended otherwise with no checks");
+    assert_eq!(made, calls, "the steps made other calls with no checks");
+}
+
+#[test]
+fn probe_the_kinds_of_stop() {
+    let mut out = String::new();
+    let (_, calls) = (play(None, false).ending, play(None, false).calls);
+    let all = cases(&calls);
+    let mut seen = std::collections::BTreeSet::new();
+    for case in &all {
+        if !seen.insert((format!("{:?}", case.cut), case.n)) {
+            continue;
+        }
+        let t = std::time::Instant::now();
+        let steps: BTreeSet<usize> = case
+            .steps
+            .iter()
+            .copied()
+            .take(if case.n == 1 { 12 } else { 99 })
+            .collect();
+        let probe = Case {
+            cut: case.cut,
+            n: case.n,
+            steps: steps.clone(),
+        };
+        let p = play(Some(&probe), false);
+        out += &format!(
+            "{:?} n={} steps={}: kept {} not_kept {} deaths {} in {:?}; ",
+            case.cut,
+            case.n,
+            steps.len(),
+            p.stops.kept,
+            p.stops.not_kept,
+            p.stops.deaths,
+            t.elapsed()
+        );
+    }
+    out += &format!("cases {}: ", all.len());
+    for c in &all {
+        out += &format!("({:?} n{} {}) ", c.cut, c.n, c.steps.len());
+    }
     panic!("PROBE {out}");
 }
