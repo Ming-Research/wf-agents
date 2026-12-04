@@ -33,5 +33,7 @@ A program that reports no cost has its calls priced at its table's API prices, s
 - rejected: an agent proposed counting no spend for a subscription account and showing only its usage windows; the owner rejected it, because its works would have no spend limit, and a work's budget and the System view's dollars would not hold for it.
 
 ### decision an-act-round-that-waits-for-no-ci-run-is-stopped-at-the-line-of-its-cells-history
-A round of an engine act that waits for no CI run is stopped at the line of its cell's history and fails in passing; the check is left out, and a cell with too short a history has no line.
+An engine act's round that waits for no CI run is stopped, failing in passing, at its cell's history line plus one per earlier failure in passing in its run; the check and a short history have none.
+- replaced: Stopping every try of a run at the same line was on main; the owner changed it, because a cell that really gets slower is stopped on every try and a stopped round is no history, so its line never rose and the work waited for the owner.
+- rejected: an agent proposed doubling the limit with each failure in passing; the owner rejected it, because a round really stuck would keep a cancel refused for hours before the work pauses: 511 times the line.
 - rejected: an agent proposed no limit on an engine act's round, only showing on the page how long it has run; the owner rejected it, because a round stuck waiting for the project's repository lock keeps a cancel refused for good, and only the owner reading the page would mend it.

@@ -78,6 +78,30 @@ fn so_many_failures_in_passing_in_a_row_pause_the_work_and_once_let_on_it_is_tri
     assert_eq!(failed, 1);
 }
 
+// What the carrier of an engine's act reads to give a round its limit: the failures in passing before the round under
+// way, as the work's records say them, in a row from the one before it and from the owner's last letting-on. Fails
+// where the round under way is in the row, which has returned nothing and ends it at none.
+#[test]
+fn the_failures_in_passing_before_the_round_under_way_are_read_from_the_works_records() {
+    let (mut w, write, _) = W::requested();
+    assert_eq!(engine::passing_before(&w.flow, &w.work, write, 1), 0);
+    for n in 1..=PASSING as usize {
+        let (call, ..) = wait_of(&w.on(failed_as(write, Failure::Passing)));
+        w.done(call);
+        assert_eq!(
+            engine::passing_before(&w.flow, &w.work, write, n + 1),
+            n as u32,
+            "round {}",
+            n + 1
+        );
+    }
+    // The ninth failure pauses the work, and the round the owner lets it go on with counts them anew.
+    w.on(failed_as(write, Failure::Passing));
+    w.on(Event::Resumed);
+    let next = PASSING as usize + 2;
+    assert_eq!(engine::passing_before(&w.flow, &w.work, write, next), 0);
+}
+
 // The failures in a row are counted from the owner's last letting-on of a pause of the work's own: a pause of every work
 // written in a batch and let on again, as at a restart and Start all, leaves them counted. Fails where such a letting-on
 // counts: the next failure then waits as the first of a row, and the work is not paused.
