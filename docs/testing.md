@@ -85,10 +85,10 @@ of each part.
    `no_source_takes_a_failed_or_missing_value_for_a_default_without_saying_why`, also checks in the same run that each
    test module the crates declare by `#[cfg(test)] mod name;` (found by name beside the declaring file; a directory
    module means every tracked file under it) is named `tests.rs`, lies under a `tests/` directory, or is one of the
-   eight the test lists; any other fails it. A `#[path]` target is not followed, and an inline
-   `#[cfg(test)] mod tests { }` does not make its file a test file. Each guard has tests on
-   small sources: each way to default or to drop a failure found with no reason and passed with one, a reason too far,
-   empty or in a doc comment not counting, what refuses passed, and each failure to read stopping the guard.
+   eight the test lists; any other fails it. A test module declared with a `#[path]` fails it too, as its file is not
+   read as a test module; an inline `#[cfg(test)] mod tests { }` does not make its file a test file. Each guard has
+   tests on small sources: each way to default or to drop a failure found with no reason and passed with one, a reason
+   too far, empty or in a doc comment not counting, what refuses passed, and each failure to read stopping the guard.
 
    Where the engine starts programs is held by the compiler, not by a guard that reads the sources. A start of a
    program costs milliseconds, and a command of git that a repository's configuration can make run a program (a

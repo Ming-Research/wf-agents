@@ -29,8 +29,9 @@
 //! Its test `no_source_takes_a_failed_or_missing_value_for_a_default_without_saying_why` checks a second claim in the
 //! same run: each test module that a crate declares by `#[cfg(test)] mod name;` (found by name beside the declaring
 //! file; a directory module means every tracked file under it) is named `tests.rs`, lies under a `tests/` directory, or
-//! is one of the eight in `LISTED`, and each of those is a declared test path. A `#[path]` target is not followed, and
-//! an inline `#[cfg(test)] mod tests { }` does not make its file a test file.
+//! is one of the eight in `LISTED`, and each of those is a declared test path. A test module declared with a `#[path]`
+//! fails the check, as its file is not read as one; an inline `#[cfg(test)] mod tests { }` does not make its file a
+//! test file.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -373,6 +374,8 @@ struct Finder {
     /// The modules declared as tests, each by its place under the source's own module: `outer/helper` for a
     /// `#[cfg(test)] mod helper;` inside `mod outer { .. }`.
     test_mods: Vec<String>,
+    /// The modules declared as tests with a `#[path]`, each by the same place, which the guard does not follow.
+    path_mods: Vec<String>,
     /// The inline modules the visit is inside.
     inside: Vec<String>,
 }
@@ -489,7 +492,11 @@ impl<'ast> Visit<'ast> for Finder {
             {
                 let mut place = self.inside.clone();
                 place.push(m.ident.to_string());
-                self.test_mods.push(place.join("/"));
+                if m.attrs.iter().any(|attr| attr.path().is_ident("path")) {
+                    self.path_mods.push(place.join("/"));
+                } else {
+                    self.test_mods.push(place.join("/"));
+                }
             }
             return;
         }
@@ -646,6 +653,8 @@ struct Scan {
     missing: Vec<(usize, String)>,
     /// The modules the source declares as tests with `#[cfg(test)] mod name;`.
     test_mods: Vec<String>,
+    /// The modules the source declares as tests with a `#[path]`, which the guard does not follow.
+    path_mods: Vec<String>,
     /// Whether the whole source is a test, by `#![cfg(test)]`.
     test: bool,
 }
@@ -671,6 +680,7 @@ fn scan(text: &str) -> Result<Scan, String> {
     Ok(Scan {
         missing,
         test_mods: finder.test_mods,
+        path_mods: finder.path_mods,
         test: false,
     })
 }
@@ -704,8 +714,13 @@ fn declared_tests(declaration: &str) -> Result<Vec<String>, String> {
     Ok(paths)
 }
 
-/// The files `git` tracks that the pathspecs take in, each under `root`; the guard stops where git fails or lists none.
+/// The files `git` tracks that the pathspecs take in, each under `root`; the guard stops where git fails, lists none,
+/// or has no pathspec to give.
 fn tracked(root: &Path, specs: &[String]) -> Vec<PathBuf> {
+    assert!(
+        !specs.is_empty(),
+        "git ls-files with no pathspec lists every file; the guard gives it one"
+    );
     let listed = (Command::new("git")
         .arg("-C")
         .arg(root)
@@ -728,9 +743,16 @@ fn tracked(root: &Path, specs: &[String]) -> Vec<PathBuf> {
     files
 }
 
-/// Whether a pathspec of the declaration names tests by its pattern: `tests.rs`, or a `tests/` directory.
+/// Whether a pathspec of the declaration names tests by its pattern: a file whose last part is `tests.rs`, or a
+/// `tests/**` directory. Only the last parts count, so `latests.rs` names no tests.
 fn names_tests(spec: &str) -> bool {
-    spec.ends_with("tests.rs") || spec.ends_with("tests/**")
+    let path = spec.rsplit_once(')').map_or(spec, |(_, path)| path);
+    let mut parts = path.rsplit('/');
+    match (parts.next(), parts.next()) {
+        (Some("tests.rs"), _) => true,
+        (Some("**"), Some("tests")) => true,
+        _ => false,
+    }
 }
 
 /// Every Rust source of the crates that the declaration does not name as tests by a pattern. The eight in `LISTED`
@@ -813,9 +835,17 @@ fn findings(root: &Path, scanned: &[(&PathBuf, Scan)], test_files: &[PathBuf]) -
     found
 }
 
-/// The test modules that a source declares with `#[cfg(test)]` and a `#[path]`, each as `file: `name``, from `root`.
-fn path_test_modules(_root: &Path, _scanned: &[(&PathBuf, Scan)]) -> Vec<String> {
-    Vec::new()
+/// The test modules that a source declares with `#[cfg(test)]` and a `#[path]`, each as `file: name`, from `root`. The
+/// guard does not follow a `#[path]`, so it cannot read such a file as a test module: each one fails the check.
+fn path_test_modules(root: &Path, scanned: &[(&PathBuf, Scan)]) -> Vec<String> {
+    let mut found = Vec::new();
+    for (path, one) in scanned {
+        let at = path.strip_prefix(root).unwrap_or(path).display().to_string();
+        for module in &one.path_mods {
+            found.push(format!("{at}: `{module}`"));
+        }
+    }
+    found
 }
 
 /// The Rust test modules that follow neither the name `tests.rs` nor a `tests/` directory, each by its path from the
@@ -832,17 +862,12 @@ const LISTED: [&str; 8] = [
     "crates/wf-agents/src/third_party.rs",
 ];
 
-/// The files of `all` that a test module names (a file entry, or a file under a directory entry) and that are neither
-/// `named` by a pattern the declaration gives nor in `listed`.
-fn undeclared_test_modules(
-    entries: &[PathBuf],
-    all: &[PathBuf],
-    named: &[PathBuf],
-    listed: &[PathBuf],
-) -> Vec<PathBuf> {
+/// The files of `all` that a test module names (a file entry, or a file under a directory entry) and that are not in
+/// `listed`. `all` is the sources the guard reads, which leave out the files a pattern names as tests.
+fn undeclared_test_modules(entries: &[PathBuf], all: &[PathBuf], listed: &[PathBuf]) -> Vec<PathBuf> {
     all.iter()
         .filter(|path| entries.iter().any(|entry| path.starts_with(entry)))
-        .filter(|path| !named.contains(*path) && !listed.contains(*path))
+        .filter(|path| !listed.contains(*path))
         .cloned()
         .collect()
 }
@@ -863,38 +888,28 @@ fn a_test_module_must_follow_the_names_or_be_listed() {
     let helper_mod = write("src/helper/mod.rs", "fn h() {}\n");
     let helper_more = write("src/helper/more.rs", "fn m() {}\n");
     let plain = write("src/plain.rs", "fn p() {}\n");
-    let tests = write("src/tests.rs", "fn t() {}\n");
-    let all = vec![
-        lib,
-        helper_mod.clone(),
-        helper_more.clone(),
-        plain.clone(),
-        tests.clone(),
-    ];
+    // `src/tests.rs` is named by its pattern, so `sources()` leaves it out: it is declared, but not in `all`.
+    write("src/tests.rs", "fn t() {}\n");
+    let all = vec![lib, helper_mod.clone(), helper_more.clone(), plain.clone()];
     let scanned = read_scans(&all);
     let entries = test_entries(&scanned);
-    // The directory `helper` follows no name and is not listed, so both of its files are named. The check takes no
-    // declared set: a path in the declaration exempts a module only by its name or by the list.
-    let found = undeclared_test_modules(
-        &entries,
-        &all,
-        std::slice::from_ref(&tests),
-        std::slice::from_ref(&plain),
-    );
+    // The directory `helper` follows no name and is not listed, so both of its files are named.
+    let found = undeclared_test_modules(&entries, &all, std::slice::from_ref(&plain));
     assert_eq!(found, vec![helper_mod.clone(), helper_more.clone()]);
     let listed = [plain.clone(), helper_mod.clone(), helper_more.clone()];
-    let found = undeclared_test_modules(&entries, &all, std::slice::from_ref(&tests), &listed);
+    let found = undeclared_test_modules(&entries, &all, &listed);
     assert!(found.is_empty(), "{found:?}");
-    let found = undeclared_test_modules(&entries, &all, &[], &[]);
-    assert_eq!(found, vec![helper_mod, helper_more, plain, tests]);
+    let found = undeclared_test_modules(&entries, &all, &[]);
+    assert_eq!(found, vec![helper_mod, helper_more, plain]);
 }
 
-/// Two claims, checked in one run so that one run reports every problem: no source of the crates takes a failed or
-/// missing value for a default without saying why beside the code; and each test module that a crate declares by
+/// Three claims, checked in one run so that one run reports every problem: no source of the crates takes a failed or
+/// missing value for a default without saying why beside the code; each test module that a crate declares by
 /// `#[cfg(test)] mod name;` is named `tests.rs`, lies under a `tests/` directory, or is one of the eight in `LISTED`,
-/// each of which is a declared test path. The name says only the first, because `.config/nightly.toml` names this test,
-/// and a renamed test is a new one that the merge check judges by its time. The second claim leaves with the eight
-/// entries of `LISTED`, when item #676 renames them.
+/// each of which is a declared test path; and no test module is declared with a `#[path]`, whose file is not read as a
+/// test module. The name says only the first, because `.config/nightly.toml` names this test, and a renamed test is a
+/// new one that the merge check judges by its time. The second claim leaves with the eight entries of `LISTED`, when
+/// item #676 renames them.
 #[test]
 fn no_source_takes_a_failed_or_missing_value_for_a_default_without_saying_why() {
     let root = root();
@@ -917,8 +932,6 @@ fn no_source_takes_a_failed_or_missing_value_for_a_default_without_saying_why() 
     let declaration = text_of(&root.join("wf-agents.toml"));
     let specs = declared_tests(&declaration).unwrap_or_else(|why| panic!("wf-agents.toml: {why}"));
     let declared = tracked(&root, &specs);
-    let named_specs: Vec<String> = specs.iter().filter(|spec| names_tests(spec)).cloned().collect();
-    let named = tracked(&root, &named_specs);
     let listed: Vec<PathBuf> = LISTED.iter().map(|rel| root.join(rel)).collect();
     let not_declared: Vec<String> = listed
         .iter()
@@ -938,7 +951,7 @@ fn no_source_takes_a_failed_or_missing_value_for_a_default_without_saying_why() 
         ));
     }
 
-    let outside = undeclared_test_modules(&entries, &files, &named, &listed);
+    let outside = undeclared_test_modules(&entries, &files, &listed);
     if !outside.is_empty() {
         let lines: Vec<String> = outside
             .iter()
@@ -954,6 +967,16 @@ fn no_source_takes_a_failed_or_missing_value_for_a_default_without_saying_why() 
             "{} test modules follow neither name and are not listed:\n{}",
             outside.len(),
             lines.join("\n")
+        ));
+    }
+
+    let by_path = path_test_modules(&root, &scanned);
+    if !by_path.is_empty() {
+        failures.push(format!(
+            "{} test modules are declared with `#[path]`, so the guard does not read their files as test modules; \
+             declare each in a file named `tests.rs` or under a `tests/` directory:\n{}",
+            by_path.len(),
+            by_path.join("\n")
         ));
     }
 

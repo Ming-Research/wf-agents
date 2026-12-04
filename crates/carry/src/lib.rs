@@ -618,9 +618,9 @@ mod tests {
         assert!(!tests.paths.is_empty() && !tests.expected.is_empty());
     }
 
-    // The test paths take in the Python tests of the CI scripts, the docs and the nightly groups, and the flow tests, and
-    // no script beside them. Git is started because the matching must be git's pathspec semantics, the same the engine's
-    // look at a tester's change uses (`tests_only::outside`): a matcher written here would drift from it.
+    // The test paths take in the Python tests of the CI scripts, the docs and the nightly groups, and the flow tests,
+    // and no script beside them. Git is started because the matching must be git's pathspec semantics, the same the
+    // engine's look at a tester's change uses (`tests_only::outside`): a matcher written here would drift from it.
     #[test]
     fn the_declared_test_paths_take_in_the_python_and_flow_tests_and_no_ci_script() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
