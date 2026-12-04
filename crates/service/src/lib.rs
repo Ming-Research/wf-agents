@@ -80,6 +80,7 @@ pub use carriers::{
 };
 pub use clock::{Clock, SystemClock, TokioClock};
 pub use driver::{Along, Children, Crowded, Going, Instead, Said, Under, Window};
+pub use fork_tool::written as fork_written;
 pub use levels::{Level, Levels, LevelsFault};
 pub use projects::Projects;
 pub use script::Script;
@@ -510,6 +511,7 @@ impl Service {
             launch,
         )
         .map_err(Fault::Driver)?;
+        driver.hold_fork_tool(carriers.fork_tool.clone());
         if let Some(children) = carriers.children {
             driver.hold_children(children);
         }

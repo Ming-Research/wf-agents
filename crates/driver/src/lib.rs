@@ -518,6 +518,10 @@ pub struct Driver {
     /// The tool `run_tests` as the words beside the flows say it, by which a result of it is given a round, and by
     /// which the datum `test_runs` gives each call's too; with none, a result is given whole.
     tests_tool: Option<Tool>,
+    /// The tool `fork` as the words beside the flows say it, by which a result of it is given a round, and by which the
+    /// datum `fork_runs` gives each call's too; with none, a result is given whole. Set by [`Driver::hold_fork_tool`]
+    /// before anything happens to a work.
+    fork_tool: Option<Tool>,
     /// The checks of the outside taken while the agents' rounds wait for it, by the account each was taken under, none
     /// where none was in use, with when the wait they were taken in began ([`Outage::since`]): a check speaks only of
     /// its own account, and checks of a wait that ended are of no other. A check under an account that is not the one
@@ -1200,6 +1204,7 @@ impl Driver {
             fault: None,
             policy,
             tests_tool,
+            fork_tool: None,
             checked: BTreeMap::new(),
             looked_at_host: None,
             unread_main: BTreeMap::new(),
@@ -1653,6 +1658,13 @@ impl Driver {
     /// past the warning they are done and said to have left it so.
     pub fn hold_children(&mut self, children: Children) {
         self.children = Some(children);
+    }
+
+    /// Sets the tool `fork` as the words beside the flows say it, by which the datum `fork_runs` gives each call's result
+    /// as the cell that asked was given it. Whoever opens the driver sets it before any call ends: a version written
+    /// before has the result whole.
+    pub fn hold_fork_tool(&mut self, tool: Option<Tool>) {
+        self.fork_tool = tool;
     }
 
     /// How each item's work has ended, none for one that has not, as they stand.
@@ -2248,8 +2260,11 @@ impl Driver {
                 return Err(self.stop(fault, true));
             }
         }
-        if forked && let Err(fault) = self.write_runs(now, work, (timed::FORK_RUNS, timed::FORK, None), &mut todos) {
-            return Err(self.stop(fault, true));
+        if forked {
+            let tool = self.fork_tool.clone();
+            if let Err(fault) = self.write_runs(now, work, (timed::FORK_RUNS, timed::FORK, tool.as_ref()), &mut todos) {
+                return Err(self.stop(fault, true));
+            }
         }
         // The round's own work is paused by its failure; every other that runs a round on the model is paused with it.
         if let Some((on, why)) = no_model {

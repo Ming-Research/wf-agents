@@ -42,4 +42,3 @@ additionalProperties = false
 [given]
 bound = 12000
 cut = "(The result is cut here: {given} of its {size} bytes are given. The whole result is in the file {file}.)"
-cut_each = "(What the fork wrote is cut above. The whole result, {size} bytes, is in the file {file}.)"

@@ -48,8 +48,8 @@ pub fn forked_said(page: &ForkPage) -> String {
     if let Some(answer) = &answer {
         gather("", answer, &mut fields);
     }
-    let block = format!("outcome.outputs.{}", page.into);
-    let wrote = fields.iter().any(|(key, _)| *key == block);
+    // Whether the fork wrote in the block it was asked for is judged as the tool `fork` judges it.
+    let wrote = service::fork_written(page.answer.as_deref(), &page.into).is_some();
     match fields.is_empty() {
         true => out.push_str(&format!("The fork said:\n{}\n", cut(page.text.trim()))),
         false => {
@@ -263,7 +263,12 @@ mod tests {
         let nothing = "The fork wrote nothing in `found`.";
         assert!(!said(None).is_empty() && said(None).contains(nothing));
         assert!(!forked_said(&page()).contains(nothing));
-        for outputs in [r#"{}"#, r#"{"found":"  "}"#, r#"{"notes":"Elsewhere."}"#] {
+        for outputs in [
+            r#"{}"#,
+            r#"{"found":"  "}"#,
+            r#"{"found":3}"#,
+            r#"{"notes":"Elsewhere."}"#,
+        ] {
             let answer = format!(r#"{{"outcome":{{"dealt_with":[],"observations":["Read."],"outputs":{outputs}}}}}"#);
             let said = said(Some(&answer));
             assert!(said.contains(&format!("\n{nothing}\n")), "{outputs}: {said}");

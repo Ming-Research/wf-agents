@@ -1,5 +1,6 @@
 //! The datum of the calls of `fork`, written as that of the calls of `run_tests` is (`test_runs`): a version for each
-//! call as it ends, with what it asked for and the result it gave, whole, and once however often the engine starts again.
+//! call as it ends, with what it asked for and the result it gave, as the cell that asked was given it, and once however
+//! often the engine starts again.
 
 use flow::Compiled;
 
@@ -10,18 +11,28 @@ use super::*;
 fn runs() -> Compiled {
     runs_from(
         driver::timed::FORK_RUNS,
-        "call = \"Call {n} of `fork`, asked as {request}. It gave:\\n{result}\"\n",
+        "call = \"Call {n} of `fork`, asked as {request}. It gave:\\n{result}\"\n\
+         cut = \"(cut: {given} of {size})\"\n",
     )
+}
+
+/// The tool `fork` as the repository's file says it.
+fn fork_tool() -> flow::agents::Tool {
+    let file = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../flow/agents/tools/fork.toml"
+    ));
+    toml::from_str(file).expect("the file of fork reads")
 }
 
 // A call of the tool that asks a fork is written as it ends, as it was asked and with what it gave; each call after it is
 // a version of its own, counted among the calls of `fork` alone, and a call of another tool, `run_tests` among them, is
-// none. A result longer than a round of the tests is given is kept whole, since the datum is for the test review to
-// judge what the fork gave by. Fails where a call writes no version, where another tool's call is counted, or where a
-// long result is cut.
+// none. Fails where a call writes no version, or where another tool's call is counted.
 #[test]
-fn each_call_of_fork_is_a_version_with_what_it_asked_for_and_the_whole_result_and_no_other_tool_is() {
+fn each_call_of_fork_is_a_version_with_what_it_asked_for_and_gave_and_no_other_tool_is() {
     let mut h = H::with(vec![runs()]);
+    h.fork_tool = Some(fork_tool());
+    h.restart();
     let (_, work) = h.add_let_on(new_item("Greet", &[], "runs"));
     assert_eq!(
         versions(&h, work),
@@ -43,12 +54,56 @@ fn each_call_of_fork_is_a_version_with_what_it_asked_for_and_the_whole_result_an
         [first.as_str()],
         "a call of another tool is no version"
     );
-    let long = format!("found:\n{}", "x".repeat(30_000));
-    calls(&mut h, work, driver::timed::FORK, "{}", &long);
+    calls(&mut h, work, driver::timed::FORK, "{}", "found:\nThree.");
     assert_eq!(
         versions(&h, work),
-        [first, format!("Call 2 of `fork`, asked as {{}}. It gave:\n{long}")],
-        "the second call is the second version, and its result is whole"
+        [
+            first.as_str(),
+            "Call 2 of `fork`, asked as {}. It gave:\nfound:\nThree."
+        ],
+        "the second call is the second version"
+    );
+}
+
+// A result longer than the tool's bound is a version cut as the cell that asked was given it: at the bound, at a whole
+// character, with the datum's own words and no file; one no longer than the bound is whole, with its trailing blanks
+// left off; and the records keep the result whole. Fails where a long result is written whole, which would give the test
+// review more than the cell that asked was given.
+#[test]
+fn a_result_over_the_tools_bound_is_cut_in_the_version_with_the_datums_words() {
+    let mut h = H::with(vec![runs()]);
+    let mut tool = fork_tool();
+    tool.given = Some(flow::agents::ResultGiven {
+        bound: 20,
+        cut: "(cut here, the rest is in {file})".to_string(),
+        cut_each: String::new(),
+    });
+    h.fork_tool = Some(tool);
+    h.restart();
+    let (_, work) = h.add_let_on(new_item("Greet", &[], "runs"));
+    let long = format!("{}é{}", "a".repeat(19), "b".repeat(30));
+    calls(&mut h, work, driver::timed::FORK, "{}", &long);
+    calls(
+        &mut h,
+        work,
+        driver::timed::FORK,
+        "{}",
+        &format!("{}\n\n", "c".repeat(10)),
+    );
+    assert_eq!(
+        versions(&h, work),
+        [
+            format!(
+                "Call 1 of `fork`, asked as {{}}. It gave:\n{}\n\n(cut: 19 of 51)",
+                "a".repeat(19)
+            ),
+            format!("Call 2 of `fork`, asked as {{}}. It gave:\n{}", "c".repeat(10)),
+        ]
+    );
+    let kept = h.d().work(work).expect("the work").work;
+    assert!(
+        kept.results.values().any(|r| r == &long),
+        "the whole result is kept in the work's records"
     );
 }
 

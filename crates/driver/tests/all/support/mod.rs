@@ -944,6 +944,9 @@ pub struct H {
     /// The tool `run_tests` the driver is opened with, by which a result of it is given, each time; none for a result
     /// whole.
     pub tests_tool: Option<flow::agents::Tool>,
+    /// The tool `fork` the driver is told of after it is opened, each time, by which a result of it is given in the
+    /// datum of its calls; none for a result whole.
+    pub fork_tool: Option<flow::agents::Tool>,
     /// The main dependencies that go round, by the item depended on and its main dependent, as the last check found
     /// them: no call of the driver adds one ([`going_round`]).
     pub going_round: std::cell::RefCell<BTreeSet<(ItemNumber, ItemNumber)>>,
@@ -1048,6 +1051,7 @@ impl H {
             begun: 0,
             policy,
             tests_tool: None,
+            fork_tool: None,
             going_round: std::cell::RefCell::new(BTreeSet::new()),
             homes: BTreeMap::new(),
             home_works: BTreeSet::new(),
@@ -1434,7 +1438,8 @@ impl H {
             self.tests_tool.clone(),
             Time(self.clock),
         );
-        let (driver, todos) = opened.expect("the driver opens on the flows installed");
+        let (mut driver, todos) = opened.expect("the driver opens on the flows installed");
+        driver.hold_fork_tool(self.fork_tool.clone());
         self.driver = Some(driver);
         self.calls = calls;
         self.begun = self.beginning(&todos);
@@ -1490,7 +1495,8 @@ impl H {
             self.tests_tool.clone(),
             Time(self.clock),
         );
-        let (driver, todos) = opened.expect("the driver opens again");
+        let (mut driver, todos) = opened.expect("the driver opens again");
+        driver.hold_fork_tool(self.fork_tool.clone());
         self.driver = Some(driver);
         self.calls = calls;
         self.begun = self.beginning(&todos);

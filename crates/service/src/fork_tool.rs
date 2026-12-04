@@ -63,16 +63,13 @@ pub fn result(tool: &Tool, into: &str, asked: &Result<Result<Forked, ForkFailed>
     }
 }
 
-/// What the fork's return holds in the block `into` of its outcome's outputs, where it holds something: its text, or
-/// the JSON of a block that is not a text.
+/// What the fork's return holds in the text block `into` of its outcome's outputs: its text, where it is not blank. A
+/// fork is asked only to write in a block that holds a text, so a value of another kind is no answer; the tool and the
+/// command line both say a fork wrote nothing by this.
 pub fn written(answer: Option<&str>, into: &str) -> Option<String> {
     let answer: serde_json::Value = serde_json::from_str(answer?).ok()?;
-    let block = answer.get("outcome")?.get("outputs")?.get(into)?;
-    match block {
-        serde_json::Value::String(text) if !text.trim().is_empty() => Some(text.clone()),
-        serde_json::Value::String(_) | serde_json::Value::Null => None,
-        other => Some(other.to_string()),
-    }
+    let text = answer.get("outcome")?.get("outputs")?.get(into)?.as_str()?;
+    (!text.trim().is_empty()).then(|| text.to_string())
 }
 
 #[cfg(test)]
@@ -97,6 +94,8 @@ mod tests {
             Some("Two words.")
         );
         assert_eq!(written(Some(&outcome(r#"{"found": "  "}"#)), "found"), None);
+        assert_eq!(written(Some(&outcome(r#"{"found": 3}"#)), "found"), None);
+        assert_eq!(written(Some(&outcome(r#"{"found": ["Two."]}"#)), "found"), None);
         assert_eq!(written(Some(&outcome(r#"{"plan_owner": "Not it."}"#)), "found"), None);
         assert_eq!(written(Some(r#"{"tools": {"query": []}}"#), "found"), None);
         assert_eq!(written(Some("not json"), "found"), None);

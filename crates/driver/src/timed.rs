@@ -57,7 +57,7 @@ pub const FORK: &str = "fork";
 pub const FORK_RUNS: &str = "fork_runs";
 
 /// The words the datum `fork_runs`' definition gives in its `writes`, each a text the engine fills.
-pub const FORK_RUNS_WORDS: [&str; 1] = ["call"];
+pub const FORK_RUNS_WORDS: [&str; 2] = ["call", "cut"];
 
 /// The words the datum's definition gives in its `writes`, each a text the engine fills.
 pub const WORDS: [&str; 15] = [
