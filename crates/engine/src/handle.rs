@@ -17,8 +17,8 @@ use crate::handed_in;
 use crate::remark::{self, NoRemark};
 use crate::spoken;
 use work::{
-    Ask, Back, Call, Filled, ForkBegan, Forked, Given, Left, LeftBehind, Measured, MergeSent, MergeSettled, Merged,
-    Moment, Pinged, Pulled, Ran, SaidSession, Session, ShortOfTime, Talked, Time, Timed, Work,
+    Ask, Back, BeganOn, Call, Filled, ForkBegan, Forked, Given, Left, LeftBehind, Measured, MergeSent, MergeSettled,
+    Merged, Moment, Pinged, Pulled, Ran, SaidSession, Session, ShortOfTime, Talked, Time, Timed, Work,
 };
 
 /// Takes one thing that happened to the work, at the time the driver's clock gives, and gives what is to be done for
@@ -418,12 +418,14 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
         | Event::Measured { .. }
         | Event::LeftBehind { .. }
         | Event::SaidSession { .. }
+        | Event::BeganOn { .. }
         | Event::ForkBegan { .. }
         | Event::Forked { .. }
         | Event::Pulled { .. }
         | Event::Merged { .. }
         | Event::MergeSent { .. }
         | Event::MergeSettled { .. }
+        | Event::MergesNotLanded { .. }
         | Event::Timed { .. }
         | Event::ShortOfTime { .. }
         | Event::NotReleased { .. }
@@ -983,6 +985,21 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
                 id,
             });
         }
+        Event::BeganOn { run, round, head } => {
+            // The round under way, which its carrier says before its program is started.
+            if round == 0 || round != began(work, run) {
+                return Err(Refused::NoSuchRound { run, round });
+            }
+            if round == ended(work, run) {
+                return Err(Refused::NoRoundUnderWay(run));
+            }
+            // Said again for the same round, it is kept once.
+            if work.began_on.iter().any(|b| b.run == run && b.round == round) {
+                return Ok(());
+            }
+            let at = work.tick();
+            work.began_on.push(BeganOn { at, run, round, head });
+        }
         Event::ForkBegan { run, round, n } => {
             // A round that began, as a fork's cost is kept: a fork is asked of a round that ran, of a work that has
             // ended too.
@@ -1031,18 +1048,30 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
             work.merge_sent.push(MergeSent { at, pull, checked });
         }
         Event::MergeSettled { pull, checked, landed } => {
-            // The latest request for this pull request that has no answer, and that asked to merge the commit where one is
-            // named, is the one answered: said where there is none, nothing is kept.
+            // The latest request for this pull request that has no answer and asked to merge the commit is the one
+            // answered: said where there is none, nothing is kept.
             let unanswered = (work.merge_sent.iter().rev())
-                .find(|m| {
-                    m.pull == pull
-                        && checked.as_ref().is_none_or(|checked| *checked == m.checked)
-                        && !work.merge_settled.iter().any(|s| s.sent == m.at)
-                })
+                .find(|m| m.pull == pull && m.checked == checked && !work.merge_settled.iter().any(|s| s.sent == m.at))
                 .map(|m| m.at);
             if let Some(sent) = unanswered {
                 let at = work.tick();
                 work.merge_settled.push(MergeSettled { at, sent, landed });
+            }
+        }
+        Event::MergesNotLanded { pull } => {
+            // Each request for this pull request that has no answer is answered, the earliest first, in an entry of its
+            // own: said where none waits, nothing is kept.
+            let unanswered: Vec<Seq> = (work.merge_sent.iter())
+                .filter(|m| m.pull == pull && !work.merge_settled.iter().any(|s| s.sent == m.at))
+                .map(|m| m.at)
+                .collect();
+            for sent in unanswered {
+                let at = work.tick();
+                work.merge_settled.push(MergeSettled {
+                    at,
+                    sent,
+                    landed: false,
+                });
             }
         }
         Event::Timed { reading } => {

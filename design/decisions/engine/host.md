@@ -74,5 +74,5 @@ The engine keeps each fast run's step seconds, machine and main commit, and says
 - rejected: an agent proposed sending the work back at the check before the merge where its own fast requests are slower than that history; the owner rejected it, because a request's seconds follow what the work changed, such as the lowest crate, so a work would be held for what it must do.
 
 ### decision a-merge-request-is-kept-before-it-is-sent
-The engine keeps each merge request before it sends it and each answer it learns for certain, the host's success or refusal or a later read of the pull request; a request not kept is not sent.
+The engine keeps each merge request before it sends it, and each answer it learns for certain: the host's refusal, the end the host gives the request, or a read of the pull request merged or closed.
 - rejected: an agent proposed telling the engine of a merge request once it is sent, as every telling is; the owner rejected it, because the engine stopping between the request and its record leaves none of a request in flight, and a cancel is taken with the merge on main.

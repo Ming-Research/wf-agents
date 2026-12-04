@@ -14,6 +14,7 @@ mod flows;
 mod held;
 mod inputs;
 mod limit;
+mod limit_corners;
 mod meaning;
 mod named_tests;
 mod opinions;
@@ -252,5 +253,14 @@ fn send_back(w: &mut World) {
 }
 
 fn at_limit(w: &World, runs: u32) {
-    assert_eq!(w.decide(), wait("implement", vec![Waited::Limit { runs }]));
+    assert_eq!(
+        w.decide(),
+        wait(
+            "implement",
+            vec![Waited::Limit {
+                runs,
+                by: "review".into()
+            }]
+        )
+    );
 }

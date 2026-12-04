@@ -266,8 +266,9 @@ fn a_line_that_changes_only_the_tests_of_a_project_that_names_none_is_the_projec
     }
 }
 
-// What the run of a line that changes only the project's tests changed is read from the version of the work's head it
-// began on: a flow with no block of the work's head keeps the engine from starting, said of the line.
+// What the run of a line that changes only the project's tests changed is, where it began before the heads its rounds
+// began on were kept, read from the version of the work's head the records hold: a flow with no block of the work's
+// head keeps the engine from starting, said of the line.
 #[test]
 fn a_line_that_changes_only_the_tests_of_a_flow_with_no_head_is_refused_as_the_engine_starts() {
     let mut flow = engineer();
