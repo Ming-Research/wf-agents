@@ -865,3 +865,27 @@ fn every_predicate_of_up_to_two_levels_is_read_as_its_truth_table_says() {
         wrong.iter().take(5).collect::<Vec<_>>()
     );
 }
+
+#[test]
+fn a_test_only_cfg_of_seventeen_atoms_is_a_test_cfg() {
+    // `all(test, ..)` with sixteen features holds in test builds and in no other, so `helper` is a test module and must
+    // lie under a test path. The predicate has seventeen distinct atoms.
+    let features: Vec<String> = (1..=16).map(|i| format!("feature = \"a{i}\"")).collect();
+    let lib = format!("#[cfg(all(test, {}))]\nmod helper;\n", features.join(", "));
+    let (dir, paths) = written(&[("src/lib.rs", lib.as_str()), ("src/helper.rs", BARE)]);
+    let failures = test_module_failures(dir.path(), &paths, &paths, &[]);
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    assert!(failures[0].starts_with("src/helper.rs:"), "{failures:?}");
+}
+
+#[test]
+fn a_cfg_of_seventeen_atoms_that_holds_outside_a_test_build_is_no_test_cfg() {
+    // `any(test, ..)` with sixteen features holds in a build without `test` that has feature `a1`, so `helper` is no
+    // test module, and the default without a reason in it is found.
+    let features: Vec<String> = (1..=16).map(|i| format!("feature = \"a{i}\"")).collect();
+    let lib = format!("#[cfg(any(test, {}))]\nmod helper;\n", features.join(", "));
+    let (dir, files) = written(&[("src/lib.rs", lib.as_str()), ("src/helper.rs", BARE)]);
+    let found = unreasoned(dir.path(), &files);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].starts_with("src/helper.rs:"), "{found:?}");
+}
