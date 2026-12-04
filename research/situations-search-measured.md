@@ -251,9 +251,9 @@ What each cell is first sent, in words (characters), as the command said it:
 | T3 | 3706 (20560) | 575 (3457) |
 | T4 | 3706 (20560) | 562 (3388) |
 
-(inferred) The release build is under the 5 s: the same search of the whole flow took 208 s in the CI profile and 32 s in
-a release build on the same commit (section 4), so the CI profile reads about six times the release, and 2.6 s in it is
-under half a second in release. The criterion's two parts hold on this reading: every cell was found, and the time is
+(inferred) The release build is under the 5 s: on c2f830af1 the engineer flow's test, which runs the whole search, took
+208.054 s in the CI profile and the tool took 32.118 s in a release build (section 4), so the CI profile reads about six
+times the release, and 2.6 s in it is under half a second in release. The criterion's two parts hold on this reading: every cell was found, and the time is
 far under 5 s. A release build of `--first` was not timed.
 
 (read) 660 rounds are 3 % of the 22000 the whole search carries out, and the search ends as soon as each cell has its
