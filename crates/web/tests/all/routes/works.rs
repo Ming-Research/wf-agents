@@ -138,7 +138,7 @@ async fn a_work_is_given_as_it_is_now_and_step_by_step_with_the_flow_it_runs_on(
             "level": "2",
             "tags": [],
             "history": {
-                "first": { "title": "Greet the user", "level": "2", "dependsOn": [], "tags": [] },
+                "first": { "title": "Greet the user", "level": "2", "dependsOn": [], "tags": [], "by": "Owner" },
                 "changes": [],
             },
             // It depends on no item, and its home, #1, which is the only item that depends on it, has it for its main one.
