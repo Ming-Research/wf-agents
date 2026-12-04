@@ -155,9 +155,12 @@ new session lacks it.
     (11): to make an output anew, or to bring the last one up to date. An output brought up to date may be handed in
     whole.
 
-21. A cell that brings an output up to date needs the latest version of that output, whoever wrote it. Where its
-    session lacks it, as one reopened since does, the manager fills it in, as it fills in the version last worked from
-    of a datum of the second kind.
+21. A cell is given a block it writes only where its file reads or watches it. A cell that brings an output up to
+    date reads it, and is given its latest version, whoever wrote it, where its session lacks it, as it is given the
+    version last worked from of a datum of the second kind; one that makes it anew does not read it. Compiling the flow
+    tells its writer of each block an agent cell writes and is not given, but the verdicts it hands in, which are
+    judged anew each round (37; decision a-flow-compile-reminds-of-a-block-written-and-not-read), and does not stop
+    it.
 
 22. How far a change travels follows from this. An output made anew is a new version each time, so the change reaches
     the cells after. A round that brings its outputs up to date may find that they stand as they are and hand in
@@ -349,21 +352,21 @@ new session lacks it.
     | Cell | Runs where | Watches | Reads | Writes |
     |---|---|---|---|---|
     | S1 Start | the items it depends on merged or were cancelled; once it has run, they hold back what runs after it | `start` | | `place` |
-    | R0 Understand the problem and the design tree | | `background` | `tree` | `tree_entries` every time |
-    | R1 Initial research | no deep research | `background`, `better_found`, `plan_review`, `tree_review`, `plan_doubts` | `tree`, `tree_entries` | `deep_needed`; with yes, `found` and nothing else; with no, plan, `tree_entries` where the plan reaches further, answers in its dialogues; a question for what it cannot go on without |
+    | R0 Understand the problem and the design tree | | `background` | `tree`, `tree_entries` | `tree_entries` every time |
+    | R1 Initial research | no deep research | `background`, `better_found`, `plan_review`, `tree_review`, `plan_doubts` | `tree`, `tree_entries`, plan, `found`, `deep_needed` | `deep_needed`; with yes, `found` and nothing else; with no, plan, `tree_entries` where the plan reaches further, answers in its dialogues; a question for what it cannot go on without |
     | R2 Is there a better way | no deep research, and R2 has not handed in | plan, `better_found` | `background`, `tree`, `tree_entries` | a better way in `better_found`, where it finds one |
-    | D1 Deep research | deep research | `background`, `found`, `better_found`, `plan_review`, `tree_review`, `plan_doubts`, R1's questions | `tree`, `tree_entries` | plan, `tree_entries` where the plan reaches further, answers in its dialogues; a question for what it cannot go on without |
+    | D1 Deep research | deep research | `background`, `found`, `better_found`, `plan_review`, `tree_review`, `plan_doubts`, R1's questions | `tree`, `tree_entries`, plan | plan, `tree_entries` where the plan reaches further, answers in its dialogues; a question for what it cannot go on without |
     | D2 Is there a better way | deep research, and D2 has not handed in | plan, `better_found` | `background`, `tree`, `tree_entries` | a better way in `better_found`, where it finds one |
     | P1 Design review | | plan, `plan_review` | `background`, `found`, `tree`, `tree_entries` | `plan_ok` every time; points in `plan_review` where it fails |
     | P2 Design tree review | | plan, `tree_review` | `background`, `tree`, `tree_entries` | `tree_ok` every time; points in `tree_review` where it fails |
     | Q1 The owner's choices | no deep research; `plan_ok` and `tree_ok` are yes | plan | `background`, `better_found`, `plan_review`, `tree_review`, `plan_doubts`, `tree`, `tree_entries` | questions about the plan's choices; the plan and `tree_entries`, where the owner takes an option other than its own |
     | Q2 The owner's choices | deep research; `plan_ok` and `tree_ok` are yes | plan, Q1's questions | `background`, `better_found`, `plan_review`, `tree_review`, `plan_doubts`, `tree`, `tree_entries` | questions about the plan's choices; the plan and `tree_entries`, where the owner takes an option other than its own |
-    | I1 Implement | | plan, `plan_doubts`, `review`, `test_review`, `design_review`, `testing`, `check`, `mergeable_found` | `background`, `tree`, `tree_entries` | `code`, `title`, `evidence`, `head` by its commits; answers in `review`, `test_review`, `design_review` and `testing`; doubts in `plan_doubts`; questions, which hold the engine's (34) |
+    | I1 Implement | | plan, `plan_doubts`, `review`, `test_review`, `design_review`, `testing`, `check`, `mergeable_found` | `background`, `tree`, `tree_entries`, `test_times`, `code`, `title`, `evidence` | `code`, `title`, `evidence`, `head` by its commits; answers in `review`, `test_review`, `design_review` and `testing`; doubts in `plan_doubts`; questions, which hold the engine's (34) |
     | I2 Look at whether the work merges | | `head`, `main` | | `mergeable_found`, only where the branch does not merge into main without a conflict, or the tree of the merge has files of the design tree that are not in the forms the tree's rules give; the check before the merge finds the same again at the commit it merges |
     | T1 Code review | | change, `review` | plan, `background`, `tree`, `tree_entries` | `review_ok` every time; points in `review` where it fails |
-    | T2 Test review | | change, `test_review` | plan, `background`, `tree`, `tree_entries` | `test_ok` and `needs_testing` every time; points in `test_review` where it fails |
+    | T2 Test review | | change, `test_review` | plan, `background`, `tree`, `tree_entries`, `test_times`, `test_runs`, `expected_files`, `needs_testing` | `test_ok` and `needs_testing` every time; points in `test_review` where it fails |
     | T3 Design tree review of the change | | change, `design_review` | plan, `background`, `tree`, `tree_entries` | `design_ok` every time; points in `design_review` where it fails |
-    | T4 Adversarial testing | `needs_testing` is yes | `needs_testing`, `acceptance`, `testing` | `code`, `evidence`, `plan_agent`, `background`, `tree`, `tree_entries` | `tests`, `head` by its commits, `testing_ok` every time; points in `testing` where something stays red |
+    | T4 Adversarial testing | `needs_testing` is yes | `needs_testing`, `acceptance`, `testing` | `code`, `evidence`, `plan_agent`, `background`, `tree`, `tree_entries`, `tests` | `tests`, `head` by its commits, `testing_ok` every time; points in `testing` where something stays red |
     | M1 Check before the merge | no verdict stands at fail, `review_ok`, `test_ok` and `design_ok` are yes, and no question stands unanswered | `head`, `main`, `asked` | `code` | `checked`, `check` |
     | M2 Merge | `checked` is yes | `checked` | `title` | `merged` |
 
@@ -371,7 +374,7 @@ new session lacks it.
     were cancelled, watches `dependencies` and writes `delivered`.
 
     The flow of a study has four cells: S1 Start and R0 as the engineer's, R1 Study, which watches `background` and its
-    questions and words, reads `tree` and `tree_entries` and must write `conclusion`, and C1 Conclude, an act of the
-    engine's, which runs where `conclusion` is new and no question stands unanswered, and writes `concluded`. It ends
-    at C1, with nothing merged: a run that asks a question its cell waits for counts as finished, so the cell that
-    writes the conclusion cannot be the last.
+    questions and words, reads `tree`, `tree_entries` and `conclusion` and must write `conclusion`, and C1 Conclude, an
+    act of the engine's, which runs where `conclusion` is new and no question stands unanswered, and writes
+    `concluded`. It ends at C1, with nothing merged: a run that asks a question its cell waits for counts as finished,
+    so the cell that writes the conclusion cannot be the last.
