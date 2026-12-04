@@ -1622,7 +1622,7 @@ fn the_sources_the_guard_reads_are_the_crates_less_what_the_declaration_names_as
 
 /// Rust takes the Unicode white space of `Pattern_White_Space` as white space between tokens (the Rust reference,
 /// "Whitespace"): a vertical tab, a next line, the two bidi marks and the two line separators. `gap` skips ASCII white
-/// space only, so the prefilter would pass over a test module that one of these comes before.
+/// space only, so the prefilter would pass over a test module that one of these comes before, or comes after `mod`.
 #[test]
 fn the_prefilter_passes_the_white_space_that_rust_allows_before_a_module() {
     let forms = [
@@ -1631,6 +1631,7 @@ fn the_prefilter_passes_the_white_space_that_rust_allows_before_a_module() {
         "#[cfg(test)]\u{200E}mod left_to_right;\n",
         "#[cfg(test)]\u{2028}mod line_separator;\n",
         "#[cfg(test)]\u{2029}mod paragraph_separator;\n",
+        "#[cfg(test)]\nmod\u{2028}after_mod;\n",
     ];
     let mut failures = Vec::new();
     for form in forms {
