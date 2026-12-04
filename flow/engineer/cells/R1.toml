@@ -31,7 +31,7 @@ watches = [
   "r1_questions",
   "r1_words",
 ]
-reads = ["tree", "tree_entries"]
+reads = ["tree", "tree_entries", "plan", "found", "deep_needed"]
 outputs = [
   "deep_needed",
   "found",
@@ -69,3 +69,11 @@ better_found = "all"
 plan_review = "all"
 tree_review = "all"
 plan_doubts = "all"
+# What the cell wrote last, so that it is brought up to date from it.
+plan_owner = "latest"
+plan_agent = "latest"
+acceptance = "latest"
+found = "latest"
+# The cell runs only where it is no or unwritten, and hands it in every round; it reads it so that the flow says it is
+# given what it wrote, and the compile reminds of no block.
+deep_needed = "latest"
