@@ -105,6 +105,7 @@ fn declaring(workflows: &[&str]) -> impl FnOnce(&mut Config) {
         config.ci.as_mut().expect("the tests' project has CI").nightly = Some(flow::agents::CiNightly {
             workflows,
             results: "test-results".to_string(),
+            step_seconds: Vec::new(),
         });
     }
 }

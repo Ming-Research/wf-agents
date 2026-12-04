@@ -1,6 +1,6 @@
 # Testing
 
-Where this repository's own tests are built and how its crates are cut so that a request of them compiles little, how they are divided into those run before every merge and those run every night, and when the full workflow runs for a pull request.
+Where this repository's own tests are built and how its crates are cut so that a request of them compiles little, how they are divided into those run before every merge and those run every night, and when the full workflow runs for a pull request, and what it measures each night.
 
 ### decision nightly-tests-are-groups-run-before-a-merge-only-where-it-touches-them
 The tests of the groups in `.config/nightly.toml` run every night on main and before a merge only where the change touches what the group reads; every other test runs before every merge.
@@ -35,3 +35,9 @@ After a merge, main's directory for each role becomes the merged work's that its
 ### decision the-carriers-modules-that-use-nothing-above-them-are-a-crate-beneath-carry
 The crate `carry_base` beneath `carry` holds the modules of the carriers that, with their tests, use nothing of the carriers outside it, and `carry` names its public modules again as its own.
 - rejected: an agent proposed moving the tests out of carry's source files into a test program of their own; the owner rejected it, because 454 private items would have become public and the whole rebuild fell by only 5 in a hundred (data: `docs/fast-checks.md`).
+
+### decision the-whole-rebuild-of-each-commit-of-main-is-measured-each-night-under-the-gate
+Each night this repository measures the whole rebuild at each commit main took since the last measured run, under the build machine's gate taken once, one build each, and reports its step seconds.
+- rejected: an agent proposed measuring after each merge under the gate; the owner rejected it, because each merge would wait for the machine to empty, ten-odd to fifty-odd times a day, and would build from nothing or keep an 8 GB build directory, and need a report of its own for failed runs.
+- rejected: an agent proposed only the `rust-build` measurement an agent asks for; the owner rejected it, because the merge that makes the whole rebuild grow must be named without anyone watching.
+- rejected: an agent proposed measuring each commit twice under the gate and taking the smaller; the owner rejected it, because a unit that swings draws its own line from its own history, and twice would double the gate's hold (data: `research/whole-rebuild-per-merge-measured.md`).

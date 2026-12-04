@@ -145,10 +145,12 @@ pub enum Line {
         workflow: String,
         reason: NightlyReason,
     },
-    /// The engine added this observation, at this time, for the work, which had ended and could not take what happened
-    /// to it, so that the engine could not pause it; it stands until an item takes it in or it is deleted.
+    /// The engine added this observation, at this time, and it stands until an item takes it in or it is deleted: for
+    /// the work, which had ended and could not take what happened to it, so that the engine could not pause it, or to
+    /// say that a step became slower. A step that became slower from a commit no work merged is of no work.
     Observed {
-        of: Of,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        of: Option<Of>,
         since: u64,
         observation: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -695,13 +697,19 @@ pub(crate) fn gather(
                 title,
                 work,
             } => {
+                let of = match work {
+                    Some(work) => Some(of_item(item_of(&by_work, work.0)?)),
+                    None => None,
+                };
                 let line = Line::Observed {
-                    of: of_item(item_of(&by_work, work.0)?),
+                    of,
                     since: since.0,
                     observation,
                     title,
                 };
-                things.push(thing(line, 2, since, work.0));
+                // default: an observation of no work has no work number to order by, and comes before those of a work that
+                // came at the same time.
+                things.push(thing(line, 2, since, work.map_or(0, |work| work.0)));
             }
             Heed::Fault { work } => {
                 let item = item_of(&by_work, work.0)?;
@@ -1578,7 +1586,7 @@ mod tests {
             title: "Greet".to_string(),
         };
         let line = |observation, title: Option<&str>| Line::Observed {
-            of: of.clone(),
+            of: Some(of.clone()),
             since: 1_700_000_000_000,
             observation,
             title: title.map(str::to_string),
@@ -1609,11 +1617,11 @@ mod tests {
     fn observed(observation: u64, work: u64, since: u64) -> Thing {
         Thing {
             line: Line::Observed {
-                of: Of {
+                of: Some(Of {
                     work,
                     item: work,
                     title: format!("item {work}"),
-                },
+                }),
                 since,
                 observation,
                 title: None,

@@ -213,6 +213,53 @@ class Account(unittest.TestCase):
         self.assertEqual(wr.build_scripts_run(output), ["web"])
 
 
+class Prepare(unittest.TestCase):
+    """`--prepare` brings the build directory up to date with the wrappers and stops: no file changed, no measured
+    build, and no JSON."""
+
+    def run_prepare(self, argv):
+        builds = []
+        return self.run_prepare_into(argv, builds), builds
+
+    def run_prepare_into(self, argv, builds):
+
+        class FakeBuilder:
+            def __init__(self, *args):
+                pass
+
+            def build(self, measured):
+                builds.append(measured)
+                rows = {k: {"count": 2, "seconds": 0.0} for k, _ in wr.ROWS}
+                return {"rows": dict(rows, cargo={"seconds": 0.0}), "units": [], "wall": 1.0}
+
+        data = workspace({"base": [("lib",)], "top": [("lib",)]}, {"top": [("base", None)]})
+        data["workspace_root"] = "/w"
+        data["target_directory"] = "/nowhere/target"
+        saved = (wr.metadata, wr.Builder, wr.put_back_left)
+        wr.metadata, wr.Builder, wr.put_back_left = (lambda manifest: data), FakeBuilder, (lambda keep: None)
+        try:
+            code = wr.main(argv)
+        finally:
+            wr.metadata, wr.Builder, wr.put_back_left = saved
+        return code
+
+    def test_it_builds_once_on_every_core_and_changes_and_measures_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out.json"
+            code, builds = self.run_prepare(["--prepare", "--json", str(out)])
+            self.assertFalse(out.exists(), "nothing was measured, so no results are written")
+        self.assertEqual(code, 0)
+        self.assertEqual(builds, [False], "one build, not held to one core, and none measured")
+
+    def test_without_it_the_same_workspace_is_built_measured_after_the_first_build(self):
+        # The control: `--lowest` goes on past the first build, to the second (measured) build, which the fake leaves
+        # with nothing compiled, and then to the change of the file, which the fake workspace does not have.
+        builds = []
+        with self.assertRaises(FileNotFoundError):
+            self.run_prepare_into(["--lowest"], builds)
+        self.assertEqual(builds, [False, True])
+
+
 class Wrappers(unittest.TestCase):
     def test_a_compile_and_the_link_it_starts_are_logged_with_their_times_and_its_exit_code(self):
         with tempfile.TemporaryDirectory() as tmp:
