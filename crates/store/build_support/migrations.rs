@@ -1,6 +1,6 @@
 // Reading the directory of the migrations (`db/migrations/`) for the build script, and the Rust text that builds its
-// files into the program. The script and the tests of the crate share it through `#[path]`, so that what the build
-// refuses is held to what it should refuse.
+// files into the program. The script compiles it, and the tests of the crate read it with `include!`, so that what the
+// build refuses is held to what it should refuse.
 //
 // The migrations are done in the byte order of their names, so a name must be what that order is meant to follow: the
 // minute the migration was written, as twelve digits, a hyphen, and lower-case words joined by hyphens, ending in

@@ -449,9 +449,9 @@ impl Scanner {
         }
     }
 
-    /// After `#[cfg(test)]`: where it marks `mod <name>;`, the module's name, whose file is a test whole. Other attributes
-    /// may stand between them; a `#[path = "..."]` among them names the file instead. A `#[path]` that is no plain text
-    /// names no file, so the module is read as code and what its file holds is checked.
+    /// After `#[cfg(test)]`: where it marks `mod <name>;`, the module's name, whose file is a test whole. Other
+    /// attributes may stand between them; a `#[path = "..."]` among them names the file instead. A `#[path]` that is
+    /// no plain text names no file, so the module is read as code and what its file holds is checked.
     fn test_module(&mut self) {
         let mut i = self.at;
         let blank = |i: &mut usize, s: &Scanner| {
@@ -708,8 +708,8 @@ impl Scanner {
     }
 }
 
-/// The entries of a directory, each by its path, in order; none where the directory is not there. A directory or an entry
-/// that cannot be read stops the guard: what it holds is not passed over as if it held nothing wrong.
+/// The entries of a directory, each by its path, in order; none where the directory is not there. A directory or an
+/// entry that cannot be read stops the guard: what it holds is not passed over as if it held nothing wrong.
 fn entries(dir: &Path) -> Vec<PathBuf> {
     let read = match fs::read_dir(dir) {
         Ok(read) => read,
