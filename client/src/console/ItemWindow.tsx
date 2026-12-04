@@ -753,26 +753,40 @@ function ItemView({
       setActRefused(refusal(e));
     });
   };
-  // The item is read as the window shows it and the owner goes to another item: what is new in its card is cleared then,
-  // and not before, so that it stays lit as long as the item is open. A window never out has shown nothing to read. The
-  // clear is sent once the window is gone for good, not where it is mounted again at once, as strict mode does.
+  // The item is read as the window shows it and the owner shuts the window or goes to another item: what is new in its
+  // card is cleared then, and not before, so that it stays lit as long as the item is open. A window never out has shown
+  // nothing to read. Once cleared up to a place, it is not cleared again up to that place.
   const leaving = useRef({ seen, sections: news.length, shown: false });
   useEffect(() => {
     leaving.current = { seen, sections: news.length, shown: leaving.current.shown || open };
   });
+  const clearedTo = useRef<number | null>(null);
+  const clearNew = useCallback(() => {
+    const { seen: upto, sections, shown } = leaving.current;
+    if (!shown || upto === undefined || sections === 0 || (clearedTo.current ?? -Infinity) >= upto) return;
+    clearedTo.current = upto;
+    // default: a refused clear leaves the sections new, which the window lights again as the item is opened.
+    act(work.number, { kind: 'clear', upto }).catch(() => {
+      clearedTo.current = null;
+    });
+  }, [act, work.number]);
+  const wasOpen = useRef(open);
+  useEffect(() => {
+    if (wasOpen.current && !open) clearNew();
+    wasOpen.current = open;
+  }, [open, clearNew]);
+  // The clear for the window going is sent once it is gone for good, not where it is mounted again at once, as strict
+  // mode does.
   const stays = useRef(false);
   useEffect(() => {
     stays.current = true;
     return () => {
       stays.current = false;
       setTimeout(() => {
-        const { seen: upto, sections, shown } = leaving.current;
-        if (stays.current || !shown || upto === undefined || sections === 0) return;
-        // default: a refused clear leaves the sections new, which the window lights again as the item is opened.
-        act(work.number, { kind: 'clear', upto }).catch(() => undefined);
+        if (!stays.current) clearNew();
       }, 0);
     };
-  }, [act, work.number]);
+  }, [clearNew]);
   // Follows the item, or stops following it, and takes it so here and on the console at once.
   const follow = useCallback(() => {
     const to = !followed;
@@ -983,7 +997,11 @@ function ItemView({
   const sent = (message: Message) => {
     setSaid((was) => [...was, message]);
     setQuote(null);
-    // The engine reads the replies of the cells the words are to as it takes them.
+    // The engine follows the item as it takes the owner's words, and reads the replies of the cells they are to.
+    if (!followed) {
+      setFollowAsked(true);
+      onFollow?.(true);
+    }
     const stands = unreadNow.current;
     const left = afterWords(stands, messages, { architect: false, cells: message.to });
     if (left.length !== stands.length) onUnread?.(left);

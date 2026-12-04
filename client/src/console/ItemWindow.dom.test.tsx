@@ -1399,7 +1399,7 @@ describe('what is new to the owner, and what the owner has not read, in the wind
     document.body.append(container);
     root = createRoot(container);
     const r = root;
-    const render = (area?: Ask, shown = item) =>
+    const render = (area?: Ask, shown = item, out = open) =>
       act(() =>
         r.render(
           <ItemTitlesProvider items={null}>
@@ -1410,7 +1410,7 @@ describe('what is new to the owner, and what the owner has not read, in the wind
               loadVersion={load}
               loadTalk={SILENT.loadTalk}
               sayInTalk={SILENT.sayInTalk}
-              open={open}
+              open={out}
               area={area}
               onArea={(found) => told.push(found)}
               onFollow={(on) => follows.push(on)}
@@ -1597,6 +1597,15 @@ describe('what is new to the owner, and what the owner has not read, in the wind
     expect(await say('implement')).toEqual([]);
   });
 
+  it("follows an item not followed as the engine does when the owner's words to a cell are taken, telling the console at once", async () => {
+    const sent: Sent = [];
+    const follows: boolean[] = [];
+    const { el } = await panel(sent, [], [], false, follows, undefined, [], [], true, answered(sent, { reached: 'research' }));
+    type(agents(el).querySelector('textarea') as HTMLTextAreaElement, 'Check the second table');
+    await act(async () => button(agents(el), 'Send').click());
+    expect(follows).toEqual([true]);
+  });
+
   it('does nothing with r: marking what is new as read is no key but the owner leaving the item', async () => {
     const sent: Sent = [];
     await panel(sent);
@@ -1617,6 +1626,18 @@ describe('what is new to the owner, and what the owner has not read, in the wind
       await panel(sent);
       await later();
       expect(sent).toEqual([]);
+      act(() => root?.unmount());
+      root = undefined;
+      await later();
+      expect(sent).toEqual([[12, { kind: 'clear', upto: SEEN }]]);
+    });
+
+    it('clears once as the window is shut, and not again up to the same place as the owner then leaves the item', async () => {
+      const sent: Sent = [];
+      const { render, item } = await panel(sent);
+      render(undefined, item, false);
+      await later();
+      expect(sent).toEqual([[12, { kind: 'clear', upto: SEEN }]]);
       act(() => root?.unmount());
       root = undefined;
       await later();
