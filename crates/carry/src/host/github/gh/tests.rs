@@ -451,7 +451,7 @@ fn a_pull_request_is_read_with_its_merge_commit_only_once_merged() {
 }
 
 #[test]
-fn the_requests_that_open_edit_ready_merge_and_close_a_pull_request_are_as_githubs_api_takes_them() {
+fn the_requests_that_open_edit_ready_and_close_a_pull_request_are_as_githubs_api_takes_them() {
     let (method, path, body) = opening("o/r", "work-1-x", "main", "Greet the user", "It greets.");
     assert_eq!((method, path.as_str()), ("POST", "repos/o/r/pulls"));
     assert_eq!(
@@ -468,23 +468,6 @@ fn the_requests_that_open_edit_ready_merge_and_close_a_pull_request_are_as_githu
     assert!(
         query.contains("markPullRequestReadyForReview(input: {pullRequestId: $id})"),
         "{query}"
-    );
-    let title = "Greet the user by name (#12)";
-    let (method, path, body) = merging("o/r", 12, "c0ffee", "squash", title, "Item: 36\nWork: W12");
-    assert_eq!((method, path.as_str()), ("PUT", "repos/o/r/pulls/12/merge-async"));
-    assert_eq!(
-        body,
-        json!({
-            "sha": "c0ffee",
-            "merge_method": "squash",
-            "merge_action": "direct_merge",
-            "commit_title": title,
-            "commit_message": "Item: 36\nWork: W12",
-        })
-    );
-    assert_eq!(
-        merge_resulting("o/r", 12, "5fa2"),
-        "repos/o/r/pulls/12/merge-async/5fa2"
     );
     let [(said, at, comment), (close, pull, closed)] = closing("o/r", 12, "Its work ended without merging.");
     assert_eq!((said, at.as_str()), ("POST", "repos/o/r/issues/12/comments"));
@@ -2311,146 +2294,6 @@ fn the_answer_is_read_as_the_merged_pull_requests_into_the_branch_and_what_it_la
     );
     let lacking = commit_of(json!([{ "number": 3, "baseRefName": "main" }]), false);
     assert!(failure(pulls_answer(&[lacking])).contains("`merged`"));
-}
-
-/// An answer of GitHub's, as `gh` gives it.
-fn answered(status: u16, body: Value) -> Answer {
-    Answer {
-        status,
-        body: body.to_string(),
-        limited: false,
-        retry: None,
-        tag: None,
-    }
-}
-
-fn pending(uuid: &str) -> Value {
-    json!({
-        "status": "pending",
-        "details": {
-            "message": "Merge request is pending",
-            "uuid": uuid,
-            "merge_method": "squash",
-            "merge_action": "direct_merge",
-            "expected_head_sha": "c0ffee",
-        }
-    })
-}
-
-// What GitHub answers a request to merge in the background, as its description gives each: 202 is a request taken, 409 the
-// request already pending, 200 a pull request merged or in a queue already, and any other status a refusal, in the
-// words GitHub gives, those of `details` too.
-#[test]
-fn a_request_to_merge_is_read_as_github_describes_its_answers() {
-    assert_eq!(
-        merge_asked(&answered(202, pending("5fa2"))),
-        Ok(Merging::Accepted {
-            uuid: "5fa2".to_string()
-        })
-    );
-    assert_eq!(
-        merge_asked(&answered(409, pending("5fa2"))),
-        Ok(Merging::Pending {
-            uuid: "5fa2".to_string(),
-            head: "c0ffee".to_string()
-        })
-    );
-    let merged = json!({ "status": "merged", "details": { "message": "Merged", "sha": "beef" } });
-    assert_eq!(
-        merge_asked(&answered(200, merged)),
-        Ok(Merging::Merged {
-            commit: "beef".to_string()
-        })
-    );
-    let queued = json!({ "status": "enqueued", "details": { "message": "In the merge queue" } });
-    assert_eq!(merge_asked(&answered(200, queued)), Ok(Merging::Enqueued));
-    let closed = json!({ "status": "failed", "details": { "message": "Pull request is closed" } });
-    let refused = merge_asked(&answered(400, closed)).expect_err("a refusal");
-    assert_eq!(refused.kind, Some(decide::run::Failure::Other));
-    assert_eq!(refused.why, "HTTP 400: Pull request is closed");
-    // A 409 that is not a pending request is GitHub's refusal of a head that changed.
-    let changed = json!({ "message": "Head branch was modified. Review and try the merge again." });
-    let refused = merge_asked(&answered(409, changed)).expect_err("a refusal");
-    assert_eq!(refused.kind, Some(decide::run::Failure::Other));
-    // A fault of GitHub's own says nothing of whether it merged.
-    let fault = merge_asked(&answered(502, json!({ "message": "Server Error" }))).expect_err("a fault");
-    assert_eq!(fault.kind, Some(decide::run::Failure::Held));
-}
-
-// A body that does not say what its status says is not taken for it: an unknown status, a pending request with no id or
-// no head, a merge with no commit, a status that is not the one the answer's is, and a body cut off.
-#[test]
-fn a_request_to_merge_is_refused_a_body_that_does_not_say_what_its_status_says() {
-    let said = |status: u16, body: Value| merge_asked(&answered(status, body)).expect_err("not read");
-    let unknown = said(200, json!({ "status": "done", "details": {} }));
-    assert!(unknown.why.contains("the status `done`"), "{}", unknown.why);
-    assert_eq!(unknown.kind, None, "it is no answer that GitHub did not merge");
-    let no_id = said(
-        202,
-        json!({ "status": "pending", "details": { "expected_head_sha": "c0ffee" } }),
-    );
-    assert!(no_id.why.contains("no `details.uuid`"), "{}", no_id.why);
-    let no_head = said(202, json!({ "status": "pending", "details": { "uuid": "5fa2" } }));
-    assert!(
-        no_head.why.contains("no `details.expected_head_sha`"),
-        "{}",
-        no_head.why
-    );
-    let no_commit = said(200, json!({ "status": "merged", "details": { "message": "Merged" } }));
-    assert!(no_commit.why.contains("no `details.sha`"), "{}", no_commit.why);
-    // A 202 that says merged, or a 200 that says pending, is not what GitHub describes.
-    let merged = json!({ "status": "merged", "details": { "message": "Merged", "sha": "beef" } });
-    assert!(said(202, merged).why.contains("answered the request to merge with 202"));
-    assert!(
-        said(200, pending("5fa2"))
-            .why
-            .contains("answered the request to merge with 200")
-    );
-    // A body cut off is a fault of the network's, which settles nothing.
-    let cut = merge_asked(&Answer {
-        body: "{\"status\": \"pend".to_string(),
-        ..answered(202, json!({}))
-    })
-    .expect_err("cut");
-    assert_eq!(cut.kind, Some(decide::run::Failure::Held));
-}
-
-// What GitHub says of a request it took: pending, merged with the commit, in a queue, or failed with its words; and no
-// such request, a refusal.
-#[test]
-fn what_became_of_a_request_is_read_as_github_describes_it() {
-    assert_eq!(
-        merge_found(&answered(200, pending("5fa2"))),
-        Ok(Merging::Pending {
-            uuid: "5fa2".to_string(),
-            head: "c0ffee".to_string()
-        })
-    );
-    let merged = json!({ "status": "merged", "details": { "message": "Merged", "sha": "beef" } });
-    assert_eq!(
-        merge_found(&answered(200, merged)),
-        Ok(Merging::Merged {
-            commit: "beef".to_string()
-        })
-    );
-    let failed = json!({ "status": "failed", "details": { "message": "Merge conflict" } });
-    assert_eq!(
-        merge_found(&answered(200, failed)),
-        Ok(Merging::Failed {
-            why: "Merge conflict".to_string()
-        })
-    );
-    let queued = json!({ "status": "enqueued", "details": { "message": "In the merge queue" } });
-    assert_eq!(merge_found(&answered(200, queued)), Ok(Merging::Enqueued));
-    let failed = json!({ "status": "failed", "details": {} });
-    assert!(
-        merge_found(&answered(200, failed))
-            .expect_err("no words")
-            .why
-            .contains("no `details.message`")
-    );
-    let gone = merge_found(&answered(404, json!({ "message": "Not Found" }))).expect_err("gone");
-    assert_eq!(gone.kind, Some(decide::run::Failure::Other));
 }
 
 // Every conclusion GitHub gives a job that it still lists as `in_progress` or `queued`, with the time it completed at, ends

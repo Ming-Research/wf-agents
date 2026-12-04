@@ -82,6 +82,12 @@ The engine judges a CI machine's load from its own waits, jobs and measurement t
 - rejected: an agent proposed also reading the machine's runners every 5 minutes, to keep each runner's busy history for the whole day; the owner rejected it, because it costs 24 to 144 more GitHub requests an hour (0.5% to 2.9% of 5,000), a timer loop, two tables and some permissions.
 - rejected: an agent proposed also listing every run of the repository and reading their jobs, to put other pull requests and workflows on runs and jobs; the owner rejected it, because it costs about 400 requests an hour at the busiest (over 8% of 5,000) and reads other projects' repositories.
 
+### decision the-engine-makes-the-commit-that-lands-on-main
+On GitHub the engine makes the commit a merge lands, by the installation's identity with the tree the check judged, and pushes it to main, never forced; only main settles the merge request.
+- replaced: Asking GitHub to merge the pull request (`merge-async`) was on main; the owner changed it, because GitHub's API takes no author or committer, and its merge commit is by the App and committed by `GitHub <noreply@github.com>`.
+- rejected: an agent proposed keeping GitHub's merge, so that the App needs no bypass of the rules of main; the owner rejected it, because every merge commit on main would stay GitHub's, and the identity would hold for the works' branches alone.
+- replaced: Accepting `rebase` as a project's merge method was on main; the owner changed it, because a rebase may land a tree other than the one the check judged, and GitHub's rebase writes itself as every commit's committer.
+
 ### decision a-merge-request-is-kept-before-it-is-sent
-The engine keeps each merge request before it sends it, and each answer it learns for certain: the host's refusal, the end the host gives the request, or a read of the pull request merged or closed.
+The engine keeps each merge request before it pushes it, and each answer it learns for certain: GitHub's refusal of the push, the push taken, its commit on main, or the pull request closed with none.
 - rejected: an agent proposed telling the engine of a merge request once it is sent, as every telling is; the owner rejected it, because the engine stopping between the request and its record leaves none of a request in flight, and a cancel is taken with the merge on main.

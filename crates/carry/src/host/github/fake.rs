@@ -1,19 +1,19 @@
 //! GitHub for the tests of the GitHub host: a bare repository on disk that the host pushes to and fetches from, and
 //! in memory the pull requests, the jobs and results each commit's runs by hand are given, the logs of the jobs, the
-//! merges and the closings, and the runners each layer lists. It keeps what it was asked, and each look at the runs of a
+//! closings, and the runners each layer lists. A pull request whose head a push puts on its base reads merged, as
+//! GitHub shows one, or as a test says. It keeps what it was asked, and each look at the runs of a
 //! workflow, and at the jobs of a run, with whether GitHub would count it against its limit on requests: an answer of
 //! the runs or the jobs counts, one that they are unchanged does not. Like GitHub, it lists the latest hundred runs of
 //! a workflow, says whether they are all there are, and gives the runs made since a time up to a thousand, and one run
 //! by its number. Its runs are made at times on a clock of its own, [`CLOCK_START`] and a second more for each run,
 //! which the tests give the host's calls as the time they began.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use super::api::{
-    Api, Check, File, Jobs, Latest, Layer, Listed, Merging, One, Past, Pull, RateLimit, Run, Runners, State, WINDOW,
-    Window,
+    Api, Check, File, Jobs, Latest, Layer, Listed, One, Past, Pull, RateLimit, Run, Runners, State, WINDOW, Window,
 };
 use crate::host::Failed;
 
@@ -28,28 +28,15 @@ pub(crate) struct Fake {
 struct Kept {
     /// The pull requests, each with its branch.
     pulls: Vec<(String, Pull)>,
-    /// Why a merge is refused, where it is.
-    refuses: Option<String>,
     /// Why the deletion of a branch is refused, where it is.
     refuses_delete: Option<String>,
-    /// Whether a merge request, once asked, is never answered.
-    hangs_merge: bool,
-    /// How GitHub answers each merge request it is asked next, in order; it takes the request and lets it land at the
-    /// first look at it where a test gave nothing.
-    puts: VecDeque<Put>,
-    /// The merge requests GitHub took that have not ended, at most one for each pull request.
-    pending: Vec<Pending>,
-    /// The pull requests whose merge landed on main and which read open until GitHub is next asked what became of a merge
-    /// request, each with its merge commit, as GitHub shows a pull request merged some while after its merge.
-    lagging: Vec<(u64, String)>,
-    /// Whether another request is pending as soon as a pending one ends as failed, for another to find.
-    rival: bool,
-    /// Why a look at what became of a merge request is refused, where it is.
-    refuses_result: Option<String>,
-    /// How many merge requests GitHub took, which names the next.
-    taken: u64,
     /// Why the list of every open pull request is refused, where it is.
     refuses_listing: Option<String>,
+    /// What an open pull request reads once a push puts its head on its base, as GitHub shows a pull request merged
+    /// where it sees its head reach the base: merged where no test said, closed or open where a test says so.
+    reaches: Option<State>,
+    /// The pull requests whose head the base held already as each was opened, which no push merges.
+    held_at_open: Vec<u64>,
     /// How many of the next lists of pull requests leave out those opened already, as a list read just before another
     /// opened one does.
     hidden: usize,
@@ -119,52 +106,6 @@ struct Kept {
     commits_pulled: BTreeMap<String, Vec<u64>>,
     /// Why saying which pull requests commits are part of is refused, where it is.
     refuses_commit_pulls: Option<String>,
-}
-
-/// What a merge request GitHub took comes to when GitHub is asked what became of it.
-#[derive(Clone, Debug)]
-pub(crate) enum Fate {
-    /// It merges the pull request.
-    Lands,
-    /// It is pending at this many looks more, and merges the pull request at the next.
-    LandsAfter(usize),
-    /// It ends, and fails with these words.
-    Fails(String),
-    /// It ends, and fails with these words, as main moves on GitHub.
-    FailsAfterMainMoved(String),
-    /// It stays pending.
-    Stays,
-    /// It is put in a merge queue, which GitHub says of it when asked.
-    Queues,
-}
-
-/// How GitHub answers a request to merge.
-#[derive(Clone, Debug)]
-pub(crate) enum Put {
-    /// It takes the request, which comes to this when asked about, and says so.
-    Takes(Fate),
-    /// It takes the request, which comes to this, and the answer is cut off: the host is told of a fault of GitHub's.
-    Cut(Fate),
-    /// A person's merge lands the pull request between the host's read of it and this request, which GitHub answers as
-    /// merged already.
-    MergedMeanwhile,
-    /// It refuses the request with these words, and takes nothing: a request that is lost before it reaches GitHub is
-    /// refused so, with a fault of its own.
-    Refuses(String),
-    /// It says the pull request is merged, and the pull request reads open as before.
-    MergedWhileOpen,
-    /// It says the pull request is in a merge queue.
-    Queued,
-}
-
-/// A merge request GitHub took and that has not ended.
-struct Pending {
-    uuid: String,
-    number: u64,
-    head: String,
-    title: String,
-    message: String,
-    fate: Fate,
 }
 
 /// A run another request than the host's started, as a schedule does: of which workflow, on which branch, as GitHub
@@ -250,13 +191,6 @@ pub(crate) enum Asked {
         branch: String,
         base: String,
         title: String,
-    },
-    Merge {
-        number: u64,
-        head: String,
-        method: String,
-        title: String,
-        message: String,
     },
     Delete(String),
     Dispatch {
@@ -572,46 +506,65 @@ impl Fake {
         self.kept().refuses_listing = Some(why.to_string());
     }
 
-    /// Refuses every merge, with these words.
-    pub(crate) fn refuse_merges(&self, why: &str) {
-        self.kept().refuses = Some(why.to_string());
-    }
-
     /// Refuses every deletion of a branch, with these words.
     pub(crate) fn refuse_deletes(&self, why: &str) {
         self.kept().refuses_delete = Some(why.to_string());
     }
 
-    /// Answers the next merge request this way, after the ones given before.
-    pub(crate) fn put(&self, put: Put) {
-        self.kept().puts.push_back(put);
+    /// Has an open pull request read so once a push puts its head on its base, from now on: closed and not merged, or
+    /// still open, as GitHub may show one it has not yet seen merged.
+    pub(crate) fn reaches(&self, state: State) {
+        self.kept().reaches = Some(state);
     }
 
-    /// Refuses every look at what became of a merge request, with these words.
-    pub(crate) fn refuse_results(&self, why: &str) {
-        self.kept().refuses_result = Some(why.to_string());
+    /// Writes a hook of the bare repository, a shell script, by which its server acts on a push as GitHub's may.
+    fn hooked(&self, name: &str, script: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        let hook = self.bare.join("hooks").join(name);
+        std::fs::create_dir_all(hook.parent().expect("the hooks' directory")).expect("the hooks' directory is made");
+        std::fs::write(&hook, format!("#!/bin/sh\n{script}")).expect("the hook is written");
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).expect("the hook runs");
     }
 
-    /// Makes another request pending as soon as a pending one ends as failed.
-    pub(crate) fn rivalled(&self) {
-        self.kept().rival = true;
+    /// Refuses every push from now on, as a rule of the repository's or a fault of GitHub's may: GitHub says these words,
+    /// or nothing where they are empty, and takes no reference.
+    pub(crate) fn refuse_pushes(&self, why: &str) {
+        let said = match why {
+            "" => String::new(),
+            why => format!("echo '{}' >&2\n", why.replace('\'', "'\\''")),
+        };
+        self.hooked("pre-receive", &format!("{said}exit 1\n"));
     }
 
-    /// The request of this pull request that is pending lands now, as one whose answer was cut off may, and the pull
-    /// request reads open until GitHub is next asked what became of a merge request. Its merge commit is named and not
-    /// made: main is as it was.
-    pub(crate) fn lands_unseen(&self, number: u64) {
-        let mut kept = self.kept();
-        let at = (kept.pending.iter())
-            .position(|p| p.number == number)
-            .expect("a pending request");
-        let landed = kept.pending.remove(at);
-        kept.lagging.push((number, format!("landed-{}", landed.head)));
+    /// Cuts the next push off before GitHub answers it, as a connection lost then does: before GitHub takes any
+    /// reference, or once it took them all where `landed` says so. The server's process that takes the push is the
+    /// hook's parent, and once it is gone the pusher hears nothing more.
+    pub(crate) fn cut_next_push(&self, landed: bool) {
+        match landed {
+            false => self.hooked("pre-receive", "rm -f -- \"$0\"\nkill -9 \"$PPID\"\n"),
+            true => self.hooked(
+                "reference-transaction",
+                "[ \"$1\" = committed ] || exit 0\nrm -f -- \"$0\"\nkill -9 \"$PPID\"\n",
+            ),
+        }
     }
 
-    /// Leaves every merge request unanswered, as one whose answer never comes.
-    pub(crate) fn hang_merges(&self) {
-        self.kept().hangs_merge = true;
+    /// Moves main on GitHub on by a commit of someone else's, as a merge of another work does: gives main's new head.
+    pub(crate) fn moves_main(&self) -> String {
+        let moved = main_moved_on(&self.bare).expect("main moves");
+        run_in(&self.bare, &["update-ref", "refs/heads/main", &moved]).expect("main moves");
+        moved
+    }
+
+    /// Moves main on GitHub as [`Fake::moves_main`] does, as the next push comes and before GitHub takes it, after the
+    /// pusher last read main: gives main's new head.
+    pub(crate) fn moves_main_as_the_next_push_comes(&self) -> String {
+        let moved = main_moved_on(&self.bare).expect("main's next commit is made");
+        // A hook runs in the quarantine of the objects pushed, where git writes no reference: main is moved outside it.
+        let outside = "env -u GIT_QUARANTINE_PATH -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES";
+        let script = format!("rm -f -- \"$0\"\n{outside} git update-ref refs/heads/main {moved}\n");
+        self.hooked("pre-receive", &script);
+        moved
     }
 
     /// Leaves the pull requests opened already out of the next list of them, as one read just before another check
@@ -624,8 +577,12 @@ impl Fake {
     /// head where the bare repository has it, from a fork where `from_fork` says so. Gives its number.
     pub(crate) fn pull_of(&self, branch: &str, base: &str, state: State, from_fork: bool) -> u64 {
         let head = self.head(branch).unwrap_or_default();
+        let held = self.head(base).is_some_and(|base_head| self.holds(&base_head, &head));
         let mut kept = self.kept();
         let number = kept.pulls.len() as u64 + 1;
+        if held {
+            kept.held_at_open.push(number);
+        }
         let pull = Pull {
             number,
             url: format!("https://github.example/pull/{number}"),
@@ -748,6 +705,14 @@ impl Fake {
         self.kept().latest_looked.clone()
     }
 
+    /// Whether the commit `holder` holds the commit `held`, in the bare repository.
+    fn holds(&self, holder: &str, held: &str) -> bool {
+        (std::process::Command::new("git").arg("-C").arg(&self.bare))
+            .args(["merge-base", "--is-ancestor", held, holder])
+            .status()
+            .is_ok_and(|status| status.success())
+    }
+
     /// The commit the branch is at in the bare repository, where it is there.
     fn head(&self, branch: &str) -> Option<String> {
         let output = std::process::Command::new("git")
@@ -760,16 +725,37 @@ impl Fake {
         (output.status.success() && !head.is_empty()).then_some(head)
     }
 
-    /// The pull requests of the branch, each open one at the branch's head.
+    /// The pull requests of the branch, each open one at the branch's head. One whose head a push put on its base since
+    /// it was opened reads as GitHub shows it then ([`Fake::reaches`]): merged by the base's head where no test said.
     fn of(&self, branch: &str) -> Vec<Pull> {
         let head = self.head(branch);
+        let open: Vec<(u64, String)> = (self.kept().pulls.iter())
+            .filter(|(of, pull)| of == branch && pull.state == State::Open)
+            .map(|(_, pull)| (pull.number, pull.base.clone()))
+            .collect();
+        let mut reached = Vec::new();
+        for (number, base) in open {
+            if let (Some(head), Some(base_head)) = (&head, self.head(&base))
+                && !self.kept().held_at_open.contains(&number)
+                && self.holds(&base_head, head)
+            {
+                reached.push((number, base_head));
+            }
+        }
         let mut kept = self.kept();
+        let reaches = kept.reaches.unwrap_or(State::Merged);
         for (of, pull) in &mut kept.pulls {
             if of == branch
                 && pull.state == State::Open
                 && let Some(head) = &head
             {
                 pull.head = head.clone();
+                if let Some((_, base_head)) = reached.iter().find(|(number, _)| *number == pull.number) {
+                    pull.state = reaches;
+                    if reaches == State::Merged {
+                        pull.merge_commit = Some(base_head.clone());
+                    }
+                }
             }
         }
         (kept.pulls.iter())
@@ -795,73 +781,30 @@ fn answered(why: &str) -> Failed {
     }
 }
 
-/// What GitHub says of a request that has not ended.
-fn still_pending(pending: &Pending) -> Merging {
-    Merging::Pending {
-        uuid: pending.uuid.clone(),
-        head: pending.head.clone(),
+/// Runs git in the bare repository as someone else, giving what it printed.
+fn run_in(bare: &std::path::Path, args: &[&str]) -> Result<String, String> {
+    let output = std::process::Command::new("git")
+        .arg("-C")
+        .arg(bare)
+        .args(args)
+        .env("GIT_AUTHOR_NAME", "Someone")
+        .env("GIT_AUTHOR_EMAIL", "someone@example.com")
+        .env("GIT_COMMITTER_NAME", "Someone")
+        .env("GIT_COMMITTER_EMAIL", "someone@example.com")
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).into_owned());
     }
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
-/// Moves main in the bare repository on by a commit of someone else's, which holds the tree main had.
-fn move_main(bare: &std::path::Path) -> Result<String, String> {
-    let git = |args: &[&str]| -> Result<String, String> {
-        let output = std::process::Command::new("git")
-            .arg("-C")
-            .arg(bare)
-            .args(args)
-            .env("GIT_AUTHOR_NAME", "Someone")
-            .env("GIT_AUTHOR_EMAIL", "someone@example.com")
-            .env("GIT_COMMITTER_NAME", "Someone")
-            .env("GIT_COMMITTER_EMAIL", "someone@example.com")
-            .output()
-            .map_err(|e| e.to_string())?;
-        if !output.status.success() {
-            return Err(String::from_utf8_lossy(&output.stderr).into_owned());
-        }
-        Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
-    };
-    let main = git(&["rev-parse", "refs/heads/main"])?;
-    let moved = git(&[
-        "commit-tree",
-        &format!("{main}^{{tree}}"),
-        "-p",
-        &main,
-        "-m",
-        "main moves on",
-    ])?;
-    git(&["update-ref", "refs/heads/main", &moved])?;
-    Ok(moved)
-}
-
-/// Squashes the commit onto main in the bare repository, as GitHub's squash merge does, by a commit of this title and
-/// message, and gives the new head.
-fn squash(bare: &std::path::Path, head: &str, title: &str, message: &str) -> Result<String, String> {
-    let git = |args: &[&str]| -> Result<String, String> {
-        let output = std::process::Command::new("git")
-            .arg("-C")
-            .arg(bare)
-            .args(args)
-            .env("GIT_AUTHOR_NAME", "GitHub")
-            .env("GIT_AUTHOR_EMAIL", "noreply@github.example")
-            .env("GIT_COMMITTER_NAME", "GitHub")
-            .env("GIT_COMMITTER_EMAIL", "noreply@github.example")
-            .output()
-            .map_err(|e| e.to_string())?;
-        if !output.status.success() {
-            return Err(String::from_utf8_lossy(&output.stderr).into_owned());
-        }
-        Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
-    };
-    let main = git(&["rev-parse", "refs/heads/main"])?;
-    let tree = format!("{head}^{{tree}}");
-    let mut args = vec!["commit-tree", &tree, "-p", &main, "-m", title];
-    if !message.is_empty() {
-        args.extend(["-m", message]);
-    }
-    let squashed = git(&args)?;
-    git(&["update-ref", "refs/heads/main", &squashed])?;
-    Ok(squashed)
+/// Makes the commit of someone else's that moves main in the bare repository on, which holds the tree main had, and
+/// gives it; main stays where it is.
+fn main_moved_on(bare: &std::path::Path) -> Result<String, String> {
+    let main = run_in(bare, &["rev-parse", "refs/heads/main"])?;
+    let tree = format!("{main}^{{tree}}");
+    run_in(bare, &["commit-tree", &tree, "-p", &main, "-m", "main moves on"])
 }
 
 impl Api for Fake {
@@ -925,6 +868,7 @@ impl Api for Fake {
         let head = self
             .head(branch)
             .ok_or_else(|| answered("HTTP 422: the head branch is not on GitHub"))?;
+        let held = self.head(base).is_some_and(|base_head| self.holds(&base_head, &head));
         let mut kept = self.kept();
         // As GitHub, which opens no second pull request of a branch into the same base.
         if (kept.pulls.iter()).any(|(of, p)| of == branch && p.state == State::Open && p.base == base) {
@@ -938,6 +882,9 @@ impl Api for Fake {
             title: title.to_string(),
         });
         let number = kept.pulls.len() as u64 + 1;
+        if held {
+            kept.held_at_open.push(number);
+        }
         let pull = Pull {
             number,
             url: format!("https://github.example/pull/{number}"),
@@ -955,155 +902,6 @@ impl Api for Fake {
         };
         kept.pulls.push((branch.to_string(), pull.clone()));
         Ok(pull)
-    }
-
-    async fn merge(
-        &self,
-        number: u64,
-        head: &str,
-        method: &str,
-        title: &str,
-        message: &str,
-    ) -> Result<Merging, Failed> {
-        self.kept().calls.push("merge");
-        let hangs = {
-            let mut kept = self.kept();
-            kept.asked.push(Asked::Merge {
-                number,
-                head: head.to_string(),
-                method: method.to_string(),
-                title: title.to_string(),
-                message: message.to_string(),
-            });
-            kept.hangs_merge
-        };
-        if hangs {
-            std::future::pending::<()>().await;
-        }
-        let mut kept = self.kept();
-        if let Some(why) = &kept.refuses {
-            return Err(answered(why));
-        }
-        let (_, pull) = (kept.pulls.iter())
-            .find(|(_, p)| p.number == number)
-            .ok_or_else(|| answered("HTTP 404: Not Found"))?;
-        match pull.state {
-            State::Merged => {
-                let commit = pull.merge_commit.clone().unwrap_or_default();
-                return Ok(Merging::Merged { commit });
-            }
-            State::Closed => return Err(answered("HTTP 400: Pull request is closed")),
-            State::Open => {}
-        }
-        if pull.draft {
-            return Err(answered("HTTP 400: Pull request is still a draft"));
-        }
-        if let Some(pending) = kept.pending.iter().find(|p| p.number == number) {
-            return Ok(Merging::Pending {
-                uuid: pending.uuid.clone(),
-                head: pending.head.clone(),
-            });
-        }
-        let pull_head = pull.head.clone();
-        if pull_head != head {
-            return Err(answered(
-                "HTTP 409: Head branch was modified. Review and try the merge again.",
-            ));
-        }
-        let put = kept.puts.pop_front().unwrap_or(Put::Takes(Fate::Lands));
-        let (cut, fate) = match put {
-            Put::Takes(fate) => (false, fate),
-            Put::Cut(fate) => (true, fate),
-            Put::Refuses(why) => return Err(answered(&why)),
-            Put::MergedMeanwhile => {
-                let commit = squash(&self.bare, head, title, message)?;
-                for (_, pull) in &mut kept.pulls {
-                    if pull.number == number {
-                        pull.state = State::Merged;
-                        pull.merge_commit = Some(commit.clone());
-                    }
-                }
-                return Ok(Merging::Merged { commit });
-            }
-            Put::MergedWhileOpen => {
-                return Ok(Merging::Merged {
-                    commit: "the commit GitHub merged".to_string(),
-                });
-            }
-            Put::Queued => return Ok(Merging::Enqueued),
-        };
-        kept.taken += 1;
-        let uuid = format!("merge-{}", kept.taken);
-        kept.pending.push(Pending {
-            uuid: uuid.clone(),
-            number,
-            head: head.to_string(),
-            title: title.to_string(),
-            message: message.to_string(),
-            fate,
-        });
-        if cut {
-            return Err(answered("HTTP 502: Bad Gateway"));
-        }
-        Ok(Merging::Accepted { uuid })
-    }
-
-    async fn merge_result(&self, number: u64, uuid: &str) -> Result<Merging, Failed> {
-        self.kept().calls.push("merge_result");
-        let mut kept = self.kept();
-        if let Some(why) = &kept.refuses_result {
-            return Err(answered(why));
-        }
-        // A pull request GitHub merged some while ago is shown merged by now.
-        for (lagged, commit) in std::mem::take(&mut kept.lagging) {
-            for (_, pull) in &mut kept.pulls {
-                if pull.number == lagged {
-                    pull.state = State::Merged;
-                    pull.merge_commit = Some(commit.clone());
-                }
-            }
-        }
-        let at = (kept.pending.iter())
-            .position(|p| p.number == number && p.uuid == uuid)
-            .ok_or_else(|| answered("HTTP 404: Not Found"))?;
-        match kept.pending[at].fate.clone() {
-            Fate::Stays => Ok(still_pending(&kept.pending[at])),
-            Fate::Queues => Ok(Merging::Enqueued),
-            Fate::LandsAfter(looks) if looks > 0 => {
-                kept.pending[at].fate = Fate::LandsAfter(looks - 1);
-                Ok(still_pending(&kept.pending[at]))
-            }
-            Fate::Fails(why) | Fate::FailsAfterMainMoved(why) => {
-                let moves = matches!(kept.pending[at].fate, Fate::FailsAfterMainMoved(_));
-                let ended = kept.pending.remove(at);
-                if moves {
-                    move_main(&self.bare)?;
-                }
-                if std::mem::take(&mut kept.rival) {
-                    kept.taken += 1;
-                    let rival = Pending {
-                        uuid: format!("merge-{}", kept.taken),
-                        fate: Fate::Stays,
-                        ..ended
-                    };
-                    kept.pending.push(rival);
-                }
-                Ok(Merging::Failed { why })
-            }
-            Fate::Lands | Fate::LandsAfter(_) => {
-                let Pending {
-                    head, title, message, ..
-                } = kept.pending.remove(at);
-                let commit = squash(&self.bare, &head, &title, &message)?;
-                for (_, pull) in &mut kept.pulls {
-                    if pull.number == number {
-                        pull.state = State::Merged;
-                        pull.merge_commit = Some(commit.clone());
-                    }
-                }
-                Ok(Merging::Merged { commit })
-            }
-        }
     }
 
     async fn delete(&self, branch: &str) -> Result<(), Failed> {

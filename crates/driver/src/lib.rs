@@ -3439,7 +3439,7 @@ impl Driver {
     /// Takes what the watch of the main branch of the project of this name read of its first-parent commits at the
     /// time the caller's clock gives, or why it could not ([`main_line::Line::after`]): it holds back no work and
     /// writes nothing.
-    pub fn main_line(&mut self, now: Time, project: &str, read: Result<Option<Vec<main_line::MainCommit>>, String>) {
+    pub fn main_line(&mut self, now: Time, project: &str, read: Result<Option<main_line::Read>, String>) {
         let line = main_line::Line::after(self.main_lines.get(project), now, read);
         self.main_lines.insert(project.to_string(), line);
     }

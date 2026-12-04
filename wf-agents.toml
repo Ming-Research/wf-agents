@@ -129,8 +129,8 @@ file = "measurement.csv"
 # says what a row measured.
 metrics = { seconds = "s" }
 
-# How a pull request of the project is merged where GitHub is its host: squash, merge or rebase; and whether a work's
-# branch on GitHub is deleted once it is merged.
+# How a pull request of the project is merged where GitHub is its host: squash or merge; and whether a work's branch on
+# GitHub is deleted once it is merged.
 [pull_request]
 merge_method = "squash"
 delete_branch = true
