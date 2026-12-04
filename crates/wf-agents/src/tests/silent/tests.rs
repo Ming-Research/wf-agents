@@ -480,6 +480,23 @@ fn a_build_file_in_a_bin_directory_is_a_crate_root_whose_modules_lie_beside_it()
 }
 
 #[test]
+fn a_bin_build_file_exempts_the_child_beside_it_and_not_a_directory_of_its_name() {
+    // The child `x` of the target root `src/bin/build.rs` is the test module `src/bin/x.rs`. The file
+    // `src/bin/build/x.rs` is no test module, so the default without a reason in it is found.
+    let (dir, files) = written(&[
+        ("src/bin/build.rs", "#[cfg(test)]\nmod x;\nfn main() {}\n"),
+        ("src/bin/x.rs", BARE),
+        (
+            "src/bin/build/x.rs",
+            "fn f(o: Option<u8>) -> u8 {\n    o.unwrap_or(0)\n}\n",
+        ),
+    ]);
+    let found = unreasoned(dir.path(), &files);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].starts_with("src/bin/build/x.rs:"), "{found:?}");
+}
+
+#[test]
 fn a_build_file_in_src_is_a_module_whose_modules_lie_in_its_directory() {
     // `src/build.rs` is the module `build`, not a build script: its child `x` is `src/build/x.rs`, and that file is
     // named.
