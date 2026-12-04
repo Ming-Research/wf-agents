@@ -765,6 +765,7 @@ function ItemView({
   const clearedTo = useRef<number | null>(null);
   const clearNew = useCallback(() => {
     const { seen: upto, sections } = shown.current;
+    // default: nothing was cleared yet, so no place is cleared up to.
     if (upto === undefined || sections === 0 || (clearedTo.current ?? -Infinity) >= upto) return;
     clearedTo.current = upto;
     // default: a refused clear leaves the sections new, which the window lights again as the item is opened.

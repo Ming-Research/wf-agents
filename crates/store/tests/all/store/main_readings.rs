@@ -335,7 +335,7 @@ fn the_runs_kept_of_each_workflow_of_each_project_are_known() {
 #[test]
 fn a_file_before_the_readings_of_main_were_kept_is_migrated_keeping_each_run_with_its_jobs_tests_and_steps() {
     let mut d = Driver::new();
-    history(&mut d);
+    history_before_reaches(&mut d);
     for n in 1..=2u64 {
         d.on(Event::Timed {
             reading: Reading {

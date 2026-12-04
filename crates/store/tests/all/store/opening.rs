@@ -609,7 +609,7 @@ fn a_file_before_the_program_of_each_try_was_kept_is_migrated_and_each_of_its_tr
 fn a_file_before_pause_all_was_a_pause_of_each_work_is_migrated_keeping_each_pause_as_it_was_in_no_batch_and_with_a_table_for_batches()
  {
     let mut d = Driver::new();
-    history(&mut d);
+    history_before_reaches(&mut d);
     let work = d.work;
     let (old, new) = kept_in("202611292000", &work);
     let before = dump(&old.path);
@@ -650,7 +650,7 @@ fn a_file_before_pause_all_was_a_pause_of_each_work_is_migrated_keeping_each_pau
 fn a_file_before_the_conclusion_of_a_job_was_kept_is_migrated_keeping_its_tests_and_jobs_and_reading_each_job_as_without_a_conclusion()
  {
     let mut d = Driver::new();
-    history(&mut d);
+    history_before_reaches(&mut d);
     let work = d.work;
     assert!(
         work.timed
@@ -707,7 +707,7 @@ fn a_file_before_the_conclusion_of_a_job_was_kept_is_migrated_keeping_its_tests_
 fn a_file_before_the_runs_again_of_a_commit_were_told_apart_is_migrated_and_reads_each_run_as_the_first_and_each_test_as_not_judged()
  {
     let mut d = Driver::new();
-    history(&mut d);
+    history_before_reaches(&mut d);
     let work = d.work;
     assert!(
         work.timed.iter().any(|t| !t.reading.tests.is_empty()),

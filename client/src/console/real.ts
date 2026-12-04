@@ -38,8 +38,9 @@ export type ItemShown = ItemMock & {
 };
 
 export function itemOf(item: Item): ItemShown {
-  // default: `news` and `unreadMessages` are optional wire fields: none when absent.
+  // default: `news` is an optional wire field: none when absent.
   const news = item.work.news ?? [];
+  // default: `unreadMessages` is an optional wire field: none when absent.
   const unreadMessages = item.work.unreadMessages ?? [];
   return {
     ...(mocksShown() ? itemMock(item) : { tier: null, verdicts: [] }),
