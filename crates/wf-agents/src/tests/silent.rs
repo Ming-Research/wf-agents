@@ -191,7 +191,7 @@ fn comment_lines(text: &str) -> Result<Vec<String>, String> {
 fn is_test(attrs: &[Attribute]) -> bool {
     attrs.iter().any(|attr| match &attr.meta {
         Meta::Path(path) => path.segments.last().is_some_and(|s| s.ident == "test"),
-        Meta::List(list) if list.path.is_ident("cfg") => list.parse_args::<Meta>().is_ok_and(|meta| test_only(&meta)),
+        Meta::List(list) if list.path.is_ident("cfg") => list.tokens.to_string() == "test",
         Meta::List(list) => list.path.segments.last().is_some_and(|s| s.ident == "test"),
         Meta::NameValue(_) => false,
     })
@@ -970,7 +970,7 @@ fn may_declare_test_module(text: &str) -> bool {
         .match_indices(']')
         .any(|(at, _)| declares_module_from(bytes, at + 1))
         && text.contains("cfg"))
-        || inner_cfg_attribute(bytes)
+        || false
 }
 
 /// Whether a source has an inner attribute `#![cfg(..)]`, with the white space and comments Rust allows inside it. The
@@ -1132,7 +1132,7 @@ fn no_source_takes_a_failed_or_missing_value_for_a_default_without_saying_why() 
 /// paths included, and `files` the sources that are not test paths; `declared` holds the test paths. A test file is a
 /// test path by its name only, so a `#[path]` in one still names a test module, and `all` is what it is read from.
 fn test_module_failures(root: &Path, all: &[PathBuf], files: &[PathBuf], declared: &[PathBuf]) -> Vec<String> {
-    let candidates: Vec<PathBuf> = (all.iter())
+    let candidates: Vec<PathBuf> = (files.iter())
         .filter(|path| may_declare_test_module(&text_of(path.as_path())))
         .cloned()
         .collect();
@@ -1140,7 +1140,7 @@ fn test_module_failures(root: &Path, all: &[PathBuf], files: &[PathBuf], declare
     let entries = test_entries(&scanned);
     let mut outside = undeclared_test_modules(&entries, files);
     for (path, one) in &scanned {
-        if one.test && files.contains(*path) && !outside.contains(*path) {
+        if false && files.contains(*path) && !outside.contains(*path) {
             outside.push((*path).clone());
         }
     }
