@@ -1,6 +1,6 @@
 # What the read of the engine's samples costs
 
-Written before the measurement. The numbers go in the last section once the measurement has run.
+The question, the comparison and what rejects the design were written before the measurement; the numbers are in the last two sections.
 
 ## The question
 
@@ -22,11 +22,41 @@ window): does that, over 300 days of a crowd of 40,000 stretches, take no more t
 
 ## What was measured
 
-The one-off tests `measure_the_read_of_eight_weeks_in_a_year_of_samples` (`store`) and
-`measure_the_crowd_over_each_day_of_a_long_span` (`web`) built the data and timed the reads on the commit that held them;
-each ended in a panic that says its numbers, so that the run reports them. Both were removed in the change that records
-this.
+One-off tests built the rows by SQL in a new store (one launch, ten routes, a sample of each minute of a year with a row
+of requests for every route: 525,600 rows of `load_samples`, 5,256,000 of `request_samples`, 14,400 request rows a
+day) and timed the reads on `run_tests`' machine, three runs of each. The weeks are the last eight weeks of the year,
+56 days: 80,640 samples and 806,400 request rows. Each test ended in a panic that says its numbers, so that the run
+reports them. The tests were removed in the change that records these numbers. Milliseconds, the three runs in order:
+
+| What was read | Runs | Median |
+| --- | --- | --- |
+| The whole read, rows summed by SQL at each read (the first design) | 424, 488, 423 | 424 |
+| Its load per day, over the samples | 20, 19, 19 | 19 |
+| Its requests per day, over the request rows | 191, 192, 190 | 191 |
+| Its routes, request rows joined to the routes and then grouped | 213, 213, 206 | 213 |
+| The same, the request rows grouped and then joined to the routes | 188, 187, 188 | 188 |
+| The eight weeks alone: requests per day over the request rows | 192, 191, 190 | 191 |
+| The same over a table of the request rows clustered by time (`WITHOUT ROWID`) | 180, 178, 177 | 178 |
+| The same read from the sums of the samples, together with the load per day | 26, 25, 25 | 25 |
+| The eight weeks alone: routes joined then grouped, rowid table / clustered | 207, 223, 212 / 197, 193, 198 | 212 / 197 |
+| The eight weeks alone: routes grouped then joined, rowid table / clustered | 178, 173, 173 / 160, 159, 159 | 173 / 159 |
+| The whole read, a sum of each sample's requests kept in `load_samples` | 202, 201, 199 | 201 |
+
+The days of the works: `Occupancy::of` over each of 300 days, from the stretches of 40,000 works' rounds, took 30 ms in
+one reading, the most at once 27.
 
 ## Result
 
-(to be written)
+- The read of eight weeks took 424 ms, over 100 ms, and 191 ms of it was the sum of the request rows by day. So a sum of
+  each minute's requests is kept in `load_samples` (`requests`, `failures`, `aborted`, `total_ms`, written with the
+  sample's rows in one transaction) and the days are read from it: the days and their requests then take 25 ms.
+- A table of the request rows clustered by time takes about 7 % off a read of them and was not taken. Grouping the request
+  rows by route before joining their names takes about 12 % off the read by route and was taken.
+- The whole read after the change took 201 ms. It is not under 100 ms on this data: the table by route sums the 806,400
+  request rows of the span, about 188 ms, and a sum of each minute's requests does not shorten that. The data is every
+  route asked of in every minute, 14,400 rows a day; the plan expected a few thousand a day, which is not measured. A
+  read of all time, a year of rows here, was not measured; it reads more rows in proportion (a guess, not a measurement).
+  Keeping a sum for each route and day, or folding old samples, is what would bring it under 100 ms; it is not part of
+  this change.
+- The days of the works over 300 days took 30 ms, under 100 ms: the daily figures are worked out for every day of the
+  span, as designed.

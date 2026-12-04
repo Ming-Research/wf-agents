@@ -13,7 +13,6 @@ mod launches;
 mod machines;
 mod main_readings;
 mod mains;
-mod measure_load_read;
 mod migrate;
 mod migrated_constraints;
 mod nightly;
