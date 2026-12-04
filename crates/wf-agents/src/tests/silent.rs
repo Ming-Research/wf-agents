@@ -1266,6 +1266,8 @@ fn the_prefilter_passes_every_form_of_a_declared_test_module() {
         "#[cfg(test)]\npub (crate) mod j;\n",
         // A name that is not ASCII, which Rust allows.
         "#[cfg(test)]\nmod tëst;\n",
+        // A module in an inline test module, which has no attribute of its own.
+        "#[cfg(test)]\nmod unit {\n    mod more;\n}\n",
     ];
     // Every form the prefilter misses is named in one failure, so one run shows each miss.
     let mut missed = Vec::new();

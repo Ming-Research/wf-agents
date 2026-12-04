@@ -345,6 +345,56 @@ fn a_path_module_declared_in_a_fn_body_is_checked() {
 }
 
 #[test]
+fn a_path_and_a_plain_module_declared_in_a_test_fn_body_are_checked() {
+    // The body of a `#[test]` function is compiled only in test builds, so a `mod` in it is a test module, as one in an
+    // inline test module is: the one whose `#[path]` leaves the test paths is named, and so is the plain one.
+    let (dir, paths) = written(&[
+        (
+            "src/lib.rs",
+            "#[test]\nfn t() {\n    #[path = \"prod.rs\"]\n    mod p;\n    mod q;\n}\n",
+        ),
+        ("src/prod.rs", BARE),
+        ("src/q.rs", BARE),
+    ]);
+    let sources = vec![paths[0].clone(), paths[1].clone(), paths[2].clone()];
+    let failures = test_module_failures(dir.path(), &paths, &sources, &[]);
+    assert_eq!(failures.len(), 2, "{failures:?}");
+    assert!(failures.iter().any(|f| f.contains("src/lib.rs: `p`")), "{failures:?}");
+    assert!(
+        failures.iter().any(|f| f.contains("src/q.rs: a test module")),
+        "{failures:?}"
+    );
+}
+
+#[test]
+fn a_module_in_an_inline_test_module_with_no_attribute_is_checked() {
+    // `mod more;` in an inline test module has no attribute of its own, and its file lies beside `unit/`, not in the
+    // test paths: it is named.
+    let (dir, paths) = written(&[
+        ("src/lib.rs", "#[cfg(test)]\nmod unit {\n    mod more;\n}\n"),
+        ("src/unit/more.rs", BARE),
+    ]);
+    let sources = vec![paths[0].clone(), paths[1].clone()];
+    let failures = test_module_failures(dir.path(), &paths, &sources, &[]);
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    assert!(failures[0].contains("src/unit/more.rs: a test module"), "{failures:?}");
+}
+
+#[test]
+fn a_build_file_in_src_is_a_module_whose_modules_lie_in_its_directory() {
+    // `src/build.rs` is the module `build`, not a build script: its child `x` is `src/build/x.rs`, and that file is
+    // named.
+    let (dir, paths) = written(&[
+        ("src/lib.rs", "mod build;\n"),
+        ("src/build.rs", "#[cfg(test)]\nmod x;\n"),
+        ("src/build/x.rs", BARE),
+    ]);
+    let failures = test_module_failures(dir.path(), &paths, &paths, &[]);
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    assert!(failures[0].contains("src/build/x.rs: a test module"), "{failures:?}");
+}
+
+#[test]
 fn a_source_that_is_a_test_whole_is_named_wherever_a_module_declares_it() {
     // `#![cfg(test)]` makes the file a test module, though the declaring `mod helper;` has no `cfg` of its own.
     let (dir, paths) = written(&[
