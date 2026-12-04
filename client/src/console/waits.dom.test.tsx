@@ -139,8 +139,8 @@ const OWNERS: [string, Now, Wait][] = [
   ],
   [
     'a cell at its limit of runs',
-    { kind: 'waits', at: 'plan', on: [{ kind: 'limit', runs: 3 }] },
-    wait('limit', 'The cell ran 3 times in a row for what a cell after it wrote, which is its limit.', { kind: 'letGo', cell: 'plan' }),
+    { kind: 'waits', at: 'plan', on: [{ kind: 'limit', runs: 3, by: 'review' }] },
+    wait('limit', '`review` sent the cell back, 3 in a row, which is its limit.', { kind: 'letGo', cell: 'plan' }),
   ],
   [
     'a pause the engine made',

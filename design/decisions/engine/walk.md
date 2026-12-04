@@ -23,9 +23,9 @@ A choice or list changes meaning when its value changes; prose when its writer s
 - rejected: an agent proposed that the engine not record such an empty write as a version when it takes the return; the owner rejected it, because the record would no longer show that the cell wrote it, and a later reader could not replay it by the rule of that time.
 
 ### decision every-way-round-has-a-limit
-Each of these has a limit at which the work waits for the owner: a cell's runs in a row that are ways round, the returns of its run sent back, and its runs in a row that only ask for calls.
+Each of these has a limit at which the work waits for the owner: the sends back of a cell by one sender in a row, the returns of its run sent back, and its runs in a row that only ask for calls.
 - replaced: Recording and reporting counts of a work's loops, with nothing limited, was on main; the owner changed it, because a loop that spends nothing but keeps going round still needs a limit or a count.
-- rejected: an agent proposed counting a cell's ways round separately for each cell that sends it back, so that one pair pushing back and forth stops it; the owner rejected it, because a send-back is itself a fault, and three abnormal send-backs are never let go unsolved.
+- replaced: Counting all of a cell's ways round together, whoever sent it back, was on main; the owner changed it, because a work stopped at five send-backs from three different reviews, each mended in one round (data: `research/send-back-per-judge-measured.md`).
 
 ### decision the-limit-of-calls-is-the-line-of-the-cells-history
 A cell's runs in a row that only ask for calls are limited by the line of the history of such rows, the cell's own or the flow's, recorded with each return; the flow's limit stands till then.

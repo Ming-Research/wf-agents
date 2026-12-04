@@ -413,8 +413,9 @@ fn a_cell_at_its_limit_of_ways_round_waits_for_the_owner_and_moves_once_let_go()
     let mut w = World::with_gate(cells);
     w.person_writes("plan");
     w.run("implement", &[("code", Matters)]);
-    // The review sends the code back three times, as many as the cell's limit, and a fourth opinion has the cell wait.
-    for _ in 0..3 {
+    // The review sends the code back twice, and its third opinion in a row, as many as the cell's limit, has the cell
+    // wait.
+    for _ in 0..2 {
         w.run("review", &[("opinions", Matters)]);
         w.run("implement", &[("code", Matters)]);
     }
@@ -422,6 +423,122 @@ fn a_cell_at_its_limit_of_ways_round_waits_for_the_owner_and_moves_once_let_go()
     assert_eq!(rest(&w), Rest::Waiting { at: id("implement") });
     w.let_go("implement");
     assert_eq!(rest(&w), Rest::Moving { at: id("implement") });
+}
+
+// A cell is at its limit where one cell has sent it back as many times in a row as the limit: a cell that passed between
+// its sends starts its count anew, and the sends of different cells are not added (decision
+// every-way-round-has-a-limit).
+#[test]
+fn a_cell_is_at_its_limit_of_ways_round_only_where_one_cell_sent_it_back_as_often_in_a_row() {
+    let mut implement = cell("implement", &["plan", "opinions", "notes"], &["code"]);
+    implement.limit = 2;
+    let cells = vec![
+        implement,
+        cell("review", &["code"], &["opinions"]),
+        cell("audit", &["code"], &["notes"]),
+    ];
+    let mut w = World::with_gate(cells);
+    w.person_writes("plan");
+    w.run("implement", &[("code", Matters)]);
+    // The review says no, the audit says no after the review passes, and the review says no again: the review passed
+    // between its two no's, and the work is not at a limit, though the cell has gone round twice.
+    w.run("review", &[("opinions", Matters)]);
+    w.run("implement", &[("code", Matters)]);
+    w.run("review", &[]);
+    w.run("audit", &[("notes", Matters)]);
+    w.run("implement", &[("code", Matters)]);
+    w.run("review", &[("opinions", Matters)]);
+    assert_eq!(rest(&w), Rest::Moving { at: id("implement") });
+    // The audit's second no in a row, its runs in between being none, is as many as the limit.
+    w.run("implement", &[("code", Matters)]);
+    w.run("review", &[]);
+    w.run("audit", &[("notes", Matters)]);
+    assert_eq!(rest(&w), Rest::Waiting { at: id("implement") });
+    w.let_go("implement");
+    assert_eq!(rest(&w), Rest::Moving { at: id("implement") });
+}
+
+// A point of a judge that the owner ruled on is no send back, and ends the judge's row: the cell's limit counts the
+// points that ran it (decision every-way-round-has-a-limit; design document `data-and-context`, 39).
+#[test]
+fn a_point_the_owner_ruled_on_ends_the_judges_row_toward_the_limit() {
+    let mut review = cell("review", &["code", "opinions", "rules"], &["verdict", "opinions"]);
+    review.verdicts = BTreeMap::from([(
+        "verdict".into(),
+        decide::Verdict {
+            fails: "no".to_string(),
+            dialogue: "opinions".into(),
+        },
+    )]);
+    let cells = vec![cell("implement", &["plan", "opinions"], &["code"]), review];
+    let mut w = World::with_gate(cells);
+    w.person_writes("plan");
+    w.person_writes("rules");
+    w.run("implement", &[("code", Matters)]);
+    for _ in 0..2 {
+        w.run("review", &[("verdict", Value("no")), ("opinions", Matters)]);
+        w.run("implement", &[("code", Matters)]);
+    }
+    w.run("review", &[("verdict", Value("no")), ("opinions", Matters)]);
+    assert_eq!(rest(&w), Rest::Waiting { at: id("implement") });
+    // The owner rules that the work passes, and the review then writes a fourth point for a new rule: the ruling ended
+    // the row, so the implementation runs for it.
+    w.person_sets("verdict", "yes");
+    w.person_writes("rules");
+    w.run("review", &[("verdict", Value("no")), ("opinions", Matters)]);
+    assert_eq!(rest(&w), Rest::Moving { at: id("implement") });
+}
+
+// A run of the sender that dealt with nothing is passed over in its row: the review's three sends are as many as the
+// limit, though a run of it that dealt with nothing came between the first and the second (decision
+// every-way-round-has-a-limit).
+#[test]
+fn a_run_of_the_sender_that_dealt_with_nothing_is_passed_over_in_the_row_toward_the_limit() {
+    let cells = vec![
+        cell("implement", &["plan", "opinions"], &["code"]),
+        cell("review", &["code"], &["opinions"]),
+    ];
+    let mut w = World::with_gate(cells);
+    w.person_writes("plan");
+    w.run("implement", &[("code", Matters)]);
+    w.run("review", &[("opinions", Matters)]);
+    w.run("implement", &[("code", Matters)]);
+    w.start("review");
+    w.finish_dealing("review", &[], &[]);
+    w.run("review", &[("opinions", Matters)]);
+    w.run("implement", &[("code", Matters)]);
+    w.run("review", &[("opinions", Matters)]);
+    assert_eq!(rest(&w), Rest::Waiting { at: id("implement") });
+}
+
+// A run of the cell with a reason from before it, here a plan a person wrote, starts the count anew: the sends before
+// it are not counted, and the cell is at its limit again only at a third send after it.
+#[test]
+fn a_run_with_a_reason_a_person_wrote_starts_the_count_toward_the_limit_anew() {
+    let cells = vec![
+        cell("implement", &["plan", "opinions"], &["code"]),
+        cell("review", &["code"], &["opinions"]),
+    ];
+    let mut w = World::with_gate(cells);
+    w.person_writes("plan");
+    w.run("implement", &[("code", Matters)]);
+    for _ in 0..2 {
+        w.run("review", &[("opinions", Matters)]);
+        w.run("implement", &[("code", Matters)]);
+    }
+    w.run("review", &[("opinions", Matters)]);
+    assert_eq!(rest(&w), Rest::Waiting { at: id("implement") });
+    // The plan written again: the implementation runs for it and for the third opinion, and its run has a reason from
+    // before it. Two sends after that run are one short of the limit; the third is the limit.
+    w.person_writes("plan");
+    w.run("implement", &[("code", Matters)]);
+    w.run("review", &[("opinions", Matters)]);
+    w.run("implement", &[("code", Matters)]);
+    w.run("review", &[("opinions", Matters)]);
+    assert_eq!(rest(&w), Rest::Moving { at: id("implement") });
+    w.run("implement", &[("code", Matters)]);
+    w.run("review", &[("opinions", Matters)]);
+    assert_eq!(rest(&w), Rest::Waiting { at: id("implement") });
 }
 
 /// A work whose first cell waits for the items it depends on, which a source outside the work writes, then a cell that
