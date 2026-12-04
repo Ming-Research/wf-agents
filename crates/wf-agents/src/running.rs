@@ -379,8 +379,7 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
             }
         };
         let requests = web::load::Requests::default();
-        let _ = samples;
-        let router = web::load::counting(router, requests.clone());
+        let router = web::load::reading(web::load::counting(router, requests.clone()), samples);
         tokio::spawn(service::sampling::run(
             service.handle(),
             Box::new(crate::processor::ProcessCpu),
