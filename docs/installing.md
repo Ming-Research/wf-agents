@@ -152,6 +152,51 @@ reads. `curl` sends that token to GitHub for a token of the installation, since 
 the copies are on GitHub and the settings name no App, or where the key cannot be read. Where GitHub then gives no
 token, each call fails saying why, and no other credential is tried.
 
+## Who every commit is by
+
+Every commit of the works is by one identity, the table `[commits]` of the installation's settings, as author and as
+committer (`crates/carry/install.sample.toml`): the engine does not start without it, nor with a name or an email git
+would not write as it is, as no commit would ever be by it. The engine gives every agents' round its git's
+`GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME` and `GIT_COMMITTER_EMAIL`, which no git configuration and no
+`-c` overrides, and makes its own commits by it: its merge of main into a work's branch, its commit of the lock files, a
+local project's merge into main, and the commit each work's merge lands on main on GitHub. The end of every round of a
+line that may change the work reads who made each commit of the work's branch that main does not hold, and sends the
+return back where one is by another. Before it pushes a commit to GitHub, or merges a branch into a local main, the
+engine refuses one that holds such a commit. The engine's git reads each commit as it is stored, never through a
+replacement (`git replace`), so what it reads of a commit is what a push sends.
+
+The engine lands a work's merge on main itself: it makes the commit, with the tree the check judged, and pushes it to
+main, never forced, and, for a squash, to the pull request's branch in the same push, so that GitHub shows the pull
+request merged. A pull request still open once the merge landed is closed, saying the commit. A project merges by
+`squash` or `merge` (`wf-agents.toml`, `[pull_request]`); `rebase` is refused.
+
+On each project's repository, a rule of main that only pull requests or passing checks may change it, kept by branch
+protection or by a ruleset, refuses that push: give the engine's GitHub App the right to bypass each such rule. A rule
+that main takes only signed commits refuses it whatever the bypass, as the engine signs no commit. GitHub's answer to a
+refused push is said to the owner.
+
+A pull request the engine did not open is not merged with GitHub's button or `gh pr merge`: the commit those make is
+GitHub's, committed by `GitHub <noreply@github.com>`. Merge it on the machine, by the identity, and push main.
+
+GitHub refuses a push by who made its commits only on GitHub Enterprise. Elsewhere, the System view's tile `Commits not
+by the identity` and `wf-agents system` list each commit a project's main holds, by any parent, that is not by the
+identity and that came into main from the time the commits outside the flow are counted from, however long before it
+was made: one that came in by GitHub's own merge, an edit on GitHub's site, or a push from elsewhere.
+
+The install that first brings this to an engine that ran without it is made in this order, so that no work is sent back
+for a commit no agent made:
+
+1. Stop the engine.
+2. In each project's repository, rewrite every commit main, the works' branches and the engine's references
+   (`refs/wf-agents/*`) hold that is not by the identity, as author and committer, with a tool that rewrites them and
+   writes the map of each commit's old name to its new one, such as `git filter-repo`. Put each commit name the store
+   holds through that map.
+3. Force-push main and each work's branch GitHub holds. Where a rule of main refuses a forced push, lift it for that
+   push and put it back.
+4. Check, in each project's repository after a fetch, that `git log --all --format='%an <%ae>|%cn <%ce>' | sort -u`
+   gives the identity alone.
+5. Write `[commits]` into the settings, and start the new engine.
+
 ## The gate on a machine that measurements run on
 
 A measurement that a project declares on a self-hosted runner (`[ci.measure.<name>]` of its `wf-agents.toml`) times on a

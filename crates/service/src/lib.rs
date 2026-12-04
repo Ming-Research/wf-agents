@@ -202,10 +202,11 @@ pub enum Message {
     /// The steps a run of a nightly workflow measured at commits of main.
     MainReadings { run: store::MainReadings },
     /// What the watch of a project's main read of its first-parent commits, with the pull requests the host says they came
-    /// in by; none where the host has no pull requests; or why it could not.
+    /// in by, and of its commits not by the installation's identity; none where the host has no pull requests; or why it
+    /// could not.
     MainLine {
         project: String,
-        read: Result<Option<Vec<driver::main_line::MainCommit>>, String>,
+        read: Result<Option<driver::main_line::Read>, String>,
     },
     /// The nightly workflows a project's declaration names, as the engine starts.
     NightlyDeclared { project: String, workflows: Vec<String> },
@@ -1997,7 +1998,7 @@ impl Handle {
 
     /// Says what the watch of the main branch of the project of this name read of its first-parent commits, or why it
     /// could not, for the loop to keep; nothing where the loop has ended.
-    pub fn main_line(&self, project: &str, read: Result<Option<Vec<driver::main_line::MainCommit>>, String>) {
+    pub fn main_line(&self, project: &str, read: Result<Option<driver::main_line::Read>, String>) {
         let message = Message::MainLine {
             project: project.to_string(),
             read,

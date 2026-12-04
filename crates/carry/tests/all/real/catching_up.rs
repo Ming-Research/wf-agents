@@ -65,7 +65,7 @@ async fn a_run_of_the_build_after_main_moved_takes_it_in_is_told_so_once_and_mak
     let log = git_in(&real.repo, &["log", &place.reference(), "--format=%s %ae"]);
     assert!(
         log.lines()
-            .any(|l| l.starts_with("Merge main at ") && l.contains(" as run ") && l.ends_with(" wf-agents@localhost")),
+            .any(|l| l.starts_with("Merge main at ") && l.contains(" as run ") && l.ends_with(" tester@example.com")),
         "{log}"
     );
     // The tree has two versions: the start's, and the merge of the catch-up the second build made as its run started,

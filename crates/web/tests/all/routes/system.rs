@@ -183,14 +183,20 @@ async fn the_system_says_which_commits_of_main_came_in_outside_the_flow() {
         subject: format!("Commit {sha}"),
         pulls,
     };
-    handle.main_line(
-        "trial",
-        Ok(Some(vec![
-            commit("before", merged - 1, vec![]),
-            commit("by-hand", merged + 1, vec![40]),
-            commit("pushed", merged + 2, vec![]),
-        ])),
-    );
+    let mut read = lined(vec![
+        commit("before", merged - 1, vec![]),
+        commit("by-hand", merged + 1, vec![40]),
+        commit("pushed", merged + 2, vec![]),
+    ]);
+    // A commit main holds that is not by the installation's identity, as GitHub's own merge makes one.
+    read.not_by = vec![driver::main_line::NotByIdentity {
+        sha: "by-github".to_string(),
+        time: merged + 1,
+        author: "Ada <ada@example.org>".to_string(),
+        committer: "GitHub <noreply@github.com>".to_string(),
+        subject: "Merge it".to_string(),
+    }];
+    handle.main_line("trial", Ok(Some(read)));
     pass(1).await;
     let system = get_json(router, "/api/v1/system").await;
     let main = &system["outsideMain"];
@@ -210,6 +216,14 @@ async fn the_system_says_which_commits_of_main_came_in_outside_the_flow() {
         "the latest first, the one before the merge not counted: {system}"
     );
     assert_eq!(main[0]["unreachable"], json!([]));
+    assert_eq!(
+        main[0]["notBy"],
+        json!([{
+            "sha": "by-github", "time": merged + 1, "author": "Ada <ada@example.org>",
+            "committer": "GitHub <noreply@github.com>", "subject": "Merge it"
+        }]),
+        "{system}"
+    );
     // Each week counts them where they were committed.
     let week = START - DAY;
     let weeks = get_json(router, &format!("/api/v1/system?weeks={week}")).await;
@@ -301,7 +315,7 @@ async fn a_work_with_two_pull_requests_is_the_work_of_the_latest_alone() {
         pulls,
     };
     // Main holds the latest pull request and not the first: the first is no merge main fails to hold.
-    handle.main_line("trial", Ok(Some(vec![commit("latest", vec![11])])));
+    handle.main_line("trial", Ok(Some(lined(vec![commit("latest", vec![11])]))));
     pass(1).await;
     let system = get_json(router, "/api/v1/system").await;
     let main = &system["outsideMain"][0];
@@ -310,7 +324,7 @@ async fn a_work_with_two_pull_requests_is_the_work_of_the_latest_alone() {
     assert_eq!(main["unreachable"], json!([]), "{system}");
     // Main holds the first and not the latest: the first is no pull request of the work, so that its commit is outside
     // the flow, and the latest is the merge main fails to hold.
-    handle.main_line("trial", Ok(Some(vec![commit("first", vec![10])])));
+    handle.main_line("trial", Ok(Some(lined(vec![commit("first", vec![10])]))));
     pass(1).await;
     let system = get_json(router, "/api/v1/system").await;
     let main = &system["outsideMain"][0];
@@ -1642,6 +1656,15 @@ fn ended_outside(driver: &mut driver::Driver, work: store::WorkNumber, pull: u64
     happened(driver, at + 10_000, work, returned);
 }
 
+/// What a look of the watch of main read: these first-parent commits, and no commit by another than the installation's
+/// identity.
+fn lined(commits: Vec<driver::main_line::MainCommit>) -> driver::main_line::Read {
+    driver::main_line::Read {
+        commits,
+        not_by: Vec::new(),
+    }
+}
+
 fn main_commit(sha: &str, time: u64, pulls: Vec<u64>) -> driver::main_line::MainCommit {
     driver::main_line::MainCommit {
         sha: sha.to_string(),
@@ -1672,7 +1695,7 @@ fn a_merge_recorded_outside_the_engine_is_unreachable_until_a_commit_came_in_by_
     driver.main_line(
         work::Time(START + 150 * S),
         "trial",
-        Ok(Some(vec![main_commit("pushed", START + 150 * S, vec![])])),
+        Ok(Some(lined(vec![main_commit("pushed", START + 150 * S, vec![])]))),
     );
     let system = over(&driver, &[]);
     let main = &system["outsideMain"][0];
@@ -1694,7 +1717,7 @@ fn a_merge_recorded_outside_the_engine_is_unreachable_until_a_commit_came_in_by_
     driver.main_line(
         work::Time(START + 160 * S),
         "trial",
-        Ok(Some(vec![main_commit("by-hand", START + 150 * S, vec![559])])),
+        Ok(Some(lined(vec![main_commit("by-hand", START + 150 * S, vec![559])]))),
     );
     let system = over(&driver, &[]);
     let main = &system["outsideMain"][0];
@@ -1721,16 +1744,16 @@ fn a_projects_main_is_read_against_the_works_of_that_project_alone() {
     let other = planned_in(&mut driver, "other", START + 60 * S, 10 * S, 1_000);
     ended_outside(&mut driver, trial, 559, START + 100 * S);
     ended_outside(&mut driver, other, 560, START + 120 * S);
-    driver.main_line(work::Time(START + 150 * S), "trial", Ok(Some(vec![])));
+    driver.main_line(work::Time(START + 150 * S), "trial", Ok(Some(lined(vec![]))));
     driver.main_line(
         work::Time(START + 150 * S),
         "other",
-        Ok(Some(vec![main_commit("held", START + 140 * S, vec![559])])),
+        Ok(Some(lined(vec![main_commit("held", START + 140 * S, vec![559])]))),
     );
     driver.main_line(
         work::Time(START + 150 * S),
         "bare",
-        Ok(Some(vec![main_commit("pushed", START + 140 * S, vec![])])),
+        Ok(Some(lined(vec![main_commit("pushed", START + 140 * S, vec![])]))),
     );
     let system =
         serde_json::to_value(web::system::System::of(&driver, work::Time(START + 200 * S), &[]).unwrap()).unwrap();

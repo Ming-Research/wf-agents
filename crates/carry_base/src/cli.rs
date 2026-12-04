@@ -203,6 +203,17 @@ pub const KEPT: [&str; 7] = ["PATH", "HOME", "USER", "LANG", "TMPDIR", "TERM", "
 /// The variable that holds a program's home directory.
 pub const HOME: &str = "HOME";
 
+/// The variables git takes a commit's author and its committer from, above every configuration and every `-c`: the
+/// engine gives every round's git the installation's `[commits]` in them (decision
+/// every-commit-is-by-the-installations-identity), so the settings may not keep them of the engine's environment for
+/// the agents' program, nor a project's declaration set them.
+pub const COMMIT_IDENTITY: [&str; 4] = [
+    "GIT_AUTHOR_NAME",
+    "GIT_AUTHOR_EMAIL",
+    "GIT_COMMITTER_NAME",
+    "GIT_COMMITTER_EMAIL",
+];
+
 /// The variables `gh` takes a login from, or the place it looks for one: the settings may not keep them of the engine's
 /// environment for the agents' program, which would hand it the owner's GitHub login again (decision
 /// agents-have-a-home-of-their-own).
@@ -293,6 +304,7 @@ pub fn environment_faults(
             faults.push(format!("{at}: {name:?} is no name of a variable"));
         } else if KEPT.contains(&name.as_str())
             || name.starts_with("LC_")
+            || COMMIT_IDENTITY.contains(&name.as_str())
             || own.iter().any(|(own, _)| own == name)
             || refused.contains_key(name)
         {
@@ -2426,6 +2438,11 @@ mod tests {
             "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB",
             "CLAUDE_CONFIG_DIR",
             "CLAUDE_CODE_OAUTH_TOKEN",
+            // Who a commit is by is the installation's, which the engine gives every round's git.
+            "GIT_AUTHOR_NAME",
+            "GIT_AUTHOR_EMAIL",
+            "GIT_COMMITTER_NAME",
+            "GIT_COMMITTER_EMAIL",
         ] {
             assert_eq!(
                 faults(own, &[]),

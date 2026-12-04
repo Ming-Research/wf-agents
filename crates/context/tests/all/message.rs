@@ -874,6 +874,7 @@ reasons! {
     Unexplained { path: "x".into() } => "unexplained",
     UnexplainedExpected { path: "x".into() } => "unexplained_expected",
     NotATest { path: "x".into() } => "not_a_test",
+    NotByIdentity { commit: "c".into(), author: "a".into(), committer: "a".into(), identity: "i".into() } => "not_by_identity",
     Uncommitted { changes: "x".into() } => "uncommitted",
     Merging { changes: "x".into() } => "merging",
     TreeUnchanged { name: "x".into(), blocks: vec![] } => "tree_unchanged",

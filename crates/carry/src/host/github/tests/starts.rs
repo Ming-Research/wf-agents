@@ -32,7 +32,8 @@ async fn the_start_of_a_new_work_on_github() {
     made(&starts, &[("git read", 4), ("git change", 2), ("git remote", 1)]);
 }
 
-/// The verdict on a work's commit, whose full workflows pass: the push, the pull request, the workflows' runs.
+/// The verdict on a work's commit, whose full workflows pass: who made the commits not on main, the push, the pull
+/// request, the workflows' runs.
 #[tokio::test]
 async fn the_verdict_of_github() {
     let hub = Hub::new();
@@ -40,10 +41,12 @@ async fn the_verdict_of_github() {
     hub.green(&head);
     let (verdict, starts) = counted(&hub.repo, hub.verdict(&head)).await;
     verdict.expect("the commit is judged").expect("it is not stopped");
-    made(&starts, &[("git read", 1), ("git remote", 1)]);
+    made(&starts, &[("git read", 2), ("git remote", 1)]);
 }
 
-/// The merge of a checked work's pull request.
+/// The merge of a checked work's pull request: main fetched and found held by the commit checked, the message, the
+/// commit that lands made and who made it read, and its push; the repository's configuration read before the fetch and
+/// before the push.
 #[tokio::test]
 async fn the_merge_on_github() {
     let hub = Hub::new();
@@ -51,5 +54,5 @@ async fn the_merge_on_github() {
     hub.pushed_and_checked_after(checked.clone()).await;
     let (merged, starts) = counted(&hub.repo, hub.merge(&checked)).await;
     merged.expect("it merges");
-    made(&starts, &[("git read", 3), ("git remote", 1)]);
+    made(&starts, &[("git read", 5), ("git change", 1), ("git remote", 2)]);
 }
