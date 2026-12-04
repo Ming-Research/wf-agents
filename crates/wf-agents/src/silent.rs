@@ -854,10 +854,10 @@ fn mod_rs(path: &Path) -> bool {
             .is_some_and(|d| d == "bin" || d == "examples" || d == "benches")
 }
 
-/// The directory that a `#[path]` in the module `place` of `path` is taken from, as the Rust reference gives it. A module
-/// that is not inside an inline module takes it from the file's directory, whatever the file. Inside inline modules it
-/// is the file's directory for a mod-rs file, and that directory with the file's name for any other file, then the
-/// inline modules around the module, each as a directory.
+/// The directory that a `#[path]` in the module `place` of `path` is taken from, as the Rust reference gives it. A
+/// module that is not inside an inline module takes it from the file's directory, whatever the file. Inside inline
+/// modules it is the file's directory for a mod-rs file, and that directory with the file's name for any other file,
+/// then the inline modules around the module, each as a directory.
 fn path_base(path: &Path, place: &str) -> PathBuf {
     let dir = path.parent().unwrap_or(Path::new(""));
     let inline = Path::new(place).parent().unwrap_or(Path::new(""));
