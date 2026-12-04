@@ -1735,9 +1735,9 @@ fn show_as(page: &WorkPage, now: u64, fit: Fit) -> String {
         format!(
             "Paused: {}.",
             match summary.paused {
-                Some(Pauser::Owner) => "by the owner",
-                Some(Pauser::Engine) => "by the engine",
-                None => "no",
+                Some(Pauser::Owner) => format!("by {}", who(summary.paused_by.as_ref())),
+                Some(Pauser::Engine) => "by the engine".to_string(),
+                None => "no".to_string(),
             }
         ),
         format!(
@@ -1932,35 +1932,98 @@ fn runs(page: &WorkPage) -> impl Iterator<Item = &Run> {
 fn entries(page: &WorkPage, part: Part) -> Vec<Vec<String>> {
     match part {
         Part::History => {
-            // What was changed of the item, and each cancel and reopen of it, each at its time.
+            // What was changed of the item, each cancel and reopen of it, and each thing a person did to its work, each at
+            // its time and by whom.
             let mut happened: Vec<(u64, String)> = (page.history.changes.iter())
                 .map(|change| {
                     // default: a change with no reason leaves it out.
                     let why = (change.why.as_deref()).map_or_else(String::new, |why| format!(", because \"{why}\""));
-                    let line = format!("  {}: {}{why}", utc(change.time), item_changed(&change.what));
+                    let line = format!(
+                        "  {}: {}, by {}{why}",
+                        utc(change.time),
+                        item_changed(&change.what),
+                        who(change.by.as_ref())
+                    );
                     (change.time, line)
                 })
                 .collect();
             for step in &page.steps {
                 match step {
-                    Step::Cancelled { time, why, .. } => {
+                    Step::Cancelled { time, why, actor, .. } => {
                         // default: a cancel with no reason is said as `no reason being given`.
                         let why = (why.as_deref()).map_or_else(
                             || ", no reason being given".to_string(),
                             |why| format!(", because \"{why}\""),
                         );
-                        happened.push((*time, format!("  {}: cancelled{why}", utc(*time))));
+                        happened.push((
+                            *time,
+                            format!("  {}: cancelled, by {}{why}", utc(*time), who(actor.as_ref())),
+                        ));
                     }
-                    Step::MergedOutside { time, why, .. } => {
+                    Step::MergedOutside { time, why, actor, .. } => {
                         // default: a merge outside with no reason is said as `no reason being given`.
                         let why = (why.as_deref()).map_or_else(
                             || ", no reason being given".to_string(),
                             |why| format!(", because \"{why}\""),
                         );
-                        happened.push((*time, format!("  {}: merged outside the engine{why}", utc(*time))));
+                        happened.push((
+                            *time,
+                            format!(
+                                "  {}: merged outside the engine, by {}{why}",
+                                utc(*time),
+                                who(actor.as_ref())
+                            ),
+                        ));
                     }
-                    Step::Reopened { time, why, .. } => {
-                        happened.push((*time, format!("  {}: reopened, because \"{why}\"", utc(*time))));
+                    Step::Reopened { time, why, actor, .. } => {
+                        happened.push((
+                            *time,
+                            format!(
+                                "  {}: reopened, by {}, because \"{why}\"",
+                                utc(*time),
+                                who(actor.as_ref())
+                            ),
+                        ));
+                    }
+                    // A pause of the engine's own is the engine's, and says no person.
+                    Step::Paused {
+                        time,
+                        by: Pauser::Owner,
+                        why,
+                        actor,
+                        ..
+                    } => {
+                        let why = (why.as_deref()).map_or_else(String::new, |why| format!(", because \"{why}\""));
+                        happened.push((
+                            *time,
+                            format!("  {}: paused, by {}{why}", utc(*time), who(actor.as_ref())),
+                        ));
+                    }
+                    Step::Resumed { time, actor, .. } => {
+                        happened.push((
+                            *time,
+                            format!("  {}: let on, by {}", utc(*time), who(actor.as_ref())),
+                        ));
+                    }
+                    Step::LetGo { time, cell, actor, .. } => {
+                        happened.push((
+                            *time,
+                            format!("  {}: let {cell} go on, by {}", utc(*time), who(actor.as_ref())),
+                        ));
+                    }
+                    Step::Wrote {
+                        time,
+                        block,
+                        by: Writer::Owner,
+                        actor,
+                        why,
+                        ..
+                    } => {
+                        let why = (why.as_deref()).map_or_else(String::new, |why| format!(", because \"{why}\""));
+                        happened.push((
+                            *time,
+                            format!("  {}: wrote {block}, by {}{why}", utc(*time), who(actor.as_ref())),
+                        ));
                     }
                     _ => {}
                 }
@@ -2274,8 +2337,8 @@ fn plan_changes(answer: &PlanChanges, marked: bool) -> String {
             false => "The plan has no items.".to_string(),
         });
     }
-    // Changes made together share a time and a reason, and are said on one line.
-    let mut groups: Vec<(u64, Option<&str>, Vec<String>)> = Vec::new();
+    // Changes made together share a time, a reason and a maker, and are said on one line.
+    let mut groups: Vec<(u64, Option<&str>, Option<&work::Actor>, Vec<String>)> = Vec::new();
     for line in &answer.lines {
         let what = match &line.what {
             PlanChange::Added {
@@ -2312,22 +2375,40 @@ fn plan_changes(answer: &PlanChanges, marked: bool) -> String {
                 item_ref(line.item, line.project.as_deref())
             ),
             PlanChange::Reopened => format!("{} reopened", item_ref(line.item, line.project.as_deref())),
+            PlanChange::Written { block } => format!(
+                "{} had its {block} rewritten",
+                item_ref(line.item, line.project.as_deref())
+            ),
         };
         match groups.last_mut() {
-            Some((time, why, said)) if *time == line.time && *why == line.why.as_deref() => said.push(what),
-            _ => groups.push((line.time, line.why.as_deref(), vec![what])),
+            Some((time, why, by, said))
+                if *time == line.time && *why == line.why.as_deref() && *by == line.by.as_ref() =>
+            {
+                said.push(what)
+            }
+            _ => groups.push((line.time, line.why.as_deref(), line.by.as_ref(), vec![what])),
         }
     }
-    for (time, why, said) in groups {
+    for (time, why, by, said) in groups {
         // default: a group with no reason leaves it out.
         let why = why.map_or_else(String::new, |why| format!(", because \"{why}\""));
-        lines.push(format!("{}: {}{why}.", utc(time), said.join("; ")));
+        lines.push(format!("{}: {}, by {}{why}.", utc(time), said.join("; "), who(by)));
     }
     if answer.left_out > 0 {
         lines.push(format!("And {} more, given again from this mark.", answer.left_out));
     }
     lines.push(format!("Next: wf-agents changes --since {}", answer.mark));
     lines.join("\n")
+}
+
+/// Who did something, in words: the owner, a session by its name, or, where it was kept before who did it was kept,
+/// that it is not known, which is never said as the owner.
+fn who(by: Option<&work::Actor>) -> String {
+    match by {
+        Some(work::Actor::Owner) => "the owner".to_string(),
+        Some(work::Actor::Session(name)) => format!("the session {name}"),
+        None => "someone not kept".to_string(),
+    }
 }
 
 /// An item in a row: its number, title, level and tags, and how its work stands.
@@ -4489,6 +4570,7 @@ mod tests {
                 delivers: false,
                 added: 0,
                 paused: None,
+                paused_by: None,
                 batch: None,
                 state: if merged { State::Merged } else { State::Halted },
                 now: if merged {
@@ -6427,6 +6509,7 @@ mod tests {
             .map(|n| web::works::ItemChange {
                 time: n * 10,
                 why: None,
+                by: (n % 2 == 0).then(|| work::Actor::Session("architect".to_string())),
                 what: ItemChanged::Tagged { tag: format!("t{n}") },
             })
             .collect();
@@ -6782,19 +6865,32 @@ mod tests {
             at: 1,
             time: 15,
             why: None,
+            actor: Some(work::Actor::Session("assistant".to_string())),
         });
         page.steps.push(Step::Reopened {
             at: 2,
             time: 25,
             why: "Wanted after all.".to_string(),
+            actor: Some(work::Actor::Owner),
+        });
+        page.steps.push(Step::Paused {
+            at: 3,
+            time: 17,
+            by: Pauser::Owner,
+            why: Some("Wait for the review.".to_string()),
+            actor: None,
         });
         let said = show_part(&page, Part::History, 1);
         let lines = [
-            "Work W1, what happened to its item, 1 to 4 of 4:".to_string(),
-            format!("  {}: tagged t1", utc(10)),
-            format!("  {}: cancelled, no reason being given", utc(15)),
-            format!("  {}: tagged t2", utc(20)),
-            format!("  {}: reopened, because \"Wanted after all.\"", utc(25)),
+            "Work W1, what happened to its item, 1 to 5 of 5:".to_string(),
+            format!("  {}: tagged t1, by someone not kept", utc(10)),
+            format!("  {}: cancelled, by the session assistant, no reason being given", utc(15)),
+            format!(
+                "  {}: paused, by someone not kept, because \"Wait for the review.\"",
+                utc(17)
+            ),
+            format!("  {}: tagged t2, by the session architect", utc(20)),
+            format!("  {}: reopened, by the owner, because \"Wanted after all.\"", utc(25)),
         ];
         assert_eq!(said, lines.join("\n"));
         assert!(show(&page, 0).contains("; changed since:\n"));

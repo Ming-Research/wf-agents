@@ -6,8 +6,9 @@
 //! cleared and the baseline of the follow that stands, and is counted by area: each section of the item's card that a
 //! new version of it changed, each new reply of a cell, and each new message of the architect in the item's talk, an
 //! answer or a question alike. The item's standing (opened, done, cancelled, reopened or merged) is no area. Several new
-//! versions of one section are one area. A version with something in it is new whoever wrote it, a run or a person, the
-//! owner's page or the command line alike: what is new is not told apart by who did it. What the outside wrote is not
+//! versions of one section are one area. A version with something in it is new whoever wrote it, a run or a person, except
+//! what the owner wrote on the page: it is the owner's own, and the engine keeps who wrote it (`Work::acted_for`). What
+//! a session wrote is new, and so is what a person wrote before who wrote it was kept. What the outside wrote is not
 //! new: it is the engine's own record of something that came from elsewhere. Nor is what the owner said in the talk, as
 //! the owner's words to a cell are not: they are the owner's own. Nor is the architect's remark on a question, which
 //! the owner reads with the question. A message of the talk stands at a place in the order of what happened to the work
@@ -52,6 +53,9 @@ pub struct News {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum By {
     Run,
+    /// The owner, on the owner's page: what the owner wrote is the owner's own and is not new to them.
+    Owner,
+    /// A person other than the owner, or one whose act was kept before who did it was kept.
     Person,
     Outside,
 }
@@ -63,13 +67,15 @@ struct Version {
     empty: bool,
 }
 
-/// The versions of the block, in the order they were written.
-fn versions(records: &Records, block: &BlockId) -> Vec<Version> {
+/// The versions of the block, in the order they were written; `by_owner` says of a place whether the owner wrote what
+/// stands there.
+fn versions(records: &Records, block: &BlockId, by_owner: &dyn Fn(Seq) -> bool) -> Vec<Version> {
     let written = (records.written.iter())
         .filter(|written| &written.block == block)
         .map(|written| Version {
             at: written.at,
             by: match written.by {
+                decide::Outsider::Person if by_owner(written.at) => By::Owner,
                 decide::Outsider::Person => By::Person,
                 decide::Outsider::Outside => By::Outside,
             },
@@ -90,10 +96,15 @@ fn versions(records: &Records, block: &BlockId) -> Vec<Version> {
 }
 
 /// Whether the version written at this place is new to the owner, `outside` saying that it was written from outside the
-/// work: the item is followed, the version stands after what the owner has read, and it is not the outside's. The item
-/// window marks a version that is not as read.
+/// work: the item is followed, the version stands after what the owner has read, and it is neither the outside's nor
+/// one the owner wrote themself. The item window marks a version that is not as read.
 pub fn is_new(work: &Work, at: Seq, outside: bool) -> bool {
-    work.records.followed() && work.records.is_after_baseline(at) && !outside
+    work.records.followed() && work.records.is_after_baseline(at) && !outside && !by_the_owner(work, at)
+}
+
+/// Whether the owner did the thing the entry at this place belongs to.
+fn by_the_owner(work: &Work, at: Seq) -> bool {
+    work.acted_for(at).is_some_and(|acted| acted.by == work::Actor::Owner)
 }
 
 /// The replies of the work, each by its block and the place of its version: of each of these cells' words blocks, a
@@ -111,7 +122,7 @@ pub fn replies(records: &Records, words: &[BlockId]) -> Vec<(BlockId, Seq)> {
             continue;
         };
         found.extend(
-            (versions(records, block).into_iter())
+            (versions(records, block, &|_| false).into_iter())
                 .filter(|version| version.by == By::Run && !version.empty && version.at > spoken)
                 .map(|version| (block.clone(), version.at)),
         );
@@ -132,10 +143,12 @@ pub fn news(work: &Work, card: &[BlockId], replies: &[(BlockId, Seq)]) -> News {
         };
     }
     let after = |at: Seq| records.is_after_baseline(at);
+    let by_owner = |at: Seq| by_the_owner(work, at);
     let mut regions = Vec::new();
     for block in card {
-        let all = versions(records, block);
-        let new = (all.iter()).any(|version| !version.empty && after(version.at) && version.by != By::Outside);
+        let all = versions(records, block, &by_owner);
+        let new = (all.iter())
+            .any(|version| !version.empty && after(version.at) && !matches!(version.by, By::Outside | By::Owner));
         let region = Region::Section {
             block: block.clone(),
             read: records.baseline().and_then(|baseline| {
@@ -391,6 +404,42 @@ mod tests {
         assert_eq!(sections(&news_of(&work)), ["plan_owner"]);
     }
 
+    /// The owner wrote the block at this place on their page: a person wrote it, and the work keeps that it was the owner.
+    fn owner_wrote(work: &mut Work, name: &str, at: u64) {
+        person(work, name, at, false);
+        work.moments.push(work::Moment {
+            from: Seq(at),
+            at: work::Time(0),
+            launch: None,
+        });
+        work.acted.insert(Seq(at), work::Acted::by(work::Actor::Owner));
+    }
+
+    // What the owner wrote on the page is the owner's own and is not new, in the count of areas and in the mark of the
+    // version; what a session wrote is new, as is what a person wrote before who did it was kept. Fails where who wrote
+    // it is not told apart, as it was not.
+    #[test]
+    fn what_the_owner_wrote_on_the_page_is_not_new_and_what_a_session_wrote_is() {
+        let mut work = Work::default();
+        follow(&mut work, 1, true, FollowCause::Asked { why: None }, Some(1));
+        owner_wrote(&mut work, "background", 2);
+        assert!(news_of(&work).regions.is_empty());
+        assert!(!is_new(&work, Seq(2), false));
+        person(&mut work, "plan_owner", 3, false);
+        work.moments.push(work::Moment {
+            from: Seq(3),
+            at: work::Time(0),
+            launch: None,
+        });
+        work.acted
+            .insert(Seq(3), work::Acted::by(work::Actor::Session("architect".to_string())));
+        assert_eq!(sections(&news_of(&work)), ["plan_owner"]);
+        assert!(is_new(&work, Seq(3), false));
+        // A person's version kept with no actor is new, as it was before who wrote it was kept.
+        person(&mut work, "background", 4, false);
+        assert_eq!(sections(&news_of(&work)), ["background", "plan_owner"]);
+    }
+
     #[test]
     fn a_version_a_run_or_a_person_wrote_is_new_and_one_the_outside_wrote_is_not() {
         let mut work = Work::default();
@@ -399,7 +448,7 @@ mod tests {
         spoken(&mut work, "plan_owner", 4, false);
         assert!(news_of(&work).regions.is_empty());
         assert!(!is_new(&work, Seq(4), true));
-        // A person's version is new, the owner's own page's and the command line's alike: who wrote it is not told apart.
+        // A person's version kept with no actor is new, whoever it was.
         person(&mut work, "background", 5, false);
         assert_eq!(sections(&news_of(&work)), ["background"]);
         assert!(is_new(&work, Seq(5), false));

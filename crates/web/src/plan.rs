@@ -560,6 +560,8 @@ pub struct PlanLine {
     pub project: Option<String>,
     pub time: u64,
     pub why: Option<String>,
+    /// Who made the change: the owner, or a session; none where it was kept before who made it was kept.
+    pub by: Option<work::Actor>,
     pub what: PlanChange,
 }
 
@@ -578,6 +580,10 @@ pub enum PlanChange {
         change: ItemChanged,
     },
     Cancelled,
+    /// A person wrote a text to this block of the item, and gave a reason.
+    Written {
+        block: String,
+    },
     /// The item was ended as merged by this pull request, outside the engine.
     MergedOutside {
         pull: u64,
@@ -585,14 +591,15 @@ pub enum PlanChange {
     Reopened,
 }
 
-/// A place in the plan: the highest item read from its adding on, and for each item, how many of its changes and how
-/// many of its cancels and reopens were read. An item up to the highest that is not named had none read; one after it
-/// that is named was read from its adding, and one after it that is not is unread whole. Written as the highest, then
-/// each item named with its two counts, such as `12,3.2.0,14.0.1`.
+/// A place in the plan: the highest item read from its adding on, and for each item, how many of its changes, how many
+/// of its cancels and reopens and how many of the texts written to it were read. An item up to the highest that is not
+/// named had none read; one after it that is named was read from its adding, and one after it that is not is unread
+/// whole. Written as the highest, then each item named with its counts, such as `12,3.2.0,14.0.1.2`; the third count
+/// is left out where it is none, so that a mark written before the texts were counted is read as one that read none.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PlanMark {
     highest: u64,
-    read: BTreeMap<u64, (usize, usize)>,
+    read: BTreeMap<u64, (usize, usize, usize)>,
 }
 
 /// Why a text is no mark of the plan, in words.
@@ -604,8 +611,8 @@ impl PlanMark {
     pub fn read(text: &str) -> Result<PlanMark, Unreadable> {
         let unreadable = || {
             Unreadable(format!(
-                "{text:?} is not a mark of the plan: a mark is a number, then each item with two counts, such as \
-                 12,3.2.0,14.0.1"
+                "{text:?} is not a mark of the plan: a mark is a number, then each item with its counts, such as \
+                 12,3.2.0,14.0.1.2"
             ))
         };
         let number = |part: &str| -> Result<u64, Unreadable> {
@@ -620,13 +627,15 @@ impl PlanMark {
         let mut read = BTreeMap::new();
         for part in parts {
             let mut counts = part.split('.');
-            let (Some(item), Some(changes), Some(ends), None) =
-                (counts.next(), counts.next(), counts.next(), counts.next())
+            let (Some(item), Some(changes), Some(ends), written, None) =
+                (counts.next(), counts.next(), counts.next(), counts.next(), counts.next())
             else {
                 return Err(unreadable());
             };
             let item = number(item)?;
-            let counts = (number(changes)? as usize, number(ends)? as usize);
+            // default: a mark written before the texts were counted names no count of them, and read none of them.
+            let written = written.map_or(Ok(0), number)? as usize;
+            let counts = (number(changes)? as usize, number(ends)? as usize, written);
             if read.insert(item, counts).is_some() {
                 return Err(unreadable());
             }
@@ -643,10 +652,13 @@ impl PlanMark {
 impl fmt::Display for PlanMark {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", self.highest)?;
-        for (item, (changes, ends)) in &self.read {
+        for (item, (changes, ends, written)) in &self.read {
             // Up to the highest, an item of which nothing more was read than its adding need not be named.
-            if *item > self.highest || (*changes, *ends) != (0, 0) {
+            if *item > self.highest || (*changes, *ends, *written) != (0, 0, 0) {
                 write!(f, ",{item}.{changes}.{ends}")?;
+                if *written != 0 {
+                    write!(f, ".{written}")?;
+                }
             }
         }
         Ok(())
@@ -657,7 +669,7 @@ impl fmt::Display for PlanMark {
 /// reopens. Each is given from its first, so that what is given of each is how many of it, whatever the times say.
 struct Queue {
     item: u64,
-    /// 0 for the adding, 1 for the changes, 2 for the cancels and reopens.
+    /// 0 for the adding, 1 for the changes, 2 for the cancels and reopens, 3 for the texts written.
     kind: u8,
     /// What is left of it, the next first: its time and its line.
     left: std::collections::VecDeque<(u64, PlanLine)>,
@@ -685,21 +697,32 @@ impl PlanChanges {
             let number = kept.item.number.0;
             let r = &kept.work.records;
             // default: an item the mark does not name has had nothing read of it.
-            let read = since.read.get(&number).copied().unwrap_or((0, 0));
-            if read.0 > kept.item.changes.len() || read.1 > r.cancels.len() + r.reopens.len() + r.outside_merges.len() {
+            let read = since.read.get(&number).copied().unwrap_or((0, 0, 0));
+            // The texts a person wrote to the item with a reason, in the order they were written.
+            let written: Vec<decide::Seq> = (r.written.iter())
+                .filter(|written| written.by == decide::Outsider::Person)
+                .filter(|written| kept.work.acted_for(written.at).is_some_and(|acted| acted.why.is_some()))
+                .map(|written| written.at)
+                .collect();
+            if read.0 > kept.item.changes.len()
+                || read.1 > r.cancels.len() + r.reopens.len() + r.outside_merges.len()
+                || read.2 > written.len()
+            {
                 return Err(Unreadable(format!(
                     "the mark says more was read of {} than it has: it is no mark of this plan",
                     store::ItemNumber(number)
                 )));
             }
-            let line = |time: u64, why: Option<String>, what: PlanChange| PlanLine {
+            let line = |time: u64, why: Option<String>, by: Option<work::Actor>, what: PlanChange| PlanLine {
                 item: number,
                 title: kept.item.title.clone(),
                 project: kept.item.project.clone(),
                 time,
                 why,
+                by,
                 what,
             };
+            let acted_by = |at: decide::Seq| kept.work.acted_for(at).map(|acted| acted.by.clone());
             let mut adding = std::collections::VecDeque::new();
             if !since.known(number) {
                 let first = &kept.item.first;
@@ -708,14 +731,16 @@ impl PlanChanges {
                     depends_on: first.depends_on.iter().map(|on| on.0).collect(),
                     tags: first.tags.clone(),
                 };
-                adding.push_back((kept.item.added.0, line(kept.item.added.0, None, added)));
+                // Who added it is who did the first thing done to its work, which is pausing it as it is added.
+                let by = r.pauses.first().and_then(|pause| acted_by(pause.at));
+                adding.push_back((kept.item.added.0, line(kept.item.added.0, None, by, added)));
             }
             let changes = (kept.item.changes.iter().skip(read.0))
                 .map(|change| {
                     let what = PlanChange::Changed {
                         change: ItemChanged::of(&change.what),
                     };
-                    (change.at.0, line(change.at.0, change.why.clone(), what))
+                    (change.at.0, line(change.at.0, change.why.clone(), change.by.clone(), what))
                 })
                 .collect();
             // Each end of the work or reopening of it: a cancel, a merge outside the engine with its pull request, or a
@@ -741,10 +766,25 @@ impl PlanChanges {
                         (None, true) => (kept.work.why_cancelled.get(&at).cloned(), PlanChange::Cancelled),
                         (None, false) => (kept.work.why_reopened.get(&at).cloned(), PlanChange::Reopened),
                     };
-                    Ok((time, line(time, why, what)))
+                    Ok((time, line(time, why, acted_by(at), what)))
                 })
                 .collect::<Result<_, Unreadable>>()?;
-            for (kind, left) in [(0, adding), (1, changes), (2, ends)] {
+            let texts = (written.iter().skip(read.2))
+                .map(|at| {
+                    let time = (kept.work.time_of(*at).map(|t| t.0)).ok_or_else(|| {
+                        Unreadable(format!(
+                            "the records of the work of item {number} keep no time for the entry at place {}",
+                            at.0
+                        ))
+                    })?;
+                    let block = (r.written.iter().find(|written| written.at == *at))
+                        .map(|written| written.block.as_str().to_string())
+                        .unwrap_or_default();
+                    let why = kept.work.acted_for(*at).and_then(|acted| acted.why.clone());
+                    Ok((time, line(time, why, acted_by(*at), PlanChange::Written { block })))
+                })
+                .collect::<Result<_, Unreadable>>()?;
+            for (kind, left) in [(0, adding), (1, changes), (2, ends), (3, texts)] {
                 queues.push(Queue {
                     item: number,
                     kind,
@@ -764,11 +804,12 @@ impl PlanChanges {
                 break;
             };
             let (_, line) = queues[at].left.pop_front().expect("the head just found");
-            let counts = mark.read.entry(item).or_insert((0, 0));
+            let counts = mark.read.entry(item).or_insert((0, 0, 0));
             match kind {
                 0 => {}
                 1 => counts.0 += 1,
-                _ => counts.1 += 1,
+                2 => counts.1 += 1,
+                _ => counts.2 += 1,
             }
             given.push(line);
         }

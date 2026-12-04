@@ -1124,10 +1124,9 @@ export interface TalkMessage {
   answered: boolean;
 }
 
-/// What is said in an item's talk: by whom, as having read the talk up to the message of this number, none being 0,
-/// and what.
+/// What is said in an item's talk, as having read the talk up to the message of this number, none being 0, and what.
+/// By whom is who makes the request: the page's is the owner's side.
 export interface NewTalkMessage {
-  from: TalkSide;
   after: number;
   text: string;
 }
@@ -1235,7 +1234,8 @@ export interface Changed {
 export async function send<T>(path: string, body: unknown): Promise<T | null> {
   const response = await fetch(path, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', accept: 'application/json' },
+    // The page is the owner's: the engine keeps who did each thing a person does, and an act that names nobody is refused.
+    headers: { 'content-type': 'application/json', accept: 'application/json', 'x-wf-actor': 'owner' },
     body: JSON.stringify(body),
   });
   if (!response.ok) {
