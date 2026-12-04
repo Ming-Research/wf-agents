@@ -496,6 +496,7 @@ mod tests {
                 &[
                     "request to merge the work of #7",
                     "does not know whether it landed",
+                    "asks GitHub what became of the request",
                     "close its pull request on GitHub first",
                 ],
             ),

@@ -479,3 +479,18 @@ async fn a_request_that_fails_is_a_moved_main_where_main_moved_and_a_refusal_in_
         })
     );
 }
+
+// A pull request merged at another head than the commit the check passed answers the request that asked to merge that
+// head, said before the round refuses it, and no other request of the pull request landed. Fails where the refusal
+// comes before what the merge said, which leaves a request that landed with no answer.
+#[tokio::test]
+async fn a_pull_request_merged_at_another_head_settles_the_request_for_that_head_before_the_round_refuses() {
+    let (hub, head, pull) = checked().await;
+    hub.github().merged_by_a_person(pull, "c0ffee");
+    let (merged, told) = merged_told(&hub, &head, true).await;
+    let Err(NotMerged::Failed(failed)) = merged else {
+        panic!("{merged:?}");
+    };
+    assert!(failed.why.contains("was merged at c0ffee, not at"), "{failed:?}");
+    assert_eq!(told, [settled(pull, "c0ffee", true), not_landed(pull)]);
+}
