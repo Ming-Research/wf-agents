@@ -606,7 +606,8 @@ impl Store {
     /// migrations it lacks, in one transaction as the opening does it.
     fn migrated_copy(db: &Connection, copy: &Path) -> Result<Store, Fault> {
         db.execute("VACUUM INTO ?1", [copy.to_string_lossy()])?;
-        let mut migrated = Connection::open(copy)?;
+        // Set up as every connection of the store is, as the opening's is before it migrates.
+        let mut migrated = connect(copy)?;
         let tx = migrated.transaction_with_behavior(TransactionBehavior::Immediate)?;
         bring(&tx, &known(), None)?;
         tx.commit()?;
