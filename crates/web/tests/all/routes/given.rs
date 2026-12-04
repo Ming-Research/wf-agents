@@ -383,17 +383,13 @@ async fn each_agent_cell_of_the_repository_s_flow_is_sent_what_its_file_and_the_
         }
         assert!(rules.is_some() || must_write.is_empty(), "{id}: no rules are told");
         assert!(rules.is_none() || id != "I1", "{id}: rules are told");
-        // Each datum of its context, in the order it names them, in the kind it gives it in; then each block it writes
-        // that none of them is, its latest (design document `data-and-context`, 21).
+        // Each datum of its context, in the order it names them, in the kind it gives it in: a block it writes is one only
+        // where its file reads or watches it (design document `data-and-context`, 21).
         let inputs: Vec<&serde_json::Value> = parts.iter().filter(|p| p["what"] == json!("input")).collect();
         let given = cell["given"].as_array().unwrap();
-        let mut given_blocks: Vec<String> = (given.iter())
+        let given_blocks: Vec<String> = (given.iter())
             .map(|g| g["block"].as_str().unwrap().to_string())
             .collect();
-        let written: Vec<String> = (strings(&cell["outputs"]).into_iter())
-            .filter(|b| !given_blocks.contains(b))
-            .collect();
-        given_blocks.extend(written.iter().cloned());
         assert_eq!(
             inputs.len(),
             given_blocks.len(),
@@ -405,7 +401,6 @@ async fn each_agent_cell_of_the_repository_s_flow_is_sent_what_its_file_and_the_
             let kind = match kind_of.and_then(|k| k.as_str()) {
                 Some("lastAndLatest") => "last_and_latest",
                 Some(kind) => kind,
-                None if written.contains(block) => "latest",
                 None => panic!("{id}: {block} is given in no kind"),
             };
             assert_eq!(part["kind"], json!(kind), "{id}: {block}");

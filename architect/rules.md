@@ -240,9 +240,8 @@ reports (`wf-agents wait`):
   the work's cells again.
 - A card never ruled, or how far an open pull request got, goes into the background as reference, for the engineer who
   takes the item to judge; it does not become a question for the owner.
-- **Level** by whether the work needs a new decision or an unknown fact checked, never by the size of its change: 1
-  only for the simplest work, which writes no code; work that writes code is at least 2, and most is 2; 3 only for a
-  hard problem.
+- **Level** by how hard the work is as you understand it, as the descriptions of the levels in the installation's
+  settings say, never by the size of its change and never by whether it needs a new decision.
 
 ## 9. Order
 

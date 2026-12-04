@@ -23,7 +23,7 @@ when = { needs_testing = "yes" }
 # Run when the test review asks for it, and again when the implementation answers its red tests, not on every version of
 # the code: run on each, it found nothing in half its runs.
 watches = ["needs_testing", "acceptance", "testing"]
-reads = ["background", "plan_agent", "code", "evidence", "tree", "tree_entries"]
+reads = ["background", "plan_agent", "code", "evidence", "tree", "tree_entries", "tests"]
 outputs = ["tests", "testing", "testing_ok"]
 must_write = ["testing_ok"]
 
@@ -45,3 +45,5 @@ testing = "all"
 # what the testing judges by is what the plan's writer worked from.
 tree_entries = "latest"
 tree = "last_and_latest"
+# The tests the cell wrote last, so that it brings them up to date.
+tests = "latest"
