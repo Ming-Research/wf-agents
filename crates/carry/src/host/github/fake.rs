@@ -1319,6 +1319,7 @@ impl Api for Fake {
                     took: None,
                     queued: None,
                     labels: Vec::new(),
+                    unsettled: None,
                 }]
             }
             Some(asked) => {

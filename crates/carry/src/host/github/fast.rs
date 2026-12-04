@@ -2160,8 +2160,9 @@ impl<A: Api> GitHub<A> {
 
     /// The jobs of a run that has completed, read again while a job of it is pending or queued, which GitHub's list of
     /// jobs may say for a moment after it says the run has completed: a run is given back only once its jobs have
-    /// ended. A job still not ended a time `limit` after the first read is said as it stands. None where it was told to
-    /// stop.
+    /// ended: a job GitHub gives a conclusion and the time it completed at has ended, whatever its status. A
+    /// job still not ended a time `limit` after the first read is said as it stands, marked with the time waited
+    /// ([`Check::unsettled`]). None where it was told to stop.
     async fn ended_jobs(
         &self,
         run: u64,
@@ -2177,7 +2178,20 @@ impl<A: Api> GitHub<A> {
             let ended = !jobs
                 .iter()
                 .any(|job| matches!(job.outcome, Outcome::Pending | Outcome::Queued));
-            if ended || began.elapsed() >= limit {
+            if ended {
+                return Ok(Some(jobs));
+            }
+            let waited = began.elapsed();
+            if waited >= limit {
+                let jobs = (jobs.into_iter())
+                    .map(|job| match matches!(job.outcome, Outcome::Pending | Outcome::Queued) {
+                        true => Check {
+                            unsettled: Some(waited),
+                            ..job
+                        },
+                        false => job,
+                    })
+                    .collect();
                 return Ok(Some(jobs));
             }
             tokio::select! {
@@ -2516,7 +2530,16 @@ pub(super) fn job_line(words: &ResultWords, job: &Check) -> String {
         Outcome::Passed => words.job_passed.clone(),
         Outcome::Failed(how) => fill(&words.job_failed, &[("how", how)]),
         Outcome::Broken(how) => fill(&words.job_broken, &[("how", how)]),
-        Outcome::Pending | Outcome::Queued => words.job_pending.clone(),
+        Outcome::Pending | Outcome::Queued => match job.unsettled {
+            Some(waited) => fill(
+                &words.job_unsettled,
+                &[
+                    ("state", state_word(words, &job.outcome)),
+                    ("waited", &super::span(waited)),
+                ],
+            ),
+            None => words.job_pending.clone(),
+        },
         Outcome::Skipped => words.job_skipped.clone(),
     };
     let time = match (job.took, &job.outcome) {
@@ -2528,6 +2551,14 @@ pub(super) fn job_line(words: &ResultWords, job: &Check) -> String {
         &words.job,
         &[("name", &job.name), ("how", &how), ("time", &time), ("link", &link)],
     )
+}
+
+/// The word for the state GitHub lists a job that is not ended in.
+fn state_word<'a>(words: &'a ResultWords, outcome: &Outcome) -> &'a str {
+    match outcome {
+        Outcome::Queued => &words.state_queued,
+        _ => &words.state_pending,
+    }
 }
 
 /// A job's line ([`job_line`]), beneath it `also` where it is said to be red on main as well, and beneath a job whose
@@ -2713,6 +2744,7 @@ mod machines {
             took: Some(60),
             queued: Some(2),
             labels: labels.iter().map(|label| label.to_string()).collect(),
+            unsettled: None,
         }
     }
 
