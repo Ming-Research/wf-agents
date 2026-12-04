@@ -989,7 +989,7 @@ describe('the System view', () => {
       '2 + 1 given up',
       '700 ms',
       '40% avg, 120% at most',
-      '25% busy, longest thing 3.2 s',
+      '25% busy, 3.2 s at most',
       '2.4 avg, 3 at most, of 3',
       '2.9 avg, 4 at most',
     ]);

@@ -13,6 +13,8 @@ export const LOAD_WORDS = {
   requests: 'Requests',
   requestsTitle: "The requests the pages made of the engine in the sampled minutes, answered, failed (answered with a fault of the engine's) and given up before any answer",
   failed: 'failed',
+  failedHead: 'Failed',
+  longestHead: 'Longest',
   givenUp: 'given up',
   answer: 'Answer',
   answerTitle: 'How long an answered request took on average, from the engine taking it to giving the answer, which includes what it waited for in the engine\'s loop; a page that reads and draws it takes longer',
@@ -21,13 +23,15 @@ export const LOAD_WORDS = {
   processorTitle: "The processor the engine's own process used, as a share of one core, on average over the sampled minutes; the programs it runs are not counted",
   busiest: 'in the busiest minute',
   loop: 'Loop busy',
-  loopTitle: 'How much of the sampled time the engine\'s loop was busy taking what came to it: the pages\' reads wait in its one queue',
+  loopTitle: 'How much of the sampled time the engine\'s loop was busy taking what came to it, and the longest it took one thing in a minute: the pages\' reads wait in its one queue',
   longestThing: 'longest thing',
   routes: 'Routes',
   routesTitle: 'The routes the pages asked of the engine in the span, which pressed are listed with how each went',
   day: 'Day',
   slots: 'Slots taken',
   running: 'Works running',
+  runningTitle: 'How many works had a round or a tool running on the day, on average and at most at once',
+  failedTitle: 'How many requests were answered with a fault of the engine\'s, and how many were given up before any answer was given',
   notKept: 'not kept',
   noRoutes: 'No route was asked of in the sampled minutes.',
   unread: 'The samples of the engine\'s load could not be read',
@@ -87,9 +91,9 @@ export function processorWords(r: Recorded): string {
   return `${percent(r.cpuMs, r.spanMs)} avg, ${Math.round(r.busiestCpuMilli / 10)}% at most`;
 }
 
-/// The loop in a cell: the share of the sampled time it was busy, and the longest thing it took.
+/// The loop in a cell: the share of the sampled time it was busy, and the longest it took one thing in a minute.
 export function loopWords(r: Recorded): string {
-  return `${percent(r.loopBusyMs, r.spanMs)} busy, ${LOAD_WORDS.longestThing} ${millis(r.loopLongestMs)}`;
+  return `${percent(r.loopBusyMs, r.spanMs)} busy, ${millis(r.loopLongestMs)} at most`;
 }
 
 /// What failed in a cell: how many were answered with a fault, and how many were given up before any answer.

@@ -23,6 +23,7 @@ import {
   summed,
 } from './load';
 import { Tile, Tiles, ViewTable } from './parts';
+import { takingTitle } from './waited';
 
 export function LoadPart({ s }: { s: System }) {
   const [open, setOpen] = useState(false);
@@ -81,7 +82,7 @@ export function LoadPart({ s }: { s: System }) {
           <p className="small muted">{LOAD_WORDS.noRoutes}</p>
         ) : (
           <ViewTable
-            heads={[LOAD_WORDS.method, LOAD_WORDS.route, LOAD_WORDS.requests, 'Failed', LOAD_WORDS.answer, 'Longest']}
+            heads={[LOAD_WORDS.method, LOAD_WORDS.route, LOAD_WORDS.requests, LOAD_WORDS.failedHead, LOAD_WORDS.answer, LOAD_WORDS.longestHead]}
             numbers={[2, 3, 4, 5]}
             label="Routes asked of"
           >
@@ -92,7 +93,9 @@ export function LoadPart({ s }: { s: System }) {
                   {r.route}
                 </td>
                 <td className="num">{r.requests}</td>
-                <td className="num">{failedWords(r.failures, r.aborted)}</td>
+                <td className="num" title={LOAD_WORDS.failedTitle}>
+                  {failedWords(r.failures, r.aborted)}
+                </td>
                 <td className="num">{meanWords(r.totalMs, r.requests)}</td>
                 <td className="num">{r.requests === 0 ? 'none' : millis(r.maxMs)}</td>
               </tr>
@@ -107,7 +110,7 @@ export function LoadPart({ s }: { s: System }) {
               LOAD_WORDS.day,
               LOAD_WORDS.minutes,
               LOAD_WORDS.requests,
-              'Failed',
+              LOAD_WORDS.failedHead,
               LOAD_WORDS.answer,
               LOAD_WORDS.processor,
               LOAD_WORDS.loop,
@@ -126,14 +129,22 @@ export function LoadPart({ s }: { s: System }) {
                     {r === null ? LOAD_WORDS.notKept : r.minutes}
                   </td>
                   <td className="num">{r === null ? '' : r.requests}</td>
-                  <td className="num">{r === null ? '' : failedWords(r.failures, r.aborted)}</td>
+                  <td className="num" title={r === null ? undefined : LOAD_WORDS.failedTitle}>
+                    {r === null ? '' : failedWords(r.failures, r.aborted)}
+                  </td>
                   <td className="num">{r === null ? '' : meanWords(r.totalMs, r.requests)}</td>
-                  <td className="num">{r === null ? '' : processorWords(r)}</td>
-                  <td className="num">{r === null ? '' : loopWords(r)}</td>
-                  <td className="num" title={day.occupancy.recorded ? undefined : 'The engine kept the number of slots only from the time it began to'}>
+                  <td className="num" title={LOAD_WORDS.processorTitle}>
+                    {r === null ? '' : processorWords(r)}
+                  </td>
+                  <td className="num" title={LOAD_WORDS.loopTitle}>
+                    {r === null ? '' : loopWords(r)}
+                  </td>
+                  <td className="num" title={takingTitle(day.occupancy)}>
                     {crowds.slots}
                   </td>
-                  <td className="num">{crowds.running}</td>
+                  <td className="num" title={LOAD_WORDS.runningTitle}>
+                    {crowds.running}
+                  </td>
                 </tr>
               );
             })}
