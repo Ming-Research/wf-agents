@@ -28,12 +28,13 @@ fn engineer() -> Compiled {
             "head",
             "test_times",
             "expected_files",
+            "fork_runs",
             "test_runs",
             "tree",
             "words",
         ]),
         acts: names(&["start", "check", "mergeable", "merge", "deliver"]),
-        tools: names(&["query", "run_tests", "version"]),
+        tools: names(&["fork", "query", "run_tests", "version"]),
         ..Default::default()
     };
     flow::compile(&source, &has).expect("the engineer's flow compiles")
@@ -211,7 +212,7 @@ fn how_you_return_holds_each_fields_and_each_flow_tools_words() {
         assert!(told.contains(field.words.trim_end()), "{name}:\n{told}");
     }
     let tools = flow::form::tools(&flow);
-    assert_eq!(tools, ["query", "run_tests", "version"]);
+    assert_eq!(tools, ["fork", "query", "run_tests", "version"]);
     for name in tools {
         assert!(told.contains(agents.tools[name].words.trim_end()), "{name}:\n{told}");
     }

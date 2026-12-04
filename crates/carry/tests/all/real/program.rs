@@ -906,6 +906,7 @@ fn fork_request(real: &Real, work: WorkNumber, run: RunId, question: &str) -> se
         run,
         round: 1,
         question: question.to_string(),
+        into: "found".to_string(),
         ended: false,
         accounts: driver.accounts().clone(),
         limits: driver.limits(),
@@ -1034,7 +1035,13 @@ async fn a_lines_next_round_its_fork_and_its_ping_go_on_in_the_session_the_progr
     };
     let forked = Given::of(&real, fork);
     assert_eq!(forked.after("--resume"), Some("stand-in-1"), "{:?}", forked.args);
-    assert!(forked.stdin.ends_with("\n\nWhy the build?"), "{}", forked.stdin);
+    assert!(
+        forked
+            .stdin
+            .contains("\n\nWhy the build?\n\nWrite your answer in `outputs.found`"),
+        "{}",
+        forked.stdin
+    );
     // A keep-warm ping of the line's session.
     let ping = {
         let kept = real.service.driver().work(work).expect("the work");
@@ -1281,6 +1288,7 @@ async fn a_line_whose_session_claude_made_begins_a_new_one_under_the_program_tak
             run: real.run_of(work, "plan"),
             round: 1,
             question: "Why the plan?".to_string(),
+            into: "found".to_string(),
             ended: false,
             accounts: driver.accounts().clone(),
             limits: driver.limits(),

@@ -697,7 +697,16 @@ async fn fork(State(handle): State<Handle>, path: Result<Path<(u64, u64)>, PathR
             "The question says nothing.".to_string(),
         );
     }
-    match handle.fork(number, run, asked.round, asked.question).await {
+    if asked.into.trim().is_empty() {
+        return fail(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "The block the answer is written in is not named.".to_string(),
+        );
+    }
+    match handle
+        .fork(number, run, asked.round, (asked.question, asked.into))
+        .await
+    {
         Ok(Some(Ok(forked))) => Json(ForkPage::of(forked)).into_response(),
         Ok(Some(Err(why))) => fail(StatusCode::UNPROCESSABLE_ENTITY, why),
         Ok(None) => fail(StatusCode::NOT_FOUND, format!("There is no work {number}.")),

@@ -636,7 +636,7 @@ fn compiled(on: On) -> Compiled {
             "main",
         ]),
         acts: names(&["start", "check", "mergeable", "merge", "deliver", "conclude"]),
-        tools: names(&["query", "run_tests", "version"]),
+        tools: names(&["fork", "query", "run_tests", "version"]),
         ..Default::default()
     };
     flow::compile(&source, &has).expect("the flow compiles")

@@ -1,0 +1,45 @@
+# Asks a fork of a past round of the session of a work that has ended a question, run by the engine: the fork holds
+# everything the round saw, refuses every use of a tool, and changes nothing of the work. It is how words of a cell are
+# tried on a round that went wrong before they change (principle change-cells-on-what-their-forks-bear-out). A work that
+# has not ended is refused, since the fork holds the line of its session, which a round of the work would wait for.
+words = '''
+`fork`: asks a fork of a round of a work that has ended a question, as `{"work": n, "run": n, "round": n, "into": "block",
+  "question": "..."}`; `round` is the run's last that ran where left out. The fork holds what the round saw and changes
+  nothing of that work. It writes its answer in the block `into`, a block of the return its session had, and says there
+  why where it has nothing to point out. It gives that block, what the fork cost and how much of the session its first
+  request read from the cache.'''
+
+# What the tool says in place of a fork's answer, each text filled where it is said.
+# `unreadable`: the request is not of that shape, `{error}` what the reading said. `no_work`: the work asked of is not
+# among the engine's, `{work}` its number. `not_ended`: the work has not ended, `{work}` its number. `failed`: the fork
+# could not be asked or gave no answer, `{why}` the cause. `answered`: `{into}` the block asked, `{text}` what the fork
+# wrote in it, `{cost}` what it cost in dollars, `{cache}` what its first request read, as `read`, `missed` or
+# `unknown_cache` say it, and `{cost}` followed by `unpriced` where what some of its calls cost is not known. `nothing`:
+# the same where the block holds nothing. `read` and `missed`: `{share}` the share
+# of the session its first request read from the cache; `missed` where that is under half, which is a fork that did not
+# begin as the session did. `unknown_cache` where what it read or what the session held is not known.
+[texts]
+unreadable = "No fork was asked: the request is not `{\"work\": n, \"run\": n, \"round\": n, \"into\": \"block\", \"question\": \"...\"}`, `round` left out or a number: {error}."
+no_work = "No fork was asked: there is no work {work}."
+not_ended = "No fork was asked: {work} has not ended, and a fork of its session would hold back the next round of its line. Ask a work that has ended."
+failed = "No answer was given: {why}"
+answered = "{into}:\n{text}\n\nThe fork cost ${cost}. {cache}"
+nothing = "The fork wrote nothing in `{into}`.\n\nThe fork cost ${cost}. {cache}"
+unpriced = ", and more: what some of its calls cost is not known"
+read = "Its first request read {share}% of the session from the cache."
+missed = "Its first request read only {share}% of the session from the cache, under half: the fork did not begin as the session did, and its answer may not be what the round would give."
+unknown_cache = "What its first request read from the cache, or what the session held, is not known."
+
+[request]
+type = "object"
+properties = { work = { type = "integer" }, run = { type = "integer" }, round = { type = "integer" }, into = { type = "string" }, question = { type = "string" } }
+required = ["work", "run", "into", "question"]
+additionalProperties = false
+
+# How much of a result is given: the engine keeps it whole in its records, and in a file in the temporary directory, and
+# gives a round the first `bound` bytes of it, then `cut`: `{given}` the bytes given, `{size}` the bytes the result is
+# whole, `{file}` the file that holds it whole.
+[given]
+bound = 12000
+cut = "(The result is cut here: {given} of its {size} bytes are given. The whole result is in the file {file}.)"
+cut_each = "(What the fork wrote is cut above. The whole result, {size} bytes, is in the file {file}.)"

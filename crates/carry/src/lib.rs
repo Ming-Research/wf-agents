@@ -378,6 +378,7 @@ fn carry_keeping(
         tokens,
         calls: beside.calls.clone(),
         tests_tool: beside.tools.get(tools::RUN_TESTS).cloned(),
+        fork_tool: beside.tools.get(driver::timed::FORK).cloned(),
     };
     Ok((carriers, watches, declarations))
 }

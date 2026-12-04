@@ -24,7 +24,7 @@ impl Trial {
         question: &str,
     ) -> Result<Option<Result<Forked, String>>, Refusal> {
         let handle = self.service.handle();
-        let ask = handle.fork(work, run, None, question.to_string());
+        let ask = handle.fork(work, run, None, (question.to_string(), "found".to_string()));
         tokio::pin!(ask);
         loop {
             tokio::select! {
@@ -72,6 +72,7 @@ impl Trial {
 /// What a fork that answered returns, whatever it took.
 fn answered(took: Took) -> Forked {
     Forked {
+        into: "found".to_string(),
         answer: Some("{}".to_string()),
         text: String::new(),
         took,
@@ -309,7 +310,12 @@ async fn a_fork_whose_request_is_given_up_is_cut_and_kept_with_what_it_took() {
     let run = trial.first_run(work).await;
     trial.forks.script.lock().expect("the forks").waits = true;
     let handle = trial.service.handle();
-    let mut ask = Box::pin(handle.fork(work, run, None, "Which words can be read two ways?".to_string()));
+    let mut ask = Box::pin(handle.fork(
+        work,
+        run,
+        None,
+        ("Which words can be read two ways?".to_string(), "found".to_string()),
+    ));
     loop {
         tokio::select! {
             _ = &mut ask => panic!("the fork waits to be cut"),

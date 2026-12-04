@@ -209,13 +209,13 @@ pub const MAIN: &str = "main";
 /// The texts the engine fills for the blocks of each source it writes, which a block of that source gives in its
 /// `writes` (what [`flow::Has::texts`] holds): the `between` and the two values of [`DEPENDENCIES`], the `text` of
 /// [`START`], of [`MAIN`] and of [`engine::handed_in::HANDED_IN`], the two values and `between` of
-/// [`engine::asked::ASKED`], the words of the datum of the tests' times and of the calls of `run_tests`, and those of
+/// [`engine::asked::ASKED`], the words of the datum of the tests' times and of the calls of `run_tests` and of `fork`, and those of
 /// the datum of the changed files of the project's expected values.
 pub fn texts() -> BTreeMap<String, Vec<String>> {
     use engine::asked::{ANSWERED, ASKED, WAITING as UNANSWERED};
     use engine::handed_in::HANDED_IN;
     let keys = |keys: &[&str]| keys.iter().map(|key| key.to_string()).collect::<Vec<_>>();
-    let sources: [(&str, Vec<String>); 8] = [
+    let sources: [(&str, Vec<String>); 9] = [
         (DEPENDENCIES, keys(&[MERGED, WAITING, BETWEEN])),
         (START, keys(&[TEXT])),
         (MAIN, keys(&[TEXT])),
@@ -223,6 +223,7 @@ pub fn texts() -> BTreeMap<String, Vec<String>> {
         (HANDED_IN, keys(&[TEXT])),
         (timed::TEST_TIMES, keys(&timed::WORDS)),
         (timed::TEST_RUNS, keys(&timed::RUNS_WORDS)),
+        (timed::FORK_RUNS, keys(&timed::FORK_RUNS_WORDS)),
         (EXPECTED_FILES, keys(&EXPECTED_WORDS)),
     ];
     sources
@@ -1941,6 +1942,16 @@ impl Driver {
         })
     }
 
+    /// Whether the call of the work is a call of the tool that asks a fork of a round.
+    fn asks_fork(&self, work: WorkNumber, call: decide::CallId) -> bool {
+        self.works.get(&work).is_some_and(|held| {
+            matches!(
+                held.work.calls.get(&call),
+                Some(Call::Asked(Ask::Tool { name, .. })) if name == timed::FORK
+            )
+        })
+    }
+
     /// The merged checks of the works of the project that merged, in the order they were read.
     fn merged_checks(&self, project: Option<&str>) -> Arc<Vec<timed::Merge>> {
         self.checks(project).history.clone()
@@ -2046,21 +2057,28 @@ impl Driver {
         self.step_one(now, number, (from, event), false, todos)
     }
 
-    /// Writes the work's datum of [`timed::TEST_RUNS`]: a version for each call of `run_tests` that ended and has none yet,
-    /// in the order the calls ended, where the flow has one. The versions the datum already has are the first calls, so
-    /// that a call is written once however often the engine starts again.
-    fn write_test_runs(&mut self, now: Time, number: WorkNumber, todos: &mut Vec<Todo>) -> Result<(), Fault> {
+    /// Writes the work's datum of the calls of a tool, the source `source` (`timed::TEST_RUNS` of `run_tests`,
+    /// `timed::FORK_RUNS` of `fork`): a version for each call of the tool that ended and has none yet, in the order the
+    /// calls ended, where the flow has one. The versions the datum already has are the first calls, so that a call is
+    /// written once however often the engine starts again.
+    fn write_runs(
+        &mut self,
+        now: Time,
+        number: WorkNumber,
+        (source, tool, words): (&str, &str, Option<&Tool>),
+        todos: &mut Vec<Todo>,
+    ) -> Result<(), Fault> {
         let Some(held) = self.works.get(&number).filter(|held| held.standing == Standing::Going) else {
             return Ok(());
         };
-        let ours = (held.flow.blocks.iter()).find(|(_, b)| b.writers.outside.as_deref() == Some(timed::TEST_RUNS));
+        let ours = (held.flow.blocks.iter()).find(|(_, b)| b.writers.outside.as_deref() == Some(source));
         let Some((block, declared)) = ours else {
             return Ok(());
         };
         let block = block.clone();
         // default: a work with no versions of the block has had none written, so zero is the true count.
         let had = decide::versions(&held.work.records).get(&block).map_or(0, Vec::len);
-        let missing: Vec<String> = timed::runs(&held.work, &declared.writes, self.tests_tool.as_ref())
+        let missing: Vec<String> = timed::runs(&held.work, tool, &declared.writes, words)
             .into_iter()
             .skip(had)
             .collect();
@@ -2175,6 +2193,7 @@ impl Driver {
         // A call of the tool that runs the project's tests ended: what the work's runs said of the tests' times, and
         // what the call asked for and gave, are told to the cells that read them, once the call's own record is kept.
         let tested = matches!(&event, Event::Done { call, .. } if self.runs_tests(work, *call));
+        let forked = matches!(&event, Event::Done { call, .. } if self.asks_fork(work, *call));
         let gate = match begins_a_wait {
             Some(held) => self.gate_of(work).and(held),
             None => self.gate_of(work),
@@ -2223,7 +2242,13 @@ impl Driver {
         if tested && let Err(fault) = self.write_test_times(now, work, &mut todos) {
             return Err(self.stop(fault, true));
         }
-        if tested && let Err(fault) = self.write_test_runs(now, work, &mut todos) {
+        if tested {
+            let tests = (timed::TEST_RUNS, timed::RUN_TESTS, self.tests_tool.clone());
+            if let Err(fault) = self.write_runs(now, work, (tests.0, tests.1, tests.2.as_ref()), &mut todos) {
+                return Err(self.stop(fault, true));
+            }
+        }
+        if forked && let Err(fault) = self.write_runs(now, work, (timed::FORK_RUNS, timed::FORK, None), &mut todos) {
             return Err(self.stop(fault, true));
         }
         // The round's own work is paused by its failure; every other that runs a round on the model is paused with it.

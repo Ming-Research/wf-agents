@@ -729,6 +729,7 @@ fn open(
         tokens: Arc::new(service::KeptTokens::new()),
         calls: calls.clone(),
         tests_tool: None,
+        fork_tool: None,
     };
     let clock: Arc<dyn service::Clock> = clock.clone();
     Service::open(

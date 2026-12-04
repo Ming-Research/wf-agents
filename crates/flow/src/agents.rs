@@ -62,21 +62,38 @@ pub const YOUR_LINE_FILE: &str = "your_line.toml";
 
 /// The texts the engine fills of a tool, by the tool: its file holds each of these and no other, since the engine says
 /// each of them in some answer and a misspelt name would leave an answer empty. A tool not named here has none.
-pub const TOOL_TEXTS: &[(&str, &[&str])] = &[(
-    "query",
-    &[
-        "unreadable",
-        "error",
-        "timeout",
-        "unavailable",
-        "row_too_long",
-        "store",
-        "store_table",
-        "description",
-        "description_column",
-        "description_column_commented",
-    ],
-)];
+pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
+    (
+        "query",
+        &[
+            "unreadable",
+            "error",
+            "timeout",
+            "unavailable",
+            "row_too_long",
+            "store",
+            "store_table",
+            "description",
+            "description_column",
+            "description_column_commented",
+        ],
+    ),
+    (
+        "fork",
+        &[
+            "unreadable",
+            "no_work",
+            "not_ended",
+            "failed",
+            "answered",
+            "nothing",
+            "unpriced",
+            "read",
+            "missed",
+            "unknown_cache",
+        ],
+    ),
+];
 
 /// The file, in `agents/`, of the questions the engine itself asks the owner.
 pub const ASKS_FILE: &str = "asks.toml";
@@ -488,11 +505,13 @@ pub struct PingWords {
     pub stopped: String,
 }
 
-/// What a fork of a round's session is sent before its question.
+/// What a fork of a round's session is sent before and after its question.
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct ForkWords {
     /// The whole message it is sent first.
     pub first: String,
+    /// What follows its question: `{block}` the block of its return the answer is written in.
+    pub into: String,
 }
 
 /// Where a line the run guard judges by comes from, by the scope of its history.
