@@ -1660,20 +1660,19 @@ fn a_return_that_would_write_over_a_version_it_never_saw_is_sent_back_with_that_
     let put_in = (sim.work.records.put_in.iter()).any(|p| p.run == round.run && p.version.0 == over);
     assert!(put_in, "the version is put into the round");
     let entered = sim.enter(&round, false);
-    // The review writes the verdict and reads it not: the version is given as the latest of what it writes, its session
-    // lacking it (the version put into the round not being held by its session for that), and why the return was sent
-    // back says it, and gives it no second time.
-    // The verdict's first version, told so in both places.
+    // The review writes the verdict and reads it not, so the context gives it no verdict: the version it would write over
+    // is given with the reasons for sending its return back, once, after them and before the words that end them.
     let shown = chosen("verdict", 1, "yes", &by_owner(), &fence("yes"));
+    let written_over = fault("written_over", &[("block", "verdict"), ("version", "1")]);
+    let reasons = sent_back(&[written_over], &format!("{shown}\n\n{}", told().sent_back.again));
     assert!(
-        entered.text.contains(&shown),
+        entered.text.contains(&reasons),
         "{}",
         test_support::cut(&entered.text, 2_000)
     );
-    let written_over = fault("written_over", &[("block", "verdict"), ("version", "1")]);
-    let reasons = sent_back(&[written_over], &told().sent_back.again);
-    assert!(
-        entered.text.contains(&reasons),
+    assert_eq!(
+        entered.text.matches(&shown).count(),
+        1,
         "{}",
         test_support::cut(&entered.text, 2_000)
     );
