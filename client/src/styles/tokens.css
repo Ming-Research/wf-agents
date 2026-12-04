@@ -180,6 +180,8 @@
   --yellow-text: #a16207;
   --red-text: #c53030;
   --on-colour: #ffffff;
+  /* The star of an item the owner follows: gold, a mark of the owner's own and no state. */
+  --follow-star: #f0b400;
 
   /* Where a work's time went, in the colours a card takes for who moves it: what the system did in the accent, a
      model's stretches in the accent itself and the tools' in its light step; those nothing ran in a light grey, on a
@@ -240,6 +242,7 @@
     --yellow-text: #facc15;
     --red-text: #ff6b70;
     --on-colour: #0f1012;
+    --follow-star: #ffc940;
     --track-ground: #656c7633;
     --track-gap: #2a2d33;
     --flow-line-1: #3987e5;
@@ -278,6 +281,7 @@
   --yellow-text: #facc15;
   --red-text: #ff6b70;
   --on-colour: #0f1012;
+  --follow-star: #ffc940;
   --track-ground: #656c7633;
   --track-gap: #2a2d33;
   --flow-line-1: #3987e5;
