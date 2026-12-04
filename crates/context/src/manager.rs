@@ -12,10 +12,12 @@
 //! Everything is read as the records stood when the round began, so that a round given again is sent the same.
 //!
 //! The round is filled with what its cell is given and its session lacks, in the order of the message: which work it
-//! is, each datum of the cell's context by the kind the cell gives it in, in the order the `context` part names, then
-//! the latest of each block the cell writes that nothing else gives it, what the cell returns, its task, and the
-//! results and the reasons for sending back that the round is given. A datum with no version yet is left out, and so
-//! is one the session holds, but for the line that says so where it is new to the cell.
+//! is, each datum of the cell's context by the kind the cell gives it in, in the order the `context` part names (what
+//! every agent cell is given, what the cell reads, what it watches), then what the cell returns, its task, and the
+//! results and the reasons for sending back that the round is given. A block the cell writes is a datum of its context
+//! only where its file reads or watches it; there is no list of its own blocks (decision
+//! `a-cell-is-given-what-it-wrote-only-where-it-reads-it`). A datum with no version yet is left out, and so is one the
+//! session holds, but for the line that says so where it is new to the cell.
 //!
 //! What changed in a datum given `last_and_latest` is what differs in its text, but for a datum whose versions the
 //! carrier compares itself, as git compares the versions of the design tree: the carrier gives what changed from each
@@ -30,7 +32,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use decide::{BlockId, CallId, InputView, Records, RunId, Seq, VersionView, View, Writer};
 use flow::agents::{Agents, Part};
-use flow::{CellSpec, Compiled, InputKind, Listed};
+use flow::{CellSpec, Compiled, InputKind};
 use work::sessions::{began_at, number_at, of_line, of_round};
 use work::{Ask, Back, Call, Fill, Given, Why, Work};
 
@@ -182,7 +184,7 @@ fn entered(
     situation.main = values.main.as_ref().map(|m| m.key().to_string());
     // What each datum fills, by its name.
     let mut filling: BTreeMap<&BlockId, Vec<Fill>> = BTreeMap::new();
-    let data = message::given(flow, words, cell);
+    let data = message::given(words, cell);
     let written = decide::versions(&records);
     for given in &data {
         let block = &given.block;
@@ -236,13 +238,7 @@ fn entered(
         };
         // A latest version the session holds is never sent again, though the session lacks the version the cell last
         // worked from: what changed since that one is sent in its place, where it is no longer than the latest.
-        let (stands, fills) = if given.list == Listed::Outputs {
-            // What the cell writes and is given by nothing else is sent only where the session lacks its latest.
-            match holds(latest.at) {
-                true => (Stands::Holds, Vec::new()),
-                false => (Stands::Lacks, whole(latest.at)),
-            }
-        } else if given.kind == InputKind::All && !lacking.is_empty() {
+        let (stands, fills) = if given.kind == InputKind::All && !lacking.is_empty() {
             datum.versions = lacking.iter().map(|v| version(v)).collect::<Result<_, String>>()?;
             let fills = lacking.iter().flat_map(|v| whole(v.at)).collect();
             let stands = if holds(all[0].at) {
