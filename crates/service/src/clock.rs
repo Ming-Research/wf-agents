@@ -52,3 +52,39 @@ impl Clock for TokioClock {
             .ok_or_else(|| "more time has passed than a time can hold".to_string())
     }
 }
+
+/// A stopwatch: how many nanoseconds have passed since a start of its own, by a clock that does not jump. The loop
+/// reads it to tell how long it took what came to it, which the clock of times cannot say: it counts milliseconds and
+/// is set by the system.
+pub trait Stopwatch: Send + Sync {
+    /// The nanoseconds since the stopwatch's start.
+    fn nanos(&self) -> u64;
+}
+
+/// The stopwatch of the runtime's own clock, which a test pauses and moves on.
+#[derive(Clone, Copy, Debug)]
+pub struct RuntimeStopwatch {
+    start: tokio::time::Instant,
+}
+
+impl RuntimeStopwatch {
+    /// A stopwatch that starts now.
+    pub fn new() -> Self {
+        RuntimeStopwatch {
+            start: tokio::time::Instant::now(),
+        }
+    }
+}
+
+impl Default for RuntimeStopwatch {
+    fn default() -> Self {
+        RuntimeStopwatch::new()
+    }
+}
+
+impl Stopwatch for RuntimeStopwatch {
+    fn nanos(&self) -> u64 {
+        // default: more than 584 years is no stretch a process lives, so the count saturates there.
+        u64::try_from(self.start.elapsed().as_nanos()).unwrap_or(u64::MAX)
+    }
+}

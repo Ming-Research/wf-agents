@@ -67,7 +67,10 @@ and those of its look.
 
 13. The view is all of the measures, each line of one watched by a monitor of its own, the simplest the mean and the
     spread of seven days, and a spike raises a warning. There is no part for what is out of the ordinary: the watching
-    is on the line itself, and a page where everything takes long to find is of no use.
+    is on the line itself, and a page where everything takes long to find is of no use. Of these measures the engine's own
+    load is on the page so far, by day and by route in the Load part (decision
+    the-engines-own-load-is-sampled-each-minute-and-what-records-hold-is-not); its monitors and its curves are still to
+    be built.
 
 14. The lines of every chart of numbers take their colours in one order of hues (Article 8).
 
