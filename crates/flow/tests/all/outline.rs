@@ -117,8 +117,8 @@ fn the_engineer_s_outline_holds_each_cell_in_order_with_what_reading_a_work_on_i
             "tree",
             "tree_entries",
             "test_times",
-            "fork_runs",
             "test_runs",
+            "fork_runs",
             "expected_files",
             "needs_testing"
         ]
