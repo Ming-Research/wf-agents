@@ -1855,6 +1855,8 @@ pub struct Tool {
     pub local: Option<LocalWords>,
     /// What it says of a request for the lock files, whatever the host.
     pub lock: Option<LockWords>,
+    /// What it says of the run it asks of the host and waits for, whatever kind of run and whoever asks.
+    pub run: Option<RunWords>,
     /// How the fast workflow is run for it, the same for every project.
     pub fast: Option<FastRun>,
 }
@@ -2091,6 +2093,9 @@ pub struct GithubWords {
     /// Said after a refusal of `[commit]` and of the tool's other checks of a request, since a commit is pushed only once
     /// a request is run.
     pub nothing_pushed: String,
+    /// The worktree is not on the work's branch, so that the last commit of the branch is not the one it holds: nothing
+    /// is run or pushed. `{dir}` the worktree, `{at}` where it is, `{branch}` the work's branch.
+    pub not_on_branch: String,
     /// Neither a test, a check nor a measurement is named, so nothing is run: `{measure}`
     /// what `measure` of the tool's places says of naming measurements, where the project declares any.
     pub none_named: String,
@@ -2136,6 +2141,35 @@ pub struct LocalWords {
     pub no_measure: String,
 }
 
+/// What `run_tests` and the check before a merge say where the run they ask of the host cannot be had: whatever the kind
+/// of the run, and whoever asks. `{...}` are filled in a run.
+#[derive(Clone, Debug, Deserialize)]
+pub struct RunWords {
+    /// The host refused to start the workflow: `{workflow}`, `{main}` the branch it runs on, `{commit}`, `{why}` what
+    /// the host said.
+    pub dispatch_refused: String,
+    /// The host listed no run of the call in the time a run may take to be listed: `{workflow}`, `{commit}`, `{waited}`
+    /// that time.
+    pub not_listed: String,
+    /// The run was queued for a runner none of whose kind is online, and the engine cancelled it: `{workflow}`,
+    /// `{commit}`, `{waited}` how long it waited, `{url}` the run, `{runner}` the kind of runner it asked for.
+    pub no_runner: String,
+    /// The same, where the engine could not tell whether a runner is online: also `{why}` what stopped it telling.
+    pub runner_unknown: String,
+    /// The runs the host lists first are not all of the workflow's, and the time the call began is not known, so that
+    /// whether the run was made cannot be told: `{workflow}`.
+    pub runs_unknown_began: String,
+    /// The host lists at most the latest runs made since a time, and the call began before the oldest of them: whether
+    /// the run was made cannot be told. `{workflow}`, `{most}` how many runs the host lists, `{since}` that oldest.
+    pub runs_window_passed: String,
+    /// The run's results artifact was found and could not be read: `{name}` the artifact, `{why}`.
+    pub artifact_unread: String,
+    /// The run uploaded no results artifact: `{name}`.
+    pub artifact_missing: String,
+    /// The results artifact could not be fetched: `{name}`, `{why}`.
+    pub artifact_not_fetched: String,
+}
+
 /// What `run_tests` says of a request for the lock files (`lock`), whatever the host. `{...}` are filled in a run.
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct LockWords {
@@ -2145,7 +2179,8 @@ pub struct LockWords {
     pub none_declared: String,
     /// A commit is named, and the lock files follow the branch's head: nothing was run.
     pub commit_named: String,
-    /// The worktree is not on the work's branch, `{why}`: nothing was run.
+    /// The worktree is not on the work's branch: nothing was run. `{dir}` the worktree, `{at}` where it is, `{branch}`
+    /// the work's branch.
     pub not_on_branch: String,
     /// A merge is under way in the worktree: nothing was run.
     pub merging: String,
@@ -2642,6 +2677,9 @@ pub struct CheckRefused {
     /// A merge begun in the worktree is not committed, and the engine takes back no merge it did not begin: `{main}` the
     /// main branch's name, `{changes}` what git says the worktree holds uncommitted.
     pub merging: String,
+    /// The worktree is not on the work's branch, where the check commits: `{dir}` the worktree, `{at}` where it is,
+    /// `{branch}` the work's branch.
+    pub not_on_branch: String,
 }
 
 /// A piece of a text of the engine's words: what is sent as written, or a place filled in a run, by its name.

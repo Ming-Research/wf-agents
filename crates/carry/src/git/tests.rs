@@ -1201,3 +1201,33 @@ async fn a_worktree_made_a_repository_of_its_own_is_refused_for_what_its_configu
     let refused = configuration(&repo.project, &started.place).await.expect_err("refused");
     assert!(refused.contains("filter.x.clean (local)"), "{refused}");
 }
+
+// git-symbolic-ref(1): `symbolic-ref --quiet HEAD` names the branch HEAD is on, and fails without a message where HEAD
+// is detached. The worktree is said to be off the work's branch with where it is and where it should be, and with no
+// sentence of any caller's: on the branch it is none, detached it is on `no branch`, and on another branch that one.
+#[tokio::test]
+async fn a_worktree_is_off_the_works_branch_by_where_it_is_and_where_it_should_be() {
+    let repo = Repo::new("true");
+    let started = start(&repo.project, &repo.place(WORK), "main", "main").await.unwrap();
+    let place = &started.place;
+    assert_eq!(on_branch(place).await, Ok(None));
+    let (dir, branch) = (place.dir.display().to_string(), place.reference());
+    run(&place.dir, &["switch", "-q", "-c", "elsewhere"]);
+    assert_eq!(
+        on_branch(place).await,
+        Ok(Some(OffBranch {
+            dir: dir.clone(),
+            at: "refs/heads/elsewhere".to_string(),
+            branch: branch.clone(),
+        }))
+    );
+    run(&place.dir, &["checkout", "-q", "--detach"]);
+    assert_eq!(
+        on_branch(place).await,
+        Ok(Some(OffBranch {
+            dir,
+            at: "no branch".to_string(),
+            branch,
+        }))
+    );
+}
