@@ -363,6 +363,55 @@ fn the_forks_of_a_work_read_back_as_written_each_with_its_round_and_what_it_took
     assert_eq!(count(&db.path, "fork_began"), 1);
 }
 
+// The head of the work each round of a line of tests began on reads back as written, with its run and its round, a round
+// that began where the branch held no change of its own included; and the table is only added to, as the others are.
+#[test]
+fn the_heads_rounds_began_on_read_back_as_written_and_are_only_added_to() {
+    let db = Db::new();
+    let mut store = db.open();
+    let number = first_work(&mut store);
+    let mut d = Driver::new();
+    d.wrote("request", Outsider::Person, None);
+    let (run, _) = d.under_way();
+    d.on(Event::BeganOn {
+        run,
+        round: 1,
+        head: Some("0123abc".to_string()),
+    });
+    d.end(wanting());
+    d.on(Event::BeganOn {
+        run,
+        round: 2,
+        head: None,
+    });
+    store.save(number, &d.work).expect("the work is saved with its heads");
+    let loaded = db.open().load(number).expect("the work loads");
+    assert_eq!(loaded.began_on, d.work.began_on);
+    let heads: Vec<(usize, Option<&str>)> = (loaded.began_on.iter()).map(|b| (b.round, b.head.as_deref())).collect();
+    assert_eq!(heads, [(1, Some("0123abc")), (2, None)]);
+    assert_eq!(loaded, d.work);
+    assert_eq!(count(&db.path, "began_on"), 2);
+
+    let kept = d.work;
+    let changes: [Change; 1] = [|w| {
+        let b = &mut w.began_on[0];
+        b.head = Some("4567def".to_string());
+        ("began_on", Entry::At(b.at))
+    }];
+    for change in changes {
+        let mut given = kept.clone();
+        let (table, entry) = change(&mut given);
+        refused(&db, &mut store, number, &given, table, entry, Divergence::Changed);
+    }
+    let removals: [Change; 1] = [|w| ("began_on", Entry::At(w.began_on.pop().expect("a head").at))];
+    for removal in removals {
+        let mut given = kept.clone();
+        let (table, entry) = removal(&mut given);
+        refused(&db, &mut store, number, &given, table, entry, Divergence::Missing);
+    }
+    assert_eq!(store.load(number), Ok(kept));
+}
+
 // A table the store holds is only added to: the moves a work made onto the versions of its flow, what its time went to
 // and the forks of its sessions are as refused where a save changes or lacks an entry as those of the records.
 #[test]

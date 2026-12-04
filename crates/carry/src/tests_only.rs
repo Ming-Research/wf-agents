@@ -2,14 +2,25 @@
 //! either kind: what its run changed of the work is held to the paths of the project's tests (`[tests] paths` of
 //! its declaration), which git takes as pathspecs.
 //!
-//! What the run changed is what the work itself changed from the version of the work's head the run began on, as the
-//! records keep it, to the work's head as the round ended: the files of the diff a round is given between two versions
-//! of the head, which leaves main's code out ([`head::base`]). With no version to begin on, the branch holding no change
-//! of its own as the run began, it begins where the branch left main. Where that diff is the whole change against main,
-//! the two heads not being comparable without main's code, the run changed only those of its files the two heads
-//! differ in. So a file a round that was sent back left changed is seen again as the next round ends, a file put back
-//! as main has it is a change, and what other lines committed before the run is not the run's. A return that asks for
-//! calls is held to it as well: taken, it ends its run, and the run entered for the results begins on the head it left.
+//! What the run changed is what the work itself changed from the head of the work the round began on, as the records
+//! keep it (`work::began_on`), to the work's head as the round ended: the files of the diff a round is given between two
+//! versions of the head, which leaves main's code out ([`head::base`]). The head a round began on is read from the
+//! branch as the round begins and kept before its program is started, never taken from the latest version of the head
+//! the records hold: while a cell that may change the work waits for results, what another cell commits is written as no
+//! version, and the latest one would be older than the branch. Where the round's run has no such record, as one that
+//! began before it was kept, the records' latest version of the head is what it began on, and with none, the branch
+//! holding no change of its own as the run began, it begins where the branch left main. Where that diff is the whole
+//! change against main, the two heads not being comparable without main's code, the run changed only those of its files
+//! the two heads differ in. A round that follows a round of the same run with none of another run between them begins
+//! on what that round began on, so that a file a round that was sent back left changed is seen again as the next round
+//! ends, a file put back as main has it is a change, and what other lines committed before the run is not the run's.
+//! After a round of another run, what that run committed is not the run's: the round begins on the branch as it then
+//! stands, and the files the run was sent back for stay its own until they are as the run began ([`outside_in_run`]).
+//! A round that failed has no return to send back, so no file it left changed outside the tests is held to the run:
+//! where a round of another run came after it, the next round begins on a branch that holds that file, and no record
+//! says where the failed round ended, which alone would tell the file from what the other run committed.
+//! A return that asks for calls is held to it as well: taken, it ends its run, and the run entered for the results
+//! begins on the branch as it stands.
 //!
 //! The look holds the line to its tests where nothing after it does, so a look that cannot be made fails the round,
 //! saying why, rather than take its change as tests. Git is run as the look at the protected paths runs it: the
@@ -18,6 +29,9 @@
 
 use std::collections::BTreeSet;
 use std::path::Path;
+
+use decide::RunId;
+use work::Work;
 
 use crate::git::{self, Place};
 use crate::head::{self, Base};
@@ -33,9 +47,9 @@ pub(crate) fn paths(declared: &flow::agents::Declaration) -> &[String] {
 }
 
 /// The path of each file the run changed that none of the paths of the project's `tests` takes in, in the order git
-/// gives them; or why it cannot be said. The run changed what the work itself changed from the version of its head it
-/// `began` on, none where there was none, to its head `now` as the round ended, none where the branch holds no change
-/// of its own; main being where the reference `main` holds it. A project that names no tests keeps the engine from
+/// gives them; or why it cannot be said. The run changed what the work itself changed from the head of the work it
+/// `began` on, none where the branch held no change of its own, to its head `now` as the round ended, none where the
+/// branch holds no change of its own; main being where the reference `main` holds it. A project that names no tests keeps the engine from
 /// starting ([`crate::system::faults`]), and is a look that cannot be made here.
 pub(crate) async fn outside(
     project: &Project,
@@ -71,6 +85,86 @@ pub(crate) async fn outside(
     Ok((changed.into_iter())
         .filter(|path| !within.contains(path) && ran.as_ref().is_none_or(|ran| ran.contains(path)))
         .collect())
+}
+
+/// What a round of a line that changes only the project's tests is counted from: the heads of the work it and its run
+/// began on, none being a branch that held no change of its own, and the files the run's earlier rounds were sent back
+/// for.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Counted {
+    /// The head of the work the round began on.
+    pub(crate) round: Option<String>,
+    /// The head of the work the run's first round began on.
+    pub(crate) run: Option<String>,
+    /// The path of each file the run's earlier rounds were sent back for ([`work::began_on::sent_back_for`]).
+    pub(crate) sent_back: Vec<String>,
+}
+
+impl Counted {
+    /// What the round of this number of the run is counted from, given where it began (`start`: the head of the work,
+    /// none for a branch with no change of its own, and none at all for a run that began before the heads rounds began
+    /// on were kept), and the latest version of the head the records hold (`latest`), which such a run is counted from.
+    pub(crate) fn of(
+        kept: &Work,
+        (run, number): (RunId, usize),
+        start: Option<Option<String>>,
+        latest: Option<&str>,
+    ) -> Counted {
+        let Some(round) = start else {
+            return Counted::from_head(latest.map(str::to_string));
+        };
+        let from = match number {
+            1 => round.clone(),
+            // default: a round that has its start has the entry of its run's first round, which it goes on from.
+            _ => work::began_on::run_began_on(kept, run).unwrap_or_else(|| round.clone()),
+        };
+        Counted {
+            round,
+            run: from,
+            sent_back: work::began_on::sent_back_for(kept, run, number),
+        }
+    }
+
+    /// A round and a run that began on the same head, with nothing to hold the round to but what it changed from there.
+    pub(crate) fn from_head(head: Option<String>) -> Counted {
+        Counted {
+            round: head.clone(),
+            run: head,
+            sent_back: Vec::new(),
+        }
+    }
+}
+
+/// The path of each file the round's run changed that none of the paths of the project's `tests` takes in, as
+/// [`outside`] finds them from the head the round began on, and, where another run's round came between the run's
+/// rounds, so that the round began on a head later than the run's, held to this besides: a file the run's earlier rounds
+/// were sent back for stays named while it is not as the run began (`outside` from the run's own start), and is named no
+/// longer once it is, and what the round itself changed is named as it is found. A file that the run was sent back for
+/// and another cell changed too is named however the run answers: the run began on a head from which only its own
+/// start tells the two apart. What a round that failed left changed is not held to the run there, as the account of
+/// this module says.
+pub(crate) async fn outside_in_run(
+    project: &Project,
+    place: &Place,
+    main: &str,
+    counted: &Counted,
+    now: Option<&str>,
+    tests: &[String],
+) -> Result<Vec<String>, String> {
+    let found = outside(project, place, main, counted.round.as_deref(), now, tests).await?;
+    if counted.round == counted.run || counted.sent_back.is_empty() {
+        return Ok(found);
+    }
+    let still = outside(project, place, main, counted.run.as_deref(), now, tests).await?;
+    let mut named: Vec<String> = (found.into_iter())
+        .filter(|path| !counted.sent_back.contains(path))
+        .collect();
+    for path in still {
+        if counted.sent_back.contains(&path) && !named.contains(&path) {
+            named.push(path);
+        }
+    }
+    Ok(named)
 }
 
 /// The path of each file that differs between the two, a commit or a tree first and a commit second, of those the
@@ -277,6 +371,161 @@ mod tests {
             found(&repo, &place, None).await,
             Ok(vec!["notes/a \"large\" note*.md".to_string()])
         );
+    }
+
+    /// What the round of a run is counted from, where the run's first round began on `run`, this round on `round`, and
+    /// the run's earlier rounds were sent back for these files.
+    fn counted(round: &Option<String>, run: &Option<String>, sent_back: &[&str]) -> Counted {
+        Counted {
+            round: round.clone(),
+            run: run.clone(),
+            sent_back: sent_back.iter().map(|path| path.to_string()).collect(),
+        }
+    }
+
+    // What a round is counted from is made of what the work keeps: the head the round began on, the head its run's
+    // first round began on (not the round before it), and the files the run's returns before it were sent back for. A
+    // run that began before heads were kept is counted from the latest head the records hold, and a branch that held no
+    // change of its own as a round began is a head too, not a missing record. Fails where the two heads are taken the
+    // one for the other, the run's head is the previous round's, a send-back is left out, or none is taken for no
+    // record. Microseconds, nothing run; the other tests of this module make `Counted` by hand, so none reaches this.
+    #[test]
+    fn what_a_round_is_counted_from_is_what_the_work_keeps_of_where_it_and_its_run_began_and_of_its_send_backs() {
+        let began = |at: u64, run: u64, round: usize, head: Option<&str>| work::BeganOn {
+            at: decide::Seq(at),
+            run: RunId(run),
+            round,
+            head: head.map(str::to_string),
+        };
+        let returned = |paths: &[&str]| work::Back::Returned {
+            dealt_with: Vec::new(),
+            handed: Vec::new(),
+            asks: Vec::new(),
+            found: (paths.iter())
+                .map(|path| decide::run::Unmet::NotATest { path: path.to_string() })
+                .collect(),
+            said: Box::default(),
+            engine: Vec::new(),
+            waits_for: None,
+            read: Vec::new(),
+            seen: Vec::new(),
+            protected: std::collections::BTreeMap::new(),
+            expected: std::collections::BTreeMap::new(),
+        };
+        let mut kept = Work {
+            began_on: vec![
+                began(3, 7, 1, Some("aaa")),
+                began(8, 7, 2, Some("bbb")),
+                began(9, 7, 3, Some("ccc")),
+                began(4, 8, 1, None),
+            ],
+            ..Work::default()
+        };
+        kept.back.insert((RunId(7), 1), returned(&["x.rs"]));
+        kept.back.insert((RunId(7), 2), returned(&["y.rs"]));
+        kept.back.insert((RunId(9), 1), returned(&["other.rs"]));
+        let of = |run: u64, number: usize, start: Option<Option<&str>>, latest: Option<&str>| {
+            let start = start.map(|head| head.map(str::to_string));
+            Counted::of(&kept, (RunId(run), number), start, latest)
+        };
+        let some = |head: &str| Some(head.to_string());
+        // The third round: the head it began on, the run's first round's, and what the returns before it said.
+        assert_eq!(
+            of(7, 3, Some(Some("ccc")), Some("zzz")),
+            counted(&some("ccc"), &some("aaa"), &["x.rs", "y.rs"])
+        );
+        // The first round began where its run did, and nothing was sent back before it.
+        assert_eq!(
+            of(7, 1, Some(Some("aaa")), Some("zzz")),
+            counted(&some("aaa"), &some("aaa"), &[])
+        );
+        // A run that began before heads were kept has no start: it is counted from the latest head the records hold.
+        assert_eq!(of(7, 2, None, Some("zzz")), Counted::from_head(some("zzz")));
+        // A branch that held no change of its own as the run began is a head that is none, which is not no record.
+        assert_eq!(of(8, 1, Some(None), Some("zzz")), counted(&None, &None, &[]));
+    }
+
+    /// What the round changed outside the tests as it ends, counted from `counted`.
+    async fn found_in_run(repo: &Repo, place: &Place, counted: &Counted) -> Result<Vec<String>, String> {
+        let now = work_head(place).await;
+        outside_in_run(&repo.project, place, "main", counted, now.as_deref(), &tests()).await
+    }
+
+    // A round after a round of another run begins on the branch as it then stands: what that run committed is none of
+    // this round's, and the file the run's first round was sent back for is still named. Counted from where the run
+    // began, the other run's file would be named too.
+    #[tokio::test]
+    async fn what_another_run_committed_between_two_rounds_is_not_the_runs_and_what_it_was_sent_back_for_is() {
+        let (repo, place) = started().await;
+        let run = work_head(&place).await;
+        commits(&place.dir, "notes.md", "A note.\n");
+        commits(&place.dir, "crates/greeting/tests/names.rs", "#[test] fn greets() {}\n");
+        commits(&place.dir, "src/lib.rs", "pub fn greet() {}\n");
+        let round = work_head(&place).await;
+        commits(
+            &place.dir,
+            "crates/greeting/tests/more.rs",
+            "#[test] fn greets_more() {}\n",
+        );
+        let counted = counted(&round, &run, &["notes.md"]);
+        assert_eq!(
+            found_in_run(&repo, &place, &counted).await,
+            Ok(vec!["notes.md".to_string()])
+        );
+        let mut from_the_run = found(&repo, &place, run.as_deref()).await.unwrap();
+        from_the_run.sort();
+        assert_eq!(
+            from_the_run,
+            ["notes.md", "src/lib.rs"],
+            "counted from where the run began"
+        );
+    }
+
+    // The file the run was sent back for is named no longer once it is as the run began, and the other run's file is
+    // none of the run's however the round touches the files.
+    #[tokio::test]
+    async fn a_file_the_run_was_sent_back_for_is_named_no_longer_once_it_is_as_the_run_began() {
+        let (repo, place) = started().await;
+        let run = work_head(&place).await;
+        commits(&place.dir, "notes.md", "A note.\n");
+        commits(&place.dir, "src/lib.rs", "pub fn greet() {}\n");
+        let round = work_head(&place).await;
+        removes(&place.dir, "notes.md");
+        commits(&place.dir, "crates/greeting/tests/names.rs", "#[test] fn greets() {}\n");
+        let counted = counted(&round, &run, &["notes.md"]);
+        assert_eq!(found_in_run(&repo, &place, &counted).await, Ok(Vec::new()));
+        // A file the round itself changes beside the tests is named, with the one it was sent back for.
+        commits(&place.dir, "Cargo.lock", "# A lock.\n");
+        commits(&place.dir, "notes.md", "A note again.\n");
+        assert_eq!(
+            found_in_run(&repo, &place, &counted).await,
+            Ok(vec!["Cargo.lock".to_string(), "notes.md".to_string()])
+        );
+    }
+
+    // A round that begins where its run did, or whose run was sent back for nothing, is counted from where it began and
+    // looks once.
+    #[tokio::test]
+    async fn a_round_of_a_run_with_no_other_run_between_is_counted_from_where_it_began() {
+        let (repo, place) = started().await;
+        commits(&place.dir, "src/lib.rs", "pub fn greet() {}\n");
+        let run = work_head(&place).await;
+        commits(&place.dir, "notes.md", "A note.\n");
+        let mid = work_head(&place).await;
+        commits(&place.dir, "crates/greeting/tests/names.rs", "#[test] fn greets() {}\n");
+        let now = work_head(&place).await;
+        let tests = tests();
+        let same = counted(&run, &run, &["notes.md"]);
+        let look = outside_in_run(&repo.project, &place, "main", &same, now.as_deref(), &tests);
+        let (named, starts) = crate::git::tests::starts::counted(&repo, look).await;
+        assert_eq!(named, Ok(vec!["notes.md".to_string()]));
+        crate::git::tests::starts::made(&starts, &[("git read", 6)]);
+        // Where another run came between but the run was sent back for nothing, one look is made as well.
+        let none = counted(&mid, &run, &[]);
+        let look = outside_in_run(&repo.project, &place, "main", &none, now.as_deref(), &tests);
+        let (named, starts) = crate::git::tests::starts::counted(&repo, look).await;
+        assert_eq!(named, Ok(Vec::new()));
+        crate::git::tests::starts::made(&starts, &[("git read", 6)]);
     }
 
     #[tokio::test]

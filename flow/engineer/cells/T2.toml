@@ -27,6 +27,8 @@ design tree.
    inputs too many to list (a parser, a checker, a compiler, a runtime, the reading of a data format, concurrency,
    security) and a wrong result would pass the engineer's own tests; no for wording, comments, documents, dead code
    removed, renames, layout, and a fixed set of forms or cases that tests list.
+7. Does the reason of each file in `expected_files` show that the new value is what the plan or a specification gives,
+   not what the code prints? Read the file's change with git, from main to `head`.
 
 In the why of `test_ok`, answer each question by its number: what you checked and what you found. In the why of
 `needs_testing`, give the kind the change touches, or say that it touches none. A question you did not check is a point:
@@ -36,7 +38,7 @@ return. Once you have said yes to `needs_testing`, keep it while the part of the
 there.
 '''
 watches = ["change", "test_review"]
-reads = ["plan", "background", "tree", "tree_entries", "test_times", "test_runs"]
+reads = ["plan", "background", "tree", "tree_entries", "test_times", "test_runs", "expected_files"]
 outputs = ["test_review", "test_ok", "needs_testing"]
 must_write = ["test_ok", "needs_testing"]
 
@@ -65,5 +67,6 @@ tests = "last_and_latest"
 head = "last_and_latest"
 background = "latest"
 test_times = "latest"
+expected_files = "latest"
 # One version for each call of `run_tests`, so that each is given once.
 test_runs = "all"

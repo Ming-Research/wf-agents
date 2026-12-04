@@ -43,6 +43,7 @@ fn engineer() -> Compiled {
             "start",
             "head",
             "test_times",
+            "expected_files",
             "test_runs",
             "tree",
             "words",
@@ -103,7 +104,7 @@ fn of(line: &str) -> String {
         std::path::Path::new("/x/T"),
         &[],
     );
-    let your_line = permissions.told(&beside.your_line, protected, tests);
+    let your_line = permissions.told(&beside.your_line, protected, tests, declaration.expected());
     let filling = filling(&settings, &beside, &declaration);
     of_line(&beside, &declaration, &filling, &flow, cell, &your_line, project).expect("it is made")
 }
@@ -133,7 +134,8 @@ fn a_lines_system_prompt_holds_its_parts_in_their_order_with_the_settings_they_n
     assert!(engineer.starts_with(order[0]), "{engineer}");
     assert!(
         engineer.contains(
-            "worktree of the work's own branch. Make your changes there and commit them there. The project protects \
+            "worktree of the work's own branch. Make your changes there and commit them there. The project's expected \
+             values are `crates/carry/tests/fixtures/` and `crates/flow/tests/project/`. The project protects \
              `AGENTS.md`, "
         ),
         "{engineer}"
@@ -159,6 +161,10 @@ fn a_lines_system_prompt_holds_its_parts_in_their_order_with_the_settings_they_n
     );
     assert!(
         engineer.contains("\n- `protected_changes`: for each file the project protects"),
+        "{engineer}"
+    );
+    assert!(
+        engineer.contains("\n- `expected_changes`: for each file of the project's expected values"),
         "{engineer}"
     );
     for named in [
@@ -217,7 +223,7 @@ fn no_system_prompt_tells_what_a_marked_block_is_and_every_one_tells_what_a_poin
 }
 
 // The tester's line changes only the project's tests, as its file says: its system prompt tells it so, with the paths
-// its declaration names for them, and the paths the project protects after them.
+// its declaration names for them, and the paths of its expected values and those the project protects after them.
 #[test]
 fn the_testers_system_prompt_says_it_changes_only_the_projects_tests() {
     let tester = of("tester");
@@ -227,7 +233,8 @@ fn the_testers_system_prompt_says_it_changes_only_the_projects_tests() {
     assert!(
         tester.contains(
             "`:(glob)client/**/fixtures.ts` match. If a test must go into another file, say so in what you hand in. \
-             The project protects `AGENTS.md`, "
+             The project's expected values are `crates/carry/tests/fixtures/` and `crates/flow/tests/project/`. The \
+             project protects `AGENTS.md`, "
         ),
         "{tester}"
     );
@@ -259,8 +266,9 @@ fn a_line_that_changes_only_the_tests_of_a_project_that_names_none_is_the_projec
     }
 }
 
-// What the run of a line that changes only the project's tests changed is read from the version of the work's head it
-// began on: a flow with no block of the work's head keeps the engine from starting, said of the line.
+// What the run of a line that changes only the project's tests changed is, where it began before the heads its rounds
+// began on were kept, read from the version of the work's head the records hold: a flow with no block of the work's
+// head keeps the engine from starting, said of the line.
 #[test]
 fn a_line_that_changes_only_the_tests_of_a_flow_with_no_head_is_refused_as_the_engine_starts() {
     let mut flow = engineer();

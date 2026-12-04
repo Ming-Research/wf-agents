@@ -33,6 +33,20 @@ pub(crate) async fn at(dir: &Path, head: String, main: &str) -> Result<(String, 
     }
 }
 
+/// The work's head as the branch of the place stands now, main being where the reference `main` holds it; none where the
+/// branch holds no change of its own. The branch is read as it is, whatever the records hold of the head: while a cell
+/// that may change the work waits for results, no read of another cell writes a version of it. The repository's
+/// configuration is refused first by whoever asks, as the read of a merge works out runs its merge drivers.
+pub(crate) async fn now(place: &Place, main: &str) -> Result<Option<String>, String> {
+    let names = [format!("{}^{{commit}}", place.reference())];
+    let found = git::objects(&place.dir, &names).await?;
+    let Some(Some(branch)) = found.into_iter().next() else {
+        return Err(format!("{} names no commit", place.reference()));
+    };
+    let (head, on_main) = at(&place.dir, branch, main).await?;
+    Ok((!on_main).then_some(head))
+}
+
 /// The content of the work's new version of its head after `last`, the latest there is: the work's head, where it is not
 /// what `last` says; none where it is, or where there is no version yet and the branch holds no change of its own, the
 /// head being a commit on main, as a work's branch is as it starts. The branch's head is `head`, as [`at`] takes it.

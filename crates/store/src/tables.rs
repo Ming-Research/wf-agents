@@ -13,9 +13,9 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use work::timed::{Base, Job, Reading, Short, ShortHow, ShortOfTime, Source, Step, Test};
 use work::{
-    Filled, ForkBegan, Forked, KeptTime, LaunchId, LeftBehind, Measured, Measures, MergeSent, MergeSettled, Merged,
-    Moment, Observed, OnFlow, Pinged, Pulled, Ran, RanOn, Remark, SaidSession, Session, Spent, Talked, Time, Timed,
-    Work,
+    BeganOn, Filled, ForkBegan, Forked, KeptTime, LaunchId, LeftBehind, Measured, Measures, MergeSent, MergeSettled,
+    Merged, Moment, Observed, OnFlow, Pinged, Pulled, Ran, RanOn, Remark, SaidSession, Session, Spent, Talked, Time,
+    Timed, Work,
 };
 
 use crate::{Divergence, Entry, Fault, WorkNumber, cached, execute};
@@ -619,6 +619,19 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
             })
         },
     )?;
+    out.began_on = rows(
+        db,
+        "SELECT at, run, round, head FROM began_on WHERE work = ?1 ORDER BY at",
+        w,
+        |row| {
+            Ok(BeganOn {
+                at: Seq(row.get(0)?),
+                run: RunId(row.get(1)?),
+                round: row.get(2)?,
+                head: row.get(3)?,
+            })
+        },
+    )?;
     out.forked = rows(
         db,
         "SELECT at, run, round, usd_micros, uncached_tokens, cache_written_tokens, cached_tokens, output_tokens, \
@@ -1013,6 +1026,7 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
     })?;
     let pinged = grown("pinged", &held.pinged, &given.pinged, |p| Entry::At(p.at))?;
     let fork_began = grown("fork_began", &held.fork_began, &given.fork_began, |f| Entry::At(f.at))?;
+    let began_on = grown("began_on", &held.began_on, &given.began_on, |b| Entry::At(b.at))?;
     let forked = grown("forked", &held.forked, &given.forked, |f| Entry::At(f.at))?;
     let pulls = grown("pulls", &held.pulls, &given.pulls, |p| Entry::At(p.at))?;
     let merges = grown("merges", &held.merges, &given.merges, |m| Entry::At(m.at))?;
@@ -1436,6 +1450,13 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
             db,
             "INSERT INTO fork_began (work, at, run, round, n) VALUES (?1, ?2, ?3, ?4, ?5)",
             params![w, f.at.0, f.run.0, f.round, f.n],
+        )?;
+    }
+    for b in began_on {
+        execute(
+            db,
+            "INSERT INTO began_on (work, at, run, round, head) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![w, b.at.0, b.run.0, b.round, b.head],
         )?;
     }
     for f in forked {

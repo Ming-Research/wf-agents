@@ -122,6 +122,7 @@ fn what_the_engine_says_to_every_agent_is_read_from_its_files_beside_the_flows()
     for (said, key) in [
         (&read.your_line.reads_only, "reads_only"),
         (&read.your_line.tests_only, "tests_only"),
+        (&read.your_line.expected, "expected"),
         (&read.your_line.protected_read, "protected_read"),
         (&read.your_line.say, "say"),
     ] {

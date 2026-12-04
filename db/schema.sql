@@ -947,6 +947,19 @@ CREATE TABLE merge_settled (
     FOREIGN KEY (work, sent) REFERENCES merge_sent (work, at)
 );
 
+-- A round of a line that changes only the project's tests began on this head of the work (`head`, whole; NULL where the
+-- branch held no change of its own), which its carrier read and the engine kept before the round's program was started:
+-- what the round changed is counted from it. A round kept before this was kept has none.
+CREATE TABLE began_on (
+    work INTEGER NOT NULL REFERENCES works (number),
+    at INTEGER NOT NULL,
+    run INTEGER NOT NULL,
+    round INTEGER NOT NULL,
+    head TEXT,
+    PRIMARY KEY (work, at),
+    UNIQUE (work, run, round)
+);
+
 -- A call of `run_tests` whose tests the budget of the project's fast workflow kept from running to their end: the
 -- engine refused it before anything ran, its tests known by the medians of their times in the project's earlier fast
 -- runs to take longer than the budget, or the run stopped a test as the budget ran out and did not start those after

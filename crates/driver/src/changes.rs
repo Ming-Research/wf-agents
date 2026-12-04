@@ -422,8 +422,8 @@ pub fn merge_under_way(flow: &Compiled, work: &Work) -> bool {
         .is_some_and(|last| work.run_under_way(&last.id).is_some())
 }
 
-/// Whether the merge of a work whose last cell has a run open may be on main: the merge request the engine sent last has
-/// no answer, or its answer is that it landed ([`Unchangeable::MergeInDoubt`], [`Unchangeable::MergeLanded`]).
+/// Whether the merge of a work whose last cell has a run open may be on main: a merge request the engine sent has no
+/// answer, or the answer of one is that it landed ([`Unchangeable::MergeInDoubt`], [`Unchangeable::MergeLanded`]).
 pub fn merge_may_have_landed(flow: &Compiled, work: &Work) -> bool {
     merging(flow, work) && work.merge_may_have_landed()
 }

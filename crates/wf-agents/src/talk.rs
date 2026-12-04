@@ -3490,8 +3490,13 @@ fn waited(waited: &Waited, fit: Fit) -> String {
             let by: Vec<String> = by.iter().map(maker).collect();
             format!("{}: {}", by.join(" or "), fit.text(words))
         }
-        Waited::Limit { runs } => {
-            format!("the owner to let it go on, its last {runs} runs having each been for what a cell after it wrote")
+        Waited::Limit { runs, by } => {
+            let times = if *runs == 1 {
+                "once".to_string()
+            } else {
+                format!("{runs} times in a row")
+            };
+            format!("the owner to let it go on, {by} having sent it back {times}")
         }
         Waited::Calls { runs } => format!(
             "the owner to let it go on, its last {runs} runs having each asked for calls and dealt with nothing"
@@ -5349,6 +5354,24 @@ mod tests {
         assert!(
             waited(&Waited::Agents { outage }, Fit::Whole).starts_with("the agents' rounds to begin again, as "),
             "a wait no round goes first in says its cause"
+        );
+    }
+
+    // A cell at its limit of send-backs names the cell that sent it back, and a single send is said once, not "1 times".
+    // Fails where the sender is left out or the count is said as it is for a row.
+    #[test]
+    fn a_cell_at_its_limit_of_send_backs_names_the_cell_that_sent_it_back() {
+        let limit = |runs| Waited::Limit {
+            runs,
+            by: "T2".to_string(),
+        };
+        assert_eq!(
+            waited(&limit(3), Fit::Whole),
+            "the owner to let it go on, T2 having sent it back 3 times in a row"
+        );
+        assert_eq!(
+            waited(&limit(1), Fit::Whole),
+            "the owner to let it go on, T2 having sent it back once"
         );
     }
 

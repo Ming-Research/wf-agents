@@ -63,7 +63,7 @@ const doing = (now: Now, waits: Wait[] = []): Pick<Summary, 'state' | 'now' | 'c
 
 const limit: Wait = {
   key: 'limit',
-  why: 'The cell ran 3 times in a row for what a cell after it wrote, which is its limit.',
+  why: '`review` sent the cell back, 3 in a row, which is its limit.',
   ends: { kind: 'letGo', cell: 'merge' },
 };
 
@@ -88,7 +88,7 @@ describe('what a work does now, in words', () => {
     );
     // What waits on the owner is still said first, and the broken state is not hidden by it.
     expect(nowWords(doing({ kind: 'broken', words: 'the driver names no turn' }, [limit]))).toBe(
-      'Waiting for you · The cell ran 3 times in a row for what a cell after it wrote, which is its limit. the driver names no turn',
+      'Waiting for you · review sent the cell back, 3 in a row, which is its limit. the driver names no turn',
     );
     expect(nowWords(doing({ kind: 'round', cell: 'implement', run: 5, round: 2, since }))).toBe('Running · implement');
     // A paused or held work names the cell it would go on at, as the engine names it.
@@ -110,8 +110,8 @@ describe('what a work does now, in words', () => {
       'Waiting for you · plan · The engine paused the work. The agent could not start.',
     );
     // The cell is said once, in its place: the reason beside it does not name it.
-    const atLimit = nowWords(doing({ kind: 'waits', at: 'merge', on: [precondition, { kind: 'limit', runs: 3 }] }, [limit]));
-    expect(atLimit).toBe('Waiting for you · merge · The cell ran 3 times in a row for what a cell after it wrote, which is its limit.');
+    const atLimit = nowWords(doing({ kind: 'waits', at: 'merge', on: [precondition, { kind: 'limit', runs: 3, by: 'review' }] }, [limit]));
+    expect(atLimit).toBe('Waiting for you · merge · review sent the cell back, 3 in a row, which is its limit.');
     expect(atLimit.split('merge').length).toBe(2);
     // Two reasons are two sentences, a name in backticks said bare on the line.
     const ruling: Wait = {
@@ -373,6 +373,9 @@ describe('what a work does now, in words', () => {
     expect(waitedWords(question)).toBe("the owner's answer to a question");
     expect(waitedWords(tool)).toBe('the result of the tool shell');
     expect(waitedWords(returns)).toBe('the owner to let the run go on: it reached its limit, 2 returns sent back');
+    // A cell at its limit of send-backs names the cell that sent it back; one send is said once, not "1 times".
+    expect(waitedWords({ kind: 'limit', runs: 3, by: 'T2' })).toBe('the owner to let the cell go on: T2 sent it back 3 times in a row');
+    expect(waitedWords({ kind: 'limit', runs: 1, by: 'T2' })).toBe('the owner to let the cell go on: T2 sent it back once');
     expect(waitedWords(precondition)).toBe('The owner approved the merge, which the owner can make hold');
     expect(waitedWords(dependencies)).toBe('#5 and #7');
     expect(waitedWords(settled)).toBe(

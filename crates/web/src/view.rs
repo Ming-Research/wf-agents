@@ -141,7 +141,7 @@ pub struct Flow {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Limits {
-    /// How many runs of a cell in a row may be ways round before the work waits for the owner.
+    /// How many times in a row one cell may send a cell back before the work waits for the owner.
     pub runs: u32,
     /// How often a return may be sent back within one run.
     pub returns: u32,

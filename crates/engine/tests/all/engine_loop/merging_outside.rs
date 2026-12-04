@@ -124,7 +124,7 @@ fn a_merge_outside_the_engine_is_refused_once_the_engines_own_merge_landed_and_n
     };
     let landed = Event::MergeSettled {
         pull: 7,
-        checked: Some("c0ffee".to_string()),
+        checked: "c0ffee".to_string(),
         landed: true,
     };
     let (mut w, merge) = merging();

@@ -6,6 +6,7 @@ mod asking;
 mod dialogue_marks;
 mod groups;
 mod merging;
+mod sent_back;
 mod single;
 
 use std::path::Path;
@@ -46,6 +47,7 @@ fn compiled(source: &Source) -> Compiled {
             "start",
             "head",
             "test_times",
+            "expected_files",
             "test_runs",
             "tree",
         ]),

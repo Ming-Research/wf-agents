@@ -1,0 +1,13 @@
+# The work's account of each file of the project's expected values (`[tests] expected` of its declaration), by its path:
+# why the new value is what the code should give. As a round of a line that may change the work ends, a return that does
+# the cell's work is sent back for each such file the work's branch changes and that neither this field nor an earlier
+# return says why of, as the file's change is now (`unexplained_expected` in `../sent_back.toml`). The test review is
+# given each changed file with its reason (`../../../data/expected_files.toml`).
+told = "listed"
+words = '''
+`expected_changes`: for each file of the project's expected values that a round of yours changes, say under its path why
+  the new value is what the code should give. A reason holds for the file's change as it is when you give it.'''
+
+[shape]
+type = "object"
+additionalProperties = { type = "string" }

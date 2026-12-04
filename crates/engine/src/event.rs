@@ -36,8 +36,9 @@ pub enum Event {
         block: BlockId,
         content: String,
     },
-    /// The owner let the cell go on at its limit: the work waits at the cell for the owner, its last runs in a row
-    /// having reached the cell's limit of ways round or of runs that only ask. Anywhere else it is refused
+    /// The owner let the cell go on at its limit: the work waits at the cell for the owner, one cell having sent it back
+    /// as many times in a row as the cell's limit allows, or its last runs in a row, that only ask, having reached the
+    /// limit of calls. Anywhere else it is refused
     /// ([`Refused::NotAtItsLimit`]).
     LetGo { cell: CellId },
     /// The work was paused: by the owner, who may say why and the items it waits for, or by the engine itself, for this
@@ -160,6 +161,14 @@ pub enum Event {
     /// The program of the try of this number of the round of the run that is under way said the session it runs in by
     /// this id, its own.
     SaidSession { run: RunId, attempt: usize, id: String },
+    /// The round of this number of the run that is under way of a line that changes only the project's tests begins on
+    /// this head of the work, which the carrier says before the round's program is started; none where the branch holds
+    /// no change of its own. Kept with the work once for each round: what the round changed is counted from it.
+    BeganOn {
+        run: RunId,
+        round: usize,
+        head: Option<String>,
+    },
     /// A keep-warm ping of the session of this number of the line ended, having taken this, or failed for this
     /// reason, as [`Effect::Ping`] asked.
     Pinged {
@@ -186,13 +195,13 @@ pub enum Event {
     /// request.
     MergeSent { pull: u64, checked: String },
     /// The engine learned for certain whether a merge request it sent for this pull request landed: the latest that has
-    /// no answer kept, and that asked to merge `checked` where that is named. Kept with the work as that request's
-    /// answer; said where there is no such request, it is kept for none.
-    MergeSettled {
-        pull: u64,
-        checked: Option<String>,
-        landed: bool,
-    },
+    /// no answer kept, and that asked to merge the commit `checked`. Kept with the work as that request's answer; said
+    /// where there is no such request, it is kept for none.
+    MergeSettled { pull: u64, checked: String, landed: bool },
+    /// The engine learned for certain that no merge request it sent for this pull request landed or can: every request
+    /// for it that has no answer kept is answered as not landed, each in an entry of its own. Said where none waits, it
+    /// is kept for none.
+    MergesNotLanded { pull: u64 },
     /// The host of the work's repository read a run of the project's CI, which a call of `run_tests` or a round of the
     /// check asked for, and says how long its tests and jobs took, or that it gives no time: kept with the work where
     /// the same run is not kept already.
@@ -227,8 +236,9 @@ pub struct Came {
     /// What was found wrong with it as it was read against the cell it was entered for, which only its reading can
     /// see, in the order found: the run's check names these first, with everything else wrong with it.
     pub found: Vec<Unmet>,
-    /// What it says beside its work.
-    pub said: Said,
+    /// What it says beside its work. Boxed, so that [`Event::Returned`] is not much larger than the other events (the
+    /// lint `large_enum_variant`).
+    pub said: Box<Said>,
     /// What the engine itself asks the owner as the round ends, from what it found of the work then, such as a change
     /// of a path the project protects: no word of the agent's, and so no question the return is held to or let off for.
     /// It is recorded as the round's end is taken, whether or not the return is.
@@ -252,6 +262,10 @@ pub struct Came {
     /// Why the return says the work changes each file the project protects, by the file's path, as the agent wrote it:
     /// kept with the return, so that a return after it that is sent back for something else need not say it again.
     pub protected: BTreeMap<String, String>,
+    /// Each file of the project's expected values that the work's branch changes as the round ends, of which the return,
+    /// or an earlier return of the work for the file's change as it was then, says why, kept with the return so that a
+    /// later one need not say it again while the file's change is the same.
+    pub expected: BTreeMap<String, work::Explained>,
     /// The line the history of the run's cell gives, as the round ends, for how many of its runs in a row may each ask
     /// for calls and deal with nothing: kept with the round's end, where the walk reads it. None where the history
     /// gives none.

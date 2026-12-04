@@ -24,7 +24,7 @@ fn held() -> (Db, Store, WorkNumber, Work) {
     });
     d.on(Event::MergeSettled {
         pull: 7,
-        checked: Some("0123abc".to_string()),
+        checked: "0123abc".to_string(),
         landed: true,
     });
     held_as(d.work)

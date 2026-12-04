@@ -240,10 +240,10 @@ fn words_to_r1_while_its_question_waits_reach_it_and_its_message_holds_them_unde
         reasons: Default::default(),
     };
     let came = Came {
-        said: Said {
+        said: Box::new(Said {
             questions: vec![asked],
             ..Said::default()
-        },
+        }),
         ..Came::default()
     };
     sim.returns(&round, came, 0);
@@ -634,10 +634,10 @@ fn each_question_and_each_answer_is_a_version_of_the_asking_cell_s_questions_giv
     let (mut sim, round) = until("R1");
     tried(&mut sim, &round);
     let came = Came {
-        said: Said {
+        said: Box::new(Said {
             questions: vec![naming()],
             ..Said::default()
-        },
+        }),
         ..Came::default()
     };
     sim.returns(&round, came, 0);
@@ -836,10 +836,10 @@ fn an_answer_to_an_option_written_with_a_full_stop_of_its_own_is_not_given_a_sec
         reasons: Default::default(),
     };
     let came = Came {
-        said: Said {
+        said: Box::new(Said {
             questions: vec![question],
             ..Said::default()
-        },
+        }),
         ..Came::default()
     };
     sim.returns(&round, came, 0);
@@ -1141,10 +1141,10 @@ fn a_round_whose_cell_waits_is_told_no_block_it_hands_in_every_time_and_no_verdi
     let (mut sim, research) = until("R1");
     tried(&mut sim, &research);
     let came = Came {
-        said: Said {
+        said: Box::new(Said {
             questions: vec![naming()],
             ..Said::default()
-        },
+        }),
         ..Came::default()
     };
     sim.returns(&research, came, 0);

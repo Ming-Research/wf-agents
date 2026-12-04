@@ -491,6 +491,46 @@ async fn a_carrier_waiting_to_see_a_merge_request_kept_is_answered_that_it_was_a
     );
 }
 
+// The head a round of a line of tests began on is waited for as a merge request is: the carrier is answered that it was
+// kept once the work keeps it, and that it was not where the work refuses it, a round that is none under way, which
+// pauses the work, saying why. Fails where the answer is `true` for a head the work refused, or the head is kept for no
+// round, or where `kept_count` counts the work's merge requests for it.
+#[tokio::test(start_paused = true)]
+async fn a_carrier_waiting_to_see_the_head_a_round_began_on_kept_is_answered_that_it_was_and_that_it_was_not_where_the_work_refused_it()
+ {
+    let (mut service, _rigs, _dir) = rigged();
+    let (_, work) = add_to(&mut service, new_item("Greet the user", &[]));
+    assert!(act_on(&mut service, work, Act::Resume).0.is_ok());
+    let (run, round) = {
+        let kept = service.driver().work(work).expect("the work");
+        let last = kept.work.records.rounds.last().expect("a round began");
+        let number = kept.work.records.rounds.iter().filter(|r| r.run == last.run).count();
+        (last.run, number)
+    };
+    let asks = |service: &mut Service, round: usize| {
+        let (kept, answer) = oneshot::channel();
+        let head = Some("0123abc".to_string());
+        let event = Event::BeganOn { run, round, head };
+        service
+            .take(Message::HappenedAndKept { work, event, kept })
+            .expect("the loop takes it");
+        answer
+    };
+    let heads = |service: &Service| service.driver().work(work).expect("the work").work.began_on.len();
+    let mut answer = asks(&mut service, round);
+    assert_eq!(answer.try_recv(), Ok(true), "the work kept it");
+    assert_eq!(heads(&service), 1);
+    let mut answer = asks(&mut service, round + 5);
+    assert_eq!(
+        answer.try_recv(),
+        Ok(false),
+        "the work refused it: no such round is under way"
+    );
+    assert_eq!(heads(&service), 1, "kept for no round");
+    let (by, _) = pause_of(&service, work).expect("the work is paused, as for any event it refuses");
+    assert_eq!(by, decide::Pauser::Engine);
+}
+
 // What the store did not take is given again in the order it came: where the first is not taken again, what came after
 // it waits behind it, and is not kept before it. Fails where an event is given again while one that came before it is
 // held, which keeps the later one first.

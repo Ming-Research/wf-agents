@@ -242,7 +242,7 @@ fn merge_round_failed_after_sending(h: &mut H, work: WorkNumber, answered: Optio
             work,
             Event::MergeSettled {
                 pull: 7,
-                checked: Some("c0ffee".to_string()),
+                checked: "c0ffee".to_string(),
                 landed,
             },
         );
@@ -295,14 +295,46 @@ fn a_cancel_asked_while_the_merge_request_has_no_answer_is_refused_and_taken_onc
         unchangeable(a, Unchangeable::MergeInDoubt)
     );
     assert!(h.d().work(wa).unwrap().work.records.cancelled().is_none());
+    h.on(wa, Event::MergesNotLanded { pull: 7 });
+    let (changed, todos) = h.changes(vec![(a, Asked::Cancel)]).expect("the cancel is taken");
+    assert_eq!(changed, [true]);
+    h.released(todos);
+    assert_eq!(h.decision(wa), Decision::Ended(End::Cancelled));
+}
+
+// A request with no answer stays in doubt where a later request of the pull request was answered as not landed, as one
+// GitHub refused is: the first may still land, and a cancel is refused until it is answered too. Fails where the later
+// answer ends the doubt, which records the work as cancelled with the merge on main.
+#[test]
+fn a_cancel_is_refused_while_an_earlier_merge_request_has_no_answer_whatever_a_later_one_was_answered() {
+    let mut h = H::new();
+    let (a, wa) = h.add(new_item("a", &[], "short"));
+    h.let_on(wa);
+    h.hands_in(wa, &[("plan", None)]);
+    merge_round_failed_after_sending(&mut h, wa, None);
+    // A second request, which GitHub refused: answered as not landed.
+    h.on(
+        wa,
+        Event::MergeSent {
+            pull: 7,
+            checked: "c0ffee".to_string(),
+        },
+    );
     h.on(
         wa,
         Event::MergeSettled {
             pull: 7,
-            checked: None,
+            checked: "c0ffee".to_string(),
             landed: false,
         },
     );
+    assert_eq!(
+        refused(&mut h, vec![(a, Asked::Cancel)]),
+        unchangeable(a, Unchangeable::MergeInDoubt)
+    );
+    assert!(h.d().work(wa).unwrap().work.records.cancelled().is_none());
+    // GitHub says no request of the pull request landed or can: the doubt ends.
+    h.on(wa, Event::MergesNotLanded { pull: 7 });
     let (changed, todos) = h.changes(vec![(a, Asked::Cancel)]).expect("the cancel is taken");
     assert_eq!(changed, [true]);
     h.released(todos);
