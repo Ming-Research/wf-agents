@@ -188,6 +188,57 @@ async fn a_run_on_githubs_own_machines_says_nothing_of_a_machine() {
     assert_eq!(heard_all, []);
 }
 
+/// A request of the fast workflow for a test on the machine, whose run has passed when the host looks at it, and what it
+/// said of the machine to the work's loop and sent to GitHub: where a measurement of another work holds the turn on the
+/// machine, or where none does.
+async fn runs_while(a_measurement_holds_the_machine: bool) -> (Vec<Seen>, Vec<&'static str>) {
+    let hub = on_14900k(Hub::new());
+    let head = hub.committed().await;
+    hub.github()
+        .fast(&head, vec![passed("test")], Some(("test-results", junit_green())));
+    let (to, mut heard) = tokio::sync::mpsc::unbounded_channel();
+    let reply = service::RoundReply::new(WORK, RunId(1), to);
+    let mut stop = Stop::never().hosting(reply.hosting());
+    let turn = match a_measurement_holds_the_machine {
+        true => {
+            let poll = Duration::from_millis(10);
+            let turn = hub
+                .host
+                .config
+                .machines
+                .turn(MACHINE, WorkNumber(7), poll, &Stop::never())
+                .await;
+            Some(turn.expect("asked").expect("a turn"))
+        }
+        false => None,
+    };
+    let place = hub.place();
+    let branch = branch(&place);
+    let asked = named(&["tools::tests::a"], &[]);
+    let repository = Mutex::new(());
+    let said = hub
+        .host
+        .run_tests(&branch, &asked, hub.call(), &repository, &mut stop)
+        .await;
+    said.expect("asked").expect("nothing stopped it");
+    drop(turn);
+    (reports(&mut heard), hub.github().calls())
+}
+
+// A run that waits in the machine's gate behind a measurement says so when it begins and that it no longer does when its
+// wait ends, which the engine lists the runs a stretch of measurements holds back by; where no measurement holds the
+// machine it says nothing, and what it asks GitHub for is the same. Fails where a run is said behind a measurement that
+// does not hold the machine, where it is not said so, where the wait ends and does not say it no longer is, or where the
+// report is made by a request of its own.
+#[tokio::test]
+async fn a_run_in_the_gate_behind_a_measurement_says_so_and_that_it_no_longer_does_when_its_wait_ends() {
+    let (behind, calls) = runs_while(true).await;
+    assert_eq!(behind, [Seen::Behind(true), Seen::Behind(false)]);
+    let (clear, clear_calls) = runs_while(false).await;
+    assert_eq!(clear, []);
+    assert_eq!(calls, clear_calls, "the same requests were made");
+}
+
 /// A request for the measurement `compare` on the machine, whose run GitHub lists as `runners` say, and what it said of
 /// the machine to the work's loop, with why it failed where it did.
 async fn measures(runners: Option<(Layer, Option<Layer>)>) -> (Result<Option<String>, String>, Vec<Seen>) {

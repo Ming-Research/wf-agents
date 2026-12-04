@@ -120,6 +120,30 @@ impl Drop for Holding<'_> {
     }
 }
 
+/// A run that waits in a machine's gate behind a measurement, said to the engine while it does, and that it no longer does
+/// where the wait ends however it ends: the runs a stretch of measurements holds back are told from it.
+struct Behind<'a> {
+    stop: &'a Stop,
+    machine: &'a str,
+    said: bool,
+}
+
+impl Behind<'_> {
+    /// Says it where the run has begun, or stopped, waiting behind a measurement since the last look.
+    fn is(&mut self, behind: bool) {
+        if behind != self.said {
+            self.said = behind;
+            self.stop.machine(self.machine, OfMachine::Behind(behind));
+        }
+    }
+}
+
+impl Drop for Behind<'_> {
+    fn drop(&mut self) {
+        self.is(false);
+    }
+}
+
 /// The runner that is GitHub's own machines, which a workflow's `runner` names `github`: they are never offline, and
 /// each run has a machine of its own.
 pub(super) const HOSTED: &str = "github";
@@ -1991,6 +2015,11 @@ impl<A: Api> GitHub<A> {
         }
         let began = tokio::time::Instant::now();
         let mut waiting = Waiting::new(began);
+        let mut behind = Behind {
+            stop,
+            machine: plan.runner,
+            said: false,
+        };
         // Whether a job of the run has started, as GitHub's word for the run or, where that is queued, its jobs said.
         let mut under_way = false;
         // When the engine cancelled the run for taking longer than it may, and whether GitHub had not ended it a time the
@@ -2036,6 +2065,7 @@ impl<A: Api> GitHub<A> {
             // measurement's, not the run's: it is not timed, as a wait for a runner is not.
             let measured_beside = !plan.measures && self.config.machines.held(plan.runner);
             waiting.tick(now, queued || measured_beside);
+            behind.is(measured_beside && plan.runner != HOSTED);
             // What the machine's load is judged by is said at every look: how long a run has waited for a runner of it,
             // and, while a measurement runs on it, how long measurements have held it.
             if plan.runner != HOSTED && (queued || plan.measures) {

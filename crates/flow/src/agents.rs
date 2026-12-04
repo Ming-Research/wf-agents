@@ -249,7 +249,8 @@ pub struct ObservedWords {
     pub hold_title: String,
     /// Its text, with `{machine}`, `{held}` how long it has gone on, `{line}` the line of the earlier stretches, `{holding}`
     /// the measurements that hold the turn with the work and since when, `{waiting}` the works whose measurements wait
-    /// for it, and `{runners}` as `queue_text` says it.
+    /// for it, `{behind}` the works whose runs wait in the machine's gate behind them, and `{runners}` as `queue_text`
+    /// says it.
     pub hold_text: String,
     /// What the engine last heard of the machine's runners, where it listed them: `{busy}` of the `{online}` online ones
     /// were busy, `{ago}` before.

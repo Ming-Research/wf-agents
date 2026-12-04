@@ -241,11 +241,12 @@ fn nineteen_stretches(h: &mut H, work: WorkNumber, from: u64) -> Time {
 // median 10 min, the line 26 min. A stretch of 25 min is not past it, and one of 27 min is. A stretch lasts while a
 // measurement holds the turn or another waits for it. The history is read from the store again where the engine starts
 // again. Fails where a stretch under the line is said, where the history is lost by a restart, where the stretch is
-// said without who holds the turn and who waits, where a stretch is said twice, or where a stretch ends while a
-// measurement still waits for the turn.
+// said without who holds the turn, who waits for it and whose run waits in the machine's gate behind it, where a stretch
+// is said twice, or where a stretch ends while a measurement still waits for the turn.
 #[test]
 fn a_stretch_of_measurements_longer_than_the_earlier_ones_is_kept_and_said_once_with_who_holds_and_waits() {
     let (mut h, a, b) = two_works();
+    let (_, c) = h.add_let_on(new_item("C", &[], "timed"));
     let from = h.now();
     let next = nineteen_stretches(&mut h, a, from.0);
     let kept = h.reader.machine_holds().expect("the stretches are read");
@@ -272,6 +273,12 @@ fn a_stretch_of_measurements_longer_than_the_earlier_ones_is_kept_and_said_once_
             behind: Some(a),
         }),
     );
+    // A run of `c` waits in the machine's gate behind the measurement.
+    let behind = Time(next.0 + 3_000);
+    assert_eq!(
+        h.dm().machine_seen(behind, ENGINE, c, MACHINE, Seen::Behind(true)),
+        Ok(0)
+    );
     let early = Time(next.0 + 25 * MINUTE);
     assert_eq!(h.dm().machine_seen(early, ENGINE, a, MACHINE, Seen::Beat), Ok(0));
     assert_eq!(said(&h), []);
@@ -290,6 +297,8 @@ fn a_stretch_of_measurements_longer_than_the_earlier_ones_is_kept_and_said_once_
     ] {
         assert!(said[0].1.contains(part), "{part} is not in {}", said[0].1);
     }
+    let held_back = format!("behind them: {c}.");
+    assert!(said[0].1.contains(&held_back), "{held_back} is not in {}", said[0].1);
     // Said once while it stands.
     let still = Time(next.0 + 31 * MINUTE);
     assert_eq!(h.dm().machine_seen(still, ENGINE, a, MACHINE, Seen::Beat), Ok(0));

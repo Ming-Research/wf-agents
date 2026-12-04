@@ -3808,6 +3808,7 @@ impl Driver {
                 began,
                 holding,
                 waiting: behind.into_iter().map(|(_, work)| work).collect(),
+                behind: self.loads.behind_of(&machine),
                 line: line as u64,
             };
             let Some(words) = self.works.values().next().map(|held| held.flow.waits.observed.clone()) else {

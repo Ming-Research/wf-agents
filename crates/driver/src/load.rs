@@ -45,6 +45,9 @@ pub enum Seen {
     /// A measurement of the work holds the turn on the machine, the measurement of this name; or, with none, no longer
     /// does.
     Holds(Option<String>),
+    /// A run of the work waits in the machine's gate behind a measurement that holds the turn, which GitHub does not list
+    /// as queued; or, with `false`, no longer does.
+    Behind(bool),
     /// A measurement of the work, which holds the turn, found a run of a measurement on the machine that the engine's
     /// turns do not know, as one asked for before the engine started again or started by a person: the stretch it is in
     /// did not begin with the engine's own turns.
@@ -66,6 +69,8 @@ struct Stretch {
 pub struct Loads {
     runners: BTreeMap<String, (Time, RunnersSeen)>,
     holders: BTreeMap<(String, WorkNumber), (Time, String)>,
+    /// The runs of a work that wait in a machine's gate behind a measurement.
+    behind: BTreeSet<(String, WorkNumber)>,
     stretches: BTreeMap<String, Stretch>,
     /// The machines where a measurement found a run the engine's turns do not know, until their stretch ends.
     foreign: BTreeSet<String>,
@@ -94,6 +99,12 @@ impl Loads {
             }
             Seen::Holds(None) => {
                 self.holders.remove(&(machine.to_string(), work));
+            }
+            Seen::Behind(true) => {
+                self.behind.insert((machine.to_string(), work));
+            }
+            Seen::Behind(false) => {
+                self.behind.remove(&(machine.to_string(), work));
             }
             Seen::Foreign => {
                 self.foreign.insert(machine.to_string());
@@ -156,6 +167,14 @@ impl Loads {
         }
         self.holds.extend(ended.iter().cloned());
         ended
+    }
+
+    /// The works whose runs wait in the machine's gate behind a measurement.
+    pub fn behind_of(&self, machine: &str) -> Vec<WorkNumber> {
+        (self.behind.iter())
+            .filter(|(on, _)| on == machine)
+            .map(|(_, work)| *work)
+            .collect()
     }
 
     /// The stretch under way on the machine and since when, where the engine saw it begin.
@@ -290,6 +309,8 @@ pub struct Hold {
     pub holding: Vec<(WorkNumber, Time, String)>,
     /// Whose measurement waits for the turn, in the order they came.
     pub waiting: Vec<WorkNumber>,
+    /// Whose runs wait in the machine's gate behind the measurement that holds the turn.
+    pub behind: Vec<WorkNumber>,
     /// The line of the machine's earlier stretches that this one is past, in milliseconds, whole.
     pub line: u64,
 }
@@ -316,6 +337,7 @@ pub fn say_hold(
             .join("; "),
     };
     let waiting = works_of(hold.waiting.iter().copied());
+    let behind = works_of(hold.behind.iter().copied());
     let runners = runners_said(words, now, runners);
     let slots = [
         ("machine", hold.machine.as_str()),
@@ -323,6 +345,7 @@ pub fn say_hold(
         ("line", line.as_str()),
         ("holding", holding.as_str()),
         ("waiting", waiting.as_str()),
+        ("behind", behind.as_str()),
         ("runners", runners.as_str()),
     ];
     (fill(&words.hold_title, &slots), fill(&words.hold_text, &slots))
@@ -365,7 +388,8 @@ mod tests {
             queue_title: "Queue on {machine}".to_string(),
             queue_text: "{runs} runs ({works}) wait; {oldest_work} {oldest} past {line}. {runners}".to_string(),
             hold_title: "Hold on {machine}".to_string(),
-            hold_text: "held {held} past {line}; holding {holding}; waiting {waiting}. {runners}".to_string(),
+            hold_text: "held {held} past {line}; holding {holding}; waiting {waiting}; behind {behind}. {runners}"
+                .to_string(),
             load_runners: "{busy} of {online} busy {ago} ago".to_string(),
             load_runners_unread: "runners not listed".to_string(),
             ..ObservedWords::default()
@@ -474,6 +498,21 @@ mod tests {
         assert!(loads.due(Time(100_000), "other"), "each machine has its own turn");
     }
 
+    // The works whose runs wait in a machine's gate behind a measurement are kept for each machine, and a work whose run
+    // says it no longer does is not told. Fails where one machine's are given for another's, or one that was taken back is
+    // kept.
+    #[test]
+    fn the_works_whose_runs_wait_behind_a_measurement_are_kept_for_each_machine_until_they_say_they_do_not() {
+        let mut loads = Loads::default();
+        loads.seen(Time(1), "m", WorkNumber(2), Seen::Behind(true));
+        loads.seen(Time(2), "m", WorkNumber(1), Seen::Behind(true));
+        loads.seen(Time(2), "other", WorkNumber(3), Seen::Behind(true));
+        assert_eq!(loads.behind_of("m"), [WorkNumber(1), WorkNumber(2)]);
+        loads.seen(Time(3), "m", WorkNumber(1), Seen::Behind(false));
+        assert_eq!(loads.behind_of("m"), [WorkNumber(2)]);
+        assert_eq!(loads.behind_of("other"), [WorkNumber(3)]);
+    }
+
     // An observation says the machine, who waits and for how long against which line, and what the runners last said; a
     // list of runners the engine never read is said not read, never as no runner busy.
     #[test]
@@ -502,13 +541,14 @@ mod tests {
             began: Time(0),
             holding: vec![(WorkNumber(3), Time(600_000), "rust-build".to_string())],
             waiting: vec![WorkNumber(5), WorkNumber(6)],
+            behind: vec![WorkNumber(8)],
             line: 1_200_000,
         };
         let (title, text) = say_hold(&words(), Time(2_400_000), None, &hold);
         assert_eq!(title, "Hold on 14900k");
         assert_eq!(
             text,
-            "held 40 min past 20 min; holding the measurement rust-build of W3, for 30 min; waiting W5, W6. runners not listed"
+            "held 40 min past 20 min; holding the measurement rust-build of W3, for 30 min; waiting W5, W6; behind W8. runners not listed"
         );
     }
 }
