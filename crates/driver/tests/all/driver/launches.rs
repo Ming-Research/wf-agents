@@ -66,7 +66,7 @@ fn the_settings_text_a_launch_read_is_kept_with_it_and_none_with_a_launch_that_r
         [flows(), vec![deliver()]].concat(),
         SLOTS,
         None,
-        None,
+        driver::ToolWords::default(),
         Time(h.clock + 1000),
         Launch::new("test").with_settings(text),
     )
@@ -160,7 +160,7 @@ fn an_opening_that_fails_after_its_launch_was_kept_ends_it_as_a_fault() {
         [flows(), vec![deliver()]].concat(),
         SLOTS,
         None,
-        None,
+        driver::ToolWords::default(),
         Time(h.clock + 1000),
         Launch::new("test"),
     );
@@ -188,7 +188,7 @@ fn an_opening_that_fails_before_the_driver_is_made_keeps_no_launch() {
         [flows(), vec![deliver()]].concat(),
         SLOTS + 1,
         None,
-        None,
+        driver::ToolWords::default(),
         Time(h.clock + 1000),
         Launch::new("test"),
     );

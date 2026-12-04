@@ -519,8 +519,7 @@ pub struct Driver {
     /// which the datum `test_runs` gives each call's too; with none, a result is given whole.
     tests_tool: Option<Tool>,
     /// The tool `fork` as the words beside the flows say it, by which a result of it is given a round, and by which the
-    /// datum `fork_runs` gives each call's too; with none, a result is given whole. Set by [`Driver::hold_fork_tool`]
-    /// before anything happens to a work.
+    /// datum `fork_runs` gives each call's too; with none, a result is given whole.
     fork_tool: Option<Tool>,
     /// The checks of the outside taken while the agents' rounds wait for it, by the account each was taken under, none
     /// where none was in use, with when the wait they were taken in began ([`Outage::since`]): a check speaks only of
@@ -1085,9 +1084,21 @@ impl Failed {
     }
 }
 
+/// The words beside the flows of the tools whose results the driver gives a round cut, and gives cut in the data that
+/// hold them: the tool `run_tests` (datum `test_runs`) and the tool `fork` (datum `fork_runs`). With none, a result of the
+/// tool is given whole.
+#[derive(Clone, Default)]
+pub struct ToolWords {
+    /// The tool `run_tests`.
+    pub tests: Option<Tool>,
+    /// The tool `fork`.
+    pub fork: Option<Tool>,
+}
+
 impl Driver {
     /// Opens the driver on a store, with the flows the works run on, this many slots, the policy of when a line
-    /// begins a new session and the tool `run_tests`, by which a result of it is given, and gives everything that is to
+    /// begins a new session and the words of the tools `run_tests` and `fork`, by which a result of them is given, and
+    /// gives everything that is to
     /// be done: what was to be done before and is not known as done, and what follows from looking at every work now,
     /// the free slots given in the engine's order.
     ///
@@ -1103,7 +1114,7 @@ impl Driver {
         flows: Vec<Compiled>,
         slots: usize,
         policy: Option<Policy>,
-        tests_tool: Option<Tool>,
+        tools: ToolWords,
         now: Time,
         launch: Launch,
     ) -> Result<(Driver, Vec<Todo>), Fault> {
@@ -1203,8 +1214,8 @@ impl Driver {
             stops,
             fault: None,
             policy,
-            tests_tool,
-            fork_tool: None,
+            tests_tool: tools.tests,
+            fork_tool: tools.fork,
             checked: BTreeMap::new(),
             looked_at_host: None,
             unread_main: BTreeMap::new(),
@@ -1658,13 +1669,6 @@ impl Driver {
     /// past the warning they are done and said to have left it so.
     pub fn hold_children(&mut self, children: Children) {
         self.children = Some(children);
-    }
-
-    /// Sets the tool `fork` as the words beside the flows say it, by which the datum `fork_runs` gives each call's result
-    /// as the cell that asked was given it. Whoever opens the driver sets it before any call ends: a version written
-    /// before has the result whole.
-    pub fn hold_fork_tool(&mut self, tool: Option<Tool>) {
-        self.fork_tool = tool;
     }
 
     /// How each item's work has ended, none for one that has not, as they stand.
@@ -4987,7 +4991,7 @@ mod tests {
             vec![flow(), deliver()],
             1,
             None,
-            None,
+            ToolWords::default(),
             now,
             Launch::new("test"),
         )
@@ -5156,7 +5160,7 @@ mod tests {
             vec![flow(), deliver()],
             10,
             Some(policy),
-            None,
+            ToolWords::default(),
             now,
             Launch::new("test"),
         )
@@ -5219,7 +5223,7 @@ mod tests {
             vec![flow(), deliver()],
             10,
             None,
-            None,
+            ToolWords::default(),
             now,
             Launch::new("test"),
         )
@@ -5295,7 +5299,7 @@ mod tests {
             vec![waiting(), deliver()],
             10,
             None,
-            None,
+            ToolWords::default(),
             now,
             Launch::new("test"),
         )
@@ -5414,7 +5418,7 @@ mod tests {
             vec![flow(), deliver()],
             10,
             Some(policy),
-            None,
+            ToolWords::default(),
             now,
             Launch::new("test"),
         )
@@ -5462,7 +5466,7 @@ mod tests {
             vec![flow(), deliver()],
             10,
             Some(policy),
-            None,
+            ToolWords::default(),
             now,
             Launch::new("test"),
         )

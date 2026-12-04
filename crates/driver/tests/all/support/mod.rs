@@ -807,18 +807,18 @@ pub fn open_on_slots(
     slots: usize,
     now: Time,
 ) -> (Opened, Arc<Mutex<Calls>>) {
-    open_with_policy(db, plan, flows, slots, None, None, now)
+    open_with_policy(db, plan, flows, slots, None, driver::ToolWords::default(), now)
 }
 
-/// Opens a driver as [`open_on_slots`] does, with this policy of the lines' sessions and the tool `run_tests`, by which a
-/// result of it is given.
+/// Opens a driver as [`open_on_slots`] does, with this policy of the lines' sessions and the words of the tools `run_tests`
+/// and `fork`, by which a result of them is given.
 pub fn open_with_policy(
     db: &Db,
     plan: Plan,
     flows: Vec<Compiled>,
     slots: usize,
     policy: Option<driver::Policy>,
-    tests_tool: Option<flow::agents::Tool>,
+    tools: driver::ToolWords,
     now: Time,
 ) -> (Opened, Arc<Mutex<Calls>>) {
     let (store, calls) = Failing::new(db.open());
@@ -834,7 +834,7 @@ pub fn open_with_policy(
             flows,
             slots,
             policy,
-            tests_tool,
+            tools,
             now,
             driver::Launch::new("test"),
         ),
@@ -1028,7 +1028,15 @@ impl H {
         }
         let db = Db::new();
         let made = policy.map(|make| make());
-        let (opened, calls) = open_with_policy(&db, Plan::Never, flows.clone(), slots, made, None, Time(START));
+        let (opened, calls) = open_with_policy(
+            &db,
+            Plan::Never,
+            flows.clone(),
+            slots,
+            made,
+            driver::ToolWords::default(),
+            Time(START),
+        );
         let (driver, todos) = opened.expect("the driver opens");
         assert_eq!(todos, vec![], "the driver has something to do on an empty store");
         let reader = db.open();
@@ -1435,11 +1443,13 @@ impl H {
             self.flows.clone(),
             self.slots,
             policy,
-            self.tests_tool.clone(),
+            driver::ToolWords {
+                tests: self.tests_tool.clone(),
+                fork: self.fork_tool.clone(),
+            },
             Time(self.clock),
         );
-        let (mut driver, todos) = opened.expect("the driver opens on the flows installed");
-        driver.hold_fork_tool(self.fork_tool.clone());
+        let (driver, todos) = opened.expect("the driver opens on the flows installed");
         self.driver = Some(driver);
         self.calls = calls;
         self.begun = self.beginning(&todos);
@@ -1492,11 +1502,13 @@ impl H {
             self.flows.clone(),
             self.slots,
             policy,
-            self.tests_tool.clone(),
+            driver::ToolWords {
+                tests: self.tests_tool.clone(),
+                fork: self.fork_tool.clone(),
+            },
             Time(self.clock),
         );
-        let (mut driver, todos) = opened.expect("the driver opens again");
-        driver.hold_fork_tool(self.fork_tool.clone());
+        let (driver, todos) = opened.expect("the driver opens again");
         self.driver = Some(driver);
         self.calls = calls;
         self.begun = self.beginning(&todos);

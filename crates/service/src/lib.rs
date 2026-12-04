@@ -506,12 +506,14 @@ impl Service {
             flows,
             carriers.slots,
             policy,
-            carriers.tests_tool.clone(),
+            driver::ToolWords {
+                tests: carriers.tests_tool.clone(),
+                fork: carriers.fork_tool.clone(),
+            },
             now,
             launch,
         )
         .map_err(Fault::Driver)?;
-        driver.hold_fork_tool(carriers.fork_tool.clone());
         if let Some(children) = carriers.children {
             driver.hold_children(children);
         }
