@@ -129,20 +129,6 @@ file = "measurement.csv"
 # says what a row measured.
 metrics = { seconds = "s" }
 
-[ci.measure.situations-search]
-about = """whole seconds of `wf-agents flow situations` on the engineer flow in a release build, the whole search on the \
-base and the twin and the search of each cell's first entry (`--first`) on the candidate"""
-workflow = "measure.yml"
-runner = "14900k"
-# The first builds, of each side from nothing, in release, and 5 pairs of the search come to about 25 minutes (worked
-# out, not measured).
-too_long = "1h"
-inputs = { commit = "{commit}", base = "{base}", call = "{call}", measure = "situations-search" }
-open = []
-artifact = "measurement"
-file = "measurement.csv"
-metrics = { seconds = "s" }
-
 # How a pull request of the project is merged where GitHub is its host: squash, merge or rebase; and whether a work's
 # branch on GitHub is deleted once it is merged.
 [pull_request]
