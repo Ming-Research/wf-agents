@@ -1,6 +1,6 @@
 # What it costs to work out the commit of main a fast run stood on, what judging the steps costs, and what one more job costs a request
 
-Whom it serves: decision `the-seconds-of-each-step-of-a-fast-run-are-judged-by-the-history-of-the-same-step-and-unit`,
+Whom it serves: decision `the-seconds-of-each-step-are-judged-by-the-history-of-the-same-step-and-unit`,
 whose first line says the engine keeps the commit of main a run stood on; decision
 `every-project-meets-one-contract-for-its-tests`, whose `rejected` line about a job that merges the artifacts rests on
 the section on what one more job costs; and whoever next changes where that commit is kept, how the steps are judged or

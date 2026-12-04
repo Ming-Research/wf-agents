@@ -2,6 +2,7 @@
 //! CI said of how long their tests took, and writes no new version where what it says is the same.
 
 use decide::BlockId;
+use driver::attention::Heed;
 use engine::Ask;
 use flow::{Compiled, Has, Source, compile};
 use store::Storage;
@@ -285,7 +286,7 @@ fn a_step_that_became_slower_is_said_once_in_an_observation_of_the_work_that_mer
 }
 
 // A step that became slower from a commit whose message names no work, or a work the engine has none of, is said with no
-// work of its own, in an observation the engine's list of those of a work does not give; and the engine's starting again,
+// work of its own, in an observation that `wait` lists all the same; and the engine's starting again,
 // which loads the runs from the store, says nothing of either again. Fails where a commit with no work is given the work
 // of the run read last, where a work the engine does not hold is named all the same, or where a step said before the
 // engine started again is said again.
@@ -310,14 +311,140 @@ fn a_step_slower_from_a_commit_of_no_known_work_is_said_with_none_and_no_step_is
     let said = h.reader.slow_steps_said().expect("the steps said are read");
     let said: Vec<(&str, &str)> = said.iter().map(|s| (s.base.as_str(), s.unit.as_str())).collect();
     assert_eq!(said, [("c024", "store"), ("c027", "carry")]);
+    let kept = h.reader.engine_observations().expect("the observations are read");
     assert_eq!(
-        h.reader.engine_observations(),
-        Ok(Vec::new()),
-        "neither is of a work the engine holds"
+        kept.iter().map(|o| o.engine_work).collect::<Vec<_>>(),
+        [None, None],
+        "neither is of a work the engine holds, and the engine reads both as its own"
+    );
+    assert_eq!(
+        observed_works(&h),
+        [None, None],
+        "`wait` lists each of them, with no work"
     );
     // The engine starts again: the runs it loads show the same, and nothing is said of it again.
     h.restart();
     let now = h.now();
     assert_eq!(h.dm().note_slow_steps(now, ENGINE, work), Ok(0));
     assert_eq!(h.reader.slow_steps_said().expect("read").len(), 2);
+}
+
+/// The work of each observation the engine added that `wait` lists, in the order it lists them.
+fn observed_works(h: &H) -> Vec<Option<WorkNumber>> {
+    (h.d().attention().expect("the driver answers").into_iter())
+        .filter_map(|line| match line.heed {
+            Heed::Observed { work, .. } => Some(work),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A run of a nightly workflow that measured the commits `c<from>` and the `groups - 1` after it, in the order of their
+/// numbers, at the cost of these milliseconds for each unit named; the first is merged by the work `merged`. `run` is
+/// the number of the run.
+fn nightly(run: u64, from: u64, groups: u64, merged: Option<u64>, steps: &[(&str, u64)]) -> store::MainReadings {
+    let reading = |n: u64| Reading {
+        asking: format!("nightly/{run}"),
+        source: work::Source::Nightly,
+        commit: format!("c{n:03}"),
+        workflow: "whole-rebuild.yml".to_string(),
+        again: 0,
+        base: Some(work::timed::Base {
+            commit: format!("c{n:03}"),
+            time: n,
+            work: merged.filter(|_| n == from),
+        }),
+        steps: (steps.iter())
+            .map(|(unit, millis)| work::timed::Step {
+                command: "whole-rebuild".to_string(),
+                step: "compiling".to_string(),
+                unit: unit.to_string(),
+                machine: Some("m".to_string()),
+                millis: *millis,
+            })
+            .collect(),
+        jobs: Vec::new(),
+        tests: Vec::new(),
+    };
+    store::MainReadings {
+        project: PROJECT.to_string(),
+        workflow: "whole-rebuild.yml".to_string(),
+        run,
+        readings: (from..from + groups).map(reading).collect(),
+    }
+}
+
+// The steps a nightly workflow measured at commits of main are kept, judged by the history of the same step as the steps of
+// a fast run are, and a step that became slower from a commit is said once, in an observation of the work whose merge made
+// the commit: more readings after it, and the same run read again, say it no more. Fails where the readings are not
+// judged, where the step is said twice, or where the observation is of a work other than the one that merged the commit.
+#[test]
+fn a_step_a_nightly_run_measured_slower_from_a_commit_is_said_once_for_the_work_that_merged_it() {
+    let mut h = H::with(vec![timed()]);
+    let (_, _greet) = h.add_let_on(new_item("Greet", &[], "timed"));
+    let (_, merged) = h.add_let_on(new_item("Merged", &[], "timed"));
+    let now = h.now();
+    let usual = nightly(1, 0, 24, None, &[("carry", 1_000)]);
+    assert_eq!(
+        h.dm().keep_main_readings(now, ENGINE, usual),
+        Ok(0),
+        "nothing is slower yet"
+    );
+    let slow = nightly(2, 24, 3, Some(merged.0), &[("carry", 4_000)]);
+    assert_eq!(h.dm().keep_main_readings(now, ENGINE, slow.clone()), Ok(1));
+    let kept = h.reader.engine_observations().expect("the observations are read");
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].engine_work, Some(merged));
+    assert!(
+        kept[0].text.contains("c024") && kept[0].text.contains("whole-rebuild") && kept[0].text.contains("carry"),
+        "{}",
+        kept[0].text
+    );
+    // The same run read again keeps nothing and says nothing; more readings on the slow commits say it no more.
+    assert_eq!(h.dm().keep_main_readings(now, ENGINE, slow), Ok(0));
+    let more = nightly(3, 27, 2, None, &[("carry", 4_000)]);
+    assert_eq!(h.dm().keep_main_readings(now, ENGINE, more), Ok(0));
+    assert_eq!(h.reader.engine_observations().expect("read").len(), 1);
+}
+
+// The readings of main the store holds are loaded as the engine starts, and are the history of what a run read after it
+// adds: a step that was steady in the readings kept before the engine started again, and rose in a run read after, is
+// said. Fails where the readings are not loaded, as one run of three commits is no history to judge by.
+#[test]
+fn the_readings_of_main_kept_before_the_engine_started_again_are_the_history_of_the_next_run() {
+    let mut h = H::with(vec![timed()]);
+    let (_, _greet) = h.add_let_on(new_item("Greet", &[], "timed"));
+    let now = h.now();
+    let usual = nightly(1, 0, 24, None, &[("carry", 1_000)]);
+    assert_eq!(h.dm().keep_main_readings(now, ENGINE, usual), Ok(0));
+    h.restart();
+    let now = h.now();
+    let slow = nightly(2, 24, 3, None, &[("carry", 4_000)]);
+    assert_eq!(h.dm().keep_main_readings(now, ENGINE, slow.clone()), Ok(1));
+    // And the step said before it started again is not said after another start.
+    h.restart();
+    let now = h.now();
+    assert_eq!(h.dm().keep_main_readings(now, ENGINE, slow), Ok(0));
+    assert_eq!(h.reader.engine_observations().expect("read").len(), 1);
+}
+
+// A step slower from a commit no work merged is said with no work, and `wait` lists it all the same: the observation says
+// a step became slower, and is the engine's though it names no work. Fails where `wait` lists only the observations that
+// name a work.
+#[test]
+fn a_step_a_nightly_run_measured_slower_from_a_commit_no_work_merged_is_listed_by_wait_with_no_work() {
+    let mut h = H::with(vec![timed()]);
+    let (_, _greet) = h.add_let_on(new_item("Greet", &[], "timed"));
+    let now = h.now();
+    assert_eq!(
+        h.dm()
+            .keep_main_readings(now, ENGINE, nightly(1, 0, 24, None, &[("carry", 1_000)])),
+        Ok(0)
+    );
+    assert_eq!(observed_works(&h), Vec::<Option<WorkNumber>>::new());
+    let slow = nightly(2, 24, 3, None, &[("carry", 4_000)]);
+    assert_eq!(h.dm().keep_main_readings(now, ENGINE, slow), Ok(1));
+    let kept = h.reader.engine_observations().expect("the observations are read");
+    assert_eq!(kept[0].engine_work, None);
+    assert_eq!(observed_works(&h), [None]);
 }
