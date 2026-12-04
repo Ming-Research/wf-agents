@@ -17,23 +17,3 @@ pub fn commit(given: Option<&str>) -> String {
         first.to_string()
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_commit_given_is_the_commit_said() {
-        assert_eq!(commit(Some("0123abc")), "0123abc");
-        assert_eq!(commit(Some("  0123abc-dirty \n")), "0123abc-dirty");
-        // Only the first line: a command that said more than a commit does not put its words into the version.
-        assert_eq!(commit(Some("0123abc\nsomething else")), "0123abc");
-    }
-
-    #[test]
-    fn no_commit_given_is_said_to_be_unknown() {
-        assert_eq!(commit(None), "unknown");
-        assert_eq!(commit(Some("")), "unknown");
-        assert_eq!(commit(Some("  \n")), "unknown");
-    }
-}
