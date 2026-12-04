@@ -1,38 +1,37 @@
-//! What is new to the owner in a work's item, defined once: the item card's count, each version's mark in the item
-//! window and the place the owner clears up to are all read from here, from the work's records alone (principle
-//! decide-purely).
+//! What is new to the owner in a work's item, defined once: the sections of its card that have a new version, and the
+//! messages of its conversation that are unread. The item window's marks, the counts of the page and the places the
+//! owner clears and marks read are all read from here, from the work's records alone (principle decide-purely).
 //!
-//! Only an item the owner follows has news. What is new in it stands after the later of the latest place the owner
-//! cleared and the baseline of the follow that stands, and is counted by area: each section of the item's card that a
-//! new version of it changed, each new reply of a cell, and each new message of the architect in the item's talk, an
-//! answer or a question alike. The item's standing (opened, done, cancelled, reopened or merged) is no area. Several new
-//! versions of one section are one area. A version with something in it is new whoever wrote it, a run or a person, the
-//! owner's page or the command line alike: what is new is not told apart by who did it. What the outside wrote is not
-//! new: it is the engine's own record of something that came from elsewhere. Nor is what the owner said in the talk, as
-//! the owner's words to a cell are not: they are the owner's own. Nor is the architect's remark on a question, which
-//! the owner reads with the question. A message of the talk stands at a place in the order of what happened to the work
-//! as every other entry does (crate `work`, module `talk`), so that the one place the owner clears up to covers it.
+//! Only an item the owner follows has news. The two are told apart and counted apart:
 //!
-//! A new section also says the version of its block at the place the engine counts as read, so that the page can show
-//! only what changed in it since.
+//! - A section of the item's card is new when a new version of it stands after the later of the latest place the owner
+//!   cleared and the baseline of the follow that stands, and several new versions of one section are one section. A
+//!   version with something in it is new whoever wrote it, a run or a person, the owner's page or the command line
+//!   alike: what is new is not told apart by who did it. What the outside wrote is not new: it is the engine's own
+//!   record of something that came from elsewhere. The item's standing (opened, done, cancelled, reopened or merged) is
+//!   no section. A new section also says the version of its block at the place the engine counts as read, so that the
+//!   page can show only what changed in it since. The sections are the page's to show while the item is open; they are
+//!   counted nowhere.
+//! - A message of the conversation is unread until the owner reads it, one by one (crate `work`, module
+//!   `conversation`): each new reply of a cell, and each message of the architect in the item's talk, an answer or a
+//!   question alike. What the owner said in the talk, and the owner's words to a cell, are no messages to read: they
+//!   are the owner's own. Nor is the architect's remark on a question, which the owner reads with the question. A
+//!   message of the talk stands at a place in the order of what happened to the work as every other entry does (crate
+//!   `work`, module `talk`).
 
-use decide::{BlockId, Records, Seq};
+use decide::{BlockId, Heard, Records, Seq};
 use work::Work;
 
 use crate::Kept;
 
-/// One area of what is new in an item.
+/// A section of the item's card that has a new version: a block of the card. `read` is the place of the entry that wrote
+/// the version of the block the engine counts as read, the latest with something in it at or before the baseline: what
+/// the section is compared with to find what changed in it. None where nothing is read (an item added followed and not
+/// cleared) or the block had nothing then, and the whole section is new.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Region {
-    /// A section of the item's card: a block that has a new version. `read` is the place of the entry that wrote the
-    /// version of the block the engine counts as read, the latest with something in it at or before the baseline: what
-    /// the section is compared with to find what changed in it. None where nothing is read (an item added followed and
-    /// not cleared) or the block had nothing then, and the whole section is new.
-    Section { block: BlockId, read: Option<Seq> },
-    /// A cell's reply to the owner, by its words block and the place of the entry that wrote it.
-    Reply { block: BlockId, at: Seq },
-    /// A message the architect said in the item's talk, by its number in the talk.
-    Talk { n: u64 },
+pub struct Section {
+    pub block: BlockId,
+    pub read: Option<Seq>,
 }
 
 /// What is new to the owner in a work's item.
@@ -40,9 +39,11 @@ pub enum Region {
 pub struct News {
     /// Whether the item is followed: of one that is not, nothing is new.
     pub followed: bool,
-    /// Each area that is new, the item's sections first, then its replies in order, then the architect's messages in
+    /// Each section of the item's card that is new, in the order the card names them.
+    pub sections: Vec<Section>,
+    /// Each message of the conversation the owner has not read, the replies in order, then the architect's messages in
     /// the order they were said.
-    pub regions: Vec<Region>,
+    pub unread: Vec<Heard>,
     /// The latest place the work has: clearing up to it clears what is new now, and leaves what is written after the
     /// owner looked.
     pub seen: Seq,
@@ -127,16 +128,17 @@ pub fn news(work: &Work, card: &[BlockId], replies: &[(BlockId, Seq)]) -> News {
     if !records.followed() {
         return News {
             followed: false,
-            regions: Vec::new(),
+            sections: Vec::new(),
+            unread: Vec::new(),
             seen,
         };
     }
     let after = |at: Seq| records.is_after_baseline(at);
-    let mut regions = Vec::new();
+    let mut sections = Vec::new();
     for block in card {
         let all = versions(records, block);
         let new = (all.iter()).any(|version| !version.empty && after(version.at) && version.by != By::Outside);
-        let region = Region::Section {
+        let section = Section {
             block: block.clone(),
             read: records.baseline().and_then(|baseline| {
                 (all.iter())
@@ -145,26 +147,24 @@ pub fn news(work: &Work, card: &[BlockId], replies: &[(BlockId, Seq)]) -> News {
                     .max()
             }),
         };
-        if new && !regions.contains(&region) {
-            regions.push(region);
+        if new && !sections.contains(&section) {
+            sections.push(section);
         }
     }
-    regions.extend(
-        (replies.iter())
-            .filter(|(_, at)| after(*at))
-            .map(|(block, at)| Region::Reply {
-                block: block.clone(),
-                at: *at,
-            }),
-    );
-    regions.extend(
-        (work.talked.iter())
-            .filter(|message| message.who == work::talk::Who::Architect && after(message.at))
-            .map(|message| Region::Talk { n: message.n }),
-    );
+    let replies = (replies.iter()).map(|(block, at)| Heard::Reply {
+        block: block.clone(),
+        at: *at,
+    });
+    let talk = (work.talked.iter())
+        .filter(|message| message.who == work::talk::Who::Architect)
+        .map(|message| Heard::Talk { n: message.n });
     News {
         followed: true,
-        regions,
+        sections,
+        unread: replies
+            .chain(talk)
+            .filter(|heard| !work::conversation::is_read(work, heard))
+            .collect(),
         seen,
     }
 }
@@ -235,7 +235,7 @@ mod tests {
     //! What is new to the owner in a work's item, on histories made by hand: who follows, what a change counts as, what
     //! an area is and what a clear leaves. Each case would give another list of areas were the rule it names broken.
 
-    use decide::{Cleared, Finished, Follow, FollowCause, Outsider, RunId, Write, Written};
+    use decide::{Cleared, Finished, Follow, FollowCause, Outsider, Reach, ReadMark, RunId, Write, Written};
     use std::sync::Arc;
 
     use flow::{Compiled, Has, Source, compile};
@@ -299,11 +299,27 @@ mod tests {
         });
     }
 
+    /// The owner cleared the sections of the card up to this place, as the engine writes a clear now.
     fn clear(work: &mut Work, at: u64, upto: u64) {
         work.records.clears.push(Cleared {
             at: Seq(at),
             upto: Seq(upto),
+            reach: Reach::Sections,
         });
+    }
+
+    /// A clear of everything, as one kept before the conversation was read message by message reads.
+    fn clear_everything(work: &mut Work, at: u64, upto: u64) {
+        work.records.clears.push(Cleared {
+            at: Seq(at),
+            upto: Seq(upto),
+            reach: Reach::Everything,
+        });
+    }
+
+    /// The owner marked the message read or unread at this place.
+    fn mark(work: &mut Work, at: u64, of: Heard, read: bool) {
+        work.records.read_marks.push(ReadMark { at: Seq(at), of, read });
     }
 
     /// The talk's next message, said at this place by this side.
@@ -332,12 +348,14 @@ mod tests {
     }
 
     fn sections(news: &News) -> Vec<&str> {
-        (news.regions.iter())
-            .filter_map(|region| match region {
-                Region::Section { block, .. } => Some(block.as_str()),
-                _ => None,
-            })
-            .collect()
+        (news.sections.iter()).map(|section| section.block.as_str()).collect()
+    }
+
+    fn reply(block_name: &str, at: u64) -> Heard {
+        Heard::Reply {
+            block: block(block_name),
+            at: Seq(at),
+        }
     }
 
     #[test]
@@ -349,7 +367,8 @@ mod tests {
             news,
             News {
                 followed: false,
-                regions: Vec::new(),
+                sections: Vec::new(),
+                unread: Vec::new(),
                 seen: Seq(5)
             }
         );
@@ -361,7 +380,7 @@ mod tests {
         follow(&mut work, 6, true, FollowCause::Asked { why: None }, None);
         assert_eq!(sections(&news_of(&work)), ["plan_owner"]);
         follow(&mut work, 7, false, FollowCause::Asked { why: None }, None);
-        assert!(news_of(&work).regions.is_empty());
+        assert!(news_of(&work).sections.is_empty());
     }
 
     #[test]
@@ -371,13 +390,13 @@ mod tests {
         person(&mut work, "background", 2, false);
         run(&mut work, "plan_owner", 5, false);
         assert_eq!(
-            news_of(&work).regions,
+            news_of(&work).sections,
             [
-                Region::Section {
+                Section {
                     block: block("background"),
                     read: None,
                 },
-                Region::Section {
+                Section {
                     block: block("plan_owner"),
                     read: None,
                 },
@@ -388,7 +407,7 @@ mod tests {
         // own place.
         follow(&mut work, 6, false, FollowCause::Asked { why: None }, None);
         follow(&mut work, 7, true, FollowCause::Asked { why: None }, Some(7));
-        assert!(news_of(&work).regions.is_empty());
+        assert!(news_of(&work).sections.is_empty());
         run(&mut work, "plan_owner", 8, false);
         assert_eq!(sections(&news_of(&work)), ["plan_owner"]);
     }
@@ -399,7 +418,7 @@ mod tests {
         follow(&mut work, 1, true, FollowCause::Asked { why: None }, Some(1));
         // What the outside wrote is not new, as the engine's own record of something that came from elsewhere.
         spoken(&mut work, "plan_owner", 4, false);
-        assert!(news_of(&work).regions.is_empty());
+        assert!(news_of(&work).sections.is_empty());
         assert!(!is_new(&work, Seq(4), true));
         // A person's version is new, the owner's own page's and the command line's alike: who wrote it is not told apart.
         person(&mut work, "background", 5, false);
@@ -422,16 +441,13 @@ mod tests {
         let mut empty = Work::default();
         follow(&mut empty, 1, true, FollowCause::Asked { why: None }, Some(1));
         run(&mut empty, "plan_owner", 3, true);
-        assert!(news_of(&empty).regions.is_empty());
+        assert!(news_of(&empty).sections.is_empty());
     }
 
     /// The version each new section of the news says is read, by the section's block.
     fn read_versions(news: &News) -> Vec<(&str, Option<u64>)> {
-        (news.regions.iter())
-            .filter_map(|region| match region {
-                Region::Section { block, read } => Some((block.as_str(), read.map(|at| at.0))),
-                _ => None,
-            })
+        (news.sections.iter())
+            .map(|section| (section.block.as_str(), section.read.map(|at| at.0)))
             .collect()
     }
 
@@ -518,7 +534,7 @@ mod tests {
         let mut work = Work::default();
         follow(&mut work, 1, true, FollowCause::Asked { why: None }, Some(1));
         run(&mut work, "other", 3, false);
-        assert!(news_of(&work).regions.is_empty());
+        assert!(news_of(&work).sections.is_empty());
     }
 
     #[test]
@@ -536,25 +552,24 @@ mod tests {
     }
 
     #[test]
-    fn each_new_reply_is_an_area_and_what_the_owner_cleared_is_not() {
+    fn each_new_reply_is_unread_and_a_clear_of_the_sections_leaves_it_so() {
         let mut work = Work::default();
         follow(&mut work, 1, true, FollowCause::Asked { why: None }, Some(1));
         spoken(&mut work, "r1_words", 3, false);
         run(&mut work, "r1_words", 5, false);
         run(&mut work, "r1_words", 7, false);
-        let reply = |at| Region::Reply {
-            block: block("r1_words"),
-            at: Seq(at),
-        };
-        assert_eq!(news_of(&work).regions, [reply(5), reply(7)]);
-        clear(&mut work, 8, 5);
+        assert_eq!(news_of(&work).unread, [reply("r1_words", 5), reply("r1_words", 7)]);
+        clear(&mut work, 8, 7);
         assert_eq!(
-            news_of(&work).regions,
-            [reply(7)],
-            "a clear to a reply leaves the one after it"
+            news_of(&work).unread,
+            [reply("r1_words", 5), reply("r1_words", 7)],
+            "a clear of the sections reads no message"
         );
         run(&mut work, "r1_words", 9, false);
-        assert_eq!(news_of(&work).regions, [reply(7), reply(9)]);
+        assert_eq!(
+            news_of(&work).unread,
+            [reply("r1_words", 5), reply("r1_words", 7), reply("r1_words", 9)]
+        );
     }
 
     // Reference: principle one-count-of-what-waits and the module's own words: the architect's remark on a question is
@@ -572,7 +587,8 @@ mod tests {
             text: "Take 1.".to_string(),
         });
         let news = news_of(&work);
-        assert_eq!(news.regions, [], "a remark is new to the owner");
+        assert_eq!(news.sections, [], "a remark is new to the owner");
+        assert_eq!(news.unread, [], "a remark is a message to read");
         assert_eq!(news.seen, Seq(4));
     }
 
@@ -581,44 +597,103 @@ mod tests {
     // said there is not new to them. Fails where the owner's own message counts, where two of the architect's are one
     // area, where a message the owner cleared or one before the follow counts, or where an item not followed has any.
     #[test]
-    fn each_new_message_of_the_architect_in_the_talk_is_an_area_and_the_owners_own_is_none() {
+    fn each_message_of_the_architect_in_the_talk_is_unread_and_the_owners_own_is_none() {
         use work::talk::Who as Side;
         let mut work = Work::default();
         talked(&mut work, 1, Side::Architect);
-        assert!(news_of(&work).regions.is_empty(), "an item not followed has news");
+        assert!(news_of(&work).unread.is_empty(), "an item not followed has news");
         follow(&mut work, 2, true, FollowCause::Asked { why: None }, Some(2));
         talked(&mut work, 3, Side::Owner);
         assert!(
-            news_of(&work).regions.is_empty(),
-            "the owner's own words, or the architect's before the follow, are new"
+            news_of(&work).unread.is_empty(),
+            "the owner's own words, or the architect's before the follow, are unread"
         );
         talked(&mut work, 4, Side::Architect);
         talked(&mut work, 5, Side::Architect);
-        assert_eq!(news_of(&work).regions, [Region::Talk { n: 3 }, Region::Talk { n: 4 }]);
-        // The owner clears what the page showed, which the message said after the page looked stands past.
+        assert_eq!(news_of(&work).unread, [Heard::Talk { n: 3 }, Heard::Talk { n: 4 }]);
+        // The latest place is the talk's latest message, and a clear of the sections up to it reads no message.
         let seen = news_of(&work).seen;
         assert_eq!(seen, Seq(5), "the latest place is the talk's latest message");
-        talked(&mut work, 6, Side::Architect);
-        clear(&mut work, 7, seen.0);
-        assert_eq!(news_of(&work).regions, [Region::Talk { n: 5 }]);
-        // Beside a section and a reply, the talk's messages come last.
+        clear(&mut work, 6, seen.0);
+        assert_eq!(news_of(&work).unread, [Heard::Talk { n: 3 }, Heard::Talk { n: 4 }]);
+        // Beside a reply, the talk's messages come last, and a section is no message.
         spoken(&mut work, "r1_words", 8, false);
         run(&mut work, "r1_words", 9, false);
         run(&mut work, "plan_owner", 10, false);
+        let news = news_of(&work);
         assert_eq!(
-            news_of(&work).regions,
-            [
-                Region::Section {
-                    block: block("plan_owner"),
-                    read: None,
-                },
-                Region::Reply {
-                    block: block("r1_words"),
-                    at: Seq(9)
-                },
-                Region::Talk { n: 5 },
-            ]
+            news.unread,
+            [reply("r1_words", 9), Heard::Talk { n: 3 }, Heard::Talk { n: 4 }]
         );
+        assert_eq!(sections(&news), ["plan_owner"]);
+    }
+
+    // Reference: the owner's choices of #696 (background, points 1, 3 and 4): a message is unread by default, a mark sets
+    // it read or unread whichever it stood as, and the latest of the entries that bear on it decides. Fails where a mark
+    // on a message that the follow's baseline or a clear of everything reads is ignored, where the mark is not the
+    // latest that counts, or where the owner's words do not read what stood before them.
+    #[test]
+    fn a_message_is_unread_until_marked_and_a_mark_later_than_what_reads_it_decides() {
+        use work::talk::Who as Side;
+        let mut work = Work::default();
+        follow(&mut work, 1, true, FollowCause::Added, None);
+        talked(&mut work, 2, Side::Architect);
+        let talk = Heard::Talk { n: 1 };
+        assert_eq!(news_of(&work).unread, [talk.clone()], "a new message is unread");
+        mark(&mut work, 3, talk.clone(), true);
+        assert!(news_of(&work).unread.is_empty(), "marked read");
+        mark(&mut work, 4, talk.clone(), false);
+        assert_eq!(news_of(&work).unread, [talk.clone()], "marked unread again");
+        // What stood before the follow's baseline is read, and a mark made after it still sets it unread.
+        follow(&mut work, 5, false, FollowCause::Asked { why: None }, None);
+        follow(&mut work, 6, true, FollowCause::Asked { why: None }, Some(6));
+        assert!(news_of(&work).unread.is_empty(), "before the baseline is read");
+        mark(&mut work, 7, talk.clone(), false);
+        assert_eq!(news_of(&work).unread, [talk.clone()]);
+        // A clear of everything, as one kept before reads it, reads what stood before it; a mark after it decides.
+        clear_everything(&mut work, 8, 7);
+        assert!(news_of(&work).unread.is_empty(), "read by a clear of everything");
+        mark(&mut work, 9, talk.clone(), false);
+        assert_eq!(news_of(&work).unread, [talk]);
+    }
+
+    #[test]
+    fn the_owners_words_read_what_stood_before_them_and_only_of_the_side_they_were_said_to() {
+        use work::talk::Who as Side;
+        let mut work = Work::default();
+        follow(&mut work, 1, true, FollowCause::Added, None);
+        spoken(&mut work, "r1_words", 2, false);
+        run(&mut work, "r1_words", 3, false);
+        talked(&mut work, 4, Side::Architect);
+        let (replied, said) = (reply("r1_words", 3), Heard::Talk { n: 1 });
+        assert_eq!(news_of(&work).unread, [replied.clone(), said.clone()]);
+        // Words to the architect read the architect's messages and no cell's reply.
+        talked(&mut work, 5, Side::Owner);
+        assert_eq!(news_of(&work).unread, [replied.clone()]);
+        // Marked unread after them, a message stays so, until the owner speaks again.
+        mark(&mut work, 6, said.clone(), false);
+        assert_eq!(news_of(&work).unread, [replied.clone(), said.clone()]);
+        talked(&mut work, 7, Side::Owner);
+        assert_eq!(news_of(&work).unread, [replied.clone()]);
+        // Words to the cell read its replies, which came before them, and not what the architect said.
+        talked(&mut work, 8, Side::Architect);
+        spoken(&mut work, "r1_words", 9, false);
+        assert_eq!(news_of(&work).unread, [Heard::Talk { n: 4 }]);
+        // A reply after them is unread; words with nothing in them read nothing.
+        run(&mut work, "r1_words", 10, false);
+        spoken(&mut work, "r1_words", 11, true);
+        assert_eq!(news_of(&work).unread, [reply("r1_words", 10), Heard::Talk { n: 4 }]);
+    }
+
+    #[test]
+    fn a_message_of_an_item_not_followed_is_unread_to_none() {
+        use work::talk::Who as Side;
+        let mut work = Work::default();
+        talked(&mut work, 1, Side::Architect);
+        assert!(news_of(&work).unread.is_empty());
+        assert!(!work::conversation::is_unread(&work, &Heard::Talk { n: 1 }));
+        follow(&mut work, 2, true, FollowCause::Added, None);
+        assert!(work::conversation::is_unread(&work, &Heard::Talk { n: 1 }));
     }
 
     #[test]
@@ -634,7 +709,7 @@ mod tests {
         assert_eq!(sections(&news_of(&work)), ["plan_owner"]);
         let seen = news_of(&work).seen;
         clear(&mut work, 8, seen.0);
-        assert!(news_of(&work).regions.is_empty());
+        assert!(news_of(&work).sections.is_empty());
     }
 
     #[test]
@@ -647,18 +722,18 @@ mod tests {
         let cancelled = news_of(&work);
         assert!(cancelled.followed, "ending does not unfollow");
         assert!(
-            cancelled.regions.is_empty(),
+            cancelled.sections.is_empty(),
             "a cancel is an area: {:?}",
-            cancelled.regions
+            cancelled.sections
         );
         work.records.reopens.push(Seq(4));
         assert!(work.records.cancelled().is_none(), "the reopen ends the cancel");
-        assert!(news_of(&work).regions.is_empty(), "a reopen is an area");
+        assert!(news_of(&work).sections.is_empty(), "a reopen is an area");
         // A merge is marked by the run that ended the work, which wrote no block of the card.
         run(&mut work, "merged", 6, false);
         let news = news_of(&work);
         assert!(news.followed, "ending does not unfollow");
-        assert!(news.regions.is_empty(), "{:?}", news.regions);
+        assert!(news.sections.is_empty(), "{:?}", news.sections);
         // What is written to the card after them is an area, as it is without them.
         run(&mut work, "plan_owner", 7, false);
         assert_eq!(sections(&news_of(&work)), ["plan_owner"]);
@@ -672,20 +747,13 @@ mod tests {
         run(&mut work, "r1_words", 4, false);
         person(&mut work, "plan_owner", 5, false);
         follow(&mut work, 9, true, FollowCause::Upgraded, Some(3));
+        let news = news_of(&work);
         assert_eq!(
-            news_of(&work).regions,
-            [
-                Region::Section {
-                    block: block("plan_owner"),
-                    read: None,
-                },
-                Region::Reply {
-                    block: block("r1_words"),
-                    at: Seq(4)
-                }
-            ],
-            "the reply the owner had not read and the section written after the baseline, not the background before it"
+            sections(&news),
+            ["plan_owner"],
+            "the section written after the baseline"
         );
+        assert_eq!(news.unread, [reply("r1_words", 4)], "the reply the owner had not read");
     }
 
     /// A writer that may be spoken to, whose words say how the engine writes its answers, and the merge; the card shows
@@ -840,23 +908,25 @@ mod tests {
             assert_eq!(card_of(&kept), vec![block("text")]);
             of_work(&kept)
         };
+        let news = kept(&work);
         assert_eq!(
-            kept(&work).regions,
-            [
-                Region::Section {
-                    block: block("text"),
-                    read: None
-                },
-                Region::Reply {
-                    block: block("write_words"),
-                    at: Seq(5)
-                }
-            ]
+            news.sections,
+            [Section {
+                block: block("text"),
+                read: None
+            }]
         );
+        assert_eq!(news.unread, [reply("write_words", 5)]);
         clear(&mut work, 10, 5);
+        let cleared = kept(&work);
         assert!(
-            kept(&work).regions.is_empty(),
+            cleared.sections.is_empty(),
             "what stands at or before the clear is read"
+        );
+        assert_eq!(
+            cleared.unread,
+            [reply("write_words", 5)],
+            "a clear of the sections reads no message"
         );
     }
 
@@ -917,29 +987,30 @@ mod tests {
             reading: decide::Reading::default(),
         };
         // On the earlier version: its card and its cells' words, whatever the flow installed says.
+        let earlier_news = news_on(&on_earlier);
         assert_eq!(
-            news_on(&on_earlier).regions,
-            [
-                Region::Section {
-                    block: block("text"),
-                    read: None
-                },
-                Region::Reply {
-                    block: block("write_words"),
-                    at: Seq(5)
-                }
-            ]
+            earlier_news.sections,
+            [Section {
+                block: block("text"),
+                read: None
+            }]
         );
+        assert_eq!(earlier_news.unread, [reply("write_words", 5)]);
         // On none kept: the card of the flow installed, and no words of any version to read a reply by.
         let on_none = crate::On::NotKept {
             end: decide::End::Merged,
         };
+        let none_news = news_on(&on_none);
         assert_eq!(
-            news_on(&on_none).regions,
-            [Region::Section {
+            none_news.sections,
+            [Section {
                 block: block("notes"),
                 read: None
             }]
+        );
+        assert!(
+            none_news.unread.is_empty(),
+            "no words of any version to read a reply by"
         );
     }
 

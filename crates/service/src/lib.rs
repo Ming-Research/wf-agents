@@ -333,10 +333,16 @@ pub enum Act {
     Unfollow {
         why: Option<String>,
     },
-    /// Clears what is new in the work's item: all that was written up to this place is read. A place the work has not
-    /// reached is refused.
+    /// Clears what is new in the sections of the work's item's card: all that was written up to this place is read. A
+    /// place the work has not reached is refused.
     Clear {
         upto: u64,
+    },
+    /// Marks a message of the work's item's conversation read or unread. An item not followed, and a message the work
+    /// does not have, are refused.
+    Mark {
+        of: decide::Heard,
+        read: bool,
     },
     /// Says this in the work's item's talk, as the owner or the architect, as having read it up to the message numbered
     /// `after` (none, 0).
@@ -1328,6 +1334,7 @@ impl Service {
             Act::Follow { why } => Event::Followed { added: false, why },
             Act::Unfollow { why } => Event::Unfollowed { why },
             Act::Clear { upto } => Event::Cleared { upto: Seq(upto) },
+            Act::Mark { of, read } => Event::Marked { of, read },
             Act::Talk { who, after, text } => {
                 // The message is the talk's next, and is read back once the driver has kept it: a work held at fault
                 // keeps nothing more of what happens to it.

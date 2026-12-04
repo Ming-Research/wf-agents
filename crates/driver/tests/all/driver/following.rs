@@ -1,8 +1,8 @@
 //! What the owner follows and has cleared in a work's item is kept by the driver as the work's records, and stays as it
 //! is when the driver opens again on the same store: what is new, whether the item is followed, and each clear.
 
-use decide::{BlockId, FollowCause, Outsider};
-use driver::unread::{self, Region};
+use decide::{BlockId, FollowCause, Heard, Outsider};
+use driver::unread::{self, Section};
 use engine::Event;
 use work::talk::Who as Side;
 
@@ -34,7 +34,7 @@ fn a_follow_a_clear_and_an_unfollow_are_the_same_after_the_driver_opens_again() 
     let (_, work) = h.add(new_item("a", &[], "judged"));
     h.on(work, opinion("one"));
     let before = news(&h, work);
-    assert!(!before.followed && before.regions.is_empty(), "{before:?}");
+    assert!(!before.followed && before.sections.is_empty(), "{before:?}");
     h.on(
         work,
         Event::Followed {
@@ -43,14 +43,14 @@ fn a_follow_a_clear_and_an_unfollow_are_the_same_after_the_driver_opens_again() 
         },
     );
     assert!(
-        news(&h, work).regions.is_empty(),
+        news(&h, work).sections.is_empty(),
         "what stood before a follow asked for later is read"
     );
     h.on(work, opinion("two"));
     let followed = news(&h, work);
     assert_eq!(
-        followed.regions,
-        [Region::Section {
+        followed.sections,
+        [Section {
             block: BlockId::from("opinions"),
             // The version written before the follow, at place 3, is the one read: the follow's baseline is the read point.
             read: Some(decide::Seq(3))
@@ -60,10 +60,10 @@ fn a_follow_a_clear_and_an_unfollow_are_the_same_after_the_driver_opens_again() 
     assert_eq!(news(&h, work), followed, "a restart changed what is new");
     // Cleared up to what was seen, then written again: the one version written after is new, the same after a restart.
     h.on(work, Event::Cleared { upto: followed.seen });
-    assert!(news(&h, work).regions.is_empty());
+    assert!(news(&h, work).sections.is_empty());
     h.on(work, opinion("three"));
     let again = news(&h, work);
-    assert_eq!(again.regions.len(), 1, "{again:?}");
+    assert_eq!(again.sections.len(), 1, "{again:?}");
     h.reopen();
     assert_eq!(news(&h, work), again, "a restart changed what is new after a clear");
     h.on(work, Event::Cleared { upto: again.seen });
@@ -75,7 +75,7 @@ fn a_follow_a_clear_and_an_unfollow_are_the_same_after_the_driver_opens_again() 
     );
     h.reopen();
     let last = news(&h, work);
-    assert!(!last.followed && last.regions.is_empty(), "{last:?}");
+    assert!(!last.followed && last.sections.is_empty(), "{last:?}");
     let kept = h.d().work(work).expect("the work is there");
     let records = &kept.work.records;
     assert_eq!(records.clears.len(), 2, "each clear is one entry");
@@ -108,11 +108,11 @@ fn says(who: Side, after: u64, text: &str) -> Event {
     }
 }
 
-// Reference: #556 as the owner settled it, and principle state-from-records: the owner's word in an item's talk follows
-// the item, the architect's answer is one area of what is new in it, the owner's clear up to what was seen clears it,
-// and each stays so when the driver opens again on the same store, the messages with their numbers. Fails where the
-// owner's word follows nothing or is new to the owner, where the answer is not new or stays new after the clear, or
-// where a restart changes any of it.
+// Reference: #556 and #696 as the owner settled them, and principle state-from-records: the owner's word in an item's
+// talk follows the item, the architect's answer is one unread message in it, the owner's mark reads it, and each stays
+// so when the driver opens again on the same store, the messages with their numbers. Fails where the owner's word
+// follows nothing or is unread to the owner, where the answer is not unread or stays unread after the mark, or where a
+// restart changes any of it.
 #[test]
 fn the_owners_word_follows_the_item_and_the_architects_answer_is_new_until_cleared_across_a_restart() {
     let mut h = H::new();
@@ -120,10 +120,10 @@ fn the_owners_word_follows_the_item_and_the_architects_answer_is_new_until_clear
     h.on(work, says(Side::Owner, 0, "Why is it paused?"));
     let asked = news(&h, work);
     assert!(asked.followed, "the owner's word followed nothing");
-    assert!(asked.regions.is_empty(), "the owner's own word is new: {asked:?}");
+    assert!(asked.unread.is_empty(), "the owner's own word is unread: {asked:?}");
     h.on(work, says(Side::Architect, 1, "It waits for item 4."));
     let answered = news(&h, work);
-    assert_eq!(answered.regions, [Region::Talk { n: 2 }]);
+    assert_eq!(answered.unread, [Heard::Talk { n: 2 }]);
     h.reopen();
     assert_eq!(news(&h, work), answered, "a restart changed what is new");
     let kept = h.d().work(work).expect("the work is there");
@@ -137,10 +137,32 @@ fn the_owners_word_follows_the_item_and_the_architects_answer_is_new_until_clear
             (2, Side::Architect, 1, "It waits for item 4.")
         ]
     );
-    h.on(work, Event::Cleared { upto: answered.seen });
-    assert!(news(&h, work).regions.is_empty(), "the clear left the answer new");
+    h.on(
+        work,
+        Event::Marked {
+            of: Heard::Talk { n: 2 },
+            read: true,
+        },
+    );
+    assert!(news(&h, work).unread.is_empty(), "the mark left the answer unread");
     h.reopen();
-    assert!(news(&h, work).regions.is_empty(), "a restart made the answer new again");
+    assert!(
+        news(&h, work).unread.is_empty(),
+        "a restart made the answer unread again"
+    );
+    h.on(
+        work,
+        Event::Marked {
+            of: Heard::Talk { n: 2 },
+            read: false,
+        },
+    );
+    h.reopen();
+    assert_eq!(
+        news(&h, work).unread,
+        [Heard::Talk { n: 2 }],
+        "a restart lost the mark of unread"
+    );
     let kept = h.d().work(work).expect("the work is there");
     let causes: Vec<FollowCause> = kept.work.records.follows.iter().map(|f| f.cause.clone()).collect();
     assert_eq!(causes, [FollowCause::Talked]);
