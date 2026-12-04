@@ -47,7 +47,7 @@ impl Trial {
     }
 
     /// Takes what comes until the work's fork is, and gives it.
-    async fn until_forked(&mut self) -> Event {
+    pub(super) async fn until_forked(&mut self) -> Event {
         loop {
             let event = self.step().await.expect("the fork's event comes");
             if matches!(event, Event::Forked { .. }) {
@@ -57,20 +57,20 @@ impl Trial {
     }
 
     /// The run of a round of the work that ran, once one did.
-    async fn first_run(&mut self, work: WorkNumber) -> RunId {
+    pub(super) async fn first_run(&mut self, work: WorkNumber) -> RunId {
         while self.work(work).ran.is_empty() {
             self.step().await.expect("a round of the work runs");
         }
         self.work(work).ran[0].run
     }
 
-    fn will_answer(&self, answer: Result<Forked, ForkFailed>) {
+    pub(super) fn will_answer(&self, answer: Result<Forked, ForkFailed>) {
         self.forks.answers.lock().expect("the forks").push_back(answer);
     }
 }
 
 /// What a fork that answered returns, whatever it took.
-fn answered(took: Took) -> Forked {
+pub(super) fn answered(took: Took) -> Forked {
     Forked {
         into: "found".to_string(),
         answer: Some("{}".to_string()),
@@ -89,7 +89,7 @@ fn answered(took: Took) -> Forked {
     }
 }
 
-fn took() -> Took {
+pub(super) fn took() -> Took {
     Took {
         usd_micros: 81_000,
         uncached_tokens: 120,
