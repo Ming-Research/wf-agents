@@ -2695,7 +2695,7 @@ fn heed(line: &Line, now: u64) -> String {
         } => {
             return nightly_unknown(project, workflow, reason, *since, now);
         }
-        // The engine could not pause the work, which had ended: it added an observation, which stands until handled.
+        // The engine added an observation, for a work or for none, which stands until handled.
         Line::Observed {
             of,
             since,
@@ -2706,13 +2706,18 @@ fn heed(line: &Line, now: u64) -> String {
                 .as_deref()
                 // default: an observation the engine added with no title is said by its number alone.
                 .map_or_else(String::new, |title| format!(" \"{title}\""));
+            // default: an observation of no work is said without the item and the work it is for.
+            let for_the_work = of.as_ref().map_or_else(String::new, |of| {
+                format!(
+                    " for item {item} \"{item_title}\", work {work}",
+                    item = item_number(of.item),
+                    item_title = cut_title(&of.title),
+                    work = work_number(of.work),
+                )
+            });
             return format!(
-                "The engine added observation O{observation}{title} for item {item} \"{item_title}\", work {work}, \
-                 which ended and could not take what happened to it, {held} ago; it stands until an item takes it in \
-                 or it is deleted (`wf-agents observations` lists it).",
-                item = item_number(of.item),
-                item_title = cut_title(&of.title),
-                work = work_number(of.work),
+                "The engine added observation O{observation}{title}{for_the_work}, {held} ago; it stands until an item \
+                 takes it in or it is deleted (`wf-agents observations` lists it).",
                 held = duration(now.saturating_sub(*since)),
             );
         }
@@ -5669,11 +5674,11 @@ mod tests {
     fn wait_says_an_observation_the_engine_added_with_its_number_title_and_work_and_how_it_is_handled() {
         let hour = 3_600_000;
         let line = |title: Option<&str>| Line::Observed {
-            of: Of {
+            of: Some(Of {
                 work: 184,
                 item: 90,
                 title: "Greet".to_string(),
-            },
+            }),
             since: hour,
             observation: 7,
             title: title.map(str::to_string),
@@ -5681,10 +5686,21 @@ mod tests {
         assert_eq!(
             heed(&line(Some("A refusal for a work that had ended")), 3 * hour),
             "The engine added observation O7 \"A refusal for a work that had ended\" for item #90 \"Greet\", work \
-             W184, which ended and could not take what happened to it, 2h 00m ago; it stands until an item takes it in \
-             or it is deleted (`wf-agents observations` lists it)."
+             W184, 2h 00m ago; it stands until an item takes it in or it is deleted (`wf-agents observations` lists it)."
         );
         assert!(heed(&line(None), 2 * hour).starts_with("The engine added observation O7 for item #90"));
+        // One that says a step became slower from a commit no work merged is of no work.
+        let none = Line::Observed {
+            of: None,
+            since: hour,
+            observation: 8,
+            title: Some("A step became slower: compiling (whole-rebuild)".to_string()),
+        };
+        assert_eq!(
+            heed(&none, 3 * hour),
+            "The engine added observation O8 \"A step became slower: compiling (whole-rebuild)\", 2h 00m ago; it \
+             stands until an item takes it in or it is deleted (`wf-agents observations` lists it)."
+        );
     }
 
     #[test]

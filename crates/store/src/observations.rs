@@ -210,6 +210,10 @@ struct Row {
     engine_work: Option<u64>,
 }
 
+/// What makes an observation the engine's, as a condition of a query on the table `observations`, in its own name
+/// `number`: it was added for a work, or it says that a step became slower.
+const ENGINE_OBSERVATION: &str = "(engine_work IS NOT NULL OR number IN (SELECT observation FROM reported_slow_steps))";
+
 impl Observations {
     /// Opens the store's file for the observations. The file is the store's: one whose migrations done are not the
     /// program's is refused.
@@ -237,7 +241,7 @@ impl Observations {
     pub(crate) fn read_kept(db: &Connection, engine: bool) -> Result<Vec<Observation>, Fault> {
         if engine {
             let any: bool = db.query_row(
-                "SELECT EXISTS (SELECT 1 FROM observations WHERE engine_work IS NOT NULL)",
+                &format!("SELECT EXISTS (SELECT 1 FROM observations WHERE {ENGINE_OBSERVATION})"),
                 [],
                 |row| row.get(0),
             )?;
@@ -255,20 +259,20 @@ impl Observations {
         };
         let mut cancelled: Option<BTreeSet<u64>> = None;
         let mut tags: BTreeMap<u64, BTreeSet<String>> = BTreeMap::new();
-        let mut query = db.prepare(
+        let mut query = db.prepare(&format!(
             "SELECT observation, tag FROM observation_tagged
-             WHERE ?1 = 0 OR observation IN (SELECT number FROM observations WHERE engine_work IS NOT NULL)",
-        )?;
+             WHERE ?1 = 0 OR observation IN (SELECT number FROM observations WHERE {ENGINE_OBSERVATION})"
+        ))?;
         for row in query.query_map([engine], |row| Ok((row.get::<_, u64>(0)?, row.get::<_, String>(1)?)))? {
             let (observation, tag) = row?;
             tags.entry(observation).or_default().insert(tag);
         }
         let mut changes: BTreeMap<u64, Vec<ObservationChange>> = BTreeMap::new();
-        let mut query = db.prepare(
+        let mut query = db.prepare(&format!(
             "SELECT observation, change FROM observation_changes
-             WHERE ?1 = 0 OR observation IN (SELECT number FROM observations WHERE engine_work IS NOT NULL)
-             ORDER BY observation, n",
-        )?;
+             WHERE ?1 = 0 OR observation IN (SELECT number FROM observations WHERE {ENGINE_OBSERVATION})
+             ORDER BY observation, n"
+        ))?;
         for row in query.query_map([engine], |row| Ok((row.get::<_, u64>(0)?, row.get::<_, String>(1)?)))? {
             let (observation, change) = row?;
             changes.entry(observation).or_default().push(parse(&change)?);
@@ -285,7 +289,7 @@ impl Observations {
              LEFT JOIN started s ON s.work = o.work AND s.run = o.run
              LEFT JOIN finished f ON f.work = o.work AND f.run = o.run
              LEFT JOIN back b ON b.work = o.work AND b.run = o.run AND b.round = o.round
-             WHERE ?1 = 0 OR o.engine_work IS NOT NULL
+             WHERE ?1 = 0 OR (o.engine_work IS NOT NULL OR o.number IN (SELECT observation FROM reported_slow_steps))
              ORDER BY o.number DESC",
         )?;
         let rows = query
