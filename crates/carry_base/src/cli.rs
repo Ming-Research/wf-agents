@@ -16,7 +16,7 @@ use flow::agents::{ProgramWords, fill};
 use program::{Begin, Fields, Program, Reader, Reported};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use work::{Spent, Time, Work, sessions};
+use work::{Spent, Time, Took, Work, sessions};
 
 use crate::account::{self, Credential};
 use crate::cost;
@@ -688,7 +688,10 @@ impl Stream {
         let unreadable = self.reader.unreadable() > 0;
         match self.took() {
             Some(took) => Some(Spent {
-                unpriced: took.unpriced || unreadable,
+                took: Took {
+                    unpriced: took.took.unpriced || unreadable,
+                    ..took.took
+                },
                 ..took
             }),
             None => unreadable.then(Spent::not_known),
@@ -701,20 +704,24 @@ impl Stream {
         let calls = self.reader.calls();
         let last = calls.last()?;
         let mut spent = Spent {
-            usd_micros: self.cost().0,
-            unpriced: self.unpriced(),
+            took: Took {
+                usd_micros: self.cost().0,
+                unpriced: self.unpriced(),
+                cache_written_tokens: Some(0),
+                ..Took::NOTHING
+            },
             context_tokens: Some(cost::Tokens::from(last.tokens).prompt()),
-            cache_written_tokens: Some(0),
             ..Spent::NOTHING
         };
         for call in calls {
             let tokens = cost::Tokens::from(call.tokens);
-            spent.uncached_tokens += tokens.input;
-            spent.cache_written_tokens = spent
+            spent.took.uncached_tokens += tokens.input;
+            spent.took.cache_written_tokens = spent
+                .took
                 .cache_written_tokens
                 .map(|w| w + tokens.written_1h + tokens.written_5m);
-            spent.cached_tokens += tokens.read;
-            spent.output_tokens += tokens.output;
+            spent.took.cached_tokens += tokens.read;
+            spent.took.output_tokens += tokens.output;
         }
         Some(spent)
     }
@@ -802,7 +809,10 @@ impl Stream {
             (Some(last), earlier) if last.unreadable.is_none() => {
                 let spent = spent_of_result(&last, &earlier, self.cost().0);
                 Spent {
-                    unpriced: self.unpriced() || spent.unpriced,
+                    took: Took {
+                        unpriced: self.unpriced() || spent.took.unpriced,
+                        ..spent.took
+                    },
                     ..spent
                 }
             }
@@ -838,7 +848,10 @@ impl Stream {
         }
         let spent = spent_of_result(&last, &earlier, usd_micros);
         let spent = Spent {
-            unpriced: unpriced || spent.unpriced,
+            took: Took {
+                unpriced: unpriced || spent.took.unpriced,
+                ..spent.took
+            },
             ..spent
         };
         match self.reader.returned(words) {
@@ -898,23 +911,25 @@ pub fn whole(program: &Arc<dyn Program>, stream: &[u8]) -> Stream {
 fn spent_of_result(result: &Reported, earlier: &[Reported], usd_micros: u64) -> Spent {
     let usage = &result.usage;
     let mut spent = Spent {
-        usd_micros,
-        // A result that does not say the tokens it took leaves what the round took not known, not nothing.
-        unpriced: result.uncounted || earlier.iter().any(|earlier| earlier.uncounted),
-        uncached_tokens: usage.input + usage.written,
-        cache_written_tokens: Some(usage.written),
-        cached_tokens: usage.read,
-        output_tokens: usage.output,
+        took: Took {
+            usd_micros,
+            // A result that does not say the tokens it took leaves what the round took not known, not nothing.
+            unpriced: result.uncounted || earlier.iter().any(|earlier| earlier.uncounted),
+            uncached_tokens: usage.input + usage.written,
+            cache_written_tokens: Some(usage.written),
+            cached_tokens: usage.read,
+            output_tokens: usage.output,
+        },
         // The context the round ended with is the prompt of its last call, read from the cache or not.
         context_tokens: usage.context,
         compactions: 0,
     };
     for earlier in earlier {
         let usage = &earlier.usage;
-        spent.uncached_tokens += usage.input + usage.written;
-        spent.cache_written_tokens = spent.cache_written_tokens.map(|w| w + usage.written);
-        spent.cached_tokens += usage.read;
-        spent.output_tokens += usage.output;
+        spent.took.uncached_tokens += usage.input + usage.written;
+        spent.took.cache_written_tokens = spent.took.cache_written_tokens.map(|w| w + usage.written);
+        spent.took.cached_tokens += usage.read;
+        spent.took.output_tokens += usage.output;
     }
     spent
 }
@@ -1073,14 +1088,16 @@ mod tests {
         assert_eq!(
             read.spent,
             Spent {
-                usd_micros: 2614,
-                unpriced: false,
-                uncached_tokens: 9094,
-                cache_written_tokens: Some(9090),
-                cached_tokens: 63348,
-                output_tokens: 325,
+                took: Took {
+                    usd_micros: 2614,
+                    unpriced: false,
+                    uncached_tokens: 9094,
+                    cache_written_tokens: Some(9090),
+                    cached_tokens: 63348,
+                    output_tokens: 325
+                },
                 context_tokens: Some(36291),
-                compactions: 0,
+                compactions: 0
             }
         );
         assert_eq!(read.structured["hands_in"][0]["content"], "BANANA");
@@ -1122,11 +1139,14 @@ mod tests {
             let no = super::read(&codex, stream.join("\n").as_bytes(), &program()).expect_err("no return");
             let spent = no.spent.expect("what it took");
             assert_eq!(
-                (spent.usd_micros, spent.unpriced),
+                (spent.took.usd_micros, spent.took.unpriced),
                 (0, false),
                 "{kind:?}: nothing, known"
             );
-            assert_eq!(spent.uncached_tokens + spent.cached_tokens + spent.output_tokens, 0);
+            assert_eq!(
+                spent.took.uncached_tokens + spent.took.cached_tokens + spent.took.output_tokens,
+                0
+            );
             assert_eq!(
                 crate::failure::of(&no.report, &no.said, Some(&spent), codex.as_ref()),
                 kind
@@ -1214,7 +1234,7 @@ mod tests {
     fn the_last_attempt_of_a_return_the_command_line_gave_up_on_is_read() {
         let read = read(GAVE_UP.as_bytes(), &program()).expect("the last attempt is taken");
         assert_eq!(read.structured, json!({ "hands_in": [], "asks": "\"[]\"" }));
-        assert_eq!(read.spent.usd_micros, 2108, "what the call cost");
+        assert_eq!(read.spent.took.usd_micros, 2108, "what the call cost");
         // An attempt that is JSON is whole in its message too, as the pieces rebuild it.
         let message = (GAVE_UP.lines().rev())
             .map(|line| serde_json::from_str::<Value>(line).unwrap())
@@ -1244,8 +1264,8 @@ mod tests {
         lines.push(gave_up(last_refused));
         let read = read(lines.join("\n").as_bytes(), &program()).expect("the last attempt is taken");
         assert_eq!(read.structured, serde_json::from_str::<Value>(last).unwrap());
-        assert_eq!(read.spent.usd_micros, 400_000, "what the call cost");
-        assert_eq!(read.spent.output_tokens, 300);
+        assert_eq!(read.spent.took.usd_micros, 400_000, "what the call cost");
+        assert_eq!(read.spent.took.output_tokens, 300);
 
         // The first attempt alone, rebuilt whole across the pieces that cut its characters.
         let mut only = vec![init];
@@ -1272,7 +1292,7 @@ mod tests {
         lines.push(ended.clone());
         let read = read(lines.join("\n").as_bytes(), &program()).expect("the last attempt is taken");
         assert_eq!(read.structured, serde_json::from_str::<Value>(&attempted).unwrap());
-        assert_eq!(read.spent.usd_micros, 400_000, "what the call cost");
+        assert_eq!(read.spent.took.usd_micros, 400_000, "what the call cost");
 
         // No attempt in the stream: no return, as before; an attempt that is no JSON is none either, said as where the
         // command line gave up, and is no kind of failure the words tell, so the work still pauses.
@@ -1332,7 +1352,7 @@ mod tests {
             Failure::Unread,
             "it is sent back"
         );
-        assert_eq!(no.spent.map(|s| s.usd_micros), Some(400_000));
+        assert_eq!(no.spent.map(|s| s.took.usd_micros), Some(400_000));
         // Given up on with no attempt in the stream, the result's own words say why, without the quote.
         let no = read(gave_up(&said).as_bytes(), &program()).expect_err("nothing to take");
         assert!(
@@ -1438,15 +1458,15 @@ mod tests {
         let spent = no.spent.expect("its calls are priced");
         assert_eq!(
             (
-                spent.uncached_tokens,
-                spent.cache_written_tokens,
-                spent.cached_tokens,
-                spent.output_tokens
+                spent.took.uncached_tokens,
+                spent.took.cache_written_tokens,
+                spent.took.cached_tokens,
+                spent.took.output_tokens
             ),
             (200, Some(0), 2000, 70)
         );
         // At the prices the work's reports tell of the model: 200 × 4 + 2000 × 0.2 + 70 × 20 millionths.
-        assert_eq!(spent.usd_micros, 800 + 400 + 1400);
+        assert_eq!(spent.took.usd_micros, 800 + 400 + 1400);
         // An error the service gave is no answer.
         let mut refused = Stream::default();
         let error = json!({ "type": "assistant", "parent_tool_use_id": null, "error": "overloaded", "message": {} });
@@ -1472,7 +1492,7 @@ mod tests {
         let no = stream.read(&program()).expect_err("no result");
         let spent = no.spent.expect("its calls are priced");
         assert_eq!(
-            (spent.uncached_tokens, spent.cache_written_tokens),
+            (spent.took.uncached_tokens, spent.took.cache_written_tokens),
             ((100 + 300) + (100 + 40), Some(300 + 40))
         );
     }
@@ -1535,7 +1555,10 @@ mod tests {
         assert_eq!(cut.spent, None);
         let begun = read(calls(5).as_bytes(), &program()).expect_err("a stream with no result is not taken");
         // Read with no earlier report of the work, what its calls cost is not known, and said so.
-        assert_eq!(begun.spent.map(|s| (s.usd_micros, s.unpriced)), Some((0, true)));
+        assert_eq!(
+            begun.spent.map(|s| (s.took.usd_micros, s.took.unpriced)),
+            Some((0, true))
+        );
         let bare = r#"{"type":"result","is_error":false,"result":"hello","total_cost_usd":0.1}"#;
         assert!(
             read(bare.as_bytes(), &program()).is_err(),
@@ -1547,18 +1570,21 @@ mod tests {
     fn a_result_that_is_no_return_still_says_what_its_call_took() {
         let error = r#"{"type":"result","is_error":true,"result":"Out of structured output retries.","total_cost_usd":0.8,"model_usage_since_last_result":{"m":{"costUSD":0.3}},"usage":{"input_tokens":10,"cache_creation_input_tokens":5,"cache_read_input_tokens":100,"output_tokens":20}}"#;
         let spent = Spent {
-            usd_micros: 300_000,
-            uncached_tokens: 15,
-            cache_written_tokens: Some(5),
-            cached_tokens: 100,
-            output_tokens: 20,
+            took: Took {
+                usd_micros: 300_000,
+                uncached_tokens: 15,
+                cache_written_tokens: Some(5),
+                cached_tokens: 100,
+                output_tokens: 20,
+                ..Took::NOTHING
+            },
             ..Spent::NOTHING
         };
         let refused = read(error.as_bytes(), &program()).expect_err("an error is not taken");
         assert_eq!(refused.spent, Some(spent));
         let bare = r#"{"type":"result","is_error":false,"total_cost_usd":0.8,"model_usage_since_last_result":{"m":{"costUSD":0.8}}}"#;
         let refused = read(bare.as_bytes(), &program()).expect_err("no structured return is not taken");
-        assert_eq!(refused.spent.map(|s| s.usd_micros), Some(800_000));
+        assert_eq!(refused.spent.map(|s| s.took.usd_micros), Some(800_000));
     }
 
     /// The lines of a call given two messages: the program's first line, each message's call and its result. The first
@@ -1601,14 +1627,16 @@ mod tests {
         assert_eq!(
             read.spent,
             Spent {
-                usd_micros: 30_000,
-                unpriced: false,
-                uncached_tokens: (2 + 100) + (4 + 10),
-                cache_written_tokens: Some(100 + 10),
-                cached_tokens: 50 + 200,
-                output_tokens: 5 + 8,
+                took: Took {
+                    usd_micros: 30_000,
+                    unpriced: false,
+                    uncached_tokens: (2 + 100) + (4 + 10),
+                    cache_written_tokens: Some(100 + 10),
+                    cached_tokens: 50 + 200,
+                    output_tokens: 5 + 8
+                },
                 context_tokens: None,
-                compactions: 0,
+                compactions: 0
             }
         );
     }
@@ -1642,7 +1670,7 @@ mod tests {
         let no = read(lines.join("\n").as_bytes(), &program()).expect_err("no return to the question");
         assert_eq!(no.why, program().no_return);
         // The tokens of both messages are what it took.
-        assert_eq!(no.spent.map(|s| s.output_tokens), Some(5 + 8));
+        assert_eq!(no.spent.map(|s| s.took.output_tokens), Some(5 + 8));
     }
 
     /// The lines of the real one-message stream (`../tests/fixtures/stream.jsonl`), the command line's own output.
@@ -1706,14 +1734,14 @@ mod tests {
         let got = stream.read(&program()).expect("the question's return is read");
         assert_eq!(got.structured, single.structured, "the return of the last message");
         // The tokens and the cost of both messages: each result says what the program spent since the one before.
-        assert_eq!(got.spent.uncached_tokens, 2 * single.spent.uncached_tokens);
+        assert_eq!(got.spent.took.uncached_tokens, 2 * single.spent.took.uncached_tokens);
         assert_eq!(
-            got.spent.cache_written_tokens,
-            single.spent.cache_written_tokens.map(|written| 2 * written)
+            got.spent.took.cache_written_tokens,
+            single.spent.took.cache_written_tokens.map(|written| 2 * written)
         );
-        assert_eq!(got.spent.cached_tokens, 2 * single.spent.cached_tokens);
-        assert_eq!(got.spent.output_tokens, 2 * single.spent.output_tokens);
-        assert_eq!(got.spent.usd_micros, 2 * single.spent.usd_micros);
+        assert_eq!(got.spent.took.cached_tokens, 2 * single.spent.took.cached_tokens);
+        assert_eq!(got.spent.took.output_tokens, 2 * single.spent.took.output_tokens);
+        assert_eq!(got.spent.took.usd_micros, 2 * single.spent.took.usd_micros);
         assert_eq!(got.spent.context_tokens, single.spent.context_tokens);
     }
 
@@ -1735,7 +1763,7 @@ mod tests {
         assert_eq!(stream.results(), 2);
         let got = stream.read(&program()).expect("the question's return is read");
         assert_eq!(got.structured, single.structured);
-        assert_eq!(got.spent.output_tokens, 2 * single.spent.output_tokens);
+        assert_eq!(got.spent.took.output_tokens, 2 * single.spent.took.output_tokens);
     }
 
     // A first message the program answers itself, with no call to the model, as a command it knows (measured on the
@@ -1758,17 +1786,17 @@ mod tests {
         assert_eq!(got.structured, single.structured);
         assert_eq!(
             (
-                got.spent.uncached_tokens,
-                got.spent.cached_tokens,
-                got.spent.output_tokens
+                got.spent.took.uncached_tokens,
+                got.spent.took.cached_tokens,
+                got.spent.took.output_tokens
             ),
             (
-                single.spent.uncached_tokens,
-                single.spent.cached_tokens,
-                single.spent.output_tokens
+                single.spent.took.uncached_tokens,
+                single.spent.took.cached_tokens,
+                single.spent.took.output_tokens
             )
         );
-        assert_eq!(got.spent.usd_micros, single.spent.usd_micros);
+        assert_eq!(got.spent.took.usd_micros, single.spent.took.usd_micros);
     }
 
     // A program that ended while the question was answered has one result and no return, and says what its first
@@ -1852,7 +1880,7 @@ mod tests {
     #[test]
     fn a_round_after_an_interrupted_one_costs_only_itself() {
         let got = read(with_cost(72.8774, 0.1832).join("\n").as_bytes(), &program()).expect("it reads");
-        assert_eq!(got.spent.usd_micros, 183_200);
+        assert_eq!(got.spent.took.usd_micros, 183_200);
         let stream = feed(&with_cost(72.8774, 0.1832));
         assert_eq!(stream.cost(), (183_200, false), "told by the program, none priced");
     }
@@ -1868,12 +1896,15 @@ mod tests {
         assert_eq!(stream.cost(), (2614, true));
         assert!(stream.estimated());
         assert!(!stream.unpriced());
-        assert_eq!(stream.took().map(|s| (s.usd_micros, s.unpriced)), Some((2614, false)));
+        assert_eq!(
+            stream.took().map(|s| (s.took.usd_micros, s.took.unpriced)),
+            Some((2614, false))
+        );
         let unknown = feed(&without_cost());
         assert!(unknown.unpriced(), "no report prices the model");
-        assert_eq!(unknown.took().map(|s| s.unpriced), Some(true));
+        assert_eq!(unknown.took().map(|s| s.took.unpriced), Some(true));
         let read = unknown.read(&program()).expect("the stream reads");
-        assert!(read.spent.unpriced, "a round whose cost is not known says so");
+        assert!(read.spent.took.unpriced, "a round whose cost is not known says so");
         let told = feed(&real_message());
         assert_eq!(told.cost(), (2614, false));
         assert!(!told.estimated());
@@ -1888,10 +1919,13 @@ mod tests {
         let torn = feed(&["not json at all".to_string()]);
         assert_eq!(torn.took(), None, "no call was read");
         assert_eq!(torn.took_or_not_known(), Some(Spent::not_known()));
-        assert!(torn.spent().unpriced);
+        assert!(torn.spent().took.unpriced);
         let mut bytes = Stream::default();
         bytes.line(&[0xff, 0xfe]);
-        assert!(bytes.spent().unpriced, "a line that is no text is not read as nothing");
+        assert!(
+            bytes.spent().took.unpriced,
+            "a line that is no text is not read as nothing"
+        );
         let silent = feed(&[]);
         assert_eq!(silent.took_or_not_known(), None);
         assert_eq!(
@@ -1901,7 +1935,7 @@ mod tests {
         );
         let whole = feed(&real_message());
         assert!(
-            !whole.spent().unpriced,
+            !whole.spent().took.unpriced,
             "a stream read whole, whose result says what it cost"
         );
     }
@@ -1915,18 +1949,29 @@ mod tests {
         let mut whole = feed(&cut);
         whole.learned = haiku();
         let known = whole.took_or_not_known().expect("calls were read");
-        assert!(!known.unpriced, "every call is priced by what the model's reports say");
+        assert!(
+            !known.took.unpriced,
+            "every call is priced by what the model's reports say"
+        );
         cut.push("a line torn in two {\"type\":".to_string());
         let mut torn = feed(&cut);
         torn.learned = haiku();
         let took = torn.took_or_not_known().expect("calls were read");
-        assert!(took.unpriced, "a call may be in the line nobody can read");
+        assert!(took.took.unpriced, "a call may be in the line nobody can read");
         assert_eq!(
-            (took.uncached_tokens, took.cached_tokens, took.output_tokens),
-            (known.uncached_tokens, known.cached_tokens, known.output_tokens),
+            (
+                took.took.uncached_tokens,
+                took.took.cached_tokens,
+                took.took.output_tokens
+            ),
+            (
+                known.took.uncached_tokens,
+                known.took.cached_tokens,
+                known.took.output_tokens
+            ),
             "what was read is still counted"
         );
-        assert!(torn.spent().unpriced);
+        assert!(torn.spent().took.unpriced);
     }
 
     // A result that does not give the tokens sent and returned is a result of a round whose tokens are not known, and
@@ -1939,9 +1984,9 @@ mod tests {
         result["usage"].as_object_mut().expect("usage").remove("output_tokens");
         lines[at] = result.to_string();
         let got = read(lines.join("\n").as_bytes(), &program()).expect("it reads");
-        assert!(got.spent.unpriced);
+        assert!(got.spent.took.unpriced);
         let whole = read(real_message().join("\n").as_bytes(), &program()).expect("it reads");
-        assert!(!whole.spent.unpriced);
+        assert!(!whole.spent.took.unpriced);
     }
 
     // A stream cut off before its result prices each call by the tokens its `message_delta` says it wrote: the messages the
@@ -2029,7 +2074,7 @@ mod tests {
         assert_eq!(stream.results(), 1);
         assert_eq!(stream.cost(), (500_000 + 2099, true));
         let no = stream.read(&program()).expect_err("no result for the question");
-        assert_eq!(no.spent.map(|s| s.usd_micros), Some(500_000 + 2099));
+        assert_eq!(no.spent.map(|s| s.took.usd_micros), Some(500_000 + 2099));
     }
 
     /// Runs the hook's command as the command line does after a use of the tool of this name, in the directory, and

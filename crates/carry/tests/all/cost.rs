@@ -125,7 +125,7 @@ fn a_real_stream_costs_what_its_result_says_it_spent_and_no_call_is_added_to_it(
             Ok(read) => read.spent,
             Err(no) => no.spent.expect("a result says what it cost"),
         };
-        assert_eq!(spent.usd_micros, said);
+        assert_eq!(spent.took.usd_micros, said);
     }
 }
 
@@ -144,7 +144,7 @@ fn a_result_of_several_models_costs_the_sum_of_theirs() {
     });
     assert_eq!(feed(&lines).cost(), (1_750_000, false));
     assert_eq!(
-        feed(&lines).read(&program()).expect("it reads").spent.usd_micros,
+        feed(&lines).read(&program()).expect("it reads").spent.took.usd_micros,
         1_750_000
     );
 }
@@ -209,7 +209,7 @@ fn a_result_that_names_no_model_spent_nothing_whatever_the_session_cost_before()
     let stream = feed(&lines);
     assert_eq!(stream.cost(), (0, false));
     let no = stream.read(&program()).expect_err("an error result is no return");
-    assert_eq!(no.spent.map(|s| s.usd_micros), Some(0));
+    assert_eq!(no.spent.map(|s| s.took.usd_micros), Some(0));
 }
 
 // A result that says nothing of what was spent, printed for a round that made no call, is no estimate: nothing was priced
@@ -256,7 +256,10 @@ fn a_call_no_report_prices_has_a_cost_that_is_not_known() {
     unknown.line(message.as_bytes());
     assert_eq!(unknown.cost(), (0, true));
     assert!(unknown.unpriced());
-    assert_eq!(unknown.took().map(|s| (s.usd_micros, s.unpriced)), Some((0, true)));
+    assert_eq!(
+        unknown.took().map(|s| (s.took.usd_micros, s.took.unpriced)),
+        Some((0, true))
+    );
     let mut known = claude();
     known.learned = [(
         ("claude".to_string(), "claude-never-seen-9".to_string()),
@@ -335,10 +338,17 @@ fn a_real_stream_of_a_round_stopped_before_its_result_took_what_its_calls_took()
     }
     let spent = stream.what_it_took();
     assert_eq!(
-        (spent.uncached_tokens, spent.cached_tokens, spent.output_tokens),
+        (
+            spent.took.uncached_tokens,
+            spent.took.cached_tokens,
+            spent.took.output_tokens
+        ),
         (sent, read, output)
     );
-    assert!(spent.unpriced, "no report prices its model: what it cost is not known");
+    assert!(
+        spent.took.unpriced,
+        "no report prices its model: what it cost is not known"
+    );
     stream.learned = [(
         ("claude".to_string(), "claude-sonnet-5-5".to_string()),
         driver::prices::Prices {
@@ -349,7 +359,7 @@ fn a_real_stream_of_a_round_stopped_before_its_result_took_what_its_calls_took()
     )]
     .into();
     let priced = stream.what_it_took();
-    assert!(!priced.unpriced && priced.usd_micros > 0, "{priced:?}");
+    assert!(!priced.took.unpriced && priced.took.usd_micros > 0, "{priced:?}");
 }
 
 // A round cut before its result that had a subagent make calls took them too: their lines are counted with the session's
@@ -388,14 +398,18 @@ fn a_stream_cut_before_its_result_counts_the_calls_a_subagent_made_and_says_thei
     }
     let took = stream.took_or_not_known().expect("calls");
     assert_eq!(
-        (took.uncached_tokens, took.cached_tokens, took.output_tokens),
+        (
+            took.took.uncached_tokens,
+            took.took.cached_tokens,
+            took.took.output_tokens
+        ),
         (sent, read, output)
     );
     assert!(
-        took.unpriced,
+        took.took.unpriced,
         "the subagent's calls were counted by their first message"
     );
-    assert!(took.usd_micros > 0);
+    assert!(took.took.usd_micros > 0);
 }
 
 // A stream cut before its result, as the real stream of a round the command line gave up on is when its result is taken
@@ -408,13 +422,17 @@ fn a_stream_cut_before_its_result_counts_every_call_it_holds_including_the_one_t
     let stream = feed(&cut);
     let spent = stream.what_it_took();
     assert_eq!(
-        (spent.uncached_tokens, spent.cached_tokens, spent.output_tokens),
+        (
+            spent.took.uncached_tokens,
+            spent.took.cached_tokens,
+            spent.took.output_tokens
+        ),
         (sent, read, output)
     );
-    assert!(!spent.unpriced, "every call is of a model its reports price");
+    assert!(!spent.took.unpriced, "every call is of a model its reports price");
     // The result counts the first call alone, as its `iterations` hold one: the second is not in it.
     let counted: Value =
         serde_json::from_str(lines(GAVE_UP).iter().find(|l| is_result(l)).expect("the result")).expect("JSON");
     assert_eq!(counted["usage"]["iterations"].as_array().map(Vec::len), Some(1));
-    assert!(spent.cached_tokens > counted["usage"]["cache_read_input_tokens"].as_u64().expect("a count"));
+    assert!(spent.took.cached_tokens > counted["usage"]["cache_read_input_tokens"].as_u64().expect("a count"));
 }
