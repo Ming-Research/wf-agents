@@ -88,8 +88,9 @@ of each part.
    `#[cfg(test)] mod name;` (found by name beside the declaring file; a directory module means every tracked file
    under it) is named `tests.rs` or lies under a `tests/` directory; any other fails it. A test module declared with a
    `#[path]` fails it too, unless its file is a test path by that name, and such a `#[path]` is read from every Rust
-   file, test paths included. A source that is a test whole by `#![cfg(..)]` fails it too, wherever a module declares
-   it. A `cfg` counts when it holds only in a test build: `test`, or `all(..)` with `test` among its arguments. An inline
+   file, test paths included. The modules a test whole declares are test modules too, so the same rules hold for them.
+   A source that is a test whole by `#![cfg(..)]` fails it too, wherever a module declares it. A `cfg` counts when it
+   holds only in a test build: `test`, or `all(..)` with `test` among its arguments. An inline
    `#[cfg(test)] mod tests { }` does not make its file a test file. The sibling parses only the sources that a text
    prefilter passes, which holds every source that declares a test module or is a test whole. Each guard has
    tests on small sources: each way to default or to drop a failure found with no reason and passed with one, a reason

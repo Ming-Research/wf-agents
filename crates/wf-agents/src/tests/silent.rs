@@ -687,17 +687,24 @@ struct Scan {
     test: bool,
 }
 
-/// Reads a source, or says why it does not parse.
+/// Reads a source, or says why it does not parse. A test whole is a test module, so the modules it declares are test
+/// modules too and are recorded; its findings are not checked.
 fn scan(text: &str) -> Result<Scan, String> {
     let file = syn::parse_file(text).map_err(|e| format!("{e} (line {})", e.span().start().line))?;
-    if is_test(&file.attrs) {
+    let test = is_test(&file.attrs);
+    let mut finder = Finder {
+        testing: usize::from(test),
+        ..Finder::default()
+    };
+    finder.visit_file(&file);
+    if test {
         return Ok(Scan {
-            test: true,
+            test,
+            test_mods: finder.test_mods,
+            path_mods: finder.path_mods,
             ..Scan::default()
         });
     }
-    let mut finder = Finder::default();
-    finder.visit_file(&file);
     let owned = comment_lines(text)?;
     let lines: Vec<&str> = owned.iter().map(String::as_str).collect();
     let mut missing: Vec<(usize, String)> = (finder.found.into_iter())
@@ -1173,17 +1180,23 @@ fn test_module_failures(root: &Path, all: &[PathBuf], files: &[PathBuf], declare
     failures
 }
 
-#[test]
-fn every_test_module_is_a_declared_test_path() {
-    let root = root();
+/// The failures of the test-module check over the repository at `root`, each a block of text. It reads the declaration
+/// under `root` and the files `git ls-files` lists there, so a temporary repository whose files are added to git can
+/// stand in for the project.
+fn test_module_check(root: &Path) -> Vec<String> {
     // Every Rust source of the crates, test paths included, for the `#[path]` modules; the sources that are not test
     // paths, for the names.
-    let all = tracked(&root, &[":(glob)crates/**/*.rs".to_string()]);
-    let files = sources(&root);
+    let all = tracked(root, &[":(glob)crates/**/*.rs".to_string()]);
+    let files = sources(root);
     let declaration = text_of(&root.join("wf-agents.toml"));
     let specs = declared_tests(&declaration).unwrap_or_else(|why| panic!("wf-agents.toml: {why}"));
-    let declared = tracked(&root, &specs);
-    let failures = test_module_failures(&root, &all, &files, &declared);
+    let declared = tracked(root, &specs);
+    test_module_failures(root, &all, &files, &declared)
+}
+
+#[test]
+fn every_test_module_is_a_declared_test_path() {
+    let failures = test_module_check(&root());
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
