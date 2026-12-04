@@ -974,9 +974,9 @@ fn a_run_again_of_a_commit_and_a_test_judged_over_the_line_load_back_as_kept() {
 }
 
 // Reference: the records a store keeps are what the work's tables give back whole (principle state-from-records): a job
-// with its conclusion, whether its name was a named check and where it ran, one with a conclusion and no time, one with a time and no
-// conclusion, a test the run gave no time for, and the merges the engine made, load back as they were: the driver
-// saves after each event and compares what it loads. A merge said twice is kept once.
+// with its conclusion, whether its name was a named check and where it ran, one with a conclusion and no time, one with
+// a time and no conclusion, a test the run gave no time for, and the merges the engine made, load back as they were: the
+// driver saves after each event and compares what it loads. A merge said twice is kept once.
 #[test]
 fn a_jobs_conclusion_a_test_with_no_time_and_a_merge_load_back_as_they_were() {
     let mut d = Driver::saved();
