@@ -1250,6 +1250,33 @@ pub(crate) mod tests {
         );
     }
 
+    // How long the jobs of a run of a workflow take to be listed as ended, which a call says by the line of the history of
+    // that workflow's waits, reaches the host's request to run tests, which waits for them by it: the route from the call
+    // the service built to the host's stop. Fails where the stop is built without it. Well under a second alone: a
+    // repository on disk and the fake host; no other test holds the call to the stop.
+    #[tokio::test]
+    async fn the_line_of_the_waits_for_a_runs_jobs_that_a_call_says_reaches_the_host_that_runs_the_tests() {
+        let repo = Repo::new("true");
+        git::start(&repo.project, &repo.place(WORK), "main", "main")
+            .await
+            .unwrap();
+        let tools = Tools::new(
+            Fake::new("unused").runs("The tests passed."),
+            repo.project.clone(),
+            repo.data.clone(),
+            TAG.to_string(),
+            Arc::new(Mutex::new(())),
+            Querying::new(Limits::FIXED, None, &repo.data, ""),
+            said(),
+        );
+        let mut call = run_tests_call();
+        call.settle_lines = Arc::new([("ci.yml".to_string(), 1500.0)].into());
+        let (to, mut said) = tokio::sync::mpsc::unbounded_channel();
+        tools.call(call, CallReply::new(WORK, CallId(2), to));
+        said.recv().await.expect("the call is answered");
+        assert_eq!(tools.inner.host.settle_lines(), [Some(1500.0)]);
+    }
+
     // The host is told when the call began, as the work's records say it: the time of the entry that recorded the call,
     // so that it finds the runs it asked for before the engine started again, however long ago they were made. A call
     // the records do not hold has none.
