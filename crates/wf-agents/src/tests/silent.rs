@@ -1620,5 +1620,102 @@ fn the_sources_the_guard_reads_are_the_crates_less_what_the_declaration_names_as
     }
 }
 
+/// Rust takes the Unicode white space of `Pattern_White_Space` as white space between tokens (the Rust reference,
+/// "Whitespace"): a vertical tab, a next line, the two bidi marks and the two line separators. `gap` skips ASCII white
+/// space only, so the prefilter would pass over a test module that one of these comes before.
+#[test]
+fn the_prefilter_passes_the_white_space_that_rust_allows_before_a_module() {
+    let forms = [
+        "#[cfg(test)]\u{000B}mod vertical;\n",
+        "#[cfg(test)]\u{0085}mod next_line;\n",
+        "#[cfg(test)]\u{200E}mod left_to_right;\n",
+        "#[cfg(test)]\u{2028}mod line_separator;\n",
+        "#[cfg(test)]\u{2029}mod paragraph_separator;\n",
+    ];
+    let mut failures = Vec::new();
+    for form in forms {
+        match scan(form) {
+            Ok(one) if one.test_mods.is_empty() => {
+                failures.push(format!(
+                    "the scan finds no test module in {form:?}, so the sample checks nothing"
+                ));
+            }
+            Ok(_) if !may_declare_test_module(form) => {
+                failures.push(format!(
+                    "the prefilter passes over {form:?}, which declares a test module"
+                ));
+            }
+            Ok(_) => {}
+            Err(why) => failures.push(format!("the scan does not parse {form:?}: {why}")),
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// `cfg` on an inline module applies to everything in it (the Rust reference, "Conditional compilation"), so `helpers`
+/// and `more` exist only in test builds. Each is a test module: `helpers` is declared `#[cfg(test)]` itself, and `more`
+/// is test-only by its parent. The guard records the `#[cfg(test)] mod name;` declarations, so both must be recorded.
+#[test]
+fn a_module_inside_an_inline_test_module_is_a_test_module() {
+    let text = "#[cfg(test)]\nmod unit {\n    #[cfg(test)]\n    mod helpers;\n    mod more;\n}\n";
+    let one = scan(text).unwrap_or_else(|why| panic!("{why}"));
+    assert!(
+        one.test_mods.iter().any(|m| m == "unit/helpers"),
+        "the `#[cfg(test)]` module in an inline test module is not recorded: {:?}",
+        one.test_mods
+    );
+    assert!(
+        one.test_mods.iter().any(|m| m == "unit/more"),
+        "a module in an inline test module, which exists only in test builds, is not recorded: {:?}",
+        one.test_mods
+    );
+}
+
+/// Rust takes the directory of a module's own file from that file: a crate root and a `mod.rs` hold their modules beside
+/// them, and any other file holds them in a directory of its own name (the Rust reference, "Module source filenames").
+/// The guard decides this by the file's name and its parent directory, so it takes the two files below as crate roots.
+#[test]
+fn a_file_that_is_not_a_crate_root_or_mod_rs_holds_its_modules_in_a_directory_of_its_name() {
+    for (file, expected) in [
+        ("crates/a/src/net/lib.rs", "crates/a/src/net/lib/t.rs"),
+        ("crates/a/src/examples/foo.rs", "crates/a/src/examples/foo/t.rs"),
+    ] {
+        let path = PathBuf::from(file);
+        let one = Scan {
+            test_mods: vec!["t".to_string()],
+            ..Scan::default()
+        };
+        let scanned = vec![(&path, one)];
+        let entries = test_entries(&scanned);
+        assert!(
+            entries.contains(&PathBuf::from(expected)),
+            "{file}: the test module's file is {expected}, but the entries are {entries:?}"
+        );
+    }
+    let got = path_base(Path::new("crates/a/src/net/lib.rs"), "inner/x");
+    assert_eq!(
+        got,
+        PathBuf::from("crates/a/src/net/lib/inner"),
+        "a `#[path]` in an inline module of `net/lib.rs`"
+    );
+}
+
+/// Control for the same mapping on a file that is not a crate root: `outer` is a plain inline module, so `x` lies under
+/// `foo/outer/` for the file `foo.rs` (the Rust reference, "Module source filenames").
+#[test]
+fn a_test_module_inside_a_plain_inline_module_lies_under_that_module() {
+    let path = PathBuf::from("crates/a/src/foo.rs");
+    let one = Scan {
+        test_mods: vec!["outer/x".to_string()],
+        ..Scan::default()
+    };
+    let scanned = vec![(&path, one)];
+    let entries = test_entries(&scanned);
+    assert!(
+        entries.contains(&PathBuf::from("crates/a/src/foo/outer/x.rs")),
+        "the entries are {entries:?}"
+    );
+}
+
 #[path = "silent/tests.rs"]
 mod tests;
