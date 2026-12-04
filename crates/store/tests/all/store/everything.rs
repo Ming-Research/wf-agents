@@ -5,8 +5,8 @@
 //! if it had never been set.
 
 use store::{
-    ACCOUNT_KINDS_MIGRATION, AccountAct, AccountKind, AccountRecord, AccountTaker, Fault, PauseBatch, RetiredPause,
-    SlotsRecord, StopAct, StopRecord, Switch, migration_names,
+    AccountAct, AccountKind, AccountRecord, AccountTaker, Fault, PauseBatch, RetiredPause, SlotsRecord, StopAct,
+    StopRecord, Switch, migration_names,
 };
 
 use super::opening::{SCHEMA_1, all_migrations, done, done_before, migrate_before, shape};
@@ -428,7 +428,7 @@ fn the_accounts_of_a_file_are_read_without_opening_it_to_write_and_the_file_is_l
     );
     let rows = dump(&db.path);
     let before = files_beside(&db.path);
-    assert_eq!(Store::read_accounts(&db.path), Ok(kept.to_vec()));
+    assert_eq!(read_accounts(&db.path), Ok(kept.to_vec()));
     // The files are listed before the rows are read again, which opens the database to write and may make and remove
     // files beside it.
     assert_eq!(
@@ -460,7 +460,7 @@ fn the_accounts_a_process_has_kept_in_its_log_are_read_while_it_has_the_store_op
         std::fs::metadata(&log).is_ok_and(|log| log.len() > 0),
         "what was kept is in the log, not yet in the file"
     );
-    assert_eq!(Store::read_accounts(&db.path), Ok(vec![record]));
+    assert_eq!(read_accounts(&db.path), Ok(vec![record]));
     drop(store);
 }
 
@@ -490,7 +490,7 @@ fn the_accounts_of_a_file_whose_path_holds_the_characters_of_a_uri_are_read() {
         !Path::new(&log).exists(),
         "a store closed leaves no log, so the read is of a file open in no process"
     );
-    assert_eq!(Store::read_accounts(&path), Ok(vec![record]));
+    assert_eq!(read_accounts(&path), Ok(vec![record]));
 }
 
 /// The files of the directory that holds the database, with the size and the time each was changed.
@@ -510,66 +510,148 @@ fn files_beside(path: &Path) -> Vec<(String, (u64, std::time::SystemTime))> {
     files
 }
 
-// The accounts of a file that is not there, of one that holds the name of a migration the program does not have, and of
-// one that lacks the name of one it has, are not read, each refused with the names, and nothing is made or changed: no
-// file is made where none is, and the database is as it was. Fails where any of the three is read as if it were the
-// program's, or where the read makes or changes a file.
+// The accounts of a file that is not there and of one that holds the name of a migration the program does not have are
+// not read, each refused with the names, and nothing is made or changed: no file is made where none is, and the database
+// is as it was. Fails where either is read as if it were the program's, or where the read makes or changes a file.
 #[test]
 fn the_accounts_of_a_file_that_is_not_there_or_is_of_other_migrations_than_the_programs_are_not_read_and_nothing_is_made()
  {
     let db = Db::new();
-    assert!(Store::read_accounts(&db.path).is_err(), "no file is there to read");
+    assert!(read_accounts(&db.path).is_err(), "no file is there to read");
     assert!(!db.path.exists(), "the read made a file");
     db.open();
-    let last = migration_names()
-        .last()
-        .expect("the program has migrations")
-        .to_string();
     let file = Connection::open(&db.path).expect("the database opens");
     file.execute(
         "INSERT INTO migrations (name) VALUES ('209912312359-from-a-later-program.sql')",
         [],
     )
     .expect("a name is added");
+    drop(file);
     let before = dump(&db.path);
     assert_eq!(
-        Store::read_accounts(&db.path),
+        read_accounts(&db.path),
         Err(Fault::UnknownMigrations(vec![
             "209912312359-from-a-later-program.sql".to_string()
         ]))
     );
     assert_eq!(dump(&db.path), before, "the read changed the database");
-    file.execute(
-        "DELETE FROM migrations WHERE name = '209912312359-from-a-later-program.sql'",
-        [],
-    )
-    .expect("the name is taken away");
-    file.execute("DELETE FROM migrations WHERE name = ?1", [&last])
-        .expect("a name is taken away");
-    let before = dump(&db.path);
-    let refused = Store::read_accounts(&db.path);
-    assert_eq!(refused, Err(Fault::MigrationsNotDone(vec![last.clone()])));
+}
+
+/// The accounts a file made by the first schema and brought to what it was before the migration written at this minute
+/// has kept, as it kept them before the migration that gave each a kind. `file` is the connection that made it.
+fn keep_accounts_of_the_first_schema(file: &Connection) -> Vec<AccountRecord> {
+    let mut kept = Vec::new();
+    for (n, name, what, taker, left_resets) in [
+        (1, "work", "Added", "Owner", None),
+        (2, "home", "Added", "Owner", None),
+        (3, "home", "Taken", "Engine", Some(900_000)),
+        (4, "work", "Removed", "Owner", None),
+    ] {
+        file.execute(
+            "INSERT INTO accounts (n, name, what, time, taker, left_resets) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            rusqlite::params![
+                n,
+                name,
+                what,
+                START + n * 1000,
+                taker,
+                left_resets.map(|t: u64| START + t)
+            ],
+        )
+        .expect("an account is kept as the version kept it");
+        kept.push(AccountRecord {
+            name: name.to_string(),
+            what: if what == "Added" {
+                AccountAct::Added
+            } else if what == "Taken" {
+                AccountAct::Taken
+            } else {
+                AccountAct::Removed
+            },
+            kind: (what == "Added").then_some(AccountKind::Token),
+            at: Time(START + n * 1000),
+            taker: if taker == "Owner" {
+                AccountTaker::Owner
+            } else {
+                AccountTaker::Engine
+            },
+            left_resets: left_resets.map(|t: u64| Time(START + t)),
+        });
+    }
+    kept
+}
+
+// The accounts of a file that lacks migrations the program has are read as the program's opening would leave them, here
+// of a file made before the kind of each account was kept and before every migration after it: the accounts added are
+// tokens, as an opened file reads them. The file and its directory are as they were after the read, and the directory
+// the copy is made in is empty. Fails where the file is refused for the migrations it lacks, where the accounts read are
+// not those an opening gives, where the file or its directory is changed, or where the copy is left behind.
+#[test]
+fn the_accounts_of_a_file_that_lacks_migrations_the_program_has_are_read_as_the_opening_would_leave_them() {
+    let db = Db::new();
+    let kept = {
+        let file = Connection::open(&db.path).expect("the database opens");
+        file.execute_batch(SCHEMA_1).expect("the first schema is made");
+        file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
+            .expect("its version is written");
+        migrate_before(&file, "202611302100");
+        keep_accounts_of_the_first_schema(&file)
+    };
     assert!(
-        !refused.unwrap_err().lacks_account_kinds(),
-        "a store that has the kind of its accounts and lacks another migration is said to have none"
+        done(&db.path).len() < migration_names().len() - 3,
+        "the file lacks more than a few migrations"
     );
-    assert_eq!(dump(&db.path), before, "the read changed the database");
-    // A store that lacks the migration that made the accounts keep their kind is told so, with the others it lacks.
-    assert!(migration_names().contains(&ACCOUNT_KINDS_MIGRATION));
-    file.execute("DELETE FROM migrations WHERE name = ?1", [ACCOUNT_KINDS_MIGRATION])
-        .expect("a name is taken away");
-    drop(file);
-    let before = dump(&db.path);
-    let refused = Store::read_accounts(&db.path);
+    let rows = dump(&db.path);
+    let before = files_beside(&db.path);
+    assert_eq!(read_accounts(&db.path), Ok(kept.clone()));
     assert_eq!(
-        refused,
-        Err(Fault::MigrationsNotDone(vec![
-            ACCOUNT_KINDS_MIGRATION.to_string(),
-            last
-        ]))
+        files_beside(&db.path),
+        before,
+        "the read made or changed a file beside the database"
     );
-    assert!(refused.unwrap_err().lacks_account_kinds());
-    assert_eq!(dump(&db.path), before, "the read changed the database");
+    assert_eq!(dump(&db.path), rows, "the read changed the database");
+    assert_eq!(db.open().accounts(), Ok(kept), "an opening gives other accounts");
+}
+
+// The accounts of a file that lacks migrations are read as well while a process has it open, as the installing engine has
+// the store open when its program is checked, the accounts kept last being in the file's log and not yet in the file. The
+// file and its log are as they were after the read. Fails where the read of such a file goes by the file alone, is
+// refused, or changes the file or its log.
+#[test]
+fn the_accounts_of_a_file_that_lacks_migrations_are_read_with_those_in_its_log_while_a_process_has_it_open() {
+    let db = Db::new();
+    let file = Connection::open(&db.path).expect("the database opens");
+    file.execute_batch("PRAGMA journal_mode = wal").expect("a log is kept");
+    file.execute_batch(SCHEMA_1).expect("the first schema is made");
+    file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
+        .expect("its version is written");
+    migrate_before(&file, "202611302100");
+    let kept = keep_accounts_of_the_first_schema(&file);
+    let mut log = db.path.clone().into_os_string();
+    log.push("-wal");
+    let log = PathBuf::from(log);
+    assert!(
+        std::fs::metadata(&log).is_ok_and(|log| log.len() > 0),
+        "what was kept is in the log, not yet in the file"
+    );
+    let held = |path: &Path| std::fs::read(path).expect("the file reads");
+    let (file_before, log_before) = (held(&db.path), held(&log));
+    assert_eq!(read_accounts(&db.path), Ok(kept));
+    assert_eq!(held(&db.path), file_before, "the read changed the file");
+    assert_eq!(held(&log), log_before, "the read changed the log");
+    drop(file);
+}
+
+/// The accounts of the store at this path as `Store::read_accounts` reads them, with a directory of its own for the copy
+/// it may make, which holds nothing once the read has ended.
+fn read_accounts(path: &Path) -> Result<Vec<AccountRecord>, Fault> {
+    let scratch = tempfile::tempdir().expect("a directory for the copy");
+    let read = Store::read_accounts(path, scratch.path());
+    let left: Vec<_> = (std::fs::read_dir(scratch.path()).expect("the directory reads"))
+        .map(|entry| entry.expect("an entry").file_name())
+        .collect();
+    assert!(left.is_empty(), "the read left {left:?} in the directory of its copy");
+    read
 }
 
 /// The tables a file holds, by their names.
