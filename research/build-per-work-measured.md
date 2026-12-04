@@ -76,6 +76,13 @@ for the lint 1 GB. Removing three of them, 25 GB, took 161 s (run 46583895863).
 
 ## A new work's directory as a copy of main's whole build, in a box
 
+Since the runners' home was moved to Btrfs (4 December 2026), a new work's directory is a clone of main's whole build
+(decision `a-work-has-a-checkout-and-a-build-of-its-own`). This section and the two after it are what was measured of
+the copy that linked files and copied the kinds a build writes into, which the clone replaced: the lists, the checks of
+main's linked files and the sizes below are of that copy, and the machine's disk, ext4 when they were measured, is
+Btrfs now. What they found of how rustc and cargo use their files is why the owner took the file system to keep the
+works apart rather than a list of kinds.
+
 Measured by hand on 2026-12-01 on the same machine: each step's script of the workflows, run as a runner runs it, under
 another account than the runners' (`bwrap` works under it; under the runners' it is not tried), with a local repository
 in place of GitHub, on 22 of the 32 threads, the load average 10 to 28. Every step that builds or tests ran in the box
