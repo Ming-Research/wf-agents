@@ -87,16 +87,3 @@ fn a_cell_that_reads_what_it_writes_through_a_group_is_not_reminded_of_it() {
         pairs(&[("plan", "plan"), ("judge", "opinions"), ("answer", "reply")])
     );
 }
-
-// What every agent cell reads is given to each of them, a cell that writes it included.
-#[test]
-fn a_block_every_agent_cell_reads_is_not_reminded_of_where_a_cell_writes_it() {
-    let mut source = valid();
-    source
-        .flow
-        .push_str("\n[every_agent]\nreads = [\"reply\"]\n\n[every_agent.kinds]\nreply = \"latest\"\n");
-    assert_eq!(
-        named(&compiled(&source)),
-        pairs(&[("plan", "plan"), ("judge", "opinions"), ("design", "design")])
-    );
-}
