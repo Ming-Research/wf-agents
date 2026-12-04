@@ -340,6 +340,34 @@ fn a_run_that_completed_and_judged_took_from_its_start_to_its_last_change() {
     assert_eq!(run("completed", Some("success"), "2026-11-26T11:59:00Z"), None);
 }
 
+// A job GitHub lists as `in_progress` that also gives a conclusion and the time it completed at has ended, by that
+// conclusion: GitHub listed the job `lint` (144552772522) of run 47190058533 of this project so, for good, with the
+// conclusion `failure`, when its run had completed. A job with no conclusion, or none of the time it completed at, is
+// not ended by its status either way. Reference: that listing, read from GitHub's API; the fields below are its own.
+#[test]
+fn a_job_with_a_conclusion_and_a_completion_time_has_ended_whatever_its_status_says() {
+    let read = |status: &str, conclusion: serde_json::Value, completed: serde_json::Value| {
+        job(&json!({
+            "id": 144552772522_u64, "name": "lint", "status": status, "conclusion": conclusion,
+            "created_at": "2026-12-03T19:54:06Z", "started_at": "2026-12-03T19:54:08Z", "completed_at": completed,
+            "html_url": "https://github.com/o/r/actions/runs/47190058533/job/144552772522",
+        }))
+        .expect("a job")
+    };
+    let observed = read("in_progress", json!("failure"), json!("2026-12-03T19:54:16Z"));
+    assert_eq!(observed.outcome, Outcome::Failed("failure".to_string()));
+    assert_eq!(observed.took, Some(8));
+    let passed = read("in_progress", json!("success"), json!("2026-12-03T19:54:16Z"));
+    assert_eq!(passed.outcome, Outcome::Passed);
+    assert_eq!(read("in_progress", json!(null), json!(null)).outcome, Outcome::Pending);
+    assert_eq!(
+        read("in_progress", json!("failure"), json!(null)).outcome,
+        Outcome::Pending,
+        "a conclusion with no time it completed at"
+    );
+    assert_eq!(read("queued", json!(null), json!(null)).outcome, Outcome::Queued);
+}
+
 #[test]
 fn a_pull_request_is_read_with_its_merge_commit_only_once_merged() {
     let mut value = json!({
@@ -1201,6 +1229,7 @@ async fn a_look_at_the_jobs_sends_the_tag_it_is_given_and_reads_githubs_304_as_u
         took: None,
         queued: None,
         labels: labels.iter().map(|label| label.to_string()).collect(),
+        unsettled: None,
     };
     assert_eq!(
         listed,
@@ -1326,6 +1355,28 @@ async fn a_job_that_gives_no_status_is_broken_and_one_with_no_name_refuses_the_l
     let gh = gh_with_pages(dir.path(), &[answer("200 OK", &body.to_string())]);
     let refused = gh.jobs(9, None).await.expect_err("a job with no name");
     assert!(refused.why.contains("1 of its 2"), "{}", refused.why);
+}
+
+// The jobs of a response that lists a job as in progress with its conclusion and the time it completed at are read as
+// ended, and so the engine, which waits for the jobs of a completed run to end, is not held by it. Reference: GitHub's
+// listing of the jobs of run 47190058533, whose fields these are.
+#[tokio::test]
+async fn the_jobs_of_a_response_that_lists_a_failed_job_as_in_progress_are_read_as_ended() {
+    let dir = tempfile::tempdir().unwrap();
+    let body = json!({ "total_count": 2, "jobs": [
+        { "id": 144552772522_u64, "name": "lint", "status": "in_progress", "conclusion": "failure",
+          "created_at": "2026-12-03T19:54:06Z", "started_at": "2026-12-03T19:54:08Z", "completed_at": "2026-12-03T19:54:16Z",
+          "html_url": "https://github.com/o/r/actions/runs/47190058533/job/144552772522" },
+        { "id": 144552772523_u64, "name": "test", "status": "completed", "conclusion": "success",
+          "created_at": "2026-12-03T19:54:06Z", "started_at": "2026-12-03T19:54:08Z", "completed_at": "2026-12-03T19:54:17Z",
+          "html_url": "https://github.com/o/r/actions/runs/47190058533/job/144552772523" },
+    ] });
+    let gh = gh_with_pages(dir.path(), &[answer("200 OK", &body.to_string())]);
+    let Jobs::Listed { jobs, .. } = gh.jobs(9, None).await.expect("the jobs") else {
+        panic!("the jobs are listed");
+    };
+    let outcomes: Vec<Outcome> = jobs.into_iter().map(|job| job.outcome).collect();
+    assert_eq!(outcomes, [Outcome::Failed("failure".to_string()), Outcome::Passed]);
 }
 
 // A list of runs that gives a run no status is refused, as a list of jobs is: the run is not left out.
@@ -2368,4 +2419,86 @@ fn what_became_of_a_request_is_read_as_github_describes_it() {
     );
     let gone = merge_found(&answered(404, json!({ "message": "Not Found" }))).expect_err("gone");
     assert_eq!(gone.kind, Some(decide::run::Failure::Other));
+}
+
+// Every conclusion GitHub gives a job that it still lists as `in_progress` or `queued`, with the time it completed at, ends
+// the job by that conclusion as it does for a job listed as completed: the outcome is the same for each status, so that
+// no status keeps a job that has concluded from being read as it concluded. Reference: GitHub's REST description of a
+// job (`conclusion`: the outcome of the job; `completed_at`: when it finished), and the reading of the same conclusions
+// for a job listed as `completed` in this module.
+#[test]
+fn a_job_with_a_completion_time_is_read_by_its_conclusion_alike_for_every_status_it_is_listed_in() {
+    let read = |status: &str, conclusion: &str| {
+        job(&json!({
+            "id": 3, "name": "test", "status": status, "conclusion": conclusion,
+            "created_at": "2026-12-03T19:54:06Z", "started_at": "2026-12-03T19:54:08Z",
+            "completed_at": "2026-12-03T19:54:16Z", "html_url": "https://github.com/o/r/runs/1/job/3",
+        }))
+        .expect("a job")
+        .outcome
+    };
+    for conclusion in [
+        "success",
+        "neutral",
+        "failure",
+        "timed_out",
+        "cancelled",
+        "skipped",
+        "action_required",
+        "stale",
+        "startup_failure",
+    ] {
+        let by_completed = read("completed", conclusion);
+        for status in ["in_progress", "queued", "waiting", "pending", "requested"] {
+            assert_eq!(
+                read(status, conclusion),
+                by_completed,
+                "a job listed as {status} with the conclusion {conclusion}"
+            );
+        }
+    }
+}
+
+// A time of completion with no conclusion does not end a job listed as in progress, and neither does a conclusion that is
+// not a word (a number, a boolean, an object): only a conclusion GitHub gives as a word, with the time, is one. The job
+// listed as completed with no conclusion is still said so. Reference: GitHub's description of a job's `conclusion` as one
+// of its words or null.
+#[test]
+fn a_completion_time_with_no_conclusion_word_does_not_end_a_job_listed_as_in_progress() {
+    let read = |status: &str, conclusion: serde_json::Value| {
+        job(&json!({
+            "id": 3, "name": "test", "status": status, "conclusion": conclusion,
+            "created_at": "2026-12-03T19:54:06Z", "started_at": "2026-12-03T19:54:08Z",
+            "completed_at": "2026-12-03T19:54:16Z", "html_url": "https://github.com/o/r/runs/1/job/3",
+        }))
+        .expect("a job")
+        .outcome
+    };
+    assert_eq!(read("in_progress", json!(null)), Outcome::Pending);
+    assert_eq!(read("in_progress", json!(1)), Outcome::Pending);
+    assert_eq!(read("in_progress", json!(true)), Outcome::Pending);
+    assert_eq!(read("in_progress", json!({ "name": "failure" })), Outcome::Pending);
+    assert_eq!(read("queued", json!(null)), Outcome::Queued);
+    assert_eq!(
+        read("completed", json!(null)),
+        Outcome::Broken("no conclusion".to_string())
+    );
+}
+
+// What is said of a job that ended by its conclusion while listed as in progress is what is said of one listed as completed:
+// its time is from its start to its completion, and its wait for a runner from its creation to its start. Reference: the
+// same fields of the observed job (run 47190058533): created 19:54:06, started 19:54:08, completed 19:54:16.
+#[test]
+fn a_job_ended_by_its_conclusion_says_its_time_and_its_wait_for_a_runner_as_a_completed_one_does() {
+    let read = |status: &str| {
+        job(&json!({
+            "id": 3, "name": "lint", "status": status, "conclusion": "failure",
+            "created_at": "2026-12-03T19:54:06Z", "started_at": "2026-12-03T19:54:08Z",
+            "completed_at": "2026-12-03T19:54:16Z", "html_url": "https://github.com/o/r/runs/1/job/3",
+        }))
+        .expect("a job")
+    };
+    let seen = read("in_progress");
+    assert_eq!((seen.took, seen.queued), (Some(8), Some(2)));
+    assert_eq!(seen, read("completed"));
 }

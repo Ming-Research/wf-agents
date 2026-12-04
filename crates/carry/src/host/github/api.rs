@@ -92,6 +92,10 @@ pub struct Check {
     /// The labels of the runner the job asked for (`runs-on`), as GitHub gives them: `self-hosted` and the labels of a
     /// runner of the owner's own, or the name of a machine of GitHub's.
     pub labels: Vec<String>,
+    /// How long the job has been listed as not ended after the run it is of was listed as completed, where the host
+    /// waited the time the run may take for it and gave the jobs as they stood with this one still pending or queued;
+    /// none for every other job.
+    pub unsettled: Option<std::time::Duration>,
 }
 
 /// What came of a check.
