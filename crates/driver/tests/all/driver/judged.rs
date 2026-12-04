@@ -617,6 +617,10 @@ fn cell_of<'a>(compiled: &'a Compiled, id: &str) -> &'a flow::CellSpec {
 #[test]
 fn what_works_ended_on_an_earlier_version_add_to_the_histories_counts_for_the_cells_they_are_now() {
     let mut h = H::with_policy(vec![plain_numbered()], SLOTS, Some(policy));
+    // The works are built as the other tests of this module build theirs, and what this one is about is what a start
+    // makes of them: the harness checks all the store holds once, as the engine starts on the later version, and not
+    // after each of the calls that build the works.
+    h.checking = false;
     let mut third = None;
     for (ms, usd) in [(10_000, 1_000), (20_000, 2_000), (100_000, 50_000)] {
         let (work, _) = call(&mut h, Some((2_000, "result".to_string())));
@@ -648,6 +652,7 @@ fn what_works_ended_on_an_earlier_version_add_to_the_histories_counts_for_the_ce
     let numbered = plain_numbered();
     assert_eq!(h.d().lines(fresh, cell_of(&numbered, "M1")).act_time, Some(4_000.0));
 
+    h.checking = true;
     h.install(vec![plain_renumbered()]);
     // The work every other stands under is of the flow that is the same in both versions, and stays on it.
     let ended: Vec<_> = (h.d().works())

@@ -1049,9 +1049,10 @@ fn a_cell_taken_out_is_read_as_the_latest_version_the_work_passed_through_has_it
 
 // The start that moves the works is a series of calls of the store, and the process may stop after any of them
 // (principle `effects-known-as-done`): the start after it, on the same flows, finds each work moved once and none
-// twice, and reads what each recorded through its move. Cut after each call in turn, on a copy of one store, until a
-// start has all its calls. Fails where a work is moved twice, or a move that was kept is not read, by the start after
-// it. Runs in memory in tens of milliseconds in all: the store is built once and copied for each call cut.
+// twice, and reads what each recorded through its move. A call that only reads leaves the store as the call before it
+// left it, so the start is cut before its first call and after each call that writes, on a copy of one store each, and
+// a start with all its calls is the last. Fails where a work is moved twice, or a move that was kept is not read, by
+// the start after it. Runs in memory in tens of milliseconds in all: the store is built once and copied for each cut.
 #[test]
 fn a_start_that_stopped_after_any_call_of_the_store_while_it_moved_the_works_is_finished_by_the_next() {
     let mut h = H::with(vec![first()]);
@@ -1061,13 +1062,31 @@ fn a_start_that_stopped_after_any_call_of_the_store_while_it_moved_the_works_is_
     h.driver = None;
     let clock = Time(h.clock);
     let source = Connection::open(&h.db.path).expect("the database opens");
-    let mut cut = 1;
-    loop {
+    let copy_of_the_store = || {
         let copy = Db::new();
         let at = copy.path.to_str().expect("the path is text");
         source.execute("VACUUM INTO ?1", [at]).expect("the store is copied");
+        copy
+    };
+    // The calls of a start that is not cut, to find the ones that write.
+    let whole = copy_of_the_store();
+    let (opened, calls) = open_on_flows(&whole, Plan::Never, vec![renumbered()], clock);
+    opened.expect("the start opens");
+    let ops = calls.lock().expect("the calls are noted").ops.clone();
+    let writes = |op: &Op| {
+        matches!(
+            op,
+            Op::Add | Op::Change | Op::Save | Op::PauseBatch | Op::EndRetiredPause
+        )
+    };
+    let cuts: Vec<usize> = (ops.iter().enumerate())
+        .filter(|(_, op)| writes(op))
+        .map(|(call, _)| call + 1)
+        .collect();
+    assert!(!cuts.is_empty(), "the start made no call that writes: {ops:?}");
+    for cut in std::iter::once(1).chain(cuts) {
+        let copy = copy_of_the_store();
         let (opened, _) = open_on_flows(&copy, Plan::DieAfter { n: cut }, vec![renumbered()], clock);
-        let stopped = opened.is_err();
         drop(opened);
         let (again, _) = open_on_flows(&copy, Plan::Never, vec![renumbered()], clock);
         let (driver, _) = again.expect("the start after it opens");
@@ -1083,13 +1102,7 @@ fn a_start_that_stopped_after_any_call_of_the_store_while_it_moved_the_works_is_
         let kept = driver.work(a).expect("the work is there");
         let ran: Vec<String> = (kept.work.records.started.iter()).map(|s| s.cell.to_string()).collect();
         assert_eq!(ran, ["T1", "T3"], "cut after call {cut}");
-        if !stopped {
-            break;
-        }
-        cut += 1;
-        assert!(cut < 200, "the start never ends");
     }
-    assert!(cut > 1, "the start made no call to cut after");
 }
 
 // A start refuses a work on a version the store does not keep, and a version whose outline cannot be read, and writes

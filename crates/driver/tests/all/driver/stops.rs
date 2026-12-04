@@ -199,7 +199,9 @@ fn move_the_works(h: &mut H, at: Time) -> Standing {
     let given = h.install(renumbered_flows());
     h.given_again(&given);
     h.lift_the_starts_pause();
-    h.check();
+    if h.checking {
+        h.check();
+    }
     let of_the_two = |k: &driver::Kept<'_>| k.head.flow != "deliver";
     Standing {
         stayed: h.d().works().filter(|k| of_the_two(k) && !k.on.installed()).count(),
