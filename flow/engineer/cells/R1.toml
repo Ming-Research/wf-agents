@@ -31,7 +31,7 @@ watches = [
   "r1_questions",
   "r1_words",
 ]
-reads = ["tree", "tree_entries"]
+reads = ["tree", "tree_entries", "plan", "found"]
 outputs = [
   "deep_needed",
   "found",
@@ -69,3 +69,8 @@ better_found = "all"
 plan_review = "all"
 tree_review = "all"
 plan_doubts = "all"
+# What the cell wrote last, so that it is brought up to date from it.
+plan_owner = "latest"
+plan_agent = "latest"
+acceptance = "latest"
+found = "latest"

@@ -30,6 +30,25 @@ fn a_definition_whose_blocks_name_sources_the_engine_has_compiles() {
     assert!(String::from_utf8_lossy(&out.stdout).starts_with("small compiles: "));
 }
 
+// A block an agent cell writes and is not given is told to the flow's writer, one line to a block, and the check still
+// passes: the small flow's plan, opinions, design and reply are each written by a cell that neither reads nor watches
+// it, and its `needs_design`, a choice, is left out.
+#[test]
+fn a_block_a_cell_writes_and_is_not_given_is_told_and_the_check_passes() {
+    let out = check(&small());
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let said = String::from_utf8_lossy(&out.stdout);
+    let told: Vec<&str> = said.lines().skip(1).collect();
+    assert_eq!(told.len(), 4, "{said}");
+    assert!(
+        told[1].starts_with(
+            "cells/judge.toml outputs[1]: the cell judge writes opinions and neither reads nor watches it"
+        ),
+        "{said}"
+    );
+    assert!(!said.contains("needs_design"), "{said}");
+}
+
 /// A copy of the small flow with `from` replaced by `to` in one of its files; `from` must be there.
 fn small_with(file: &str, from: &str, to: &str) -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("a directory");

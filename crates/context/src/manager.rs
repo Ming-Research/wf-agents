@@ -30,7 +30,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use decide::{BlockId, CallId, InputView, Records, RunId, Seq, VersionView, View, Writer};
 use flow::agents::{Agents, Part};
-use flow::{CellSpec, Compiled, InputKind, Listed};
+use flow::{CellSpec, Compiled, InputKind};
 use work::sessions::{began_at, number_at, of_line, of_round};
 use work::{Ask, Back, Call, Fill, Given, Why, Work};
 
@@ -182,7 +182,7 @@ fn entered(
     situation.main = values.main.as_ref().map(|m| m.key().to_string());
     // What each datum fills, by its name.
     let mut filling: BTreeMap<&BlockId, Vec<Fill>> = BTreeMap::new();
-    let data = message::given(flow, words, cell);
+    let data = message::given(words, cell);
     let written = decide::versions(&records);
     for given in &data {
         let block = &given.block;
@@ -236,13 +236,7 @@ fn entered(
         };
         // A latest version the session holds is never sent again, though the session lacks the version the cell last
         // worked from: what changed since that one is sent in its place, where it is no longer than the latest.
-        let (stands, fills) = if given.list == Listed::Outputs {
-            // What the cell writes and is given by nothing else is sent only where the session lacks its latest.
-            match holds(latest.at) {
-                true => (Stands::Holds, Vec::new()),
-                false => (Stands::Lacks, whole(latest.at)),
-            }
-        } else if given.kind == InputKind::All && !lacking.is_empty() {
+        let (stands, fills) = if given.kind == InputKind::All && !lacking.is_empty() {
             datum.versions = lacking.iter().map(|v| version(v)).collect::<Result<_, String>>()?;
             let fills = lacking.iter().flat_map(|v| whole(v.at)).collect();
             let stands = if holds(all[0].at) {

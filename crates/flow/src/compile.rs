@@ -63,6 +63,24 @@ pub struct Compiled {
     /// The files it was compiled from, each by its path from the flow's directory with its text ([`Source::files`]):
     /// what the version the engine starts with is kept as (decision `a-version-is-kept-as-its-files-and-its-outline`).
     pub files: Vec<(String, String)>,
+    /// What the flow's writer may want to change, and that does not stop the definition compiling, in the order of the
+    /// cells.
+    pub reminders: Vec<Reminder>,
+}
+
+/// A block an agent cell writes and is not given: it neither reads nor watches it, and it is no choice. The cell is not
+/// given what it wrote before, and so cannot bring it up to date from it. The flow's writer says whether it needs that,
+/// by reading the block (decision `a-flow-compile-reminds-of-a-block-written-and-not-read`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reminder {
+    /// The file of the cell.
+    pub file: String,
+    /// The place in the file: the block's entry in `outputs`.
+    pub field: String,
+    /// The cell that writes it.
+    pub cell: CellId,
+    /// The block.
+    pub block: BlockId,
 }
 
 impl Compiled {
@@ -723,6 +741,7 @@ pub fn compile(source: &Source, has: &Has) -> Result<Compiled, Vec<Fault>> {
     let flow = Flow::new(cells, tests, outsiders)
         .map_err(|f| vec![fault(FLOW_FILE, "order", FaultKind::Flow(f))])?
         .with_defaults(defaults);
+    let reminders = def.reminders(&specs);
     Ok(Compiled {
         name: flow_file.name.clone(),
         flow,
@@ -763,6 +782,7 @@ pub fn compile(source: &Source, has: &Has) -> Result<Compiled, Vec<Fault>> {
             .collect(),
         own: parsed.own.made.keys().cloned().collect(),
         files: source.files(),
+        reminders,
     })
 }
 
@@ -1520,6 +1540,31 @@ impl<'a> Definition<'a> {
             let file = self.cells.get(id)?;
             (self.place.get(id.as_str()) == Some(&i)).then_some((i, id.as_str(), file))
         })
+    }
+
+    /// The blocks each agent cell writes that it is not given, as it neither reads nor watches them (nor is given them
+    /// by what every agent cell reads), but those that are choices: a choice holds a judgment made anew each time, and
+    /// nothing in it to bring up to date. `specs` are the cells' specs in the order of [`Definition::ordered`].
+    fn reminders(&self, specs: &[CellSpec]) -> Vec<Reminder> {
+        let mut reminders = Vec::new();
+        for ((_, id, file), spec) in self.ordered().zip(specs) {
+            if file.kind != Kind::Agent {
+                continue;
+            }
+            for (i, block) in file.outputs.iter().enumerate() {
+                let choice = self.flow.blocks.get(block).is_some_and(|b| b.values.is_some());
+                if choice || spec.given.iter().any(|g| g.block.as_str() == block) {
+                    continue;
+                }
+                reminders.push(Reminder {
+                    file: self.places.cell(id),
+                    field: format!("outputs[{i}]"),
+                    cell: CellId(id.to_string()),
+                    block: BlockId(block.clone()),
+                });
+            }
+        }
+        reminders
     }
 
     /// Whether a cell of the order, a person or the outside writes the block.

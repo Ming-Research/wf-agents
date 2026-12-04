@@ -1322,11 +1322,11 @@ fn the_tree_changed_since_the_session_read_it_is_sent_as_the_files_the_carrier_s
     );
 }
 
-// A cell brings what it writes up to date, and so needs the latest version of each of its outputs, whoever wrote it:
-// where its session lacks one, as a session begun anew does, it is filled in, as `latest` gives it, after the data the
-// cell reads and watches (design document `data-and-context`, 14, 21).
+// A cell is given a block it writes only where its file reads or watches it (design document `data-and-context`, 21):
+// the review writes `opinions` and `verdict` and reads neither, so a session begun anew is not given them, and its
+// message does not open them.
 #[test]
-fn a_round_whose_session_lacks_the_latest_of_what_its_cell_writes_is_given_it_after_its_data() {
+fn a_round_whose_session_lacks_what_its_cell_writes_and_does_not_read_is_not_given_it() {
     let mut sim = reviewed();
     carry(&mut sim, &[("plan", "Greet by name, and say why.", None)]);
     sim.anew_before_the_next_round("reviewer", Why::Owner);
@@ -1339,42 +1339,43 @@ fn a_round_whose_session_lacks_the_latest_of_what_its_cell_writes_is_given_it_af
         .cloned()
         .collect();
     let (plan, code) = (sim.version("plan"), sim.version("code"));
-    let (opinions, verdict) = (sim.version("opinions"), sim.version("verdict"));
-    let expected = vec![
-        whole("plan", plan),
-        whole("code", code),
-        whole("opinions", opinions),
-        whole("verdict", verdict),
-    ];
-    assert_eq!(data, expected);
-    let heading = given(
-        "opinions",
-        sim.number("opinions"),
-        &by_line("reviewer"),
-        &fence("Name the error."),
-    );
-    assert!(
-        entered.text.contains(&heading),
-        "{}",
-        test_support::cut(&entered.text, 2_000)
-    );
-    // Entered again in the session that holds them, it is sent none of them.
+    assert_eq!(data, vec![whole("plan", plan), whole("code", code)]);
+    for written in ["opinions", "verdict"] {
+        assert!(
+            !entered.text.contains(&opens(written)),
+            "{written} is in:\n{}",
+            test_support::cut(&entered.text, 2_000)
+        );
+    }
+}
+
+// Where the cell reads what it writes, as the build reads `code`, a session begun anew is given the latest of it, and
+// a session that holds it is sent it again by no entry.
+#[test]
+fn a_round_whose_session_lacks_what_its_cell_writes_and_reads_is_given_it_and_one_that_holds_it_is_not() {
     let mut sim = reviewed();
+    sim.anew_before_the_next_round("engineer", Why::Owner);
     carry(&mut sim, &[("plan", "Greet by name, and say why.", None)]);
-    carry(&mut sim, &[("code", CODE, None)]);
-    let round = sim.round().expect("the review is entered again");
+    let round = sim.round().expect("the build is entered again");
+    assert_eq!(sim.cell(&round).id.as_str(), "build");
     let entered = sim.enter(&round, false);
-    let outputs =
-        |f: &Fill| matches!(f, Fill::Whole { block, .. } if ["opinions", "verdict"].contains(&block.as_str()));
+    let code = sim.version("code");
     assert!(
-        !entered.fills.iter().any(outputs),
+        entered.fills.contains(&whole("code", code)),
         "{}",
         test_support::short(&entered.fills)
     );
+    // Entered again in the session that holds it, the build is sent it by no entry.
+    let mut sim = reviewed();
+    carry(&mut sim, &[("plan", "Greet by name, and say why.", None)]);
+    let round = sim.round().expect("the build is entered again");
+    assert_eq!(sim.cell(&round).id.as_str(), "build");
+    let entered = sim.enter(&round, false);
+    let code = sim.version("code");
     assert!(
-        !entered.text.contains(&opens("opinions")),
+        !entered.fills.contains(&whole("code", code)),
         "{}",
-        test_support::cut(&entered.text, 2_000)
+        test_support::short(&entered.fills)
     );
 }
 

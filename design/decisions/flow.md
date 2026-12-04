@@ -32,3 +32,7 @@ A flow's `earlier_ids` is a list of renumberings, oldest first, each naming by t
 The standard for what a cell asks the owner is written once, in the words every asking cell is given with its questions, and the task of the plan's choices cell points to it.
 - replaced: The classes of the owner's choices only in the task of the plan's choices cell, other asking cells told only to ask for what the owner alone can give, was on main; the owner changed it, because those cells took every choice with a trade-off for one only the owner can give.
 - rejected: an agent proposed keeping the classes in the task of the plan's choices cell and writing a separate standard in the shared words for the other cells; the owner rejected it, because the same thing written in two places drifts apart, and the shared one would be little shorter.
+
+### decision a-flow-compile-reminds-of-a-block-written-and-not-read
+Compiling a flow reminds its writer, and does not stop it, of each block an agent cell writes and is not given, but a choice; `wf-agents flow check` lists them.
+- rejected: an agent proposed a `starts_anew` list in a cell's file for the text blocks it makes anew, which silences the reminder; the owner rejected it, because no block of the three flows would use it, so the field would have no reader.

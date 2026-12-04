@@ -554,14 +554,11 @@ pub enum Listed {
     Reads,
     /// What the cell watches.
     Watches,
-    /// What the cell writes and is given by nothing else: its latest version, where the session lacks it, so that the
-    /// cell brings its outputs up to date from it.
-    Outputs,
 }
 
 impl Listed {
     /// Every list, as the files write them.
-    pub const ALL: [Listed; 4] = [Listed::EveryAgent, Listed::Reads, Listed::Watches, Listed::Outputs];
+    pub const ALL: [Listed; 3] = [Listed::EveryAgent, Listed::Reads, Listed::Watches];
 
     /// The list's name, as it is written.
     pub fn name(self) -> &'static str {
@@ -569,7 +566,6 @@ impl Listed {
             Listed::EveryAgent => "every_agent",
             Listed::Reads => "reads",
             Listed::Watches => "watches",
-            Listed::Outputs => "outputs",
         }
     }
 }
